@@ -19,7 +19,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/events/:id` | Edits one event. |
 | `DELETE /api/events/:id` | Deletes one event. |
 | `GET /api/sync` | Pulls the family, the baby and the events that changed. |
-| `DELETE /api/account` | Deletes the account and all its data. `204`. |
+| `DELETE /api/account` | Revokes the Sign in with Apple authorization, then deletes the account and all its data. `204`. |
 
 An error is `{ "error": { "code": "...", "message": "..." } }`:
 
@@ -44,6 +44,7 @@ POST /api/auth/apple
 {
   "identityToken": "<identity token from Sign in with Apple>",
   "nonce": "<the raw nonce, if the app used one>",
+  "authorizationCode": "<the authorization code from the same sign-in>",
   "timeZone": "Europe/Amsterdam",
   "displayName": "Sam",
   "device": { "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"],
@@ -73,6 +74,13 @@ Only `identityToken` is required.
    It must be an IANA name (`Europe/Amsterdam`), not an offset (`+01:00`).
 4. Every sign-in creates a device and a new `token`. Keep the token in the Keychain: the
    server stores only its hash and cannot show it again.
+5. `authorizationCode` (at most 4096 characters) is the one-time code Apple gives the app
+   together with the identity token. The server trades it at Apple for a refresh token and
+   stores that encrypted. It is used for one thing: to give the authorization back to Apple
+   when the account is deleted. It is never sent to the app.
+6. That step cannot fail a sign-in. When the code is missing, the Apple key or the encryption
+   key is not set, or Apple refuses the code, the user is signed in all the same, nothing is
+   stored, and the server logs a warning without the code or any token.
 
 ### Device
 
@@ -178,6 +186,18 @@ event with `deletedAt` set. Deleting again changes nothing.
 4. `limit` is 1 to 1000 (default 500). While `hasMore` is true, pull again at once.
 5. The app also gets back the events it pushed itself. Applying them again is harmless.
 
+### Delete account
+
+`DELETE /api/account` answers `204` and cannot be undone. In this order:
+
+1. For each member with a stored Apple refresh token, the server revokes it at
+   `https://appleid.apple.com/auth/revoke`. That ends the user's Sign in with Apple
+   authorization for the app, as Apple requires of apps that offer account deletion.
+2. The server deletes the family and every row that belongs to it.
+
+A revoke that fails (Apple refuses, the network fails, a key is missing) is logged without
+the token, and the account is deleted all the same.
+
 ## Database
 
 | Thing | Where |
@@ -196,6 +216,9 @@ Rules:
    number of the family under a row lock. Sync depends on that order.
 4. **Sessions.** A device token is random and opaque. The `device` row holds its SHA-256.
    Deleting the row signs the device out.
+5. **Stored secrets** go through [`lib/crypto.ts`](lib/crypto.ts): AES-256-GCM with the key
+   from `ENCRYPTION_KEY`, each value bound to its row and column. Today that is the member's
+   Apple refresh token (`member.apple_refresh_token_encrypted`).
 
 ### Environment
 
@@ -203,7 +226,16 @@ Rules:
 |---|---|
 | `DATABASE_URL` | Postgres connection string for the app. On Neon: the pooled one. Without it the API answers 503. |
 | `DATABASE_URL_UNPOOLED` | Direct (not pooled) connection string, used only for migrations. On Vercel: set for **Production only**. |
-| `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. |
+| `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. It is also the client id for Apple's token and revoke calls. |
+| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account. |
+| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. |
+| `APPLE_PRIVATE_KEY` | The whole text of that key's `.p8` file, with the BEGIN and END lines. |
+| `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). |
+
+The last four are optional as a group. Without the three Apple key variables, or without
+`ENCRYPTION_KEY`, sign-in works and no refresh token is stored, so delete account cannot
+revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
+delete account then still removes the data and logs that it could not revoke.
 
 See [`.env.example`](.env.example). For `pnpm dev`, put the values in `.env.local`.
 
@@ -258,7 +290,8 @@ migrations applied) and a fixed clock.
    ```
 
 3. Apple is replaced by a local signing key ([`test/harness.ts`](test/harness.ts)). The
-   token checks themselves are the real code.
+   token checks themselves are the real code. Apple's token and revoke endpoints are
+   replaced by a stand-in that records its calls.
 4. Tests cannot use the network: `fetch` throws.
 
 ## Deploy
