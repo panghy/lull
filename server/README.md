@@ -10,7 +10,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 
 | Route | What it does |
 |---|---|
-| `GET /api/health` | `{ ok, service, commit, db }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `unconfigured` (no `DATABASE_URL`) or `error`. |
+| `GET /api/health` | `{ ok, service, commit, db }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. |
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
@@ -248,6 +248,10 @@ only when both are true:
 
 1. The build is a Vercel **production** build (`VERCEL_ENV=production`).
 2. `DATABASE_URL_UNPOOLED` is set.
+
+A production build that skips the migration (no `DATABASE_URL_UNPOOLED`) says so in the build
+log, and `/api/health` then reports `"db": "outdated"`, or `"error"` for a database that was
+never migrated.
 
 In a preview build, in CI and on your machine it does nothing, whatever URLs are set. A
 preview build can see the production database, and a branch must not change its schema
