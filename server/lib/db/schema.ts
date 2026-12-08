@@ -1,0 +1,306 @@
+/**
+ * The data model (spec 5.5), without Invite and Attachment.
+ *
+ * Rules for this file:
+ * 1. Every table that holds family data must reach `family` through ON DELETE CASCADE
+ *    foreign keys, so deleting the family row deletes the account. `test/schema.test.ts`
+ *    fails for a table that does not.
+ * 2. Small closed sets (status, kind, source) are `text` columns typed with a union here and
+ *    checked at the API boundary, so a new value needs no migration.
+ * 3. After a change run `pnpm db:generate` and commit the new file in `drizzle/`.
+ */
+import {
+  bigint,
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+export type ReasoningLevel = "off" | "low" | "medium" | "high";
+export type DevicePlatform = "iphone" | "watch";
+export type ApnsEnvironment = "production" | "sandbox";
+export type FeedingType = "breast" | "formula" | "solids";
+export type EventType =
+  | "sleep"
+  | "feed_breast"
+  | "feed_bottle"
+  | "diaper"
+  | "cue"
+  | "stir"
+  | "decision"
+  | "note"
+  | "status";
+export type EventSource = "tap" | "chat" | "watch" | "siri" | "widget" | "import" | "model";
+
+const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const createdAt = () => timestamptz("created_at").notNull().defaultNow();
+
+export const family = pgTable("family", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** AES-256-GCM ciphertext of the family's OpenRouter key. Never sent to the app. */
+  openrouterKeyEncrypted: text("openrouter_key_encrypted"),
+  model: text("model"),
+  reasoningLevel: text("reasoning_level").$type<ReasoningLevel>().notNull().default("medium"),
+  /** IANA name, for example "Europe/Amsterdam". */
+  timeZone: text("time_zone").notNull().default("UTC"),
+  /**
+   * Counts event writes in this family. Each event write takes the next value under a lock on
+   * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
+   */
+  rev: bigint("rev", { mode: "number" }).notNull().default(0),
+  createdAt: createdAt(),
+});
+
+export const member = pgTable(
+  "member",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => family.id, { onDelete: "cascade" }),
+    displayName: text("display_name"),
+    /** The `sub` of the Apple identity token. Null for a member who joins another way later. */
+    appleSub: text("apple_sub"),
+    role: text("role").$type<"caregiver">().notNull().default("caregiver"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("member_apple_sub_key").on(t.appleSub),
+    index("member_family_idx").on(t.familyId),
+  ],
+);
+
+/** One signed-in app install. The row is the session: deleting it signs the device out. */
+export const device = pgTable(
+  "device",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => member.id, { onDelete: "cascade" }),
+    /** SHA-256 hex of the device token. The token itself is never stored. */
+    tokenHash: text("token_hash").notNull(),
+    apnsToken: text("apns_token"),
+    apnsEnvironment: text("apns_environment")
+      .$type<ApnsEnvironment>()
+      .notNull()
+      .default("production"),
+    liveActivityStartToken: text("live_activity_start_token"),
+    platform: text("platform").$type<DevicePlatform>().notNull().default("iphone"),
+    appBuild: text("app_build"),
+    /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
+    toolManifest: jsonb("tool_manifest").$type<string[]>().notNull().default([]),
+    createdAt: createdAt(),
+    lastSeenAt: timestamptz("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("device_token_hash_key").on(t.tokenHash),
+    uniqueIndex("device_apns_token_key").on(t.apnsToken),
+    index("device_member_idx").on(t.memberId),
+  ],
+);
+
+export const baby = pgTable(
+  "baby",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => family.id, { onDelete: "cascade" }),
+    /** Null until onboarding fills the profile in. */
+    name: text("name"),
+    birthDate: date("birth_date", { mode: "string" }),
+    dueDate: date("due_date", { mode: "string" }),
+    feedingTypes: jsonb("feeding_types").$type<FeedingType[]>().notNull().default([]),
+    createdAt: createdAt(),
+  },
+  (t) => [index("baby_family_idx").on(t.familyId)],
+);
+
+export const importJob = pgTable(
+  "import_job",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => family.id, { onDelete: "cascade" }),
+    sourceGuess: text("source_guess").$type<"napper" | "huckleberry" | "other">(),
+    fileHash: text("file_hash").notNull(),
+    rowCount: integer("row_count"),
+    mapping: jsonb("mapping"),
+    estimateUsd: numeric("estimate_usd", { precision: 12, scale: 6 }),
+    actualUsd: numeric("actual_usd", { precision: 12, scale: 6 }),
+    status: text("status")
+      .$type<"estimating" | "awaiting_confirm" | "running" | "review" | "committed" | "undone">()
+      .notNull(),
+    stats: jsonb("stats"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("import_job_family_idx").on(t.familyId)],
+);
+
+export const event = pgTable(
+  "event",
+  {
+    /** Made by the client, so a repeated push is the same row. */
+    id: uuid("id").primaryKey(),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    type: text("type").$type<EventType>().notNull(),
+    startAt: timestamptz("start_at").notNull(),
+    endAt: timestamptz("end_at"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    source: text("source").$type<EventSource>().notNull().default("tap"),
+    importJobId: uuid("import_job_id").references(() => importJob.id, { onDelete: "set null" }),
+    memberId: uuid("member_id").references(() => member.id, { onDelete: "set null" }),
+    /** When the server first stored the event. */
+    createdAt: createdAt(),
+    /** The writer's clock, never later than the server's. The last write wins on this. */
+    updatedAt: timestamptz("updated_at").notNull(),
+    /** Set on delete. The row stays so sync can tell the app. */
+    deletedAt: timestamptz("deleted_at"),
+    /**
+     * The family's `rev` at the last write to this row. No default on purpose: code that
+     * inserts an event without going through lib/events/store.ts does not compile.
+     */
+    rev: bigint("rev", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("event_baby_rev_idx").on(t.babyId, t.rev),
+    index("event_baby_start_idx").on(t.babyId, t.startAt),
+  ],
+);
+
+export const profileFact = pgTable(
+  "profile_fact",
+  {
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    value: jsonb("value").notNull(),
+    source: text("source").$type<"onboarding" | "model" | "user">().notNull(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.babyId, t.key] })],
+);
+
+export const plan = pgTable(
+  "plan",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    /** Plan rows. Sleep rows carry the gradient (spec 5.6). */
+    rows: jsonb("rows").notNull(),
+    trigger: text("trigger").notNull(),
+    model: text("model"),
+    reasoning: text("reasoning").$type<ReasoningLevel>(),
+    status: text("status").$type<"fresh" | "shifted" | "flagged">().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("plan_baby_created_idx").on(t.babyId, t.createdAt)],
+);
+
+export const question = pgTable(
+  "question",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    /** One to three questions: text, options, allow_text. */
+    questions: jsonb("questions").notNull(),
+    askedAt: timestamptz("asked_at").notNull(),
+    expiresAt: timestamptz("expires_at").notNull(),
+    status: text("status").$type<"open" | "done" | "expired" | "replaced">().notNull(),
+    /** Per question: option, text or skipped. */
+    answers: jsonb("answers"),
+    answeredBy: uuid("answered_by").references(() => member.id, { onDelete: "set null" }),
+  },
+  (t) => [index("question_baby_status_idx").on(t.babyId, t.status)],
+);
+
+export const nudge = pgTable(
+  "nudge",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => plan.id, { onDelete: "cascade" }),
+    fireAt: timestamptz("fire_at").notNull(),
+    kind: text("kind").notNull(),
+    text: text("text").notNull(),
+    qstashId: text("qstash_id"),
+    status: text("status").notNull(),
+  },
+  (t) => [index("nudge_plan_idx").on(t.planId)],
+);
+
+export const chatMessage = pgTable(
+  "chat_message",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    /** Null for server turns. */
+    memberId: uuid("member_id").references(() => member.id, { onDelete: "set null" }),
+    kind: text("kind")
+      .$type<
+        "parent" | "model_text" | "trigger" | "tool_call" | "tool_result" | "receipt" | "summary"
+      >()
+      .notNull(),
+    visible: boolean("visible").notNull(),
+    content: jsonb("content").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("chat_message_baby_created_idx").on(t.babyId, t.createdAt)],
+);
+
+export const llmCall = pgTable(
+  "llm_call",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => family.id, { onDelete: "cascade" }),
+    memberId: uuid("member_id").references(() => member.id, { onDelete: "set null" }),
+    purpose: text("purpose")
+      .$type<"plan" | "chat" | "onboarding" | "import_map" | "import_rows" | "compact" | "upload">()
+      .notNull(),
+    model: text("model").notNull(),
+    reasoning: text("reasoning").$type<ReasoningLevel>(),
+    promptTokens: integer("prompt_tokens"),
+    completionTokens: integer("completion_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    /** From OpenRouter, or an estimate when `estimated` is true. */
+    costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
+    estimated: boolean("estimated").notNull().default(false),
+    latencyMs: integer("latency_ms"),
+    outcome: text("outcome"),
+    generationId: text("generation_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("llm_call_family_created_idx").on(t.familyId, t.createdAt)],
+);
+
+/** Cache of OpenRouter `/models` prices. Holds no family data. */
+export const modelPrice = pgTable("model_price", {
+  modelId: text("model_id").primaryKey(),
+  promptPrice: numeric("prompt_price", { precision: 18, scale: 12 }),
+  completionPrice: numeric("completion_price", { precision: 18, scale: 12 }),
+  reasoningPrice: numeric("reasoning_price", { precision: 18, scale: 12 }),
+  fetchedAt: timestamptz("fetched_at").notNull(),
+});

@@ -1,0 +1,333 @@
+import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { sql } from "drizzle-orm";
+import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
+import { afterAll, beforeAll, beforeEach } from "vitest";
+
+import { APPLE_ISSUER, createAppleVerifier, type AppleVerifier } from "@/lib/auth/apple";
+import type { Db } from "@/lib/db/client";
+import * as schema from "@/lib/db/schema";
+import { setDepsForTests } from "@/lib/deps";
+
+export const MIGRATIONS_FOLDER = path.resolve(import.meta.dirname, "../drizzle");
+
+/** Tables that hold no family data. Deleting an account leaves them alone. */
+export const GLOBAL_TABLES = ["model_price"];
+export const TEST_AUDIENCE = "baby.lull.app";
+
+/** The fixed "now" every API test starts from. */
+export const BASE_NOW = "2026-12-08T12:00:00.000Z";
+
+export interface TestDb {
+  db: Db;
+  /** Which driver backs this database. */
+  driver: "pglite" | "pg";
+  /** Removes every row and keeps the schema. */
+  reset(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * A fresh database with every migration applied.
+ *
+ * Default: PGlite, an in-process Postgres, so tests need no services.
+ * With TEST_DATABASE_URL set (CI): a new database on that Postgres server through `pg`,
+ * the driver production uses.
+ */
+export async function createTestDb(): Promise<TestDb> {
+  const adminUrl = process.env.TEST_DATABASE_URL;
+  if (adminUrl) {
+    return createPgTestDb(adminUrl);
+  }
+
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+  const client = new PGlite();
+  const db = drizzle(client, { schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+
+  return {
+    db,
+    driver: "pglite",
+    reset: () => truncateAll(db),
+    close: () => client.close(),
+  };
+}
+
+async function createPgTestDb(adminUrl: string): Promise<TestDb> {
+  const { Pool } = await import("pg");
+  const { drizzle } = await import("drizzle-orm/node-postgres");
+  const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+
+  const name = `lull_test_${randomUUID().replaceAll("-", "")}`;
+  const admin = new Pool({ connectionString: adminUrl, max: 1 });
+  await admin.query(`CREATE DATABASE ${name}`);
+
+  const url = new URL(adminUrl);
+  url.pathname = `/${name}`;
+  const pool = new Pool({ connectionString: url.toString(), max: 5 });
+  const db = drizzle(pool, { schema });
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+
+  return {
+    db,
+    driver: "pg",
+    reset: () => truncateAll(db),
+    close: async () => {
+      await pool.end();
+      await dropDatabase(admin, name);
+      await admin.end();
+    },
+  };
+}
+
+/**
+ * Drops a test database. After `pool.end()` the server may need a moment to close the
+ * sessions, and DROP fails while one is open, so this retries. It does not use
+ * `WITH (FORCE)`: killing a session that is still closing raises an error in the client.
+ */
+async function dropDatabase(admin: { query(text: string): Promise<unknown> }, name: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+      return;
+    } catch (error) {
+      if (attempt >= 50) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
+async function truncateAll(db: Db): Promise<void> {
+  const tables = await listTables(db);
+  if (tables.length === 0) return;
+  await db.execute(
+    sql.raw(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`),
+  );
+}
+
+/** Every application table in the public schema. */
+export async function listTables(db: Db): Promise<string[]> {
+  const result = await db.execute<{ tablename: string }>(
+    sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
+  );
+  return rowsOf<{ tablename: string }>(result).map((r) => r.tablename);
+}
+
+/** Row count per application table. */
+export async function countRows(db: Db): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const table of await listTables(db)) {
+    const result = await db.execute<{ n: number }>(
+      sql.raw(`SELECT count(*)::int AS n FROM "${table}"`),
+    );
+    counts[table] = rowsOf<{ n: number }>(result)[0]?.n ?? 0;
+  }
+  return counts;
+}
+
+/** `db.execute` returns `{ rows }` on both drivers; this keeps the cast in one place. */
+export function rowsOf<T>(result: unknown): T[] {
+  return (result as { rows: T[] }).rows;
+}
+
+export interface FakeApple {
+  verifier: AppleVerifier;
+  /** Signs an identity token the verifier accepts, unless a claim is overridden. */
+  token(claims?: FakeAppleClaims): Promise<string>;
+}
+
+export interface FakeAppleClaims {
+  sub?: string | null;
+  iss?: string;
+  aud?: string;
+  /** The raw nonce the app made. The token carries its SHA-256 hex, as Apple's does. */
+  nonce?: string;
+  /** Seconds from the test's "now". Negative for an expired token. */
+  expiresIn?: number;
+  now?: Date;
+}
+
+export function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+/**
+ * Apple, for tests: a local RSA key in place of Apple's published keys. The verifier under
+ * test is the real one; only the key set is swapped.
+ */
+export async function createFakeApple(clock: () => Date): Promise<FakeApple> {
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "RS256", use: "sig" };
+  const jwks = createLocalJWKSet({ keys: [jwk] });
+
+  return {
+    verifier: createAppleVerifier({ jwks, audiences: [TEST_AUDIENCE], now: clock }),
+    async token(claims = {}) {
+      const now = Math.floor((claims.now ?? clock()).getTime() / 1000);
+      const jwt = new SignJWT({
+        ...(claims.nonce === undefined ? {} : { nonce: sha256Hex(claims.nonce) }),
+        email: "relay@privaterelay.appleid.com",
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "test-key" })
+        .setIssuer(claims.iss ?? APPLE_ISSUER)
+        .setAudience(claims.aud ?? TEST_AUDIENCE)
+        .setIssuedAt(now)
+        .setExpirationTime(now + (claims.expiresIn ?? 600));
+      if (claims.sub !== null) {
+        jwt.setSubject(claims.sub ?? "apple-sub-1");
+      }
+      return jwt.sign(privateKey);
+    },
+  };
+}
+
+type Handler = (
+  request: Request,
+  // Each route narrows its own params; the dispatcher below fills them from the path.
+  context: { params: Promise<any> },
+) => Response | Promise<Response>;
+
+type RouteModule = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", Handler>>;
+
+/** Mirrors the files under `app/api`. A test fails loudly when a path has no route here. */
+const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModule> }[] = [
+  { pattern: /^\/api\/health$/, params: [], load: () => import("@/app/api/health/route") },
+  { pattern: /^\/api\/auth\/apple$/, params: [], load: () => import("@/app/api/auth/apple/route") },
+  {
+    pattern: /^\/api\/auth\/signout$/,
+    params: [],
+    load: () => import("@/app/api/auth/signout/route"),
+  },
+  { pattern: /^\/api\/device$/, params: [], load: () => import("@/app/api/device/route") },
+  { pattern: /^\/api\/baby$/, params: [], load: () => import("@/app/api/baby/route") },
+  { pattern: /^\/api\/events$/, params: [], load: () => import("@/app/api/events/route") },
+  {
+    pattern: /^\/api\/events\/([^/]+)$/,
+    params: ["id"],
+    load: () => import("@/app/api/events/[id]/route"),
+  },
+  { pattern: /^\/api\/sync$/, params: [], load: () => import("@/app/api/sync/route") },
+  { pattern: /^\/api\/account$/, params: [], load: () => import("@/app/api/account/route") },
+];
+
+export interface ApiResponse<T = any> {
+  status: number;
+  body: T;
+  headers: Headers;
+}
+
+export interface RequestOptions {
+  token?: string;
+  body?: unknown;
+  /** Sent as the body without JSON encoding. */
+  rawBody?: string;
+  headers?: Record<string, string>;
+}
+
+/** Calls the route handlers the way Next.js does, without a network socket. */
+export async function request(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  pathAndQuery: string,
+  options: RequestOptions = {},
+): Promise<ApiResponse> {
+  const url = new URL(pathAndQuery, "http://lull.test");
+  const route = ROUTES.find((r) => r.pattern.test(url.pathname));
+  if (!route) throw new Error(`no route for ${url.pathname}`);
+
+  const match = route.pattern.exec(url.pathname)!;
+  const params: Record<string, string> = {};
+  route.params.forEach((name, i) => {
+    params[name] = decodeURIComponent(match[i + 1]!);
+  });
+
+  const handler = (await route.load())[method];
+  if (!handler) {
+    return { status: 405, body: null, headers: new Headers() };
+  }
+
+  const headers = new Headers(options.headers);
+  if (options.token) headers.set("authorization", `Bearer ${options.token}`);
+  let body: string | undefined;
+  if (options.rawBody !== undefined) {
+    body = options.rawBody;
+  } else if (options.body !== undefined) {
+    body = JSON.stringify(options.body);
+    headers.set("content-type", "application/json");
+  }
+
+  const response = await handler(new Request(url, { method, headers, body }), {
+    params: Promise.resolve(params),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+    headers: response.headers,
+  };
+}
+
+export interface ApiTestContext {
+  db: Db;
+  driver: TestDb["driver"];
+  apple: FakeApple;
+  /** Moves the server clock. Reset to BASE_NOW before each test. */
+  setNow(iso: string): void;
+  now(): Date;
+  /** Signs in with Apple and returns the response body (token, family, member, device, baby). */
+  signIn(sub?: string, body?: Record<string, unknown>): Promise<any>;
+}
+
+/**
+ * Wires a test file to a fresh database, the fake Apple and a fixed clock.
+ * Call once at the top of a `describe`.
+ */
+export function setupApi(): ApiTestContext {
+  let testDb: TestDb | undefined;
+  let current = new Date(BASE_NOW);
+
+  const ctx: ApiTestContext = {
+    get db() {
+      if (!testDb) throw new Error("database is not ready");
+      return testDb.db;
+    },
+    get driver() {
+      if (!testDb) throw new Error("database is not ready");
+      return testDb.driver;
+    },
+    apple: undefined as unknown as FakeApple,
+    setNow(iso) {
+      current = new Date(iso);
+    },
+    now: () => new Date(current),
+    async signIn(sub = "apple-sub-1", body = {}) {
+      const identityToken = await ctx.apple.token({ sub });
+      const res = await request("POST", "/api/auth/apple", { body: { identityToken, ...body } });
+      if (res.status !== 200) {
+        throw new Error(`sign-in failed: ${res.status} ${JSON.stringify(res.body)}`);
+      }
+      return res.body;
+    },
+  };
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+    ctx.apple = await createFakeApple(ctx.now);
+    setDepsForTests({ db: testDb.db, apple: ctx.apple.verifier, now: ctx.now });
+  }, 60_000);
+
+  beforeEach(async () => {
+    current = new Date(BASE_NOW);
+    await testDb!.reset();
+  });
+
+  afterAll(async () => {
+    setDepsForTests(undefined);
+    await testDb?.close();
+  });
+
+  return ctx;
+}

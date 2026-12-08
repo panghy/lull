@@ -1,0 +1,332 @@
+/**
+ * Event writes and the sync read.
+ *
+ * Every write to `event` must go through this file. Each write locks the family row, takes
+ * the next `family.rev` values and stores them in `event.rev`. Because writers of one family
+ * run one after the other, an event with a higher rev was always committed later, so a pull
+ * "after rev N" can never miss a write. (A plain sequence or a timestamp can: a slow
+ * transaction may commit a lower value after a reader has already seen a higher one.)
+ */
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+
+import { findBaby } from "../account";
+import type { Session } from "../auth/session";
+import type { Db, Tx } from "../db/client";
+import { baby, event, family } from "../db/schema";
+import { HttpError, notFound, unauthorized } from "../http";
+import { eventJson, type EventRow } from "../serialize";
+
+import {
+  eventIdOf,
+  parseEventInput,
+  validateEventContent,
+  type EventContent,
+  type EventInput,
+  type EventPatch,
+} from "./validation";
+
+export type UpsertResult =
+  | { id: string; status: "created" | "updated" | "unchanged" | "stale"; event: EventRow }
+  | {
+      id: string;
+      status: "rejected";
+      error: { code: "invalid_event" | "id_in_use"; message: string };
+    };
+
+const ID_IN_USE = "This event id is already in use.";
+
+/**
+ * Locks the family for event writes and returns its current rev. The lock is the one an
+ * UPDATE of `rev` takes: it makes event writers of a family wait for each other, and does not
+ * block inserts of rows that only point at the family.
+ */
+async function lockFamily(tx: Tx, familyId: string): Promise<number> {
+  const [row] = await tx
+    .select({ rev: family.rev })
+    .from(family)
+    .where(eq(family.id, familyId))
+    .for("no key update");
+  // The account was deleted after this request was authenticated.
+  if (!row) throw unauthorized();
+  return row.rev;
+}
+
+function sameInstant(a: Date | null, b: Date | null): boolean {
+  return (a?.getTime() ?? null) === (b?.getTime() ?? null);
+}
+
+/** JSON text with object keys sorted, so two payloads compare by value. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : inner,
+  );
+}
+
+function sameContent(row: EventRow, next: EventContent & { deletedAt: Date | null }): boolean {
+  return (
+    row.type === next.type &&
+    sameInstant(row.startAt, next.startAt) &&
+    sameInstant(row.endAt, next.endAt) &&
+    sameInstant(row.deletedAt, next.deletedAt) &&
+    canonicalJson(row.payload) === canonicalJson(next.payload)
+  );
+}
+
+/** The writer's clock, but never ahead of the server's: a fast clock must not win forever. */
+function writeTime(clientTime: Date | undefined, now: Date): Date {
+  return clientTime && clientTime.getTime() < now.getTime() ? clientTime : now;
+}
+
+/**
+ * Stores a push from the app. Events are matched by their client UUID:
+ *
+ * - new id: stored ("created")
+ * - same content as stored: nothing is written ("unchanged"), so a repeated push adds nothing
+ * - `updatedAt` not after the stored one: nothing is written ("stale"), the stored event wins
+ * - otherwise: the stored event is replaced ("updated")
+ *
+ * One bad event is "rejected" on its own and the rest are stored, so an offline queue never
+ * gets stuck. The caller must have checked that every raw event has a UUID id.
+ */
+export async function upsertEvents(
+  db: Db,
+  session: Session,
+  rawEvents: unknown[],
+  now: Date,
+): Promise<UpsertResult[]> {
+  const parsed = rawEvents.map((raw) => ({ id: eventIdOf(raw)!, input: parseEventInput(raw) }));
+  const ids = [...new Set(parsed.map((item) => item.id))];
+
+  return db.transaction(async (tx) => {
+    let rev = await lockFamily(tx, session.familyId);
+    const babyRow = await findBaby(tx, session.familyId);
+
+    const stored = await tx
+      .select({ row: event, familyId: baby.familyId })
+      .from(event)
+      .innerJoin(baby, eq(baby.id, event.babyId))
+      .where(inArray(event.id, ids));
+    const state = new Map<string, EventRow>();
+    const foreign = new Set<string>();
+    for (const { row, familyId } of stored) {
+      if (familyId === session.familyId) state.set(row.id, row);
+      else foreign.add(row.id);
+    }
+
+    const dirty = new Set<string>();
+    const outcomes: { id: string; status: UpsertResult["status"]; message?: string }[] = [];
+    for (const { id, input } of parsed) {
+      if (!input.ok) {
+        outcomes.push({ id, status: "rejected", message: input.message });
+        continue;
+      }
+      if (foreign.has(id)) {
+        outcomes.push({ id, status: "rejected" });
+        continue;
+      }
+      const status = applyInput(state, input.value, babyRow.id, session.memberId, now);
+      if (status === "created" || status === "updated") dirty.add(id);
+      outcomes.push({ id, status });
+    }
+
+    if (dirty.size > 0) {
+      const rows = [...dirty].map((id) => ({ ...state.get(id)!, rev: ++rev }));
+      for (const row of rows) state.set(row.id, row);
+      const written = await tx
+        .insert(event)
+        .values(rows)
+        .onConflictDoUpdate({
+          target: event.id,
+          set: {
+            type: sql.raw("excluded.type"),
+            startAt: sql.raw("excluded.start_at"),
+            endAt: sql.raw("excluded.end_at"),
+            payload: sql.raw("excluded.payload"),
+            updatedAt: sql.raw("excluded.updated_at"),
+            deletedAt: sql.raw("excluded.deleted_at"),
+            rev: sql.raw("excluded.rev"),
+          },
+          // Never overwrite a row of another family, even if it appeared after the read above.
+          setWhere: sql`${event.babyId} = excluded.baby_id`,
+        })
+        .returning({ id: event.id });
+      const writtenIds = new Set(written.map((row) => row.id));
+      for (const id of dirty) {
+        if (!writtenIds.has(id)) foreign.add(id);
+      }
+      await tx.update(family).set({ rev }).where(eq(family.id, session.familyId));
+    }
+
+    return outcomes.map(({ id, status, message }): UpsertResult => {
+      if (status === "rejected" && message !== undefined) {
+        return { id, status, error: { code: "invalid_event", message } };
+      }
+      if (status === "rejected" || foreign.has(id)) {
+        return { id, status: "rejected", error: { code: "id_in_use", message: ID_IN_USE } };
+      }
+      return { id, status, event: state.get(id)! };
+    });
+  });
+}
+
+/** Applies one parsed event to the in-memory state of this push and says what happened. */
+function applyInput(
+  state: Map<string, EventRow>,
+  input: EventInput,
+  babyId: string,
+  memberId: string,
+  now: Date,
+): "created" | "updated" | "unchanged" | "stale" {
+  const current = state.get(input.id);
+  const updatedAt = writeTime(input.updatedAt, now);
+
+  if (!current) {
+    state.set(input.id, {
+      id: input.id,
+      babyId,
+      type: input.type,
+      startAt: input.startAt,
+      endAt: input.endAt,
+      payload: input.payload,
+      source: input.source ?? "tap",
+      importJobId: null,
+      memberId,
+      createdAt: now,
+      updatedAt,
+      deletedAt: input.deletedAt,
+      rev: 0,
+    });
+    return "created";
+  }
+  if (sameContent(current, input)) return "unchanged";
+  // Without a client clock the write is "now", which is never before the stored time.
+  if (input.updatedAt && updatedAt.getTime() <= current.updatedAt.getTime()) return "stale";
+
+  state.set(input.id, {
+    ...current,
+    type: input.type,
+    startAt: input.startAt,
+    endAt: input.endAt,
+    payload: input.payload,
+    updatedAt,
+    deletedAt: input.deletedAt,
+  });
+  return "updated";
+}
+
+/** Finds a live or deleted event of the caller's family. */
+async function findOwnEvent(tx: Tx, session: Session, id: string): Promise<EventRow | undefined> {
+  const [found] = await tx
+    .select({ row: event })
+    .from(event)
+    .innerJoin(baby, eq(baby.id, event.babyId))
+    .where(and(eq(event.id, id), eq(baby.familyId, session.familyId)))
+    .limit(1);
+  return found?.row;
+}
+
+async function writeEvent(
+  tx: Tx,
+  session: Session,
+  rev: number,
+  id: string,
+  changes: Partial<EventRow>,
+): Promise<EventRow> {
+  const [row] = await tx
+    .update(event)
+    .set({ ...changes, rev: rev + 1 })
+    .where(eq(event.id, id))
+    .returning();
+  await tx
+    .update(family)
+    .set({ rev: rev + 1 })
+    .where(eq(family.id, session.familyId));
+  return row!;
+}
+
+/**
+ * Edits the fields that are present. The edited event is checked as a whole. An edit that
+ * changes nothing writes nothing. An edit with an `updatedAt` that is not after the stored
+ * one is refused with a 409 that carries the stored event.
+ */
+export async function patchEvent(
+  db: Db,
+  session: Session,
+  id: string,
+  patch: EventPatch,
+  now: Date,
+): Promise<EventRow> {
+  return db.transaction(async (tx) => {
+    const rev = await lockFamily(tx, session.familyId);
+    const current = await findOwnEvent(tx, session, id);
+    if (!current || current.deletedAt) throw notFound("There is no such event.");
+
+    const next = validateEventContent({
+      type: patch.type ?? current.type,
+      startAt: patch.startAt ?? current.startAt,
+      endAt: patch.endAt === undefined ? current.endAt : patch.endAt,
+      payload: patch.payload ?? current.payload,
+    });
+    if (!next.ok) throw new HttpError(400, "invalid_request", next.message);
+    if (sameContent(current, { ...next.value, deletedAt: null })) return current;
+
+    const updatedAt = writeTime(patch.updatedAt, now);
+    if (patch.updatedAt && updatedAt.getTime() <= current.updatedAt.getTime()) {
+      throw new HttpError(409, "stale", "The stored event is newer than this edit.", {
+        event: eventJson(current),
+      });
+    }
+    return writeEvent(tx, session, rev, id, { ...next.value, updatedAt });
+  });
+}
+
+/** Marks an event deleted. Deleting it again changes nothing. */
+export async function deleteEvent(
+  db: Db,
+  session: Session,
+  id: string,
+  now: Date,
+): Promise<EventRow> {
+  return db.transaction(async (tx) => {
+    const rev = await lockFamily(tx, session.familyId);
+    const current = await findOwnEvent(tx, session, id);
+    if (!current) throw notFound("There is no such event.");
+    if (current.deletedAt) return current;
+    return writeEvent(tx, session, rev, id, { deletedAt: now, updatedAt: now });
+  });
+}
+
+export interface ChangePage {
+  events: EventRow[];
+  /** Pass as `since` on the next pull. */
+  cursor: number;
+  hasMore: boolean;
+}
+
+/**
+ * The family's events written after `since`, oldest write first. Deleted events are included
+ * with `deletedAt` set, so the app can drop them.
+ */
+export async function listChanges(
+  db: Db,
+  familyId: string,
+  since: number,
+  limit: number,
+): Promise<ChangePage> {
+  const rows = await db
+    .select({ row: event })
+    .from(event)
+    .innerJoin(baby, eq(baby.id, event.babyId))
+    .where(and(eq(baby.familyId, familyId), gt(event.rev, since)))
+    .orderBy(asc(event.rev))
+    .limit(limit + 1);
+
+  const events = rows.slice(0, limit).map(({ row }) => row);
+  return {
+    events,
+    cursor: events.at(-1)?.rev ?? since,
+    hasMore: rows.length > limit,
+  };
+}

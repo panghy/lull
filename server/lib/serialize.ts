@@ -1,0 +1,57 @@
+import type { baby, device, event, family, member } from "./db/schema";
+
+/** How rows look in API responses. Keep these in step with the tables in server/README.md. */
+
+export function familyJson(row: typeof family.$inferSelect) {
+  return {
+    id: row.id,
+    timeZone: row.timeZone,
+    model: row.model,
+    reasoningLevel: row.reasoningLevel,
+    /** The key itself never leaves the server. */
+    hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
+  };
+}
+
+export function memberJson(row: typeof member.$inferSelect) {
+  return { id: row.id, displayName: row.displayName, role: row.role };
+}
+
+export function deviceJson(row: typeof device.$inferSelect) {
+  return {
+    id: row.id,
+    platform: row.platform,
+    appBuild: row.appBuild,
+    toolManifest: row.toolManifest,
+    apnsToken: row.apnsToken,
+    apnsEnvironment: row.apnsEnvironment,
+  };
+}
+
+export function babyJson(row: typeof baby.$inferSelect) {
+  return {
+    id: row.id,
+    name: row.name,
+    birthDate: row.birthDate,
+    dueDate: row.dueDate,
+    feedingTypes: row.feedingTypes,
+  };
+}
+
+export type EventRow = typeof event.$inferSelect;
+
+export function eventJson(row: EventRow) {
+  return {
+    id: row.id,
+    babyId: row.babyId,
+    memberId: row.memberId,
+    type: row.type,
+    startAt: row.startAt.toISOString(),
+    endAt: row.endAt?.toISOString() ?? null,
+    payload: row.payload,
+    source: row.source,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    deletedAt: row.deletedAt?.toISOString() ?? null,
+  };
+}
