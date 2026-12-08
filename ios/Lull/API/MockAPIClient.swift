@@ -33,6 +33,10 @@ final class MockAPIClient: APIClient {
     /// Runs inside the call, before it answers: lets a test change the app while a request is in flight.
     var onPut: (() async -> Void)?
     var onSnapshot: (() async -> Void)?
+    var onSend: (() async -> Void)?
+    var onSettings: (() async -> Void)?
+    /// The next PUT is stored by the server, then fails with this error (the response was lost).
+    var putStoredThenFail: APIError?
     private(set) var putCount = 0
     private(set) var deleteCalls: [String] = []
     private(set) var snapshotCount = 0
@@ -132,6 +136,7 @@ final class MockAPIClient: APIClient {
         if let err = rejectPut(e) { throw err }
         if let onPut { await onPut() }
         events[e.id] = e
+        if let err = putStoredThenFail { putStoredThenFail = nil; throw err }
         if undecodablePut { throw APIError.undecodable }
         plan.status = "fresh"
         var line: String?
@@ -167,7 +172,8 @@ final class MockAPIClient: APIClient {
     }
 
     func sendChat(_ text: String) async throws -> ChatTurn {
-        try check()
+        if let onSend { await onSend() }
+        try gate("chat")
         let now = clock()
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
@@ -235,16 +241,17 @@ final class MockAPIClient: APIClient {
                                 ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
                                 ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
     }
-    func settings() async throws -> SettingsDTO { try check(); return settingsDTO() }
+    func settings() async throws -> SettingsDTO { try gate("settings"); return settingsDTO() }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
-        try check()
+        if let onSettings { await onSettings() }
+        try gate("settings")
         if let model { self.model = model }
         if let reasoning { self.reasoning = reasoning }
         return settingsDTO()
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try check(); self.key = key; return settingsDTO() }
     func debugCalls() async throws -> [DebugCall] {
-        try check()
+        try gate("settings")
         return (0..<6).map { i in
             DebugCall(id: "c\(i)", createdAt: clock().addingTimeInterval(Double(-i) * 600), purpose: i % 3 == 0 ? "chat" : "plan",
                       model: model, totalTokens: 2400 + i * 130, costUsd: 0.004 + Double(i) * 0.0007, latencyMs: 3100 + i * 210,

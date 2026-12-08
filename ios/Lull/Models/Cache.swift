@@ -14,6 +14,9 @@ final class CachedEvent {
     /// Logged on this phone and not yet accepted by the server. Deleting it then needs no request.
     /// Defaults to false so rows cached before this field existed are treated as known to the server.
     var localOnly: Bool = false
+    /// A PUT for this event was put on the wire. Once true, the server may have it (a timeout or a 5xx proves
+    /// nothing), so a delete must be sent. Defaults to false for rows cached before this field existed.
+    var maybeOnServer: Bool = false
 
     init(_ e: EventDTO, localOnly: Bool = false) {
         id = e.id; type = e.type; start = e.start; end = e.end

@@ -46,6 +46,8 @@ final class AppEnvironment {
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
+        let st = store
+        registrar.onUnauthorized = { st.expireSession() }
     }
 
     func registerPush(token: Data) {

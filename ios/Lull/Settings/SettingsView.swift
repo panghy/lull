@@ -7,27 +7,39 @@ final class SettingsModel {
     var error: String?
     var saving = false
     let api: APIClient
-    init(api: APIClient) { self.api = api }
+    let store: AppStore
+    init(api: APIClient, store: AppStore? = nil) { self.api = api; self.store = store ?? AppEnvironment.shared.store }
 
     func load() async {
-        do { settings = try await api.settings() } catch { if !expired(error) { self.error = "Could not load settings." } }
+        let e = store.currentEpoch
+        do { settings = try await api.settings() } catch { if !expired(error, epoch: e) { self.error = "Could not load settings." } }
     }
-    /// A 401 signs the app out, like everywhere else.
-    private func expired(_ error: Error) -> Bool {
+    /// A 401 signs the app out, like everywhere else, unless it answers a request from an older session.
+    private func expired(_ error: Error, epoch: Int) -> Bool {
         guard (error as? APIError) == .unauthorized else { return false }
-        AppEnvironment.shared.store.expireSession()
+        store.handleUnauthorized(epoch: epoch)
         return true
     }
-    func loadCalls() async { calls = Array(((try? await api.debugCalls()) ?? []).prefix(50)) }
+    func loadCalls() async {
+        let e = store.currentEpoch
+        do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }
+    }
     func setModel(_ id: String) async {
         let id = id.trimmingCharacters(in: .whitespaces); guard !id.isEmpty else { return }
-        if let s = try? await api.updateSettings(model: id, reasoning: nil) { settings = s }
+        let e = store.currentEpoch
+        do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s } }
+        catch { _ = expired(error, epoch: e) }
     }
-    func setReasoning(_ r: String) async { if let s = try? await api.updateSettings(model: nil, reasoning: r) { settings = s } }
+    func setReasoning(_ r: String) async {
+        let e = store.currentEpoch
+        do { let s = try await api.updateSettings(model: nil, reasoning: r); if store.currentEpoch == e { settings = s } }
+        catch { _ = expired(error, epoch: e) }
+    }
     func setKey(_ k: String) async {
         saving = true; defer { saving = false }
+        let e = store.currentEpoch
         do { settings = try await api.setKey(k.trimmingCharacters(in: .whitespacesAndNewlines)); error = nil }
-        catch { if !expired(error) { self.error = "That key was not accepted." } }
+        catch { if !expired(error, epoch: e) { self.error = "That key was not accepted." } }
     }
 }
 

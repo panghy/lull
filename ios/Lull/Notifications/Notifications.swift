@@ -83,6 +83,8 @@ final class LocalNudges {
         var slept: [String: EventDTO] = [:]
         for s in events where s.type == EventKind.sleep && !s.deleted {
             guard let r = HomeModel.nearestSleepRow(to: s.start, rows: rows) else { continue }
+            // A short or far-off sleep that has ended is not this row's nap: its nudges stay.
+            if let end = s.end, !PlanShift.isNap(start: s.start, end: end, row: r) { continue }
             if let prev = slept[r.id], prev.start > s.start { continue }
             slept[r.id] = s
         }
@@ -159,6 +161,10 @@ final class DeviceRegistrar {
     private var build = "0"
     private(set) var registered = false
     private var inFlight = false
+    /// Bumped by `reset()`: an answer to a request from the old session is ignored.
+    private var generation = 0
+    /// Called when the server answers 401 to a registration of the current session.
+    var onUnauthorized: (() -> Void)?
 
     init(api: APIClient) { self.api = api }
 
@@ -174,13 +180,16 @@ final class DeviceRegistrar {
     }
 
     /// After sign-out: the next account must register again.
-    func reset() { registered = false; token = nil }
+    func reset() { registered = false; token = nil; generation += 1 }
 
     private func attempt() async {
         guard let token, !inFlight else { return }
         inFlight = true
         defer { inFlight = false }
-        do { try await api.registerDevice(apnsToken: token, build: build); registered = true } catch {}
+        let gen = generation
+        do { try await api.registerDevice(apnsToken: token, build: build); if gen == generation { registered = true } }
+        catch let e as APIError where e == .unauthorized { if gen == generation { onUnauthorized?() } }
+        catch {}
     }
 }
 
@@ -217,6 +226,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        // An alert push while the app is open does not reach didReceiveRemoteNotification unless it carries
+        // content-available, so pull here too (refresh() shares one request between callers).
+        let env = AppEnvironment.shared
+        env.session.reloadIfNeeded()
+        if env.session.token != nil { Task { await env.store.refresh(timeout: 20) } }
+        return [.banner, .sound, .list]
     }
 }

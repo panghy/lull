@@ -43,6 +43,8 @@ Push (APNs alert): `category` is `WAKE`, `PUT_DOWN` or `DREAM_FEED`. Action ids 
 nudges; the app's local backups use ids prefixed `local.` and are cleared after every successful sync.
 Optional custom keys `decisionId` and `sleepId` in the push payload are copied into the `decision` event the action
 writes. With `sleepId`, "Waking now" ends only that sleep. Before acting, the app pulls state for up to 5 s.
+Send `content-available: 1` with every alert push (and `apns-push-type: alert`): the app then pulls state when the push
+arrives while it is running or in the background. The app also pulls when an alert is shown while it is open.
 
 How the app treats responses to queued writes (`PUT`/`DELETE /events/{id}`), independent of the routes:
 
@@ -50,6 +52,12 @@ How the app treats responses to queued writes (`PUT`/`DELETE /events/{id}`), ind
 - `DELETE` answered 404 or 410 counts as done.
 - Other 4xx except 408, 425 and 429: the write is dropped (the server will never take it) and the parent sees a note.
   An event the server never accepted is then removed from the phone too.
-- 401 signs the app out and clears the cache. Offline, 5xx, 408, 425 and 429: the write stays queued for the next sync.
+- 401 signs the app out and clears the cache; the sign-in screen says how many unsent changes were lost.
+  Offline: the queue stops until the next sync. 5xx, 408, 425 and 429: the write stays queued and later writes for other
+  events still go out; the next sync tries it again.
+- A pull does not wait for the queue to be empty. Events with a queued write keep their local copy, and so does an event
+  written on the phone while the pull was out. The plan from such a pull is not applied until the queue is empty.
+- A `DELETE` is skipped only if no `PUT` for that event was ever sent. After a `PUT` that timed out or got a 5xx, the
+  app sends the `DELETE`, because the server may have stored the event.
 - A pull treats the server copy as current for every event without a queued write. Deletes arrive as `deleted: true`;
   an event missing from a pull is kept.

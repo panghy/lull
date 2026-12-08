@@ -51,17 +51,33 @@ enum Keychain {
     }
 }
 
+/// Where the session token is kept. The Keychain in the app; a fake in tests.
+protocol TokenVault {
+    @discardableResult func set(_ value: String?, for account: String) -> Bool
+    func read(_ account: String) -> Keychain.Read
+}
+
+struct KeychainVault: TokenVault {
+    func set(_ value: String?, for account: String) -> Bool { Keychain.set(value, for: account) }
+    func read(_ account: String) -> Keychain.Read { Keychain.read(account) }
+}
+
 /// The device token for the API. Kept in the Keychain so it survives reinstalls of the cache.
 @Observable
 final class SessionStore {
     @ObservationIgnored private let account = "session-token"
     @ObservationIgnored private let useKeychain: Bool
+    @ObservationIgnored private let vault: TokenVault
     /// The Keychain could not be read yet (the process started before first unlock). Retried by `reloadIfNeeded()`.
     @ObservationIgnored private var unreadable = false
+    /// The last save or delete did not reach the Keychain. Retried by `reloadIfNeeded()`, so a sign-out is not
+    /// undone by an old token that comes back at the next launch.
+    @ObservationIgnored private var unsynced = false
     private var memory: String?
 
-    init(useKeychain: Bool = true) {
+    init(useKeychain: Bool = true, vault: TokenVault = KeychainVault()) {
         self.useKeychain = useKeychain
+        self.vault = vault
         if useKeychain { load() }
     }
 
@@ -70,18 +86,23 @@ final class SessionStore {
         set {
             memory = newValue
             unreadable = false
-            if useKeychain { Keychain.set(newValue, for: account) }
+            if useKeychain { unsynced = !vault.set(newValue, for: account) }
         }
     }
 
-    /// Reads the Keychain again if the first read failed. Call when the app becomes active or a
-    /// notification action arrives.
+    /// True while the Keychain does not hold what `token` says.
+    var keychainOutOfSync: Bool { unsynced }
+
+    /// Reads the Keychain again if the first read failed, and writes the token again if the last write failed.
+    /// Call when the app becomes active or a notification action arrives.
     func reloadIfNeeded() {
-        if useKeychain && unreadable && memory == nil { load() }
+        guard useKeychain else { return }
+        if unsynced { unsynced = !vault.set(memory, for: account) }
+        if unreadable && memory == nil { load() }
     }
 
     private func load() {
-        switch Keychain.read(account) {
+        switch vault.read(account) {
         case .value(let s): memory = s; unreadable = false
         case .missing: unreadable = false
         case .unavailable: unreadable = true

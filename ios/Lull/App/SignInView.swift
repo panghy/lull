@@ -19,6 +19,10 @@ struct SignInView: View {
                 }
                 .signInWithAppleButtonStyle(.white).frame(height: 56).clipShape(RoundedRectangle(cornerRadius: 16))
                 .accessibilityIdentifier("signInWithApple")
+                if let notice = env.store.expiryNotice, error == nil {
+                    Text(notice).font(Theme.ui(14)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                        .accessibilityIdentifier("expiryNotice")
+                }
                 if let error { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral) }
             }
             .padding(28)
@@ -32,6 +36,7 @@ struct SignInView: View {
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else { return }
             let s = try await env.api.signIn(identityToken: token)
             env.session.token = s.token
+            env.store.expiryNotice = nil
         } catch let e as ASAuthorizationError where e.code == .canceled {
         } catch { self.error = "Sign-in failed. Try again." }
     }

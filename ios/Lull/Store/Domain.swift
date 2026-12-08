@@ -152,10 +152,25 @@ enum PlanShift {
     /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window.
     static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date) -> PlanDTO {
         guard let row = HomeModel.nearestSleepRow(to: sleepStart, rows: plan.rows.sorted { $0.likely < $1.likely }),
+              isNap(start: sleepStart, end: t, row: row),
               let from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy,
               let to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }
-        let delta = t < from ? t.timeIntervalSince(from) : (t > to ? t.timeIntervalSince(to) : 0)
+        let raw = t < from ? t.timeIntervalSince(from) : (t > to ? t.timeIntervalSince(to) : 0)
+        // A stopgap until the model's plan arrives: never more than an hour.
+        let delta = min(maxShift, max(-maxShift, raw))
         return shift(plan, from: row.likely.addingTimeInterval(1), by: delta, exclude: row.id)
+    }
+
+    /// A finished sleep shorter than this is a failed attempt or a resettle, not the row's nap.
+    static let minNap: TimeInterval = 20 * 60
+    static let maxShift: TimeInterval = 3600
+    /// A sleep that started further than this from the row's ideal put-down time is not that row's nap.
+    static let startSlack: TimeInterval = 90 * 60
+
+    /// Whether a finished sleep counts as the nap of `row`, for the plan shift and for the backup nudges.
+    static func isNap(start: Date, end: Date, row: PlanRow) -> Bool {
+        guard end.timeIntervalSince(start) >= minNap else { return false }
+        return abs(start.timeIntervalSince(row.gradient?.idealDown ?? row.likely)) <= startSlack
     }
 
     static func shift(_ plan: PlanDTO, from: Date, by delta: TimeInterval, exclude: String? = nil) -> PlanDTO {
