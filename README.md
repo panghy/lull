@@ -32,6 +32,9 @@ pnpm install
 pnpm dev        # http://localhost:3000/api/health
 ```
 
+The tests need nothing else: they run on an in-process Postgres. To run the API itself you
+need a Postgres database; see [`server/README.md`](server/README.md#database).
+
 Before you push:
 
 ```bash
@@ -45,7 +48,8 @@ pnpm build
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push:
 
-1. `server`: install, typecheck, test, build.
+1. `server`: install, typecheck, test, build. The tests run twice: on the in-process
+   Postgres, and on a Postgres 17 service through `pg`, the driver production uses.
 2. `shared`: every file in `shared/schemas/` must be valid JSON.
 
 There is no iOS job yet. iOS builds are local Xcode archives for now.
