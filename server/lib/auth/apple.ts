@@ -77,7 +77,10 @@ function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/** `APPLE_AUDIENCES` is a comma-separated list of bundle ids. Default: the app's bundle id. */
+/**
+ * The bundle ids accepted as the token's audience, from `APPLE_BUNDLE_ID`. Several ids can be
+ * given, separated by commas (for example a development build's id). Default: the app's.
+ */
 export function appleAudiencesFromEnv(value: string | undefined): string[] {
   const audiences = (value ?? "")
     .split(",")
@@ -92,7 +95,7 @@ let defaultVerifier: AppleVerifier | undefined;
 export function getDefaultAppleVerifier(): AppleVerifier {
   defaultVerifier ??= createAppleVerifier({
     jwks: createRemoteJWKSet(new URL(APPLE_JWKS_URL)),
-    audiences: appleAudiencesFromEnv(process.env.APPLE_AUDIENCES),
+    audiences: appleAudiencesFromEnv(process.env.APPLE_BUNDLE_ID),
   });
   return defaultVerifier;
 }
