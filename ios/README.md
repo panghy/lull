@@ -19,6 +19,7 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 ```
 
 `LullTests` holds unit tests (home state, time-shift, stir ladder, offline queue, notification actions, chat receipts).
+`ReviewFixTests` holds regression tests for the review fixes (rejected writes, sign-out safety, stale notification actions, backup nudges).
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
 ## Mock server

@@ -28,7 +28,8 @@ is the proposal; any mismatch with the server is a change to `HTTPAPIClient` onl
 Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 
 - `Event`: `id, type (sleep|breast|bottle|diaper|cue|stir|decision|note|status), start, end?, payload {string: string}, source, updatedAt, deleted`.
-  Payload keys used by the app: diaper `kind`, bottle `ml` and `milk`, breast `side`, sleep `location`, cue `kind`, stir `level`, decision `choice`, note `text`, status `status`.
+  Payload keys used by the app: diaper `kind`, bottle `ml` and `milk`, breast `side`, sleep `location`, cue `kind`, stir `level`, decision `choice` (plus `decisionId`, `sleepId` and `category` when known), note `text`, status `status`.
+  A bottle logged from the Log sheet is a finished feed: `end == start` and payload `instant: "1"`.
 - `Update`: `{ plan?, statusLine?, decision?, question?, activeStatuses? }`. `decision` and `question` are replaced on every update, so omit them when none is open.
 - `Plan`: `rows[]` (`id, kind (nap|bedtime|dream_feed), earliest, likely, latest, hardLimit?, why?, gradient?`), `dayStart`, `status (fresh|shifted|flagged)`, `createdAt`.
   `gradient`: `cueFrom, idealDown, mustDownBy, canWakeFrom, shouldWakeBy, mustWakeBy, ladder[]`; ladder step `fromMin, toMin?, effort (real|light|minimal|none), steps[], limitMin?, then`.
@@ -40,3 +41,15 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 Push (APNs alert): `category` is `WAKE`, `PUT_DOWN` or `DREAM_FEED`. Action ids the app handles:
 `WAKING_NOW, TEN_MORE, LET_SLEEP, PUTTING_DOWN, NOT_TIRED, FEEDING, SKIP`. Use `apns-collapse-id` to replace pending
 nudges; the app's local backups use ids prefixed `local.` and are cleared after every successful sync.
+Optional custom keys `decisionId` and `sleepId` in the push payload are copied into the `decision` event the action
+writes. With `sleepId`, "Waking now" ends only that sleep. Before acting, the app pulls state for up to 5 s.
+
+How the app treats responses to queued writes (`PUT`/`DELETE /events/{id}`), independent of the routes:
+
+- Any 2xx removes the write from the queue, even if the body does not decode.
+- `DELETE` answered 404 or 410 counts as done.
+- Other 4xx except 408, 425 and 429: the write is dropped (the server will never take it) and the parent sees a note.
+  An event the server never accepted is then removed from the phone too.
+- 401 signs the app out and clears the cache. Offline, 5xx, 408, 425 and 429: the write stays queued for the next sync.
+- A pull treats the server copy as current for every event without a queued write. Deletes arrive as `deleted: true`;
+  an event missing from a pull is kept.
