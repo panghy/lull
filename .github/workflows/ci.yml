@@ -22,7 +22,7 @@ jobs:
     services:
       # For the second test run below. The first one needs no service.
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -46,7 +46,7 @@ jobs:
       - run: pnpm typecheck
       - name: Test (in-process Postgres)
         run: pnpm test
-      - name: Test (Postgres 17 through pg, the production driver)
+      - name: Test (Postgres 18 through pg, the production driver)
         run: pnpm test
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres

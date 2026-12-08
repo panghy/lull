@@ -49,7 +49,7 @@ pnpm build
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push:
 
 1. `server`: install, typecheck, test, build. The tests run twice: on the in-process
-   Postgres, and on a Postgres 17 service through `pg`, the driver production uses.
+   Postgres, and on a Postgres 18 service through `pg`, the driver production uses.
 2. `shared`: every file in `shared/schemas/` must be valid JSON.
 
 There is no iOS job yet. iOS builds are local Xcode archives for now.
