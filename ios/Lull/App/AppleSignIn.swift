@@ -30,6 +30,17 @@ enum AppleSignIn {
         return raw
     }
 
+    /// The phone's time zone as the server wants it: an IANA name. A zone that has none (`GMT+0100`) becomes the
+    /// `Etc/GMT` name of the same whole-hour offset, and anything else `UTC`: the server refuses the whole sign-in
+    /// for a name it does not know, and the zone cannot be changed later.
+    static func timeZoneName(for tz: TimeZone = .current) -> String {
+        if TimeZone.knownTimeZoneIdentifiers.contains(tz.identifier) { return tz.identifier }
+        let secs = tz.secondsFromGMT()
+        guard secs % 3600 == 0, abs(secs) <= 12 * 3600, secs != 0 else { return "UTC" }
+        let hours = secs / 3600
+        return hours > 0 ? "Etc/GMT-\(hours)" : "Etc/GMT+\(-hours)"
+    }
+
     /// The credential's authorization code is UTF-8 text in a `Data`.
     static func authorizationCode(from data: Data?) -> String? {
         data.flatMap { String(data: $0, encoding: .utf8) }

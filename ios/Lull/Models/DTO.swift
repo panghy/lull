@@ -294,7 +294,14 @@ struct SyncPage: Decodable {
 
 /// The result for one event of `POST /api/events`.
 struct PushResult: Decodable {
-    enum Status: String, Decodable { case created, unchanged, updated, stale, rejected }
+    /// `unknown` is a status this build does not know: the write is kept, not treated as stored.
+    enum Status: String, Decodable {
+        case created, unchanged, updated, stale, rejected, unknown
+        init(from decoder: Decoder) throws {
+            let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+            self = Status(rawValue: raw) ?? .unknown
+        }
+    }
     struct Failure: Decodable, Equatable { var code: String; var message: String? }
     var id: String
     var status: Status
@@ -313,11 +320,12 @@ struct PushResponse: Decodable {
     var update: PlanUpdate?
 }
 
-/// `DELETE /api/events/:id` answers `{ event }`.
-struct DeleteResponse: Decodable {
+/// `DELETE /api/events/:id` and `PATCH /api/events/:id` answer `{ event }`.
+struct EventResponse: Decodable {
     var event: EventDTO
     var update: PlanUpdate?
 }
+typealias DeleteResponse = EventResponse
 
 struct UndoOp: Codable, Hashable {
     /// "delete" removes `eventId`; "restore" puts `event` back.

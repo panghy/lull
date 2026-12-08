@@ -93,6 +93,9 @@ final class AppStore {
     /// Events cached by an older build have upper-case ids, `breast`/`bottle` types and string-only payloads.
     /// Bring them to the server's shape, and their queued writes with them.
     private func migrateLegacyCache() {
+        // Once: a cache written by this build is already in the new shape.
+        if blob("legacyMigrated", Bool.self) == true { return }
+        defer { saveBlob("legacyMigrated", true) }
         var changed = false
         let all = (try? context.fetch(FetchDescriptor<CachedEvent>())) ?? []
         let ids = Set(all.map(\.id))
@@ -186,8 +189,14 @@ final class AppStore {
 
     func update(_ e: EventDTO) {
         var e = e; e.updatedAt = stamp(after: cached(e.id)?.updatedAt)
-        if let c = cached(e.id) { c.apply(e) } else { context.insert(CachedEvent(e, localOnly: true)) }
-        enqueue("put", e.id)
+        // An edit of an event the server has is a PATCH, so it cannot bring back an event another phone deleted.
+        // A new event, an event the server may not have, and a restore of a deleted event are pushed with POST.
+        var kind = "put"
+        if let c = cached(e.id) {
+            if !c.localOnly && !c.tombstone { kind = "patch" }
+            c.apply(e)
+        } else { context.insert(CachedEvent(e, localOnly: true)) }
+        enqueue(kind, e.id)
         updating = true
         reloadEvents(); flushSoon()
     }
@@ -212,7 +221,9 @@ final class AppStore {
             // On the server but not in this cache (for example a chat turn whose answer never arrived).
             context.insert(CachedEvent(EventDTO(id: id, type: "unknown", start: now, updatedAt: Self.unknownClock, deleted: true)))
         }
-        enqueue("delete", id)
+        // The delete keeps its own clock: an edit or a restore queued after it gets a later one.
+        let clock = cached(id).flatMap { $0.updatedAt == Self.unknownClock ? nil : $0.updatedAt }
+        enqueue("delete", id, clock: clock)
         updating = true
         reloadEvents(); flushSoon()
         return true
@@ -223,9 +234,9 @@ final class AppStore {
     /// The clock for a change to an event, always after the event's last stamp: the server lets the newer
     /// `updatedAt` win and a tie loses, so two quick edits must not share a time.
     private func stamp(after previous: Date?) -> Date {
-        let n = now
-        if let previous, n <= previous { return previous.addingTimeInterval(0.001) }
-        return n
+        // At least a millisecond later: the wire has milliseconds, and a tie loses.
+        guard let previous else { return now }
+        return max(now, previous.addingTimeInterval(0.001))
     }
 
     private func cached(_ id: String) -> CachedEvent? {
@@ -251,14 +262,14 @@ final class AppStore {
         pendingCount = (try? context.fetchCount(FetchDescriptor<PendingOp>())) ?? 0
     }
 
-    private func enqueue(_ kind: String, _ id: String) {
+    private func enqueue(_ kind: String, _ id: String, clock: Date? = nil) {
         writeSeq += 1; touchedSeq[id] = writeSeq
         // An op reads the latest cached copy when it is sent, so one waiting op per event and kind is enough.
         // The op on the wire right now does not count: it may carry an older copy.
         let waiting = ops(for: id).contains { $0.kind == kind && !inFlightOpIDs.contains($0.id) }
         if !waiting {
             lastOpAt = max(now, lastOpAt.addingTimeInterval(0.001))
-            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt))
+            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt, clock: clock))
         }
         try? context.save()
         refreshPendingCount()
@@ -312,8 +323,8 @@ final class AppStore {
         while signedIn, epoch == myEpoch {
             let queue = allOps().filter { !skipped.contains($0.eventID) }
             guard let first = queue.first else { break }
-            if first.kind == "delete" {
-                switch await sendDelete(first, epoch: myEpoch) {
+            if first.kind == "delete" || first.kind == "patch" {
+                switch await (first.kind == "delete" ? sendDelete(first, epoch: myEpoch) : sendPatch(first, epoch: myEpoch)) {
                 case .stop: return
                 case .skip: skipped.insert(first.eventID); failure = lastFailure
                 case .done(let planGone): if planGone { needsPlan = true }
@@ -343,14 +354,21 @@ final class AppStore {
                 inFlightOpIDs = []; inFlightEventIDs = []
                 guard epoch == myEpoch else { return }
                 if let e = error as? APIError, e == .offline || e == .unauthorized { handleFailure(error); return }
-                if let e = error as? APIError, Self.isPermanent(e) {
-                    // The whole push was refused (a 400): send them one by one to find the culprit.
+                if let e = error as? APIError, Self.isRefusal(e) {
+                    // The server refused the whole push (400 or 413): send them one by one to find the culprit.
                     if batch.count > 1 { batchLimit = 1; continue }
                     dropRejected(opID: batch[0].opID, eventID: batch[0].event.id, kind: "put")
                     needsPlan = true
                     continue
                 }
                 transientFailures += 1; failure = error
+                if let e = error as? APIError, Self.isBlocked(e) {
+                    // Not the server's own answer (a firewall page, a missing route, a wrong address): keep everything.
+                    lastError = Self.blockedMessage(e)
+                    skipped.formUnion(batch.map(\.event.id))
+                    if transientFailures >= 3 { break }
+                    continue
+                }
                 if batch.count > 1 { batchLimit = 1; continue }
                 skipped.insert(batch[0].event.id)
                 if transientFailures >= 3 { break }
@@ -377,6 +395,9 @@ final class AppStore {
                 case .rejected:
                     dropRejected(opID: b.opID, eventID: id, kind: "put")
                     needsPlan = true
+                case .unknown:
+                    // A result this build does not understand: keep the write, try again later.
+                    skipped.insert(id); failure = failure ?? APIError.server(502, "unknown push status")
                 }
             }
             try? context.save()
@@ -406,7 +427,7 @@ final class AppStore {
     private func sendDelete(_ op: PendingOp, epoch myEpoch: Int) async -> DeleteOutcome {
         let opID = op.id, eventID = op.eventID
         // An event this phone never saw has no clock here: the server stamps the delete itself.
-        let known = cached(eventID)?.updatedAt
+        let known = op.clock ?? cached(eventID)?.updatedAt
         let at = known == Self.unknownClock ? nil : known
         inFlightOpIDs = [opID]; inFlightEventIDs = [eventID]
         defer { inFlightOpIDs = []; inFlightEventIDs = [] }
@@ -432,11 +453,63 @@ final class AppStore {
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
             default:
-                if Self.isNotFound(e) { remove(); return .done(needsPlan: true) } // already gone on the server
-                if Self.isPermanent(e) {
+                if Self.isEventNotFound(e) { remove(); return .done(needsPlan: true) } // already gone on the server
+                if Self.isRefusal(e) {
                     dropRejected(opID: opID, eventID: eventID, kind: "delete")
                     return .done(needsPlan: true)
                 }
+                if Self.isBlocked(e) { lastError = Self.blockedMessage(e) }
+                lastFailure = e; return .skip
+            }
+        } catch {
+            guard epoch == myEpoch else { return .stop }
+            lastFailure = error; return .skip
+        }
+    }
+
+    /// Sends one queued edit of an event the server has: `PATCH /api/events/:id`.
+    private func sendPatch(_ op: PendingOp, epoch myEpoch: Int) async -> DeleteOutcome {
+        let opID = op.id, eventID = op.eventID
+        func removeOp() {
+            if let o = self.op(withID: opID) { context.delete(o) }
+            try? context.save(); refreshPendingCount()
+        }
+        guard let c = cached(eventID), !c.tombstone else { removeOp(); return .done(needsPlan: false) } // deleted since
+        let event = c.dto
+        inFlightOpIDs = [opID]; inFlightEventIDs = [eventID]
+        defer { inFlightOpIDs = []; inFlightEventIDs = [] }
+        do {
+            let r = try await api.patchEvent(event)
+            guard epoch == myEpoch else { return .stop }
+            cached(eventID)?.localOnly = false
+            removeOp(); writeSeq += 1; markSynced()
+            if let u = r.update { return .update(u) }
+            return .done(needsPlan: false)
+        } catch let e as APIError {
+            guard epoch == myEpoch else { return .stop }
+            switch e {
+            case .undecodable: removeOp(); markSynced(); return .done(needsPlan: true) // 2xx: stored
+            case .stale(let stored):
+                // The server has a newer version of this event: it wins.
+                removeOp()
+                if ops(for: eventID).isEmpty, let c = cached(eventID) { c.apply(stored); c.localOnly = false }
+                try? context.save(); reloadEvents()
+                return .done(needsPlan: false)
+            case .offline, .unauthorized: handleFailure(e); return .stop
+            default:
+                if Self.isEventNotFound(e) {
+                    // The event is gone on the server (another phone deleted it): remove it here too, and do not
+                    // bring it back. The next pull shows the delete.
+                    for o in ops(for: eventID) { context.delete(o) }
+                    if let c = cached(eventID) { context.delete(c) }
+                    try? context.save(); refreshPendingCount(); reloadEvents()
+                    return .done(needsPlan: false)
+                }
+                if Self.isRefusal(e) {
+                    dropRejected(opID: opID, eventID: eventID, kind: "patch")
+                    return .done(needsPlan: true)
+                }
+                if Self.isBlocked(e) { lastError = Self.blockedMessage(e) }
                 lastFailure = e; return .skip
             }
         } catch {
@@ -448,10 +521,14 @@ final class AppStore {
     /// A write the server will never accept: drop it so it does not block the queue, and say so.
     private func dropRejected(opID: UUID, eventID: String, kind: String) {
         if let o = op(withID: opID) { context.delete(o) }
-        if kind == "put", let c = cached(eventID), c.localOnly {
+        if let c = cached(eventID), c.localOnly {
             // The server never had it: drop the local copy too, so the cache matches the server.
             for o in ops(for: eventID) { context.delete(o) }
             context.delete(c)
+        } else if cached(eventID) != nil {
+            // The server has this event, and the phone's copy is not what it holds. The next pull must bring the
+            // server's copy back, so start it from the beginning (a pull only returns what changed after the cursor).
+            cursor = nil; saveBlob("cursor", String?.none)
         }
         try? context.save()
         refreshPendingCount(); reloadEvents()
@@ -463,10 +540,29 @@ final class AppStore {
         return false
     }
 
-    /// 4xx other than timeout and rate limit: retrying the same request will not help.
-    static func isPermanent(_ e: APIError) -> Bool {
-        if case .server(let code, _) = e { return (400..<500).contains(code) && ![408, 425, 429].contains(code) }
+    /// 404 with the server's own `not_found` error: the event is not there (gone, or deleted).
+    /// A 404 with any other body comes from something in front of the server, or a wrong address.
+    static func isEventNotFound(_ e: APIError) -> Bool {
+        if case .server(404, let body) = e { return body.contains("\"not_found\"") }
         return false
+    }
+
+    /// The server refuses the whole request: 400 (no usable list, an id that is not a UUID) or 413 (too big).
+    /// Only these mean "the request itself is wrong"; the server refuses one event inside a 200 with `rejected`.
+    static func isRefusal(_ e: APIError) -> Bool {
+        if case .server(let code, _) = e { return code == 400 || code == 413 }
+        return false
+    }
+
+    /// Any other 4xx (not a timeout or rate limit): not the server's own answer to an event, so nothing is dropped.
+    static func isBlocked(_ e: APIError) -> Bool {
+        if case .server(let code, _) = e { return (400..<500).contains(code) && ![400, 413, 408, 425, 429].contains(code) }
+        return false
+    }
+
+    static func blockedMessage(_ e: APIError) -> String {
+        if case .server(let code, _) = e { return "Lull could not reach its server (error \(code)). Your changes are saved on this phone and will be sent later." }
+        return "Lull could not reach its server. Your changes are saved on this phone and will be sent later."
     }
 
     private func markSynced() {
@@ -598,7 +694,7 @@ final class AppStore {
         switch choice {
         case "waking_now":
             // A nudge about a specific sleep only ends that sleep, never whatever happens to be open now.
-            if let s = h.openSleep, info["sleepId"] == nil || info["sleepId"] == s.id { endOpen(s) }
+            if let s = h.openSleep, info["sleepId"] == nil || info["sleepId"]?.lowercased() == s.id { endOpen(s) }
         case "putting_down": if h.openSleep == nil { log(EventKind.sleep, payload: ["location": "crib"]) }
         case "feeding": if h.openFeed == nil { log(EventKind.breast) }
         default: break

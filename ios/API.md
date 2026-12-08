@@ -14,12 +14,13 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 | Sign in | `POST /auth/apple` `{ identityToken, nonce?, authorizationCode?, timeZone? }` | The app reads `token` and `member.id`. |
 | Pull | `GET /sync?since=<cursor>&limit=500` | `{ family, baby, events, cursor, hasMore }`. |
 | Push | `POST /events` `{ events: [1 to 500] }` | `{ results: [{ id, status, event?, error? }] }`. |
+| Edit | `PATCH /events/:id` `{ type, startAt, endAt, payload, updatedAt }` | `{ event }`; 404 `not_found` if the event is deleted or unknown, 409 `stale` with the stored `event`. |
 | Delete | `DELETE /events/:id?updatedAt=<time>` | `{ event }`; 404 unknown, 409 `stale` with the stored `event`. |
 | Register device | `PATCH /device` | `{ apnsToken, apnsEnvironment, platform, appBuild, toolManifest }`. |
 | Sign out | `POST /auth/signout` | `204`. |
 | Delete account | `DELETE /account` | `204`. |
 
-Not called yet: `PATCH /baby` (onboarding), `PATCH /events/:id` (the app pushes whole events instead).
+Not called yet: `PATCH /baby` (onboarding).
 
 ### Sign in with Apple
 
@@ -27,7 +28,9 @@ For each sign-in the app makes a random raw nonce (32 bytes, base64url) and give
 `request.nonce`. Apple puts that hash in the identity token's `nonce` claim. The app sends the raw value as `nonce` and
 the credential's authorization code (UTF-8 text) as `authorizationCode`; the server checks the nonce and may exchange the
 code (it needs it to revoke the authorization when an account is deleted). `timeZone` is the phone's IANA name, for
-example `Europe/Amsterdam`; the server uses it when it creates the family. Both nonce and code are optional: the app
+example `Europe/Amsterdam`; the server uses it when it creates the family. A phone set to a plain offset
+(`GMT+0100`) sends the `Etc/GMT-1` name, and one with no whole-hour offset sends `UTC`, because the server refuses a
+name that is not an IANA name. Both nonce and code are optional: the app
 leaves one out if it has no value.
 
 ### Events
@@ -58,20 +61,30 @@ A pull does not wait for the write queue to be empty. The server copy is current
 write, and an event written on the phone while the pull was out keeps its newer local copy. Deleted events arrive
 with `deletedAt` set.
 
+**Which route a write uses.** A new event, an event the server may not have yet (its first push is still unconfirmed), and a
+restore of a deleted event go through `POST /events`. An edit of an event the server already has goes through
+`PATCH /events/:id`, so an edit cannot bring back an event another phone deleted: the server answers 404 `not_found`,
+and the app removes the event from the phone (the next pull shows the delete). `PATCH` carries the whole content and
+sends `endAt: null` for an event with no end. A `409 stale` brings the stored event back, like a delete.
+
 **Push.** The queue sends the writes at its head together, in order, up to 500 events, and reads one result per event:
 
 | `status` | The app |
 |---|---|
 | `created`, `unchanged`, `updated` | Removes the write. |
 | `stale` | The stored event is newer: it replaces the phone's copy (unless a newer edit is queued), and the write is removed. This is not an error. |
-| `rejected` | Removes that write only, tells the parent, and removes an event the server never accepted from the phone. |
+| `rejected` | Removes that write only, tells the parent, and removes an event the server never accepted from the phone. For an event the server has, the app also clears its sync cursor, so the next pull brings the server copy back. |
+| a status the app does not know | Keeps the write queued and tries again later; it is not treated as stored. |
 
 - Each event's `updatedAt` is after its last one, even when the clock has not moved (a tie loses on the server).
-- A whole push refused with 400 is sent again one event at a time, to find the event that is refused.
+- Only a whole push refused with **400 or 413** is sent again one event at a time, to find the event that is refused.
+  Any other 4xx (403, 404, 405 from a firewall page, a missing route or a wrong address) is not the server's answer to
+  an event: the writes stay queued, the parent sees the error, and nothing is deleted from the phone.
 - A 5xx, 408, 425 or 429, or no network, leaves the writes queued. After a 5xx the events are sent one at a time, a
   failing event is left for the next flush, and the flush stops after three failures in a row. Offline stops the
   queue until the next sync.
-- A delete sends the clock of the local delete as `?updatedAt=`. `404` or `410` counts as done. `409 stale` means
+- A delete sends the clock of the local delete as `?updatedAt=`. The clock is taken when the delete is queued, so an
+  edit or a restore queued after it (which gets a later clock) cannot tie with it. `404` counts as done only when the body is the server's `not_found` error. `409 stale` means
   someone edited the event later: their version comes back. For an event the phone never had, the app sends no
   `updatedAt`.
 - A `DELETE` is skipped only if no write for that event was ever sent. After a push that timed out or got a 5xx, the

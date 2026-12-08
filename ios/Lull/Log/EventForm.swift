@@ -21,7 +21,8 @@ struct EventDraft: Equatable {
     init(event e: EventDTO) {
         type = e.type; start = e.start; end = e.end; extra = e.payload; source = e.source
         diaper = e.text("kind") ?? "wet"; milk = (e.text("milk") ?? "formula").replacingOccurrences(of: "_", with: " ")
-        if let n = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue { ml = n == n.rounded() ? String(Int(n)) : String(n) }
+        // An event with no amount shows none, so saving it does not invent one.
+        if let n = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue { ml = n == n.rounded() ? String(Int(n)) : String(n) } else { ml = "" }
         let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
         side = sides.count > 1 ? "both" : (sides.first ?? "left")
         text = e.text("text") ?? ""; location = e.text("location") ?? "crib"
@@ -53,6 +54,11 @@ struct EventDraft: Equatable {
     func validationError(now: Date, events: [EventDTO], editingID: String? = nil) -> String? {
         let slack: TimeInterval = 5 * 60
         if start > now.addingTimeInterval(slack) { return "The start is in the future." }
+        if type == EventKind.note, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write something in the note." }
+        if type == EventKind.bottle {
+            let amount = ml.trimmingCharacters(in: .whitespaces)
+            if !amount.isEmpty, !(Double(amount).map { $0 >= 0 && $0 <= 1000 } ?? false) { return "The amount must be a number from 0 to 1000 ml." }
+        }
         if hasEnd, let end {
             if end < start { return "The end is before the start." }
             if end > now.addingTimeInterval(slack) { return "The end is in the future." }

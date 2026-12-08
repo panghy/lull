@@ -44,13 +44,16 @@ final class CachedEvent {
 @Model
 final class PendingOp {
     var id: UUID
-    /// "put" or "delete"
+    /// "put" (POST /api/events: a new event, or a restore), "patch" (PATCH /api/events/:id: an edit of an event the server has) or "delete"
     var kind: String
     var eventID: String
     var createdAt: Date
+    /// For a delete: the clock of the delete itself, kept when it is queued. An edit or a restore that follows
+    /// gets a later clock, and the DELETE still goes out with this one.
+    var clock: Date?
 
-    init(kind: String, eventID: String, createdAt: Date) {
-        id = UUID(); self.kind = kind; self.eventID = eventID; self.createdAt = createdAt
+    init(kind: String, eventID: String, createdAt: Date, clock: Date? = nil) {
+        id = UUID(); self.kind = kind; self.eventID = eventID; self.createdAt = createdAt; self.clock = clock
     }
 }
 

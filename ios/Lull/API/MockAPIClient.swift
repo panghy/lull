@@ -57,6 +57,10 @@ final class MockAPIClient: APIClient {
     private(set) var pushBatches: [[String]] = []
     /// Every event of every push, as the app sent it.
     private(set) var pushedEvents: [EventDTO] = []
+    /// Every edit sent with PATCH, as the app sent it.
+    private(set) var patchRequests: [EventDTO] = []
+    /// Answer every push result with this status (for a status the app does not know).
+    var pushStatusOverride: PushResult.Status?
     private(set) var lastPushStatuses: [PushResult.Status] = []
     /// Events the port of the server's rules refused, as "id: reason".
     private(set) var rejectedByValidation: [String] = []
@@ -220,6 +224,7 @@ final class MockAPIClient: APIClient {
                 put(e); results.append(PushResult(id: e.id, status: .created, event: e))
             }
         }
+        if let o = pushStatusOverride { results = results.map { PushResult(id: $0.id, status: o, event: $0.event, error: $0.error) } }
         lastPushStatuses = results.map(\.status)
         if let err = putStoredThenFail { putStoredThenFail = nil; throw err }
         if undecodablePut { throw APIError.undecodable }
@@ -230,6 +235,24 @@ final class MockAPIClient: APIClient {
             line = "Yawning is a sleepy cue. I moved his nap up to around 1:40."
         }
         return PushResponse(results: results, update: servesPlan ? update(line: line) : nil)
+    }
+
+    func patchEvent(_ e: EventDTO) async throws -> EventResponse {
+        try gate("put"); try gate("patch")
+        patchRequests.append(e); putCount += 1
+        if let err = rejectPut(e) {
+            if case .server(let code, _) = err, code >= 500 { throw err }
+            throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(err)"}}"#)
+        }
+        if let onPut { await onPut() }
+        // An edit of a deleted or unknown event is a 404, so it cannot bring the event back.
+        guard let old = stored[e.id]?.event, !old.deleted else { throw APIError.server(404, #"{"error":{"code":"not_found","message":"There is no such event."}}"#) }
+        if let problem = Self.validate(e) { rejectedByValidation.append("\(e.id): \(problem)"); throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(problem)"}}"#) }
+        if e.updatedAt <= old.updatedAt { throw APIError.stale(old) }
+        var n = e; n.source = old.source; n.deletedAt = nil
+        put(n)
+        plan.status = "fresh"
+        return EventResponse(event: n, update: servesPlan ? update() : nil)
     }
 
     func deleteEvent(id: String, updatedAt given: Date?) async throws -> DeleteResponse {

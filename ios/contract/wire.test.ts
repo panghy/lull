@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { devicePatchSchema, signInSchema } from "@/lib/account";
-import { parseEventInput, parseInstant } from "@/lib/events/validation";
+import { parseEventInput, parseEventPatch, parseInstant } from "@/lib/events/validation";
 
 const file = process.env.LULL_WIRE_FILE;
 const wire = file ? JSON.parse(readFileSync(file, "utf8")) : undefined;
@@ -33,6 +33,13 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
     }
   });
 
+  it("sends edits the server's PATCH accepts", () => {
+    expect(wire.patches.length).toBeGreaterThan(0);
+    for (const raw of wire.patches) {
+      expect(parseEventPatch(raw), JSON.stringify(raw)).toMatchObject({ ok: true });
+    }
+  });
+
   it("sends lower-case ids and times with milliseconds", () => {
     for (const e of wire.events) {
       expect(e.id).toBe(e.id.toLowerCase());
@@ -42,6 +49,14 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
 
   it("sends a sign-in body the server accepts", () => {
     expect(signInSchema.safeParse(wire.signIn).success).toBe(true);
+  });
+
+  it("accepts the time zone names the app falls back to", () => {
+    for (const timeZone of ["Europe/Amsterdam", "Etc/GMT-1", "Etc/GMT+5", "UTC"]) {
+      expect(signInSchema.safeParse({ identityToken: "x", timeZone }).success, timeZone).toBe(true);
+    }
+    // what the app used to send for a phone set to a plain offset
+    expect(signInSchema.safeParse({ identityToken: "x", timeZone: "GMT+0100" }).success).toBe(false);
   });
 
   it("sends a device body the server accepts", () => {

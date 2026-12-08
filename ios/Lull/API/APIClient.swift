@@ -41,6 +41,8 @@ protocol APIClient: AnyObject {
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse
     /// `updatedAt` is the clock of this change; without it the server stamps its own time.
     func deleteEvent(id: String, updatedAt: Date?) async throws -> DeleteResponse
+    /// An edit of an event the server has. 404 `not_found`: it is deleted there. 409: the stored event is newer.
+    func patchEvent(_ event: EventDTO) async throws -> EventResponse
     func registerDevice(_ device: DeviceInfo) async throws
     func signOut() async throws
     func deleteAccount() async throws
@@ -115,6 +117,7 @@ final class HTTPAPIClient: APIClient {
         let q = updatedAt.map { [URLQueryItem(name: "updatedAt", value: LullJSON.string($0))] } ?? []
         return try await send("DELETE", "events/\(id)", query: q)
     }
+    func patchEvent(_ event: EventDTO) async throws -> EventResponse { try await send("PATCH", "events/\(event.id)", PatchBody(event)) }
     func registerDevice(_ device: DeviceInfo) async throws { _ = try await request("PATCH", "device", body: device) }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
@@ -134,6 +137,25 @@ final class HTTPAPIClient: APIClient {
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try await send("PUT", "settings/key", ["key": key]) }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
+}
+
+/// Body of `PATCH /api/events/:id`: the whole content, so `endAt` is sent as null when the event has no end.
+struct PatchBody: Encodable {
+    var type: String
+    var startAt: Date
+    var endAt: Date?
+    var payload: [String: JSONValue]
+    var updatedAt: Date
+
+    init(_ e: EventDTO) { type = e.type; startAt = e.startAt; endAt = e.endAt; payload = e.payload; updatedAt = e.updatedAt }
+
+    private enum CodingKeys: String, CodingKey { case type, startAt, endAt, payload, updatedAt }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(type, forKey: .type); try c.encode(startAt, forKey: .startAt)
+        try c.encode(endAt, forKey: .endAt) // null clears the end
+        try c.encode(payload, forKey: .payload); try c.encode(updatedAt, forKey: .updatedAt)
+    }
 }
 
 /// Body of `POST /api/events`.
