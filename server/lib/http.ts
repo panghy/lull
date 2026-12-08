@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { AppleTokenError } from "./auth/apple";
+import { AppleTokenError, AppleUnavailableError } from "./auth/apple";
 import { DbUnconfiguredError } from "./db/client";
 
 /** Larger bodies are refused. Vercel's own limit is 4.5 MB. */
@@ -93,6 +93,13 @@ export function errorResponse(error: unknown): Response {
   }
   if (error instanceof AppleTokenError) {
     return json({ error: { code: "invalid_token", message: error.message } }, 401);
+  }
+  if (error instanceof AppleUnavailableError) {
+    console.error("Apple's keys could not be fetched", error.cause);
+    return json(
+      { error: { code: "apple_unavailable", message: `${error.message} Try again.` } },
+      503,
+    );
   }
   if (error instanceof DbUnconfiguredError) {
     return json(

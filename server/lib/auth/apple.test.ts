@@ -1,9 +1,15 @@
-import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
+import { errors, exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createFakeApple, sha256Hex, TEST_AUDIENCE, type FakeApple } from "@/test/harness";
 
-import { APPLE_ISSUER, AppleTokenError, appleAudiencesFromEnv, createAppleVerifier } from "./apple";
+import {
+  APPLE_ISSUER,
+  AppleTokenError,
+  AppleUnavailableError,
+  appleAudiencesFromEnv,
+  createAppleVerifier,
+} from "./apple";
 
 const NOW = new Date("2026-12-08T12:00:00.000Z");
 
@@ -136,6 +142,29 @@ describe("Apple identity token verifier", () => {
       .sign(privateKey);
 
     await expect(verifier.verify(token, { nonce: "n" })).resolves.toEqual({ sub: "dev-sub" });
+  });
+});
+
+describe("when Apple's keys cannot be fetched", () => {
+  // The token may be fine. The app must be told to try again, not that the sign-in is bad.
+  it.each([
+    ["the network fails", new TypeError("fetch failed")],
+    ["the request times out", new errors.JWKSTimeout()],
+    ["Apple answers with something that is not a key set", new errors.JWKSInvalid()],
+    ["Apple answers with an error page", new errors.JOSEError("Expected 200 OK")],
+  ])("reports Apple as unavailable when %s", async (_name, failure) => {
+    const apple = await createFakeApple(() => NOW);
+    const token = await apple.token();
+    const verifier = createAppleVerifier({
+      jwks: () => Promise.reject(failure),
+      audiences: [TEST_AUDIENCE],
+      now: () => NOW,
+    });
+
+    const result = verifier.verify(token, {});
+
+    await expect(result).rejects.toBeInstanceOf(AppleUnavailableError);
+    await expect(result).rejects.not.toBeInstanceOf(AppleTokenError);
   });
 });
 

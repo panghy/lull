@@ -97,6 +97,38 @@ describe("PATCH /api/device", () => {
     expect(rows.find((r) => r.id === fresh.device.id)!.apnsToken).toBe(APNS_A);
   });
 
+  it("lets one device keep an APNs token when several register it at once", async () => {
+    // Runs truly at once on Postgres (CI). The in-process database runs them in turn.
+    const sessions = [];
+    for (let i = 0; i < 8; i += 1) sessions.push(await ctx.signIn(`sub-${i}`));
+
+    const results = await Promise.all(
+      sessions.map((s) =>
+        request("PATCH", "/api/device", { token: s.token, body: { apnsToken: APNS_A } }),
+      ),
+    );
+
+    expect(results.map((r) => r.status)).toEqual(Array(8).fill(200));
+    const holders = (await ctx.db.select().from(device)).filter((r) => r.apnsToken === APNS_A);
+    expect(holders).toHaveLength(1);
+  });
+
+  it("lets one device keep an APNs token when several sign in with it at once", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, async (_, i) => {
+        const identityToken = await ctx.apple.token({ sub: `sub-${i % 2}` });
+        return request("POST", "/api/auth/apple", {
+          body: { identityToken, device: { apnsToken: APNS_A } },
+        });
+      }),
+    );
+
+    expect(results.map((r) => r.status)).toEqual(Array(8).fill(200));
+    const rows = await ctx.db.select().from(device);
+    expect(rows).toHaveLength(8);
+    expect(rows.filter((r) => r.apnsToken === APNS_A)).toHaveLength(1);
+  });
+
   it("does not touch another device", async () => {
     const a = await ctx.signIn("sub-a", { device: { apnsToken: APNS_A } });
     const b = await ctx.signIn("sub-b");
@@ -115,6 +147,7 @@ describe("PATCH /api/device", () => {
     ["an unknown platform", { platform: "android" }],
     ["a tool manifest that is not a list of names", { toolManifest: [1, 2] }],
     ["a tool manifest that is too long", { toolManifest: Array(300).fill("tool@1") }],
+    ["a tool name Postgres cannot store", { toolManifest: ["update\u0000plan@1"] }],
     ["an unknown field", { tokenHash: "abc" }],
     ["no fields", {}],
   ])("answers 400 for %s and changes nothing", async (_name, body) => {

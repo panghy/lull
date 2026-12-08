@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { createAppleVerifier } from "@/lib/auth/apple";
 import { device, family, member } from "@/lib/db/schema";
+import { setDepsForTests } from "@/lib/deps";
 
-import { countRows, request, setupApi, sha256Hex } from "../harness";
+import { countRows, request, setupApi, sha256Hex, TEST_AUDIENCE } from "../harness";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -139,6 +141,34 @@ describe("POST /api/auth/apple", () => {
     });
   });
 
+  it("stores the time zone under its official name", async () => {
+    const session = await ctx.signIn("001234.abc", { timeZone: "europe/amsterdam" });
+
+    expect(session.family.timeZone).toBe("Europe/Amsterdam");
+  });
+
+  it("answers 503 when Apple's keys cannot be fetched, so the app tries again", async () => {
+    const identityToken = await ctx.apple.token();
+    setDepsForTests({
+      db: ctx.db,
+      now: ctx.now,
+      apple: createAppleVerifier({
+        jwks: () => Promise.reject(new TypeError("fetch failed")),
+        audiences: [TEST_AUDIENCE],
+        now: ctx.now,
+      }),
+    });
+
+    const res = await request("POST", "/api/auth/apple", { body: { identityToken } });
+    setDepsForTests({ db: ctx.db, now: ctx.now, apple: ctx.apple.verifier });
+
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      error: { code: "apple_unavailable", message: expect.any(String) },
+    });
+    expect(await countRows(ctx.db)).toMatchObject({ family: 0 });
+  });
+
   it("does not change the family time zone on a later sign-in", async () => {
     await ctx.signIn("001234.abc", { timeZone: "Europe/Amsterdam" });
 
@@ -181,6 +211,9 @@ describe("POST /api/auth/apple", () => {
     ["no identity token", {}],
     ["an identity token that is not text", { identityToken: 42 }],
     ["an unknown time zone", { identityToken: "x", timeZone: "Mars/Olympus" }],
+    ["a UTC offset instead of a time zone", { identityToken: "x", timeZone: "+01:00" }],
+    ["a display name Postgres cannot store", { identityToken: "x", displayName: "Sa\u0000m" }],
+    ["an app build Postgres cannot store", { identityToken: "x", device: { appBuild: "1\u0000" } }],
     ["an unknown platform", { identityToken: "x", device: { platform: "android" } }],
     ["an APNs token that is not hex", { identityToken: "x", device: { apnsToken: "nope" } }],
   ])("answers 400 for %s", async (_name, body) => {

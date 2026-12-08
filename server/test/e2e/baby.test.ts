@@ -80,6 +80,8 @@ describe("PATCH /api/baby", () => {
   it.each([
     ["an empty name", { name: "   " }],
     ["a name that is too long", { name: "x".repeat(200) }],
+    ["a name Postgres cannot store", { name: "Mi\u0000lo" }],
+    ["a name with half of a surrogate pair", { name: "Milo \ud83d" }],
     ["a birth date that is not a calendar date", { birthDate: "2026-02-30" }],
     ["a birth date with a time", { birthDate: "2026-09-01T10:00:00Z" }],
     ["a birth date after today", { birthDate: "2026-12-10" }],

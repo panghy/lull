@@ -1,10 +1,14 @@
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { newDeviceToken, type Session } from "./auth/session";
 import type { Db, Tx } from "./db/client";
 import { baby, device, family, member, type FeedingType } from "./db/schema";
 import { badRequest, unauthorized } from "./http";
+import { isStorableText, UNSTORABLE_TEXT } from "./text";
+
+/** Text that goes into a Postgres column. */
+const storable = (schema: z.ZodString) => schema.refine(isStorableText, UNSTORABLE_TEXT);
 
 const hexToken = z
   .string()
@@ -14,9 +18,12 @@ const hexToken = z
 /** What the app tells the server about its install. Every field is optional. */
 export const deviceFieldsSchema = z.strictObject({
   platform: z.enum(["iphone", "watch"]).optional(),
-  appBuild: z.string().min(1).max(64).nullable().optional(),
+  appBuild: storable(z.string().min(1).max(64)).nullable().optional(),
   /** Tools this build supports, for example "update_plan@1" (spec 5.3). */
-  toolManifest: z.array(z.string().min(1).max(100)).max(200).optional(),
+  toolManifest: z
+    .array(storable(z.string().min(1).max(100)))
+    .max(200)
+    .optional(),
   apnsToken: hexToken.nullable().optional(),
   apnsEnvironment: z.enum(["production", "sandbox"]).optional(),
   liveActivityStartToken: hexToken.nullable().optional(),
@@ -28,9 +35,21 @@ export const devicePatchSchema = deviceFieldsSchema.refine(
   { message: "send at least one field" },
 );
 
+/** An IANA time zone name, stored the way the platform spells it ("Europe/Amsterdam"). */
 const timeZone = z
   .string()
-  .refine(isTimeZone, "must be an IANA time zone such as Europe/Amsterdam");
+  .max(64)
+  .transform((value, context) => {
+    const official = officialTimeZone(value);
+    if (official === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "must be an IANA time zone such as Europe/Amsterdam",
+      });
+      return z.NEVER;
+    }
+    return official;
+  });
 
 export const signInSchema = z.object({
   identityToken: z.string().min(1).max(10_000),
@@ -38,7 +57,7 @@ export const signInSchema = z.object({
   nonce: z.string().min(1).max(256).optional(),
   /** Used when the family is created. A later sign-in does not change it. */
   timeZone: timeZone.optional(),
-  displayName: z.string().trim().min(1).max(100).optional(),
+  displayName: storable(z.string().trim().min(1).max(100)).optional(),
   device: deviceFieldsSchema.optional(),
 });
 export type SignInInput = z.output<typeof signInSchema>;
@@ -57,7 +76,7 @@ const calendarDate = z
 
 export const babyPatchSchema = z
   .strictObject({
-    name: z.string().trim().min(1).max(100).optional(),
+    name: storable(z.string().trim().min(1).max(100)).optional(),
     birthDate: calendarDate.optional(),
     /** For corrected age. Null clears it. */
     dueDate: calendarDate.nullable().optional(),
@@ -72,12 +91,16 @@ export const babyPatchSchema = z
   });
 export type BabyPatch = z.output<typeof babyPatchSchema>;
 
-function isTimeZone(value: string): boolean {
+/**
+ * The official spelling of a time zone name, or undefined when it is not one. A UTC offset
+ * such as "+01:00" is refused: it does not say when daylight saving starts.
+ */
+function officialTimeZone(value: string): string | undefined {
+  if (!/^[A-Za-z]/.test(value)) return undefined;
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value });
-    return true;
+    return new Intl.DateTimeFormat("en-US", { timeZone: value }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -188,8 +211,12 @@ async function signInOnce(
 /**
  * An APNs token names one app install, so only one Device row may hold it. The row that
  * registers it last keeps it; an older row (the same install, signed in before) loses it.
+ * Call this before writing the token to a row, in the same transaction.
  */
 async function releaseApnsToken(tx: Tx, apnsToken: string, exceptDeviceId: string | undefined) {
+  // Two requests that register one token at once must take turns, or the second would hit the
+  // unique index. The lock is held to the end of the transaction (safe behind PgBouncer).
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${apnsToken}, 0))`);
   await tx
     .update(device)
     .set({ apnsToken: null })
