@@ -1,3 +1,4 @@
+import { attachDatabasePool } from "@vercel/functions";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { Pool } from "pg";
@@ -34,9 +35,13 @@ export function getDb(): Db {
     const pool = new Pool({
       connectionString,
       max: 5,
-      idleTimeoutMillis: 10_000,
+      idleTimeoutMillis: 5_000,
       connectionTimeoutMillis: 10_000,
     });
+    // On Vercel a function is frozen between requests. This lets idle connections close
+    // first, so a thawed function does not reuse a connection the database already dropped.
+    // It does nothing outside Vercel.
+    attachDatabasePool(pool);
     // Without a listener, an error on an idle connection would crash the process.
     pool.on("error", (error) => {
       console.error("idle database connection failed", error);
