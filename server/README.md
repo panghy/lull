@@ -185,23 +185,30 @@ Rules:
 
 | Variable | Use |
 |---|---|
-| `DATABASE_URL` | Postgres connection string. The Neon integration on Vercel sets it. Without it the API answers 503. |
-| `DATABASE_URL_UNPOOLED` | Optional. Direct connection for migrations. The Neon integration sets it. |
-| `APPLE_AUDIENCES` | Optional. Comma-separated bundle ids accepted in an Apple identity token. Default `baby.lull.app`. |
+| `DATABASE_URL` | Postgres connection string for the app. On Neon: the pooled one. Without it the API answers 503. |
+| `DATABASE_URL_UNPOOLED` | Direct (not pooled) connection string, used only for migrations. On Vercel: set for **Production only**. |
+| `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. |
 
 See [`.env.example`](.env.example). For `pnpm dev`, put the values in `.env.local`.
+
+Production runs on Neon Postgres 18.
 
 ### Migrations
 
 `pnpm build` runs `node scripts/migrate.mts --on-deploy` first. That applies the migrations
-only in a Vercel **production** build with `DATABASE_URL` set; in CI, on your machine and in
-preview builds it does nothing. A failed migration fails the build, so the old deploy stays
-live.
+only when both are true:
 
-To migrate a database by hand:
+1. The build is a Vercel **production** build (`VERCEL_ENV=production`).
+2. `DATABASE_URL_UNPOOLED` is set.
+
+In a preview build, in CI and on your machine it does nothing, whatever URLs are set. A
+preview build can see the production database, and a branch must not change its schema
+before it is merged. A failed migration fails the build, so the old deploy stays live.
+
+To migrate a database by hand (uses `DATABASE_URL_UNPOOLED`, or else `DATABASE_URL`):
 
 ```bash
-DATABASE_URL=postgres://… pnpm db:migrate
+DATABASE_URL_UNPOOLED=postgres://… pnpm db:migrate
 ```
 
 Preview deploys do not migrate. A preview that needs the API must point at a database that
