@@ -120,7 +120,13 @@ final class MockAPIClient: APIClient {
     }
     private func check() throws { if offline { throw APIError.offline } }
 
-    func signIn(identityToken: String) async throws -> SessionDTO { try check(); return SessionDTO(token: "mock-token", memberId: "m1") }
+    /// What the last sign-in sent, so tests can check the nonce and the code.
+    private(set) var lastSignIn: SignInBody?
+    func signIn(identityToken: String, nonce: String?, authorizationCode: String?) async throws -> SessionDTO {
+        try check()
+        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode)
+        return SessionDTO(token: "mock-token", memberId: "m1")
+    }
 
     func snapshot() async throws -> SnapshotDTO {
         try gate("snapshot")

@@ -5,6 +5,8 @@ import AuthenticationServices
 struct SignInView: View {
     let env: AppEnvironment
     @State private var error: String?
+    /// The raw nonce of the sign-in in progress. Apple only ever sees its hash.
+    @State private var rawNonce: String?
 
     var body: some View {
         ZStack {
@@ -14,7 +16,7 @@ struct SignInView: View {
                 Text("Lull").font(Theme.display(64, weight: .semibold)).foregroundStyle(Theme.text)
                 Text("A calm plan for the rest of his day.").font(Theme.ui(17)).foregroundStyle(Theme.textDim)
                 Spacer()
-                SignInWithAppleButton(.signIn) { req in req.requestedScopes = [] } onCompletion: { result in
+                SignInWithAppleButton(.signIn) { req in rawNonce = AppleSignIn.configure(req) } onCompletion: { result in
                     Task { await handle(result) }
                 }
                 .signInWithAppleButtonStyle(.white).frame(height: 56).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -34,7 +36,8 @@ struct SignInView: View {
             let auth = try result.get()
             guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else { return }
-            let s = try await env.api.signIn(identityToken: token)
+            let s = try await env.api.signIn(identityToken: token, nonce: rawNonce,
+                                             authorizationCode: AppleSignIn.authorizationCode(from: cred.authorizationCode))
             env.session.token = s.token
             env.store.expiryNotice = nil
         } catch let e as ASAuthorizationError where e.code == .canceled {

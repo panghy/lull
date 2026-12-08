@@ -2,14 +2,20 @@
 
 Base: `https://lull.family/api`. JSON, ISO 8601 dates (with or without fractional seconds).
 `Authorization: Bearer <device token>` on everything except `POST /auth/apple`.
-A `401` signs the app out. Network errors queue writes locally and mark the plan "not refreshed".
+A `401` signs the app out.
+
+Sign in with Apple: for each sign-in the app makes a random raw nonce (32 bytes, base64url) and gives Apple its
+SHA-256 as lowercase hex in `request.nonce`. Apple puts that hash in the identity token's `nonce` claim. The app
+sends the raw value as `nonce` and the credential's authorization code (UTF-8 text) as `authorizationCode`. The server
+should check that SHA-256 of `nonce` equals the token's `nonce` claim, and may exchange `authorizationCode` with Apple.
+Both fields are optional; the app omits one if it has no value. Network errors queue writes locally and mark the plan "not refreshed".
 
 This is what `Lull/API/APIClient.swift` calls. The spec (sections 5.x) does not fix paths, so this file
 is the proposal; any mismatch with the server is a change to `HTTPAPIClient` only.
 
 | Call | Request | Response |
 |---|---|---|
-| `POST /auth/apple` | `{ identityToken }` | `{ token, memberId? }` |
+| `POST /auth/apple` | `{ identityToken, nonce?, authorizationCode? }` | `{ token, memberId? }` |
 | `GET /state` | – | `{ events: Event[], update: Update, serverTime? }` |
 | `PUT /events/{id}` | `Event` (client UUID, idempotent) | `Update` |
 | `DELETE /events/{id}` | – | `Update` |

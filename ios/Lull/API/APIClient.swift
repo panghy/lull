@@ -10,7 +10,7 @@ enum APIError: Error, Equatable {
 
 /// The contract the app expects from `https://lull.family/api`. See ios/API.md.
 protocol APIClient: AnyObject {
-    func signIn(identityToken: String) async throws -> SessionDTO
+    func signIn(identityToken: String, nonce: String?, authorizationCode: String?) async throws -> SessionDTO
     func snapshot() async throws -> SnapshotDTO
     func putEvent(_ e: EventDTO) async throws -> PlanUpdate
     func deleteEvent(id: String) async throws -> PlanUpdate
@@ -67,8 +67,8 @@ final class HTTPAPIClient: APIClient {
         do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
 
-    func signIn(identityToken: String) async throws -> SessionDTO {
-        try await send("POST", "auth/apple", ["identityToken": identityToken])
+    func signIn(identityToken: String, nonce: String?, authorizationCode: String?) async throws -> SessionDTO {
+        try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode))
     }
     func snapshot() async throws -> SnapshotDTO { try await get("state") }
     func putEvent(_ e: EventDTO) async throws -> PlanUpdate { try await send("PUT", "events/\(e.id)", e) }
@@ -92,6 +92,13 @@ final class HTTPAPIClient: APIClient {
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
+}
+
+/// Body of `POST /auth/apple`. `nonce` is the raw value whose SHA-256 went to Apple; nil fields are left out.
+struct SignInBody: Encodable, Equatable {
+    var identityToken: String
+    var nonce: String?
+    var authorizationCode: String?
 }
 
 struct AnyEncodable: Encodable {
