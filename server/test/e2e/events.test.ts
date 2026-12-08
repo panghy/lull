@@ -195,6 +195,65 @@ describe("POST /api/events", () => {
     });
   });
 
+  describe("with a phone clock ahead of the server", () => {
+    // The server time is 12:00:00. Every updatedAt below is later than that.
+    const v1 = { endAt: "2026-12-08T05:00:00.000Z", updatedAt: "2026-12-08T12:00:01.000Z" };
+    const v2 = { endAt: "2026-12-08T06:00:00.000Z", updatedAt: "2026-12-08T12:00:02.000Z" };
+
+    it("applies two versions of an event in one push in the order of the phone's clock", async () => {
+      const session = await ctx.signIn();
+      const nap = sleep();
+
+      const res = await push(session.token, [
+        { ...nap, ...v1 },
+        { ...nap, ...v2 },
+      ]);
+
+      expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "updated"]);
+      expect(res.body.results[1].event.endAt).toBe(v2.endAt);
+      const [row] = await ctx.db.select().from(event);
+      expect(row!.endAt).toEqual(new Date(v2.endAt));
+    });
+
+    it("keeps the newer version when one push holds the older one last", async () => {
+      const session = await ctx.signIn();
+      const nap = sleep();
+
+      const res = await push(session.token, [
+        { ...nap, ...v2 },
+        { ...nap, ...v1 },
+      ]);
+
+      expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "stale"]);
+      const [row] = await ctx.db.select().from(event);
+      expect(row!.endAt).toEqual(new Date(v2.endAt));
+    });
+
+    it("applies a later push even when the server clock has not moved", async () => {
+      const session = await ctx.signIn();
+      const nap = sleep();
+      await push(session.token, [{ ...nap, ...v1 }]);
+
+      const res = await push(session.token, [{ ...nap, ...v2 }]);
+
+      expect(res.body.results[0]).toMatchObject({ status: "updated", event: { endAt: v2.endAt } });
+    });
+
+    it("applies an edit sent with the phone's clock", async () => {
+      const session = await ctx.signIn();
+      const nap = sleep();
+      await push(session.token, [{ ...nap, ...v1 }]);
+
+      const res = await request("PATCH", `/api/events/${nap.id}`, {
+        token: session.token,
+        body: v2,
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.event.endAt).toBe(v2.endAt);
+    });
+  });
+
   it("uses the server time when the app sends no client clock", async () => {
     const session = await ctx.signIn();
     const { updatedAt: _dropped, ...nap } = sleep();
@@ -256,6 +315,20 @@ describe("POST /api/events", () => {
     expect(await countRows(ctx.db)).toMatchObject({ event: 1 });
   });
 
+  it("applies the last version in the list when one push holds an event twice without a client clock", async () => {
+    const session = await ctx.signIn();
+    const { updatedAt: _dropped, ...nap } = sleep();
+
+    const res = await push(session.token, [
+      { ...nap, endAt: "2026-12-08T05:00:00.000Z" },
+      { ...nap, endAt: "2026-12-08T06:00:00.000Z" },
+    ]);
+
+    expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "updated"]);
+    const [row] = await ctx.db.select().from(event);
+    expect(row!.endAt).toEqual(new Date("2026-12-08T06:00:00.000Z"));
+  });
+
   it("stores a deletion pushed from the offline queue, and a newer push restores the event", async () => {
     const session = await ctx.signIn();
     const nap = sleep({ updatedAt: "2026-12-08T05:41:00.000Z" });
@@ -315,6 +388,46 @@ describe("POST /api/events", () => {
       babyId: a.baby.id,
       endAt: new Date("2026-12-08T05:40:00.000Z"),
     });
+  });
+
+  it.each([
+    ["a NUL character in a text", { text: "bad \u0000 note" }],
+    ["a NUL character in a field name", { text: "ok", "bad\u0000key": 1 }],
+    ["half of a surrogate pair", { text: "broken \ud83d emoji" }],
+    ["a NUL character deep inside", { text: "ok", extra: [{ deep: ["\u0000"] }] }],
+  ])("rejects one event with %s and still stores the others", async (_name, payload) => {
+    // Postgres cannot store these. Without the check the whole push would fail on every retry.
+    const session = await ctx.signIn();
+    const good = sleep();
+    const bad = { id: randomUUID(), type: "note", startAt: "2026-12-08T10:00:00Z", payload };
+
+    const res = await push(session.token, [bad, good]);
+
+    expect(res.status).toBe(200);
+    expect(res.body.results).toEqual([
+      {
+        id: bad.id,
+        status: "rejected",
+        error: { code: "invalid_event", message: expect.stringContaining("payload") },
+      },
+      { id: good.id, status: "created", event: expect.objectContaining({ id: good.id }) },
+    ]);
+    expect(await countRows(ctx.db)).toMatchObject({ event: 1 });
+  });
+
+  it("stores text that Postgres can hold: emoji, accents and line breaks", async () => {
+    const session = await ctx.signIn();
+    const text = "Slaapt 😴 — café\nnew line\ttab";
+    const note = {
+      id: randomUUID(),
+      type: "note",
+      startAt: "2026-12-08T10:00:00Z",
+      payload: { text },
+    };
+
+    const res = await push(session.token, [note]);
+
+    expect(res.body.results[0]).toMatchObject({ status: "created", event: { payload: { text } } });
   });
 
   it.each([
@@ -435,6 +548,18 @@ describe("PATCH /api/events/:id", () => {
     expect(row).toMatchObject({ type: "sleep", endAt: new Date("2026-12-08T05:40:00.000Z") });
   });
 
+  it("answers 400 for a payload Postgres cannot store", async () => {
+    const { session, nap } = await seed();
+
+    const res = await request("PATCH", `/api/events/${nap.id}`, {
+      token: session.token,
+      body: { payload: { location: "crib", comment: "bad \u0000" } },
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid_request");
+  });
+
   it("answers 409 with the stored event when the edit is older than the stored one", async () => {
     const { session, nap } = await seed({ updatedAt: "2026-12-08T05:41:00.000Z" });
 
@@ -536,6 +661,63 @@ describe("DELETE /api/events/:id", () => {
     expect(second.status).toBe(200);
     expect(second.body).toEqual(first.body);
     expect(await ctx.db.select().from(event)).toEqual([before]);
+  });
+
+  it("uses the phone's clock when the app sends one, so a later undo is not stale", async () => {
+    // The phone's clock is 1 s behind the server's.
+    const session = await ctx.signIn();
+    const nap = sleep({ updatedAt: "2026-12-08T11:00:00.000Z" });
+    await request("POST", "/api/events", { token: session.token, body: { events: [nap] } });
+
+    ctx.setNow("2026-12-08T12:10:00.000Z");
+    const deleted = await request(
+      "DELETE",
+      `/api/events/${nap.id}?updatedAt=${encodeURIComponent("2026-12-08T12:09:59.000Z")}`,
+      { token: session.token },
+    );
+    expect(deleted.status).toBe(200);
+    expect(deleted.body.event).toMatchObject({
+      deletedAt: "2026-12-08T12:09:59.000Z",
+      updatedAt: "2026-12-08T12:09:59.000Z",
+    });
+
+    ctx.setNow("2026-12-08T12:10:00.500Z");
+    const undo = await request("POST", "/api/events", {
+      token: session.token,
+      body: { events: [{ ...nap, deletedAt: null, updatedAt: "2026-12-08T12:09:59.500Z" }] },
+    });
+    expect(undo.body.results[0]).toMatchObject({ status: "updated", event: { deletedAt: null } });
+  });
+
+  it("answers 409 when the delete is older than the stored event", async () => {
+    const session = await ctx.signIn();
+    const nap = sleep({ updatedAt: "2026-12-08T11:00:00.000Z" });
+    await request("POST", "/api/events", { token: session.token, body: { events: [nap] } });
+
+    const res = await request(
+      "DELETE",
+      `/api/events/${nap.id}?updatedAt=${encodeURIComponent("2026-12-08T10:00:00.000Z")}`,
+      { token: session.token },
+    );
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({
+      error: { code: "stale", message: expect.any(String) },
+      event: expect.objectContaining({ id: nap.id, deletedAt: null }),
+    });
+  });
+
+  it("answers 400 for an updatedAt that is not a time", async () => {
+    const session = await ctx.signIn();
+    const nap = sleep();
+    await request("POST", "/api/events", { token: session.token, body: { events: [nap] } });
+
+    const res = await request("DELETE", `/api/events/${nap.id}?updatedAt=yesterday`, {
+      token: session.token,
+    });
+
+    expect(res.status).toBe(400);
+    expect((await ctx.db.select().from(event))[0]!.deletedAt).toBeNull();
   });
 
   it("answers 404 for an unknown event and for another family's event", async () => {

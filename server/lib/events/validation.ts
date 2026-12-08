@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { EventSource, EventType } from "../db/schema";
 import { describeIssue } from "../http";
+import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
 
 /** The MVP event types (MVP cut E4). Solids, routine steps and resettle attempts come later. */
 export const EVENT_TYPES = [
@@ -165,6 +166,8 @@ export function validateEventContent(content: EventContent): Parsed<EventContent
       message: `payload: must be at most ${MAX_PAYLOAD_CHARS} characters of JSON`,
     };
   }
+  const unstorable = findUnstorableText(content.payload, "payload");
+  if (unstorable !== undefined) return { ok: false, message: `${unstorable}: ${UNSTORABLE_TEXT}` };
   return { ok: true, value: content };
 }
 
@@ -183,6 +186,12 @@ export function parseEventPatch(raw: unknown): Parsed<EventPatch> {
   const patch = patchSchema.safeParse(raw);
   if (!patch.success) return { ok: false, message: describeIssue(patch.error) };
   return { ok: true, value: patch.data };
+}
+
+/** Parses one time value, for example from a query string. */
+export function parseInstant(raw: string): Date | undefined {
+  const parsed = instant.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
 }
 
 /** The id of a raw event, lower-cased, or undefined when it has no UUID id. */

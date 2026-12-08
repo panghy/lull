@@ -74,9 +74,31 @@ function sameContent(row: EventRow, next: EventContent & { deletedAt: Date | nul
   );
 }
 
-/** The writer's clock, but never ahead of the server's: a fast clock must not win forever. */
-function writeTime(clientTime: Date | undefined, now: Date): Date {
-  return clientTime && clientTime.getTime() < now.getTime() ? clientTime : now;
+/**
+ * When a write happened, for "the last write wins".
+ *
+ * `at` is the writer's clock, but never ahead of the server's: a fast clock must not win for
+ * ever. `clamped` says the writer's clock was at or ahead of the server's. `raw` is the
+ * writer's own time, used only to order two versions inside one push.
+ */
+interface WriteTime {
+  at: Date;
+  clamped: boolean;
+  raw: number;
+}
+
+function writeTime(clientTime: Date | undefined, now: Date): WriteTime {
+  if (!clientTime) return { at: now, clamped: true, raw: now.getTime() };
+  const clamped = clientTime.getTime() >= now.getTime();
+  return { at: clamped ? now : clientTime, clamped, raw: clientTime.getTime() };
+}
+
+/**
+ * True when a write with this time must lose against the stored row. A clamped write is "now",
+ * and nothing stored is later than now, so it wins. Otherwise a tie goes to the stored row.
+ */
+function isStale(time: WriteTime, stored: EventRow): boolean {
+  return !time.clamped && time.at.getTime() <= stored.updatedAt.getTime();
 }
 
 /**
@@ -116,6 +138,8 @@ export async function upsertEvents(
     }
 
     const dirty = new Set<string>();
+    // The writer's own time of the version this push last applied, per event id.
+    const appliedInPush = new Map<string, number>();
     const outcomes: { id: string; status: UpsertResult["status"]; message?: string }[] = [];
     for (const { id, input } of parsed) {
       if (!input.ok) {
@@ -126,8 +150,21 @@ export async function upsertEvents(
         outcomes.push({ id, status: "rejected" });
         continue;
       }
-      const status = applyInput(state, input.value, babyRow.id, session.memberId, now);
-      if (status === "created" || status === "updated") dirty.add(id);
+      const time = writeTime(input.value.updatedAt, now);
+      const earlier = appliedInPush.get(id);
+      const current = state.get(id);
+      // Two versions of one event in one push share the server's "now", so only the app's
+      // own clock can order them.
+      // Without a client clock the write is "now": the last one in the list wins.
+      const loses =
+        current !== undefined &&
+        input.value.updatedAt !== undefined &&
+        (earlier !== undefined ? time.raw <= earlier : isStale(time, current));
+      const status = applyInput(state, input.value, babyRow.id, session.memberId, now, time, loses);
+      if (status === "created" || status === "updated") {
+        dirty.add(id);
+        appliedInPush.set(id, time.raw);
+      }
       outcomes.push({ id, status });
     }
 
@@ -178,9 +215,10 @@ function applyInput(
   babyId: string,
   memberId: string,
   now: Date,
+  time: WriteTime,
+  loses: boolean,
 ): "created" | "updated" | "unchanged" | "stale" {
   const current = state.get(input.id);
-  const updatedAt = writeTime(input.updatedAt, now);
 
   if (!current) {
     state.set(input.id, {
@@ -194,15 +232,14 @@ function applyInput(
       importJobId: null,
       memberId,
       createdAt: now,
-      updatedAt,
+      updatedAt: time.at,
       deletedAt: input.deletedAt,
       rev: 0,
     });
     return "created";
   }
   if (sameContent(current, input)) return "unchanged";
-  // Without a client clock the write is "now", which is never before the stored time.
-  if (input.updatedAt && updatedAt.getTime() <= current.updatedAt.getTime()) return "stale";
+  if (loses) return "stale";
 
   state.set(input.id, {
     ...current,
@@ -210,7 +247,7 @@ function applyInput(
     startAt: input.startAt,
     endAt: input.endAt,
     payload: input.payload,
-    updatedAt,
+    updatedAt: time.at,
     deletedAt: input.deletedAt,
   });
   return "updated";
@@ -272,21 +309,28 @@ export async function patchEvent(
     if (!next.ok) throw new HttpError(400, "invalid_request", next.message);
     if (sameContent(current, { ...next.value, deletedAt: null })) return current;
 
-    const updatedAt = writeTime(patch.updatedAt, now);
-    if (patch.updatedAt && updatedAt.getTime() <= current.updatedAt.getTime()) {
-      throw new HttpError(409, "stale", "The stored event is newer than this edit.", {
-        event: eventJson(current),
-      });
-    }
-    return writeEvent(tx, session, rev, id, { ...next.value, updatedAt });
+    const time = writeTime(patch.updatedAt, now);
+    if (isStale(time, current)) throw staleError(current);
+    return writeEvent(tx, session, rev, id, { ...next.value, updatedAt: time.at });
   });
 }
 
-/** Marks an event deleted. Deleting it again changes nothing. */
+function staleError(current: EventRow): HttpError {
+  return new HttpError(409, "stale", "The stored event is newer than this change.", {
+    event: eventJson(current),
+  });
+}
+
+/**
+ * Marks an event deleted. Deleting it again changes nothing. `clientTime` is the app's clock,
+ * for an app that also sends `updatedAt` on its pushes; a delete that is not after the stored
+ * event is refused with a 409.
+ */
 export async function deleteEvent(
   db: Db,
   session: Session,
   id: string,
+  clientTime: Date | undefined,
   now: Date,
 ): Promise<EventRow> {
   return db.transaction(async (tx) => {
@@ -294,7 +338,10 @@ export async function deleteEvent(
     const current = await findOwnEvent(tx, session, id);
     if (!current) throw notFound("There is no such event.");
     if (current.deletedAt) return current;
-    return writeEvent(tx, session, rev, id, { deletedAt: now, updatedAt: now });
+
+    const time = writeTime(clientTime, now);
+    if (isStale(time, current)) throw staleError(current);
+    return writeEvent(tx, session, rev, id, { deletedAt: time.at, updatedAt: time.at });
   });
 }
 

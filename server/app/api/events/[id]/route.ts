@@ -1,6 +1,6 @@
 import { authedRoute } from "@/lib/auth/session";
 import { deleteEvent, patchEvent } from "@/lib/events/store";
-import { parseEventId, parseEventPatch } from "@/lib/events/validation";
+import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
 import { eventJson } from "@/lib/serialize";
 
@@ -20,7 +20,16 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
   return json({ event: eventJson(await patchEvent(db, session, id, patch.value, now)) });
 });
 
-/** Deletes an event. The answer is the event with `deletedAt` set. */
-export const DELETE = authedRoute<Params>(async (_request, { db, session, now }, params) => {
-  return json({ event: eventJson(await deleteEvent(db, session, eventId(params), now)) });
+/**
+ * Deletes an event. The answer is the event with `deletedAt` set. `?updatedAt=` carries the
+ * app's clock, like `updatedAt` on a push.
+ */
+export const DELETE = authedRoute<Params>(async (request, { db, session, now }, params) => {
+  const id = eventId(params);
+  const raw = new URL(request.url).searchParams.get("updatedAt");
+  const clientTime = raw === null ? undefined : parseInstant(raw);
+  if (raw !== null && !clientTime) {
+    throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
+  }
+  return json({ event: eventJson(await deleteEvent(db, session, id, clientTime, now)) });
 });

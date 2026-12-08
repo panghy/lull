@@ -160,6 +160,15 @@ describe("parseEventInput", () => {
       expectRejected(input({ type, payload, endAt: null }), "payload");
     });
 
+    it.each([
+      ["a NUL character", { text: "a\u0000b" }],
+      ["a NUL character in a field name", { text: "ok", "k\u0000": true }],
+      ["a lone surrogate", { text: "a\udc00b" }],
+      ["a NUL character in a nested list", { text: "ok", tags: ["fine", { x: "\u0000" }] }],
+    ])("rejects text Postgres cannot store: %s", (_name, payload) => {
+      expectRejected(input({ type: "note", payload, endAt: null }), "payload");
+    });
+
     it("keeps fields it does not know, so a newer app can send more", () => {
       const result = parseEventInput(
         input({ payload: { location: "crib", swaddled: true }, endAt: null }),
