@@ -64,7 +64,7 @@ struct HomeModel: Equatable {
         let live = events.filter { !$0.deleted }
         let sleeps = live.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start }
         let openSleep = sleeps.last(where: { $0.end == nil && $0.start <= now })
-        let openFeed = live.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && $0.end == nil && $0.start <= now && $0.payload["instant"] != "1" }
+        let openFeed = live.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && $0.end == nil && $0.start <= now }
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
 
@@ -234,15 +234,17 @@ enum EventText {
     static func detail(_ e: EventDTO) -> String {
         let p = e.payload
         switch e.type {
-        case EventKind.bottle: return [p["ml"].map { "\($0) ml" }, p["milk"]].compactMap { $0 }.joined(separator: " · ")
-        case EventKind.diaper: return (p["kind"] ?? "").capitalized
-        case EventKind.breast: return p["side"].map { $0.capitalized } ?? ""
-        case EventKind.cue: return (p["kind"] ?? "").replacingOccurrences(of: "_", with: " ").capitalized
-        case EventKind.stir: return (p["level"] ?? "").capitalized
-        case EventKind.decision: return (p["choice"] ?? "").replacingOccurrences(of: "_", with: " ").capitalized
-        case EventKind.note: return p["text"] ?? ""
-        case EventKind.status: return (p["status"] ?? "").capitalized
-        case EventKind.sleep: return (p["location"] ?? "").capitalized
+        case EventKind.bottle:
+            let ml = (p["takenMl"] ?? p["offeredMl"])?.doubleValue.map { "\(Int($0.rounded())) ml" }
+            return [ml, e.text("milk")?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · ")
+        case EventKind.diaper: return (e.text("kind") ?? "").capitalized
+        case EventKind.breast: return (p["sides"]?.arrayValue ?? []).compactMap(\.stringValue).map(\.capitalized).joined(separator: " + ")
+        case EventKind.cue: return (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+        case EventKind.stir: return (e.text("level") ?? "").capitalized
+        case EventKind.decision: return (e.text("choice") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+        case EventKind.note: return e.text("text") ?? ""
+        case EventKind.status: return (e.text("kind") ?? "").capitalized
+        case EventKind.sleep: return (e.text("location") ?? "").capitalized
         default: return ""
         }
     }
@@ -262,6 +264,6 @@ extension AppStore {
         guard let last = stirs.last else { return nil }
         let elapsed = max(0, Int(last.start.timeIntervalSince(s.start) / 60))
         guard let step = LadderPicker.step(ladder: ladder, elapsedMin: elapsed) else { return nil }
-        return LadderPicker.text(step: step, elapsedMin: elapsed, level: last.payload["level"])
+        return LadderPicker.text(step: step, elapsedMin: elapsed, level: last.text("level"))
     }
 }

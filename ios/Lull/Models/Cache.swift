@@ -32,8 +32,11 @@ final class CachedEvent {
     }
 
     var dto: EventDTO {
-        let p = (try? JSONDecoder().decode([String: String].self, from: payloadData)) ?? [:]
-        return EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: updatedAt, deleted: tombstone)
+        // Old rows hold string-only payloads: they decode as JSON strings.
+        let p = (try? JSONDecoder().decode([String: JSONValue].self, from: payloadData)) ?? [:]
+        var e = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: updatedAt)
+        e.deletedAt = tombstone ? updatedAt : nil
+        return e
     }
 }
 

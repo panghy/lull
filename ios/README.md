@@ -22,9 +22,26 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `ReviewFixTests` holds regression tests for the review fixes (rejected writes, sign-out safety, stale notification actions, backup nudges).
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
+`ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
+sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
+
+## Check against the server's own schemas
+
+The server is not changed by the app. To check the app against its zod schemas, write what the app sends to a file,
+then run [`contract/wire.test.ts`](contract/wire.test.ts) in the server (the steps are at the top of that file):
+
+```bash
+cd ios && TEST_RUNNER_LULL_WIRE_OUT=/tmp/lull-wire.json xcodebuild test -scheme Lull \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:LullTests/ServerContractTests/testWireFixturesForTheServerCheck
+cp contract/wire.test.ts ../server/test/ios-wire.test.ts
+cd ../server && LULL_WIRE_FILE=/tmp/lull-wire.json pnpm vitest run test/ios-wire.test.ts
+```
+
 ## Mock server
 
 Set `LULL_MOCK=1` in the launch environment to run against a scripted in-app server and an in-memory cache.
+It follows the real server's events, sync, push, delete and device routes (revision cursor, per-event push results,
+one clock per event, the server's payload rules) and also answers the proposed routes in `API.md`.
 Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `LULL_QUESTION=1`,
 `LULL_OFFLINE=1`, `LULL_SEED_CHAT=1`, `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
 

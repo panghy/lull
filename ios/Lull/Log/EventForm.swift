@@ -11,7 +11,7 @@ struct EventDraft: Equatable {
     var text = ""
     var location = "crib"
     var source = "tap"
-    var extra: [String: String] = [:]
+    var extra: [String: JSONValue] = [:]
 
     /// Types that can have an end. The others are instant: saved with `end == start`.
     static let typesWithEnd: Set<String> = [EventKind.sleep, EventKind.breast]
@@ -20,21 +20,30 @@ struct EventDraft: Equatable {
 
     init(event e: EventDTO) {
         type = e.type; start = e.start; end = e.end; extra = e.payload; source = e.source
-        diaper = e.payload["kind"] ?? "wet"; ml = e.payload["ml"] ?? "120"; milk = e.payload["milk"] ?? "formula"
-        side = e.payload["side"] ?? "left"; text = e.payload["text"] ?? ""; location = e.payload["location"] ?? "crib"
+        diaper = e.text("kind") ?? "wet"; milk = (e.text("milk") ?? "formula").replacingOccurrences(of: "_", with: " ")
+        if let n = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue { ml = n == n.rounded() ? String(Int(n)) : String(n) }
+        let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
+        side = sides.count > 1 ? "both" : (sides.first ?? "left")
+        text = e.text("text") ?? ""; location = e.text("location") ?? "crib"
     }
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
 
-    var payload: [String: String] {
+    /// The payload the server stores: typed fields (`offeredMl` is a number), not strings.
+    /// Fields the form does not edit stay as they were.
+    var payload: [String: JSONValue] {
         var p = extra
         switch type {
-        case EventKind.diaper: p["kind"] = diaper
-        // A bottle logged here is a finished feed; Home only treats a bottle without `instant` as in progress.
-        case EventKind.bottle: p["ml"] = ml; p["milk"] = milk; p["instant"] = "1"
-        case EventKind.breast: p["side"] = side
-        case EventKind.note: p["text"] = text
-        case EventKind.sleep: p["location"] = location
+        case EventKind.diaper: p["kind"] = .string(diaper)
+        case EventKind.bottle:
+            p["milk"] = .string(milk.replacingOccurrences(of: " ", with: "_"))
+            if let taken = Double(ml.trimmingCharacters(in: .whitespaces)), taken >= 0, taken <= 1000 {
+                p["takenMl"] = .number(taken)
+                p["offeredMl"] = .number(max(taken, p["offeredMl"]?.doubleValue ?? 0))
+            } else { p["takenMl"] = nil; p["offeredMl"] = nil }
+        case EventKind.breast: p["sides"] = side == "both" ? ["left", "right"] : [.string(side)]
+        case EventKind.note: p["text"] = .string(text)
+        case EventKind.sleep: p["location"] = .string(location)
         default: break
         }
         return p
@@ -61,7 +70,7 @@ struct EventDraft: Equatable {
     }
 
     func event(id: String? = nil) -> EventDTO {
-        EventDTO(id: id ?? UUID().uuidString, type: type, start: start, end: hasEnd ? end : start, payload: payload, source: source)
+        EventDTO(id: id ?? UUID().uuidString.lowercased(), type: type, start: start, end: hasEnd ? end : start, payload: payload, source: source)
     }
 }
 
@@ -123,7 +132,7 @@ struct EventForm: View {
             Section("Note") { TextField("What happened", text: $draft.text, axis: .vertical).accessibilityIdentifier("noteText") }
         default:
             Section(EventText.title(EventDTO(type: draft.type, start: draft.start))) {
-                ForEach(draft.extra.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in HStack { Text(k); Spacer(); Text(v).foregroundStyle(Theme.textDim) } }
+                ForEach(draft.extra.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in HStack { Text(k); Spacer(); Text(v.stringValue ?? v.doubleValue.map { String($0) } ?? "").foregroundStyle(Theme.textDim) } }
             }
         }
     }

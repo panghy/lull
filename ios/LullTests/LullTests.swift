@@ -208,8 +208,8 @@ final class LullTests: XCTestCase {
     }
 
     @MainActor func testJSONDatesAcceptWithAndWithoutFractions() throws {
-        let a = try LullJSON.decoder.decode(EventDTO.self, from: Data(#"{"id":"1","type":"note","start":"2026-12-08T14:10:00Z"}"#.utf8))
-        let b = try LullJSON.decoder.decode(EventDTO.self, from: Data(#"{"id":"1","type":"note","start":"2026-12-08T14:10:00.250Z"}"#.utf8))
+        let a = try LullJSON.decoder.decode(EventDTO.self, from: Data(#"{"id":"1","type":"note","startAt":"2026-12-08T14:10:00Z"}"#.utf8))
+        let b = try LullJSON.decoder.decode(EventDTO.self, from: Data(#"{"id":"1","type":"note","startAt":"2026-12-08T14:10:00.250Z"}"#.utf8))
         XCTAssertEqual(a.start.timeIntervalSince1970 + 0.25, b.start.timeIntervalSince1970, accuracy: 0.001)
     }
 }

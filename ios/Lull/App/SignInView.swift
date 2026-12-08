@@ -37,7 +37,8 @@ struct SignInView: View {
             guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else { return }
             let s = try await env.api.signIn(identityToken: token, nonce: rawNonce,
-                                             authorizationCode: AppleSignIn.authorizationCode(from: cred.authorizationCode))
+                                             authorizationCode: AppleSignIn.authorizationCode(from: cred.authorizationCode),
+                                             timeZone: TimeZone.current.identifier)
             env.session.token = s.token
             env.store.expiryNotice = nil
         } catch let e as ASAuthorizationError where e.code == .canceled {

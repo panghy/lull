@@ -67,26 +67,26 @@ import AuthenticationServices
 
     func testRequestBodyHasBothFields() async throws {
         let api = client()
-        let s = try await api.signIn(identityToken: "idtok", nonce: "raw-nonce", authorizationCode: "auth-code")
+        let s = try await api.signIn(identityToken: "idtok", nonce: "raw-nonce", authorizationCode: "auth-code", timeZone: "Europe/Amsterdam")
         XCTAssertEqual(s.token, "tok")
         let req = try XCTUnwrap(Stub.seen.first)
         XCTAssertEqual(req.httpMethod, "POST")
         XCTAssertEqual(req.url?.path, "/api/auth/apple")
         XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: String])
-        XCTAssertEqual(body, ["identityToken": "idtok", "nonce": "raw-nonce", "authorizationCode": "auth-code"])
+        XCTAssertEqual(body, ["identityToken": "idtok", "nonce": "raw-nonce", "authorizationCode": "auth-code", "timeZone": "Europe/Amsterdam"])
     }
 
     func testBodyOmitsFieldsThatAreNil() async throws {
         let api = client()
-        _ = try await api.signIn(identityToken: "idtok", nonce: nil, authorizationCode: nil)
+        _ = try await api.signIn(identityToken: "idtok", nonce: nil, authorizationCode: nil, timeZone: nil)
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: String])
         XCTAssertEqual(body, ["identityToken": "idtok"])
     }
 
     func testMockRecordsWhatSignInSent() async throws {
         let mock = MockAPIClient(clock: { Date() })
-        _ = try await mock.signIn(identityToken: "idtok", nonce: "n", authorizationCode: "c")
+        _ = try await mock.signIn(identityToken: "idtok", nonce: "n", authorizationCode: "c", timeZone: nil)
         XCTAssertEqual(mock.lastSignIn?.nonce, "n")
         XCTAssertEqual(mock.lastSignIn?.authorizationCode, "c")
         XCTAssertEqual(mock.lastSignIn?.identityToken, "idtok")

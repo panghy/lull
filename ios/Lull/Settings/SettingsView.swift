@@ -12,7 +12,8 @@ final class SettingsModel {
 
     func load() async {
         let e = store.currentEpoch
-        do { settings = try await api.settings() } catch { if !expired(error, epoch: e) { self.error = "Could not load settings." } }
+        do { settings = try await api.settings() }
+        catch { if !expired(error, epoch: e) { self.error = Self.notBuilt(error) ? "Settings are not available yet." : "Could not load settings." } }
     }
     /// A 401 signs the app out, like everywhere else, unless it answers a request from an older session.
     private func expired(_ error: Error, epoch: Int) -> Bool {
@@ -20,6 +21,9 @@ final class SettingsModel {
         store.handleUnauthorized(epoch: epoch)
         return true
     }
+    /// The settings routes are proposed, not on the server yet: a 404 is a calm "not yet", never a sign-out.
+    private static func notBuilt(_ error: Error) -> Bool { (error as? APIError).map(AppStore.isNotFound) ?? false }
+
     func loadCalls() async {
         let e = store.currentEpoch
         do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }
@@ -28,18 +32,18 @@ final class SettingsModel {
         let id = id.trimmingCharacters(in: .whitespaces); guard !id.isEmpty else { return }
         let e = store.currentEpoch
         do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s } }
-        catch { _ = expired(error, epoch: e) }
+        catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
     func setReasoning(_ r: String) async {
         let e = store.currentEpoch
         do { let s = try await api.updateSettings(model: nil, reasoning: r); if store.currentEpoch == e { settings = s } }
-        catch { _ = expired(error, epoch: e) }
+        catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
     func setKey(_ k: String) async {
         saving = true; defer { saving = false }
         let e = store.currentEpoch
         do { settings = try await api.setKey(k.trimmingCharacters(in: .whitespacesAndNewlines)); error = nil }
-        catch { if !expired(error, epoch: e) { self.error = "That key was not accepted." } }
+        catch { if !expired(error, epoch: e) { self.error = Self.notBuilt(error) ? "Settings are not available yet." : "That key was not accepted." } }
     }
 }
 

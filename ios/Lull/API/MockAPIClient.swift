@@ -2,11 +2,18 @@ import Foundation
 
 /// A scripted stand-in for the server, for UI tests, previews and development.
 /// Turn it on with the `LULL_MOCK=1` environment variable (see `AppEnvironment`).
+///
+/// Events, sync, push, delete, sign-in and device follow the real server (panghy/lull `server/README.md`):
+/// a revision cursor with `hasMore`, per-event push results, one clock per event, 404 and 409 on delete,
+/// and a port of the server's payload rules. Chat, questions, settings and the plan `update` are the
+/// proposed routes (`ios/API.md`); `servesPlan` and `missingRoutes` switch them off like the real server today.
 final class MockAPIClient: APIClient {
     var clock: () -> Date
     var calendar: Calendar = .current
     var offline = false
-    private(set) var events: [String: EventDTO] = [:]
+    private var stored: [String: (rev: Int, event: EventDTO)] = [:]
+    private var revision = 0
+    var events: [String: EventDTO] { stored.mapValues(\.event) }
     private(set) var chat: [ChatMessageDTO] = []
     private(set) var plan: PlanDTO
     private var statuses: [String] = []
@@ -16,6 +23,7 @@ final class MockAPIClient: APIClient {
     private var hasDecision = false
     private var hasQuestion = false
     private(set) var apnsToken: String?
+    private(set) var lastDevice: DeviceInfo?
     private(set) var deleted = false
     private(set) var signedOut = false
 
@@ -26,9 +34,9 @@ final class MockAPIClient: APIClient {
     var failAlways: [String: APIError] = [:]
     /// Rejects a PUT, like a 400/422 from the server.
     var rejectPut: (EventDTO) -> APIError? = { _ in nil }
-    /// A DELETE for an id the server never saw answers 404.
+    /// Kept for old tests: the real server always answers 404 for an id it never saw.
     var strictDelete = false
-    /// The PUT is stored but the 2xx body does not decode.
+    /// The push is stored but the 2xx body does not decode.
     var undecodablePut = false
     /// Runs inside the call, before it answers: lets a test change the app while a request is in flight.
     var onPut: (() async -> Void)?
@@ -37,16 +45,52 @@ final class MockAPIClient: APIClient {
     var onSettings: (() async -> Void)?
     /// The next PUT is stored by the server, then fails with this error (the response was lost).
     var putStoredThenFail: APIError?
+    /// Events pushed so far, over all pushes.
     private(set) var putCount = 0
     private(set) var deleteCalls: [String] = []
-    private(set) var snapshotCount = 0
+    private(set) var deleteRequests: [(id: String, updatedAt: Date?)] = []
+    /// `since` of every sync request, in order (nil for the first page).
+    private(set) var syncRequests: [String?] = []
+    var snapshotCount: Int { syncRequests.count }
+    var snapshotLikeCalls: Int { syncRequests.count }
+    /// The ids of every push, in order.
+    private(set) var pushBatches: [[String]] = []
+    /// Every event of every push, as the app sent it.
+    private(set) var pushedEvents: [EventDTO] = []
+    private(set) var lastPushStatuses: [PushResult.Status] = []
+    /// Events the port of the server's rules refused, as "id: reason".
+    private(set) var rejectedByValidation: [String] = []
     private(set) var registerCount = 0
+    private(set) var chatHistoryCalls = 0
+    /// Whole next push refused with this error (for example a 400), before any event is looked at.
+    var failBatchOnce: APIError?
+    /// Smaller pages than the app asks for, to test paging.
+    var pageLimit: Int?
+    /// Answers carry the plan `update` (the planner's proposal). Off, the server is as it is today.
+    var servesPlan = true
+    /// Proposed routes that answer 404: "chat", "questions", "settings", "debug".
+    var missingRoutes: Set<String> = []
 
     var liveEvents: [EventDTO] { events.values.filter { !$0.deleted } }
     /// A write made by the other phone.
-    func serverUpsert(_ e: EventDTO) { events[e.id] = e }
+    func serverUpsert(_ e: EventDTO) { put(e) }
     /// The server loses an event entirely (as if it was never there).
-    func forget(_ id: String) { events.removeValue(forKey: id) }
+    func forget(_ id: String) { stored.removeValue(forKey: id.lowercased()) }
+    /// The other phone deletes an event.
+    func serverDelete(_ id: String) {
+        guard var e = stored[id.lowercased()]?.event else { return }
+        e.updatedAt = e.updatedAt.addingTimeInterval(1); e.deleted = true; e.deletedAt = e.updatedAt
+        put(e)
+    }
+    /// `n` events written by the other phone, one a minute.
+    func seedServerEvents(_ n: Int) {
+        let t0 = clock().addingTimeInterval(-86_400)
+        for i in 0..<n {
+            put(EventDTO(type: EventKind.note, start: t0.addingTimeInterval(Double(i) * 60), payload: ["text": .string("n\(i)")], updatedAt: t0.addingTimeInterval(Double(i) * 60)))
+        }
+    }
+    private func put(_ e: EventDTO) { revision += 1; stored[e.id] = (revision, e) }
+    private func missing(_ route: String) throws { if missingRoutes.contains(route) { throw APIError.server(404, "not found") } }
     func seedChat(_ msgs: [ChatMessageDTO]) { chat += msgs }
     func setDecision(_ on: Bool) { hasDecision = on }
     private func gate(_ name: String) throws {
@@ -88,7 +132,7 @@ final class MockAPIClient: APIClient {
         let now = clock()
         if calendar.component(.hour, from: now) < 6 {
             let s = EventDTO(id: "seed-night", type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: at(0, 10), payload: ["location": "crib"], source: "tap", updatedAt: now)
-            events[s.id] = s
+            put(s)
             plan = PlanDTO(rows: [PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil, why: nil, gradient: nil),
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
@@ -96,9 +140,10 @@ final class MockAPIClient: APIClient {
         }
         for (i, (a, b)) in [((9, 10), (10, 20)), ((12, 5), (13, 25))].enumerated() {
             let e = EventDTO(id: "seed-nap\(i)", type: EventKind.sleep, start: at(a.0, a.1), end: at(b.0, b.1), payload: ["location": "crib"], updatedAt: now)
-            if e.start < now { events[e.id] = e }
+            if e.start < now { put(e) }
         }
-        events["seed-bottle"] = EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40), payload: ["ml": "120", "milk": "formula", "instant": "1"], updatedAt: now)
+        put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
+                     payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: now))
         plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                        dayStart: at(6, 50), createdAt: now)
     }
@@ -120,51 +165,141 @@ final class MockAPIClient: APIClient {
     }
     private func check() throws { if offline { throw APIError.offline } }
 
-    /// What the last sign-in sent, so tests can check the nonce and the code.
+    /// What the last sign-in sent, so tests can check the nonce, the code and the time zone.
     private(set) var lastSignIn: SignInBody?
-    func signIn(identityToken: String, nonce: String?, authorizationCode: String?) async throws -> SessionDTO {
+    func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try check()
-        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode)
-        return SessionDTO(token: "mock-token", memberId: "m1")
+        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone)
+        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001")
     }
 
-    func snapshot() async throws -> SnapshotDTO {
+    func sync(since: String?, limit: Int) async throws -> SyncPage {
         try gate("snapshot")
-        snapshotCount += 1
-        let evs = Array(events.values), upd = update(line: "Mostly on track. Nap near 3:45.")
+        syncRequests.append(since)
+        let after = since.flatMap(Int.init) ?? 0
+        let size = min(limit, pageLimit ?? limit)
+        let newer = stored.values.filter { $0.rev > after }.sorted { $0.rev < $1.rev }
+        let page = Array(newer.prefix(size))
+        let copy = page.map(\.event)
+        let hasMore = newer.count > page.count
+        let cursor = String(page.last?.rev ?? after)
         if let onSnapshot { await onSnapshot() }
-        return SnapshotDTO(events: evs, update: upd, serverTime: clock())
+        let upd = servesPlan && !hasMore ? update(line: "Mostly on track. Nap near 3:45.") : nil
+        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil)
     }
 
-    func putEvent(_ e: EventDTO) async throws -> PlanUpdate {
-        try gate("put")
-        putCount += 1
-        if let err = rejectPut(e) { throw err }
+    func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
+        try gate("put"); try gate("push")
+        pushBatches.append(events.map(\.id)); pushedEvents += events
+        if let err = failBatchOnce { failBatchOnce = nil; throw err }
+        putCount += events.count
+        // A 5xx for one event fails the whole push, like a database error would.
+        for e in events { if let err = rejectPut(e), case .server(let code, _) = err, code >= 500 { throw err } }
         if let onPut { await onPut() }
-        events[e.id] = e
+        var results: [PushResult] = []
+        var touchedDecision = false
+        for e in events {
+            if let err = rejectPut(e) {
+                rejectedByValidation.append("\(e.id): \(err)")
+                results.append(PushResult(id: e.id, status: .rejected, error: .init(code: "invalid_event", message: "\(err)")))
+                continue
+            }
+            if let problem = Self.validate(e) {
+                rejectedByValidation.append("\(e.id): \(problem)")
+                results.append(PushResult(id: e.id, status: .rejected, error: .init(code: "invalid_event", message: problem)))
+                continue
+            }
+            if e.type == EventKind.decision { touchedDecision = true }
+            if let old = stored[e.id]?.event {
+                if Self.sameContent(old, e) { results.append(PushResult(id: e.id, status: .unchanged, event: old)) }
+                else if e.updatedAt > old.updatedAt {
+                    var n = e; n.source = old.source
+                    put(n); results.append(PushResult(id: e.id, status: .updated, event: n))
+                } else { results.append(PushResult(id: e.id, status: .stale, event: old)) }
+            } else {
+                put(e); results.append(PushResult(id: e.id, status: .created, event: e))
+            }
+        }
+        lastPushStatuses = results.map(\.status)
         if let err = putStoredThenFail { putStoredThenFail = nil; throw err }
         if undecodablePut { throw APIError.undecodable }
         plan.status = "fresh"
+        if touchedDecision { hasDecision = false }
         var line: String?
-        if e.type == EventKind.cue, e.payload["kind"] == "yawning" { line = "Yawning is a sleepy cue. I moved his nap up to around 1:40." }
-        if e.type == EventKind.decision { hasDecision = false }
-        return update(line: line)
+        if events.contains(where: { $0.type == EventKind.cue && $0.payload["kind"] == "yawning" }) {
+            line = "Yawning is a sleepy cue. I moved his nap up to around 1:40."
+        }
+        return PushResponse(results: results, update: servesPlan ? update(line: line) : nil)
     }
 
-    func deleteEvent(id: String) async throws -> PlanUpdate {
+    func deleteEvent(id: String, updatedAt given: Date?) async throws -> DeleteResponse {
         try gate("delete")
-        deleteCalls.append(id)
-        guard var e = events[id] else {
-            if strictDelete { throw APIError.server(404, "not found") }
-            return update()
+        let id = id.lowercased()
+        deleteCalls.append(id); deleteRequests.append((id, given))
+        guard var e = stored[id]?.event else { throw APIError.server(404, #"{"error":{"code":"not_found"}}"#) }
+        if e.deleted { return DeleteResponse(event: e, update: servesPlan ? update() : nil) }
+        // Without `updatedAt` the server uses its own time.
+        let updatedAt = given ?? max(clock(), e.updatedAt.addingTimeInterval(0.001))
+        if updatedAt <= e.updatedAt { throw APIError.stale(e) }
+        e.updatedAt = updatedAt; e.deletedAt = updatedAt
+        put(e)
+        return DeleteResponse(event: e, update: servesPlan ? update() : nil)
+    }
+
+    // MARK: The server's rules for an event (server/lib/events/validation.ts), ported
+
+    private static let sources: Set<String> = ["tap", "chat", "watch", "siri", "widget", "import", "model"]
+    private static let types: Set<String> = ["sleep", "feed_breast", "feed_bottle", "diaper", "cue", "stir", "decision", "note", "status"]
+
+    static func sameContent(_ a: EventDTO, _ b: EventDTO) -> Bool {
+        a.type == b.type && a.startAt == b.startAt && a.endAt == b.endAt && a.payload == b.payload && a.deletedAt == b.deletedAt
+    }
+
+    /// The reason the server would refuse this event with `rejected`, or nil.
+    static func validate(_ e: EventDTO) -> String? {
+        let uuid = #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#
+        if e.id.range(of: uuid, options: .regularExpression) == nil { return "id: must be a UUID" }
+        if !types.contains(e.type) { return "type: unknown type \(e.type)" }
+        if !sources.contains(e.source) { return "source: unknown source" }
+        if let end = e.endAt, end < e.startAt { return "endAt: must not be before startAt" }
+        let p = e.payload
+        func oneOf(_ k: String, _ options: [String], required: Bool = false) -> String? {
+            guard let v = p[k] else { return required ? "payload.\(k): required" : nil }
+            guard let s = v.stringValue, options.contains(s) else { return "payload.\(k): must be one of \(options)" }
+            return nil
         }
-        // Soft delete, like the server: the tombstone is sent on the next pull.
-        e.deleted = true; e.updatedAt = clock(); events[id] = e
-        return update()
+        func slug(_ k: String) -> String? {
+            guard let s = p[k]?.stringValue else { return "payload.\(k): required" }
+            return s.range(of: #"^[a-z][a-z0-9_]{0,39}$"#, options: .regularExpression) == nil ? "payload.\(k): must be a lower-case name" : nil
+        }
+        func ml(_ k: String) -> String? {
+            guard let v = p[k] else { return nil }
+            guard let d = v.doubleValue, d >= 0, d <= 1000 else { return "payload.\(k): must be a number from 0 to 1000" }
+            return nil
+        }
+        switch e.type {
+        case "sleep": if let r = oneOf("location", ["crib", "contact", "stroller", "car"]) ?? oneOf("settled", ["pacifier", "rocked", "fed", "own"]) { return r }
+        case "feed_breast":
+            if let v = p["sides"] {
+                guard let a = v.arrayValue, a.count <= 2, a.allSatisfy({ ["left", "right"].contains($0.stringValue ?? "") }) else { return "payload.sides: must be a list of left or right" }
+            }
+        case "feed_bottle": if let r = oneOf("milk", ["breast_milk", "formula"]) ?? ml("offeredMl") ?? ml("takenMl") { return r }
+        case "diaper": if let r = oneOf("kind", ["wet", "dirty", "both"], required: true) { return r }
+        case "cue": if let r = slug("kind") { return r }
+        case "stir": if let r = oneOf("level", ["stirring", "fussing", "crying", "awake"], required: true) { return r }
+        case "decision": if let r = slug("choice") { return r }
+        case "note": if (p["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "payload.text: must not be empty" }
+        case "status": if let r = oneOf("kind", ["teething", "sick", "travel", "regression"], required: true) { return r }
+        default: break
+        }
+        if let data = try? LullJSON.encoder.encode(p), data.count > 8192 { return "payload: too long" }
+        return nil
     }
 
     func chatHistory() async throws -> [ChatMessageDTO] {
         try check()
+        chatHistoryCalls += 1
+        try missing("chat")
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),
@@ -180,6 +315,7 @@ final class MockAPIClient: APIClient {
     func sendChat(_ text: String) async throws -> ChatTurn {
         if let onSend { await onSend() }
         try gate("chat")
+        try missing("chat")
         let now = clock()
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
@@ -187,7 +323,7 @@ final class MockAPIClient: APIClient {
         if lower.contains("asleep") || lower.contains("nap") || lower.contains("slept") {
             let start = parseTime(lower) ?? now
             let e = EventDTO(type: EventKind.sleep, start: start, end: nil, payload: ["location": "crib"], source: "chat", updatedAt: now)
-            events[e.id] = e; evs.append(e)
+            put(e); evs.append(e)
             out.append(ChatMessageDTO(kind: "receipt", text: "Logged sleep from \(Fmt.clock(start))", createdAt: now,
                                       undo: UndoOp(op: "delete", eventId: e.id, event: nil)))
             out.append(ChatMessageDTO(kind: "model", text: "Got it. I will plan the wake around \(Fmt.clock(start.addingTimeInterval(95 * 60))).", createdAt: now))
@@ -218,14 +354,15 @@ final class MockAPIClient: APIClient {
 
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
         try gate("answer")
+        try missing("questions")
         let now = clock()
         hasQuestion = false
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
         if id == "tq" || id == "uq" {
             let kind = id == "tq" ? "teething" : "unwell"
             statuses.append(kind)
-            let e = EventDTO(type: EventKind.status, start: now, payload: ["status": kind], source: "chat", updatedAt: now)
-            events[e.id] = e
+            let e = EventDTO(type: EventKind.status, start: now, payload: ["kind": .string(kind == "unwell" ? "sick" : kind)], source: "chat", updatedAt: now)
+            put(e)
             msgs.append(ChatMessageDTO(kind: "receipt", text: "Logged \(kind) status", createdAt: now, undo: UndoOp(op: "delete", eventId: e.id, event: nil)))
             msgs.append(ChatMessageDTO(kind: "model", text: "Thanks. Naps may run short today, so I loosened the plan.", createdAt: now))
             chat += msgs
@@ -235,9 +372,10 @@ final class MockAPIClient: APIClient {
         return ChatTurn(messages: msgs, update: update(), events: nil)
     }
 
-    func registerDevice(apnsToken: String, build: String) async throws {
+    func registerDevice(_ device: DeviceInfo) async throws {
         registerCount += 1
-        try gate("registerDevice"); self.apnsToken = apnsToken
+        try gate("registerDevice")
+        lastDevice = device; apnsToken = device.apnsToken
     }
 
     private func settingsDTO() -> SettingsDTO {
@@ -247,17 +385,17 @@ final class MockAPIClient: APIClient {
                                 ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
                                 ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
     }
-    func settings() async throws -> SettingsDTO { try gate("settings"); return settingsDTO() }
+    func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         if let onSettings { await onSettings() }
-        try gate("settings")
+        try gate("settings"); try missing("settings")
         if let model { self.model = model }
         if let reasoning { self.reasoning = reasoning }
         return settingsDTO()
     }
-    func setKey(_ key: String) async throws -> SettingsDTO { try check(); self.key = key; return settingsDTO() }
+    func setKey(_ key: String) async throws -> SettingsDTO { try check(); try missing("settings"); self.key = key; return settingsDTO() }
     func debugCalls() async throws -> [DebugCall] {
-        try gate("settings")
+        try gate("settings"); try missing("debug")
         return (0..<6).map { i in
             DebugCall(id: "c\(i)", createdAt: clock().addingTimeInterval(Double(-i) * 600), purpose: i % 3 == 0 ? "chat" : "plan",
                       model: model, totalTokens: 2400 + i * 130, costUsd: 0.004 + Double(i) * 0.0007, latencyMs: 3100 + i * 210,

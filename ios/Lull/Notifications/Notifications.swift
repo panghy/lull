@@ -187,7 +187,7 @@ final class DeviceRegistrar {
         inFlight = true
         defer { inFlight = false }
         let gen = generation
-        do { try await api.registerDevice(apnsToken: token, build: build); if gen == generation { registered = true } }
+        do { try await api.registerDevice(DeviceInfo(apnsToken: token, appBuild: build)); if gen == generation { registered = true } }
         catch let e as APIError where e == .unauthorized { if gen == generation { onUnauthorized?() } }
         catch {}
     }

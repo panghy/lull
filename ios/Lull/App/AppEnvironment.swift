@@ -52,7 +52,9 @@ final class AppEnvironment {
 
     func registerPush(token: Data) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        // "1.0 (42)": the version and the build number, as the server stores `appBuild`.
+        let info = Bundle.main.infoDictionary
+        let build = "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
         let r = registrar
         Task { await r.register(token: hex, build: build) }
     }

@@ -91,7 +91,7 @@ final class ReviewFixTests: XCTestCase {
     @MainActor func testRepeatedEditsQueueOnePut() async throws {
         let (store, mock, _) = try makeStore(offline: true)
         let e = store.log(EventKind.diaper, payload: ["kind": "wet"])
-        for k in ["dirty", "both", "wet"] { var x = store.event(id: e.id)!; x.payload["kind"] = k; store.update(x) }
+        for k in ["dirty", "both", "wet"] { var x = store.event(id: e.id)!; x.payload["kind"] = .string(k); store.update(x) }
         XCTAssertEqual(store.pendingCount, 1)
         mock.offline = false
         await store.flush()
@@ -106,7 +106,7 @@ final class ReviewFixTests: XCTestCase {
         d.start = now.addingTimeInterval(-90 * 60)
         let e = d.event()
         XCTAssertEqual(e.end, e.start)
-        XCTAssertEqual(e.payload["instant"], "1")
+        XCTAssertNil(e.payload["instant"], "the server has no `instant` field: a bottle is finished because it has an end")
         XCTAssertEqual(HomeModel.make(events: [e], plan: nil, now: now, calendar: cal).phase, .awake)
     }
 
@@ -178,16 +178,16 @@ final class ReviewFixTests: XCTestCase {
 
     @MainActor func testWakingNowRefreshesBeforeApplying() async throws {
         let (store, mock, _) = try makeStore()
-        let sleep = EventDTO(id: "mom-sleep", type: EventKind.sleep, start: now.addingTimeInterval(-50 * 60), updatedAt: now.addingTimeInterval(-50 * 60))
+        let sleep = EventDTO(id: "11111111-aaaa-4aaa-8aaa-000000000001", type: EventKind.sleep, start: now.addingTimeInterval(-50 * 60), updatedAt: now.addingTimeInterval(-50 * 60))
         mock.serverUpsert(sleep)
-        await store.handleNotificationAction("WAKING_NOW", category: NudgeCategory.wake, userInfo: ["sleepId": "mom-sleep"])
+        await store.handleNotificationAction("WAKING_NOW", category: NudgeCategory.wake, userInfo: ["sleepId": "11111111-aaaa-4aaa-8aaa-000000000001"])
         await store.flush()
-        XCTAssertNotNil(mock.events["mom-sleep"]?.end)
+        XCTAssertNotNil(mock.events["11111111-aaaa-4aaa-8aaa-000000000001"]?.end)
     }
 
     @MainActor func testPuttingDownOnStaleCacheDoesNotCreateSecondSleep() async throws {
         let (store, mock, _) = try makeStore()
-        mock.serverUpsert(EventDTO(id: "mom-sleep", type: EventKind.sleep, start: now.addingTimeInterval(-5 * 60), updatedAt: now))
+        mock.serverUpsert(EventDTO(id: "11111111-aaaa-4aaa-8aaa-000000000001", type: EventKind.sleep, start: now.addingTimeInterval(-5 * 60), updatedAt: now))
         await store.handleNotificationAction("PUTTING_DOWN", category: NudgeCategory.putDown)
         await store.flush()
         XCTAssertEqual(mock.liveEvents.filter { $0.type == EventKind.sleep && $0.end == nil }.count, 1)
@@ -201,8 +201,8 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertNil(store.event(id: current.id)?.end)
         let d = store.events.first { $0.type == EventKind.decision }
         XCTAssertEqual(d?.payload["sleepId"], "old-nap")
-        XCTAssertEqual(d?.payload["decisionId"], "d9")
-        XCTAssertEqual(d?.payload["category"], NudgeCategory.wake)
+        XCTAssertEqual(d?.payload["promptId"], "d9")
+        XCTAssertEqual(d?.payload["category"], .string(NudgeCategory.wake))
     }
 
     // MARK: 5 and 6. Offline backup nudges
@@ -321,7 +321,7 @@ final class ReviewFixTests: XCTestCase {
 
     @MainActor func testUndoOfEventMissingFromCacheStillDeletesOnServer() async throws {
         let (store, mock, _) = try makeStore()
-        let e = EventDTO(id: "chat-sleep", type: EventKind.sleep, start: now.addingTimeInterval(-600), source: "chat", updatedAt: now)
+        let e = EventDTO(id: "22222222-bbbb-4bbb-8bbb-000000000002", type: EventKind.sleep, start: now.addingTimeInterval(-600), source: "chat", updatedAt: now)
         mock.serverUpsert(e)
         mock.seedChat([ChatMessageDTO(id: "r1", kind: "receipt", text: "Logged sleep", createdAt: now, undo: UndoOp(op: "delete", eventId: e.id, event: nil))])
         await store.refreshChat()
