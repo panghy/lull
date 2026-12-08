@@ -1,0 +1,63 @@
+# Lull
+
+Lull is an iOS app that logs a baby's day and keeps a flexible plan for the rest of it.
+A language model makes the plan, using the family's own OpenRouter key.
+
+This repo is private. The app is tested through TestFlight.
+
+## Layout
+
+| Folder | What lives there |
+|---|---|
+| [`ios/`](ios/README.md) | The iPhone app (Swift 6, SwiftUI, iOS 26). |
+| [`server/`](server/README.md) | The backend: one Next.js (TypeScript) project on Vercel. |
+| [`shared/`](shared/README.md) | Tool schemas as JSON Schema, the source for the Swift and TypeScript types. |
+| `scripts/` | Small repo checks that CI runs. |
+
+## Names
+
+| Thing | Value |
+|---|---|
+| App name | Lull |
+| Domain | lull.baby |
+| Bundle id | `baby.lull.app` (prefix `baby.lull`) |
+
+## Run the server
+
+You need Node 24 and pnpm 10.
+
+```bash
+cd server
+pnpm install
+pnpm dev        # http://localhost:3000/api/health
+```
+
+Before you push:
+
+```bash
+cd server
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push:
+
+1. `server`: install, typecheck, test, build.
+2. `shared`: every file in `shared/schemas/` must be valid JSON.
+
+There is no iOS job yet. iOS builds are local Xcode archives for now.
+
+## Deploy
+
+Vercel builds `server/` on every push. A push to `main` goes to production; any other
+branch gets a preview URL. See [`server/README.md`](server/README.md#deploy) for the
+project settings and how to check a deploy.
+
+## Conventions
+
+1. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `ci:`).
+2. Write the test first.
+3. Never commit secrets. Keys go in Vercel environment variables.

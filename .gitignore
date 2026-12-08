@@ -1,0 +1,29 @@
+# macOS
+.DS_Store
+
+# Secrets and local env
+.env
+.env.*
+!.env.example
+*.p8
+*.pem
+
+# Node / Next.js (server)
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.vercel/
+
+# Xcode / Swift (ios)
+xcuserdata/
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.xcuserstate
+*.ipa
+*.dSYM.zip
+*.dSYM
