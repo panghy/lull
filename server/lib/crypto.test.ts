@@ -36,6 +36,14 @@ describe("secret box (AES-256-GCM)", () => {
     expect(() => box.decrypt(parts.join("."), CONTEXT)).toThrow(SecretBoxError);
   });
 
+  it.each([4, 8, 12, 15])("refuses a value whose check tag was cut to %i bytes", (bytes) => {
+    // AES-GCM accepts short tags unless told not to, and a short tag is easy to forge.
+    const parts = box.encrypt("the-refresh-token", CONTEXT).split(".");
+    parts[3] = Buffer.from(parts[3]!, "base64url").subarray(0, bytes).toString("base64url");
+
+    expect(() => box.decrypt(parts.join("."), CONTEXT)).toThrow(SecretBoxError);
+  });
+
   it("refuses a value moved to another row or column", () => {
     const sealed = box.encrypt("the-refresh-token", CONTEXT);
 

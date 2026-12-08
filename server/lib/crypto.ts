@@ -35,7 +35,7 @@ export function createSecretBox(key: Buffer): SecretBox {
   return {
     encrypt(plaintext, context) {
       const iv = randomBytes(IV_BYTES);
-      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_BYTES });
       cipher.setAAD(Buffer.from(context, "utf8"));
       const data = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
       return [
@@ -52,7 +52,8 @@ export function createSecretBox(key: Buffer): SecretBox {
         throw new SecretBoxError("not a sealed value");
       }
       try {
-        const decipher = createDecipheriv("aes-256-gcm", key, iv!);
+        // The tag length is fixed here too: without it Node accepts a tag as short as 4 bytes.
+        const decipher = createDecipheriv("aes-256-gcm", key, iv!, { authTagLength: TAG_BYTES });
         decipher.setAAD(Buffer.from(context, "utf8"));
         decipher.setAuthTag(tag!);
         return Buffer.concat([decipher.update(data!), decipher.final()]).toString("utf8");

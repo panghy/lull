@@ -40,7 +40,8 @@ function safeDetail(error: unknown): Record<string, unknown> {
  * the member. Never throws.
  *
  * Without an encryption key the code is not exchanged at all: a token that cannot be stored
- * could never be revoked.
+ * could never be revoked. For the same reason a fresh token is revoked at once when the
+ * account was deleted during the exchange.
  */
 export async function storeAppleRefreshToken(
   deps: AppleGrantDeps,
@@ -53,21 +54,44 @@ export async function storeAppleRefreshToken(
     console.warn(`apple: no refresh token was stored at sign-in: ${skipped}`);
     return;
   }
+  let refreshToken: string;
   try {
-    const refreshToken = await deps.appleTokens!.exchangeCode(authorizationCode, clientId);
-    const sealed = deps.secrets!.encrypt(
-      JSON.stringify({ refreshToken, clientId }),
-      sealContext(memberId),
-    );
-    await deps.db
-      .update(member)
-      .set({ appleRefreshTokenEncrypted: sealed })
-      .where(eq(member.id, memberId));
+    refreshToken = await deps.appleTokens!.exchangeCode(authorizationCode, clientId);
   } catch (error) {
     console.warn(
       "apple: no refresh token was stored at sign-in: the code exchange failed",
       safeDetail(error),
     );
+    return;
+  }
+
+  try {
+    const sealed = deps.secrets!.encrypt(
+      JSON.stringify({ refreshToken, clientId }),
+      sealContext(memberId),
+    );
+    const stored = await deps.db
+      .update(member)
+      .set({ appleRefreshTokenEncrypted: sealed })
+      .where(eq(member.id, memberId))
+      .returning({ id: member.id });
+    if (stored.length > 0) return;
+  } catch (error) {
+    // The account is alive, so the token is not revoked: that would end the authorization of
+    // a signed-in user and spoil a token stored earlier. The next sign-in stores a new one.
+    console.warn("apple: the refresh token made at sign-in could not be stored", safeDetail(error));
+    return;
+  }
+
+  // The account was deleted while Apple answered. Nothing will ever revoke this token unless
+  // it happens now.
+  console.warn(
+    "apple: the refresh token made at sign-in was revoked at once: the account no longer exists",
+  );
+  try {
+    await deps.appleTokens!.revoke(refreshToken, clientId);
+  } catch (error) {
+    console.warn("apple: that revoke failed", safeDetail(error));
   }
 }
 

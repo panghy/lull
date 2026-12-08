@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createSecretBox } from "@/lib/crypto";
-import { member } from "@/lib/db/schema";
+import { family, member } from "@/lib/db/schema";
 
 import { countRows, refreshTokenFor, request, setupApi, TEST_AUDIENCE } from "../harness";
 
@@ -40,14 +40,17 @@ describe("Sign in with Apple: the authorization code", () => {
   });
 
   it("never sends the refresh token, the code or the stored value back to the app", async () => {
-    const session = await signIn();
+    await signIn();
+    // The second sign-in reads a member row that already holds a stored value.
+    const session = await signIn({ authorizationCode: "c.second-code" });
     const sync = await request("GET", "/api/sync", { token: session.token });
 
     const sent = JSON.stringify([session, sync.body]);
     expect(sent).not.toContain(refreshTokenFor(CODE));
-    expect(sent).not.toContain(CODE);
+    expect(sent).not.toContain(refreshTokenFor("c.second-code"));
+    expect(sent).not.toContain("c.second-code");
     expect(sent).not.toContain((await stored())!);
-    expect(sent).not.toMatch(/refreshToken|appleRefresh/i);
+    expect(sent).not.toMatch(/refreshToken|appleRefresh|v1\./i);
   });
 
   it("asks Apple for nothing when the app sends no code", async () => {
@@ -141,6 +144,66 @@ describe("Sign in with Apple: the authorization code", () => {
       expect(session.token).toBeDefined();
       expect(await stored()).toBeNull();
       expect(logged(warn)).not.toContain(CODE);
+    });
+  });
+
+  describe("when a fresh token cannot be kept", () => {
+    it("gives it straight back to Apple if the account was deleted during the exchange", async () => {
+      // Otherwise the token would be neither stored nor revoked, and could never be revoked.
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      ctx.appleTokens.onExchange = async () => {
+        await ctx.db.delete(family);
+      };
+
+      const session = await signIn();
+
+      expect(session.token).toBeDefined();
+      expect(await countRows(ctx.db)).toMatchObject({ family: 0, member: 0 });
+      expect(ctx.appleTokens.revokes).toEqual([
+        { refreshToken: refreshTokenFor(CODE), clientId: TEST_AUDIENCE },
+      ]);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(logged(warn)).toContain("the account no longer exists");
+      expect(logged(warn)).not.toContain(CODE);
+      expect(logged(warn)).not.toContain(refreshTokenFor(CODE));
+    });
+
+    it("still signs in when that revoke fails too", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      ctx.appleTokens.onExchange = async () => {
+        await ctx.db.delete(family);
+      };
+      ctx.appleTokens.failRevoke = true;
+
+      const session = await signIn();
+
+      expect(session.token).toBeDefined();
+      expect(ctx.appleTokens.revokes).toHaveLength(1);
+      expect(logged(warn)).not.toContain(refreshTokenFor(CODE));
+    });
+
+    it("does not revoke if storing failed while the account is alive", async () => {
+      // Revoking would end the authorization of a user who is signed in, and would also spoil
+      // a token stored at an earlier sign-in. The next sign-in stores a new one.
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      ctx.useDeps({
+        secrets: {
+          encrypt: () => {
+            throw new Error(`cannot seal ${refreshTokenFor(CODE)}`);
+          },
+          decrypt: ctx.secrets.decrypt,
+        },
+      });
+
+      const session = await signIn();
+
+      expect(session.token).toBeDefined();
+      expect(await stored()).toBeNull();
+      expect(ctx.appleTokens.revokes).toEqual([]);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(logged(warn)).toContain("could not be stored");
+      expect(logged(warn)).not.toContain("the code exchange failed");
+      expect(logged(warn)).not.toContain(refreshTokenFor(CODE));
     });
   });
 

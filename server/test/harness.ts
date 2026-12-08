@@ -37,10 +37,10 @@ export interface TestDb {
  * With TEST_DATABASE_URL set (CI): a new database on that Postgres server through `pg`,
  * the driver production uses.
  */
-export async function createTestDb(): Promise<TestDb> {
+export async function createTestDb(migrationsFolder = MIGRATIONS_FOLDER): Promise<TestDb> {
   const adminUrl = process.env.TEST_DATABASE_URL;
   if (adminUrl) {
-    return createPgTestDb(adminUrl);
+    return createPgTestDb(adminUrl, migrationsFolder);
   }
 
   const { PGlite } = await import("@electric-sql/pglite");
@@ -49,7 +49,7 @@ export async function createTestDb(): Promise<TestDb> {
 
   const client = new PGlite();
   const db = drizzle(client, { schema });
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  await migrate(db, { migrationsFolder });
 
   return {
     db,
@@ -59,7 +59,7 @@ export async function createTestDb(): Promise<TestDb> {
   };
 }
 
-async function createPgTestDb(adminUrl: string): Promise<TestDb> {
+async function createPgTestDb(adminUrl: string, migrationsFolder: string): Promise<TestDb> {
   const { Pool } = await import("pg");
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const { migrate } = await import("drizzle-orm/node-postgres/migrator");
@@ -72,7 +72,7 @@ async function createPgTestDb(adminUrl: string): Promise<TestDb> {
   url.pathname = `/${name}`;
   const pool = new Pool({ connectionString: url.toString(), max: 5 });
   const db = drizzle(pool, { schema });
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  await migrate(db, { migrationsFolder });
 
   return {
     db,
@@ -280,6 +280,8 @@ export interface FakeAppleTokens {
   /** While true, the call fails the way a refusal from Apple does. */
   failExchange: boolean;
   failRevoke: boolean;
+  /** Runs inside `exchangeCode`, so a test can change the database during the exchange. */
+  onExchange?: () => Promise<void>;
   /** Runs inside `revoke`, so a test can look at the database at that moment. */
   onRevoke?: () => Promise<void>;
 }
@@ -296,6 +298,7 @@ export function createFakeAppleTokens(): FakeAppleTokens {
     client: {
       async exchangeCode(code, clientId) {
         fake.exchanges.push({ code, clientId });
+        await fake.onExchange?.();
         if (fake.failExchange) {
           throw new AppleTokenRequestError("exchange", {
             status: 400,
