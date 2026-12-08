@@ -31,7 +31,11 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 404 | `not_found` | No such event in this family. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
 | 413 | `payload_too_large` | The body is over 4 MB. |
+| 503 | `apple_unavailable` | Apple's keys could not be fetched, so the token could not be checked. Try again. |
 | 503 | `db_unavailable` | The server has no database. |
+
+Text must be storable: a NUL character (`\u0000`) or half of a surrogate pair is refused
+with a 400, or for one event of a push with `rejected`.
 
 ### Sign in
 
@@ -66,6 +70,7 @@ Only `identityToken` is required.
    nonce, and sends the raw nonce here. A token with a nonce needs the matching raw nonce.
 3. The first sign-in of an Apple account creates the family, one member and one baby with an
    empty profile (`created: true`). `timeZone` is used then; a later sign-in does not change it.
+   It must be an IANA name (`Europe/Amsterdam`), not an offset (`+01:00`).
 4. Every sign-in creates a device and a new `token`. Keep the token in the Keychain: the
    server stores only its hash and cannot show it again.
 
@@ -107,7 +112,7 @@ The server adds `babyId`, `memberId` and `createdAt` in its answers.
 | `startAt`, `endAt` | `endAt` is optional and must not be before `startAt`. Any past time is fine, also across midnight. |
 | `payload` | Fields per type. Unknown fields are kept. At most 8192 characters of JSON. |
 | `source` | `tap` (default), `chat`, `watch`, `siri`, `widget`, `import`, `model`. Set when the event is first stored; later pushes do not change it. |
-| `updatedAt` | The app's clock at the last change. Optional; the server's time is used without it. Never stored later than the server's time. |
+| `updatedAt` | The app's clock at the last change, with milliseconds. Optional; the server's time is used without it. Never stored later than the server's time. See "Clocks" below. |
 | `deletedAt` | Set for a deleted event. |
 
 | Type | Payload |
@@ -144,8 +149,19 @@ push it with `deletedAt: null` and a newer `updatedAt`.
 **Edit.** `PATCH /api/events/:id` with any of `type`, `startAt`, `endAt`, `payload` and an
 optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": … }`.
 
-**Delete.** `DELETE /api/events/:id`. The answer is the event with `deletedAt` set. Deleting
-again changes nothing.
+**Delete.** `DELETE /api/events/:id`, with an optional `?updatedAt=<time>`. The answer is the
+event with `deletedAt` set. Deleting again changes nothing.
+
+**Clocks.** The last write wins, by `updatedAt`:
+
+1. A change whose `updatedAt` is not after the stored one loses: `stale` in a push, `409` on
+   an edit or a delete. A tie loses too, so send milliseconds. (Swift's default `.iso8601`
+   date encoding writes whole seconds; two edits in one second would tie.)
+2. Use one clock for an event. An app that sends `updatedAt` on its pushes must send it on
+   every edit and delete as well. Without it the server stamps its own time, and a later
+   change stamped by a phone that runs behind would lose.
+3. A phone clock ahead of the server is read as "now". Such a change always wins over the
+   stored event. Two versions of one event in the same push are ordered by the phone's clock.
 
 ### Sync
 
