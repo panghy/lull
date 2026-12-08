@@ -1,0 +1,42 @@
+# API the iOS app expects
+
+Base: `https://lull.family/api`. JSON, ISO 8601 dates (with or without fractional seconds).
+`Authorization: Bearer <device token>` on everything except `POST /auth/apple`.
+A `401` signs the app out. Network errors queue writes locally and mark the plan "not refreshed".
+
+This is what `Lull/API/APIClient.swift` calls. The spec (sections 5.x) does not fix paths, so this file
+is the proposal; any mismatch with the server is a change to `HTTPAPIClient` only.
+
+| Call | Request | Response |
+|---|---|---|
+| `POST /auth/apple` | `{ identityToken }` | `{ token, memberId? }` |
+| `GET /state` | – | `{ events: Event[], update: Update, serverTime? }` |
+| `PUT /events/{id}` | `Event` (client UUID, idempotent) | `Update` |
+| `DELETE /events/{id}` | – | `Update` |
+| `GET /chat` | – | `ChatMessage[]` |
+| `POST /chat` | `{ text }` | `ChatTurn` |
+| `POST /questions/{id}/answers` | `{ answers: [{ itemId, option?, text?, skipped }] }` | `ChatTurn` |
+| `POST /devices` | `{ apnsToken, platform: "iphone", build }` | 2xx |
+| `GET /settings` | – | `Settings` |
+| `PATCH /settings` | `{ model?, reasoning? }` | `Settings` |
+| `PUT /settings/key` | `{ key }` | `Settings` |
+| `GET /debug/calls` | – | `DebugCall[]` (last 50) |
+| `POST /auth/signout` | – | 2xx |
+| `DELETE /account` | – | 2xx |
+| `GET /usage/today` | not used: `Settings.todayCostUsd` carries it | – |
+
+Shapes (see `Lull/Models/DTO.swift` for the exact fields):
+
+- `Event`: `id, type (sleep|breast|bottle|diaper|cue|stir|decision|note|status), start, end?, payload {string: string}, source, updatedAt, deleted`.
+  Payload keys used by the app: diaper `kind`, bottle `ml` and `milk`, breast `side`, sleep `location`, cue `kind`, stir `level`, decision `choice`, note `text`, status `status`.
+- `Update`: `{ plan?, statusLine?, decision?, question?, activeStatuses? }`. `decision` and `question` are replaced on every update, so omit them when none is open.
+- `Plan`: `rows[]` (`id, kind (nap|bedtime|dream_feed), earliest, likely, latest, hardLimit?, why?, gradient?`), `dayStart`, `status (fresh|shifted|flagged)`, `createdAt`.
+  `gradient`: `cueFrom, idealDown, mustDownBy, canWakeFrom, shouldWakeBy, mustWakeBy, ladder[]`; ladder step `fromMin, toMin?, effort (real|light|minimal|none), steps[], limitMin?, then`.
+- `Decision`: `id, text, actions[{ id, label, choice }], deadline?`; choices `waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip`. The app answers a decision by writing a `decision` event (and a sleep or feed event when the choice changes state).
+- `ChatMessage`: `id, kind (parent|model|work|receipt|question), text, createdAt, undo?, question?`. `undo` is `{ op: "delete", eventId }` or `{ op: "restore", event }`; the app applies it through the events API.
+- `ChatTurn`: `{ messages[], update?, events? }`. `events` carries events the model wrote, so the cache matches at once.
+- `Settings`: `keyMasked, creditLeftUsd, model, reasoning, todayCostUsd, toolSupport, shortlist[{ id, name }]`.
+
+Push (APNs alert): `category` is `WAKE`, `PUT_DOWN` or `DREAM_FEED`. Action ids the app handles:
+`WAKING_NOW, TEN_MORE, LET_SLEEP, PUTTING_DOWN, NOT_TIRED, FEEDING, SKIP`. Use `apns-collapse-id` to replace pending
+nudges; the app's local backups use ids prefixed `local.` and are cleared after every successful sync.

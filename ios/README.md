@@ -2,9 +2,39 @@
 
 The iPhone app: Swift 6, SwiftUI, SwiftData. Minimum iOS 26.
 
-The Xcode project is not here yet. It is added with the first app code.
-
 | Thing | Value |
 |---|---|
-| Bundle id | `baby.lull.app` |
+| Bundle id | `baby.lull.app` (home screen name "Lull") |
 | Builds | Local Xcode archive, then internal TestFlight |
+| Project | Generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) |
+| Fonts | Fraunces and Inter (SIL OFL), bundled in `Lull/Resources/Fonts` |
+
+## Build and test
+
+```bash
+cd ios
+cp Local.xcconfig.example Local.xcconfig   # set DEVELOPMENT_TEAM for device builds
+xcodegen generate
+xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
+```
+
+`LullTests` holds unit tests (home state, time-shift, stir ladder, offline queue, notification actions, chat receipts).
+`LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
+
+## Mock server
+
+Set `LULL_MOCK=1` in the launch environment to run against a scripted in-app server and an in-memory cache.
+Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `LULL_QUESTION=1`,
+`LULL_OFFLINE=1`, `LULL_SEED_CHAT=1`, `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
+
+## Layout
+
+| Folder | What lives there |
+|---|---|
+| `Lull/Models` | Wire types (`DTO.swift`) and the SwiftData cache (events, queued writes, blobs) |
+| `Lull/API` | `APIClient` protocol, HTTP client, mock client, Keychain session |
+| `Lull/Store` | `AppStore` (cache, offline queue, sync) and domain logic (home state, time-shift, stir ladder) |
+| `Lull/Home`, `Log`, `Chat`, `Settings` | Screens |
+| `Lull/Notifications` | Actionable categories, local backup nudges, APNs registration |
+
+The API contract the app codes against is in [`API.md`](API.md).

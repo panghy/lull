@@ -1,0 +1,243 @@
+import Foundation
+
+enum Fmt {
+    static func clock(_ d: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: d)
+        let h = c.hour ?? 0, m = c.minute ?? 0
+        let h12 = h % 12 == 0 ? 12 : h % 12
+        return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
+    }
+    static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
+        let h = calendar.component(.hour, from: d)
+        return clock(d, calendar: calendar) + (h < 12 ? " am" : " pm")
+    }
+    static func duration(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return "\(m) min" }
+        return String(format: "%d h %02d", m / 60, m % 60)
+    }
+    static func timer(_ s: TimeInterval) -> String {
+        let t = max(0, Int(s))
+        let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+    }
+    static func dayTitle(_ d: Date, now: Date, calendar: Calendar = .current) -> String {
+        if calendar.isDate(d, inSameDayAs: now) { return "Today" }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "Yesterday" }
+        let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"; f.calendar = calendar
+        return f.string(from: d)
+    }
+}
+
+/// What Home shows, derived from the cached events and plan. No network involved.
+struct HomeModel: Equatable {
+    enum Phase: String { case awake, asleep, stirring, feeding }
+    enum ZoneKind { case putDown, wake }
+    struct Zone: Equatable {
+        var kind: ZoneKind
+        var progress: Double
+        /// Past the ideal / can-wake point, color deepens.
+        var intensity: Double
+        var label: String?
+        var mustPoint: Date?
+    }
+
+    var phase: Phase
+    var since: Date
+    var openSleep: EventDTO?
+    var openFeed: EventDTO?
+    var zone: Zone?
+    var nextLine: String?
+    var upcoming: [PlanRow]
+    var sleepRow: PlanRow?
+
+    var title: String {
+        switch phase {
+        case .awake: "Awake"
+        case .asleep: "Asleep"
+        case .stirring: "Stirring"
+        case .feeding: "Feeding"
+        }
+    }
+
+    static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar = .current) -> HomeModel {
+        let live = events.filter { !$0.deleted }
+        let sleeps = live.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start }
+        let openSleep = sleeps.last(where: { $0.end == nil && $0.start <= now })
+        let openFeed = live.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && $0.end == nil && $0.start <= now && $0.payload["instant"] != "1" }
+            .max(by: { $0.start < $1.start })
+        let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
+
+        if let s = openSleep {
+            let stirred = live.contains { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }
+            let row = nearestSleepRow(to: s.start, rows: rows)
+            let after = rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id && $0.isSleep }
+            return HomeModel(phase: stirred ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: nil,
+                             zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
+                             upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row)
+        }
+        if let f = openFeed {
+            let up = rows.filter { $0.latest > now }
+            return HomeModel(phase: .feeding, since: f.start, openSleep: nil, openFeed: f, zone: nil,
+                             nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nil)
+        }
+        let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max() ?? plan?.dayStart ?? calendar.startOfDay(for: now)
+        let up = rows.filter { ($0.gradient?.mustDownBy ?? $0.latest) > now || $0.likely > now }
+        let nextSleep = up.first(where: { $0.isSleep })
+        return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: nil,
+                         zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
+                         nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep)
+    }
+
+    static func nearestSleepRow(to t: Date, rows: [PlanRow]) -> PlanRow? {
+        rows.filter { $0.isSleep && abs($0.likely.timeIntervalSince(t)) < 3 * 3600 }
+            .min(by: { abs($0.likely.timeIntervalSince(t)) < abs($1.likely.timeIntervalSince(t)) })
+    }
+
+    static func wakeZone(sleep: EventDTO, row: PlanRow?, now: Date) -> Zone? {
+        guard let g = row?.gradient else { return nil }
+        let must = g.mustWakeBy ?? g.shouldWakeBy
+        guard let end = must ?? g.shouldWakeBy else { return nil }
+        let total = max(1, end.timeIntervalSince(sleep.start))
+        let progress = min(1, max(0, now.timeIntervalSince(sleep.start) / total))
+        let canWake = g.canWakeFrom ?? g.shouldWakeBy
+        let inZone = canWake.map { now >= $0 } ?? false
+        var label: String?
+        if inZone, let by = g.shouldWakeBy ?? g.mustWakeBy { label = "Wake by \(Fmt.clock(by))" }
+        var intensity = 0.0
+        if let cw = canWake, now >= cw { intensity = min(1, max(0.15, now.timeIntervalSince(cw) / max(1, end.timeIntervalSince(cw)))) }
+        return Zone(kind: .wake, progress: progress, intensity: intensity, label: label, mustPoint: end)
+    }
+
+    static func putDownZone(row: PlanRow, from: Date, now: Date) -> Zone? {
+        let g = row.gradient
+        let must = g?.mustDownBy ?? row.hardLimit ?? row.latest
+        let total = max(1, must.timeIntervalSince(from))
+        let progress = min(1, max(0, now.timeIntervalSince(from) / total))
+        let ideal = g?.idealDown ?? row.likely
+        var label: String?
+        if now >= (g?.cueFrom ?? ideal) { label = "Down by \(Fmt.clock(must))" }
+        var intensity = 0.0
+        if now >= ideal { intensity = min(1, max(0.15, now.timeIntervalSince(ideal) / max(1, must.timeIntervalSince(ideal)))) }
+        return Zone(kind: .putDown, progress: progress, intensity: intensity, label: label, mustPoint: must)
+    }
+
+    static func nextLine(_ rows: [PlanRow], calendar: Calendar) -> String? {
+        let nap = rows.first(where: { $0.kind == PlanKind.nap })
+        let bed = rows.first(where: { $0.kind == PlanKind.bedtime })
+        var parts: [String] = []
+        if let nap { parts.append("nap ~\(Fmt.clock(nap.likely, calendar: calendar))") }
+        if let bed { parts.append("bed ~\(Fmt.clock(bed.likely, calendar: calendar))") }
+        return parts.isEmpty ? nil : "Next: " + parts.joined(separator: " · ")
+    }
+}
+
+/// Local time-shift: applied at once when an event is logged, until the model plan arrives.
+enum PlanShift {
+    /// A sleep starts at `t`: move the matching row, and everything after it, by the difference.
+    static func sleepStarted(plan: PlanDTO, at t: Date) -> PlanDTO {
+        guard let row = HomeModel.nearestSleepRow(to: t, rows: plan.rows.sorted { $0.likely < $1.likely }) else { return plan }
+        let delta = t.timeIntervalSince(row.gradient?.idealDown ?? row.likely)
+        return shift(plan, from: row.likely.addingTimeInterval(-1), by: delta)
+    }
+
+    /// A sleep ends at `t`: the planned wake was `plannedEnd`; later rows move by the difference.
+    static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date) -> PlanDTO {
+        guard let row = HomeModel.nearestSleepRow(to: sleepStart, rows: plan.rows.sorted { $0.likely < $1.likely }),
+              let planned = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }
+        let delta = t.timeIntervalSince(planned)
+        return shift(plan, from: row.likely.addingTimeInterval(1), by: delta, exclude: row.id)
+    }
+
+    static func shift(_ plan: PlanDTO, from: Date, by delta: TimeInterval, exclude: String? = nil) -> PlanDTO {
+        guard abs(delta) >= 30 else { return plan }
+        var p = plan
+        p.rows = plan.rows.map { $0.likely > from && $0.id != exclude ? $0.shifted(by: delta) : $0 }
+        p.status = "shifted"
+        return p
+    }
+}
+
+enum LadderPicker {
+    /// The cached ladder step for the current elapsed time. Last matching step wins, so ranges can overlap.
+    static func step(ladder: [LadderStep], elapsedMin: Int) -> LadderStep? {
+        ladder.sorted { $0.fromMin < $1.fromMin }
+            .last(where: { elapsedMin >= $0.fromMin && ($0.toMin == nil || elapsedMin <= $0.toMin!) })
+    }
+
+    static func text(step: LadderStep, elapsedMin: Int, level: String?) -> String {
+        let lead = "\(elapsedMin) min in."
+        let steps = step.steps.joined(separator: ", ")
+        switch step.effort {
+        case "real": return "\(lead) Worth a real try\(step.limitMin.map { " for \($0) min" } ?? ""): \(steps)."
+        case "light": return "\(lead) A light try\(step.limitMin.map { ", \($0) min" } ?? ""): \(steps)."
+        case "minimal": return "\(lead) A quick \(steps) at most. \(step.then)"
+        default: return "\(lead) \(step.then)"
+        }
+    }
+}
+
+enum EventText {
+    static func title(_ e: EventDTO) -> String {
+        switch e.type {
+        case EventKind.sleep: "Sleep"
+        case EventKind.breast: "Breast feed"
+        case EventKind.bottle: "Bottle"
+        case EventKind.diaper: "Diaper"
+        case EventKind.cue: "Cue"
+        case EventKind.stir: "Stir"
+        case EventKind.decision: "Decision"
+        case EventKind.note: "Note"
+        case EventKind.status: "Status"
+        default: e.type.capitalized
+        }
+    }
+
+    static func icon(_ e: EventDTO) -> String {
+        switch e.type {
+        case EventKind.sleep: "moon.zzz.fill"
+        case EventKind.breast: "heart.fill"
+        case EventKind.bottle: "drop.fill"
+        case EventKind.diaper: "checkmark.circle"
+        case EventKind.cue: "eye"
+        case EventKind.stir: "waveform"
+        case EventKind.decision: "arrow.turn.down.right"
+        case EventKind.note: "note.text"
+        default: "circle"
+        }
+    }
+
+    static func detail(_ e: EventDTO) -> String {
+        let p = e.payload
+        switch e.type {
+        case EventKind.bottle: return [p["ml"].map { "\($0) ml" }, p["milk"]].compactMap { $0 }.joined(separator: " · ")
+        case EventKind.diaper: return (p["kind"] ?? "").capitalized
+        case EventKind.breast: return p["side"].map { $0.capitalized } ?? ""
+        case EventKind.cue: return (p["kind"] ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+        case EventKind.stir: return (p["level"] ?? "").capitalized
+        case EventKind.decision: return (p["choice"] ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+        case EventKind.note: return p["text"] ?? ""
+        case EventKind.status: return (p["status"] ?? "").capitalized
+        case EventKind.sleep: return (p["location"] ?? "").capitalized
+        default: return ""
+        }
+    }
+
+    static func when(_ e: EventDTO, now: Date) -> String {
+        let s = Fmt.clockAmPm(e.start)
+        guard let end = e.end, end > e.start.addingTimeInterval(59) else { return s }
+        return "\(s) – \(Fmt.clockAmPm(end))"
+    }
+}
+
+extension AppStore {
+    /// The stir card, from the cached ladder, so it shows at once with no model call.
+    func stirCard(home h: HomeModel, now: Date) -> String? {
+        guard let s = h.openSleep, let ladder = h.sleepRow?.gradient?.ladder, !ladder.isEmpty else { return nil }
+        let stirs = events.filter { $0.type == EventKind.stir && $0.start >= s.start }.sorted { $0.start < $1.start }
+        guard let last = stirs.last else { return nil }
+        let elapsed = max(0, Int(last.start.timeIntervalSince(s.start) / 60))
+        guard let step = LadderPicker.step(ladder: ladder, elapsedMin: elapsed) else { return nil }
+        return LadderPicker.text(step: step, elapsedMin: elapsed, level: last.payload["level"])
+    }
+}
