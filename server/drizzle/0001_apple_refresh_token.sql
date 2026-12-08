@@ -1,0 +1,1 @@
+ALTER TABLE "member" ADD COLUMN "apple_refresh_token_encrypted" text;

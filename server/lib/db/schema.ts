@@ -70,6 +70,11 @@ export const member = pgTable(
     displayName: text("display_name"),
     /** The `sub` of the Apple identity token. Null for a member who joins another way later. */
     appleSub: text("apple_sub"),
+    /**
+     * The member's Sign in with Apple refresh token and its client id, sealed by lib/crypto.ts.
+     * Kept only to revoke the authorization when the account is deleted. Never sent to the app.
+     */
+    appleRefreshTokenEncrypted: text("apple_refresh_token_encrypted"),
     role: text("role").$type<"caregiver">().notNull().default("caregiver"),
     createdAt: createdAt(),
   },

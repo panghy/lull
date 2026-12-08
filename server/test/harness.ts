@@ -6,9 +6,11 @@ import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 
 import { APPLE_ISSUER, createAppleVerifier, type AppleVerifier } from "@/lib/auth/apple";
+import { AppleTokenRequestError, type AppleTokenClient } from "@/lib/auth/apple-tokens";
+import { createSecretBox, type SecretBox } from "@/lib/crypto";
 import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
-import { setDepsForTests } from "@/lib/deps";
+import { setDepsForTests, type Deps } from "@/lib/deps";
 
 export const MIGRATIONS_FOLDER = path.resolve(import.meta.dirname, "../drizzle");
 
@@ -270,10 +272,63 @@ export async function request(
   };
 }
 
+/** Apple's token and revoke endpoints, for tests. It records every call. */
+export interface FakeAppleTokens {
+  client: AppleTokenClient;
+  exchanges: { code: string; clientId: string }[];
+  revokes: { refreshToken: string; clientId: string }[];
+  /** While true, the call fails the way a refusal from Apple does. */
+  failExchange: boolean;
+  failRevoke: boolean;
+  /** Runs inside `revoke`, so a test can look at the database at that moment. */
+  onRevoke?: () => Promise<void>;
+}
+
+/** The refresh token the fake Apple gives for an authorization code. */
+export const refreshTokenFor = (code: string) => `r.refresh-for-${code}`;
+
+export function createFakeAppleTokens(): FakeAppleTokens {
+  const fake: FakeAppleTokens = {
+    exchanges: [],
+    revokes: [],
+    failExchange: false,
+    failRevoke: false,
+    client: {
+      async exchangeCode(code, clientId) {
+        fake.exchanges.push({ code, clientId });
+        if (fake.failExchange) {
+          throw new AppleTokenRequestError("exchange", {
+            status: 400,
+            appleError: "invalid_grant",
+          });
+        }
+        return refreshTokenFor(code);
+      },
+      async revoke(refreshToken, clientId) {
+        fake.revokes.push({ refreshToken, clientId });
+        await fake.onRevoke?.();
+        if (fake.failRevoke) {
+          throw new AppleTokenRequestError("revoke", { status: 503 });
+        }
+      },
+    },
+  };
+  return fake;
+}
+
 export interface ApiTestContext {
   db: Db;
   driver: TestDb["driver"];
   apple: FakeApple;
+  /** Apple's token endpoints. A fresh one before each test. */
+  appleTokens: FakeAppleTokens;
+  /** The encryption the server uses in tests. */
+  secrets: SecretBox;
+  /**
+   * Replaces some of the server's dependencies for the rest of the test, for example
+   * `{ appleTokens: undefined }` for a server without the Apple key.
+   */
+  useDeps(overrides: Partial<Deps>): void;
   /** Moves the server clock. Reset to BASE_NOW before each test. */
   setNow(iso: string): void;
   now(): Date;
@@ -299,6 +354,11 @@ export function setupApi(): ApiTestContext {
       return testDb.driver;
     },
     apple: undefined as unknown as FakeApple,
+    appleTokens: createFakeAppleTokens(),
+    secrets: createSecretBox(Buffer.alloc(32, 7)),
+    useDeps(overrides) {
+      setDepsForTests({ ...defaultDeps(), ...overrides });
+    },
     setNow(iso) {
       current = new Date(iso);
     },
@@ -313,14 +373,25 @@ export function setupApi(): ApiTestContext {
     },
   };
 
+  const defaultDeps = (): Deps => ({
+    db: ctx.db,
+    apple: ctx.apple.verifier,
+    appleTokens: ctx.appleTokens.client,
+    secrets: ctx.secrets,
+    now: ctx.now,
+  });
+
   beforeAll(async () => {
     testDb = await createTestDb();
     ctx.apple = await createFakeApple(ctx.now);
-    setDepsForTests({ db: testDb.db, apple: ctx.apple.verifier, now: ctx.now });
+    setDepsForTests(defaultDeps());
   }, 60_000);
 
   beforeEach(async () => {
     current = new Date(BASE_NOW);
+    ctx.appleTokens = createFakeAppleTokens();
+    // Also undoes what a test changed with `useDeps`.
+    setDepsForTests(defaultDeps());
     await testDb!.reset();
   });
 

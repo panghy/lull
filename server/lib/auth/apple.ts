@@ -40,8 +40,13 @@ const TOKEN_ERRORS = [
 ];
 
 export interface AppleIdentity {
-  /** Apple's stable id for this user and this developer team. The only thing we keep. */
+  /** Apple's stable id for this user and this developer team. */
   sub: string;
+  /**
+   * The bundle id the token was issued for. It is the client id for Apple's token and revoke
+   * endpoints.
+   */
+  audience: string;
 }
 
 export interface AppleVerifier {
@@ -93,7 +98,12 @@ export function createAppleVerifier(config: AppleVerifierConfig): AppleVerifier 
         }
       }
 
-      return { sub: payload.sub };
+      const audience = [payload.aud]
+        .flat()
+        .find((value) => typeof value === "string" && config.audiences.includes(value));
+      if (!audience) throw new AppleTokenError("Apple identity token is for another app");
+
+      return { sub: payload.sub, audience };
     },
   };
 }

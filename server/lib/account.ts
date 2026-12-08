@@ -55,12 +55,19 @@ export const signInSchema = z.object({
   identityToken: z.string().min(1).max(10_000),
   /** The raw nonce of this sign-in, when the app used one. */
   nonce: z.string().min(1).max(256).optional(),
+  /**
+   * The one-time authorization code Apple gave the app with the identity token. The server
+   * trades it for a refresh token, to revoke the authorization at delete account.
+   */
+  authorizationCode: z.string().min(1).max(4096).optional(),
   /** Used when the family is created. A later sign-in does not change it. */
   timeZone: timeZone.optional(),
   displayName: storable(z.string().trim().min(1).max(100)).optional(),
   device: deviceFieldsSchema.optional(),
 });
 export type SignInInput = z.output<typeof signInSchema>;
+/** What sign-in stores: the request without the parts that only prove who the user is. */
+export type SignInDetails = Omit<SignInInput, "identityToken" | "nonce" | "authorizationCode">;
 
 const FEEDING_TYPES = ["breast", "formula", "solids"] as const satisfies readonly FeedingType[];
 
@@ -129,7 +136,7 @@ export interface SignInResult {
 export async function signIn(
   db: Db,
   appleSub: string,
-  input: Omit<SignInInput, "identityToken" | "nonce">,
+  input: SignInDetails,
   now: Date,
 ): Promise<SignInResult> {
   for (let attempt = 0; ; attempt += 1) {
@@ -146,7 +153,7 @@ export async function signIn(
 async function signInOnce(
   tx: Tx,
   appleSub: string,
-  input: Omit<SignInInput, "identityToken" | "nonce">,
+  input: SignInDetails,
   now: Date,
 ): Promise<SignInResult> {
   // The lock stops a concurrent delete-account until this sign-in has finished.

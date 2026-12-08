@@ -23,7 +23,10 @@ describe("Apple identity token verifier", () => {
   it("accepts a token signed by Apple for this app and returns the subject", async () => {
     const token = await apple.token({ sub: "001234.abcd.5678" });
 
-    await expect(apple.verifier.verify(token, {})).resolves.toEqual({ sub: "001234.abcd.5678" });
+    await expect(apple.verifier.verify(token, {})).resolves.toEqual({
+      sub: "001234.abcd.5678",
+      audience: TEST_AUDIENCE,
+    });
   });
 
   it("rejects a token from another issuer", async () => {
@@ -95,6 +98,7 @@ describe("Apple identity token verifier", () => {
 
       await expect(apple.verifier.verify(token, { nonce: "raw-nonce-1" })).resolves.toEqual({
         sub: "apple-sub-1",
+        audience: TEST_AUDIENCE,
       });
     });
 
@@ -141,7 +145,12 @@ describe("Apple identity token verifier", () => {
       .setExpirationTime(now + 600)
       .sign(privateKey);
 
-    await expect(verifier.verify(token, { nonce: "n" })).resolves.toEqual({ sub: "dev-sub" });
+    // The audience is the app the token was made for. It is the client id for Apple's token
+    // and revoke endpoints.
+    await expect(verifier.verify(token, { nonce: "n" })).resolves.toEqual({
+      sub: "dev-sub",
+      audience: "baby.lull.app.dev",
+    });
   });
 });
 
