@@ -10,21 +10,28 @@ struct EventDraft: Equatable {
     var side = "left"
     var text = ""
     var location = "crib"
+    var source = "tap"
     var extra: [String: String] = [:]
+
+    /// Types that can have an end. The others are instant: saved with `end == start`.
+    static let typesWithEnd: Set<String> = [EventKind.sleep, EventKind.breast]
 
     init(now: Date) { start = now }
 
     init(event e: EventDTO) {
-        type = e.type; start = e.start; end = e.end; extra = e.payload
+        type = e.type; start = e.start; end = e.end; extra = e.payload; source = e.source
         diaper = e.payload["kind"] ?? "wet"; ml = e.payload["ml"] ?? "120"; milk = e.payload["milk"] ?? "formula"
         side = e.payload["side"] ?? "left"; text = e.payload["text"] ?? ""; location = e.payload["location"] ?? "crib"
     }
+
+    var hasEnd: Bool { Self.typesWithEnd.contains(type) }
 
     var payload: [String: String] {
         var p = extra
         switch type {
         case EventKind.diaper: p["kind"] = diaper
-        case EventKind.bottle: p["ml"] = ml; p["milk"] = milk
+        // A bottle logged here is a finished feed; Home only treats a bottle without `instant` as in progress.
+        case EventKind.bottle: p["ml"] = ml; p["milk"] = milk; p["instant"] = "1"
         case EventKind.breast: p["side"] = side
         case EventKind.note: p["text"] = text
         case EventKind.sleep: p["location"] = location
@@ -33,10 +40,28 @@ struct EventDraft: Equatable {
         return p
     }
 
+    /// Why the draft cannot be saved, or nil. `editingID` is the event being edited, if any.
+    func validationError(now: Date, events: [EventDTO], editingID: String? = nil) -> String? {
+        let slack: TimeInterval = 5 * 60
+        if start > now.addingTimeInterval(slack) { return "The start is in the future." }
+        if hasEnd, let end {
+            if end < start { return "The end is before the start." }
+            if end > now.addingTimeInterval(slack) { return "The end is in the future." }
+        }
+        if type == EventKind.sleep, end == nil,
+           events.contains(where: { $0.type == EventKind.sleep && !$0.deleted && $0.id != editingID && $0.end != nil && $0.start > start }) {
+            return "A later sleep is already logged. Set an end for this one."
+        }
+        return nil
+    }
+
+    /// Moves `d` by whole days on the calendar, so the clock time stays the same across daylight saving.
+    static func shifted(_ d: Date, days: Int, calendar: Calendar) -> Date {
+        calendar.date(byAdding: .day, value: days, to: d) ?? d.addingTimeInterval(Double(days) * 86400)
+    }
+
     func event(id: String? = nil) -> EventDTO {
-        var e = EventDTO(id: id ?? UUID().uuidString, type: type, start: start, end: end, payload: payload)
-        if end == nil && (type == EventKind.diaper || type == EventKind.bottle || type == EventKind.note) { e.end = nil }
-        return e
+        EventDTO(id: id ?? UUID().uuidString, type: type, start: start, end: hasEnd ? end : start, payload: payload, source: source)
     }
 }
 
@@ -45,6 +70,7 @@ struct EventForm: View {
     @Binding var draft: EventDraft
     let now: Date
     var allowTypeChange: Bool
+    var error: String? = nil
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
 
@@ -66,12 +92,15 @@ struct EventForm: View {
             }
             fields
             Section("Start") { timeRows(date: $draft.start) }
-            if [EventKind.sleep, EventKind.breast].contains(draft.type) {
+            if draft.hasEnd {
                 Section("End") {
                     Toggle("Has an end", isOn: Binding(get: { draft.end != nil }, set: { draft.end = $0 ? max(now, draft.start) : nil }))
                         .accessibilityIdentifier("hasEnd")
                     if draft.end != nil { timeRows(date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }), prefix: "end") }
                 }
+            }
+            if let error {
+                Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }
             }
         }
         .scrollContentBackground(.hidden)
@@ -108,7 +137,8 @@ struct EventForm: View {
         DatePicker("Time", selection: date, displayedComponents: [.date, .hourAndMinute]).accessibilityIdentifier("\(prefix).picker")
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                nudge("−1 day", -86400, date, "\(prefix).minus1d")
+                Button { date.wrappedValue = EventDraft.shifted(date.wrappedValue, days: -1, calendar: .current) } label: { Text("−1 day").chip() }
+                    .buttonStyle(.plain).accessibilityIdentifier("\(prefix).minus1d")
                 nudge("−1 h", -3600, date, "\(prefix).minus1h")
                 nudge("−15 min", -900, date, "\(prefix).minus15m")
                 nudge("+15 min", 900, date, "\(prefix).plus15m")

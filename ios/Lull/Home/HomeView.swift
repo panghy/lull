@@ -87,10 +87,18 @@ struct HomeView: View {
         if let c = store.stirCard(home: h, now: now) {
             StirCardView(text: c).transition(.opacity)
         }
-        if let d = store.decision {
+        if let err = store.lastError {
+            Button { store.lastError = nil } label: {
+                Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
+        }
+        if let d = store.visibleDecision(store.decision, now: now) {
             DecisionBanner(decision: d) { store.choose($0) }
         } else if let q = store.question, q.expiresAt > now {
+            // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
+                .id("\(q.id)-\(store.answerAttempt)")
         } else if let line = store.statusLine {
             Text(line).font(Theme.ui(15)).foregroundStyle(Theme.text)
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)

@@ -4,6 +4,8 @@ enum APIError: Error, Equatable {
     case offline
     case unauthorized
     case server(Int, String)
+    /// The server answered 2xx but the body did not decode. The write itself was accepted.
+    case undecodable
 }
 
 /// The contract the app expects from `https://lull.family/api`. See ios/API.md.
@@ -61,7 +63,8 @@ final class HTTPAPIClient: APIClient {
         try LullJSON.decoder.decode(T.self, from: try await request("GET", path))
     }
     private func send<T: Decodable>(_ method: String, _ path: String, _ body: (any Encodable)? = nil) async throws -> T {
-        try LullJSON.decoder.decode(T.self, from: try await request(method, path, body: body))
+        let data = try await request(method, path, body: body)
+        do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
 
     func signIn(identityToken: String) async throws -> SessionDTO {

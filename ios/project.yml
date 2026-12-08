@@ -41,7 +41,8 @@ targets:
         UIUserInterfaceStyle: Dark
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: ""
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
     entitlements:
       path: Lull/Resources/Lull.entitlements
       properties:

@@ -22,7 +22,9 @@ final class LullTests: XCTestCase {
         mock.calendar = cal
         let container = try LullSchema.container(inMemory: true)
         containers.append(container)
-        let store = AppStore(api: mock, context: container.mainContext, clock: { self.clockNow }, calendar: cal)
+        let session = SessionStore(useKeychain: false)
+        session.token = "t1"
+        let store = AppStore(api: mock, context: container.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
         return (store, mock)
     }
 
@@ -145,26 +147,26 @@ final class LullTests: XCTestCase {
         store.delete(id: e.id)
         XCTAssertNil(store.event(id: e.id))
         await store.flush()
-        XCTAssertNil(mock.events[e.id])
+        XCTAssertEqual(mock.events[e.id]?.deleted, true)
     }
 
     // MARK: Notification action
 
-    @MainActor func testWakingNowActionEndsOpenSleepAndLogsDecision() throws {
+    @MainActor func testWakingNowActionEndsOpenSleepAndLogsDecision() async throws {
         let (store, _) = try makeStore()
         store.log(EventKind.sleep, start: now.addingTimeInterval(-3000))
         XCTAssertEqual(store.home.phase, .asleep)
-        store.handleNotificationAction("WAKING_NOW")
+        await store.handleNotificationAction("WAKING_NOW")
         XCTAssertEqual(store.home.phase, .awake)
         XCTAssertTrue(store.events.contains { $0.type == EventKind.decision && $0.payload["choice"] == "waking_now" })
         let s = store.events.first { $0.type == EventKind.sleep && $0.start < now }!
         XCTAssertNotNil(s.end)
     }
 
-    @MainActor func testLetSleepActionOnlyLogsDecision() throws {
+    @MainActor func testLetSleepActionOnlyLogsDecision() async throws {
         let (store, _) = try makeStore()
         store.log(EventKind.sleep, start: now.addingTimeInterval(-3000))
-        store.handleNotificationAction("LET_SLEEP")
+        await store.handleNotificationAction("LET_SLEEP")
         XCTAssertEqual(store.home.phase, .asleep)
         XCTAssertTrue(store.events.contains { $0.payload["choice"] == "let_sleep" })
     }
@@ -181,7 +183,7 @@ final class LullTests: XCTestCase {
         XCTAssertEqual(store.home.phase, .awake)
         XCTAssertTrue(store.chat.first { $0.kind == "receipt" }!.undone)
         await store.flush()
-        XCTAssertFalse(mock.events.values.contains { $0.source == "chat" })
+        XCTAssertFalse(mock.liveEvents.contains { $0.source == "chat" })
     }
 
     @MainActor func testCollapsedWorkRows() {

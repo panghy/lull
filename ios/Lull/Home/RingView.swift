@@ -75,7 +75,10 @@ struct RingView: View {
 
     private func span() -> (Date, Date) {
         let cal = Calendar.current
-        let d0 = plan?.dayStart ?? events.filter { $0.type == EventKind.sleep }.compactMap(\.end).min() ?? cal.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
+        // Without a plan day start: the first wake today, else 6:30 today (never a sleep from days ago).
+        let d0 = plan?.dayStart
+            ?? events.filter { $0.type == EventKind.sleep }.compactMap(\.end).filter { cal.isDate($0, inSameDayAs: now) && $0 <= now }.min()
+            ?? cal.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
         let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.likely
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
         if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }

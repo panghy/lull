@@ -4,7 +4,6 @@ import AuthenticationServices
 /// The sign-in gate. Onboarding (baby, key, first plan) is a separate piece of work.
 struct SignInView: View {
     let env: AppEnvironment
-    var onDone: () -> Void
     @State private var error: String?
 
     var body: some View {
@@ -33,7 +32,6 @@ struct SignInView: View {
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else { return }
             let s = try await env.api.signIn(identityToken: token)
             env.session.token = s.token
-            onDone()
         } catch let e as ASAuthorizationError where e.code == .canceled {
         } catch { self.error = "Sign-in failed. Try again." }
     }

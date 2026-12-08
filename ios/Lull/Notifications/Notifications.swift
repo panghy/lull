@@ -31,11 +31,38 @@ enum NotificationSetup {
     }
 }
 
+/// The parts of `UNUserNotificationCenter` the backup nudges use, so tests can supply a fake.
+protocol NudgeCenter: AnyObject {
+    /// Calls back later on the main actor, like the real center.
+    func pendingIDs(_ completion: @escaping @MainActor ([String]) -> Void)
+    func remove(_ ids: [String])
+    func add(_ r: UNNotificationRequest)
+}
+
+final class SystemNudgeCenter: NudgeCenter {
+    let center = UNUserNotificationCenter.current()
+    func pendingIDs(_ completion: @escaping @MainActor ([String]) -> Void) {
+        center.getPendingNotificationRequests { reqs in
+            let ids = reqs.map(\.identifier)
+            Task { @MainActor in completion(ids) }
+        }
+    }
+    func remove(_ ids: [String]) { center.removePendingNotificationRequests(withIdentifiers: ids) }
+    func add(_ r: UNNotificationRequest) { center.add(r) }
+}
+
 /// Offline backup. The server's push is the main path; these exist for when the last sync failed.
 final class LocalNudges {
     static let prefix = "local."
+    let center: NudgeCenter
     var nightModeEnabled: () -> Bool = { UserDefaults.standard.bool(forKey: "nightMode") }
     var calendar = Calendar.current
+    /// Ids this object added and has not removed since. Removed by id, so nothing depends on the async read.
+    private var scheduledIDs: Set<String> = []
+    /// Bumped by every schedule and clear. A slower callback from an older call does nothing.
+    private var generation = 0
+
+    init(center: NudgeCenter = SystemNudgeCenter()) { self.center = center }
 
     struct Point: Equatable {
         var id: String
@@ -47,15 +74,28 @@ final class LocalNudges {
         var act: Bool
     }
 
-    func points(plan: PlanDTO, now: Date) -> [Point] {
+    func points(plan: PlanDTO, now: Date) -> [Point] { points(plan: plan, events: [], now: now) }
+
+    /// Points from the plan, minus the ones the logged events have made moot: no "put him down" for a row
+    /// whose sleep has started, and no wake nudges for a row whose sleep has ended.
+    func points(plan: PlanDTO, events: [EventDTO], now: Date) -> [Point] {
+        let rows = plan.rows.sorted { $0.likely < $1.likely }
+        var slept: [String: EventDTO] = [:]
+        for s in events where s.type == EventKind.sleep && !s.deleted {
+            guard let r = HomeModel.nearestSleepRow(to: s.start, rows: rows) else { continue }
+            if let prev = slept[r.id], prev.start > s.start { continue }
+            slept[r.id] = s
+        }
         var out: [Point] = []
-        for row in plan.rows {
+        for row in rows {
             let g = row.gradient
             switch row.kind {
             case PlanKind.dreamFeed:
                 out.append(Point(id: "\(row.id).dream", date: row.likely, title: "Dream feed window", body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
             default:
-                if let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: "Put him down now", body: "He is past the ideal window.", category: NudgeCategory.putDown, act: true)) }
+                let sleep = slept[row.id]
+                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: "Put him down now", body: "He is past the ideal window.", category: NudgeCategory.putDown, act: true)) }
+                if sleep?.end != nil { continue }
                 if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: "Wake him by \(Fmt.clock(d))", body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
                 if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: "Wake him now", body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
             }
@@ -68,11 +108,10 @@ final class LocalNudges {
         return h >= 19 || h < 7
     }
 
-    func schedule(plan: PlanDTO, now: Date = Date()) {
-        let center = UNUserNotificationCenter.current()
-        clear()
+    func requests(plan: PlanDTO, events: [EventDTO], now: Date) -> [UNNotificationRequest] {
         let night = nightModeEnabled()
-        for p in points(plan: plan, now: now).prefix(30) {
+        var out: [UNNotificationRequest] = []
+        for p in points(plan: plan, events: events, now: now).prefix(30) {
             let isNightPoint = night && isNight(p.date)
             if isNightPoint && !(p.act || p.category == NudgeCategory.dreamFeed) { continue }
             let c = UNMutableNotificationContent()
@@ -82,16 +121,66 @@ final class LocalNudges {
             c.sound = isNightPoint ? nil : .default
             let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: p.date)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-            center.add(UNNotificationRequest(identifier: Self.prefix + p.id, content: c, trigger: trigger))
+            out.append(UNNotificationRequest(identifier: Self.prefix + p.id, content: c, trigger: trigger))
+        }
+        return out
+    }
+
+    /// Replaces the pending backup nudges. The old ones are removed before the new ones are added.
+    func schedule(plan: PlanDTO, events: [EventDTO], now: Date = Date()) {
+        generation += 1
+        let gen = generation
+        let reqs = requests(plan: plan, events: events, now: now)
+        center.pendingIDs { [weak self] ids in
+            guard let self, gen == self.generation else { return }
+            let stale = Set(ids.filter { $0.hasPrefix(Self.prefix) }).union(self.scheduledIDs)
+            self.center.remove(Array(stale))
+            for r in reqs { self.center.add(r) }
+            self.scheduledIDs = Set(reqs.map(\.identifier))
         }
     }
 
     func clear() {
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { reqs in
-            let ids = reqs.map(\.identifier).filter { $0.hasPrefix(LocalNudges.prefix) }
-            center.removePendingNotificationRequests(withIdentifiers: ids)
+        generation += 1
+        let gen = generation
+        center.remove(Array(scheduledIDs))
+        scheduledIDs = []
+        center.pendingIDs { [weak self] ids in
+            guard let self, gen == self.generation else { return }
+            self.center.remove(ids.filter { $0.hasPrefix(Self.prefix) })
         }
+    }
+}
+
+/// Sends the APNs token to the server, and again after a failure until it succeeds.
+final class DeviceRegistrar {
+    let api: APIClient
+    private(set) var token: String?
+    private var build = "0"
+    private(set) var registered = false
+    private var inFlight = false
+
+    init(api: APIClient) { self.api = api }
+
+    func register(token: String, build: String) async {
+        self.token = token; self.build = build; registered = false
+        await attempt()
+    }
+
+    /// Call after a successful sync or when the app becomes active.
+    func retryIfNeeded() async {
+        guard !registered, token != nil else { return }
+        await attempt()
+    }
+
+    /// After sign-out: the next account must register again.
+    func reset() { registered = false; token = nil }
+
+    private func attempt() async {
+        guard let token, !inFlight else { return }
+        inFlight = true
+        defer { inFlight = false }
+        do { try await api.registerDevice(apnsToken: token, build: build); registered = true } catch {}
     }
 }
 
@@ -108,12 +197,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
+    /// A push while the app runs (for example the other parent logged something): pull so Home is current.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        let env = AppEnvironment.shared
+        env.session.reloadIfNeeded()
+        guard env.session.token != nil else { return .noData }
+        await env.store.refresh(timeout: 20)
+        return env.store.planNotRefreshed ? .failed : .newData
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.actionIdentifier
         guard id != UNNotificationDefaultActionIdentifier, id != UNNotificationDismissActionIdentifier else { return }
-        let store = AppEnvironment.shared.store
-        store.handleNotificationAction(id)
-        await store.flush()
+        let env = AppEnvironment.shared
+        env.session.reloadIfNeeded()
+        let content = response.notification.request.content
+        await env.store.handleNotificationAction(id, category: content.categoryIdentifier, userInfo: content.userInfo)
+        await env.store.flush()
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

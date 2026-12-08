@@ -6,6 +6,7 @@ import SwiftData
 final class AppStore {
     let api: APIClient
     let context: ModelContext
+    let session: SessionStore
     let clock: () -> Date
     let calendar: Calendar
 
@@ -22,45 +23,73 @@ final class AppStore {
     /// True when the last sync failed: the plan on screen may be old.
     private(set) var planNotRefreshed = false
     private(set) var chatBusy = false
+    /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
+    private(set) var answerAttempt = 0
+    /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
     var lastError: String?
     var sessionExpired = false
-    var onSyncFailed: ((PlanDTO?) -> Void)?
+    var onSyncFailed: ((PlanDTO?, [EventDTO]) -> Void)?
     var onSyncOK: (() -> Void)?
-    private var flushing = false
+    /// Called after a 401 has signed the app out and wiped the cache.
+    var onSessionExpired: (() -> Void)?
 
-    init(api: APIClient, context: ModelContext, clock: @escaping () -> Date = { Date() }, calendar: Calendar = .current) {
-        self.api = api; self.context = context; self.clock = clock; self.calendar = calendar
+    /// The last plan from the server. Local shifts are always computed from it, so they do not add up.
+    private var basePlan: PlanDTO?
+    /// Decisions answered on this phone. A response that still carries one of them does not bring the banner back.
+    private var answered: [String] = []
+    /// Bumped by `wipeLocal()`. A request that started under an older epoch drops its result.
+    private var epoch = 0
+    /// Bumped on every local write and every accepted write, so a slower snapshot does not put an older plan back.
+    private var writeSeq = 0
+    private var flushTask: Task<Void, Never>?
+    private var flushToken: UUID?
+    private var refreshTask: Task<Void, Never>?
+    private var refreshToken: UUID?
+    /// The op on the wire right now, and its event.
+    private var inFlightOpID: UUID?
+    private var inFlightEventID: String?
+
+    init(api: APIClient, context: ModelContext, session: SessionStore = SessionStore(useKeychain: false),
+         clock: @escaping () -> Date = { Date() }, calendar: Calendar = .current) {
+        self.api = api; self.context = context; self.session = session; self.clock = clock; self.calendar = calendar
         loadCache()
     }
 
     var now: Date { clock() }
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
+    private var signedIn: Bool { session.token != nil }
 
     // MARK: Cache
 
     private func loadCache() {
         reloadEvents()
         plan = blob("plan", PlanDTO.self)
+        basePlan = blob("basePlan", PlanDTO.self) ?? plan
+        answered = blob("answered", [String].self) ?? []
         let extra = blob("extra", PlanUpdate.self)
-        statusLine = extra?.statusLine; decision = extra?.decision; question = extra?.question
+        statusLine = extra?.statusLine; decision = notAnswered(extra?.decision); question = extra?.question
         activeStatuses = extra?.activeStatuses ?? []
         chat = blob("chat", [ChatMessageDTO].self) ?? []
         planNotRefreshed = blob("stale", Bool.self) ?? false
-        pendingCount = (try? context.fetchCount(FetchDescriptor<PendingOp>())) ?? 0
+        refreshPendingCount()
     }
 
     private func reloadEvents() {
-        let all = (try? context.fetch(FetchDescriptor<CachedEvent>(sortBy: [SortDescriptor(\.start)]))) ?? []
-        events = all.filter { !$0.tombstone }.map(\.dto)
+        let live = FetchDescriptor<CachedEvent>(predicate: #Predicate { !$0.tombstone }, sortBy: [SortDescriptor(\.start)])
+        events = ((try? context.fetch(live)) ?? []).map(\.dto)
+    }
+
+    private func blobRow(_ key: String) -> CacheBlob? {
+        var d = FetchDescriptor<CacheBlob>(predicate: #Predicate { $0.key == key }); d.fetchLimit = 1
+        return (try? context.fetch(d))?.first
     }
 
     private func blob<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
-        let d = (try? context.fetch(FetchDescriptor<CacheBlob>()))?.first(where: { $0.key == key })
-        return d.flatMap { try? LullJSON.decoder.decode(T.self, from: $0.data) }
+        blobRow(key).flatMap { try? LullJSON.decoder.decode(T.self, from: $0.data) }
     }
 
     private func saveBlob<T: Encodable>(_ key: String, _ value: T?) {
-        let existing = (try? context.fetch(FetchDescriptor<CacheBlob>()))?.first(where: { $0.key == key })
+        let existing = blobRow(key)
         guard let value, let data = try? LullJSON.encoder.encode(value) else {
             if let existing { context.delete(existing) }
             try? context.save(); return
@@ -70,20 +99,42 @@ final class AppStore {
         try? context.save()
     }
 
+    private func saveExtra() {
+        saveBlob("extra", PlanUpdate(plan: nil, statusLine: statusLine, decision: decision, question: question, activeStatuses: activeStatuses))
+    }
+
     private func setStale(_ v: Bool) {
         planNotRefreshed = v
         saveBlob("stale", v)
     }
 
+    private func notAnswered(_ d: DecisionDTO?) -> DecisionDTO? {
+        guard let d, !answered.contains(d.id) else { return nil }
+        return d
+    }
+
+    private func markAnswered(_ id: String?) {
+        guard let id, !answered.contains(id) else { return }
+        answered = Array((answered + [id]).suffix(30))
+        saveBlob("answered", answered)
+    }
+
     private func apply(_ u: PlanUpdate) {
-        if let p = u.plan { plan = p; saveBlob("plan", p) }
+        if let p = u.plan { plan = p; basePlan = p; saveBlob("plan", p); saveBlob("basePlan", p) }
         statusLine = u.statusLine ?? statusLine
         // a response without a decision/question clears them: the server owns that state
-        decision = u.decision
+        decision = notAnswered(u.decision)
         question = u.question
         if let s = u.activeStatuses { activeStatuses = s }
-        saveBlob("extra", PlanUpdate(plan: nil, statusLine: statusLine, decision: decision, question: question, activeStatuses: activeStatuses))
+        saveExtra()
         updating = false
+    }
+
+    /// The decision banner to show: none once its deadline has passed.
+    func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
+        guard let d else { return nil }
+        if let deadline = d.deadline, deadline <= now { return nil }
+        return d
     }
 
     // MARK: Events
@@ -91,7 +142,7 @@ final class AppStore {
     @discardableResult
     func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: String] = [:], source: String = "tap") -> EventDTO {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
-        context.insert(CachedEvent(e))
+        context.insert(CachedEvent(e, localOnly: true))
         enqueue("put", e.id)
         localShift(for: e)
         reloadEvents()
@@ -101,50 +152,82 @@ final class AppStore {
 
     func update(_ e: EventDTO) {
         var e = e; e.updatedAt = now
-        if let c = cached(e.id) { c.apply(e) } else { context.insert(CachedEvent(e)) }
+        if let c = cached(e.id) { c.apply(e) } else { context.insert(CachedEvent(e, localOnly: true)) }
         enqueue("put", e.id)
         updating = true
         reloadEvents(); flushSoon()
     }
 
-    func delete(id: String) {
-        guard let c = cached(id) else { return }
-        c.tombstone = true; c.updatedAt = now
+    /// Deletes an event. Returns false when there was nothing to delete.
+    @discardableResult
+    func delete(id: String) -> Bool {
+        if let c = cached(id) {
+            if c.tombstone { return false }
+            if c.localOnly && inFlightEventID != id {
+                // The server never saw it: drop it and its queued writes, send nothing.
+                for op in ops(for: id) { context.delete(op) }
+                context.delete(c)
+                try? context.save()
+                refreshPendingCount(); reloadEvents()
+                return true
+            }
+            c.tombstone = true; c.updatedAt = now
+        } else {
+            // On the server but not in this cache (for example a chat turn whose answer never arrived).
+            context.insert(CachedEvent(EventDTO(id: id, type: "unknown", start: now, updatedAt: now, deleted: true)))
+        }
         enqueue("delete", id)
         updating = true
         reloadEvents(); flushSoon()
+        return true
     }
 
     func event(id: String) -> EventDTO? { events.first { $0.id == id } }
 
     private func cached(_ id: String) -> CachedEvent? {
-        (try? context.fetch(FetchDescriptor<CachedEvent>()))?.first(where: { $0.id == id })
+        var d = FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.id == id }); d.fetchLimit = 1
+        return (try? context.fetch(d))?.first
+    }
+
+    private func allOps() -> [PendingOp] {
+        (try? context.fetch(FetchDescriptor<PendingOp>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+    }
+
+    private func ops(for eventID: String) -> [PendingOp] {
+        (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.eventID == eventID }))) ?? []
+    }
+
+    private func op(withID id: UUID) -> PendingOp? {
+        var d = FetchDescriptor<PendingOp>(predicate: #Predicate { $0.id == id }); d.fetchLimit = 1
+        return (try? context.fetch(d))?.first
+    }
+
+    private func refreshPendingCount() {
+        pendingCount = (try? context.fetchCount(FetchDescriptor<PendingOp>())) ?? 0
     }
 
     private func enqueue(_ kind: String, _ id: String) {
-        context.insert(PendingOp(kind: kind, eventID: id, createdAt: now))
+        writeSeq += 1
+        // An op reads the latest cached copy when it is sent, so one waiting op per event and kind is enough.
+        // The op on the wire right now does not count: it may carry an older copy.
+        let waiting = ops(for: id).contains { $0.kind == kind && $0.id != inFlightOpID }
+        if !waiting { context.insert(PendingOp(kind: kind, eventID: id, createdAt: now)) }
         try? context.save()
-        pendingCount += 1
+        refreshPendingCount()
     }
 
     private func localShift(for e: EventDTO) {
         updating = true
-        guard let p = plan else { return }
-        var shifted = p
-        if e.type == EventKind.sleep {
-            if let end = e.end { shifted = PlanShift.sleepEnded(plan: p, sleepStart: e.start, at: end) }
-            else { shifted = PlanShift.sleepStarted(plan: p, at: e.start) }
-        }
-        if shifted != p { plan = shifted; saveBlob("plan", shifted) }
+        guard e.type == EventKind.sleep, let base = basePlan else { return }
+        let shifted = e.end.map { PlanShift.sleepEnded(plan: base, sleepStart: e.start, at: $0) }
+            ?? PlanShift.sleepStarted(plan: base, at: e.start)
+        if shifted != plan { plan = shifted; saveBlob("plan", shifted) }
     }
 
     /// Ends the open sleep or feed, e.g. the "Awake" and "Done" buttons.
     func endOpen(_ e: EventDTO, at t: Date? = nil) {
         var e = e; e.end = t ?? now
-        if e.type == EventKind.sleep, let p = plan {
-            let shifted = PlanShift.sleepEnded(plan: p, sleepStart: e.start, at: e.end!)
-            if shifted != p { plan = shifted; saveBlob("plan", shifted) }
-        }
+        localShift(for: e)
         update(e)
     }
 
@@ -152,27 +235,89 @@ final class AppStore {
 
     private func flushSoon() { Task { await flush() } }
 
+    /// Sends the queued writes in order. A caller that finds a flush running waits for it.
     func flush() async {
-        guard !flushing else { return }
-        flushing = true
-        defer { flushing = false }
-        while true {
-            let ops = (try? context.fetch(FetchDescriptor<PendingOp>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
-            guard let op = ops.first else { break }
+        if let t = flushTask { await t.value; return }
+        let token = UUID()
+        flushToken = token
+        let t = Task { [weak self] in
+            guard let self else { return }
+            await self.runFlush()
+            if self.flushToken == token { self.flushTask = nil; self.flushToken = nil }
+        }
+        flushTask = t
+        await t.value
+    }
+
+    private enum Outbound { case put(EventDTO), delete, skip }
+
+    private func runFlush() async {
+        let myEpoch = epoch
+        while signedIn, epoch == myEpoch {
+            guard let op = allOps().first else { break }
+            let opID = op.id, kind = op.kind, eventID = op.eventID
+            let c = cached(eventID)
+            let out: Outbound
+            if kind == "delete" { out = .delete }
+            else if let c, !c.tombstone { out = .put(c.dto) }
+            else { out = .skip } // deleted since: the delete op that follows does the work
+            var update: PlanUpdate?
+            inFlightOpID = opID; inFlightEventID = eventID
             do {
-                let update: PlanUpdate
-                if op.kind == "delete" { update = try await api.deleteEvent(id: op.eventID) }
-                else if let c = cached(op.eventID), !c.tombstone { update = try await api.putEvent(c.dto) }
-                else { update = try await api.deleteEvent(id: op.eventID) }
-                context.delete(op); try? context.save()
-                pendingCount = max(0, pendingCount - 1)
-                apply(update)
-                markSynced()
+                switch out {
+                case .put(let e): update = try await api.putEvent(e)
+                case .delete: update = try await api.deleteEvent(id: eventID)
+                case .skip: break
+                }
+            } catch let e as APIError where e == .undecodable {
+                // 2xx: the server has the write; only the body was odd.
+            } catch let e as APIError where kind == "delete" && Self.isNotFound(e) {
+                // Already gone on the server.
+            } catch let e as APIError where Self.isPermanent(e) {
+                inFlightOpID = nil; inFlightEventID = nil
+                guard epoch == myEpoch else { return }
+                dropRejected(opID: opID, eventID: eventID, kind: kind)
+                continue
             } catch {
+                inFlightOpID = nil; inFlightEventID = nil
+                guard epoch == myEpoch else { return }
                 handleFailure(error); return
             }
+            inFlightOpID = nil; inFlightEventID = nil
+            guard epoch == myEpoch else { return }
+            if case .put = out { cached(eventID)?.localOnly = false }
+            if let o = self.op(withID: opID) { context.delete(o) }
+            try? context.save()
+            refreshPendingCount()
+            writeSeq += 1
+            if let update { apply(update) }
+            markSynced()
         }
         reloadEvents()
+    }
+
+    /// A write the server will never accept: drop it so it does not block the queue, and say so.
+    private func dropRejected(opID: UUID, eventID: String, kind: String) {
+        if let o = op(withID: opID) { context.delete(o) }
+        if kind == "put", let c = cached(eventID), c.localOnly {
+            // The server never had it: drop the local copy too, so the cache matches the server.
+            for o in ops(for: eventID) { context.delete(o) }
+            context.delete(c)
+        }
+        try? context.save()
+        refreshPendingCount(); reloadEvents()
+        lastError = "Lull could not save a change: the server rejected it."
+    }
+
+    static func isNotFound(_ e: APIError) -> Bool {
+        if case .server(let code, _) = e { return code == 404 || code == 410 }
+        return false
+    }
+
+    /// 4xx other than timeout and rate limit: retrying the same request will not help.
+    static func isPermanent(_ e: APIError) -> Bool {
+        if case .server(let code, _) = e { return (400..<500).contains(code) && ![408, 425, 429].contains(code) }
+        return false
     }
 
     private func markSynced() {
@@ -182,69 +327,123 @@ final class AppStore {
 
     private func handleFailure(_ error: Error) {
         updating = false
-        if let e = error as? APIError, e == .unauthorized { sessionExpired = true; return }
-        if !(error is APIError) || (error as? APIError) == .offline { lastError = nil }
-        else { lastError = "Sync problem. Will retry." }
+        if let e = error as? APIError, e == .unauthorized { expireSession(); return }
         setStale(true)
-        onSyncFailed?(plan)
+        onSyncFailed?(plan, events)
     }
 
-    /// Pull the server state. Events with a queued change keep their local version.
+    /// A 401: the token is no longer valid. Sign out and wipe, so nothing leaks into the next account.
+    func expireSession() {
+        session.token = nil
+        wipeLocal()
+        sessionExpired = true
+        onSessionExpired?()
+    }
+
+    /// Pull the server state. Events with a queued change keep their local version; otherwise the server wins.
+    /// Concurrent callers share one pull.
     func refresh() async {
+        if let t = refreshTask { await t.value; return }
+        let token = UUID()
+        refreshToken = token
+        let t = Task { [weak self] in
+            guard let self else { return }
+            await self.runRefresh()
+            if self.refreshToken == token { self.refreshTask = nil; self.refreshToken = nil }
+        }
+        refreshTask = t
+        await t.value
+    }
+
+    private func runRefresh() async {
+        let myEpoch = epoch
         await flush()
-        guard pendingCount == 0 else { return }
+        guard signedIn, epoch == myEpoch, pendingCount == 0 else { return }
+        let seq = writeSeq
         do {
             let snap = try await api.snapshot()
-            for e in snap.events {
-                if let c = cached(e.id) { if e.updatedAt > c.updatedAt || c.tombstone != e.deleted { c.apply(e) } }
-                else { context.insert(CachedEvent(e)) }
+            guard epoch == myEpoch else { return }
+            // Re-read the queue: the parent may have changed something while the request was out.
+            let pending = Set(allOps().map(\.eventID))
+            for e in snap.events where !pending.contains(e.id) {
+                if let c = cached(e.id) {
+                    if c.dto != e { c.apply(e) }
+                    c.localOnly = false
+                } else { context.insert(CachedEvent(e)) }
             }
             try? context.save()
             reloadEvents()
-            apply(snap.update)
+            // A write accepted during the pull carried a newer plan than this snapshot.
+            if writeSeq == seq { apply(snap.update) }
             markSynced()
             await refreshChat()
-        } catch { handleFailure(error) }
+        } catch {
+            guard epoch == myEpoch else { return }
+            handleFailure(error)
+        }
+    }
+
+    /// `refresh()`, but stop waiting after `seconds`. The pull carries on in the background.
+    func refresh(timeout seconds: Double) async {
+        await withCheckedContinuation { (k: CheckedContinuation<Void, Never>) in
+            let once = Once(k)
+            Task { await self.refresh(); once.fire() }
+            Task { try? await Task.sleep(for: .seconds(seconds)); once.fire() }
+        }
     }
 
     func refreshChat() async {
-        if var h = try? await api.chatHistory() {
-            let undone = Set(chat.filter(\.undone).map(\.id))
-            for i in h.indices where undone.contains(h[i].id) { h[i].undone = true }
-            // keep local-only messages (a parent message not yet on the server) after the server list
-            let known = Set(h.map(\.id))
-            h += chat.filter { !known.contains($0.id) && $0.createdAt > (h.last?.createdAt ?? .distantPast) }
-            chat = h; saveBlob("chat", h)
-        }
+        let myEpoch = epoch
+        guard var h = try? await api.chatHistory(), epoch == myEpoch else { return }
+        let undone = Set(chat.filter(\.undone).map(\.id))
+        for i in h.indices where undone.contains(h[i].id) { h[i].undone = true }
+        // keep local-only messages (a parent message not yet on the server) after the server list
+        let known = Set(h.map(\.id))
+        h += chat.filter { !known.contains($0.id) && $0.createdAt > (h.last?.createdAt ?? .distantPast) }
+        chat = h; saveBlob("chat", h)
     }
 
     // MARK: Decisions, cues, notification actions
 
     func choose(_ action: DecisionAction) {
-        applyDecision(choice: action.choice)
+        let d = decision
+        markAnswered(d?.id)
+        applyDecision(choice: action.choice, context: d.map { ["decisionId": $0.id] } ?? [:])
         decision = nil
-        saveBlob("extra", PlanUpdate(plan: nil, statusLine: statusLine, decision: nil, question: question, activeStatuses: activeStatuses))
+        saveExtra()
     }
 
     /// Logs the decision event and, for the actions that are also state changes, the sleep or feed.
-    func applyDecision(choice: String) {
+    /// `context` (decision id, sleep id, category) is copied into the decision event's payload.
+    func applyDecision(choice: String, context info: [String: String] = [:]) {
         let h = home
         switch choice {
-        case "waking_now": if let s = h.openSleep { endOpen(s) }
+        case "waking_now":
+            // A nudge about a specific sleep only ends that sleep, never whatever happens to be open now.
+            if let s = h.openSleep, info["sleepId"] == nil || info["sleepId"] == s.id { endOpen(s) }
         case "putting_down": if h.openSleep == nil { log(EventKind.sleep, payload: ["location": "crib"]) }
         case "feeding": if h.openFeed == nil { log(EventKind.breast) }
         default: break
         }
-        log(EventKind.decision, payload: ["choice": choice])
+        log(EventKind.decision, payload: info.merging(["choice": choice]) { _, new in new })
     }
 
+    static let actionChoices = ["WAKING_NOW": "waking_now", "TEN_MORE": "ten_more", "LET_SLEEP": "let_sleep",
+                                "PUTTING_DOWN": "putting_down", "NOT_TIRED": "not_tired", "FEEDING": "feeding", "SKIP": "skip"]
+
     /// Entry point for notification buttons. Works from a cold start in the background.
-    func handleNotificationAction(_ identifier: String) {
-        let map = ["WAKING_NOW": "waking_now", "TEN_MORE": "ten_more", "LET_SLEEP": "let_sleep",
-                   "PUTTING_DOWN": "putting_down", "NOT_TIRED": "not_tired", "FEEDING": "feeding", "SKIP": "skip"]
-        guard let choice = map[identifier] else { return }
-        applyDecision(choice: choice)
-        decision = nil
+    /// Pulls first (briefly) so it acts on what the other phone logged, not on an old cache.
+    func handleNotificationAction(_ identifier: String, category: String? = nil, userInfo: [AnyHashable: Any] = [:]) async {
+        guard signedIn, let choice = Self.actionChoices[identifier] else { return }
+        await refresh(timeout: 5)
+        guard signedIn else { return }
+        var info: [String: String] = [:]
+        if let category { info["category"] = category }
+        for k in ["decisionId", "sleepId"] { if let v = userInfo[k] as? String { info[k] = v } }
+        markAnswered(info["decisionId"] ?? decision?.id)
+        applyDecision(choice: choice, context: info)
+        decision = notAnswered(decision)
+        saveExtra()
     }
 
     func cue(_ kind: String) { log(EventKind.cue, payload: ["kind": kind]) }
@@ -257,7 +456,8 @@ final class AppStore {
         appendChat(ChatMessageDTO(kind: "parent", text: t, createdAt: now))
         chatBusy = true
         defer { chatBusy = false }
-        do { await apply(turn: try await api.sendChat(t)) }
+        do { apply(turn: try await api.sendChat(t)) }
+        catch let e as APIError where e == .unauthorized { expireSession() }
         catch {
             appendChat(ChatMessageDTO(kind: "model", text: "I could not reach the server. Try again when you are online.", createdAt: now))
         }
@@ -265,16 +465,27 @@ final class AppStore {
 
     func answer(_ q: QuestionDTO, answers: [QuestionAnswer]) async {
         let summary = answers.map { $0.skipped ? "Skipped" : ($0.option ?? $0.text ?? "") }.joined(separator: ", ")
-        appendChat(ChatMessageDTO(kind: "parent", text: summary, createdAt: now))
+        let line = ChatMessageDTO(kind: "parent", text: summary, createdAt: now)
+        appendChat(line)
+        let shown = question
         if question?.id == q.id { question = nil }
         chatBusy = true
         defer { chatBusy = false }
-        if let turn = try? await api.answerQuestion(id: q.id, answers: answers) { apply(turn: turn) }
+        do { apply(turn: try await api.answerQuestion(id: q.id, answers: answers)); saveExtra() }
+        catch let e as APIError where e == .unauthorized { expireSession() }
+        catch {
+            // Not sent: put the question back so it can be answered again.
+            chat.removeAll { $0.id == line.id }
+            appendChat(ChatMessageDTO(kind: "model", text: "I could not send that answer. Try again when you are online.", createdAt: now))
+            if shown?.id == q.id, question == nil { question = shown }
+            answerAttempt += 1
+            lastError = "Your answer was not sent. Try again when you are online."
+        }
     }
 
     private func apply(turn: ChatTurn) {
         for e in turn.events ?? [] {
-            if let c = cached(e.id) { c.apply(e) } else { context.insert(CachedEvent(e)) }
+            if let c = cached(e.id) { c.apply(e); c.localOnly = false } else { context.insert(CachedEvent(e)) }
         }
         try? context.save()
         reloadEvents()
@@ -287,11 +498,13 @@ final class AppStore {
 
     func undo(_ m: ChatMessageDTO) {
         guard let u = m.undo, let i = chat.firstIndex(where: { $0.id == m.id }), !chat[i].undone else { return }
+        var done = false
         switch u.op {
-        case "delete": if let id = u.eventId { delete(id: id) }
-        case "restore": if let e = u.event { var r = e; r.deleted = false; update(r) }
+        case "delete": if let id = u.eventId { done = delete(id: id) }
+        case "restore": if let e = u.event { var r = e; r.deleted = false; update(r); done = true }
         default: break
         }
+        guard done else { return }
         chat[i].undone = true
         saveBlob("chat", chat)
     }
@@ -301,12 +514,41 @@ final class AppStore {
 
     // MARK: Session
 
+    enum EndSessionResult: Equatable { case done, failed(String), unsyncedWrites(Int) }
+
+    /// Sign out or delete the account. Local data is wiped only once that is safe:
+    /// a failed deletion keeps everything, and a sign-out with unsent writes asks first (unless `force`).
+    func endSession(deleteAccount: Bool, force: Bool = false) async -> EndSessionResult {
+        if deleteAccount {
+            do { try await api.deleteAccount() }
+            catch let e as APIError where e == .unauthorized { return .failed("Your session has expired. Sign in again, then delete the account.") }
+            catch { return .failed("The account was not deleted. Check your connection and try again.") }
+        } else {
+            await flush()
+            if pendingCount > 0 && !force { return .unsyncedWrites(pendingCount) }
+            try? await api.signOut()
+        }
+        session.token = nil
+        wipeLocal()
+        return .done
+    }
+
     func wipeLocal() {
+        epoch += 1
+        flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
+        inFlightOpID = nil; inFlightEventID = nil
         try? context.delete(model: CachedEvent.self)
         try? context.delete(model: PendingOp.self)
         try? context.delete(model: CacheBlob.self)
         try? context.save()
-        events = []; plan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
-        activeStatuses = []; planNotRefreshed = false
+        events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
+        activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
     }
+}
+
+/// Resumes a continuation once, whichever caller comes first.
+private final class Once {
+    private var k: CheckedContinuation<Void, Never>?
+    init(_ k: CheckedContinuation<Void, Never>) { self.k = k }
+    func fire() { k?.resume(); k = nil }
 }

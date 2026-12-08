@@ -67,7 +67,7 @@ struct ChatView: View {
         case "question":
             VStack(alignment: .leading, spacing: 8) {
                 if !m.text.isEmpty { Text(m.text).font(Theme.ui(15)) }
-                if let q = m.question { ChatQuestion(question: q, answered: store.chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }) { a in Task { await store.answer(q, answers: a) } } }
+                if let q = m.question { ChatQuestion(question: q, answered: store.chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }) { a in Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")

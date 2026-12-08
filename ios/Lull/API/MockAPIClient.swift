@@ -19,6 +19,38 @@ final class MockAPIClient: APIClient {
     private(set) var deleted = false
     private(set) var signedOut = false
 
+    // Test knobs: make the scripted server behave like a real one that can fail or disagree.
+    /// Errors thrown once by the named call ("put", "delete", "snapshot", "answer", "registerDevice", "deleteAccount", "signOut").
+    var failOnce: [String: APIError] = [:]
+    /// Errors thrown every time by the named call.
+    var failAlways: [String: APIError] = [:]
+    /// Rejects a PUT, like a 400/422 from the server.
+    var rejectPut: (EventDTO) -> APIError? = { _ in nil }
+    /// A DELETE for an id the server never saw answers 404.
+    var strictDelete = false
+    /// The PUT is stored but the 2xx body does not decode.
+    var undecodablePut = false
+    /// Runs inside the call, before it answers: lets a test change the app while a request is in flight.
+    var onPut: (() async -> Void)?
+    var onSnapshot: (() async -> Void)?
+    private(set) var putCount = 0
+    private(set) var deleteCalls: [String] = []
+    private(set) var snapshotCount = 0
+    private(set) var registerCount = 0
+
+    var liveEvents: [EventDTO] { events.values.filter { !$0.deleted } }
+    /// A write made by the other phone.
+    func serverUpsert(_ e: EventDTO) { events[e.id] = e }
+    /// The server loses an event entirely (as if it was never there).
+    func forget(_ id: String) { events.removeValue(forKey: id) }
+    func seedChat(_ msgs: [ChatMessageDTO]) { chat += msgs }
+    func setDecision(_ on: Bool) { hasDecision = on }
+    private func gate(_ name: String) throws {
+        if offline { throw APIError.offline }
+        if let e = failOnce.removeValue(forKey: name) { throw e }
+        if let e = failAlways[name] { throw e }
+    }
+
     init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false) {
         self.clock = clock
         self.offline = offline
@@ -87,13 +119,20 @@ final class MockAPIClient: APIClient {
     func signIn(identityToken: String) async throws -> SessionDTO { try check(); return SessionDTO(token: "mock-token", memberId: "m1") }
 
     func snapshot() async throws -> SnapshotDTO {
-        try check()
-        return SnapshotDTO(events: Array(events.values), update: update(line: "Mostly on track. Nap near 3:45."), serverTime: clock())
+        try gate("snapshot")
+        snapshotCount += 1
+        let evs = Array(events.values), upd = update(line: "Mostly on track. Nap near 3:45.")
+        if let onSnapshot { await onSnapshot() }
+        return SnapshotDTO(events: evs, update: upd, serverTime: clock())
     }
 
     func putEvent(_ e: EventDTO) async throws -> PlanUpdate {
-        try check()
+        try gate("put")
+        putCount += 1
+        if let err = rejectPut(e) { throw err }
+        if let onPut { await onPut() }
         events[e.id] = e
+        if undecodablePut { throw APIError.undecodable }
         plan.status = "fresh"
         var line: String?
         if e.type == EventKind.cue, e.payload["kind"] == "yawning" { line = "Yawning is a sleepy cue. I moved his nap up to around 1:40." }
@@ -102,8 +141,14 @@ final class MockAPIClient: APIClient {
     }
 
     func deleteEvent(id: String) async throws -> PlanUpdate {
-        try check()
-        events.removeValue(forKey: id)
+        try gate("delete")
+        deleteCalls.append(id)
+        guard var e = events[id] else {
+            if strictDelete { throw APIError.server(404, "not found") }
+            return update()
+        }
+        // Soft delete, like the server: the tombstone is sent on the next pull.
+        e.deleted = true; e.updatedAt = clock(); events[id] = e
         return update()
     }
 
@@ -160,7 +205,7 @@ final class MockAPIClient: APIClient {
     }
 
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
-        try check()
+        try gate("answer")
         let now = clock()
         hasQuestion = false
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
@@ -178,7 +223,10 @@ final class MockAPIClient: APIClient {
         return ChatTurn(messages: msgs, update: update(), events: nil)
     }
 
-    func registerDevice(apnsToken: String, build: String) async throws { try check(); self.apnsToken = apnsToken }
+    func registerDevice(apnsToken: String, build: String) async throws {
+        registerCount += 1
+        try gate("registerDevice"); self.apnsToken = apnsToken
+    }
 
     private func settingsDTO() -> SettingsDTO {
         SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
@@ -203,6 +251,6 @@ final class MockAPIClient: APIClient {
                       outcome: i == 4 ? "repaired" : "ok", tools: ["update_plan", "set_sleep_gradient"])
         }
     }
-    func signOut() async throws { signedOut = true }
-    func deleteAccount() async throws { deleted = true }
+    func signOut() async throws { try gate("signOut"); signedOut = true }
+    func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
 }

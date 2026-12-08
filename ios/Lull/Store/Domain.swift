@@ -89,9 +89,16 @@ struct HomeModel: Equatable {
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep)
     }
 
+    /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by
+    /// 2 h before the first cue and 1 h after the must-be-down point, contains `t`. Nearest wins.
     static func nearestSleepRow(to t: Date, rows: [PlanRow]) -> PlanRow? {
-        rows.filter { $0.isSleep && abs($0.likely.timeIntervalSince(t)) < 3 * 3600 }
-            .min(by: { abs($0.likely.timeIntervalSince(t)) < abs($1.likely.timeIntervalSince(t)) })
+        rows.filter { r in
+            guard r.isSleep else { return false }
+            let lo = (r.gradient?.cueFrom ?? r.earliest).addingTimeInterval(-2 * 3600)
+            let hi = (r.gradient?.mustDownBy ?? r.hardLimit ?? r.latest).addingTimeInterval(3600)
+            return t >= lo && t <= hi
+        }
+        .min(by: { abs($0.likely.timeIntervalSince(t)) < abs($1.likely.timeIntervalSince(t)) })
     }
 
     static func wakeZone(sleep: EventDTO, row: PlanRow?, now: Date) -> Zone? {
@@ -141,11 +148,13 @@ enum PlanShift {
         return shift(plan, from: row.likely.addingTimeInterval(-1), by: delta)
     }
 
-    /// A sleep ends at `t`: the planned wake was `plannedEnd`; later rows move by the difference.
+    /// A sleep ends at `t`. The plan expected a wake between `canWakeFrom` and `shouldWakeBy`: a wake inside
+    /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window.
     static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date) -> PlanDTO {
         guard let row = HomeModel.nearestSleepRow(to: sleepStart, rows: plan.rows.sorted { $0.likely < $1.likely }),
-              let planned = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }
-        let delta = t.timeIntervalSince(planned)
+              let from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy,
+              let to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }
+        let delta = t < from ? t.timeIntervalSince(from) : (t > to ? t.timeIntervalSince(to) : 0)
         return shift(plan, from: row.likely.addingTimeInterval(1), by: delta, exclude: row.id)
     }
 

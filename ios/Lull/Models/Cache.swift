@@ -11,11 +11,15 @@ final class CachedEvent {
     var source: String
     var updatedAt: Date
     var tombstone: Bool
+    /// Logged on this phone and not yet accepted by the server. Deleting it then needs no request.
+    /// Defaults to false so rows cached before this field existed are treated as known to the server.
+    var localOnly: Bool = false
 
-    init(_ e: EventDTO) {
+    init(_ e: EventDTO, localOnly: Bool = false) {
         id = e.id; type = e.type; start = e.start; end = e.end
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
+        self.localOnly = localOnly
     }
 
     func apply(_ e: EventDTO) {
@@ -57,5 +61,13 @@ enum LullSchema {
     static var all: Schema { Schema([CachedEvent.self, PendingOp.self, CacheBlob.self]) }
     static func container(inMemory: Bool) throws -> ModelContainer {
         try ModelContainer(for: all, configurations: ModelConfiguration(isStoredInMemoryOnly: inMemory))
+    }
+
+    /// The on-disk cache, or an in-memory one if it cannot be opened (before first unlock, or a schema the
+    /// store cannot migrate). The cache is rebuilt from the server; only writes queued offline are lost.
+    static func openOrFallback(inMemory: Bool) -> (ModelContainer, fellBack: Bool) {
+        if let c = try? container(inMemory: inMemory) { return (c, false) }
+        // An in-memory store with this schema can always be created.
+        return (try! container(inMemory: true), true)
     }
 }

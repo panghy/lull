@@ -10,7 +10,13 @@ final class SettingsModel {
     init(api: APIClient) { self.api = api }
 
     func load() async {
-        do { settings = try await api.settings() } catch { self.error = "Could not load settings." }
+        do { settings = try await api.settings() } catch { if !expired(error) { self.error = "Could not load settings." } }
+    }
+    /// A 401 signs the app out, like everywhere else.
+    private func expired(_ error: Error) -> Bool {
+        guard (error as? APIError) == .unauthorized else { return false }
+        AppEnvironment.shared.store.expireSession()
+        return true
     }
     func loadCalls() async { calls = Array(((try? await api.debugCalls()) ?? []).prefix(50)) }
     func setModel(_ id: String) async {
@@ -21,20 +27,23 @@ final class SettingsModel {
     func setKey(_ k: String) async {
         saving = true; defer { saving = false }
         do { settings = try await api.setKey(k.trimmingCharacters(in: .whitespacesAndNewlines)); error = nil }
-        catch { self.error = "That key was not accepted." }
+        catch { if !expired(error) { self.error = "That key was not accepted." } }
     }
 }
 
 struct SettingsView: View {
     @State private var model: SettingsModel
-    var onSignOut: (Bool) async -> Void
+    var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
     @AppStorage("nightMode") private var nightMode = false
     @State private var newKey = ""
     @State private var customModel = ""
     @State private var confirmDelete = false
+    @State private var unsynced: Int?
+    @State private var endError: String?
+    @State private var ending = false
 
-    init(api: APIClient, onSignOut: @escaping (Bool) async -> Void) {
+    init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         _model = State(initialValue: SettingsModel(api: api)); self.onSignOut = onSignOut
     }
 
@@ -68,25 +77,45 @@ struct SettingsView: View {
                 }
                 Section("Night") {
                     Toggle("Night mode", isOn: $nightMode).accessibilityIdentifier("nightMode")
-                    Text("At night, only must-act alerts and the dream feed come through, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                        .onChange(of: nightMode) { _, _ in AppEnvironment.shared.rescheduleBackupNudges() }
+                    // The server does not know this setting yet, so it only covers the alerts this phone schedules itself.
+                    Text("When the plan could not be refreshed, this phone's backup alerts at night are only the must-act ones and the dream feed, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
                 Section("Cost") {
                     LabeledContent("Today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
                 }
                 Section {
-                    Button("Sign out") { Task { await onSignOut(false) } }.accessibilityIdentifier("signOut")
-                    Button("Delete account", role: .destructive) { confirmDelete = true }.accessibilityIdentifier("deleteAccount")
+                    Button("Sign out") { end(deleteAccount: false) }.disabled(ending).accessibilityIdentifier("signOut")
+                    Button("Delete account", role: .destructive) { confirmDelete = true }.disabled(ending).accessibilityIdentifier("deleteAccount")
+                    if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
                 }
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete account", role: .destructive) { Task { await onSignOut(true) } }.accessibilityIdentifier("confirmDeleteAccount")
+                Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
+            }
+            .confirmationDialog("\(unsynced ?? 0) change(s) have not reached the server yet. Sign out anyway and lose them?",
+                                isPresented: Binding(get: { unsynced != nil }, set: { if !$0 { unsynced = nil } }), titleVisibility: .visible) {
+                Button("Sign out and lose them", role: .destructive) { end(deleteAccount: false, force: true) }.accessibilityIdentifier("confirmSignOutUnsynced")
             }
         }
         .task { await model.load() }
+    }
+
+    private func end(deleteAccount: Bool, force: Bool = false) {
+        endError = nil; ending = true
+        Task {
+            let r = await onSignOut(deleteAccount, force)
+            ending = false
+            switch r {
+            case .done: break
+            case .failed(let msg): endError = msg
+            case .unsyncedWrites(let n): unsynced = n
+            }
+        }
     }
 }
 

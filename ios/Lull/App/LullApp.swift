@@ -4,30 +4,22 @@ import SwiftData
 @main
 struct LullApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @Environment(\.scenePhase) private var scenePhase
     private let env = AppEnvironment.shared
-    @State private var signedIn: Bool
-
-    init() { _signedIn = State(initialValue: AppEnvironment.shared.session.token != nil) }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if signedIn { RootView(store: env.store, onSignOut: signOut) }
-                else { SignInView(env: env) { signedIn = true } }
+                // Follows the session token, so a 401 handled anywhere (even before this view existed) signs out.
+                if env.session.token != nil {
+                    RootView(store: env.store) { delete, force in await env.endSession(deleteAccount: delete, force: force) }
+                } else {
+                    SignInView(env: env)
+                }
             }
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
-            .onChange(of: env.store.sessionExpired) { _, expired in
-                if expired { env.session.token = nil; signedIn = false; env.store.sessionExpired = false }
-            }
         }
-    }
-
-    private func signOut(deleteAccount: Bool) async {
-        if deleteAccount { try? await env.api.deleteAccount() } else { try? await env.api.signOut() }
-        env.session.token = nil
-        env.store.wipeLocal()
-        env.nudges.clear()
-        signedIn = false
+        .onChange(of: scenePhase) { _, p in if p == .active { env.session.reloadIfNeeded() } }
     }
 }

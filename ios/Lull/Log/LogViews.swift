@@ -9,7 +9,8 @@ struct LogSheet: View {
 
     var body: some View {
         NavigationStack {
-            EventForm(draft: $draft, now: store.now, allowTypeChange: true)
+            let error = draft.validationError(now: store.now, events: store.events)
+            EventForm(draft: $draft, now: store.now, allowTypeChange: true, error: error)
                 .background(Backdrop())
                 .navigationTitle("Log").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -19,7 +20,7 @@ struct LogSheet: View {
                             let e = draft.event()
                             store.log(e.type, start: e.start, end: e.end, payload: e.payload)
                             Haptics.ok(); dismiss()
-                        }.accessibilityIdentifier("saveEvent")
+                        }.disabled(error != nil).accessibilityIdentifier("saveEvent")
                     }
                 }
         }
@@ -40,7 +41,8 @@ struct EventEditor: View {
 
     var body: some View {
         NavigationStack {
-            EventForm(draft: $draft, now: store.now, allowTypeChange: false)
+            let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
+            EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error)
                 .safeAreaInset(edge: .bottom) {
                     Button("Delete", role: .destructive) { confirmDelete = true }
                         .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding()
@@ -51,7 +53,8 @@ struct EventEditor: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); dismiss() }.accessibilityIdentifier("saveEvent")
+                        Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); dismiss() }
+                            .disabled(error != nil).accessibilityIdentifier("saveEvent")
                     }
                 }
                 .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {

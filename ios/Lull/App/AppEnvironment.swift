@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import UIKit
 @preconcurrency import UserNotifications
 
 /// Builds the store once for the whole process, so notification buttons can use it before any view exists.
@@ -13,7 +14,7 @@ final class AppEnvironment {
     let api: APIClient
     let isMock: Bool
     let nudges = LocalNudges()
-    var apnsToken: String?
+    let registrar: DeviceRegistrar
 
     private init() {
         let env = ProcessInfo.processInfo.environment
@@ -21,7 +22,7 @@ final class AppEnvironment {
         session = SessionStore(useKeychain: !isMock)
         let underTest = env["XCTestConfigurationFilePath"] != nil
         try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        container = try! LullSchema.container(inMemory: isMock || underTest)
+        container = LullSchema.openOrFallback(inMemory: isMock || underTest).0
 
         var clock: () -> Date = { Date() }
         if let fixed = env["LULL_NOW"] {
@@ -39,16 +40,39 @@ final class AppEnvironment {
             let s = session
             api = HTTPAPIClient(tokenProvider: { s.token })
         }
-        store = AppStore(api: api, context: container.mainContext, clock: clock)
-        let n = nudges
-        store.onSyncFailed = { plan in if let plan { n.schedule(plan: plan) } }
-        store.onSyncOK = { n.clear() }
+        registrar = DeviceRegistrar(api: api)
+        store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        let n = nudges, r = registrar
+        store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
+        store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
+        store.onSessionExpired = { [weak self] in self?.afterSignOut() }
     }
 
     func registerPush(token: Data) {
         let hex = token.map { String(format: "%02x", $0) }.joined()
-        apnsToken = hex
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
-        Task { try? await api.registerDevice(apnsToken: hex, build: build) }
+        let r = registrar
+        Task { await r.register(token: hex, build: build) }
+    }
+
+    /// Settings → Sign out / Delete account.
+    func endSession(deleteAccount: Bool, force: Bool) async -> AppStore.EndSessionResult {
+        let r = await store.endSession(deleteAccount: deleteAccount, force: force)
+        if r == .done { afterSignOut() }
+        return r
+    }
+
+    /// Re-plans the offline backup nudges, for example after the night-mode switch changes.
+    func rescheduleBackupNudges() {
+        guard store.planNotRefreshed, let plan = store.plan else { return }
+        nudges.schedule(plan: plan, events: store.events)
+    }
+
+    /// The phone stops getting this account's nudges: local ones, delivered ones and pushes.
+    private func afterSignOut() {
+        nudges.clear()
+        registrar.reset()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        if !isMock { UIApplication.shared.unregisterForRemoteNotifications() }
     }
 }
