@@ -139,3 +139,22 @@ makes (`decisionId` as `promptId`). With `sleepId`, "Waking now" ends only that 
 state for up to 5 s.
 Send `content-available: 1` with every alert push (and `apns-push-type: alert`): the app then pulls state when the push
 arrives while it is running or in the background. The app also pulls when an alert is shown while it is open.
+
+### What the server sends
+
+The server's nudges are built ([`server/README.md`](../server/README.md), "Nudges"). Each push has:
+
+| Key | Value |
+|---|---|
+| `aps.alert` | `title` and `body`, the same words as the app's local backup nudges. |
+| `aps.category` | `WAKE` (should wake, must wake), `PUT_DOWN` (must put down) or `DREAM_FEED`. |
+| `aps.interruption-level` | `time-sensitive` for must put down and must wake, `active` for should wake and the dream feed. The app needs the Time Sensitive Notifications capability for the first. |
+| `aps.sound`, `aps.thread-id`, `aps.content-available` | `default`, `lull`, `1`. |
+| `decisionId` | `<plan row id>:<point>`, for example `nap-2:should_wake_by` (points: `must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the same point has the same id. The re-fire after "10 more min" carries the same id again. |
+| `sleepId` | Only in `WAKE` pushes: the sleep event in progress. |
+| `kind` | `must_put_down`, `should_wake`, `must_wake` or `dream_feed`. For logs; the app can ignore it. |
+
+The server does not quiet pushes at night; night mode is the app's. The server acts on the `decision` event the app
+writes: `ten_more` re-fires the prompt once, 10 minutes after the event's `startAt`; `let_sleep` stops the should-wake
+prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one more "put him down". Send `promptId`
+(the push's `decisionId`), `sleepId` and `category` as the app does now: the server uses them to find the prompt.
