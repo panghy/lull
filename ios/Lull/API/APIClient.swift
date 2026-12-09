@@ -12,15 +12,30 @@ enum APIError: Error, Equatable {
 
 /// What the app tells the server about this install: `PATCH /api/device`.
 struct DeviceInfo: Encodable, Equatable {
-    var apnsToken: String
+    /// Nil before the parent has allowed notifications: the server takes any of the fields.
+    var apnsToken: String?
     var apnsEnvironment: String
     var platform = "iphone"
     var appBuild: String
-    /// Tools this build supports (spec 5.3), for example "update_plan@1". Empty until the manifest is defined.
-    var toolManifest: [String] = []
+    /// The tools this build can run (spec 5.3). The server gives the model only the tools listed here, so without it
+    /// there is no plan and no chat tools. Agreed with the planner.
+    var toolManifest = DeviceInfo.supportedTools
 
-    init(apnsToken: String, apnsEnvironment: String = DeviceInfo.currentEnvironment, appBuild: String) {
+    static let supportedTools = [
+        "update_plan@1", "set_sleep_gradient@1", "show_decision@1", "ask_question@1", "set_profile_fact@1", "reply@1",
+        "log_event@1", "edit_event@1", "delete_event@1", "get_events@1", "get_daily_summaries@1", "get_profile@1", "get_age_reference@1",
+    ]
+
+    init(apnsToken: String? = nil, apnsEnvironment: String = DeviceInfo.currentEnvironment, appBuild: String) {
         self.apnsToken = apnsToken; self.apnsEnvironment = apnsEnvironment; self.appBuild = appBuild
+    }
+
+    private enum CodingKeys: String, CodingKey { case apnsToken, apnsEnvironment, platform, appBuild, toolManifest }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        // The environment belongs to the token: without a token it is left out.
+        if let apnsToken { try c.encode(apnsToken, forKey: .apnsToken); try c.encode(apnsEnvironment, forKey: .apnsEnvironment) }
+        try c.encode(platform, forKey: .platform); try c.encode(appBuild, forKey: .appBuild); try c.encode(toolManifest, forKey: .toolManifest)
     }
 
     /// A build run from Xcode gets tokens from the APNs sandbox; a release build from production.
@@ -44,6 +59,8 @@ protocol APIClient: AnyObject {
     /// An edit of an event the server has. 404 `not_found`: it is deleted there. 409: the stored event is newer.
     func patchEvent(_ event: EventDTO) async throws -> EventResponse
     func registerDevice(_ device: DeviceInfo) async throws
+    /// `PATCH /api/baby`: name, birth date, due date, feeding types.
+    func updateBaby(_ fields: BabyFields) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
@@ -54,6 +71,10 @@ protocol APIClient: AnyObject {
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO
     func setKey(_ key: String) async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
+    /// `POST /api/onboarding/questions`: one set of 3 to 6 questions the model writes for this baby.
+    func onboardingQuestions() async throws -> QuestionDTO
+    /// `POST /api/plan`: plan now (for example `onboarding`, once today's events are written).
+    func requestPlan(reason: String) async throws -> PlanUpdate
 }
 
 final class HTTPAPIClient: APIClient {
@@ -61,11 +82,19 @@ final class HTTPAPIClient: APIClient {
     let session: URLSession
     let tokenProvider: () -> String?
 
-    init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?) {
-        self.base = base; self.session = session; self.tokenProvider = tokenProvider
+    /// "1.0 (42)": goes in the device block of the sign-in.
+    let appBuild: String
+
+    init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?,
+         appBuild: String = DeviceRegistrar.bundleBuild()) {
+        self.base = base; self.session = session; self.tokenProvider = tokenProvider; self.appBuild = appBuild
     }
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil) async throws -> Data {
+    /// A call that waits for a model (the first plan, the onboarding questions) can take a minute.
+    static let modelCallTimeout: TimeInterval = 120
+
+    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
+                         timeout: TimeInterval = 40) async throws -> Data {
         var url = base
         for part in path.split(separator: "/") { url.append(path: String(part)) }
         if !query.isEmpty, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -74,7 +103,7 @@ final class HTTPAPIClient: APIClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = method
-        req.timeoutInterval = 40
+        req.timeoutInterval = timeout
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -98,13 +127,15 @@ final class HTTPAPIClient: APIClient {
         let data = try await request("GET", path, query: query)
         do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
-    private func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], _ body: (any Encodable)? = nil) async throws -> T {
-        let data = try await request(method, path, query: query, body: body)
+    private func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], _ body: (any Encodable)? = nil,
+                                    timeout: TimeInterval = 40) async throws -> T {
+        let data = try await request(method, path, query: query, body: body, timeout: timeout)
         do { return try LullJSON.decoder.decode(T.self, from: data) } catch { throw APIError.undecodable }
     }
 
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
-        try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone))
+        try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone,
+                                                           device: SignInDevice(appBuild: appBuild)))
     }
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         var q: [URLQueryItem] = []
@@ -119,6 +150,10 @@ final class HTTPAPIClient: APIClient {
     }
     func patchEvent(_ event: EventDTO) async throws -> EventResponse { try await send("PATCH", "events/\(event.id)", PatchBody(event)) }
     func registerDevice(_ device: DeviceInfo) async throws { _ = try await request("PATCH", "device", body: device) }
+    func updateBaby(_ fields: BabyFields) async throws -> BabyDTO {
+        let r: BabyResponse = try await send("PATCH", "baby", fields)
+        return r.baby
+    }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
 
@@ -126,7 +161,8 @@ final class HTTPAPIClient: APIClient {
     func chatHistory() async throws -> [ChatMessageDTO] { try await get("chat") }
     func sendChat(_ text: String) async throws -> ChatTurn { try await send("POST", "chat", ["text": text]) }
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
-        try await send("POST", "questions/\(id)/answers", ["answers": answers])
+        // After the last answer the server runs a model turn that saves the facts.
+        try await send("POST", "questions/\(id)/answers", ["answers": answers], timeout: Self.modelCallTimeout)
     }
     func settings() async throws -> SettingsDTO { try await get("settings") }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
@@ -137,6 +173,14 @@ final class HTTPAPIClient: APIClient {
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try await send("PUT", "settings/key", ["key": key]) }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
+    func onboardingQuestions() async throws -> QuestionDTO {
+        struct Answer: Decodable { var question: QuestionDTO }
+        let a: Answer = try await send("POST", "onboarding/questions", [String: String](), timeout: Self.modelCallTimeout)
+        return a.question
+    }
+    func requestPlan(reason: String) async throws -> PlanUpdate {
+        try await send("POST", "plan", ["reason": reason], timeout: Self.modelCallTimeout)
+    }
 }
 
 /// Body of `PATCH /api/events/:id`: the whole content, so `endAt` is sent as null when the event has no end.
@@ -168,6 +212,16 @@ struct SignInBody: Encodable, Equatable {
     var nonce: String?
     var authorizationCode: String?
     var timeZone: String?
+    var device: SignInDevice?
+}
+
+/// The `device` block of the sign-in: what this install is and which tools it can run. A phone that signs in to a
+/// family that already has a baby goes straight to Home and never runs onboarding, so the manifest travels here.
+/// The push token comes later, when the parent allows notifications.
+struct SignInDevice: Encodable, Equatable {
+    var platform = "iphone"
+    var appBuild: String
+    var toolManifest = DeviceInfo.supportedTools
 }
 
 struct AnyEncodable: Encodable {

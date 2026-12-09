@@ -22,6 +22,8 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `ReviewFixTests` holds regression tests for the review fixes (rejected writes, sign-out safety, stale notification actions, backup nudges).
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
+`OnboardingTests` holds the first-run flow (baby, key, model, questions, back-fill, first plan, notifications); the UI tests
+`testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
 sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
 
@@ -43,7 +45,8 @@ Set `LULL_MOCK=1` in the launch environment to run against a scripted in-app ser
 It follows the real server's events, sync, push, delete and device routes (revision cursor, per-event push results,
 one clock per event, the server's payload rules) and also answers the proposed routes in `API.md`.
 Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `LULL_QUESTION=1`,
-`LULL_OFFLINE=1`, `LULL_SEED_CHAT=1`, `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
+`LULL_OFFLINE=1`, `LULL_ONBOARDING=1` (signed out, a new account with no key, events or plan: the first-run flow),
+`LULL_MISSING_ROUTES=settings,onboarding,plan,chat` (those proposed routes answer 404, as the server does today), `LULL_SEED_CHAT=1`, `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
 
 ## Layout
 

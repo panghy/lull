@@ -1,4 +1,5 @@
 import SwiftUI
+@preconcurrency import UserNotifications
 
 @MainActor @Observable
 final class SettingsModel {
@@ -58,6 +59,7 @@ struct SettingsView: View {
     @State private var unsynced: Int?
     @State private var endError: String?
     @State private var ending = false
+    @State private var notificationStatus: UNAuthorizationStatus?
 
     init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         _model = State(initialValue: SettingsModel(api: api)); self.onSignOut = onSignOut
@@ -101,6 +103,21 @@ struct SettingsView: View {
                     LabeledContent("Today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
                 }
+                Section("Notifications") {
+                    switch notificationStatus {
+                    case .authorized, .provisional, .ephemeral:
+                        LabeledContent("Alerts", value: "On").accessibilityIdentifier("notificationsOn")
+                    case .denied:
+                        Button("Open iOS Settings to allow alerts") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }.accessibilityIdentifier("notificationsOpenSettings")
+                    case .notDetermined:
+                        Button("Allow notifications") {
+                            Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
+                        }.accessibilityIdentifier("notificationsAllow")
+                    default: EmptyView()
+                    }
+                }
                 Section {
                     Button("Sign out") { end(deleteAccount: false) }.disabled(ending).accessibilityIdentifier("signOut")
                     Button("Delete account", role: .destructive) { confirmDelete = true }.disabled(ending).accessibilityIdentifier("deleteAccount")
@@ -118,7 +135,11 @@ struct SettingsView: View {
                 Button("Sign out and lose them", role: .destructive) { end(deleteAccount: false, force: true) }.accessibilityIdentifier("confirmSignOutUnsynced")
             }
         }
-        .task { await model.load() }
+        .task { await model.load(); await loadNotificationStatus() }
+    }
+
+    private func loadNotificationStatus() async {
+        notificationStatus = AppEnvironment.shared.isMock ? .authorized : await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
     private func end(deleteAccount: Bool, force: Bool = false) {

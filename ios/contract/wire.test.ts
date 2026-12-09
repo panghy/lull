@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { devicePatchSchema, signInSchema } from "@/lib/account";
+import { babyPatchSchema, devicePatchSchema, signInSchema } from "@/lib/account";
 import { parseEventInput, parseEventPatch, parseInstant } from "@/lib/events/validation";
 
 const file = process.env.LULL_WIRE_FILE;
@@ -40,6 +40,19 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
     }
   });
 
+  it("sends a baby body the server accepts", () => {
+    expect(wire.babies.length).toBeGreaterThan(0);
+    for (const raw of wire.babies) {
+      const parsed = babyPatchSchema.safeParse(raw);
+      expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+    }
+  });
+
+  it("clears a due date with null", () => {
+    const parsed = babyPatchSchema.safeParse({ name: "Mika", birthDate: "2026-10-01", dueDate: null, feedingTypes: ["breast"] });
+    expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+  });
+
   it("sends lower-case ids and times with milliseconds", () => {
     for (const e of wire.events) {
       expect(e.id).toBe(e.id.toLowerCase());
@@ -48,7 +61,9 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
   });
 
   it("sends a sign-in body the server accepts", () => {
-    expect(signInSchema.safeParse(wire.signIn).success).toBe(true);
+    const parsed = signInSchema.safeParse(wire.signIn);
+    expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+    expect(wire.signIn.device.toolManifest).toContain("update_plan@1");
   });
 
   it("accepts the time zone names the app falls back to", () => {
@@ -62,6 +77,14 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
   it("sends a device body the server accepts", () => {
     const parsed = devicePatchSchema.safeParse(wire.device);
     expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+  });
+
+  it("sends the tool manifest alone, before there is a push token", () => {
+    const parsed = devicePatchSchema.safeParse(wire.deviceNoToken);
+    expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+    expect(wire.deviceNoToken.toolManifest).toContain("ask_question@1");
+    expect(wire.deviceNoToken.toolManifest).toContain("update_plan@1");
+    expect(Object.keys(wire.deviceNoToken).sort()).toEqual(["appBuild", "platform", "toolManifest"]);
   });
 
   it("sends a delete clock the server can read", () => {

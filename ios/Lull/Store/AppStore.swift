@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+@preconcurrency import UserNotifications
 
 @Observable
 final class AppStore {
@@ -28,6 +29,13 @@ final class AppStore {
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
     var lastError: String?
     var sessionExpired = false
+    /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family
+    /// that already has a baby profile, and an install from before onboarding existed, never have it.
+    private(set) var onboardingPending = false
+    /// Today's back-fill was written (or the account already had today): it is never written twice, also after a restart.
+    private(set) var onboardingBackfillDone = false
+    /// The parent was asked about notifications (in onboarding, or on Home once): nobody asks again.
+    private(set) var notificationPromptDone = false
     /// Said on the sign-in screen after a 401 dropped writes that were never sent.
     var expiryNotice: String?
     var onSyncFailed: ((PlanDTO?, [EventDTO]) -> Void)?
@@ -73,12 +81,43 @@ final class AppStore {
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
     private var signedIn: Bool { session.token != nil }
 
+    // MARK: Onboarding
+
+    /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
+    func afterSignIn(baby: BabyDTO?) {
+        setOnboardingPending(baby != nil && baby?.name == nil)
+    }
+
+    func finishOnboarding() { setOnboardingPending(false) }
+
+    private func setOnboardingPending(_ v: Bool) {
+        onboardingPending = v
+        saveBlob("onboardingPending", v)
+        if v { onboardingBackfillDone = false; saveBlob("onboardingBackfillDone", false) }
+    }
+
+    func markBackfillDone() { onboardingBackfillDone = true; saveBlob("onboardingBackfillDone", true) }
+
+    func markNotificationPromptDone() { notificationPromptDone = true; saveBlob("notificationPromptDone", true) }
+
+    /// Home asks once, for an account that did not go through onboarding (a reinstall, a second phone).
+    func shouldAskForNotifications(status: UNAuthorizationStatus) -> Bool { !notificationPromptDone && status == .notDetermined }
+
+    /// A plan (and status line, decision, question) that arrived outside a pull or a write, for example the first plan.
+    func applyPlanUpdate(_ u: PlanUpdate) {
+        apply(u)
+        if planNotRefreshed { setStale(false) }
+    }
+
     // MARK: Cache
 
     private func loadCache() {
         migrateLegacyCache()
         reloadEvents()
         cursor = blob("cursor", String.self)
+        onboardingPending = blob("onboardingPending", Bool.self) ?? false
+        onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
+        notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
         plan = blob("plan", PlanDTO.self)
         basePlan = blob("basePlan", PlanDTO.self) ?? plan
         answered = blob("answered", [String].self) ?? []
@@ -841,7 +880,7 @@ final class AppStore {
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
-        touchedSeq = [:]; expiryNotice = nil
+        touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
     }
 }
 

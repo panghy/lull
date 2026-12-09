@@ -11,7 +11,9 @@ struct LullApp: App {
         WindowGroup {
             Group {
                 // Follows the session token, so a 401 handled anywhere (even before this view existed) signs out.
-                if env.session.token != nil {
+                if env.session.token != nil, env.store.onboardingPending {
+                    OnboardingView(env: env)
+                } else if env.session.token != nil {
                     RootView(store: env.store) { delete, force in await env.endSession(deleteAccount: delete, force: force) }
                 } else {
                     SignInView(env: env)

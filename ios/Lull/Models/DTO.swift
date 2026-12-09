@@ -276,6 +276,9 @@ struct PlanUpdate: Codable, Hashable {
     var decision: DecisionDTO?
     var question: QuestionDTO?
     var activeStatuses: [String]?
+    /// Set when events arrived inside the server's debounce window and one more model call is scheduled: a pull of
+    /// `GET /api/plan` a few seconds after this time gets that plan. The app does not act on it yet.
+    var replanAt: Date?
 }
 
 /// One page of `GET /api/sync`. `update` and `serverTime` are the planner's proposed additions (ios/API.md):
@@ -286,9 +289,10 @@ struct SyncPage: Decodable {
     var hasMore: Bool
     var update: PlanUpdate?
     var serverTime: Date?
+    var baby: BabyDTO?
 
-    init(events: [EventDTO], cursor: String, hasMore: Bool, update: PlanUpdate? = nil, serverTime: Date? = nil) {
-        self.events = events; self.cursor = cursor; self.hasMore = hasMore; self.update = update; self.serverTime = serverTime
+    init(events: [EventDTO], cursor: String, hasMore: Bool, update: PlanUpdate? = nil, serverTime: Date? = nil, baby: BabyDTO? = nil) {
+        self.events = events; self.cursor = cursor; self.hasMore = hasMore; self.update = update; self.serverTime = serverTime; self.baby = baby
     }
 }
 
@@ -395,20 +399,67 @@ struct DebugCall: Codable, Identifiable, Hashable {
     var tools: [String]?
 }
 
-/// The part of the `POST /api/auth/apple` answer the app uses: the device token and `member.id`.
+/// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).
+/// `birthDate` and `dueDate` are calendar days, `YYYY-MM-DD`. A new account has an empty profile (`name` is nil).
+struct BabyDTO: Codable, Equatable, Hashable {
+    var id: String
+    var name: String?
+    var birthDate: String?
+    var dueDate: String?
+    var feedingTypes: [String]
+
+    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String]) {
+        self.id = id; self.name = name; self.birthDate = birthDate; self.dueDate = dueDate; self.feedingTypes = feedingTypes
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        birthDate = try c.decodeIfPresent(String.self, forKey: .birthDate)
+        dueDate = try c.decodeIfPresent(String.self, forKey: .dueDate)
+        feedingTypes = try c.decodeIfPresent([String].self, forKey: .feedingTypes) ?? []
+    }
+}
+
+/// Body of `PATCH /api/baby`. `dueDate` is null when there is none.
+struct BabyFields: Encodable, Equatable {
+    var name: String
+    var birthDate: String
+    var dueDate: String?
+    var feedingTypes: [String]
+
+    private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name); try c.encode(birthDate, forKey: .birthDate)
+        // Null clears a due date saved earlier; the server's schema takes it.
+        try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
+    }
+}
+
+struct BabyResponse: Decodable { var baby: BabyDTO }
+
+/// The part of the `POST /api/auth/apple` answer the app uses: the device token, `member.id`, and the baby
+/// (an empty profile means the account is new and onboarding starts).
 struct SessionDTO: Decodable {
     var token: String
     var memberId: String?
+    var created: Bool?
+    var baby: BabyDTO?
 
-    init(token: String, memberId: String?) { self.token = token; self.memberId = memberId }
+    init(token: String, memberId: String?, created: Bool? = nil, baby: BabyDTO? = nil) {
+        self.token = token; self.memberId = memberId; self.created = created; self.baby = baby
+    }
 
-    private enum CodingKeys: String, CodingKey { case token, member }
+    private enum CodingKeys: String, CodingKey { case token, member, created, baby }
     private struct Member: Decodable { var id: String }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         token = try c.decode(String.self, forKey: .token)
         memberId = try c.decodeIfPresent(Member.self, forKey: .member)?.id
+        created = try c.decodeIfPresent(Bool.self, forKey: .created)
+        baby = try c.decodeIfPresent(BabyDTO.self, forKey: .baby)
     }
 }
 
