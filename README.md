@@ -19,7 +19,7 @@ This repo is private. The app is tested through TestFlight.
 | Thing | Value |
 |---|---|
 | App name | Lull |
-| Domain | lull.baby |
+| Domain | lull.family |
 | Bundle id | `baby.lull.app` (prefix `baby.lull`) |
 
 ## Run the server

@@ -1,0 +1,496 @@
+{
+  "signIn": {
+    "status": 200,
+    "body": {
+      "token": "lull_dt_hkcKdd_1E4fvG3-vr0D3ZpRwwOuy0fci688LT1eQuIA",
+      "created": true,
+      "family": {
+        "id": "a30b5e42-1109-4612-9073-cc26e17c1728",
+        "timeZone": "Europe/Amsterdam",
+        "model": null,
+        "reasoningLevel": "medium",
+        "hasOpenRouterKey": false
+      },
+      "member": {
+        "id": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "displayName": "Sam",
+        "role": "caregiver"
+      },
+      "device": {
+        "id": "2cd06104-a629-47ab-b805-b765c6240ba8",
+        "platform": "iphone",
+        "appBuild": null,
+        "toolManifest": [],
+        "apnsToken": null,
+        "apnsEnvironment": "production"
+      },
+      "baby": {
+        "id": "976b642b-df0f-4652-9489-4c6129064758",
+        "name": null,
+        "birthDate": null,
+        "dueDate": null,
+        "feedingTypes": []
+      }
+    }
+  },
+  "push": {
+    "results": [
+      {
+        "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+        "status": "created",
+        "event": {
+          "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "sleep",
+          "startAt": "2026-12-07T22:10:00.000Z",
+          "endAt": "2026-12-08T05:40:00.000Z",
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T05:41:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "857d3e4d-9301-4740-8305-a96733242b40",
+        "status": "created",
+        "event": {
+          "id": "857d3e4d-9301-4740-8305-a96733242b40",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "feed_bottle",
+          "startAt": "2026-12-08T03:48:00.000Z",
+          "endAt": null,
+          "payload": {
+            "milk": "formula",
+            "offeredMl": 150,
+            "takenMl": 130.5
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T03:50:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "bc81b8e5-7e91-46d4-9c96-739e29ea408a",
+        "status": "created",
+        "event": {
+          "id": "bc81b8e5-7e91-46d4-9c96-739e29ea408a",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "note",
+          "startAt": "2026-12-08T10:00:00.000Z",
+          "endAt": null,
+          "payload": {
+            "text": "n0"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T10:00:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "d9b9c48a-1ab6-4634-a111-8907b81a4e40",
+        "status": "created",
+        "event": {
+          "id": "d9b9c48a-1ab6-4634-a111-8907b81a4e40",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "note",
+          "startAt": "2026-12-08T10:01:00.000Z",
+          "endAt": null,
+          "payload": {
+            "text": "n1"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T10:01:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "5459dd4a-d9fd-4a47-a306-4878b486775b",
+        "status": "created",
+        "event": {
+          "id": "5459dd4a-d9fd-4a47-a306-4878b486775b",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "note",
+          "startAt": "2026-12-08T10:02:00.000Z",
+          "endAt": null,
+          "payload": {
+            "text": "n2"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T10:02:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "bc81b8e5-7e91-46d4-9c96-739e29ea408a",
+        "status": "stale",
+        "event": {
+          "id": "bc81b8e5-7e91-46d4-9c96-739e29ea408a",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "note",
+          "startAt": "2026-12-08T10:00:00.000Z",
+          "endAt": null,
+          "payload": {
+            "text": "n0"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T10:00:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "7c9b142a-ca43-49a6-b25f-ebd18b4ea477",
+        "status": "rejected",
+        "error": {
+          "code": "invalid_event",
+          "message": "payload.kind: Invalid option: expected one of \"wet\"|\"dirty\"|\"both\""
+        }
+      }
+    ]
+  },
+  "pushStatuses": [
+    "created",
+    "created",
+    "created",
+    "created",
+    "created",
+    "stale",
+    "rejected"
+  ],
+  "repeat": {
+    "results": [
+      {
+        "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+        "status": "unchanged",
+        "event": {
+          "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "sleep",
+          "startAt": "2026-12-07T22:10:00.000Z",
+          "endAt": "2026-12-08T05:40:00.000Z",
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T05:41:00.000Z",
+          "deletedAt": null
+        }
+      }
+    ]
+  },
+  "stale": {
+    "results": [
+      {
+        "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+        "status": "stale",
+        "event": {
+          "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+          "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+          "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+          "type": "sleep",
+          "startAt": "2026-12-07T22:10:00.000Z",
+          "endAt": "2026-12-08T05:40:00.000Z",
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T12:00:00.000Z",
+          "updatedAt": "2026-12-08T05:41:00.000Z",
+          "deletedAt": null
+        }
+      }
+    ]
+  },
+  "page1": {
+    "family": {
+      "id": "a30b5e42-1109-4612-9073-cc26e17c1728",
+      "timeZone": "Europe/Amsterdam",
+      "model": null,
+      "reasoningLevel": "medium",
+      "hasOpenRouterKey": false
+    },
+    "baby": {
+      "id": "976b642b-df0f-4652-9489-4c6129064758",
+      "name": null,
+      "birthDate": null,
+      "dueDate": null,
+      "feedingTypes": []
+    },
+    "events": [
+      {
+        "id": "a1262fd8-2c2f-4f6e-85ac-da9f788d8920",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "sleep",
+        "startAt": "2026-12-07T22:10:00.000Z",
+        "endAt": "2026-12-08T05:40:00.000Z",
+        "payload": {
+          "location": "crib"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T05:41:00.000Z",
+        "deletedAt": null
+      },
+      {
+        "id": "857d3e4d-9301-4740-8305-a96733242b40",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "feed_bottle",
+        "startAt": "2026-12-08T03:48:00.000Z",
+        "endAt": null,
+        "payload": {
+          "milk": "formula",
+          "takenMl": 130.5,
+          "offeredMl": 150
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T03:50:00.000Z",
+        "deletedAt": null
+      },
+      {
+        "id": "bc81b8e5-7e91-46d4-9c96-739e29ea408a",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "note",
+        "startAt": "2026-12-08T10:00:00.000Z",
+        "endAt": null,
+        "payload": {
+          "text": "n0"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T10:00:00.000Z",
+        "deletedAt": null
+      }
+    ],
+    "cursor": "3",
+    "hasMore": true
+  },
+  "page2": {
+    "family": {
+      "id": "a30b5e42-1109-4612-9073-cc26e17c1728",
+      "timeZone": "Europe/Amsterdam",
+      "model": null,
+      "reasoningLevel": "medium",
+      "hasOpenRouterKey": false
+    },
+    "baby": {
+      "id": "976b642b-df0f-4652-9489-4c6129064758",
+      "name": null,
+      "birthDate": null,
+      "dueDate": null,
+      "feedingTypes": []
+    },
+    "events": [
+      {
+        "id": "d9b9c48a-1ab6-4634-a111-8907b81a4e40",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "note",
+        "startAt": "2026-12-08T10:01:00.000Z",
+        "endAt": null,
+        "payload": {
+          "text": "n1"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T10:01:00.000Z",
+        "deletedAt": null
+      },
+      {
+        "id": "5459dd4a-d9fd-4a47-a306-4878b486775b",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "note",
+        "startAt": "2026-12-08T10:02:00.000Z",
+        "endAt": null,
+        "payload": {
+          "text": "n2"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T10:02:00.000Z",
+        "deletedAt": null
+      }
+    ],
+    "cursor": "5",
+    "hasMore": false
+  },
+  "page3": {
+    "family": {
+      "id": "a30b5e42-1109-4612-9073-cc26e17c1728",
+      "timeZone": "Europe/Amsterdam",
+      "model": null,
+      "reasoningLevel": "medium",
+      "hasOpenRouterKey": false
+    },
+    "baby": {
+      "id": "976b642b-df0f-4652-9489-4c6129064758",
+      "name": null,
+      "birthDate": null,
+      "dueDate": null,
+      "feedingTypes": []
+    },
+    "events": [],
+    "cursor": "5",
+    "hasMore": false
+  },
+  "delete": {
+    "event": {
+      "id": "d9b9c48a-1ab6-4634-a111-8907b81a4e40",
+      "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+      "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+      "type": "note",
+      "startAt": "2026-12-08T10:01:00.000Z",
+      "endAt": null,
+      "payload": {
+        "text": "n1"
+      },
+      "source": "tap",
+      "createdAt": "2026-12-08T12:00:00.000Z",
+      "updatedAt": "2026-12-08T12:00:00.000Z",
+      "deletedAt": "2026-12-08T12:00:00.000Z"
+    }
+  },
+  "deleteStale": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "stale",
+        "message": "The stored event is newer than this change."
+      },
+      "event": {
+        "id": "5459dd4a-d9fd-4a47-a306-4878b486775b",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "note",
+        "startAt": "2026-12-08T10:02:00.000Z",
+        "endAt": null,
+        "payload": {
+          "text": "n2"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T10:02:00.000Z",
+        "deletedAt": null
+      }
+    }
+  },
+  "deleteUnknown": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "There is no such event."
+      }
+    }
+  },
+  "patch": {
+    "event": {
+      "id": "857d3e4d-9301-4740-8305-a96733242b40",
+      "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+      "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+      "type": "feed_bottle",
+      "startAt": "2026-12-08T03:48:00.000Z",
+      "endAt": null,
+      "payload": {
+        "milk": "formula",
+        "takenMl": 140,
+        "offeredMl": 150
+      },
+      "source": "tap",
+      "createdAt": "2026-12-08T12:00:00.000Z",
+      "updatedAt": "2026-12-08T12:00:00.000Z",
+      "deletedAt": null
+    }
+  },
+  "patchDeleted": {
+    "status": 404,
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "There is no such event."
+      }
+    }
+  },
+  "patchStale": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "stale",
+        "message": "The stored event is newer than this change."
+      },
+      "event": {
+        "id": "857d3e4d-9301-4740-8305-a96733242b40",
+        "babyId": "976b642b-df0f-4652-9489-4c6129064758",
+        "memberId": "8a21e45a-5be7-46bc-b14f-f2727cea9c62",
+        "type": "feed_bottle",
+        "startAt": "2026-12-08T03:48:00.000Z",
+        "endAt": null,
+        "payload": {
+          "milk": "formula",
+          "takenMl": 140,
+          "offeredMl": 150
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T12:00:00.000Z",
+        "updatedAt": "2026-12-08T12:00:00.000Z",
+        "deletedAt": null
+      }
+    }
+  },
+  "patchEmpty": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "payload.text: must not be empty"
+      }
+    }
+  },
+  "device": {
+    "device": {
+      "id": "2cd06104-a629-47ab-b805-b765c6240ba8",
+      "platform": "iphone",
+      "appBuild": "1.0 (42)",
+      "toolManifest": [],
+      "apnsToken": "abababababababababababababababababababababababababababababababab",
+      "apnsEnvironment": "sandbox"
+    }
+  },
+  "unauthorized": {
+    "status": 401,
+    "body": {
+      "error": {
+        "code": "unauthorized",
+        "message": "A valid device token is required."
+      }
+    }
+  },
+  "refused": {
+    "status": 400,
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "events.0.id: must be a UUID"
+      }
+    }
+  }
+}

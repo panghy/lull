@@ -1,0 +1,79 @@
+name: Lull
+options:
+  bundleIdPrefix: baby.lull
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+configFiles:
+  Debug: Local.xcconfig
+  Release: Local.xcconfig
+targets:
+  Lull:
+    type: application
+    platform: iOS
+    sources:
+      - path: Lull
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app
+        PRODUCT_NAME: Lull
+        INFOPLIST_KEY_CFBundleDisplayName: Lull
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Lull/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Lull/Resources/Lull.entitlements
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: Lull/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Lull
+        UILaunchScreen:
+          UIColorName: ""
+        UIAppFonts: [Fonts/Fraunces.ttf, Fonts/Inter.ttf]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [remote-notification]
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    entitlements:
+      path: Lull/Resources/Lull.entitlements
+      properties:
+        aps-environment: development
+        com.apple.developer.applesignin: [Default]
+  LullTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [LullTests]
+    dependencies:
+      - target: Lull
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.tests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  LullUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LullUITests]
+    dependencies:
+      - target: Lull
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+schemes:
+  Lull:
+    build:
+      targets:
+        Lull: all
+    test:
+      targets: [LullTests, LullUITests]

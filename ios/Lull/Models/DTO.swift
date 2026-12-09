@@ -1,0 +1,441 @@
+import Foundation
+
+/// Event types, as the server spells them (server/README.md, "Events").
+nonisolated enum EventKind {
+    static let sleep = "sleep", breast = "feed_breast", bottle = "feed_bottle", diaper = "diaper", cue = "cue"
+    static let stir = "stir", decision = "decision", note = "note", status = "status"
+}
+
+/// A JSON value: event payloads are typed (numbers, lists, objects), not strings.
+nonisolated enum JSONValue: Codable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSONValue])
+    case object([String: JSONValue])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let d = try? c.decode(Double.self) { self = .number(d) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let d):
+            // 120 goes out as 120, not 120.0
+            if d == d.rounded(), abs(d) < 1e15 { try c.encode(Int(d)) } else { try c.encode(d) }
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+
+    var stringValue: String? { if case .string(let s) = self { return s }; return nil }
+    var doubleValue: Double? { if case .number(let d) = self { return d }; return nil }
+    var arrayValue: [JSONValue]? { if case .array(let a) = self { return a }; return nil }
+}
+
+extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral,
+                     ExpressibleByBooleanLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
+    init(stringLiteral value: String) { self = .string(value) }
+    init(integerLiteral value: Int) { self = .number(Double(value)) }
+    init(floatLiteral value: Double) { self = .number(value) }
+    init(booleanLiteral value: Bool) { self = .bool(value) }
+    init(arrayLiteral elements: JSONValue...) { self = .array(elements) }
+    init(dictionaryLiteral elements: (String, JSONValue)...) { self = .object(Dictionary(elements, uniquingKeysWith: { $1 })) }
+}
+
+/// An event as the server stores it: `startAt`, `endAt`, `deletedAt`, a typed payload and a lower-case UUID id.
+/// `start`, `end` and `deleted` are the app's names for the same fields.
+nonisolated struct EventDTO: Codable, Identifiable, Hashable {
+    var id: String
+    var type: String
+    var startAt: Date
+    var endAt: Date?
+    var payload: [String: JSONValue] = [:]
+    var source: String = "tap"
+    var updatedAt: Date
+    var deletedAt: Date?
+
+    var start: Date { get { startAt } set { startAt = newValue } }
+    var end: Date? { get { endAt } set { endAt = newValue } }
+    var deleted: Bool {
+        get { deletedAt != nil }
+        set { deletedAt = newValue ? (deletedAt ?? updatedAt) : nil }
+    }
+
+    init(id: String = UUID().uuidString, type: String, start: Date, end: Date? = nil,
+         payload: [String: JSONValue] = [:], source: String = "tap", updatedAt: Date = Date(), deleted: Bool = false) {
+        self.id = id.lowercased(); self.type = type; self.startAt = start; self.endAt = end
+        self.payload = payload; self.source = source; self.updatedAt = updatedAt
+        self.deletedAt = deleted ? updatedAt : nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id).lowercased()
+        type = try c.decode(String.self, forKey: .type)
+        startAt = try c.decode(Date.self, forKey: .startAt)
+        endAt = try c.decodeIfPresent(Date.self, forKey: .endAt)
+        payload = try c.decodeIfPresent([String: JSONValue].self, forKey: .payload) ?? [:]
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "tap"
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? startAt
+        deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(type, forKey: .type)
+        try c.encode(startAt, forKey: .startAt)
+        try c.encodeIfPresent(endAt, forKey: .endAt)
+        try c.encode(payload, forKey: .payload)
+        try c.encode(source, forKey: .source)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(deletedAt, forKey: .deletedAt)
+    }
+
+    /// A payload text field, or nil.
+    func text(_ key: String) -> String? { payload[key]?.stringValue }
+
+    /// An event saved by an older build: upper-case id, `breast`/`bottle`, string-only payloads.
+    /// Safe to call on a current event; it returns the same event.
+    func migratedFromLegacy() -> EventDTO {
+        var e = self
+        e.id = id.lowercased()
+        func take(_ k: String) -> String? { let v = e.payload[k]?.stringValue; e.payload[k] = nil; return v }
+        switch type {
+        case "breast":
+            e.type = EventKind.breast
+            if let side = take("side") { e.payload["sides"] = side == "both" ? ["left", "right"] : [.string(side)] }
+        case "bottle":
+            e.type = EventKind.bottle
+            if let ml = take("ml"), let n = Double(ml) { e.payload["offeredMl"] = .number(n); e.payload["takenMl"] = .number(n) }
+            if let milk = e.payload["milk"]?.stringValue, milk == "breast milk" { e.payload["milk"] = "breast_milk" }
+            if take("instant") == "1", e.endAt == nil { e.endAt = e.startAt }
+        default: break
+        }
+        if e.type == EventKind.bottle, e.payload["instant"] != nil { _ = take("instant") }
+        if e.type == EventKind.status, let s = take("status") { e.payload["kind"] = .string(s) }
+        if e.type == EventKind.decision, let d = take("decisionId") { e.payload["promptId"] = .string(d) }
+        return e
+    }
+}
+
+struct LadderStep: Codable, Hashable {
+    var fromMin: Int
+    var toMin: Int?
+    var effort: String
+    var steps: [String]
+    var limitMin: Int?
+    var then: String
+}
+
+struct Gradient: Codable, Hashable {
+    var cueFrom: Date?
+    var idealDown: Date?
+    var mustDownBy: Date?
+    var canWakeFrom: Date?
+    var shouldWakeBy: Date?
+    var mustWakeBy: Date?
+    var ladder: [LadderStep] = []
+
+    init(cueFrom: Date? = nil, idealDown: Date? = nil, mustDownBy: Date? = nil, canWakeFrom: Date? = nil,
+         shouldWakeBy: Date? = nil, mustWakeBy: Date? = nil, ladder: [LadderStep] = []) {
+        self.cueFrom = cueFrom; self.idealDown = idealDown; self.mustDownBy = mustDownBy
+        self.canWakeFrom = canWakeFrom; self.shouldWakeBy = shouldWakeBy; self.mustWakeBy = mustWakeBy
+        self.ladder = ladder
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cueFrom = try c.decodeIfPresent(Date.self, forKey: .cueFrom)
+        idealDown = try c.decodeIfPresent(Date.self, forKey: .idealDown)
+        mustDownBy = try c.decodeIfPresent(Date.self, forKey: .mustDownBy)
+        canWakeFrom = try c.decodeIfPresent(Date.self, forKey: .canWakeFrom)
+        shouldWakeBy = try c.decodeIfPresent(Date.self, forKey: .shouldWakeBy)
+        mustWakeBy = try c.decodeIfPresent(Date.self, forKey: .mustWakeBy)
+        ladder = try c.decodeIfPresent([LadderStep].self, forKey: .ladder) ?? []
+    }
+
+    func shifted(by delta: TimeInterval) -> Gradient {
+        func s(_ d: Date?) -> Date? { d?.addingTimeInterval(delta) }
+        return Gradient(cueFrom: s(cueFrom), idealDown: s(idealDown), mustDownBy: s(mustDownBy),
+                        canWakeFrom: s(canWakeFrom), shouldWakeBy: s(shouldWakeBy), mustWakeBy: s(mustWakeBy), ladder: ladder)
+    }
+}
+
+enum PlanKind {
+    static let nap = "nap", bedtime = "bedtime", dreamFeed = "dream_feed"
+}
+
+struct PlanRow: Codable, Identifiable, Hashable {
+    var id: String
+    var kind: String
+    var earliest: Date
+    var likely: Date
+    var latest: Date
+    var hardLimit: Date?
+    var why: String?
+    var gradient: Gradient?
+
+    var isSleep: Bool { kind == PlanKind.nap || kind == PlanKind.bedtime }
+
+    func shifted(by delta: TimeInterval) -> PlanRow {
+        var r = self
+        r.earliest = earliest.addingTimeInterval(delta)
+        r.likely = likely.addingTimeInterval(delta)
+        r.latest = latest.addingTimeInterval(delta)
+        r.hardLimit = hardLimit?.addingTimeInterval(delta)
+        r.gradient = gradient?.shifted(by: delta)
+        return r
+    }
+}
+
+struct PlanDTO: Codable, Hashable {
+    var rows: [PlanRow]
+    var dayStart: Date?
+    /// fresh, shifted or flagged
+    var status: String = "fresh"
+    var createdAt: Date
+
+    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", createdAt: Date = Date()) {
+        self.rows = rows; self.dayStart = dayStart; self.status = status; self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rows = try c.decode([PlanRow].self, forKey: .rows)
+        dayStart = try c.decodeIfPresent(Date.self, forKey: .dayStart)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "fresh"
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
+struct DecisionAction: Codable, Hashable, Identifiable {
+    var id: String
+    var label: String
+    /// waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip
+    var choice: String
+}
+
+struct DecisionDTO: Codable, Hashable, Identifiable {
+    var id: String
+    var text: String
+    var actions: [DecisionAction]
+    var deadline: Date?
+}
+
+struct QuestionItem: Codable, Hashable, Identifiable {
+    var id: String
+    var text: String
+    var options: [String]
+    var allowText: Bool = false
+
+    init(id: String, text: String, options: [String], allowText: Bool = false) {
+        self.id = id; self.text = text; self.options = options; self.allowText = allowText
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+        allowText = try c.decodeIfPresent(Bool.self, forKey: .allowText) ?? false
+    }
+}
+
+struct QuestionDTO: Codable, Hashable, Identifiable {
+    var id: String
+    var items: [QuestionItem]
+    var askedAt: Date
+    var expiresAt: Date
+}
+
+struct QuestionAnswer: Codable, Hashable {
+    var itemId: String
+    var option: String?
+    var text: String?
+    var skipped: Bool
+}
+
+/// What the server returns after an event, a chat turn or a question answer.
+struct PlanUpdate: Codable, Hashable {
+    var plan: PlanDTO?
+    var statusLine: String?
+    var decision: DecisionDTO?
+    var question: QuestionDTO?
+    var activeStatuses: [String]?
+}
+
+/// One page of `GET /api/sync`. `update` and `serverTime` are the planner's proposed additions (ios/API.md):
+/// the server does not send them yet, and the app then shows events with no plan.
+struct SyncPage: Decodable {
+    var events: [EventDTO]
+    var cursor: String
+    var hasMore: Bool
+    var update: PlanUpdate?
+    var serverTime: Date?
+
+    init(events: [EventDTO], cursor: String, hasMore: Bool, update: PlanUpdate? = nil, serverTime: Date? = nil) {
+        self.events = events; self.cursor = cursor; self.hasMore = hasMore; self.update = update; self.serverTime = serverTime
+    }
+}
+
+/// The result for one event of `POST /api/events`.
+struct PushResult: Decodable {
+    /// `unknown` is a status this build does not know: the write is kept, not treated as stored.
+    enum Status: String, Decodable {
+        case created, unchanged, updated, stale, rejected, unknown
+        init(from decoder: Decoder) throws {
+            let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
+            self = Status(rawValue: raw) ?? .unknown
+        }
+    }
+    struct Failure: Decodable, Equatable { var code: String; var message: String? }
+    var id: String
+    var status: Status
+    /// The stored event, for every status except `rejected`.
+    var event: EventDTO?
+    var error: Failure?
+
+    init(id: String, status: Status, event: EventDTO? = nil, error: Failure? = nil) {
+        self.id = id.lowercased(); self.status = status; self.event = event; self.error = error
+    }
+}
+
+struct PushResponse: Decodable {
+    var results: [PushResult]
+    /// The planner's proposed addition: the plan after these events.
+    var update: PlanUpdate?
+}
+
+/// `DELETE /api/events/:id` and `PATCH /api/events/:id` answer `{ event }`.
+struct EventResponse: Decodable {
+    var event: EventDTO
+    var update: PlanUpdate?
+}
+typealias DeleteResponse = EventResponse
+
+struct UndoOp: Codable, Hashable {
+    /// "delete" removes `eventId`; "restore" puts `event` back.
+    var op: String
+    var eventId: String?
+    var event: EventDTO?
+}
+
+struct ChatMessageDTO: Codable, Identifiable, Hashable {
+    var id: String
+    /// parent, model, work, receipt, question
+    var kind: String
+    var text: String
+    var createdAt: Date
+    var undo: UndoOp?
+    var question: QuestionDTO?
+    var undone: Bool = false
+
+    init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false) {
+        self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
+        self.undo = undo; self.question = question; self.undone = undone
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        undo = try c.decodeIfPresent(UndoOp.self, forKey: .undo)
+        question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
+        undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+    }
+}
+
+struct ChatTurn: Codable {
+    var messages: [ChatMessageDTO]
+    var update: PlanUpdate?
+    /// Events the model wrote in this turn, so the cache matches the server at once.
+    var events: [EventDTO]?
+}
+
+struct ModelChoice: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+}
+
+struct SettingsDTO: Codable, Hashable {
+    var keyMasked: String?
+    var creditLeftUsd: Double?
+    var model: String
+    var reasoning: String
+    var todayCostUsd: Double?
+    var toolSupport: Bool?
+    var shortlist: [ModelChoice]
+}
+
+struct DebugCall: Codable, Identifiable, Hashable {
+    var id: String
+    var createdAt: Date
+    var purpose: String
+    var model: String
+    var totalTokens: Int?
+    var costUsd: Double?
+    var latencyMs: Int?
+    var outcome: String
+    var tools: [String]?
+}
+
+/// The part of the `POST /api/auth/apple` answer the app uses: the device token and `member.id`.
+struct SessionDTO: Decodable {
+    var token: String
+    var memberId: String?
+
+    init(token: String, memberId: String?) { self.token = token; self.memberId = memberId }
+
+    private enum CodingKeys: String, CodingKey { case token, member }
+    private struct Member: Decodable { var id: String }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        token = try c.decode(String.self, forKey: .token)
+        memberId = try c.decodeIfPresent(Member.self, forKey: .member)?.id
+    }
+}
+
+enum LullJSON {
+    /// A time as the server wants it: ISO 8601 with milliseconds, so two edits in one second do not tie.
+    static func string(_ d: Date) -> String { isoFrac.string(from: d) }
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .custom { d, enc in
+            var c = enc.singleValueContainer()
+            try c.encode(isoFrac.string(from: d))
+        }
+        return e
+    }()
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .custom { dec in
+            let s = try dec.singleValueContainer().decode(String.self)
+            if let d = isoFrac.date(from: s) ?? iso.date(from: s) { return d }
+            throw DecodingError.dataCorrupted(.init(codingPath: dec.codingPath, debugDescription: "bad date \(s)"))
+        }
+        return d
+    }()
+    nonisolated(unsafe) private static let isoFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
+    }()
+}
