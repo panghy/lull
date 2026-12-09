@@ -1,4 +1,4 @@
-import { asc } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { device } from "@/lib/db/schema";
@@ -127,6 +127,110 @@ describe("PATCH /api/device", () => {
     const rows = await ctx.db.select().from(device);
     expect(rows).toHaveLength(8);
     expect(rows.filter((r) => r.apnsToken === APNS_A)).toHaveLength(1);
+  });
+
+  describe("locking (shows on Postgres; the in-process database runs requests in turn)", () => {
+    const ROUNDS = 25;
+
+    it("never fails when two devices register each other's APNs token at once", async () => {
+      // Each request clears the token on the other device's row and writes its own row. Without
+      // a fixed order for those two row locks, the requests can wait on each other for ever;
+      // Postgres then stops one of them, and that one answered 500.
+      const a = await ctx.signIn("sub-a", { device: { apnsToken: APNS_A } });
+      const b = await ctx.signIn("sub-b", { device: { apnsToken: APNS_B } });
+
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const [forA, forB] = round % 2 === 0 ? [APNS_B, APNS_A] : [APNS_A, APNS_B];
+        const results = await Promise.all([
+          request("PATCH", "/api/device", { token: a.token, body: { apnsToken: forA } }),
+          request("PATCH", "/api/device", { token: b.token, body: { apnsToken: forB } }),
+        ]);
+
+        expect(
+          results.map((r) => r.status),
+          `round ${round}`,
+        ).toEqual([200, 200]);
+        const rows = await ctx.db.select().from(device);
+        expect(rows.find((r) => r.id === a.device.id)!.apnsToken, `round ${round}`).toBe(forA);
+        expect(rows.find((r) => r.id === b.device.id)!.apnsToken, `round ${round}`).toBe(forB);
+      }
+    }, 120_000);
+
+    it("never fails when the account is deleted while one device takes over another's token", async () => {
+      // Delete account removes the member's device rows one after the other. The other request
+      // clears the token on one of those rows and then writes its own row. Whichever order the
+      // rows come in, the two requests must take turns.
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const older = await ctx.signIn("sub-a");
+        const newer = await ctx.signIn("sub-a");
+        const [holder, taker] = round % 2 === 0 ? [newer, older] : [older, newer];
+        await request("PATCH", "/api/device", { token: holder.token, body: { apnsToken: APNS_A } });
+
+        const [removed, registered] = await Promise.all([
+          request("DELETE", "/api/account", { token: holder.token }),
+          request("PATCH", "/api/device", { token: taker.token, body: { apnsToken: APNS_A } }),
+        ]);
+
+        expect(removed.status, `round ${round}`).toBe(204);
+        // 200 when it ran before the delete, 401 when the account was already gone.
+        expect([200, 401], `round ${round}`).toContain(registered.status);
+        expect(await ctx.db.select().from(device), `round ${round}`).toEqual([]);
+      }
+    }, 120_000);
+
+    // Needs two database sessions at once, which the in-process database does not have.
+    it.skipIf(!process.env.TEST_DATABASE_URL)(
+      "makes delete account wait for a device update of the same member that is under way",
+      async () => {
+        // The exact interleaving that used to deadlock, held in place with a row lock:
+        // the device update has locked its first row and waits for the second, while delete
+        // account has removed the member and is working through the device rows the other
+        // way round. The update's lock on the member row keeps the delete from starting on
+        // the device rows at all.
+        const waiting = async () => {
+          const result = await ctx.db.execute(sql`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+          `);
+          return (result as unknown as { rows: { n: number }[] }).rows[0]!.n;
+        };
+        const until = async (count: number) => {
+          for (let i = 0; i < 200 && (await waiting()) < count; i += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          expect(await waiting()).toBe(count);
+        };
+
+        // Delete account reaches the device rows oldest first. The update locks them by id.
+        // The two orders differ when the older row has the greater id.
+        let holder = await ctx.signIn("sub-a", { device: { apnsToken: APNS_A } });
+        let taker = await ctx.signIn("sub-a");
+        for (let i = 0; i < 40 && holder.device.id < taker.device.id; i += 1) {
+          await request("DELETE", "/api/account", { token: holder.token });
+          holder = await ctx.signIn("sub-a", { device: { apnsToken: APNS_A } });
+          taker = await ctx.signIn("sub-a");
+        }
+        expect(holder.device.id > taker.device.id).toBe(true);
+
+        let update!: Promise<{ status: number }>;
+        let removal!: Promise<{ status: number }>;
+        await ctx.db.transaction(async (tx) => {
+          await tx.select().from(device).where(eq(device.id, taker.device.id)).for("update");
+          update = request("PATCH", "/api/device", {
+            token: taker.token,
+            body: { apnsToken: APNS_A },
+          });
+          await until(1);
+          removal = request("DELETE", "/api/account", { token: holder.token });
+          await until(2);
+        });
+
+        expect((await update).status).toBe(200);
+        expect((await removal).status).toBe(204);
+        expect(await ctx.db.select().from(device)).toEqual([]);
+      },
+      60_000,
+    );
   });
 
   it("does not touch another device", async () => {
