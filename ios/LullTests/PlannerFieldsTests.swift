@@ -53,7 +53,8 @@ import SwiftData
     func testANewerUpdateWithoutReplanAtCancelsThePull() async throws {
         let (store, mock, _) = try makeStore()
         store.applyPlanUpdate(PlanUpdate(replanAt: clockNow.addingTimeInterval(0.1)))
-        store.applyPlanUpdate(PlanUpdate(statusLine: "newer"))
+        let newer = PlanDTO(rows: [], createdAt: clockNow.addingTimeInterval(5))
+        store.applyPlanUpdate(PlanUpdate(plan: newer, statusLine: "newer"))
         await wait(0.6)
         XCTAssertEqual(mock.planPulls, 0, "nothing is pending any more")
         XCTAssertEqual(store.statusLine, "newer")
@@ -95,7 +96,7 @@ import SwiftData
 
     func testAPullAnswerAfterANewerUpdateIsDropped() async throws {
         let (store, mock, _) = try makeStore()
-        mock.onFetchPlan = { store.applyPlanUpdate(PlanUpdate(statusLine: "newer")) }
+        mock.onFetchPlan = { store.applyPlanUpdate(PlanUpdate(plan: PlanDTO(rows: [], createdAt: self.clockNow.addingTimeInterval(5)), statusLine: "newer")) }
         store.applyPlanUpdate(PlanUpdate(replanAt: clockNow.addingTimeInterval(0.05)))
         await wait(0.6)
         XCTAssertEqual(mock.planPulls, 1)
@@ -222,11 +223,12 @@ import SwiftData
     // MARK: 3. plan.note and rows[].sleepEventId
 
     func testPlanNoteAndRowFieldsDecode() throws {
-        let json = #"{"id":"p","status":"flagged","note":"Wake windows look long for his age.","createdAt":"2026-12-08T12:00:00Z","rows":[{"id":"nap-2","kind":"nap","earliest":"2026-12-08T13:00:00Z","likely":"2026-12-08T13:30:00Z","latest":"2026-12-08T14:00:00Z","sleepEventId":"abc","confidence":0.7,"volumeMl":120}]}"#
+        let json = #"{"id":"p","status":"flagged","note":"Wake windows look long for his age.","createdAt":"2026-12-08T12:00:00Z","rows":[{"id":"nap-2","kind":"nap","earliest":"2026-12-08T13:00:00Z","likely":"2026-12-08T13:30:00Z","latest":"2026-12-08T14:00:00Z","sleepEventId":"abc","confidence":"medium","volumeMl":{"min":90,"max":130}}]}"#
         let p = try LullJSON.decoder.decode(PlanDTO.self, from: Data(json.utf8))
         XCTAssertEqual(p.note, "Wake windows look long for his age.")
         XCTAssertEqual(p.rows[0].sleepEventId, "abc")
-        XCTAssertEqual(p.rows[0].confidence, 0.7)
+        XCTAssertEqual(p.rows[0].confidence, "medium")
+        XCTAssertEqual(p.rows[0].volumeMl, VolumeRange(min: 90, max: 130))
     }
 
     func testFlaggedPlanNoteIsShownOnlyWhileFlagged() throws {

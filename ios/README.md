@@ -22,7 +22,7 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `ReviewFixTests` holds regression tests for the review fixes (rejected writes, sign-out safety, stale notification actions, backup nudges).
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
-`PlannerFieldsTests` holds the planner's fields (`replanAt` pulls, the doctor line, `plan.note`, `rows[].sleepEventId`, reasoning `off`).
+`PlannerFixesTests` decodes the planner's real answers (`Fixtures/planner-responses.json`, made by `contract/dump-planner.test.ts` run inside the planner's checkout) and tests the pull chain, the doctor banner and the server clock. `PlannerFieldsTests` holds the planner's fields (`replanAt` pulls, the doctor line, `plan.note`, `rows[].sleepEventId`, reasoning `off`).
 `OnboardingTests` holds the first-run flow (baby, key, model, questions, back-fill, first plan, notifications); the UI tests
 `testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,

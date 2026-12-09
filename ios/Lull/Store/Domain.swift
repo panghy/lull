@@ -93,7 +93,8 @@ struct HomeModel: Equatable {
     /// 2 h before the first cue and 1 h after the must-be-down point, contains `t`. Nearest wins.
     /// The plan row a sleep belongs to: the row the planner marked with this sleep's id, else the nearest by the clock.
     static func row(for sleep: EventDTO, rows: [PlanRow]) -> PlanRow? {
-        rows.first { $0.isSleep && $0.sleepEventId == sleep.id } ?? nearestSleepRow(to: sleep.start, rows: rows)
+        rows.first { $0.isSleep && $0.sleepEventId == sleep.id }
+            ?? nearestSleepRow(to: sleep.start, rows: rows.filter { $0.sleepEventId == nil })
     }
 
     static func nearestSleepRow(to t: Date, rows: [PlanRow]) -> PlanRow? {
@@ -149,7 +150,8 @@ enum PlanShift {
     /// A sleep starts at `t`: move the matching row, and everything after it, by the difference.
     static func sleepStarted(plan: PlanDTO, at t: Date, eventID: String? = nil) -> PlanDTO {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
-        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID }) ?? HomeModel.nearestSleepRow(to: t, rows: rows) else { return plan }
+        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID })
+                ?? HomeModel.nearestSleepRow(to: t, rows: rows.filter { $0.sleepEventId == nil || eventID == nil }) else { return plan }
         let delta = t.timeIntervalSince(row.gradient?.idealDown ?? row.likely)
         return shift(plan, from: row.likely.addingTimeInterval(-1), by: delta)
     }
@@ -158,7 +160,8 @@ enum PlanShift {
     /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window.
     static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date, eventID: String? = nil) -> PlanDTO {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
-        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID }) ?? HomeModel.nearestSleepRow(to: sleepStart, rows: rows),
+        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID })
+                ?? HomeModel.nearestSleepRow(to: sleepStart, rows: rows.filter { $0.sleepEventId == nil || eventID == nil }),
               isNap(start: sleepStart, end: t, row: row),
               let from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy,
               let to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }

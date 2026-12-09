@@ -50,6 +50,9 @@ struct DeviceInfo: Encodable, Equatable {
 
 /// The server API (`server/README.md`) plus the routes the planner task will add (`ios/API.md`, "Proposed").
 protocol APIClient: AnyObject {
+    /// Server clock minus this phone's clock, in seconds, from the `Date` header or `serverTime` of the last answer.
+    /// 0 until one arrived. Times the server sends (`replanAt`) are on its clock.
+    var serverTimeOffset: TimeInterval { get }
     // Built on the server.
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO
     func sync(since: String?, limit: Int) async throws -> SyncPage
@@ -95,6 +98,18 @@ final class HTTPAPIClient: APIClient {
     /// A call that waits for a model (the first plan, the onboarding questions) can take a minute.
     static let modelCallTimeout: TimeInterval = 120
 
+    private let offsetLock = NSLock()
+    nonisolated(unsafe) private var offset: TimeInterval = 0
+    var serverTimeOffset: TimeInterval { offsetLock.withLock { offset } }
+    private func noteServerTime(_ t: Date) { offsetLock.withLock { offset = t.timeIntervalSinceNow } }
+
+    private static let httpDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f
+    }()
+
     private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable)? = nil,
                          timeout: TimeInterval = 40) async throws -> Data {
         var url = base
@@ -117,6 +132,7 @@ final class HTTPAPIClient: APIClient {
             throw APIError.offline
         }
         guard let http = resp as? HTTPURLResponse else { throw APIError.offline }
+        if let header = http.value(forHTTPHeaderField: "Date"), let t = Self.httpDate.date(from: header) { noteServerTime(t) }
         if http.statusCode == 401 { throw APIError.unauthorized }
         if http.statusCode == 409, let stale = try? LullJSON.decoder.decode(DeleteResponse.self, from: data) { throw APIError.stale(stale.event) }
         guard (200..<300).contains(http.statusCode) else {
@@ -143,7 +159,9 @@ final class HTTPAPIClient: APIClient {
         var q: [URLQueryItem] = []
         if let since { q.append(URLQueryItem(name: "since", value: since)) }
         q.append(URLQueryItem(name: "limit", value: String(limit)))
-        return try await get("sync", query: q)
+        let page: SyncPage = try await get("sync", query: q)
+        if let t = page.serverTime { noteServerTime(t) } // finer than the Date header
+        return page
     }
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse { try await send("POST", "events", PushBody(events: events)) }
     func deleteEvent(id: String, updatedAt: Date?) async throws -> DeleteResponse {

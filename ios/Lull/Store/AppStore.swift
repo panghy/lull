@@ -125,6 +125,7 @@ final class AppStore {
         statusLine = extra?.statusLine; decision = notAnswered(extra?.decision); question = extra?.question
         activeStatuses = extra?.activeStatuses ?? []
         chat = blob("chat", [ChatMessageDTO].self) ?? []
+        dismissedDoctorIDs = blob("doctorDismissed", [String].self) ?? []
         planNotRefreshed = blob("stale", Bool.self) ?? false
         refreshPendingCount()
     }
@@ -195,18 +196,25 @@ final class AppStore {
         saveBlob("answered", answered)
     }
 
-    /// An update from any answer (a write, a pull, a chat turn, the plan route). A newer update replaces what an older
-    /// one left pending: `replanAt` schedules one pull, and an update without it cancels the pull.
+    /// An update from any answer (a write, a pull, a chat turn, the plan route).
+    ///
+    /// `replanAt` means one more model call is waiting or running, so this plan is not the last one: it does not
+    /// replace the plan the phone shifted itself, or one that is newer, and "updating" stays on until the pull
+    /// brings the real answer. An answer without `replanAt` ends the wait only if it is newer than the plan that
+    /// started it: an unrelated or older answer leaves the pending pull alone.
     private func apply(_ u: PlanUpdate, fromReplanPull: Bool = false) {
-        defer { scheduleReplanPull(u.replanAt, chained: fromReplanPull) }
-        if let p = u.plan { plan = p; basePlan = p; saveBlob("plan", p); saveBlob("basePlan", p) }
+        let interim = u.replanAt != nil
+        if let p = u.plan {
+            let local = plan != basePlan || (plan.map { p.createdAt < $0.createdAt } ?? false)
+            if !(interim && local) { plan = p; basePlan = p; saveBlob("plan", p); saveBlob("basePlan", p) }
+        }
         statusLine = u.statusLine ?? statusLine
         // a response without a decision/question clears them: the server owns that state
         decision = notAnswered(u.decision)
         question = u.question
         if let s = u.activeStatuses { activeStatuses = s }
         saveExtra()
-        updating = false
+        if !handleReplan(u, fromReplanPull: fromReplanPull) { updating = false }
     }
 
     // MARK: Re-plan pull
@@ -216,41 +224,86 @@ final class AppStore {
     static let maxReplanPulls = 3
     private var replanTask: Task<Void, Never>?
     private var replanPulls = 0
+    private var pullInFlight = false
+    /// `createdAt` of the plan that started the pending pull: only a newer plan ends the wait.
+    private var replanStamp = Date.distantPast
+
+    /// Schedules, keeps or cancels the pull for an update. Returns whether one is still pending (or running).
+    private func handleReplan(_ u: PlanUpdate, fromReplanPull: Bool) -> Bool {
+        if let at = u.replanAt {
+            let stamp = u.plan?.createdAt ?? plan?.createdAt ?? now
+            replanStamp = fromReplanPull ? max(replanStamp, stamp) : (replanTask == nil ? stamp : max(replanStamp, stamp))
+            return scheduleReplanPull(at, chained: fromReplanPull)
+        }
+        if !fromReplanPull, replanTask != nil || pullInFlight {
+            // Not newer than the call that is running: it says nothing about that call.
+            guard let created = u.plan?.createdAt, created > replanStamp else { return true }
+        }
+        replanTask?.cancel(); replanTask = nil
+        replanPulls = 0
+        return false
+    }
 
     /// `update.replanAt`: one more model call waits for the end of the server's debounce window. Pull
-    /// `GET /api/plan` a few seconds after that time. One pull per update; a newer update cancels it.
-    private func scheduleReplanPull(_ at: Date?, chained: Bool) {
+    /// `GET /api/plan` a few seconds after that time, by the server's clock. A newer `replanAt` replaces the old one.
+    private func scheduleReplanPull(_ at: Date, chained: Bool) -> Bool {
         replanTask?.cancel(); replanTask = nil
-        if !chained { replanPulls = 0 }
-        guard let at, replanPulls < Self.maxReplanPulls, signedIn else { return }
+        if !chained && !pullInFlight { replanPulls = 0 }
+        guard replanPulls < Self.maxReplanPulls, signedIn else { return false }
         let myEpoch = epoch
-        let delay = max(0, at.timeIntervalSince(now)) + replanPullDelay
+        let serverNow = now.addingTimeInterval(clockOffset)
+        let delay = max(0, at.timeIntervalSince(serverNow)) + replanPullDelay
         replanTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.epoch == myEpoch else { return }
             await self.pullReplan(epoch: myEpoch)
         }
+        return true
     }
 
+    /// The server's clock minus the phone's, from the last answer's `Date` header or `serverTime`.
+    private var clockOffset: TimeInterval { api.serverTimeOffset }
+
     private func pullReplan(epoch myEpoch: Int) async {
-        // Unsent events are not in the server's plan: it must not replace the phone's. The next pull has it.
+        replanTask = nil
+        // Unsent events are not in the server's plan: it must not replace the phone's. The write's own answer has it.
         guard pendingCount == 0 else { return }
         replanPulls += 1
+        let seq = writeSeq, stamp = plan?.createdAt
+        pullInFlight = true
+        defer { pullInFlight = false }
         do {
             let u = try await api.fetchPlan()
-            guard epoch == myEpoch, !Task.isCancelled else { return } // a newer update arrived meanwhile
+            // Checked again after the wait: a write queued or accepted meanwhile, or a newer plan, make this one old.
+            guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else { return }
+            pullInFlight = false
             apply(u, fromReplanPull: true)
         } catch {
+            guard epoch == myEpoch else { return }
             // No connection, a route that is not there, a failing model: quiet. The next pull or push has the plan.
-            if let e = error as? APIError, e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
+            if let e = error as? APIError, e == .unauthorized { handleUnauthorized(epoch: myEpoch); return }
+            if replanTask == nil, pendingCount == 0 { updating = false }
         }
     }
 
     // MARK: The doctor line
 
-    /// The latest "call your doctor" line the planner sent in an answer, shown on Home until dismissed.
-    private(set) var doctorNotice: ChatMessageDTO?
-    func dismissDoctorNotice() { doctorNotice = nil }
+    /// The latest "call your doctor" line in the chat, shown on Home until dismissed. It comes from the chat itself,
+    /// so it survives a relaunch and also covers a line that another phone's turn made. Dismissed per message id,
+    /// and gone after a day.
+    var doctorNotice: ChatMessageDTO? {
+        guard let line = chat.last(where: \.isDoctorLine), !dismissedDoctorIDs.contains(line.id),
+              now.timeIntervalSince(line.createdAt) < Self.doctorBannerAge else { return nil }
+        return line
+    }
+    static let doctorBannerAge: TimeInterval = 24 * 3600
+    private var dismissedDoctorIDs: [String] = []
+
+    func dismissDoctorNotice() {
+        guard let id = doctorNotice?.id else { return }
+        dismissedDoctorIDs = Array((dismissedDoctorIDs + [id]).suffix(30))
+        saveBlob("doctorDismissed", dismissedDoctorIDs)
+    }
 
     /// Why the plan is flagged, while it is.
     var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
@@ -879,7 +932,6 @@ final class AppStore {
         try? context.save()
         reloadEvents()
         for m in turn.messages where !chat.contains(where: { $0.id == m.id }) { chat.append(m) }
-        if let d = turn.messages.last(where: \.isDoctorLine) { doctorNotice = d }
         saveBlob("chat", chat)
         if let u = turn.update { apply(u) }
     }
@@ -933,7 +985,7 @@ final class AppStore {
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
-        replanTask?.cancel(); replanTask = nil; replanPulls = 0; doctorNotice = nil
+        replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
     }
 }

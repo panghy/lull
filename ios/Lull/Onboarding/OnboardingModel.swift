@@ -404,6 +404,8 @@ struct BackfillDraft: Equatable {
         let epoch = store.currentEpoch
         do {
             let turn = try await api.answerQuestion(id: set.id, answers: questionAnswers)
+            // Signed out while it was on the wire: the answer is for the old account.
+            guard store.currentEpoch == epoch else { return false }
             store.receive(turn: turn) // a doctor line in the answer reaches the parent
             step = .backfill
             return true

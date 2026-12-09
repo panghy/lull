@@ -52,6 +52,9 @@ final class MockAPIClient: APIClient {
     var onSettings: (() async -> Void)?
     var onQuestions: (() async -> Void)?
     var onFetchPlan: (() async -> Void)?
+    var onAnswer: (() async -> Void)?
+    /// Server clock minus this phone's clock, like the real client reads from the `Date` header.
+    var serverTimeOffset: TimeInterval = 0
     private(set) var planPulls = 0
     /// Set on every plan `update` the mock sends: one more model call waits (the planner's `replanAt`).
     var replanAt: Date?
@@ -422,6 +425,7 @@ final class MockAPIClient: APIClient {
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
         try gate("answer")
         try missing("questions")
+        if let onAnswer { await onAnswer() }
         let now = clock()
         let escalates = answers.contains { Self.escalates($0.option ?? $0.text ?? "") }
         if id == Self.onboardingSetID {
