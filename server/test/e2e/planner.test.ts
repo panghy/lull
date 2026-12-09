@@ -99,7 +99,7 @@ describe("the tool manifest", () => {
   it("sends each tool with its description and JSON Schema", async () => {
     const session = await ctx.signInReady({ toolManifest: ["update_plan@1"] });
     ctx.setNow(utc("11:00"));
-    ctx.openrouter.script(calls(plan(NAP)), say("ok"));
+    ctx.openrouter.script(calls(plan(NAP)));
 
     await push(session.token, morningSleeps());
 

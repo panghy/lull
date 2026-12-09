@@ -305,6 +305,7 @@ describe("S3: update_plan dropped for its schema", () => {
       calls(
         plan([
           ...NAP,
+          row("nap-3", "nap", at("15:45"), at("16:00"), at("16:15"), "Afternoon nap."),
           row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime."),
         ]),
         gradient("nap-2", { idealDown: at("12:40"), mustDownBy: at("13:00") }),
@@ -329,7 +330,10 @@ describe("S3: update_plan dropped for its schema", () => {
       likely: utc("13:02"),
       sleepEventId: nap.id,
     });
-    expect(res.body.update.plan.rows[1].likely).toBe(utc("19:32"));
+    expect(res.body.update.plan.rows.map((r: any) => r.likely).slice(1)).toEqual([
+      utc("16:17"),
+      utc("19:32"),
+    ]);
   });
 });
 

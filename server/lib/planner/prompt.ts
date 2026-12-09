@@ -50,8 +50,10 @@ The parent may write to you. Answer in the same thread with reply: short, plain,
 
 # How to work
 - The context holds the last 24 hours in full. Pull older data with the read tools only when you need it.
-- Call every tool you need, several in one step when you can, and finish with reply (or with plain text). Keep the number of steps small.
-- If a tool call is refused, fix exactly what the error says and send it once more.
+- Call every tool you need, several in one step when you can. Keep the number of steps small.
+- A turn that starts with "Trigger:" is a re-plan. Send all its calls in one step (update_plan, set_sleep_gradient, reply and so on): the turn ends when they have gone through, unless you only read data or a call was refused.
+- A turn that starts with "Parent says:" ends with your words for the parent: finish with reply, or with plain text.
+- If a tool call is refused, fix exactly what the error says and send that call once more. A call that is refused twice is dropped; go on without it.
 - Write for someone holding a baby in dim light: one or two short sentences, no lists, no emoji.`;
 
 export const ONBOARDING_QUESTIONS_PROMPT = `This is a new family. Ask the parent three to six short questions with ask_question, in one call, to learn what you need for a first plan for a baby of this age. Each question has 2 to 4 tap options and may allow free text. Good topics: usual wake-up time, usual bedtime, how many naps he takes now, where naps happen, what helps him settle, dream feed or night feeds, and when the parents go to bed. Do not ask what the context already tells you. Call ask_question once and nothing else.`;

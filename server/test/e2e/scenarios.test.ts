@@ -329,7 +329,6 @@ describe("scenario replay", () => {
           mustDownBy: at("17:15"),
         }),
       ),
-      say(""),
     );
     const yawn = await rec.send("cue: yawning at 16:50", "POST", "/api/events", {
       token,
@@ -469,7 +468,6 @@ describe("scenario replay", () => {
           ],
         }),
       ),
-      say("Dream feed window."),
     );
     const dream = await rec.server("hard limit: dream feed at 22:30", () =>
       replan(familyId, {

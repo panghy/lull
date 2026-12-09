@@ -60,11 +60,7 @@ describe("hardening", () => {
     const broken = plan([
       row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday\u0000 nap."),
     ]);
-    ctx.openrouter.script(
-      calls(broken),
-      calls(plan(NAP)),
-      say("Next nap\u0000 around 12:45 \ud83d."),
-    );
+    ctx.openrouter.script(calls(broken), calls(plan(NAP)));
 
     const res = await push(session.token, morningSleeps());
 
@@ -73,7 +69,6 @@ describe("hardening", () => {
       "a character that cannot be stored",
     );
     expect(res.body.update.plan.status).toBe("fresh");
-    expect(res.body.update.statusLine).toBe("Next nap around 12:45 �.");
     // The whole turn is in the thread, the refused step included.
     const kinds = (await ctx.db.select().from(chatMessage).orderBy(asc(chatMessage.seq))).map(
       (m) => m.kind,
@@ -85,8 +80,14 @@ describe("hardening", () => {
       "tool_call",
       "tool_result",
       "work",
-      "model_text",
     ]);
+
+    // Plain text with such characters is stored and shown without them.
+    await ctx.advance(60_000);
+    ctx.openrouter.script(say("Next nap\u0000 around 12:45 \ud83d."));
+    const said = await request("POST", "/api/chat", { token: session.token, body: { text: "when?" } });
+    expect(said.status).toBe(200);
+    expect(said.body.messages.map((m: any) => m.text)).toEqual(["Next nap around 12:45 \ufffd."]);
   });
 
   it("re-plans when the parent changes an event the model logged", async () => {

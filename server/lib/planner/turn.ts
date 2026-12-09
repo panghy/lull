@@ -223,8 +223,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   };
 
   const hidden: NewChatRow[] = [];
-  const repairs = new Set<ToolName>();
-  const dropped = new Set<string>();
+  // Repair and drop are counted per call (spec 5.3). `owed` holds, per tool, how many calls
+  // got their repair turn in the step before: a call of that tool that fails now has failed
+  // twice and is dropped. Other calls of the same tool are not touched.
+  let owed = new Map<ToolName, number>();
   let failure: OpenRouterError | undefined;
   let finalText: string | undefined;
   let boundsRetried = false;
@@ -292,8 +294,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const latencyMs = performance.now() - callStarted;
     const calls = result.message.tool_calls ?? [];
     const validation: string[] = [];
+    const repaired = new Map<ToolName, number>();
     let wantsRepair = false;
     let mustContinue = false;
+    /** A call that changed something went through in this step. */
+    let acted = false;
 
     const handle = async (call: ToolCall): Promise<string> => {
       const name = call.function.name;
@@ -304,8 +309,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         return JSON.stringify({ error: `There is no tool "${name.slice(0, 40)}" in this turn.` });
       }
       const refuse = (error: string): string => {
-        if (dropped.has(name) || repairs.has(name)) {
-          dropped.add(name);
+        const secondFailures = owed.get(name) ?? 0;
+        if (secondFailures > 0) {
+          owed.set(name, secondFailures - 1);
           validation.push(`${name}: dropped`);
           mustContinue = true;
           return JSON.stringify({
@@ -314,12 +320,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             note: "This call was dropped. Do not send it again in this turn; go on without it.",
           });
         }
-        repairs.add(name);
+        repaired.set(name, (repaired.get(name) ?? 0) + 1);
         validation.push(`${name}: repair`);
         wantsRepair = true;
         return JSON.stringify({ error, repair: "Fix exactly this and send the call once more." });
       };
-      if (dropped.has(name)) return refuse("This tool was dropped for this turn.");
+      // Also when the call never reaches the tool: a plan the model tried to send and could
+      // not get through must not leave the old plan looking fresh.
+      if (name === "update_plan") draft.planAttempted = true;
       const parsed = parseArguments(name, call.function.arguments);
       if (!parsed.ok) return refuse(parsed.error);
       if (findUnstorableText(parsed.args) !== undefined) {
@@ -337,6 +345,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const outcome = await runTool(draft, name, parsed.args);
       if (!outcome.ok) return refuse(outcome.error);
       if (READ_TOOLS.includes(name)) mustContinue = true;
+      else acted = true;
       return JSON.stringify(outcome.result);
     };
 
@@ -379,17 +388,22 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (retryForBounds()) continue;
       break;
     }
+    owed = repaired;
     if (wantsRepair) continue;
+    // A chat turn ends with the model's words for the parent. A re-plan ends as soon as the
+    // model has acted and has nothing to repair or read: a closing call would only cost time.
     const finished =
       draft.reply !== undefined ||
-      (input.purpose === "onboarding_questions" && draft.question !== undefined);
+      (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
+      (input.purpose === "plan" && acted);
     if (finished && !mustContinue) {
       if (retryForBounds()) continue;
       break;
     }
   }
-  // The step limit can end the loop before the bounds were looked at.
-  if (draft.planChanged && boundsProblems.length === 0) boundsProblems = outOfBounds();
+  // Whatever ended the loop (the step limit, a time-out after a corrected plan), the plan
+  // that is saved is judged as it is now.
+  boundsProblems = outOfBounds();
 
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
