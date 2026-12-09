@@ -21,6 +21,19 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `GET /api/sync` | Pulls the family, the baby and the events that changed. |
 | `DELETE /api/account` | Revokes the Sign in with Apple authorization, then deletes the account and all its data. `204`. |
 | `POST /api/jobs/nudge` | Called by QStash at a nudge's time, not by the app. See [Nudges](#nudges). |
+| `GET /api/plan` | The current `update`: plan, status line, open decision and question. |
+| `POST /api/plan` | Makes a plan now. For the first plan of onboarding, or on request. |
+| `GET /api/chat` | The conversation as the parent sees it. |
+| `POST /api/chat` | A parent message. The model answers and may use tools. |
+| `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
+| `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
+| `GET /api/settings` | Key (masked), credit left, model, reasoning level, tool support, today's cost, shortlist. |
+| `PATCH /api/settings` | Changes the model or the reasoning level. |
+| `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
+| `GET /api/debug/calls` | The last 50 model calls. |
+
+`POST /api/events`, `PATCH` and `DELETE /api/events/:id`, and the last page of `GET /api/sync`
+also return `update`. See [Planner](#planner).
 
 An error is `{ "error": { "code": "...", "message": "..." } }`:
 
@@ -31,6 +44,15 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 401 | `invalid_token` | The Apple identity token was refused. |
 | 404 | `not_found` | No such event in this family. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
+| 400 | `invalid_key` | OpenRouter does not accept the key, or it is not a key at all. Nothing is stored. |
+| 400 | `unknown_model` | OpenRouter has no model with that id. |
+| 409 | `no_key` | The family has no OpenRouter key yet. |
+| 409 | `no_birth_date` | The baby has no birth date yet. The planner needs the age. |
+| 409 | `tools_missing` | The device's tool manifest does not list the tool this route needs. |
+| 409 | `question_closed` | The question set is answered, replaced or expired. The body also has the current `update`. |
+| 503 | `openrouter_unavailable` | OpenRouter could not be reached to check a key. Try again. |
+| 503 | `model_unavailable` | The model gave no usable answer (onboarding questions). Skip and go on. |
+| 503 | `encryption_unavailable` | The server has no `ENCRYPTION_KEY`, so it cannot store a key. |
 | 413 | `payload_too_large` | The body is over 4 MB. |
 | 401 | `invalid_signature` | `POST /api/jobs/nudge` without QStash's signature. |
 | 503 | `push_unavailable` | `POST /api/jobs/nudge` on a server without the push variables. |
@@ -195,7 +217,8 @@ The server reads that space as `+`, but a client library may not send it as you 
 `GET /api/sync?since=<cursor>&limit=<n>`
 
 ```json
-{ "family": { … }, "baby": { … }, "events": [ … ], "cursor": "42", "hasMore": false }
+{ "family": { … }, "baby": { … }, "events": [ … ], "cursor": "42", "hasMore": false,
+  "update": { … }, "serverTime": "2026-12-08T15:10:00.000Z" }
 ```
 
 1. Without `since` the answer starts from the first event. With `since` it has only the
@@ -204,6 +227,8 @@ The server reads that space as `+`, but a client library may not send it as you 
 3. Save `cursor` and send it as `since` next time. It is opaque text.
 4. `limit` is 1 to 1000 (default 500). While `hasMore` is true, pull again at once.
 5. The app also gets back the events it pushed itself. Applying them again is harmless.
+6. `update` (see [Planner](#planner)) comes with the last page only (`hasMore: false`).
+   `serverTime` is on every page.
 
 ### Delete account
 
@@ -322,6 +347,200 @@ that QStash calls again (three times at most, after about 12 seconds, 2.5 minute
 30 minutes): with `"retry"` when APNs could not be reached, and with `"busy"` when another
 delivery holds the nudge and has not finished. The route may run for 60 seconds
 (`maxDuration`), because a hard-limit job waits for the re-plan.
+## Planner
+
+A language model keeps the plan. It runs through [OpenRouter](https://openrouter.ai) with the
+family's own key, model and reasoning level (spec 5.2 to 5.7). The code is in
+[`lib/planner/`](lib/planner), [`lib/tools/`](lib/tools), [`lib/llm/`](lib/llm) and
+[`lib/chat/`](lib/chat).
+
+### What the app must do
+
+1. **Send its tool manifest.** The model gets exactly the tools the device lists in
+   `toolManifest` (`PATCH /api/device`, or `device.toolManifest` at sign-in), by name and
+   version, and nothing else. With an empty list there is no plan. The full list is in
+   [`shared/schemas/manifest.json`](../shared/schemas/manifest.json).
+2. Set the baby's birth date (`PATCH /api/baby`) and save a key (`PUT /api/settings/key`).
+3. Read `update` from the answers below. Until 1 and 2 are done, `update` holds no plan
+   and no model is called; events are stored as before.
+
+### `update`
+
+Returned by `GET` and `POST /api/plan`, by every event write, by the last page of a pull,
+and inside a chat turn.
+
+```json
+{
+  "plan": {
+    "id": "…", "status": "fresh", "createdAt": "…", "dayStart": "…",
+    "rows": [
+      {
+        "id": "nap-3", "kind": "nap",
+        "earliest": "…", "likely": "…", "latest": "…",
+        "why": "Asleep at 3:10 after a long stretch awake.",
+        "sleepEventId": "…",
+        "gradient": {
+          "canWakeFrom": "…", "shouldWakeBy": "…", "mustWakeBy": "…",
+          "stirPoints": ["…"],
+          "ladder": [{ "fromMin": 0, "toMin": 50, "effort": "real", "steps": ["Pause"], "limitMin": 15, "then": "Get him up." }]
+        }
+      }
+    ]
+  },
+  "statusLine": "Asleep at 3:10. Wake him by 4:00 to protect bedtime.",
+  "decision": { "id": "nap-3:should_wake_by", "text": "Wake him by 4:00 to protect bedtime.",
+                "deadline": "…", "actions": [{ "id": "WAKING_NOW", "label": "Waking now", "choice": "waking_now" }] },
+  "question": { "id": "…", "askedAt": "…", "expiresAt": "…",
+                "items": [{ "id": "…", "text": "Is he still hungry?", "options": ["Yes", "No"], "allowText": false }] },
+  "activeStatuses": ["teething"],
+  "replanAt": "…"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `plan` | The plan in force. Absent until the first plan exists. |
+| `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (show "plan not refreshed"). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
+| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range; `hardLimit`, `why`, `confidence`, `volumeMl` are optional. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). |
+| `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
+| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. The app picks the ladder step by minutes asleep, without waiting for the model. |
+| `plan.dayStart` | This morning's wake-up, when the log has one. |
+| `statusLine` | The model's one line for the Home status card. |
+| `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
+| `question` | The open question set, with only the items still waiting. Absent when none is open. |
+| `activeStatuses` | The kinds of the `status` events that are active now. |
+| `replanAt` | Set while one more model call is waiting for the end of the debounce window. Pull `GET /api/plan` a few seconds after this time. |
+
+Decision choices, for `decision.actions[].choice` and for `payload.choice` of a `decision`
+event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`.
+
+### When the model is called
+
+| Trigger | What happens |
+|---|---|
+| An event is stored, edited or deleted | A re-plan inside the request. The answer carries the new plan. A push that changes nothing calls nothing. |
+| More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
+| `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). |
+| `POST /api/chat`, answers to a question set | A chat turn now. The model may change the plan in the same turn. |
+| A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
+
+A request waits for the model, 30 s at most. The call at the end of a debounce window runs
+after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
+not run yet.
+
+**The turn.** The model gets the system prompt ([`lib/planner/prompt.ts`](lib/planner/prompt.ts)),
+a rolling summary of old turns, the last 40 turns of the conversation, and a context as JSON:
+age first (age in days and weeks, corrected age for a baby born more than three weeks early,
+and the row of [`age-reference.json`](lib/planner/age-reference.json) for today), then the
+profile, the state now, today so far, yesterday's summary, the events of the last 24 hours
+and the current plan. It may take up to 8 steps. Read tools answer in the same turn.
+
+**Checks on every tool call:** its JSON Schema, the tool's own rules (times in order, a known
+row, at most three questions, and so on) and the safety filter. An invalid call gets one
+repair turn with the reason. If it is invalid again it is dropped, and the model is told.
+
+**Guards** ([`lib/planner/guards.ts`](lib/planner/guards.ts)):
+
+1. Bounds: a wake window above twice the top of the age range, or a day without day sleep
+   under 15 months. The model gets one retry with the reason; then the plan is `flagged`.
+2. Safety filter on every text for the parent: no dosing, no medicines, no sleep positions,
+   props or loose bedding. In a tool call it counts as invalid; in plain text the text is
+   replaced by a fixed sentence.
+3. Escalation words in what the parent writes or answers (fever, not feeding, fewer wet
+   diapers, hard to wake): a "call your doctor" line is added before the model's reply, as a
+   `model` message with `"safety": "doctor"`.
+4. Fallback: OpenRouter fails or 30 s pass. The last plan is shifted and saved as `shifted`.
+
+### Tools
+
+Version 1 of each. The schemas are written from [`lib/tools/schemas.ts`](lib/tools/schemas.ts)
+to [`shared/schemas/tools/`](../shared/schemas/tools) by `pnpm schemas:generate`; a test fails
+when the two differ.
+
+| Tool | Effect | Offered in |
+|---|---|---|
+| `update_plan` | Replaces the plan rows. | every turn |
+| `set_sleep_gradient` | Sets the zones, stir points and ladder of one row. | every turn |
+| `show_decision` | Opens the decision card. | every turn |
+| `ask_question` | Opens a question set of 1 to 3 items (3 to 6 in onboarding). Expiry 5 to 15 min, clamped, default 15. One open set per baby. | every turn |
+| `set_profile_fact` | Saves a lasting fact (`profile_fact`). | every turn |
+| `reply` | Text for the parent: the chat reply, or the status line after an event. | every turn |
+| `log_event`, `edit_event`, `delete_event` | Change the log. Events carry `source: "model"`. Each change is a receipt with Undo. The model cannot log a `decision`. | chat turns only |
+| `get_events`, `get_daily_summaries`, `get_profile`, `get_age_reference` | Read tools, no side effects. | every turn |
+
+### Chat
+
+`GET /api/chat` returns the visible rows, oldest first:
+
+```json
+[{ "id": "…", "kind": "receipt", "text": "Logged nap 2:10–3:05", "createdAt": "…",
+   "undo": { "op": "delete", "eventId": "…" } }]
+```
+
+| `kind` | What it is |
+|---|---|
+| `parent` | A message or the answers of the parent. |
+| `model` | The model's reply. With `"safety": "doctor"`: the "call your doctor" line. |
+| `work` | "Lull updated the plan". Rows with no parent message between them collapse into the last one. |
+| `receipt` | A change the model made to the log. `undo` is `{ "op": "delete", "eventId" }` or `{ "op": "restore", "event" }`; the app applies it through the events API. |
+| `question` | A question set. It carries `question` (as in `update`) while the set is open. |
+
+`POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ] }`:
+the new rows without the parent's own message, the update, and the events the model wrote.
+When the model cannot be reached, `messages` holds one short line that says so.
+
+The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model
+keeps context across the day. When more than 50 turns wait, one extra call (purpose
+`compact`) folds the oldest into a summary of at most 250 words.
+
+### Questions
+
+1. `POST /api/onboarding/questions` answers `{ "question": { … } }` with 3 to 6 items; the
+   set stays open for 24 hours. Asking again while it is open returns the same set without a
+   model call.
+2. `POST /api/questions/:id/answers { "answers": [{ "itemId", "option"?, "text"?, "skipped" }] }`
+   answers like a chat turn. Send all items at once or one at a time; items left out stay
+   open. When every item is answered or skipped and at least one was answered, the model gets
+   the answers: it saves facts, logs a status after a teething or unwell check-in, and
+   re-plans. For the onboarding set it only saves the facts.
+3. A set past its `expiresAt` disappears: it is no longer in `update`, and an answer gets
+   `409 question_closed`.
+
+### Settings and cost
+
+```json
+{ "keyMasked": "sk-or-…abcd", "creditLeftUsd": 4.37, "model": "anthropic/claude-sonnet-5.5",
+  "reasoning": "medium", "todayCostUsd": 0.083, "toolSupport": true,
+  "shortlist": [{ "id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5" }] }
+```
+
+1. The key is checked at OpenRouter (`GET /api/v1/key`) before it is stored. It is sealed
+   with AES-256-GCM for this family and never sent back.
+2. `creditLeftUsd` is what is left under the key's own limit, or else the account's credit.
+   It is absent when OpenRouter does not say.
+3. `model` is any OpenRouter model id. Until the family picks one it is the first of
+   `shortlist` ([`lib/llm/models.ts`](lib/llm/models.ts); the three entries are provisional).
+   `toolSupport` comes from OpenRouter's model list, cached for a day; `false` means the
+   planner cannot work with this model.
+4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
+   `reasoning.effort` (`off` as `none`).
+5. Every model call is stored in `llm_call` without the key and without the messages: model,
+   tokens, cost from OpenRouter (or an estimate from the cached prices, marked `estimated`),
+   latency, the tools called and what the checks said. `todayCostUsd` is the sum for today
+   in the family's time zone. `GET /api/debug/calls` lists the last 50.
+
+### For other server code
+
+```ts
+import { replan, onPlanSaved } from "@/lib/planner";
+
+const { plan, outcome } = await replan(familyId, { kind: "hard_limit", rowId, point, at });
+onPlanSaved(({ plan, previousPlanId, reason }) => { … });
+```
+
+`replan` runs the planner now and never throws for a model failure. `onPlanSaved` is called
+after every saved plan, once it is committed. `plan.prompts` lists the gradient points to
+prompt at, with the no-nag rules applied (after "let him sleep" one must-wake reminder only).
 
 ## Database
 
@@ -352,7 +571,8 @@ Rules:
    it, and two such transactions cannot wait on each other.
 6. **Stored secrets** go through [`lib/crypto.ts`](lib/crypto.ts): AES-256-GCM with the key
    from `ENCRYPTION_KEY`, each value bound to its row and column. Today that is the member's
-   Apple refresh token (`member.apple_refresh_token_encrypted`).
+   Apple refresh token (`member.apple_refresh_token_encrypted`) and the family's OpenRouter key
+   (`family.openrouter_key_encrypted`).
 
 ### Environment
 
@@ -364,7 +584,7 @@ Rules:
 | `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account, and for pushes. |
 | `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. Pushes are signed with the same key unless `APNS_KEY_ID` is set. |
 | `APPLE_PRIVATE_KEY` | The whole text of that key's `.p8` file, with the BEGIN and END lines. |
-| `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). |
+| `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). Needed to store an OpenRouter key. |
 | `QSTASH_TOKEN`, `QSTASH_URL` | Upstash QStash: the token and the regional URL that comes with it. Set by the Upstash integration on Vercel. |
 | `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` | QStash's signing keys. Every call of `POST /api/jobs/nudge` is checked against them. |
 | `APNS_KEY_ID`, `APNS_PRIVATE_KEY` | Optional: a separate APNs key (Key ID and the text of its `.p8` file) of the same team. Set both or neither. |
@@ -372,8 +592,13 @@ Rules:
 
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `ENCRYPTION_KEY` are optional as a
 group. Without the three Apple key variables, or without `ENCRYPTION_KEY`, sign-in works and
-no refresh token is stored, so delete account cannot revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
-delete account then still removes the data and logs that it could not revoke.
+no refresh token is stored, so delete account cannot revoke at Apple. Changing or losing
+`ENCRYPTION_KEY` makes the stored values unreadable; a delete account then still removes the
+data and logs that it could not revoke. Without `ENCRYPTION_KEY` no OpenRouter key can be
+saved either, so there is no plan.
+
+`OPENROUTER_BASE_URL` (optional) points the server at a stand-in for OpenRouter in a local
+test. Leave it unset on Vercel: the family's key is sent to that address.
 
 **Push.** By default pushes are signed with the Sign in with Apple key (`APPLE_TEAM_ID`,
 `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`), so that key needs "Apple Push Notifications service
@@ -421,6 +646,7 @@ pnpm test          # Vitest; needs no database server
 pnpm build
 pnpm db:generate   # write the next migration after a schema change
 pnpm db:migrate    # apply migrations to DATABASE_URL
+pnpm schemas:generate   # write shared/schemas/ after a change in lib/tools/schemas.ts
 ```
 
 ## Tests
@@ -449,6 +675,18 @@ migrations applied) and a fixed clock.
    server's own QStash and APNs clients are the real code; the planner is scripted. Each
    scenario writes a JSON transcript to `test-artifacts/nudges/` (not committed; CI keeps
    them as the `server-scenario-transcripts` artifact).
+6. OpenRouter is replaced by a scripted stand-in for `fetch`
+   ([`test/openrouter-mock.ts`](test/openrouter-mock.ts)), so the client, the tool loop and
+   the checks are the real code. A test fails when the model is asked more often than it
+   scripted.
+7. The scenario tests ([`test/e2e/scenarios.test.ts`](test/e2e/scenarios.test.ts),
+   [`gradient.test.ts`](test/e2e/gradient.test.ts)) play whole days against the API and
+   write a JSON transcript and a plan timeline per scenario to `test-artifacts/planner/`
+   (not committed; CI keeps them in the same artifact).
+8. [`test/e2e/planner-nudges.test.ts`](test/e2e/planner-nudges.test.ts) runs the real planner
+   and the real nudges together, between the OpenRouter stand-in, the QStash mock and the
+   APNs sink: a plan the model made schedules the prompts, and a hard-limit job re-plans with
+   the model before it pushes.
 
 ## Deploy
 
