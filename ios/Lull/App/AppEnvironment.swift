@@ -33,9 +33,14 @@ final class AppEnvironment {
             }
         }
         if isMock {
-            session.token = "mock-token"
-            api = MockAPIClient(clock: clock, seed: env["LULL_SEED"] != "0", decision: env["LULL_DECISION"] == "1",
-                                question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1")
+            // LULL_ONBOARDING=1: a new, signed-out account with no key, no events and no plan (the first-run flow).
+            let firstRun = env["LULL_ONBOARDING"] == "1"
+            if !firstRun { session.token = "mock-token" }
+            let mock = MockAPIClient(clock: clock, seed: env["LULL_SEED"] != "0" && !firstRun, decision: env["LULL_DECISION"] == "1",
+                                     question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun)
+            // LULL_MISSING_ROUTES=settings,onboarding,plan,chat: the proposed routes answer 404, like the server today.
+            mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
+            api = mock
         } else {
             let s = session
             api = HTTPAPIClient(tokenProvider: { s.token })
@@ -57,6 +62,15 @@ final class AppEnvironment {
         let build = "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
         let r = registrar
         Task { await r.register(token: hex, build: build) }
+    }
+
+    /// The last step of onboarding, and the Settings row: ask for permission, and register for pushes when granted.
+    /// The mock build never shows the system prompt.
+    func requestNotificationPermission() async -> Bool {
+        if isMock { return true }
+        let granted = await NotificationSetup.requestPermission()
+        if granted { UIApplication.shared.registerForRemoteNotifications() }
+        return granted
     }
 
     /// Settings → Sign out / Delete account.

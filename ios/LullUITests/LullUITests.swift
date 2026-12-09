@@ -93,4 +93,78 @@ final class LullUITests: XCTestCase {
         tap(app, "settingsButton")
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
+
+    // MARK: Onboarding
+
+    @MainActor func launchOnboarding(extra: [String: String] = [:]) -> XCUIApplication {
+        launch(extra: ["LULL_ONBOARDING": "1"].merging(extra) { $1 })
+    }
+
+    @MainActor func exists(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 8) -> Bool {
+        app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: timeout)
+    }
+
+    /// Sign in, baby, key, model, model questions, back-fill, first plan, notifications, then Home with a plan.
+    @MainActor func testOnboardingFromSignInToHomeWithAPlan() {
+        let app = launchOnboarding()
+        // The Sign in with Apple sheet cannot be driven by XCUITest: the mock build shows a stand-in button.
+        tap(app, "mockSignIn")
+        // Baby
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        // Key
+        let key = app.secureTextFields["keyField"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap(); key.typeText("sk-or-v1-abcdef123456")
+        tap(app, "keyCheck")
+        // Model and reasoning (medium is the default)
+        XCTAssertTrue(exists(app, "modelStep"))
+        tap(app, "modelContinue")
+        // Model questions: tap the first option of each one until the back-fill shows
+        var guardCount = 0
+        while !app.descendants(matching: .any)["backfillTitle"].exists && guardCount < 8 {
+            let option = app.descendants(matching: .any)["q.option.0"].firstMatch
+            if option.waitForExistence(timeout: 4) { option.tap() }
+            guardCount += 1
+        }
+        // Today's back-fill: one nap, then on
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        tap(app, "addNap")
+        tap(app, "backfillContinue")
+        // First plan
+        XCTAssertTrue(exists(app, "planReady", timeout: 20))
+        tap(app, "planContinue")
+        // Notifications, with a reason
+        XCTAssertTrue(exists(app, "notifReason"))
+        tap(app, "notifAllow")
+        // Home, with a plan
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(exists(app, "nextLine"), "the plan's next nap and bedtime are on Home")
+        XCTAssertTrue(app.descendants(matching: .any)["nextLine"].firstMatch.label.contains("Next:"))
+    }
+
+    @MainActor func testOnboardingWithNoPlannerYetStillReachesHome() {
+        let app = launchOnboarding(extra: ["LULL_MISSING_ROUTES": "settings,onboarding,plan,chat"])
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "feeding.formula")
+        tap(app, "babyContinue")
+        let key = app.secureTextFields["keyField"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap(); key.typeText("sk-or-v1-abcdef123456")
+        tap(app, "keyCheck")
+        tap(app, "keySkip") // the server cannot take a key yet
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        tap(app, "backfillContinue")
+        XCTAssertTrue(exists(app, "planNotReady", timeout: 20))
+        tap(app, "planContinue")
+        tap(app, "notifLater")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
+    }
 }

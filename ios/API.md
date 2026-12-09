@@ -14,13 +14,14 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 | Sign in | `POST /auth/apple` `{ identityToken, nonce?, authorizationCode?, timeZone? }` | The app reads `token` and `member.id`. |
 | Pull | `GET /sync?since=<cursor>&limit=500` | `{ family, baby, events, cursor, hasMore }`. |
 | Push | `POST /events` `{ events: [1 to 500] }` | `{ results: [{ id, status, event?, error? }] }`. |
+| Baby | `PATCH /baby` `{ name, birthDate, dueDate?, feedingTypes }` | `{ baby }`. Used by onboarding. `birthDate` and `dueDate` are calendar days (`YYYY-MM-DD`) in the phone's calendar; `feedingTypes` is any of `breast`, `formula`, `solids`. |
 | Edit | `PATCH /events/:id` `{ type, startAt, endAt, payload, updatedAt }` | `{ event }`; 404 `not_found` if the event is deleted or unknown, 409 `stale` with the stored `event`. |
 | Delete | `DELETE /events/:id?updatedAt=<time>` | `{ event }`; 404 unknown, 409 `stale` with the stored `event`. |
 | Register device | `PATCH /device` | `{ apnsToken, apnsEnvironment, platform, appBuild, toolManifest }`. |
 | Sign out | `POST /auth/signout` | `204`. |
 | Delete account | `DELETE /account` | `204`. |
 
-Not called yet: `PATCH /baby` (onboarding).
+The sign-in answer's `baby` tells the app whether the account is new: an empty profile (`name` is null) starts onboarding. The sync answer also carries `baby`.
 
 ### Sign in with Apple
 
@@ -92,8 +93,14 @@ sends `endAt: null` for an event with no end. A `409 stale` brings the stored ev
 - A 401 signs the app out and clears the cache; the sign-in screen says how many unsent changes were lost.
 
 **Device.** `PATCH /device` carries `apnsToken`, `apnsEnvironment` (`sandbox` for a debug build, `production` for a
-release build), `platform: "iphone"`, `appBuild` (`1.0 (42)`) and `toolManifest`. The manifest is an empty list until the
-tool list of spec 5.3 is defined. The app retries after a failure, after each sync and when it becomes active.
+release build), `platform: "iphone"`, `appBuild` (`1.0 (42)`) and `toolManifest`. The token and its environment are left out until the parent has allowed
+notifications. **The manifest is how the planner knows what the app can do:** the server gives the model only the tools a
+device lists, so without it there is no plan, no chat tools and no onboarding questions (409 `tools_missing`). The app
+sends it as soon as the baby is saved in onboarding (before the questions), on every push-token registration, and when the
+app becomes active, once per account until a failure. The list, agreed with the planner (`shared/schemas/manifest.json`):
+`update_plan@1`, `set_sleep_gradient@1`, `show_decision@1`, `ask_question@1`, `set_profile_fact@1`, `reply@1`,
+`log_event@1`, `edit_event@1`, `delete_event@1`, `get_events@1`, `get_daily_summaries@1`, `get_profile@1`,
+`get_age_reference@1`. The app retries a failed registration after each sync and when it becomes active.
 
 ## Proposed: not on the server yet
 
@@ -111,6 +118,9 @@ app out and nothing is retried in a loop.
 | `PATCH /settings` | `{ model?, reasoning? }` | `Settings` |
 | `PUT /settings/key` | `{ key }` | `Settings` |
 | `GET /debug/calls` | – | `DebugCall[]` (last 50) |
+| `POST /onboarding/questions` | `{}` | `{ question: Question }`: one set of 3 to 6 items (`id`, `text`, `options[]`, `allowText`) the model writes for this baby, `expiresAt` = `askedAt` + 24 h. A second call while the set is open returns the same set. 409 `no_key`, `tools_missing` (no `ask_question@1` in the manifest) or `no_birth_date`; 503 `model_unavailable`. |
+| `GET /plan` | – | `Update` |
+| `POST /plan` | `{ reason?: "onboarding" \| "manual" }` | `Update`: plan now, without the 20 s debounce. 200 whenever a key exists: if the model fails, the last plan comes back time-shifted (`status: "shifted"`), or with no earlier plan `plan` is absent and `statusLine` says so. 409 `no_key`, `tools_missing` (no `update_plan@1`) or `no_birth_date`. |
 
 Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 
@@ -121,6 +131,32 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 - `ChatMessage`: `id, kind (parent|model|work|receipt|question), text, createdAt, undo?, question?`. `undo` is `{ op: "delete", eventId }` or `{ op: "restore", event }`; the app applies it through the events API.
 - `ChatTurn`: `{ messages[], update?, events? }`. `events` carries events the model wrote, in the server's event shape, so the cache matches at once.
 - `Settings`: `keyMasked, creditLeftUsd, model, reasoning, todayCostUsd, toolSupport, shortlist[{ id, name }]`.
+
+### Onboarding
+
+The first-run flow after sign-in (spec section 7, no QR). The app keeps `onboardingPending` until it ends, so a phone
+that is killed half way starts again at the baby step, with the facts the server already has.
+
+1. **Baby:** `PATCH /baby`.
+2. **Key:** `PUT /settings/key { key }`. The server checks it with OpenRouter. The app reads `400 invalid_key` as "not
+   accepted" (the text stays so a typo can be fixed), `503 openrouter_unavailable` as "OpenRouter cannot be reached" (retry),
+   `503 encryption_unavailable` as a setup problem on the server (said so, not blamed on the parent), and a `404` as "the
+   server cannot take a key yet": the parent may go on and add it in Settings later. The key is never kept on the phone.
+3. **Model and reasoning:** `PATCH /settings { model, reasoning }`; the model list is `settings.shortlist`, and `model` is
+   never null (the first shortlist entry until the parent picks). Reasoning is `off`, `low`, `medium` or `high`; onboarding
+   offers `low`, `medium` (default) and `high`, and Settings accepts `off`. A model with `toolSupport: false` is warned about
+   once. Errors: `400 invalid_request`, `400 unknown_model`.
+4. **Questions:** `POST /onboarding/questions`, then `POST /questions/{id}/answers` with one answer per item (`option`, `text`
+   or `skipped`); the app sends all items at once. The server turns the answers into profile facts in one model turn (a long
+   wait: the app allows two minutes). `409 question_closed` (expired, replaced or already done) means there is nothing left
+   to send: the app goes on. Any failure to get the questions (404, 409, 503, no network) skips the step without an error:
+   the questions come later in chat.
+5. **Today:** last night and today's naps are written as plain `sleep` events with the normal writes (`POST /events`); a nap
+   that is still going has no `endAt`. One optional free-text line is sent to `POST /chat` when that route exists.
+6. **First plan:** `POST /plan { reason: "onboarding" }` after the events are written (the request may take a minute).
+   Without a plan (404, 409, no network, or a 200 with no `plan`) the flow still ends: Home shows the events, and the plan
+   comes with the next pull or push answer. `update.replanAt` (one more model call is scheduled) is read but not acted on yet.
+7. **Notifications:** asked at the end, with a reason. Home never asks. Settings has a row for it.
 
 ### Decision choices
 

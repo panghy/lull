@@ -43,6 +43,8 @@ describe.skipIf(!out)("dump server answers", () => {
     const patchDeleted = await request("PATCH", `/api/events/${notes[1].id}`, { token: t, body: { type: "note", startAt: "2026-12-08T10:01:00.000Z", endAt: null, payload: { text: "edit after delete" }, updatedAt: "2026-12-08T13:30:00.000Z" } });
     const patchStale = await request("PATCH", `/api/events/${bottleId}`, { token: t, body: { type: "feed_bottle", startAt: "2026-12-08T03:48:00.000Z", endAt: null, payload: { milk: "formula" }, updatedAt: "2026-12-08T03:00:00.000Z" } });
     const patchEmpty = await request("PATCH", `/api/events/${notes[0].id}`, { token: t, body: { type: "note", startAt: "2026-12-08T10:00:00.000Z", endAt: null, payload: { text: " " }, updatedAt: "2026-12-08T14:00:00.000Z" } });
+    const babyPatch = await request("PATCH", "/api/baby", { token: t, body: { name: "Mika", birthDate: "2026-10-01", feedingTypes: ["breast", "solids"] } });
+    const babyFuture = await request("PATCH", "/api/baby", { token: t, body: { birthDate: "2099-01-01" } });
     const device = await request("PATCH", "/api/device", { token: t, body: { apnsToken: "ab".repeat(32), apnsEnvironment: "sandbox", platform: "iphone", appBuild: "1.0 (42)", toolManifest: [] } });
     const unauthorized = await request("GET", "/api/sync", { token: "nope" });
     const refused = await request("POST", "/api/events", { token: t, body: { events: [{ ...sleep, id: undefined }] } });
@@ -55,6 +57,7 @@ describe.skipIf(!out)("dump server answers", () => {
       delete: del.body, deleteStale: { status: delStale.status, body: delStale.body }, deleteUnknown: { status: delUnknown.status, body: delUnknown.body },
       patch: patch.body, patchDeleted: { status: patchDeleted.status, body: patchDeleted.body },
       patchStale: { status: patchStale.status, body: patchStale.body }, patchEmpty: { status: patchEmpty.status, body: patchEmpty.body },
+      babyPatch: babyPatch.body, babyFuture: { status: babyFuture.status, body: babyFuture.body },
       device: device.body, unauthorized: { status: unauthorized.status, body: unauthorized.body },
       refused: { status: refused.status, body: refused.body },
     };

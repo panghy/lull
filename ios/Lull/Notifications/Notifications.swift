@@ -160,13 +160,34 @@ final class DeviceRegistrar {
     private(set) var token: String?
     private var build = "0"
     private(set) var registered = false
+    /// The tool manifest reached the server (with a push token or alone).
+    private(set) var manifestSent = false
+    private let bundleBuild: String
     private var inFlight = false
     /// Bumped by `reset()`: an answer to a request from the old session is ignored.
     private var generation = 0
     /// Called when the server answers 401 to a registration of the current session.
     var onUnauthorized: (() -> Void)?
 
-    init(api: APIClient) { self.api = api }
+    init(api: APIClient, build: String? = nil) {
+        self.api = api
+        let info = Bundle.main.infoDictionary
+        bundleBuild = build ?? "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
+        self.build = bundleBuild
+    }
+
+    /// Tells the server which tools this build can run, before any push token exists. Once per account;
+    /// call it again after a failure or when the app becomes active.
+    func registerManifest() async {
+        guard !manifestSent, !manifestInFlight else { return }
+        manifestInFlight = true
+        defer { manifestInFlight = false }
+        let gen = generation
+        do { try await api.registerDevice(DeviceInfo(appBuild: build)); if gen == generation { manifestSent = true } }
+        catch let e as APIError where e == .unauthorized { if gen == generation { onUnauthorized?() } }
+        catch {}
+    }
+    private var manifestInFlight = false
 
     func register(token: String, build: String) async {
         self.token = token; self.build = build; registered = false
@@ -180,14 +201,14 @@ final class DeviceRegistrar {
     }
 
     /// After sign-out: the next account must register again.
-    func reset() { registered = false; token = nil; generation += 1 }
+    func reset() { registered = false; manifestSent = false; token = nil; generation += 1 }
 
     private func attempt() async {
         guard let token, !inFlight else { return }
         inFlight = true
         defer { inFlight = false }
         let gen = generation
-        do { try await api.registerDevice(DeviceInfo(apnsToken: token, appBuild: build)); if gen == generation { registered = true } }
+        do { try await api.registerDevice(DeviceInfo(apnsToken: token, appBuild: build)); if gen == generation { registered = true; manifestSent = true } }
         catch let e as APIError where e == .unauthorized { if gen == generation { onUnauthorized?() } }
         catch {}
     }

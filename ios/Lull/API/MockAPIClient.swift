@@ -22,6 +22,13 @@ final class MockAPIClient: APIClient {
     private var key: String? = "sk-or-v1-9f3a1c7e2b"
     private var hasDecision = false
     private var hasQuestion = false
+    /// The baby's profile on the server: empty for a new account.
+    var baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [])
+    /// The last key the app sent (a real server stores it encrypted and never shows it again).
+    private(set) var keyReceived: String?
+    private(set) var lastSettingsUpdate: (model: String?, reasoning: String?)?
+    private(set) var lastAnswers: [QuestionAnswer]?
+    private(set) var planReasons: [String] = []
     private(set) var apnsToken: String?
     private(set) var lastDevice: DeviceInfo?
     private(set) var deleted = false
@@ -72,7 +79,7 @@ final class MockAPIClient: APIClient {
     var pageLimit: Int?
     /// Answers carry the plan `update` (the planner's proposal). Off, the server is as it is today.
     var servesPlan = true
-    /// Proposed routes that answer 404: "chat", "questions", "settings", "debug".
+    /// Proposed routes that answer 404: "chat", "questions", "settings", "debug", "onboarding", "plan".
     var missingRoutes: Set<String> = []
 
     var liveEvents: [EventDTO] { events.values.filter { !$0.deleted } }
@@ -103,9 +110,11 @@ final class MockAPIClient: APIClient {
         if let e = failAlways[name] { throw e }
     }
 
-    init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false) {
+    init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false,
+         hasKey: Bool = true) {
         self.clock = clock
         self.offline = offline
+        if !hasKey { key = nil }
         self.plan = PlanDTO(rows: [])
         hasDecision = decision; hasQuestion = question
         if seed { seedDay() }
@@ -174,7 +183,7 @@ final class MockAPIClient: APIClient {
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try check()
         lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone)
-        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001")
+        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby)
     }
 
     func sync(since: String?, limit: Int) async throws -> SyncPage {
@@ -188,8 +197,8 @@ final class MockAPIClient: APIClient {
         let hasMore = newer.count > page.count
         let cursor = String(page.last?.rev ?? after)
         if let onSnapshot { await onSnapshot() }
-        let upd = servesPlan && !hasMore ? update(line: "Mostly on track. Nap near 3:45.") : nil
-        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil)
+        let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : "Mostly on track. Nap near 3:45.") : nil
+        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: baby)
     }
 
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
@@ -379,6 +388,7 @@ final class MockAPIClient: APIClient {
         try gate("answer")
         try missing("questions")
         let now = clock()
+        if id == Self.onboardingSetID { lastAnswers = answers; return ChatTurn(messages: [], update: servesPlan ? update() : nil, events: nil) }
         hasQuestion = false
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
         if id == "tq" || id == "uq" {
@@ -393,6 +403,62 @@ final class MockAPIClient: APIClient {
         }
         msgs.append(ChatMessageDTO(kind: "model", text: "Thanks, that helps.", createdAt: now))
         return ChatTurn(messages: msgs, update: update(), events: nil)
+    }
+
+    // MARK: Baby, onboarding questions and the first plan
+
+    /// The server's rules for `PATCH /api/baby` (server/lib/account.ts), ported.
+    func updateBaby(_ f: BabyFields) async throws -> BabyDTO {
+        try gate("baby")
+        func refuse(_ m: String) -> APIError { .server(400, #"{"error":{"code":"invalid_request","message":"\#(m)"}}"#) }
+        let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(name.count) else { throw refuse("name: must be 1 to 100 characters") }
+        let day = #"^\d{4}-\d{2}-\d{2}$"#
+        guard f.birthDate.range(of: day, options: .regularExpression) != nil else { throw refuse("birthDate: must be a date as YYYY-MM-DD") }
+        if let d = f.dueDate, d.range(of: day, options: .regularExpression) == nil { throw refuse("dueDate: must be a date as YYYY-MM-DD") }
+        guard Set(f.feedingTypes).isSubset(of: ["breast", "formula", "solids"]) else { throw refuse("feedingTypes: unknown type") }
+        let tomorrow = Self.ymd(clock().addingTimeInterval(86_400))
+        if f.birthDate > tomorrow { throw refuse("birthDate: must not be after today") }
+        baby.name = name; baby.birthDate = f.birthDate; baby.dueDate = f.dueDate; baby.feedingTypes = Array(Set(f.feedingTypes)).sorted()
+        return baby
+    }
+
+    private static func ymd(_ d: Date) -> String {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!
+        let p = c.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", p.year!, p.month!, p.day!)
+    }
+
+    static let onboardingSetID = "oq-1"
+
+    func onboardingQuestions() async throws -> QuestionDTO {
+        try gate("onboardingQuestions"); try missing("onboarding")
+        // The server gives the model only the tools the device lists.
+        guard lastDevice?.toolManifest.contains("ask_question@1") == true else {
+            throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list ask_question@1."}}"#)
+        }
+        guard key != nil else { throw APIError.server(409, #"{"error":{"code":"no_key","message":"Add an OpenRouter key first."}}"#) }
+        let t = clock()
+        return QuestionDTO(id: Self.onboardingSetID, items: [
+            QuestionItem(id: "oq-1a", text: "What time does he usually wake up?", options: ["Before 6:30", "6:30 to 7:30", "After 7:30"], allowText: true),
+            QuestionItem(id: "oq-1b", text: "How many naps does he take?", options: ["2", "3", "4 or more"]),
+            QuestionItem(id: "oq-1c", text: "Does he have a dream feed?", options: ["Yes", "No"]),
+            QuestionItem(id: "oq-1d", text: "Where does he settle best for naps?", options: ["Crib", "In arms", "Stroller"], allowText: true),
+        ], askedAt: t, expiresAt: t.addingTimeInterval(900))
+    }
+
+    func requestPlan(reason: String) async throws -> PlanUpdate {
+        try gate("plan"); try missing("plan")
+        guard lastDevice?.toolManifest.contains("update_plan@1") == true else {
+            throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@1."}}"#)
+        }
+        planReasons.append(reason)
+        let t = clock()
+        let nap = t.addingTimeInterval(100 * 60)
+        let bed = max(at(19, 10), t.addingTimeInterval(5 * 3600))
+        plan = PlanDTO(rows: [napRow(id: "p-n1", likely: nap), napRow(id: "p-bed", likely: bed, kind: PlanKind.bedtime)],
+                       dayStart: t.addingTimeInterval(-7 * 3600), createdAt: t)
+        return update(line: "First plan for today.")
     }
 
     func registerDevice(_ device: DeviceInfo) async throws {
@@ -412,11 +478,18 @@ final class MockAPIClient: APIClient {
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         if let onSettings { await onSettings() }
         try gate("settings"); try missing("settings")
+        lastSettingsUpdate = (model, reasoning)
         if let model { self.model = model }
         if let reasoning { self.reasoning = reasoning }
         return settingsDTO()
     }
-    func setKey(_ key: String) async throws -> SettingsDTO { try check(); try missing("settings"); self.key = key; return settingsDTO() }
+    func setKey(_ key: String) async throws -> SettingsDTO {
+        try check(); try gate("key"); try missing("settings")
+        // A real server checks the key with OpenRouter; the mock accepts what looks like one.
+        guard key.hasPrefix("sk-or-") else { throw APIError.server(400, #"{"error":{"code":"invalid_key","message":"OpenRouter did not accept the key."}}"#) }
+        keyReceived = key; self.key = key
+        return settingsDTO()
+    }
     func debugCalls() async throws -> [DebugCall] {
         try gate("settings"); try missing("debug")
         return (0..<6).map { i in

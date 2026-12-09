@@ -29,17 +29,17 @@ struct RootView: View {
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { Task { await store.refresh(); await AppEnvironment.shared.registrar.retryIfNeeded() } }
+            if p == .active { Task { await store.refresh(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 
     private func requestPush() async {
         if AppEnvironment.shared.isMock { return }
-        let center = UNUserNotificationCenter.current()
-        let st = await center.notificationSettings().authorizationStatus
-        if st == .notDetermined { _ = await NotificationSetup.requestPermission() }
-        if await center.notificationSettings().authorizationStatus != .denied {
-            UIApplication.shared.registerForRemoteNotifications()
+        // Home never asks: onboarding asks, with a reason, at its end (and Settings can later).
+        // If it was allowed, make sure this install has a push token.
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral: UIApplication.shared.registerForRemoteNotifications()
+        default: break
         }
     }
 }

@@ -498,7 +498,7 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(b["apnsEnvironment"] as? String, "sandbox")
         XCTAssertEqual(b["platform"] as? String, "iphone")
         XCTAssertEqual(b["appBuild"] as? String, "1.0 (7)")
-        XCTAssertEqual(b["toolManifest"] as? [String], [])
+        XCTAssertEqual(b["toolManifest"] as? [String], DeviceInfo.supportedTools)
     }
 
     func testDebugBuildsUseTheSandboxPushServer() {
@@ -515,7 +515,7 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         await r.register(token: String(repeating: "cd", count: 32), build: "1.0 (9)")
         XCTAssertEqual(mock.lastDevice?.appBuild, "1.0 (9)")
         XCTAssertEqual(mock.lastDevice?.apnsEnvironment, DeviceInfo.currentEnvironment)
-        XCTAssertEqual(mock.lastDevice?.toolManifest, [])
+        XCTAssertEqual(mock.lastDevice?.toolManifest, DeviceInfo.supportedTools)
     }
 
     // MARK: 5. Routes the server does not have yet
@@ -615,7 +615,10 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         let device = try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(
             DeviceInfo(apnsToken: String(repeating: "0a", count: 32), appBuild: "1.0 (42)")))
         let patches = try mock.patchRequests.map { try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(PatchBody($0))) }
-        let doc: [String: Any] = ["events": events, "patches": patches, "signIn": sign, "device": device, "deleteQuery": LullJSON.string(now)]
+        var draft = BabyDraft(now: now, calendar: cal)
+        draft.name = "Mika"; draft.feeding = ["breast", "formula"]; draft.hasDueDate = true
+        let babies = try [draft.fields(calendar: cal)].map { try JSONSerialization.jsonObject(with: LullJSON.encoder.encode($0)) }
+        let doc: [String: Any] = ["events": events, "patches": patches, "babies": babies, "deviceNoToken": try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(DeviceInfo(appBuild: "1.0 (42)"))), "signIn": sign, "device": device, "deleteQuery": LullJSON.string(now)]
         let data = try JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys])
         XCTAssertGreaterThan(data.count, 1000)
         if let out = ProcessInfo.processInfo.environment["LULL_WIRE_OUT"] { try data.write(to: URL(fileURLWithPath: out)) }

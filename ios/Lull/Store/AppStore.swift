@@ -28,6 +28,9 @@ final class AppStore {
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
     var lastError: String?
     var sessionExpired = false
+    /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family
+    /// that already has a baby profile, and an install from before onboarding existed, never have it.
+    private(set) var onboardingPending = false
     /// Said on the sign-in screen after a 401 dropped writes that were never sent.
     var expiryNotice: String?
     var onSyncFailed: ((PlanDTO?, [EventDTO]) -> Void)?
@@ -73,12 +76,33 @@ final class AppStore {
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
     private var signedIn: Bool { session.token != nil }
 
+    // MARK: Onboarding
+
+    /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
+    func afterSignIn(baby: BabyDTO?) {
+        setOnboardingPending(baby != nil && baby?.name == nil)
+    }
+
+    func finishOnboarding() { setOnboardingPending(false) }
+
+    private func setOnboardingPending(_ v: Bool) {
+        onboardingPending = v
+        saveBlob("onboardingPending", v)
+    }
+
+    /// A plan (and status line, decision, question) that arrived outside a pull or a write, for example the first plan.
+    func applyPlanUpdate(_ u: PlanUpdate) {
+        apply(u)
+        if planNotRefreshed { setStale(false) }
+    }
+
     // MARK: Cache
 
     private func loadCache() {
         migrateLegacyCache()
         reloadEvents()
         cursor = blob("cursor", String.self)
+        onboardingPending = blob("onboardingPending", Bool.self) ?? false
         plan = blob("plan", PlanDTO.self)
         basePlan = blob("basePlan", PlanDTO.self) ?? plan
         answered = blob("answered", [String].self) ?? []
@@ -841,7 +865,7 @@ final class AppStore {
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
-        touchedSeq = [:]; expiryNotice = nil
+        touchedSeq = [:]; expiryNotice = nil; onboardingPending = false
     }
 }
 

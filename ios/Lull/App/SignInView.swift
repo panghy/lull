@@ -21,6 +21,11 @@ struct SignInView: View {
                 }
                 .signInWithAppleButtonStyle(.white).frame(height: 56).clipShape(RoundedRectangle(cornerRadius: 16))
                 .accessibilityIdentifier("signInWithApple")
+                if env.isMock {
+                    // The Sign in with Apple sheet cannot be driven by a UI test: the mock build has a stand-in.
+                    Button("Continue without Apple (mock server)") { Task { await signIn(identityToken: "mock") } }
+                        .font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("mockSignIn")
+                }
                 if let notice = env.store.expiryNotice, error == nil {
                     Text(notice).font(Theme.ui(14)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                         .accessibilityIdentifier("expiryNotice")
@@ -36,12 +41,19 @@ struct SignInView: View {
             let auth = try result.get()
             guard let cred = auth.credential as? ASAuthorizationAppleIDCredential,
                   let tokenData = cred.identityToken, let token = String(data: tokenData, encoding: .utf8) else { return }
-            let s = try await env.api.signIn(identityToken: token, nonce: rawNonce,
-                                             authorizationCode: AppleSignIn.authorizationCode(from: cred.authorizationCode),
+            await signIn(identityToken: token, authorizationCode: AppleSignIn.authorizationCode(from: cred.authorizationCode))
+        } catch let e as ASAuthorizationError where e.code == .canceled {
+        } catch { self.error = "Sign-in failed. Try again." }
+    }
+
+    private func signIn(identityToken: String, authorizationCode: String? = nil) async {
+        do {
+            let s = try await env.api.signIn(identityToken: identityToken, nonce: rawNonce, authorizationCode: authorizationCode,
                                              timeZone: AppleSignIn.timeZoneName())
+            // Before the token: the screen that shows next depends on whether this account is new.
+            env.store.afterSignIn(baby: s.baby)
             env.session.token = s.token
             env.store.expiryNotice = nil
-        } catch let e as ASAuthorizationError where e.code == .canceled {
         } catch { self.error = "Sign-in failed. Try again." }
     }
 }
