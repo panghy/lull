@@ -1,23 +1,302 @@
 # Lull server
 
-One Next.js (App Router, TypeScript) project. It will hold the API under `/api/*` and,
-later, the website pages.
+One Next.js (App Router, TypeScript) project. It holds the API under `/api/*` and, later,
+the website pages. Data is in Postgres (Neon in production) through Drizzle.
 
-Today it has one route:
+## API
+
+All bodies are JSON. Times are ISO 8601 with a time zone (`2026-12-08T05:40:00Z`).
+Every route except the first two needs `Authorization: Bearer <device token>`.
 
 | Route | What it does |
 |---|---|
-| `GET /api/health` | Returns `{ "ok": true, "service": "lull-server", "commit": "<sha or null>" }`. `commit` is the Git commit Vercel deployed. |
+| `GET /api/health` | `{ ok, service, commit, db }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. |
+| `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
+| `POST /api/auth/signout` | Signs this device out. `204`. |
+| `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
+| `PATCH /api/baby` | Sets the baby's name, birth date, due date and feeding types. |
+| `POST /api/events` | Pushes events. Safe to repeat. |
+| `PATCH /api/events/:id` | Edits one event. |
+| `DELETE /api/events/:id` | Deletes one event. |
+| `GET /api/sync` | Pulls the family, the baby and the events that changed. |
+| `DELETE /api/account` | Revokes the Sign in with Apple authorization, then deletes the account and all its data. `204`. |
+
+An error is `{ "error": { "code": "...", "message": "..." } }`:
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `invalid_request` | The body, a field or a query value is wrong. The message names the field. |
+| 401 | `unauthorized` | No device token, or one that is unknown or signed out. |
+| 401 | `invalid_token` | The Apple identity token was refused. |
+| 404 | `not_found` | No such event in this family. |
+| 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
+| 413 | `payload_too_large` | The body is over 4 MB. |
+| 503 | `apple_unavailable` | Apple's keys could not be fetched, so the token could not be checked. Try again. |
+| 503 | `db_unavailable` | The server has no database. |
+
+Text must be storable: a NUL character (`\u0000`) or half of a surrogate pair is refused
+with a 400, or for one event of a push with `rejected`.
+
+### Sign in
+
+```http
+POST /api/auth/apple
+{
+  "identityToken": "<identity token from Sign in with Apple>",
+  "nonce": "<the raw nonce, if the app used one>",
+  "authorizationCode": "<the authorization code from the same sign-in>",
+  "timeZone": "Europe/Amsterdam",
+  "displayName": "Sam",
+  "device": { "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"],
+              "apnsToken": "<hex>", "apnsEnvironment": "production" }
+}
+```
+
+Only `identityToken` is required.
+
+```json
+{
+  "token": "lull_dt_…",
+  "created": true,
+  "family": { "id": "…", "timeZone": "Europe/Amsterdam", "model": null, "reasoningLevel": "medium", "hasOpenRouterKey": false },
+  "member": { "id": "…", "displayName": "Sam", "role": "caregiver" },
+  "device": { "id": "…", "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"], "apnsToken": "…", "apnsEnvironment": "production" },
+  "baby": { "id": "…", "name": null, "birthDate": null, "dueDate": null, "feedingTypes": [] }
+}
+```
+
+1. The server checks the token against Apple's public keys: signature, issuer, audience
+   (`baby.lull.app`) and expiry. It keeps only the Apple `sub`; no email.
+2. Nonce: the app makes a random raw nonce, gives Apple its SHA-256 (hex) as the request
+   nonce, and sends the raw nonce here. A token with a nonce needs the matching raw nonce.
+3. The first sign-in of an Apple account creates the family, one member and one baby with an
+   empty profile (`created: true`). `timeZone` is used then; a later sign-in does not change it.
+   It must be an IANA name (`Europe/Amsterdam`), not an offset (`+01:00`).
+4. Every sign-in creates a device and a new `token`. Keep the token in the Keychain: the
+   server stores only its hash and cannot show it again.
+5. `authorizationCode` (at most 4096 characters) is the one-time code Apple gives the app
+   together with the identity token. The server trades it at Apple for a refresh token and
+   stores that encrypted. It is used for one thing: to give the authorization back to Apple
+   when the account is deleted. It is never sent to the app.
+6. That step cannot fail a sign-in. When the code is missing, the Apple key or the encryption
+   key is not set, or Apple refuses the code, the user is signed in all the same, nothing is
+   stored, and the server logs a warning without the code or any token.
+
+### Device
+
+`PATCH /api/device` takes any of `platform` (`iphone`, `watch`), `appBuild`, `toolManifest`,
+`apnsToken`, `apnsEnvironment` (`production`, `sandbox`) and `liveActivityStartToken`, and
+returns `{ "device": … }`. `null` clears a token. An APNs token belongs to one device: the
+device that registers it last keeps it.
+
+### Baby
+
+`PATCH /api/baby` takes any of `name`, `birthDate` (`YYYY-MM-DD`), `dueDate` (`YYYY-MM-DD` or
+`null`) and `feedingTypes` (`breast`, `formula`, `solids`), and returns `{ "baby": … }`.
+
+### Events
+
+An event:
+
+```json
+{
+  "id": "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11",
+  "type": "sleep",
+  "startAt": "2026-12-07T22:10:00.000Z",
+  "endAt": "2026-12-08T05:40:00.000Z",
+  "payload": { "location": "crib", "settled": "pacifier" },
+  "source": "tap",
+  "updatedAt": "2026-12-08T05:41:00.000Z",
+  "deletedAt": null
+}
+```
+
+The server adds `babyId`, `memberId` and `createdAt` in its answers.
+
+| Field | Rule |
+|---|---|
+| `id` | A UUID the app makes. It is the identity of the event for ever. |
+| `type` | See the table below. |
+| `startAt`, `endAt` | `endAt` is optional and must not be before `startAt`. Any past time is fine, also across midnight. |
+| `payload` | Fields per type. Unknown fields are kept. At most 8192 characters of JSON. |
+| `source` | `tap` (default), `chat`, `watch`, `siri`, `widget`, `import`, `model`. Set when the event is first stored; later pushes do not change it. |
+| `updatedAt` | The app's clock at the last change, with milliseconds. Optional; the server's time is used without it. Never stored later than the server's time. See "Clocks" below. |
+| `deletedAt` | Set for a deleted event. |
+
+| Type | Payload |
+|---|---|
+| `sleep` | `location`: `crib`, `contact`, `stroller`, `car`. `settled`: `pacifier`, `rocked`, `fed`, `own`. Both optional. |
+| `feed_breast` | `sides`: list of `left`, `right`. Optional. |
+| `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. All optional. |
+| `diaper` | `kind`: `wet`, `dirty`, `both`. Required. |
+| `cue` | `kind`: a lower-case name such as `yawning`, `rubbing_eyes`, `grumpy`, `hungry`, `happy_alert`. Required. `note` optional. |
+| `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `sleepId`: the sleep it belongs to. |
+| `decision` | `choice`: a lower-case name such as `wake_now`, `ten_more_min`, `let_sleep`, `put_down_now`, `wait`. Required. `promptId` optional. |
+| `note` | `text`. Required. |
+| `status` | `kind`: `teething`, `sick`, `travel`, `regression`. Required. `details`: an object. |
+
+**Push.** `POST /api/events` with `{ "events": [ … ] }`, 1 to 500 events. The answer is
+`{ "results": [ … ] }`, one result per event in the same order:
+
+| `status` | Meaning |
+|---|---|
+| `created` | New id. Stored. |
+| `unchanged` | Same content as the stored event. Nothing was written. This is what a repeated push gets. |
+| `updated` | Newer than the stored event. Replaced. |
+| `stale` | `updatedAt` is not after the stored one. Nothing was written; the stored event wins. |
+| `rejected` | This one event was refused (`error.code` is `invalid_event` or `id_in_use`). The others were still stored. |
+
+Every result except `rejected` carries the stored `event`. Because one bad event does not
+fail the push, an offline queue cannot get stuck: drop or fix the rejected event and go on.
+The whole push fails with a 400 only when the body has no usable `events` list or an event
+has no UUID `id`.
+
+To delete from the offline queue, push the event with `deletedAt` set. To undo a delete,
+push it with `deletedAt: null` and a newer `updatedAt`.
+
+**Edit.** `PATCH /api/events/:id` with any of `type`, `startAt`, `endAt`, `payload` and an
+optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": … }`.
+
+**Delete.** `DELETE /api/events/:id`, with an optional `?updatedAt=<time>`. The answer is the
+event with `deletedAt` set. Deleting again changes nothing.
+
+**Clocks.** The last write wins, by `updatedAt`:
+
+1. A change whose `updatedAt` is not after the stored one loses: `stale` in a push, `409` on
+   an edit or a delete. A tie loses too, so send milliseconds. (Swift's default `.iso8601`
+   date encoding writes whole seconds; two edits in one second would tie.)
+2. Use one clock for an event. An app that sends `updatedAt` on its pushes must send it on
+   every edit and delete as well. Without it the server stamps its own time, and a later
+   change stamped by a phone that runs behind would lose.
+3. A phone clock ahead of the server is read as "now". Such a change always wins over the
+   stored event. Two versions of one event in the same push are ordered by the phone's clock.
+
+### Sync
+
+`GET /api/sync?since=<cursor>&limit=<n>`
+
+```json
+{ "family": { … }, "baby": { … }, "events": [ … ], "cursor": "42", "hasMore": false }
+```
+
+1. Without `since` the answer starts from the first event. With `since` it has only the
+   events written after that cursor, oldest write first.
+2. Deleted events are included, with `deletedAt` set.
+3. Save `cursor` and send it as `since` next time. It is opaque text.
+4. `limit` is 1 to 1000 (default 500). While `hasMore` is true, pull again at once.
+5. The app also gets back the events it pushed itself. Applying them again is harmless.
+
+### Delete account
+
+`DELETE /api/account` answers `204` and cannot be undone. In this order:
+
+1. For each member with a stored Apple refresh token, the server revokes it at
+   `https://appleid.apple.com/auth/revoke`. That ends the user's Sign in with Apple
+   authorization for the app, as Apple requires of apps that offer account deletion.
+2. The server deletes the family and every row that belongs to it.
+
+A revoke that fails (Apple refuses, the network fails, a key is missing) is logged without
+the token, and the account is deleted all the same.
+
+## Database
+
+| Thing | Where |
+|---|---|
+| Tables (spec 5.5, without Invite and Attachment) | [`lib/db/schema.ts`](lib/db/schema.ts) |
+| SQL migrations | [`drizzle/`](drizzle) |
+| Event writes and the sync read | [`lib/events/store.ts`](lib/events/store.ts) |
+
+Rules:
+
+1. **Change the schema** in `lib/db/schema.ts`, run `pnpm db:generate`, and commit the new
+   file in `drizzle/`. A test fails when the two are out of step.
+2. **Delete account** deletes the `family` row. Every table with family data must reach
+   `family` through `ON DELETE CASCADE` foreign keys. A test fails for a table that does not.
+3. **Write events only through `lib/events/store.ts`.** Each write takes the next revision
+   number of the family under a row lock. Sync depends on that order.
+4. **Sessions.** A device token is random and opaque. The `device` row holds its SHA-256.
+   Deleting the row signs the device out.
+5. **Stored secrets** go through [`lib/crypto.ts`](lib/crypto.ts): AES-256-GCM with the key
+   from `ENCRYPTION_KEY`, each value bound to its row and column. Today that is the member's
+   Apple refresh token (`member.apple_refresh_token_encrypted`).
+
+### Environment
+
+| Variable | Use |
+|---|---|
+| `DATABASE_URL` | Postgres connection string for the app. On Neon: the pooled one. Without it the API answers 503. |
+| `DATABASE_URL_UNPOOLED` | Direct (not pooled) connection string, used only for migrations. On Vercel: set for **Production only**. |
+| `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. It is also the client id for Apple's token and revoke calls. |
+| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account. |
+| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. |
+| `APPLE_PRIVATE_KEY` | The whole text of that key's `.p8` file, with the BEGIN and END lines. |
+| `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). |
+
+The last four are optional as a group. Without the three Apple key variables, or without
+`ENCRYPTION_KEY`, sign-in works and no refresh token is stored, so delete account cannot
+revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
+delete account then still removes the data and logs that it could not revoke.
+
+See [`.env.example`](.env.example). For `pnpm dev`, put the values in `.env.local`.
+
+Production runs on Neon Postgres 18.
+
+### Migrations
+
+`pnpm build` runs `node scripts/migrate.mts --on-deploy` first. That applies the migrations
+only when both are true:
+
+1. The build is a Vercel **production** build (`VERCEL_ENV=production`).
+2. `DATABASE_URL_UNPOOLED` is set.
+
+A production build that skips the migration (no `DATABASE_URL_UNPOOLED`) says so in the build
+log, and `/api/health` then reports `"db": "outdated"`, or `"error"` for a database that was
+never migrated.
+
+In a preview build, in CI and on your machine it does nothing, whatever URLs are set. A
+preview build can see the production database, and a branch must not change its schema
+before it is merged. A failed migration fails the build, so the old deploy stays live.
+
+To migrate a database by hand (uses `DATABASE_URL_UNPOOLED`, or else `DATABASE_URL`):
+
+```bash
+DATABASE_URL_UNPOOLED=postgres://… pnpm db:migrate
+```
+
+Preview deploys do not migrate. A preview that needs the API must point at a database that
+already has the schema.
 
 ## Commands
 
 ```bash
 pnpm install
-pnpm dev         # local server on http://localhost:3000
+pnpm dev           # local server on http://localhost:3000
 pnpm typecheck
-pnpm test        # Vitest; tests sit next to the code as *.test.ts
+pnpm test          # Vitest; needs no database server
 pnpm build
+pnpm db:generate   # write the next migration after a schema change
+pnpm db:migrate    # apply migrations to DATABASE_URL
 ```
+
+## Tests
+
+Tests sit next to the code as `*.test.ts`; the API tests are in [`test/e2e/`](test/e2e).
+They call the route handlers with real requests against a real Postgres schema (all
+migrations applied) and a fixed clock.
+
+1. By default the database is [PGlite](https://pglite.dev), Postgres compiled to run inside
+   the test process. Nothing to install or start.
+2. With `TEST_DATABASE_URL` set to a Postgres server, each test file makes its own database
+   there and uses `pg`, the production driver. CI runs the tests both ways.
+
+   ```bash
+   TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm test
+   ```
+
+3. Apple is replaced by a local signing key ([`test/harness.ts`](test/harness.ts)). The
+   token checks themselves are the real code. Apple's token and revoke endpoints are
+   replaced by a stand-in that records its calls.
+4. Tests cannot use the network: `fetch` throws.
 
 ## Deploy
 
@@ -29,7 +308,7 @@ The Vercel project is linked to this GitHub repo with these settings:
 | Framework Preset | Next.js |
 | Production Branch | `main` |
 | Node.js Version | 24.x (from `engines` in `package.json`) |
-| Install and build commands | Defaults (`pnpm install`, `next build`) |
+| Install and build commands | Defaults (`pnpm install`, `pnpm build`) |
 
 Check a deploy after a push to `main`:
 
@@ -38,4 +317,4 @@ git rev-parse HEAD
 curl -s https://<production-domain>/api/health
 ```
 
-The `commit` in the response must equal the pushed commit.
+The `commit` in the response must equal the pushed commit, and `db` must be `ok`.

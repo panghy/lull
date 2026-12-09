@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+
+import { baby } from "@/lib/db/schema";
+
+import { request, setupApi } from "../harness";
+
+describe("PATCH /api/baby", () => {
+  const ctx = setupApi();
+
+  it("fills in the baby that sign-in created", async () => {
+    const session = await ctx.signIn();
+
+    const res = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: {
+        name: "Milo",
+        birthDate: "2026-09-01",
+        dueDate: "2026-09-10",
+        feedingTypes: ["breast", "formula"],
+      },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      baby: {
+        id: session.baby.id,
+        name: "Milo",
+        birthDate: "2026-09-01",
+        dueDate: "2026-09-10",
+        feedingTypes: ["breast", "formula"],
+      },
+    });
+    const sync = await request("GET", "/api/sync", { token: session.token });
+    expect(sync.body.baby).toEqual(res.body.baby);
+  });
+
+  it("changes only the fields that are sent, and null clears the due date", async () => {
+    const session = await ctx.signIn();
+    await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { name: "Milo", birthDate: "2026-09-01", dueDate: "2026-09-10" },
+    });
+
+    const res = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { dueDate: null, feedingTypes: ["solids", "breast", "solids"] },
+    });
+
+    expect(res.body.baby).toEqual({
+      id: session.baby.id,
+      name: "Milo",
+      birthDate: "2026-09-01",
+      dueDate: null,
+      feedingTypes: ["solids", "breast"],
+    });
+  });
+
+  it("trims the name", async () => {
+    const session = await ctx.signIn();
+
+    const res = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { name: "  Milo " },
+    });
+
+    expect(res.body.baby.name).toBe("Milo");
+  });
+
+  it("changes only the caller's baby", async () => {
+    const a = await ctx.signIn("sub-a");
+    const b = await ctx.signIn("sub-b");
+
+    await request("PATCH", "/api/baby", { token: a.token, body: { name: "Milo" } });
+
+    const rows = await ctx.db.select().from(baby);
+    expect(rows.find((r) => r.id === a.baby.id)!.name).toBe("Milo");
+    expect(rows.find((r) => r.id === b.baby.id)!.name).toBeNull();
+  });
+
+  it.each([
+    ["an empty name", { name: "   " }],
+    ["a name that is too long", { name: "x".repeat(200) }],
+    ["a name Postgres cannot store", { name: "Mi\u0000lo" }],
+    ["a name with half of a surrogate pair", { name: "Milo \ud83d" }],
+    ["a birth date that is not a calendar date", { birthDate: "2026-02-30" }],
+    ["a birth date with a time", { birthDate: "2026-09-01T10:00:00Z" }],
+    ["a birth date after today", { birthDate: "2026-12-10" }],
+    ["a birth date that cannot be cleared", { birthDate: null }],
+    ["an unknown feeding type", { feedingTypes: ["breast", "air"] }],
+    ["an unknown field", { familyId: "abc" }],
+    ["no fields", {}],
+  ])("answers 400 for %s", async (_name, body) => {
+    const session = await ctx.signIn();
+
+    const res = await request("PATCH", "/api/baby", { token: session.token, body });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid_request");
+  });
+});
