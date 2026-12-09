@@ -116,11 +116,15 @@ async function afterTurn(
   defer(() => compactIfNeeded(familyId), 0);
   const leftThePlanAlone =
     options.chat === true && turn.changedLogOrFacts && !turn.planAttempted && !turn.plan;
-  if (!turn.superseded && !(leftThePlanAlone && options.canPlan === true)) return;
   const at = now();
-  const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
-  const dueAt = await markPending(db, babyId, ids, at);
-  defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  if (turn.superseded || (leftThePlanAlone && options.canPlan === true)) {
+    const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
+    await markPending(db, babyId, ids, at);
+  }
+  // Whatever is waiting now (marked here, or an event that was waiting before a chat turn
+  // moved the window) gets its call when the window ends.
+  const dueAt = replanDueAt(await readState(db, babyId), at);
+  if (dueAt) defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
 }
 
 /* ---- Re-plans ----------------------------------------------------------------------------- */
@@ -527,10 +531,12 @@ async function parentTurn(
 ): Promise<TurnResult> {
   const { db, now } = getDeps();
   // Refuse before claiming; then claim first and read the log after (see `forcedReplan`).
+  // The pending mark stays: this turn may only say "you're welcome", and an event that is
+  // waiting for its re-plan must still get it.
   const ready = await readiness(familyId, deviceId);
   if (!ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
-  const claimed = await claimCall(db, babyRow.id, now(), true);
+  const claimed = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, deviceId);
     if (prepared.key === undefined) throw needs.key();

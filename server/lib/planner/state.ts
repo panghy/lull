@@ -28,14 +28,18 @@ export async function readState(db: Db | Tx, babyId: string): Promise<PlannerSta
 /**
  * Tries to start a planner call for a baby. It succeeds when no call is running and, unless
  * `force`, the last debounced call started more than 20 s ago. One statement, so two requests
- * at the same moment cannot both win. On success the pending mark is cleared: this call sees
- * every event stored so far.
+ * at the same moment cannot both win.
+ *
+ * On success the pending mark is cleared: a re-plan sees every event stored so far. With
+ * `keepPending` it stays: a chat or answers turn may leave the plan alone, and an event that
+ * is waiting for its re-plan must still get it.
  */
 export async function claimCall(
   db: Db,
   babyId: string,
   now: Date,
   force: boolean,
+  options: { keepPending?: boolean } = {},
 ): Promise<boolean> {
   const leaseUntil = new Date(now.getTime() + LEASE_MS);
   const windowStart = new Date(now.getTime() - DEBOUNCE_MS);
@@ -49,7 +53,11 @@ export async function claimCall(
     .values({ babyId, lastCallAt: now, leaseUntil })
     .onConflictDoUpdate({
       target: plannerState.babyId,
-      set: { lastCallAt: now, leaseUntil, pendingSince: null, pendingEventIds: [] },
+      set: {
+        lastCallAt: now,
+        leaseUntil,
+        ...(options.keepPending ? {} : { pendingSince: null, pendingEventIds: [] }),
+      },
       setWhere: force ? free : and(free, outsideWindow),
     })
     .returning({ babyId: plannerState.babyId });

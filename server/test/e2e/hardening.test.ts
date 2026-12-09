@@ -60,7 +60,7 @@ describe("hardening", () => {
     const broken = plan([
       row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday\u0000 nap."),
     ]);
-    ctx.openrouter.script(calls(broken), calls(plan(NAP)));
+    ctx.openrouter.script(calls(broken), calls(plan(NAP)), say("Next nap around 12:45."));
 
     const res = await push(session.token, morningSleeps());
 
@@ -80,6 +80,7 @@ describe("hardening", () => {
       "tool_call",
       "tool_result",
       "work",
+      "model_text",
     ]);
 
     // Plain text with such characters is stored and shown without them.

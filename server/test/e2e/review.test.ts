@@ -632,10 +632,11 @@ describe("optional findings", () => {
 
     ctx.openrouter.script(
       calls(plan([row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "After the nap.")])),
+      say("Planned around the nap."),
     );
     await ctx.advance(20_000);
 
-    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats).toHaveLength(3);
     expect(ctx.openrouter.chats[1]!.last.content).toContain("Logged: nap 2:10–3:05");
     const after = await request("GET", "/api/plan", { token });
     expect(after.body.plan.rows[0].likely).toBe(utc("16:55"));

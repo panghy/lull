@@ -421,7 +421,7 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 | An event is stored, edited or deleted | A re-plan inside the request. The answer carries the new plan. A push that changes nothing calls nothing. |
 | More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
 | `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
-| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it changed the log or saved a fact and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). |
+| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it changed the log or saved a fact and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A re-plan that was already waiting for an event stays scheduled. |
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
@@ -439,13 +439,15 @@ age first (age in days and weeks, corrected age for a baby born more than three 
 and the row of [`age-reference.json`](lib/planner/age-reference.json) for today), then the
 profile, the state now, today so far, yesterday's summary, the events of the last 24 hours
 and the current plan. It may take up to 8 steps. Read tools answer in the same turn. A
-re-plan ends as soon as the model has acted and has nothing to repair or read; a chat turn
-ends with the model's words for the parent.
+chat turn ends with the model's words for the parent. A re-plan ends with a reply too, or
+after a step in which several changing calls went through (a plan with its zones, say) and
+nothing is left to repair or read; a step with one call gets one more step.
 
 **Checks on every tool call:** its JSON Schema, the tool's own rules (times in order, a known
 row, at most three questions, and so on) and the safety filter. An invalid call gets one
 repair turn with the reason. If it is invalid again that call is dropped, and the model is
-told. This is counted per call: other calls of the same tool are not affected.
+told. This is counted per call: other calls of the same tool are not affected, and a new
+call that fails next to a repaired one gets its own repair turn.
 
 **Guards** ([`lib/planner/guards.ts`](lib/planner/guards.ts)):
 

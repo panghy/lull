@@ -468,6 +468,7 @@ describe("scenario replay", () => {
           ],
         }),
       ),
+      say("Dream feed window."),
     );
     const dream = await rec.server("hard limit: dream feed at 22:30", () =>
       replan(familyId, {
