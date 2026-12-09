@@ -219,7 +219,13 @@ export const plan = pgTable(
     model: text("model"),
     reasoning: text("reasoning").$type<ReasoningLevel>(),
     status: text("status").$type<"fresh" | "shifted" | "flagged">().notNull(),
+    /** Why a flagged plan is out of bounds, in words for the parent. */
+    note: text("note"),
+    /** This morning's wake-up, when the log has one. */
+    dayStart: timestamptz("day_start"),
     createdAt: createdAt(),
+    /** The order plans were saved in. The newest plan of a baby is the one in force. */
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
   },
   (t) => [index("plan_baby_created_idx").on(t.babyId, t.createdAt)],
 );
@@ -231,12 +237,14 @@ export const question = pgTable(
     babyId: uuid("baby_id")
       .notNull()
       .references(() => baby.id, { onDelete: "cascade" }),
-    /** One to three questions: text, options, allow_text. */
+    /** The items: id, text, options, allowText. One to three; three to six in onboarding. */
     questions: jsonb("questions").notNull(),
+    /** An onboarding set may hold up to six items and stays open for a day. */
+    purpose: text("purpose").$type<"plan" | "onboarding">().notNull().default("plan"),
     askedAt: timestamptz("asked_at").notNull(),
     expiresAt: timestamptz("expires_at").notNull(),
     status: text("status").$type<"open" | "done" | "expired" | "replaced">().notNull(),
-    /** Per question: option, text or skipped. */
+    /** Per item id: option, text or skipped. */
     answers: jsonb("answers"),
     answeredBy: uuid("answered_by").references(() => member.id, { onDelete: "set null" }),
   },
@@ -311,14 +319,27 @@ export const chatMessage = pgTable(
     memberId: uuid("member_id").references(() => member.id, { onDelete: "set null" }),
     kind: text("kind")
       .$type<
-        "parent" | "model_text" | "trigger" | "tool_call" | "tool_result" | "receipt" | "summary"
+        | "parent"
+        | "model_text"
+        | "trigger"
+        | "tool_call"
+        | "tool_result"
+        | "work"
+        | "receipt"
+        | "question"
+        | "summary"
       >()
       .notNull(),
     visible: boolean("visible").notNull(),
     content: jsonb("content").notNull(),
     createdAt: createdAt(),
+    /** The order of the thread. Rows of one turn are written together, so they stay together. */
+    seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),
   },
-  (t) => [index("chat_message_baby_created_idx").on(t.babyId, t.createdAt)],
+  (t) => [
+    index("chat_message_baby_created_idx").on(t.babyId, t.createdAt),
+    index("chat_message_baby_seq_idx").on(t.babyId, t.seq),
+  ],
 );
 
 export const llmCall = pgTable(
@@ -343,6 +364,10 @@ export const llmCall = pgTable(
     latencyMs: integer("latency_ms"),
     outcome: text("outcome"),
     generationId: text("generation_id"),
+    /** Names of the tools the model called, in order. Never their arguments. */
+    toolCalls: jsonb("tool_calls").$type<string[]>().notNull().default([]),
+    /** "ok", or what the checks refused, for example "update_plan: repair; show_decision: dropped". */
+    validation: text("validation"),
     createdAt: createdAt(),
   },
   (t) => [index("llm_call_family_created_idx").on(t.familyId, t.createdAt)],
@@ -354,5 +379,32 @@ export const modelPrice = pgTable("model_price", {
   promptPrice: numeric("prompt_price", { precision: 18, scale: 12 }),
   completionPrice: numeric("completion_price", { precision: 18, scale: 12 }),
   reasoningPrice: numeric("reasoning_price", { precision: 18, scale: 12 }),
+  /** From `supported_parameters`: the model can call tools. Null in rows older than this column. */
+  supportsTools: boolean("supports_tools"),
+  /** The model cannot run with reasoning off, so "off" sends no reasoning setting. */
+  reasoningMandatory: boolean("reasoning_mandatory"),
   fetchedAt: timestamptz("fetched_at").notNull(),
+});
+
+/**
+ * What the planner keeps per baby between calls: the debounce window, the one-line status,
+ * the open decision card and the rolling summary of old chat turns.
+ */
+export const plannerState = pgTable("planner_state", {
+  babyId: uuid("baby_id")
+    .primaryKey()
+    .references(() => baby.id, { onDelete: "cascade" }),
+  /** When the last debounced planner call started. */
+  lastCallAt: timestamptz("last_call_at"),
+  /** A planner call is running until this time. Guards against two calls at once. */
+  leaseUntil: timestamptz("lease_until"),
+  /** Set when events arrived that no call has seen yet. */
+  pendingSince: timestamptz("pending_since"),
+  pendingEventIds: jsonb("pending_event_ids").$type<string[]>().notNull().default([]),
+  statusLine: text("status_line"),
+  /** The open decision card: id, text, actions, deadline, shownAt. */
+  decision: jsonb("decision"),
+  /** Summary of the chat turns up to and including `summaryThroughSeq`. */
+  summary: text("summary"),
+  summaryThroughSeq: bigint("summary_through_seq", { mode: "number" }).notNull().default(0),
 });

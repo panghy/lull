@@ -11,6 +11,7 @@ import {
   modelPrice,
   nudge,
   plan,
+  plannerState,
   profileFact,
   question,
 } from "@/lib/db/schema";
@@ -96,6 +97,7 @@ async function fillEveryTable(db: Db, session: Session): Promise<void> {
     .insert(chatMessage)
     .values({ babyId, memberId, kind: "parent", visible: true, content: "hello" });
   await db.insert(llmCall).values({ familyId, memberId, purpose: "plan", model: "test/model" });
+  await db.insert(plannerState).values({ babyId, statusLine: "Next nap around 1:40." });
 }
 
 describe("DELETE /api/account", () => {

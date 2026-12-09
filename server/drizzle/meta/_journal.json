@@ -29,6 +29,13 @@
       "when": 1796808421872,
       "tag": "0003_nudges",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796829748635,
+      "tag": "0004_planner",
+      "breakpoints": true
     }
   ]
 }
