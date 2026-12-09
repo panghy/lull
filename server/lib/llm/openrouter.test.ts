@@ -189,6 +189,18 @@ describe("the OpenRouter client", () => {
     expect(JSON.stringify(error)).not.toContain(KEY);
   });
 
+  it("O6: takes the key out of an error before the text is cut", async () => {
+    // The key starts before the 300th character and ends after it.
+    const message = `${"x".repeat(280)} ${KEY} trailing`;
+    const { openrouter } = client(() => json({ error: { code: 400, message } }, 400));
+
+    const error = await failure(openrouter.chat(KEY, { model: "a/b", messages: [] }));
+
+    expect(error.message).not.toContain(KEY.slice(0, 12));
+    expect(error.message).toContain("[key]");
+    expect(error.message.length).toBeLessThan(360);
+  });
+
   it("reads the key info and the credits", async () => {
     const { openrouter, seen } = client((url) =>
       url.endsWith("/key")

@@ -78,6 +78,18 @@ describe("escalation words", () => {
     "Much less or refusing",
     "fewer wet diapers than usual",
     "Fewer",
+    // Review S5: a plain number when the text is about a temperature, in °C and °F.
+    "his temperature is 39",
+    "temp 38",
+    "he has a temp of 39 since this morning",
+    "temperature was 40 an hour ago",
+    "his temperature is 102",
+    "temp of 101 this morning",
+    "not eating since this morning",
+    "he won't take the bottle",
+    "she isn't eating",
+    "he hasn't had a wet nappy today",
+    "haven't seen a wet diaper since noon",
     "he is hard to wake",
     "she seems lethargic and floppy",
     "he has trouble breathing",
@@ -95,6 +107,15 @@ describe("escalation words", () => {
     "he woke at 3:38 and fed at 3:48",
     "I think he's teething: drooling and chewing his hands",
     "bedtime was 7:38",
+    // Review S5: numbers near "temperature" that are no fever.
+    "his temperature is 37",
+    "temp 36.8, all fine",
+    "temperature is under 38",
+    "the room temperature is 20",
+    "temp is normal, he ate at 3:38",
+    "he took 100 ml and his temperature is fine",
+    "he is eating well",
+    "plenty of wet nappies",
   ])("does not for: %s", (text) => {
     expect(needsDoctor(text)).toBe(false);
   });
@@ -215,6 +236,18 @@ describe("the bounds check", () => {
     expect(checkBounds({ ...noNaps, napsLoggedToday: 1 })).toEqual([]);
     expect(checkBounds({ ...noNaps, ageDays: 455 })).toHaveLength(1);
     expect(checkBounds({ ...noNaps, ageDays: 456, reference: referenceRow(456) })).toEqual([]);
+  });
+
+  it("O5: checks the gap after a nap without a wake zone, from the longest it may last", () => {
+    // Naps at 9:00 and 18:00 for a 14-week-old: even a nap of the full 2 h leaves 7 h awake.
+    const rows = [row("nap-3", "nap", t("16:30")), row("nap-4", "nap", "2026-12-09T01:30:00.000Z")];
+
+    expect(checkBounds({ ...base, rows })).toEqual([
+      expect.stringContaining("The wake window before nap-4 is 7 h."),
+    ]);
+    // A normal day passes: 16:30 nap, at most 2 h, next nap 3 h 30 min after that at the latest.
+    const fine = [row("nap-3", "nap", t("16:30")), row("nap-4", "nap", t("20:15"))];
+    expect(checkBounds({ ...base, rows: fine })).toEqual([]);
   });
 
   it("does not judge a plan of the night only", () => {

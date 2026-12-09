@@ -149,6 +149,23 @@ describe("the state of the day", () => {
     ).toBeNull();
   });
 
+  it("O5: a false start of a few minutes does not restart the time awake", () => {
+    const events = [
+      ...day,
+      ev("sleep", ny("2026-12-08", "08:30"), ny("2026-12-08", "09:45")),
+      ev("sleep", ny("2026-12-08", "11:20"), ny("2026-12-08", "11:28")),
+    ];
+
+    const state = dayState(events, ny("2026-12-08", "11:40"), TZ);
+
+    expect(state.lastWakeAt).toEqual(ny("2026-12-08", "09:45"));
+    // With nothing but the short sleep in the log, that one is all there is to go by.
+    const only = [ev("sleep", ny("2026-12-08", "11:20"), ny("2026-12-08", "11:28"))];
+    expect(dayState(only, ny("2026-12-08", "11:40"), TZ).lastWakeAt).toEqual(
+      ny("2026-12-08", "11:28"),
+    );
+  });
+
   it("is empty for an empty log", () => {
     expect(dayState([], ny("2026-12-08", "08:00"), TZ)).toEqual({
       openSleep: null,

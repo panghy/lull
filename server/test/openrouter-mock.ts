@@ -16,7 +16,13 @@ export interface MockToolCall {
 
 /** One step of the model: tool calls, text, or a failure. */
 export type Step =
-  | { calls?: MockToolCall[]; text?: string; usage?: Partial<MockUsage> }
+  | {
+      calls?: MockToolCall[];
+      text?: string;
+      usage?: Partial<MockUsage>;
+      /** Runs while the model "thinks": lets a test do something during a slow call. */
+      during?: () => Promise<void>;
+    }
   | { fail: number | "timeout" | "network"; message?: string };
 
 export interface MockUsage {
@@ -219,6 +225,7 @@ export function createOpenRouterMock(): OpenRouterMock {
         );
       }
 
+      if (step.during) await step.during();
       generation += 1;
       const toolCalls = (step.calls ?? []).map((item, index) => ({
         id: `call_${generation}_${index}`,
