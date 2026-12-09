@@ -2,7 +2,7 @@
  * Plan rows: reading and saving them, the prompt points for nudges, the stir ladder, and the
  * time-shift fallback.
  */
-import { and, desc, eq, gte, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, plan, type ReasoningLevel } from "../db/schema";
@@ -157,7 +157,11 @@ export function shiftPlan(rows: PlanRow[], trigger: EventRow | null): PlanRow[] 
   const delta = clamp(raw);
   if (Math.abs(delta) < 30_000) return rows;
   return rows.map((candidate) =>
-    Date.parse(candidate.likely) > Date.parse(row.likely) ? shiftRow(candidate, delta) : candidate,
+    Date.parse(candidate.likely) > Date.parse(row.likely)
+      ? shiftRow(candidate, delta)
+      : candidate.id === row.id
+        ? { ...candidate, sleepEventId: trigger.id }
+        : candidate,
   );
 }
 
@@ -323,6 +327,29 @@ function oneMoreHasFired(
 /* ------------------------------------------------------------------------------------------ */
 
 type PlanDbRow = typeof plan.$inferSelect;
+
+/**
+ * The rows of the last plan the model made (fresh or flagged), with the sleep links of the
+ * plan in force. The time-shift fallback starts from here, so that several shifts during one
+ * outage never add up: each is the distance of the newest event from the model's plan.
+ */
+export async function lastModelRows(
+  db: Db | Tx,
+  babyId: string,
+  current: PlanRow[],
+): Promise<PlanRow[]> {
+  const [row] = await db
+    .select({ rows: plan.rows })
+    .from(plan)
+    .where(and(eq(plan.babyId, babyId), inArray(plan.status, ["fresh", "flagged"])))
+    .orderBy(desc(plan.seq))
+    .limit(1);
+  if (!row) return current;
+  return (row.rows as PlanRow[]).map((modelRow) => {
+    const linked = current.find((candidate) => candidate.id === modelRow.id)?.sleepEventId;
+    return linked && !modelRow.sleepEventId ? { ...modelRow, sleepEventId: linked } : modelRow;
+  });
+}
 
 export async function latestPlanRow(db: Db | Tx, babyId: string): Promise<PlanDbRow | undefined> {
   const [row] = await db

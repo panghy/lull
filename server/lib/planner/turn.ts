@@ -58,7 +58,7 @@ import {
   unsafeAdviceIn,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
-import { insertPlan, linkOpenSleep, shiftPlan, toSavedPlan } from "./plans";
+import { insertPlan, lastModelRows, linkOpenSleep, shiftPlan, toSavedPlan } from "./plans";
 import { SYSTEM_PROMPT } from "./prompt";
 import { saveStatus } from "./state";
 import "./subscribers";
@@ -439,11 +439,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
     note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
   } else if (input.fallback && context.plan && (failure || draft.planAttempted)) {
-    // Spec 5.4: shift the last plan by the difference the new event made.
-    planRows = linkOpenSleep(
-      shiftPlan(context.plan.rows as PlanRow[], input.shiftBy ?? null),
-      context.day.openSleep,
-    );
+    // Spec 5.4: shift the last plan by the difference the new event made. The shift is
+    // measured from the last plan the model made, not from an earlier shift, so editing the
+    // same sleep again moves nothing more. An event that moves nothing keeps the plan in force.
+    const current = context.plan.rows as PlanRow[];
+    const base = input.shiftBy ? await lastModelRows(db, babyId, current) : current;
+    const shifted = shiftPlan(base, input.shiftBy ?? null);
+    planRows = linkOpenSleep(shifted === base ? current : shifted, context.day.openSleep);
     planStatus = "shifted";
   } else if (context.plan && context.day.openSleep) {
     // The model left the plan as it is. A sleep that just started still gets linked to its
