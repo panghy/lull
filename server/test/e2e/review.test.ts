@@ -833,3 +833,124 @@ describe("re-review: N1, N2, N3", () => {
     },
   );
 });
+
+describe("iOS PR #7 review: replanAt while a planner call is running", () => {
+  const ctx = setupApi();
+  const at0 = Date.parse(utc("11:00"));
+  const plus = (ms: number) => new Date(at0 + ms).toISOString();
+
+  it("keeps replanAt in every update while the delayed call waits for the model", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(plan(NAP), reply("Next nap around 12:45.")));
+    await push(token, morningSleeps());
+    await ctx.advance(5_000);
+    const cue = await push(token, [event("cue", at("11:00"), { kind: "yawning" })]);
+    expect(cue.body.update.replanAt).toBe(plus(20_000));
+
+    // 20 s: the delayed call starts and waits for the model. The app pulls 3 s after replanAt,
+    // while that call is still out.
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "A yawn: a little earlier."),
+        ]),
+        reply("A yawn: nap a little earlier."),
+      ],
+      during: async () => {
+        ctx.setNow(plus(23_000));
+        during.plan = (await request("GET", "/api/plan", { token })).body;
+        during.sync = (await request("GET", "/api/sync", { token })).body.update;
+      },
+    });
+    await ctx.advance(15_000);
+
+    // The old plan, and a replanAt shortly ahead: the app pulls again instead of stopping.
+    expect(during.plan.plan.rows[0].likely).toBe(utc("12:45"));
+    expect(during.plan.replanAt).toBe(plus(28_000));
+    expect(during.sync.replanAt).toBe(plus(28_000));
+    // No second model call was started by those pulls.
+    expect(ctx.openrouter.chats).toHaveLength(2);
+
+    // The call is done: the next pull has the new plan and no replanAt.
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.plan.rows[0].likely).toBe(utc("12:30"));
+    expect(after.body.statusLine).toBe("A yawn: nap a little earlier.");
+    expect(after.body.replanAt).toBeUndefined();
+  });
+
+  it("reports replanAt while an event turn of another request is running", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [plan(NAP), reply("Next nap around 12:45.")],
+      during: async () => {
+        ctx.setNow(plus(2_000));
+        during.plan = (await request("GET", "/api/plan", { token })).body;
+      },
+    });
+
+    const pushed = await push(token, morningSleeps());
+
+    expect(during.plan.plan).toBeUndefined();
+    expect(during.plan.replanAt).toBe(plus(7_000));
+    // The answer of the request that ran the call has the plan and nothing pending.
+    expect(pushed.body.update.plan.status).toBe("fresh");
+    expect(pushed.body.update.replanAt).toBeUndefined();
+  });
+
+  it("caps replanAt at the end of the lease, and drops it once the lease has run out", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [plan(NAP), reply("Next nap around 12:45.")],
+      during: async () => {
+        // A call that hangs: 58 s in, the lease (60 s) is about to end.
+        ctx.setNow(plus(58_000));
+        during.nearEnd = (await request("GET", "/api/plan", { token })).body;
+        // 61 s in, the function is taken to be dead: nothing is running any more.
+        ctx.setNow(plus(61_000));
+        during.after = (await request("GET", "/api/plan", { token })).body;
+      },
+    });
+
+    await push(token, morningSleeps());
+
+    expect(during.nearEnd.replanAt).toBe(plus(60_000));
+    expect(during.after.replanAt).toBeUndefined();
+  });
+
+  it("points at the running call when another re-plan is waiting behind it", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const during: Record<string, any> = {};
+    ctx.openrouter.script({
+      calls: [plan(NAP), reply("Next nap around 12:45.")],
+      during: async () => {
+        // An event arrives while the first call runs: it waits for the end of the window.
+        ctx.setNow(plus(2_000));
+        during.pushed = (
+          await push(token, [event("cue", at("11:00"), { kind: "yawning" })])
+        ).body.update;
+      },
+    });
+
+    await push(token, morningSleeps());
+
+    // The sooner of the two: the running call ends first.
+    expect(during.pushed.replanAt).toBe(plus(7_000));
+    // Once it has ended, the waiting call is what is left.
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.replanAt).toBe(plus(20_000));
+    ctx.openrouter.script(say("A yawn noted."));
+    await ctx.advance(18_000);
+    expect((await request("GET", "/api/plan", { token })).body.replanAt).toBeUndefined();
+  });
+});
