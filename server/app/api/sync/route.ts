@@ -2,7 +2,11 @@ import { findBaby, findFamily } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { listChanges } from "@/lib/events/store";
 import { badRequest, json } from "@/lib/http";
+import { currentUpdate } from "@/lib/planner";
 import { babyJson, eventJson, familyJson } from "@/lib/serialize";
+
+/** A pull at the end of a debounce window runs the waiting planner call (up to 30 s). */
+export const maxDuration = 60;
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 1000;
@@ -22,11 +26,12 @@ function wholeNumber(
 }
 
 /**
- * Pulls the family, the baby and the events written after the cursor `since`.
+ * Pulls the family, the baby and the events written after the cursor `since`, and with the
+ * last page the `update`: plan, status line, open decision and question.
  * Without `since` it returns everything from the start. Pass the returned `cursor` as `since`
  * next time; while `hasMore` is true, pull again at once.
  */
-export const GET = authedRoute(async (request, { db, session }) => {
+export const GET = authedRoute(async (request, { db, session, now }) => {
   const query = new URL(request.url).searchParams;
   const since = wholeNumber(query.get("since"), "since", 0, Number.MAX_SAFE_INTEGER) ?? 0;
   const limit = wholeNumber(query.get("limit"), "limit", 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
@@ -42,5 +47,8 @@ export const GET = authedRoute(async (request, { db, session }) => {
     // Text, so the app treats it as opaque and no client loses digits.
     cursor: String(page.cursor),
     hasMore: page.hasMore,
+    // The plan belongs to the whole log, so it comes with the last page only.
+    ...(page.hasMore ? {} : { update: await currentUpdate(session.familyId) }),
+    serverTime: now.toISOString(),
   });
 });

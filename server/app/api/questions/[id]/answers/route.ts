@@ -1,0 +1,30 @@
+import { authedRoute } from "@/lib/auth/session";
+import { parseEventId } from "@/lib/events/validation";
+import { json, notFound, parse, readJson } from "@/lib/http";
+import { answerQuestion } from "@/lib/planner";
+import { answersBodySchema } from "@/lib/questions";
+
+export const maxDuration = 60;
+
+type Params = { id: string };
+
+/** Answers or skips items of a question set. Items left out stay open. */
+export const POST = authedRoute<Params>(async (request, { session }, params) => {
+  const id = parseEventId(params.id);
+  if (!id) throw notFound("There is no such question.");
+  const { answers } = parse(answersBodySchema, await readJson(request));
+  return json(
+    await answerQuestion(
+      session.familyId,
+      session.deviceId,
+      session.memberId,
+      id,
+      answers.map((answer) => ({
+        itemId: answer.itemId,
+        ...(answer.option ? { option: answer.option } : {}),
+        ...(answer.text ? { text: answer.text } : {}),
+        skipped: answer.skipped === true,
+      })),
+    ),
+  );
+});
