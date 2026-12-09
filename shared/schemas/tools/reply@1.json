@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/reply@1.json",
+  "title": "reply",
+  "description": "Say something to the parent in plain text. In a chat turn this is your answer.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1200,
+      "description": "Plain text for the parent. Short."
+    }
+  },
+  "required": [
+    "text"
+  ],
+  "additionalProperties": false
+}

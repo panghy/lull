@@ -1,0 +1,574 @@
+/**
+ * What each tool does on the server, and the checks a JSON Schema cannot express.
+ *
+ * A handler works on the turn's draft (`TurnDraft`): the plan, the status line, the decision
+ * card and the question set are saved together when the turn ends. Facts and log changes are
+ * stored at once, because the model reads their result in the same turn.
+ */
+import { randomUUID } from "node:crypto";
+
+import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
+import type { z } from "zod";
+
+import type { Db } from "../db/client";
+import { event, profileFact } from "../db/schema";
+import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
+import { HttpError } from "../http";
+import { ageReference } from "../planner/age";
+import { eventForModel, type PlanningContext } from "../planner/context";
+import { carryGradients, linkOpenSleep } from "../planner/plans";
+import { dailySummary, isNightSleep } from "../planner/summaries";
+import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
+import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
+import { eventJson, type EventRow } from "../serialize";
+import { addDays, clock12, daysBetween, instantOfLocal } from "../time";
+
+import type { TurnPurpose } from "./registry";
+import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
+
+export interface Receipt {
+  text: string;
+  /** How the app undoes the change through the events API. */
+  undo: { op: "delete"; eventId: string } | { op: "restore"; event: ReturnType<typeof eventJson> };
+}
+
+/** What a turn has decided so far. Saved when the turn ends. */
+export interface TurnDraft {
+  db: Db;
+  context: PlanningContext;
+  purpose: TurnPurpose;
+  writer: EventWriter;
+  /** The working plan: the current plan's rows until the model changes them. */
+  rows: PlanRow[] | null;
+  /** The model changed the plan with a call that passed the checks. */
+  planChanged: boolean;
+  /** The model called update_plan, valid or not. */
+  planAttempted: boolean;
+  statusLine?: string;
+  decision?: DecisionRecord;
+  question?: { questions: ToolArgs<"ask_question">["questions"]; expiresInMin?: number };
+  reply?: string;
+  receipts: Receipt[];
+  /** Events the model wrote in this turn, by id, in their latest form. */
+  events: Map<string, EventRow>;
+  factsSaved: string[];
+}
+
+export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
+
+const fail = (error: string): ToolOutcome => ({ ok: false, error });
+const done = (result: unknown = {}): ToolOutcome => ({ ok: true, result });
+
+const HOUR = 3_600_000;
+const iso = (time: string) => new Date(time).toISOString();
+
+/** The first problems of a failed schema check, in words the model can act on. */
+export function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .slice(0, 4)
+    .map(
+      (issue) => `${issue.path.length > 0 ? issue.path.join(".") : "arguments"}: ${issue.message}`,
+    )
+    .join("; ");
+}
+
+function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | undefined {
+  if (id === undefined) return undefined;
+  const known =
+    draft.events.get(id) ?? draft.context.events.find((candidate) => candidate.id === id);
+  if (!known || known.type !== "sleep") return `sleepEventId: ${id} is not a logged sleep event`;
+  return undefined;
+}
+
+function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
+  draft.planAttempted = true;
+  const now = draft.context.now.getTime();
+  const seen = new Set<string>();
+  const rows: PlanRow[] = [];
+  for (const [index, row] of args.rows.entries()) {
+    const at = `rows.${index}`;
+    if (seen.has(row.id))
+      return fail(`${at}.id: "${row.id}" is used twice; every row needs its own id`);
+    seen.add(row.id);
+    const [earliest, likely, latest] = [row.earliest, row.likely, row.latest].map((t) =>
+      Date.parse(t),
+    );
+    if (!(earliest! <= likely! && likely! <= latest!)) {
+      return fail(`${at}: the times must be in order: earliest, likely, latest`);
+    }
+    if (latest! < now - 24 * HOUR || earliest! > now + 48 * HOUR) {
+      return fail(`${at}: the times must be between yesterday and two days from now`);
+    }
+    if (row.hardLimit && Date.parse(row.hardLimit) < earliest!) {
+      return fail(`${at}.hardLimit: must not be before earliest`);
+    }
+    if (row.volumeMl && row.volumeMl.min > row.volumeMl.max) {
+      return fail(`${at}.volumeMl: min must not be above max`);
+    }
+    const sleepProblem = sleepEventProblem(draft, row.sleepEventId);
+    if (sleepProblem) return fail(`${at}.${sleepProblem}`);
+    rows.push({
+      id: row.id,
+      kind: row.kind,
+      earliest: iso(row.earliest),
+      likely: iso(row.likely),
+      latest: iso(row.latest),
+      ...(row.hardLimit ? { hardLimit: iso(row.hardLimit) } : {}),
+      ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}),
+      why: row.why,
+      ...(row.confidence ? { confidence: row.confidence } : {}),
+      ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),
+    });
+  }
+  rows.sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  draft.rows = carryGradients(linkOpenSleep(rows, draft.context.day.openSleep), draft.rows);
+  draft.planChanged = true;
+  if (args.statusLine) draft.statusLine = args.statusLine;
+  return done({ saved: true, rows: draft.rows.map((row) => row.id) });
+}
+
+const GRADIENT_ORDER = [
+  "cueFrom",
+  "idealDown",
+  "mustDownBy",
+  "canWakeFrom",
+  "shouldWakeBy",
+  "mustWakeBy",
+] as const;
+
+function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">): ToolOutcome {
+  const row = draft.rows?.find((candidate) => candidate.id === args.rowId);
+  if (!draft.rows || !row) {
+    const ids = draft.rows?.map((candidate) => candidate.id).join(", ") || "none";
+    return fail(
+      `rowId: the plan has no row "${args.rowId}". Rows: ${ids}. Call update_plan first.`,
+    );
+  }
+  if (row.kind === "dream_feed") return fail("rowId: a dream feed has no sleep gradient");
+  const sleepProblem = sleepEventProblem(draft, args.sleepEventId);
+  if (sleepProblem) return fail(sleepProblem);
+
+  const gradient: Gradient = { ...(row.gradient ?? { ladder: [] }) };
+  let given = 0;
+  for (const key of GRADIENT_ORDER) {
+    if (args[key] !== undefined) {
+      gradient[key] = iso(args[key]);
+      given += 1;
+    }
+  }
+  if (args.stirPoints) {
+    gradient.stirPoints = args.stirPoints.map(iso).sort();
+    given += 1;
+  }
+  if (args.ladder) {
+    for (const [index, step] of args.ladder.entries()) {
+      if (step.toMin !== undefined && step.toMin <= step.fromMin) {
+        return fail(`ladder.${index}: toMin must be after fromMin`);
+      }
+    }
+    gradient.ladder = [...args.ladder].sort((a, b) => a.fromMin - b.fromMin);
+    given += 1;
+  }
+  if (given === 0 && args.sleepEventId === undefined) {
+    return fail("send at least one zone time, stirPoints or ladder");
+  }
+
+  let previous: { key: string; at: number } | undefined;
+  for (const key of GRADIENT_ORDER) {
+    const value = gradient[key];
+    if (value === undefined) continue;
+    const at = Date.parse(value);
+    if (previous && at < previous.at) {
+      return fail(
+        `${key}: must not be before ${previous.key}. The order is cueFrom, idealDown, ` +
+          "mustDownBy, canWakeFrom, shouldWakeBy, mustWakeBy.",
+      );
+    }
+    previous = { key, at };
+  }
+
+  draft.rows = draft.rows.map((candidate) =>
+    candidate.id === row.id
+      ? {
+          ...candidate,
+          gradient,
+          ...(args.sleepEventId ? { sleepEventId: args.sleepEventId } : {}),
+        }
+      : candidate,
+  );
+  draft.rows = linkOpenSleep(draft.rows, draft.context.day.openSleep);
+  draft.planChanged = true;
+  return done({ saved: true });
+}
+
+function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
+  const choices = args.actions.map((action) => action.choice);
+  if (new Set(choices).size !== choices.length) return fail("actions: each choice may appear once");
+  if (args.deadline && Date.parse(args.deadline) <= draft.context.now.getTime()) {
+    return fail("deadline: must be in the future");
+  }
+  if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
+    return fail(`rowId: the plan has no row "${args.rowId}"`);
+  }
+  draft.decision = {
+    // A decision about a gradient point shares its id with the push for that point.
+    id: args.rowId && args.point ? `${args.rowId}:${args.point}` : randomUUID(),
+    text: args.text,
+    ...(args.reason ? { reason: args.reason } : {}),
+    ...(args.recommended ? { recommended: args.recommended } : {}),
+    actions: args.actions.map((action) => ({
+      id: action.choice.toUpperCase(),
+      label: action.label,
+      choice: action.choice,
+    })),
+    ...(args.deadline ? { deadline: iso(args.deadline) } : {}),
+    ...(args.rowId ? { rowId: args.rowId } : {}),
+    ...(args.point ? { point: args.point } : {}),
+    shownAt: draft.context.now.toISOString(),
+  };
+  return done({ shown: true });
+}
+
+function askQuestion(draft: TurnDraft, args: ToolArgs<"ask_question">): ToolOutcome {
+  const count = args.questions.length;
+  if (draft.purpose === "onboarding_questions") {
+    if (count < ONBOARDING_MIN_QUESTIONS || count > ONBOARDING_MAX_QUESTIONS) {
+      return fail(
+        `questions: ask ${ONBOARDING_MIN_QUESTIONS} to ${ONBOARDING_MAX_QUESTIONS} questions here, not ${count}`,
+      );
+    }
+  } else if (count > MAX_QUESTIONS) {
+    return fail(
+      `questions: ask at most ${MAX_QUESTIONS} questions in one call, not ${count}. Cut it down.`,
+    );
+  }
+  for (const [index, item] of args.questions.entries()) {
+    if (new Set(item.options).size !== item.options.length) {
+      return fail(`questions.${index}.options: each option may appear once`);
+    }
+  }
+  draft.question = { questions: args.questions, expiresInMin: args.expiresInMin };
+  return done({ asked: true, note: "The parent answers later. Do not wait for it in this turn." });
+}
+
+async function setProfileFact(
+  draft: TurnDraft,
+  args: ToolArgs<"set_profile_fact">,
+): Promise<ToolOutcome> {
+  const source = draft.purpose === "onboarding_answers" ? "onboarding" : "model";
+  await draft.db
+    .insert(profileFact)
+    .values({
+      babyId: draft.context.baby.id,
+      key: args.key,
+      value: args.value,
+      source,
+      updatedAt: draft.context.now,
+    })
+    .onConflictDoUpdate({
+      target: [profileFact.babyId, profileFact.key],
+      set: { value: args.value, source, updatedAt: draft.context.now },
+    });
+  draft.factsSaved.push(args.key);
+  return done({ saved: true });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+/** "nap 2:10-3:05", "bottle 130 ml at 3:48": an event in the words of a receipt. */
+export function describeEvent(row: EventRow, timeZone: string): string {
+  const start = clock12(row.startAt, timeZone);
+  const span =
+    row.endAt && row.endAt.getTime() !== row.startAt.getTime()
+      ? `${start}–${clock12(row.endAt, timeZone)}`
+      : undefined;
+  const payload = row.payload;
+  switch (row.type) {
+    case "sleep": {
+      const name = isNightSleep(row.startAt, timeZone) ? "night sleep" : "nap";
+      return span ? `${name} ${span}` : `sleep from ${start}`;
+    }
+    case "feed_bottle": {
+      const ml = typeof payload.takenMl === "number" ? `${payload.takenMl} ml ` : "";
+      return `bottle ${ml}at ${start}`;
+    }
+    case "feed_breast":
+      return span ? `breast feed ${span}` : `breast feed at ${start}`;
+    case "diaper":
+      return `${payload.kind === "both" ? "wet and dirty" : String(payload.kind)} diaper at ${start}`;
+    case "cue":
+      return `${String(payload.kind).replaceAll("_", " ")} at ${start}`;
+    case "stir":
+      return `${String(payload.level)} at ${start}`;
+    case "status":
+      return `${String(payload.kind)} status from ${start}`;
+    case "decision":
+      return `decision "${String(payload.choice).replaceAll("_", " ")}" at ${start}`;
+    default:
+      return `note at ${start}`;
+  }
+}
+
+/** Two events of one type that start this close together are the same event logged twice. */
+const DUPLICATE_MS = 2 * 60_000;
+
+async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<ToolOutcome> {
+  const { context } = draft;
+  const startAt = new Date(args.startAt);
+  if (startAt.getTime() > context.now.getTime() + 10 * 60_000) {
+    return fail("startAt: is in the future. Log only what has happened.");
+  }
+  const twin = [...context.events, ...draft.events.values()].find(
+    (row) =>
+      row.type === args.type &&
+      row.deletedAt === null &&
+      Math.abs(row.startAt.getTime() - startAt.getTime()) <= DUPLICATE_MS,
+  );
+  if (twin) {
+    return fail(
+      `This is already in the log as event ${twin.id} (${describeEvent(twin, context.timeZone)}). ` +
+        "Use edit_event to change it.",
+    );
+  }
+  const id = randomUUID();
+  const [result] = await upsertEvents(
+    draft.db,
+    draft.writer,
+    [
+      {
+        id,
+        type: args.type,
+        startAt: args.startAt,
+        endAt: args.endAt ?? null,
+        payload: args.payload ?? {},
+        source: "model",
+      },
+    ],
+    context.now,
+  );
+  if (!result || result.status === "rejected") {
+    return fail(
+      result?.status === "rejected" ? result.error.message : "The event could not be stored.",
+    );
+  }
+  draft.events.set(id, result.event);
+  draft.receipts.push({
+    text: `Logged ${describeEvent(result.event, context.timeZone)}`,
+    undo: { op: "delete", eventId: id },
+  });
+  return done({ logged: true, eventId: id });
+}
+
+async function findEvent(draft: TurnDraft, id: string): Promise<EventRow | undefined> {
+  const [row] = await draft.db
+    .select()
+    .from(event)
+    .where(and(eq(event.id, id), eq(event.babyId, draft.context.baby.id), isNull(event.deletedAt)))
+    .limit(1);
+  return row;
+}
+
+const storeError = (error: unknown): ToolOutcome => {
+  if (error instanceof HttpError) return fail(error.message);
+  throw error;
+};
+
+async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promise<ToolOutcome> {
+  const { eventId, ...changes } = args;
+  if (Object.values(changes).every((value) => value === undefined)) {
+    return fail("send at least one of type, startAt, endAt, payload");
+  }
+  const old = await findEvent(draft, eventId);
+  if (!old) return fail(`eventId: there is no event ${eventId} in the log`);
+  try {
+    const updated = await patchEvent(
+      draft.db,
+      draft.writer,
+      eventId,
+      {
+        ...(changes.type ? { type: changes.type } : {}),
+        ...(changes.startAt ? { startAt: new Date(changes.startAt) } : {}),
+        ...(changes.endAt === undefined
+          ? {}
+          : { endAt: changes.endAt === null ? null : new Date(changes.endAt) }),
+        ...(changes.payload ? { payload: changes.payload } : {}),
+      },
+      draft.context.now,
+    );
+    draft.events.set(eventId, updated);
+    const { timeZone } = draft.context;
+    draft.receipts.push({
+      text: `Changed ${describeEvent(updated, timeZone)} (was ${describeEvent(old, timeZone)})`,
+      undo: { op: "restore", event: eventJson(old) },
+    });
+    return done({ changed: true, eventId });
+  } catch (error) {
+    return storeError(error);
+  }
+}
+
+async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Promise<ToolOutcome> {
+  const old = await findEvent(draft, args.eventId);
+  if (!old) return fail(`eventId: there is no event ${args.eventId} in the log`);
+  try {
+    const deleted = await deleteEvent(
+      draft.db,
+      draft.writer,
+      args.eventId,
+      undefined,
+      draft.context.now,
+    );
+    draft.events.set(args.eventId, deleted);
+    draft.receipts.push({
+      text: `Deleted ${describeEvent(old, draft.context.timeZone)}`,
+      undo: { op: "restore", event: eventJson(old) },
+    });
+    return done({ deleted: true, eventId: args.eventId });
+  } catch (error) {
+    return storeError(error);
+  }
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+const MAX_EVENT_DAYS = 7;
+const MAX_SUMMARY_DAYS = 14;
+const MAX_EVENTS_RETURNED = 500;
+
+async function loadEvents(draft: TurnDraft, from: Date, to: Date): Promise<EventRow[]> {
+  return draft.db
+    .select()
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, draft.context.baby.id),
+        isNull(event.deletedAt),
+        gte(event.startAt, from),
+        lte(event.startAt, to),
+      ),
+    )
+    .orderBy(asc(event.startAt))
+    .limit(5_000);
+}
+
+async function getEvents(draft: TurnDraft, args: ToolArgs<"get_events">): Promise<ToolOutcome> {
+  const from = new Date(args.from);
+  const to = new Date(args.to);
+  if (to.getTime() < from.getTime()) return fail("to: must not be before from");
+  if (to.getTime() - from.getTime() > MAX_EVENT_DAYS * 24 * HOUR) {
+    return fail(
+      `The range is longer than ${MAX_EVENT_DAYS} days. Ask for a shorter one, or use get_daily_summaries.`,
+    );
+  }
+  const rows = (await loadEvents(draft, from, to)).filter(
+    (row) => !args.types || args.types.includes(row.type),
+  );
+  return done({
+    events: rows
+      .slice(0, MAX_EVENTS_RETURNED)
+      .map((row) => eventForModel(row, draft.context.timeZone)),
+    ...(rows.length > MAX_EVENTS_RETURNED ? { cutAfter: MAX_EVENTS_RETURNED } : {}),
+  });
+}
+
+async function getDailySummaries(
+  draft: TurnDraft,
+  args: ToolArgs<"get_daily_summaries">,
+): Promise<ToolOutcome> {
+  const span = daysBetween(args.fromDate, args.toDate);
+  if (!Number.isFinite(span) || span < 0) return fail("toDate: must not be before fromDate");
+  if (span >= MAX_SUMMARY_DAYS)
+    return fail(`Ask for at most ${MAX_SUMMARY_DAYS} days in one call.`);
+  const { timeZone } = draft.context;
+  const rows = await loadEvents(
+    draft,
+    instantOfLocal(addDays(args.fromDate, -1), 12, 0, timeZone),
+    instantOfLocal(addDays(args.toDate, 2), 0, 0, timeZone),
+  );
+  const days = [];
+  for (let offset = 0; offset <= span; offset += 1) {
+    days.push(dailySummary(rows, addDays(args.fromDate, offset), timeZone));
+  }
+  return done({ days });
+}
+
+function getProfile(draft: TurnDraft): ToolOutcome {
+  const { context } = draft;
+  return done({
+    name: context.baby.name,
+    birthDate: context.baby.birthDate,
+    dueDate: context.baby.dueDate,
+    feedingTypes: context.baby.feedingTypes,
+    age: context.age,
+    facts: { ...context.facts },
+    activeStatuses: context.activeStatuses.map((status) => ({
+      eventId: status.id,
+      kind: status.payload.kind,
+      since: status.startAt.toISOString(),
+      details: status.payload.details ?? null,
+    })),
+  });
+}
+
+function getAgeReference(draft: TurnDraft, args: ToolArgs<"get_age_reference">): ToolOutcome {
+  const ageDays = args.ageDays ?? draft.context.age?.referenceAgeDays;
+  if (ageDays === undefined)
+    return fail("ageDays: the birth date is not known; pass an age in days");
+  const { row, next4Weeks } = ageReference(ageDays);
+  return done({ ageDays, reference: row, startsInTheNext4Weeks: next4Weeks });
+}
+
+/** Runs one tool whose arguments already passed its schema. */
+export async function runTool(
+  draft: TurnDraft,
+  name: ToolName,
+  args: unknown,
+): Promise<ToolOutcome> {
+  switch (name) {
+    case "update_plan":
+      return updatePlan(draft, args as ToolArgs<"update_plan">);
+    case "set_sleep_gradient":
+      return setSleepGradient(draft, args as ToolArgs<"set_sleep_gradient">);
+    case "show_decision":
+      return showDecision(draft, args as ToolArgs<"show_decision">);
+    case "ask_question":
+      return askQuestion(draft, args as ToolArgs<"ask_question">);
+    case "set_profile_fact":
+      return setProfileFact(draft, args as ToolArgs<"set_profile_fact">);
+    case "reply": {
+      const { text } = args as ToolArgs<"reply">;
+      draft.reply = draft.reply ? `${draft.reply} ${text}` : text;
+      return done({ sent: true });
+    }
+    case "log_event":
+      return logEvent(draft, args as ToolArgs<"log_event">);
+    case "edit_event":
+      return editEvent(draft, args as ToolArgs<"edit_event">);
+    case "delete_event":
+      return removeEvent(draft, args as ToolArgs<"delete_event">);
+    case "get_events":
+      return getEvents(draft, args as ToolArgs<"get_events">);
+    case "get_daily_summaries":
+      return getDailySummaries(draft, args as ToolArgs<"get_daily_summaries">);
+    case "get_profile":
+      return getProfile(draft);
+    case "get_age_reference":
+      return getAgeReference(draft, args as ToolArgs<"get_age_reference">);
+  }
+}
+
+/** Parses a call's arguments: JSON first, then the tool's schema. */
+export function parseArguments(
+  name: ToolName,
+  raw: string,
+): { ok: true; args: unknown } | { ok: false; error: string } {
+  let value: unknown;
+  try {
+    value = raw.trim() === "" ? {} : JSON.parse(raw);
+  } catch {
+    return { ok: false, error: "The arguments are not valid JSON." };
+  }
+  const parsed = TOOL_ARGS[name].safeParse(value);
+  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
+  return { ok: true, args: parsed.data };
+}

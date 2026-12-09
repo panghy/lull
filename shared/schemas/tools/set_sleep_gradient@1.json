@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/set_sleep_gradient@1.json",
+  "title": "set_sleep_gradient",
+  "description": "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it for the next sleep, and again when a sleep starts.",
+  "type": "object",
+  "properties": {
+    "rowId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "The id of a plan row, for example \"nap-2\", \"bedtime\" or \"dream-feed\""
+    },
+    "sleepEventId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "The id of a logged event, as shown in the context or by get_events"
+    },
+    "cueFrom": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "Start watching for sleepy cues. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "idealDown": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "Start the wind-down. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "mustDownBy": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "Past this he is likely overtired. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "canWakeFrom": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "The sleep is long enough from here. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "shouldWakeBy": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "Wake by this time to protect the rest of the day. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "mustWakeBy": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+      "description": "Past this the rest of the day changes a lot. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+    },
+    "stirPoints": {
+      "description": "Expected ends of sleep cycles",
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+        "description": "ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+      }
+    },
+    "ladder": {
+      "description": "What to do when he stirs, by minutes asleep",
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fromMin": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 900,
+            "description": "Minutes into the sleep where this step starts"
+          },
+          "toMin": {
+            "description": "Where it ends; leave out for the last step",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 900
+          },
+          "effort": {
+            "type": "string",
+            "enum": [
+              "real",
+              "light",
+              "minimal",
+              "none"
+            ]
+          },
+          "steps": {
+            "maxItems": 6,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "description": "What to try, in order"
+          },
+          "limitMin": {
+            "description": "How long to keep trying",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "then": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "What to do if it does not work, and what it changes"
+          }
+        },
+        "required": [
+          "fromMin",
+          "effort",
+          "steps",
+          "then"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "rowId"
+  ],
+  "additionalProperties": false
+}

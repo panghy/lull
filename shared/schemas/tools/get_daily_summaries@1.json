@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/get_daily_summaries@1.json",
+  "title": "get_daily_summaries",
+  "description": "Read one row per day: day sleep, night sleep, longest stretch, naps, wake windows, feeds, diapers.",
+  "type": "object",
+  "properties": {
+    "fromDate": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "First day, YYYY-MM-DD"
+    },
+    "toDate": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "Last day, at most 14 days after the first"
+    }
+  },
+  "required": [
+    "fromDate",
+    "toDate"
+  ],
+  "additionalProperties": false
+}

@@ -13,7 +13,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "node scripts/migrate.mts"
+    "db:migrate": "node scripts/migrate.mts",
+    "schemas:generate": "UPDATE_SCHEMAS=1 vitest run lib/tools/schemas.test.ts"
   },
   "dependencies": {
     "@vercel/functions": "3.12.2",

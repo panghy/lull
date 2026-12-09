@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/update_plan@1.json",
+  "title": "update_plan",
+  "description": "Replace the plan for the rest of the day and the night. The parent sees only now and next, but plan every sleep until tomorrow morning. Use ranges: earliest, likely, latest.",
+  "type": "object",
+  "properties": {
+    "rows": {
+      "minItems": 1,
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "description": "Keep the id of a row from the current plan when it is the same sleep: \"nap-1\", \"nap-2\", \"bedtime\", \"dream-feed\""
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "nap",
+              "bedtime",
+              "dream_feed"
+            ]
+          },
+          "earliest": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "likely": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "latest": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "hardLimit": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
+            "description": "Only when a real limit exists, such as a wake-by time. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
+          },
+          "volumeMl": {
+            "description": "For a feed row: the expected volume range",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              },
+              "max": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 500
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One line the parent can read"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "sleepEventId": {
+            "description": "For the sleep that is in progress: the id of its logged sleep event",
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "earliest",
+          "likely",
+          "latest",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "description": "Every sleep and dream feed from now to tomorrow morning, in time order"
+    },
+    "statusLine": {
+      "description": "One calm line for the Home status card, when the plan changed in a way worth saying",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    }
+  },
+  "required": [
+    "rows"
+  ],
+  "additionalProperties": false
+}

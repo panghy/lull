@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/ask_question@1.json",
+  "title": "ask_question",
+  "description": "Ask the parent one to three short questions with tap options, only when the answer changes the plan.",
+  "type": "object",
+  "properties": {
+    "questions": {
+      "minItems": 1,
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "options": {
+            "minItems": 2,
+            "maxItems": 4,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            }
+          },
+          "allowText": {
+            "description": "The parent may also type an answer",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "text",
+          "options"
+        ],
+        "additionalProperties": false
+      },
+      "description": "One to three questions. Only the first questions of a new baby may be three to six."
+    },
+    "expiresInMin": {
+      "description": "5 to 15: how soon the answer matters. Default 15.",
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "questions"
+  ],
+  "additionalProperties": false
+}
