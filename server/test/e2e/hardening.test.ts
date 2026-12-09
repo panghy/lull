@@ -103,6 +103,11 @@ describe("hardening", () => {
     const turn = await request("POST", "/api/chat", { token, body: { text: "nap 2:10 to 3:05" } });
     const logged = turn.body.events[0];
 
+    // The chat turn changed the log without a plan, so one re-plan follows at the end of the
+    // debounce window.
+    ctx.openrouter.script(say("Planned around the nap."));
+    await ctx.advance(60_000);
+    expect(ctx.openrouter.chats).toHaveLength(2);
     await ctx.advance(60_000);
     ctx.openrouter.script(say("A shorter nap then."));
     const edited = await request("PATCH", `/api/events/${logged.id}`, {

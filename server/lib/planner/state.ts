@@ -84,6 +84,13 @@ export async function markPending(
   return replanDueAt(row!, now) ?? now;
 }
 
+export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
+  await db
+    .update(plannerState)
+    .set({ pendingSince: null, pendingEventIds: [] })
+    .where(eq(plannerState.babyId, babyId));
+}
+
 /** When the pending call may start, or undefined when nothing is pending. */
 export function replanDueAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
   if (!state?.pendingSince) return undefined;

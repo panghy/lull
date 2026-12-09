@@ -505,16 +505,16 @@ describe("the events API with a planner", () => {
 
     const res = await request("POST", "/api/plan", {
       token: session.token,
-      body: { reason: "onboarding" },
+      body: { reason: "manual" },
     });
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ plan: { status: "fresh" }, statusLine: "First plan." });
-    expect(ctx.openrouter.chats[1]!.last.content).toContain("This is the first plan for this baby");
+    expect(ctx.openrouter.chats[1]!.last.content).toContain("The parent asked for a fresh plan");
     const triggers = (await ctx.db.select().from(planTable).orderBy(planTable.seq)).map(
       (p) => p.trigger,
     );
-    expect(triggers).toEqual(["event", "onboarding"]);
+    expect(triggers).toEqual(["event", "manual"]);
   });
 
   it("needs the birth date before it plans", async () => {

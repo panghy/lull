@@ -4,7 +4,13 @@
  *
  * For the nudges code: `replan`, `onPlanSaved` and the types below are the interface.
  */
-import { toChatJson, type ChatMessageJson } from "../chat/store";
+import { findBaby } from "../account";
+import {
+  insertChatRows,
+  toChatJson,
+  type ChatMessageJson,
+  type ChatRow,
+} from "../chat/store";
 import { compactIfNeeded } from "../chat/compact";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";
@@ -23,10 +29,12 @@ import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
+import { doctorLine, needsDoctor } from "./guards";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
 import {
   claimCall,
+  clearPending,
   DEBOUNCE_MS,
   markPending,
   readState,
@@ -72,10 +80,30 @@ async function withLease<T>(babyId: string, claimed: boolean, work: () => Promis
   }
 }
 
-/** After a turn: a call waiting in the debounce window, and old chat turns to fold away. */
-function afterTurn(familyId: string): void {
-  const { defer } = getDeps();
+/**
+ * After a turn: old chat turns are folded away, and one more planner call is scheduled when
+ *
+ * - this turn's plan lost against a plan another turn saved meanwhile (`superseded`), or
+ * - a chat turn changed the log or saved a fact and left the plan alone (spec 5.4, "When to
+ *   re-plan", item 3).
+ *
+ * The call runs at the end of the debounce window, like the one for events inside it.
+ */
+async function afterTurn(
+  familyId: string,
+  babyId: string,
+  turn: TurnResult,
+  options: { chat?: boolean; canPlan?: boolean; eventIds?: string[] } = {},
+): Promise<void> {
+  const { db, defer, now } = getDeps();
   defer(() => compactIfNeeded(familyId), 0);
+  const leftThePlanAlone =
+    options.chat === true && turn.changedLogOrFacts && !turn.planAttempted && !turn.plan;
+  if (!turn.superseded && !(leftThePlanAlone && options.canPlan === true)) return;
+  const at = now();
+  const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
+  const dueAt = await markPending(db, babyId, ids, at);
+  defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
 }
 
 /* ---- Re-plans ----------------------------------------------------------------------------- */
@@ -132,45 +160,70 @@ async function forcedReplan(
   },
 ): Promise<ReplanResult> {
   const { db, now } = getDeps();
-  const prepared = await prepare(familyId, deviceId);
-  const blocked = blocker(prepared, "update_plan");
-  if (blocked) {
-    if (options.strict) throw blocked;
-    const row = prepared.context.plan;
-    return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
-  }
-  const { context } = prepared;
-  const claimed = await claimCall(db, context.baby.id, context.now, true);
-  const opening =
-    options.opening ??
-    (reason.kind === "hard_limit"
-      ? hardLimitText(reason, context.timeZone)
-      : reason.kind === "event"
-        ? "Events were logged. Update the plan if it changes."
-        : TRIGGER_TEXT[reason.kind]);
-  const turn = await withLease(context.baby.id, claimed, () =>
-    runTurn(prepared, {
+  // Claim first, then read: a turn that reads first could clear the mark of an event that
+  // arrived in between, and that event would never be planned for.
+  const babyRow = await findBaby(db, familyId);
+  const claimed = await claimCall(db, babyRow.id, now(), true);
+  const turn = await withLease(babyRow.id, claimed, async () => {
+    const prepared = await prepare(familyId, deviceId);
+    const blocked = blocker(prepared, "update_plan");
+    if (blocked) {
+      if (options.strict) throw blocked;
+      return null;
+    }
+    const { context } = prepared;
+    const opening =
+      options.opening ??
+      (reason.kind === "hard_limit"
+        ? hardLimitText(reason, context.timeZone)
+        : reason.kind === "event"
+          ? "Events were logged. Update the plan if it changes."
+          : TRIGGER_TEXT[reason.kind]);
+    return runTurn(prepared, {
       purpose: "plan",
       reason,
       opening: { from: "server", text: opening },
       memberId: options.memberId ?? null,
       shiftBy: options.shiftBy ?? null,
       fallback: true,
-    }),
-  );
-  afterTurn(familyId);
-  if (turn.plan) return { plan: turn.plan, outcome: turn.planOutcome };
-  const row = await latestPlanRow(db, context.baby.id);
+    });
+  });
+  if (turn) await afterTurn(familyId, babyRow.id, turn);
+  if (turn?.plan) return { plan: turn.plan, outcome: turn.planOutcome };
+  const row = await latestPlanRow(db, babyRow.id);
   return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
 }
 
-/** `POST /api/plan`: a plan now, for the end of onboarding or a parent who asks. */
+/**
+ * `POST /api/plan`: a plan now, for the end of onboarding or a parent who asks.
+ *
+ * In onboarding the app pushes today's events and then asks for the first plan. That push
+ * has just made the plan: when a fresh plan is less than 20 s old and nothing is waiting, it
+ * is returned as it is, without a second model call.
+ */
 export async function replanNow(
   familyId: string,
   deviceId: string,
   memberId: string,
   kind: "onboarding" | "manual",
 ) {
+  if (kind === "onboarding") {
+    const { db, now } = getDeps();
+    const babyRow = await findBaby(db, familyId);
+    const [state, latest] = await Promise.all([
+      readState(db, babyRow.id),
+      latestPlanRow(db, babyRow.id),
+    ]);
+    const at = now().getTime();
+    const justMade =
+      latest?.status === "fresh" &&
+      state?.lastCallAt != null &&
+      !state.pendingSince &&
+      (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
+      at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
+      latest.createdAt.getTime() >= state.lastCallAt.getTime();
+    if (justMade) return currentUpdate(familyId);
+  }
   await forcedReplan(familyId, { kind }, deviceId, { strict: true, memberId });
   return currentUpdate(familyId);
 }
@@ -323,8 +376,10 @@ export async function planAfterEvents(
     defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - now.getTime()));
     return;
   }
-  await withLease(babyId, true, () => eventTurn(prepared, changes, memberId));
-  afterTurn(familyId);
+  const turn = await withLease(babyId, true, () => eventTurn(prepared, changes, memberId));
+  await afterTurn(familyId, babyId, turn, {
+    eventIds: changes.map((change) => change.event.id),
+  });
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
   if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
@@ -341,7 +396,11 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
   const state = context.state;
   const dueAt = replanDueAt(state, context.now);
   if (!state?.pendingSince || !dueAt || dueAt.getTime() > now().getTime()) return false;
-  if (blocker(prepared, "update_plan")) return false;
+  if (blocker(prepared, "update_plan")) {
+    // Nothing can plan for this family now (no key, no tools): do not leave the mark behind.
+    await clearPending(db, context.baby.id);
+    return false;
+  }
 
   const pendingIds = new Set(state.pendingEventIds);
   if (!(await claimCall(db, context.baby.id, context.now, false))) {
@@ -354,20 +413,20 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
   const changes: ChangedEvent[] = context.events
     .filter((row) => pendingIds.has(row.id))
     .map((row) => ({ event: row, change: "created" as const }));
-  await withLease(context.baby.id, true, async () => {
+  const turn = await withLease(context.baby.id, true, async () => {
     if (changes.length > 0) return eventTurn(prepared, changes, null);
     return runTurn(prepared, {
       purpose: "plan",
       reason: { kind: "event", eventIds: [...pendingIds] },
       opening: {
         from: "server",
-        text: "Events in the log were removed or changed. Update the plan if it changes.",
+        text: "The log or the profile changed since your last plan. Update the plan if it changes.",
       },
       memberId: null,
       fallback: true,
     });
   });
-  afterTurn(familyId);
+  await afterTurn(familyId, context.baby.id, turn, { eventIds: [...pendingIds] });
   return true;
 }
 
@@ -421,7 +480,10 @@ export interface ChatTurnJson {
   events?: ReturnType<typeof eventJson>[];
 }
 
-async function chatTurnJson(familyId: string, turn: TurnResult | null): Promise<ChatTurnJson> {
+async function chatTurnJson(
+  familyId: string,
+  turn: { rows: ChatRow[]; events: EventRow[] } | null,
+): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
   return {
@@ -432,24 +494,30 @@ async function chatTurnJson(familyId: string, turn: TurnResult | null): Promise<
   };
 }
 
+/** A turn the parent started: a chat message, or the answers that finish a question set. */
 async function parentTurn(
-  prepared: Prepared,
+  familyId: string,
+  deviceId: string,
   input: Pick<TurnInput, "purpose" | "reason" | "instruction"> & { text: string; memberId: string },
 ): Promise<TurnResult> {
-  const { db } = getDeps();
-  const babyId = prepared.context.baby.id;
-  const claimed = await claimCall(db, babyId, prepared.context.now, true);
-  const turn = await withLease(babyId, claimed, () =>
-    runTurn(prepared, {
+  const { db, now } = getDeps();
+  // Claim first, then read (see `forcedReplan`).
+  const babyRow = await findBaby(db, familyId);
+  const claimed = await claimCall(db, babyRow.id, now(), true);
+  const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
+    const prepared = await prepare(familyId, deviceId);
+    if (prepared.key === undefined) throw needs.key();
+    const turn = await runTurn(prepared, {
       purpose: input.purpose,
       reason: input.reason,
       opening: { from: "parent", text: input.text },
       instruction: input.instruction,
       memberId: input.memberId,
       fallback: false,
-    }),
-  );
-  afterTurn(prepared.context.family.id);
+    });
+    return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
+  });
+  await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
   return turn;
 }
 
@@ -460,9 +528,7 @@ export async function chatTurn(
   memberId: string,
   text: string,
 ): Promise<ChatTurnJson> {
-  const prepared = await prepare(familyId, deviceId);
-  if (prepared.key === undefined) throw needs.key();
-  const turn = await parentTurn(prepared, {
+  const turn = await parentTurn(familyId, deviceId, {
     purpose: "chat",
     reason: { kind: "chat" },
     text,
@@ -505,9 +571,15 @@ export async function onboardingQuestions(familyId: string, deviceId: string, me
 }
 
 /**
- * `POST /api/questions/:id/answers`. Each answer is a parent turn in the conversation. When
- * the set is done and at least one item was answered, the model gets the answers: it saves
- * facts, logs a status and re-plans as the answers say.
+ * `POST /api/questions/:id/answers`.
+ *
+ * Each answer is a parent turn in the conversation, stored as it arrives: an unfinished set
+ * that expires has still told the model what the parent said. An answer that matches an
+ * escalation rule (fever, not feeding, fewer wet diapers, hard to wake) shows the "call your
+ * doctor" line in the same answer, whether or not the set is finished (spec 5.7.1).
+ *
+ * When the set is done and at least one item was answered, the model gets the answers: it
+ * saves facts, logs a status and re-plans as the answers say.
  */
 export async function answerQuestion(
   familyId: string,
@@ -518,33 +590,63 @@ export async function answerQuestion(
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const prepared = await prepare(familyId, deviceId);
+  const babyId = prepared.context.baby.id;
   let outcome;
   try {
-    outcome = await applyAnswers(db, prepared.context.baby.id, setId, answers, memberId, now());
+    outcome = await applyAnswers(db, babyId, setId, answers, memberId, now());
   } catch (error) {
     if (error instanceof HttpError && error.code === "question_closed") {
-      await openQuestion(db, prepared.context.baby.id, now());
+      await openQuestion(db, babyId, now());
       throw new HttpError(error.status, error.code, error.message, {
         update: updateJson(await loadContext(db, familyId, now())),
       });
     }
     throw error;
   }
-  if (!outcome.done || !outcome.anyAnswered || prepared.key === undefined) {
-    return chatTurnJson(familyId, null);
-  }
+  // Nothing new: the items of this request were answered before.
+  if (outcome.lines.length === 0) return chatTurnJson(familyId, null);
+  const said = outcome.lines.join("\n");
   const set: QuestionRow = outcome.set;
+
+  if (!outcome.done || !outcome.anyAnswered || prepared.key === undefined) {
+    // No model turn yet (or none possible): the answers go into the thread now, with the
+    // doctor line when they call for it.
+    const rows = await insertChatRows(
+      db,
+      babyId,
+      [
+        { kind: "parent", visible: true, content: { text: said }, memberId },
+        ...(needsDoctor(said)
+          ? [
+              {
+                kind: "model_text" as const,
+                visible: true,
+                content: {
+                  text: doctorLine(said, prepared.context.age?.ageDays ?? null),
+                  safety: "doctor",
+                  byServer: true,
+                },
+              },
+            ]
+          : []),
+      ],
+      now(),
+    );
+    return chatTurnJson(familyId, { rows, events: [] });
+  }
+
   const onboarding = set.purpose === "onboarding";
-  // The context was read before the answers were stored.
-  const fresh = await prepare(familyId, deviceId);
-  const turn = await parentTurn(fresh, {
+  const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
+  const turn = await parentTurn(familyId, deviceId, {
     purpose: onboarding ? "onboarding_answers" : "chat",
     reason: { kind: "answers", questionId: set.id },
-    text: `My answers:\n${answeredLines(set).join("\n")}`,
-    instruction: onboarding
-      ? ONBOARDING_ANSWERS_PROMPT
-      : "These are the parent's answers to your questions. Act on them now: save lasting facts, " +
-        "log a status if this was a teething or unwell check-in, and update the plan if it changes.",
+    text: said,
+    instruction:
+      (onboarding
+        ? ONBOARDING_ANSWERS_PROMPT
+        : "The parent has finished answering your questions. Act on the answers now: save " +
+          "lasting facts, log a status if this was a teething or unwell check-in, and update " +
+          "the plan if it changes.") + `\n\n${all}`,
     memberId,
   });
   return chatTurnJson(familyId, turn);

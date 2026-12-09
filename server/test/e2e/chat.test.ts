@@ -487,8 +487,15 @@ describe("model questions", () => {
       ["work", "Lull updated the plan"],
       ["model", "Feed first. The nap moves to 12:45."],
     ]);
-    expect(ctx.openrouter.chats[1]!.last.content).toContain(
-      "Parent says: My answers:\nIs he still hungry? -> Yes\nHow was last night? -> up three times",
+    // The turn starts with the answer that finished the set, and names every answer of it.
+    const opening = ctx.openrouter.chats[1]!.last.content!;
+    expect(opening).toContain("Parent says: How was last night? -> up three times");
+    expect(opening).toContain(
+      "All answers of this set:\nIs he still hungry? -> Yes\nHow was last night? -> up three times",
+    );
+    // The first answer is in the conversation as its own parent turn.
+    expect(ctx.openrouter.chats[1]!.body.messages.map((m) => m.content)).toContain(
+      "Parent (10:01): Is he still hungry? -> Yes",
     );
     const [row] = await ctx.db.select().from(question);
     expect(row).toMatchObject({ status: "done", answeredBy: session.member.id });

@@ -21,8 +21,8 @@ import {
   type ChatRow,
   type NewChatRow,
 } from "../chat/store";
-import type { Db } from "../db/client";
-import { device, event, member, type ReasoningLevel } from "../db/schema";
+import type { Db, Tx } from "../db/client";
+import { baby, device, event, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventWriter } from "../events/store";
 import { logCall, type CallPurpose } from "../llm/calls";
@@ -58,7 +58,14 @@ import {
   unsafeAdviceIn,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
-import { insertPlan, lastModelRows, linkOpenSleep, shiftPlan, toSavedPlan } from "./plans";
+import {
+  insertPlan,
+  lastModelRows,
+  latestPlanRow,
+  linkOpenSleep,
+  shiftPlan,
+  toSavedPlan,
+} from "./plans";
 import { SYSTEM_PROMPT } from "./prompt";
 import { saveStatus } from "./state";
 import "./subscribers";
@@ -158,6 +165,12 @@ export interface TurnResult {
   /** The plan saved in this turn, if any. */
   plan: SavedPlan | null;
   planOutcome: PlanStatus | "unchanged";
+  /** Another turn saved a plan while this one ran, so this turn's plan was not saved. */
+  superseded: boolean;
+  /** The model changed the log or saved a fact. */
+  changedLogOrFacts: boolean;
+  /** The model sent a plan, or changed the plan in force. */
+  planAttempted: boolean;
   /** The rows this turn added to the conversation. */
   rows: ChatRow[];
   /** Events the model wrote, in their latest form. */
@@ -502,8 +515,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // The questions of onboarding are not part of the baby's conversation: they come before it.
   if (input.purpose !== "onboarding_questions") rowsToAdd.push(...hidden);
 
-  const saved = await db.transaction(async (tx) => {
-    const planRow = planRows
+  const receiptRows: NewChatRow[] = draft.receipts.map((receipt) => ({
+    kind: "receipt",
+    visible: true,
+    content: { text: receipt.text, undo: receipt.undo },
+  }));
+
+  const save = async (tx: Tx) => {
+    const toAdd = [...rowsToAdd];
+    // A plan is made from the plan before it. If another turn saved a plan while this one
+    // ran, this plan is built on a state that is gone: it is not saved, and the caller
+    // schedules one more call. The lock makes the check and the insert one step per baby.
+    let superseded = false;
+    if (planRows) {
+      await tx.select({ id: baby.id }).from(baby).where(eq(baby.id, babyId)).for("no key update");
+      const latest = await latestPlanRow(tx, babyId);
+      superseded = (latest?.id ?? null) !== (context.plan?.id ?? null);
+    }
+    const planRow =
+      planRows && !superseded
       ? await insertPlan(tx, {
           babyId,
           rows: planRows,
@@ -528,45 +558,55 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           now,
         )
       : undefined;
-    await saveStatus(tx, babyId, {
-      ...(statusLine === undefined ? {} : { statusLine: statusLine.slice(0, 300) }),
-      ...(draft.decision ? { decision: draft.decision } : {}),
-    });
-
-    if (planRow)
-      rowsToAdd.push({ kind: "work", visible: true, content: { status: planRow.status } });
-    for (const receipt of draft.receipts) {
-      rowsToAdd.push({
-        kind: "receipt",
-        visible: true,
-        content: { text: receipt.text, undo: receipt.undo },
+    // The status line and the decision card of a superseded turn describe a plan nobody sees.
+    if (!superseded) {
+      await saveStatus(tx, babyId, {
+        ...(statusLine === undefined ? {} : { statusLine: statusLine.slice(0, 300) }),
+        ...(draft.decision ? { decision: draft.decision } : {}),
       });
     }
+
+    if (planRow) toAdd.push({ kind: "work", visible: true, content: { status: planRow.status } });
+    toAdd.push(...receiptRows);
     if (set && input.purpose !== "onboarding_questions") {
       const first = (set.questions as { text: string }[])[0]?.text ?? "";
-      rowsToAdd.push({
+      toAdd.push({
         kind: "question",
         visible: true,
         content: { text: first, questionId: set.id },
       });
     }
     if (said) {
-      rowsToAdd.push({
+      toAdd.push({
         kind: "model_text",
         visible: !isPlanTurn,
         // Text sent through the reply tool is already in the stored tool call.
         content: { text: said, ...(draft.reply !== undefined ? { viaTool: true } : {}) },
       });
     } else if (failure && input.opening.from === "parent") {
-      rowsToAdd.push({
+      toAdd.push({
         kind: "model_text",
         visible: true,
         content: { text: toFix ?? CHAT_FAILED_TEXT, byServer: true },
       });
     }
-    const rows = await insertChatRows(tx, babyId, rowsToAdd, now);
-    return { planRow, set, rows };
-  });
+    const rows = await insertChatRows(tx, babyId, toAdd, now);
+    return { planRow, set, rows, superseded };
+  };
+
+  let saved: Awaited<ReturnType<typeof save>>;
+  try {
+    saved = await db.transaction(save);
+  } catch (error) {
+    // The model's changes to the log are stored already. Their receipts, with Undo, must not
+    // be lost with the rest of the turn.
+    if (receiptRows.length > 0) {
+      await insertChatRows(db, babyId, receiptRows, now).catch((second: unknown) => {
+        console.error("the receipts of a failed turn could not be saved", second);
+      });
+    }
+    throw error;
+  }
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {
@@ -585,7 +625,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     reached: failure === undefined,
     ...(failure ? { failure: failure.kind } : {}),
     plan,
-    planOutcome: planStatus,
+    planOutcome: saved.superseded ? "unchanged" : planStatus,
+    superseded: saved.superseded,
+    changedLogOrFacts: draft.events.size > 0 || draft.factsSaved.length > 0,
+    planAttempted: draft.planAttempted || draft.planChanged,
     rows: saved.rows,
     events: written,
     question: saved.set ?? null,

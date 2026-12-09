@@ -616,19 +616,24 @@ describe("optional findings", () => {
     ctx.openrouter.script(
       calls(
         tool("set_profile_fact", { key: "target_bedtime", value: "19:15" }),
-        plan([row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "As you said.")]),
+        plan([
+          row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "A short catnap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "As you said."),
+        ]),
         reply("Bedtime 7:15."),
       ),
       say("Hello."),
     );
-    await push(session.token, [event("sleep", at("14:00"), {}, at("15:00"))]).catch(() => {});
 
     const withPlan = await chat(session.token, "bedtime is always 7:15");
     const plain = await chat(session.token, "thanks");
 
+    expect(withPlan.body.update.plan.status).toBe("fresh");
     expect(withPlan.body.update.replanAt).toBeUndefined();
     expect(plain.body.update.replanAt).toBeUndefined();
-    expect(ctx.deferred.every((item) => item.dueAt.getTime() <= ctx.now().getTime())).toBe(true);
+    // Nothing but the folding of old chat turns is waiting to run.
+    await ctx.advance(60_000);
+    expect(ctx.openrouter.chats).toHaveLength(2);
   });
 
   it("O9: the first plan of onboarding is not made twice", async () => {
@@ -645,10 +650,15 @@ describe("optional findings", () => {
     expect(first.status).toBe(200);
     expect(first.body).toMatchObject({ plan: { status: "fresh" }, statusLine: "First plan." });
     expect(ctx.openrouter.chats).toHaveLength(1);
-    // Asked again later, or by hand, it plans.
+    // Asked by hand it plans, and so does onboarding once the plan is not brand new.
     ctx.openrouter.script(calls(plan(NAP), reply("Again.")));
     const manual = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
     expect(manual.body.statusLine).toBe("Again.");
     expect(ctx.openrouter.chats).toHaveLength(2);
+    await ctx.advance(21_000);
+    ctx.openrouter.script(calls(plan(NAP), reply("First plan, later.")));
+    const later = await request("POST", "/api/plan", { token, body: { reason: "onboarding" } });
+    expect(later.body.statusLine).toBe("First plan, later.");
+    expect(ctx.openrouter.chats[2]!.last.content).toContain("This is the first plan for this baby");
   });
 });
