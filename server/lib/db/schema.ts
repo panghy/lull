@@ -243,20 +243,61 @@ export const question = pgTable(
   (t) => [index("question_baby_status_idx").on(t.babyId, t.status)],
 );
 
+/** What a nudge is about. Each kind has one level and one notification category (lib/nudges/kinds.ts). */
+export type NudgeKind = "must_put_down" | "should_wake" | "must_wake" | "dream_feed";
+/**
+ * - `pending`: waiting for its time (a QStash message will call the job).
+ * - `firing`: the job has claimed it and is working on it.
+ * - `sent`: pushed to at least one device.
+ * - `skipped`: its time came and the rules said no (see `detail`).
+ * - `moved`: a re-plan at its time moved the point later; another nudge carries the new time.
+ * - `cancelled`: a newer plan or an answer of the parent removed it before its time.
+ * - `failed`: APNs refused it for every device.
+ */
+export type NudgeStatus =
+  "pending" | "firing" | "sent" | "skipped" | "moved" | "cancelled" | "failed";
+
+/** One scheduled push (lib/nudges). Rows are kept after their time: they are the no-nag memory. */
 export const nudge = pgTable(
   "nudge",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    planId: uuid("plan_id")
+    babyId: uuid("baby_id")
       .notNull()
-      .references(() => plan.id, { onDelete: "cascade" }),
+      .references(() => baby.id, { onDelete: "cascade" }),
+    /** The plan the nudge was last taken from. Null once that plan row is gone. */
+    planId: uuid("plan_id").references(() => plan.id, { onDelete: "set null" }),
+    /** The id of the plan row, in the plan of `planId`. */
+    rowId: text("row_id"),
     fireAt: timestamptz("fire_at").notNull(),
-    kind: text("kind").notNull(),
+    kind: text("kind").$type<NudgeKind>().notNull(),
+    /** `plan`: a gradient point of the plan. `snooze`: the re-fire after "10 more min". */
+    origin: text("origin").$type<"plan" | "snooze">().notNull().default("plan"),
+    title: text("title").notNull().default(""),
+    /** The body of the alert. */
     text: text("text").notNull(),
     qstashId: text("qstash_id"),
-    status: text("status").notNull(),
+    status: text("status").$type<NudgeStatus>().notNull(),
+    /** True when the plan was already re-made for this point, so its job sends without another re-plan. */
+    replanned: boolean("replanned").notNull().default(false),
+    /**
+     * Which sleep (or wake window, or night) the nudge is about, set when its time comes. It is
+     * also the `apns-collapse-id`, and the key the no-nag rules count by.
+     */
+    collapseId: text("collapse_id"),
+    /** The open sleep event a wake nudge is about. No foreign key: events are never removed. */
+    sleepId: uuid("sleep_id"),
+    claimedAt: timestamptz("claimed_at"),
+    sentAt: timestamptz("sent_at"),
+    /** Why it was skipped, moved or cancelled, or what APNs answered. */
+    detail: text("detail"),
+    createdAt: createdAt(),
   },
-  (t) => [index("nudge_plan_idx").on(t.planId)],
+  (t) => [
+    index("nudge_plan_idx").on(t.planId),
+    index("nudge_baby_status_idx").on(t.babyId, t.status),
+    index("nudge_baby_collapse_idx").on(t.babyId, t.collapseId),
+  ],
 );
 
 export const chatMessage = pgTable(

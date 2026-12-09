@@ -1,4 +1,5 @@
 import { authedRoute } from "@/lib/auth/session";
+import { emitEventsWritten } from "@/lib/events/hooks";
 import { upsertEvents, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
@@ -25,6 +26,12 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
   if (missingId !== -1) throw badRequest(`events.${missingId}.id: must be a UUID`);
 
   const results = await upsertEvents(db, session, events, now);
+  await emitEventsWritten({
+    familyId: session.familyId,
+    events: results.flatMap((result) =>
+      result.status === "created" || result.status === "updated" ? [result.event] : [],
+    ),
+  });
   return json({ results: results.map(resultJson) });
 });
 

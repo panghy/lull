@@ -10,7 +10,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 
 | Route | What it does |
 |---|---|
-| `GET /api/health` | `{ ok, service, commit, db }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. |
+| `GET /api/health` | `{ ok, service, commit, db, push }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. `push` is `ok` or `unconfigured` (see [Nudges](#nudges)). |
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
@@ -20,6 +20,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `DELETE /api/events/:id` | Deletes one event. |
 | `GET /api/sync` | Pulls the family, the baby and the events that changed. |
 | `DELETE /api/account` | Revokes the Sign in with Apple authorization, then deletes the account and all its data. `204`. |
+| `POST /api/jobs/nudge` | Called by QStash at a nudge's time, not by the app. See [Nudges](#nudges). |
 
 An error is `{ "error": { "code": "...", "message": "..." } }`:
 
@@ -31,6 +32,8 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 404 | `not_found` | No such event in this family. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
 | 413 | `payload_too_large` | The body is over 4 MB. |
+| 401 | `invalid_signature` | `POST /api/jobs/nudge` without QStash's signature. |
+| 503 | `push_unavailable` | `POST /api/jobs/nudge` on a server without the push variables. |
 | 503 | `apple_unavailable` | Apple's keys could not be fetched, so the token could not be checked. Try again. |
 | 503 | `db_unavailable` | The server has no database. |
 
@@ -131,7 +134,7 @@ The server adds `babyId`, `memberId` and `createdAt` in its answers.
 | `diaper` | `kind`: `wet`, `dirty`, `both`. Required. |
 | `cue` | `kind`: a lower-case name such as `yawning`, `rubbing_eyes`, `grumpy`, `hungry`, `happy_alert`. Required. `note` optional. |
 | `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `sleepId`: the sleep it belongs to. |
-| `decision` | `choice`: a lower-case name such as `wake_now`, `ten_more_min`, `let_sleep`, `put_down_now`, `wait`. Required. `promptId` optional. |
+| `decision` | `choice`: a lower-case name. The app's list is `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`. Required. `promptId` optional: the `decisionId` of the push or card that was answered. `sleepId` and `category` are kept when the app sends them. |
 | `note` | `text`. Required. |
 | `status` | `kind`: `teething`, `sick`, `travel`, `regression`. Required. `details`: an object. |
 
@@ -214,6 +217,112 @@ The server reads that space as `+`, but a client library may not send it as you 
 A revoke that fails (Apple refuses, the network fails, a key is missing) is logged without
 the token, and the account is deleted all the same.
 
+## Nudges
+
+The server pushes four alerts from the plan (spec 8.1), also while the app is closed:
+
+| Kind | Point of the plan | Level | Category | Buttons in the app |
+|---|---|---|---|---|
+| `must_put_down` | `gradient.mustDownBy` | act | `PUT_DOWN` | Putting down, 10 more min, He's not tired |
+| `should_wake` | `gradient.shouldWakeBy` | attention | `WAKE` | Waking now, 10 more min, Let him sleep |
+| `must_wake` | `gradient.mustWakeBy` | act | `WAKE` | Waking now, 10 more min, Let him sleep |
+| `dream_feed` | `likely` of the `dream_feed` row | attention | `DREAM_FEED` | Feeding, Skip |
+
+Levels map to the push's `interruption-level`: act is `time-sensitive`, attention is `active`
+(info would be `passive`; the MVP has no info nudge). The server does not quiet anything at
+night: night mode is the app's own.
+
+**How it works.** Code: [`lib/nudges/`](lib/nudges).
+
+1. **A saved plan schedules the nudges** ([`sync.ts`](lib/nudges/sync.ts)). The planner calls
+   the listeners of `onPlanSaved`. For each point of the plan that is still to come there is
+   one `nudge` row and one [QStash](https://upstash.com/docs/qstash) message that calls
+   `POST /api/jobs/nudge` at that time with `{ "nudgeId": "…" }`.
+2. **A new plan replaces the pending nudges.** A nudge whose kind and time did not change
+   keeps its message. The others are cancelled in QStash and marked `cancelled`, and the new
+   points are published. The `nudge` row is the truth: a message that arrives for a row that
+   is not `pending` does nothing, so a cancel that fails is harmless. A nudge that has no
+   message (QStash was down, or its job died) gets one at the next sync.
+   A point of the past gets no nudge, with two exceptions. A point that passed in the last
+   90 seconds, while the plan was being made, fires at once. And a hard limit of what is
+   going on now (must wake of the sleep in progress, must put down of the sleep he should be
+   in) that the plan puts up to 2 hours in the past fires at once, if no alert of that kind
+   went for it yet.
+3. **At its time the job decides** ([`fire.ts`](lib/nudges/fire.ts)):
+   1. It claims the row, so two deliveries of one message send once. A claim left by a job
+      that died is taken over after two minutes; a delivery before that is answered 503.
+   2. It reads the log. A wake alert needs a sleep in progress; "put him down" needs none.
+   3. It applies the no-nag rules below.
+   4. For the three sleep points it **re-makes the plan first** (`replan(familyId, { kind:
+      "hard_limit", … })`), so the alert is right after hours without the app. If the new plan
+      keeps the time, the alert goes now. If it moves the point more than a minute later, no
+      alert goes now: the nudge of the new time sends it, without another re-plan. If the
+      point is gone, nothing is sent. If the planner fails, the alert goes with the stored
+      time. The dream feed is not re-planned.
+   5. It pushes to every device of the family that has an APNs token. A token Apple calls
+      unregistered is removed from the device.
+4. **An answer is handled at once** ([`decisions.ts`](lib/nudges/decisions.ts)). The app
+   writes each answer as a `decision` event. `ten_more` schedules the same prompt once more,
+   10 minutes after the answer. `let_sleep` cancels the pending should-wake prompts of that
+   sleep. Deleting the decision event (Undo) brings back what it had stopped, and takes back
+   the re-fire of a `ten_more`.
+
+**No-nag rules** (spec 8.1 rule 6, [`policy.ts`](lib/nudges/policy.ts)). They count per
+sleep for the wake alerts, per wake window for "put him down", per night for the dream feed,
+from what was really pushed and from the `decision` events:
+
+| Kind | Sends |
+|---|---|
+| `must_put_down` | At most 2. After `not_tired`: one more only. |
+| `should_wake` | 1, plus one re-fire after `ten_more`. None after `let_sleep`, none once `must_wake` went. |
+| `must_wake` | At most 2. After `let_sleep`: one reminder only. |
+| `dream_feed` | 1. None after `feeding` or `skip`. |
+
+Two alerts of one kind are at least 5 minutes apart. A job that runs more than 20 minutes
+late sends nothing.
+
+**The push.** One APNs request per device, `apns-push-type: alert`, `apns-priority: 10`,
+expiring after 30 minutes:
+
+```json
+{
+  "aps": {
+    "alert": { "title": "Wake him by 4:00", "body": "This protects the next nap and bedtime." },
+    "category": "WAKE",
+    "sound": "default",
+    "interruption-level": "active",
+    "thread-id": "lull",
+    "content-available": 1
+  },
+  "decisionId": "nap-2:should_wake_by",
+  "sleepId": "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11",
+  "kind": "should_wake"
+}
+```
+
+1. `decisionId` is `<plan row id>:<point>`, with the planner's names for the points
+   (`must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the
+   same point has the same id. The app writes it back as `promptId` on the `decision` event.
+2. `sleepId` is in wake alerts only: the sleep event that was in progress when the alert went.
+3. `content-available: 1` lets the app pull state when the push arrives.
+4. `apns-collapse-id` is `wake.<sleep event id>`, `down.<id of the last sleep that ended>` or
+   `dream.<id of the night's sleep>`. A newer alert about the same sleep replaces the older
+   one on the phone. Times in the title are in the family's time zone.
+
+**Without the variables** (QStash token and signing key, an APNs key, a public URL; see
+[Environment](#environment)) nothing is scheduled or sent, `POST /api/jobs/nudge` answers 503
+and `/api/health` reports `"push": "unconfigured"`. A preview deploy has no public URL of its
+own on purpose: it can see the production database, and must not schedule or send for it.
+
+`POST /api/jobs/nudge` checks the `Upstash-Signature` header: a JWT signed with
+`QSTASH_CURRENT_SIGNING_KEY` (or the next key, after a rotation), for this route's public
+URL and the SHA-256 of the body. It answers 200 for everything that is decided, with
+`{ "outcome": "sent" | "skipped" | "moved" | "failed" | "ignored" }`. It answers 503 so
+that QStash calls again (three times at most, after about 12 seconds, 2.5 minutes and
+30 minutes): with `"retry"` when APNs could not be reached, and with `"busy"` when another
+delivery holds the nudge and has not finished. The route may run for 60 seconds
+(`maxDuration`), because a hard-limit job waits for the re-plan.
+
 ## Database
 
 | Thing | Where |
@@ -221,6 +330,7 @@ the token, and the account is deleted all the same.
 | Tables (spec 5.5, without Invite and Attachment) | [`lib/db/schema.ts`](lib/db/schema.ts) |
 | SQL migrations | [`drizzle/`](drizzle) |
 | Event writes and the sync read | [`lib/events/store.ts`](lib/events/store.ts) |
+| Nudges: scheduling, the job, the no-nag rules | [`lib/nudges/`](lib/nudges) |
 
 Rules:
 
@@ -251,15 +361,26 @@ Rules:
 | `DATABASE_URL` | Postgres connection string for the app. On Neon: the pooled one. Without it the API answers 503. |
 | `DATABASE_URL_UNPOOLED` | Direct (not pooled) connection string, used only for migrations. On Vercel: set for **Production only**. |
 | `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. It is also the client id for Apple's token and revoke calls. |
-| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account. |
-| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. |
+| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account, and for pushes. |
+| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. Pushes are signed with the same key unless `APNS_KEY_ID` is set. |
 | `APPLE_PRIVATE_KEY` | The whole text of that key's `.p8` file, with the BEGIN and END lines. |
 | `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). |
+| `QSTASH_TOKEN`, `QSTASH_URL` | Upstash QStash: the token and the regional URL that comes with it. Set by the Upstash integration on Vercel. |
+| `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` | QStash's signing keys. Every call of `POST /api/jobs/nudge` is checked against them. |
+| `APNS_KEY_ID`, `APNS_PRIVATE_KEY` | Optional: a separate APNs key (Key ID and the text of its `.p8` file) of the same team. Set both or neither. |
+| `PUBLIC_BASE_URL` | Optional: the origin QStash calls back (`https://lull.family`). On Vercel production the project's production domain is used. |
 
-The last four are optional as a group. Without the three Apple key variables, or without
-`ENCRYPTION_KEY`, sign-in works and no refresh token is stored, so delete account cannot
-revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
+`APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `ENCRYPTION_KEY` are optional as a
+group. Without the three Apple key variables, or without `ENCRYPTION_KEY`, sign-in works and
+no refresh token is stored, so delete account cannot revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
 delete account then still removes the data and logs that it could not revoke.
+
+**Push.** By default pushes are signed with the Sign in with Apple key (`APPLE_TEAM_ID`,
+`APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`), so that key needs "Apple Push Notifications service
+(APNs)" turned on in the Apple developer account; one key can have both. The push topic is
+the first id of `APPLE_BUNDLE_ID`. Nudges need all of: `QSTASH_TOKEN`,
+`QSTASH_CURRENT_SIGNING_KEY`, an APNs key, and a public URL. Without one of them the server
+runs as before and sends no nudges.
 
 See [`.env.example`](.env.example). For `pnpm dev`, put the values in `.env.local`.
 
@@ -321,6 +442,13 @@ migrations applied) and a fixed clock.
    token checks themselves are the real code. Apple's token and revoke endpoints are
    replaced by a stand-in that records its calls.
 4. Tests cannot use the network: `fetch` throws.
+5. The nudge tests ([`test/e2e/nudges.test.ts`](test/e2e/nudges.test.ts)) run against a QStash
+   mock and an APNs sink ([`test/nudges-harness.ts`](test/nudges-harness.ts)). The mock answers
+   the QStash HTTP API and delivers due messages to the job route, signed as QStash signs. The
+   sink stands in for the HTTP/2 connection to Apple and checks the provider token. The
+   server's own QStash and APNs clients are the real code; the planner is scripted. Each
+   scenario writes a JSON transcript to `test-artifacts/nudges/` (not committed; CI keeps
+   them as the `server-scenario-transcripts` artifact).
 
 ## Deploy
 

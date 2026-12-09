@@ -1,0 +1,244 @@
+import { describe, expect, it } from "vitest";
+
+import { clock, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
+import { matchingPoint, planPoints, planRows, rowForSleep } from "./points";
+
+const t = (time: string) => `2026-12-08T${time}:00.000Z`;
+const at = (time: string) => new Date(t(time));
+
+/** A plan as the app's contract shows it (ios/API.md). */
+const PLAN = [
+  {
+    id: "nap-2",
+    kind: "nap",
+    earliest: t("14:45"),
+    likely: t("15:00"),
+    latest: t("15:10"),
+    hardLimit: t("16:30"),
+    why: "After a short morning nap.",
+    gradient: {
+      cueFrom: t("14:40"),
+      idealDown: t("15:00"),
+      mustDownBy: t("15:10"),
+      canWakeFrom: t("15:45"),
+      shouldWakeBy: t("16:15"),
+      mustWakeBy: t("16:30"),
+      ladder: [{ fromMin: 30, toMin: 45, effort: "real", steps: ["pause"], then: "get up" }],
+    },
+  },
+  {
+    id: "bedtime",
+    kind: "bedtime",
+    earliest: t("18:45"),
+    likely: t("19:00"),
+    latest: t("19:15"),
+    gradient: { mustDownBy: t("19:20") },
+  },
+  { id: "dream", kind: "dream_feed", earliest: t("22:00"), likely: t("22:30"), latest: t("23:00") },
+];
+
+describe("planPoints", () => {
+  it("takes the three gradient points of each sleep row and the dream feed, earliest first", () => {
+    expect(planPoints(planRows(PLAN))).toEqual([
+      { kind: "must_put_down", at: at("15:10"), rowId: "nap-2" },
+      { kind: "should_wake", at: at("16:15"), rowId: "nap-2" },
+      { kind: "must_wake", at: at("16:30"), rowId: "nap-2" },
+      { kind: "must_put_down", at: at("19:20"), rowId: "bedtime" },
+      { kind: "dream_feed", at: at("22:30"), rowId: "dream" },
+    ]);
+  });
+
+  it("reads the snake_case names of the data model too", () => {
+    const rows = planRows([
+      {
+        id: "nap-1",
+        kind: "nap",
+        likely: t("09:00"),
+        hard_limit: t("10:30"),
+        gradient: {
+          cue_from: t("08:40"),
+          must_down_by: t("09:10"),
+          should_wake_by: t("10:15"),
+          must_wake_by: t("10:30"),
+        },
+      },
+    ]);
+
+    expect(rows[0]).toMatchObject({ hardLimit: at("10:30"), cueFrom: at("08:40") });
+    expect(planPoints(rows).map((point) => [point.kind, point.at])).toEqual([
+      ["must_put_down", at("09:10")],
+      ["should_wake", at("10:15")],
+      ["must_wake", at("10:30")],
+    ]);
+  });
+
+  it("gives no nudge for a missing point, and none for a dream feed's gradient", () => {
+    const rows = planRows([
+      { id: "nap-1", kind: "nap", likely: t("09:00"), gradient: { shouldWakeBy: t("10:15") } },
+      { id: "nap-2", kind: "nap", likely: t("13:00") },
+      { id: "dream", kind: "dream_feed", gradient: { mustWakeBy: t("23:00") } },
+    ]);
+
+    expect(planPoints(rows)).toEqual([{ kind: "should_wake", at: at("10:15"), rowId: "nap-1" }]);
+  });
+
+  it.each([
+    ["not a list", { rows: [] }],
+    ["null", null],
+    ["a list of things that are not rows", [null, "nap", 3, []]],
+  ])("reads %s as a plan without points", (_name, value) => {
+    expect(planPoints(planRows(value))).toEqual([]);
+  });
+
+  it("skips a time that is not an ISO time, and keeps the row's other points", () => {
+    const rows = planRows([
+      {
+        id: "nap-1",
+        kind: "nap",
+        likely: "soon",
+        gradient: {
+          mustDownBy: 1796742000,
+          shouldWakeBy: "2026-13-45T99:00:00Z",
+          mustWakeBy: t("10:30"),
+        },
+      },
+    ]);
+
+    expect(planPoints(rows)).toEqual([{ kind: "must_wake", at: at("10:30"), rowId: "nap-1" }]);
+  });
+
+  it("names a row without an id by its place in the plan", () => {
+    const rows = planRows([
+      { kind: "nap", gradient: { mustWakeBy: t("10:30") } },
+      { id: "", kind: "nap" },
+    ]);
+
+    expect(rows.map((row) => row.id)).toEqual(["row-0", "row-1"]);
+  });
+});
+
+describe("rowForSleep", () => {
+  const rows = planRows(PLAN);
+  const sleepAt = (time: string) => ({ id: "sleep-1", startAt: at(time) });
+
+  it("takes the row the planner tied to the sleep event, wherever its window is", () => {
+    const tied = planRows([
+      { id: "nap-2", kind: "nap", likely: t("15:00"), sleepEventId: "sleep-0" },
+      { id: "nap-3", kind: "nap", likely: t("17:30"), sleepEventId: "sleep-1" },
+    ]);
+
+    expect(rowForSleep(tied, sleepAt("15:00"))?.id).toBe("nap-3");
+    // A row tied to another sleep is never this sleep's row.
+    expect(rowForSleep(tied.slice(0, 1), sleepAt("15:00"))).toBeUndefined();
+  });
+
+  it("finds the row whose put-down window holds the sleep's start", () => {
+    expect(rowForSleep(rows, sleepAt("14:50"))?.id).toBe("nap-2");
+    expect(rowForSleep(rows, sleepAt("19:05"))?.id).toBe("bedtime");
+  });
+
+  it("allows 2 hours before the first cue and 1 hour after the must-put-down time", () => {
+    expect(rowForSleep(rows, sleepAt("12:40"))?.id).toBe("nap-2");
+    expect(rowForSleep(rows, sleepAt("12:39"))).toBeUndefined();
+    expect(rowForSleep(rows, sleepAt("16:10"))?.id).toBe("nap-2");
+    // 16:11 is past the nap's window, and bedtime's opens at 16:45.
+    expect(rowForSleep(rows, sleepAt("16:11"))).toBeUndefined();
+  });
+
+  it("picks the nearest row when two windows hold the start, and never the dream feed", () => {
+    const close = planRows([
+      { id: "nap-2", kind: "nap", earliest: t("15:00"), likely: t("15:00"), latest: t("15:00") },
+      { id: "nap-3", kind: "nap", earliest: t("17:00"), likely: t("17:00"), latest: t("17:00") },
+      {
+        id: "dream",
+        kind: "dream_feed",
+        earliest: t("15:50"),
+        likely: t("15:50"),
+        latest: t("15:50"),
+      },
+    ]);
+
+    expect(rowForSleep(close, sleepAt("15:55"))?.id).toBe("nap-2");
+    expect(rowForSleep(close, sleepAt("16:05"))?.id).toBe("nap-3");
+  });
+});
+
+describe("matchingPoint", () => {
+  const points = planPoints(planRows(PLAN));
+
+  it("finds the same kind on the same row, wherever the planner moved it", () => {
+    expect(
+      matchingPoint(points, { kind: "must_wake", rowId: "nap-2", fireAt: at("15:30") }),
+    ).toEqual({ kind: "must_wake", at: at("16:30"), rowId: "nap-2" });
+  });
+
+  it("falls back to the nearest point of the kind when the row has a new id", () => {
+    expect(
+      matchingPoint(points, { kind: "must_put_down", rowId: "old-id", fireAt: at("18:50") }),
+    ).toMatchObject({ rowId: "bedtime" });
+    expect(
+      matchingPoint(points, { kind: "must_put_down", rowId: null, fireAt: at("15:00") }),
+    ).toMatchObject({
+      rowId: "nap-2",
+    });
+  });
+
+  it("finds nothing when the kind is gone or more than 3 hours away", () => {
+    expect(
+      matchingPoint(points, { kind: "should_wake", rowId: "bedtime", fireAt: at("19:20") }),
+    ).toBeUndefined();
+    expect(
+      matchingPoint(points, { kind: "must_wake", rowId: "nap-2", fireAt: at("12:00") }),
+    ).toBeUndefined();
+    expect(
+      matchingPoint([], { kind: "must_wake", rowId: "nap-2", fireAt: at("16:30") }),
+    ).toBeUndefined();
+  });
+});
+
+describe("prompt ids", () => {
+  it("names the row and the planner's point, and reads back", () => {
+    expect(promptIdOf("nap-2", "should_wake")).toBe("nap-2:should_wake_by");
+    expect(promptIdOf("nap-2", "must_put_down")).toBe("nap-2:must_down_by");
+    expect(promptIdOf("nap-2", "must_wake")).toBe("nap-2:must_wake_by");
+    expect(promptIdOf("dream-feed", "dream_feed")).toBe("dream-feed:dream_feed");
+    expect(parsePromptId("nap-2:should_wake_by")).toEqual({ rowId: "nap-2", kind: "should_wake" });
+    expect(parsePromptId("a:b:must_down_by")).toEqual({ rowId: "a:b", kind: "must_put_down" });
+  });
+
+  it.each([undefined, 7, "", "nap-2", ":must_wake_by", "nap-2:can_wake_from", "decision-card-1"])(
+    "does not read %j as one of ours",
+    (value) => {
+      expect(parsePromptId(value)).toBeUndefined();
+    },
+  );
+});
+
+describe("the words of a nudge", () => {
+  it("writes the clock like the app: 12-hour, no am or pm, in the family's zone", () => {
+    expect(clock(at("16:00"), "UTC")).toBe("4:00");
+    expect(clock(at("00:05"), "UTC")).toBe("12:05");
+    expect(clock(at("12:30"), "UTC")).toBe("12:30");
+    expect(clock(at("16:00"), "Europe/Amsterdam")).toBe("5:00");
+    expect(clock(at("16:00"), "Asia/Kolkata")).toBe("9:30");
+  });
+
+  it("uses the app's own words for each kind", () => {
+    expect(nudgeCopy("must_put_down", at("15:10"), "UTC")).toEqual({
+      title: "Put him down now",
+      body: "He is past the ideal window.",
+    });
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC")).toEqual({
+      title: "Wake him by 4:15",
+      body: "This protects the next nap and bedtime.",
+    });
+    expect(nudgeCopy("must_wake", at("16:30"), "UTC")).toEqual({
+      title: "Wake him now",
+      body: "Lights up, sleep sack off, diaper, talk.",
+    });
+    expect(nudgeCopy("dream_feed", at("22:30"), "UTC")).toEqual({
+      title: "Dream feed window",
+      body: "Time for the dream feed?",
+    });
+  });
+});

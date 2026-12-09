@@ -77,6 +77,7 @@ async function fillEveryTable(db: Db, session: Session): Promise<void> {
     .values({ babyId, rows: [], trigger: "event", status: "fresh" })
     .returning();
   await db.insert(nudge).values({
+    babyId,
     planId: storedPlan!.id,
     fireAt: new Date("2026-12-08T15:00:00Z"),
     kind: "must_wake",

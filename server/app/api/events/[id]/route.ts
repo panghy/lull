@@ -1,4 +1,5 @@
 import { authedRoute } from "@/lib/auth/session";
+import { emitEventsWritten } from "@/lib/events/hooks";
 import { deleteEvent, patchEvent } from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
@@ -17,7 +18,9 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
   const id = eventId(params);
   const patch = parseEventPatch(await readJson(request));
   if (!patch.ok) throw badRequest(patch.message);
-  return json({ event: eventJson(await patchEvent(db, session, id, patch.value, now)) });
+  const event = await patchEvent(db, session, id, patch.value, now);
+  await emitEventsWritten({ familyId: session.familyId, events: [event] });
+  return json({ event: eventJson(event) });
 });
 
 /**
@@ -32,5 +35,7 @@ export const DELETE = authedRoute<Params>(async (request, { db, session, now }, 
   if (raw !== undefined && !clientTime) {
     throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
   }
-  return json({ event: eventJson(await deleteEvent(db, session, id, clientTime, now)) });
+  const event = await deleteEvent(db, session, id, clientTime, now);
+  await emitEventsWritten({ familyId: session.familyId, events: [event] });
+  return json({ event: eventJson(event) });
 });
