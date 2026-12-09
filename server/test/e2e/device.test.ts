@@ -182,11 +182,12 @@ describe("PATCH /api/device", () => {
     it.skipIf(!process.env.TEST_DATABASE_URL)(
       "makes delete account wait for a device update of the same member that is under way",
       async () => {
-        // The exact interleaving that used to deadlock, held in place with a row lock:
-        // the device update has locked its first row and waits for the second, while delete
-        // account has removed the member and is working through the device rows the other
-        // way round. The update's lock on the member row keeps the delete from starting on
-        // the device rows at all.
+        // The interleaving that used to deadlock, held in place by a row lock taken here.
+        // The device update locks device rows by id and is made to wait on its first one.
+        // Without the fix, delete account meanwhile removes the member and locks the device
+        // rows oldest first: it gets the other row and then waits on the same one. Once the
+        // row is free, the update takes it and each waits for the other. With the fix, the
+        // update holds a lock on the member row, so the delete never reaches the device rows.
         const waiting = async () => {
           const result = await ctx.db.execute(sql`
             SELECT count(*)::int AS n FROM pg_stat_activity

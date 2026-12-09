@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { sql } from "drizzle-orm";
@@ -30,6 +30,30 @@ describe("migrations", () => {
     const pending = await generateMigration(snapshot, generateDrizzleJson(schema, snapshot.id));
 
     expect(pending, "run `pnpm db:generate` and commit the new migration").toEqual([]);
+  });
+
+  it("are listed in the order they were made, each later than the one before", () => {
+    // Drizzle applies a migration only when its time in the journal is later than the last
+    // one it applied. A migration from a branch that was made before the newest migration on
+    // main, and merged after it, would be skipped without an error, and production would
+    // miss its tables or columns. After a rebase, delete your migration, its snapshot and
+    // its journal entry, and run `pnpm db:generate` again.
+    const journal = JSON.parse(
+      readFileSync(path.join(MIGRATIONS_FOLDER, "meta", "_journal.json"), "utf8"),
+    ) as { entries: { idx: number; when: number; tag: string }[] };
+
+    expect(journal.entries.length).toBeGreaterThan(0);
+    journal.entries.forEach((entry, position) => {
+      expect(entry.idx, entry.tag).toBe(position);
+      expect(entry.tag.slice(0, 4), entry.tag).toBe(String(position).padStart(4, "0"));
+      expect(existsSync(path.join(MIGRATIONS_FOLDER, `${entry.tag}.sql`)), entry.tag).toBe(true);
+      if (position > 0) {
+        expect(
+          entry.when,
+          `${entry.tag} must be later than the migration before it`,
+        ).toBeGreaterThan(journal.entries[position - 1]!.when);
+      }
+    });
   });
 });
 
