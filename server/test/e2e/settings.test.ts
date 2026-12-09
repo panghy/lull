@@ -1,0 +1,383 @@
+/**
+ * Settings (spec 5.2): the family's OpenRouter key, credit left, the model with its
+ * tool-support check, the reasoning level, today's cost and the call log.
+ */
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { family, llmCall, modelPrice } from "@/lib/db/schema";
+
+import { countRows, request, setupApi } from "../harness";
+import { calls, say, VALID_KEY } from "../openrouter-mock";
+import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
+
+const SHORTLIST = [
+  { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5" },
+  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+  { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+];
+
+describe("settings", () => {
+  const ctx = setupApi();
+  const get = (token: string) => request("GET", "/api/settings", { token });
+  const putKey = (token: string, key: unknown) =>
+    request("PUT", "/api/settings/key", { token, body: { key } });
+  const patch = (token: string, body: unknown) =>
+    request("PATCH", "/api/settings", { token, body });
+
+  it("starts with the default model, medium reasoning and no key", async () => {
+    const session = await ctx.signIn();
+
+    const res = await get(session.token);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      model: "anthropic/claude-sonnet-5.5",
+      reasoning: "medium",
+      todayCostUsd: 0,
+      toolSupport: true,
+      shortlist: SHORTLIST,
+    });
+    // No key: nothing to ask OpenRouter about.
+    expect(ctx.openrouter.requests).toEqual(["GET /models"]);
+  });
+
+  it("checks a key with OpenRouter, stores it encrypted and shows only its end", async () => {
+    const session = await ctx.signIn();
+
+    const res = await putKey(session.token, `  ${VALID_KEY}\n`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ keyMasked: "sk-or-…abcd", creditLeftUsd: 4.37 });
+    expect(JSON.stringify(res.body)).not.toContain(VALID_KEY);
+    const [row] = await ctx.db.select().from(family).where(eq(family.id, session.family.id));
+    expect(row!.openrouterKeyEncrypted).toMatch(/^v1\./);
+    expect(row!.openrouterKeyEncrypted).not.toContain("sk-or");
+    // Sealed for this family: it opens with this family's context only.
+    expect(
+      ctx.secrets.decrypt(
+        row!.openrouterKeyEncrypted!,
+        `family:${session.family.id}:openrouter_key`,
+      ),
+    ).toBe(VALID_KEY);
+    expect(() =>
+      ctx.secrets.decrypt(row!.openrouterKeyEncrypted!, "family:other:openrouter_key"),
+    ).toThrow();
+    // No route sends the key back.
+    for (const path of ["/api/settings", "/api/sync", "/api/debug/calls", "/api/plan"]) {
+      const body = JSON.stringify((await request("GET", path, { token: session.token })).body);
+      expect(body, path).not.toContain(VALID_KEY);
+    }
+    expect(
+      (await request("GET", "/api/sync", { token: session.token })).body.family.hasOpenRouterKey,
+    ).toBe(true);
+  });
+
+  it("refuses a key OpenRouter does not accept, and stores nothing", async () => {
+    const session = await ctx.signIn();
+
+    const res = await putKey(session.token, "sk-or-v1-wrong-000000000000000000000000000000000");
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual({
+      code: "invalid_key",
+      message: "OpenRouter does not accept this key.",
+    });
+    const [row] = await ctx.db.select().from(family);
+    expect(row!.openrouterKeyEncrypted).toBeNull();
+  });
+
+  it("refuses text that cannot be a key without asking OpenRouter", async () => {
+    const session = await ctx.signIn();
+
+    for (const key of ["", "short", "has spaces in the middle of the key", "x".repeat(301)]) {
+      expect((await putKey(session.token, key)).body.error.code, key).toBe("invalid_key");
+    }
+    expect((await putKey(session.token, 42)).status).toBe(400);
+    expect(ctx.openrouter.requests).toEqual([]);
+  });
+
+  it("answers 503 when OpenRouter cannot be reached, and keeps the old key", async () => {
+    const session = await ctx.signIn();
+    await putKey(session.token, VALID_KEY);
+    const [before] = await ctx.db.select().from(family);
+    ctx.openrouter.keys.set("sk-or-v1-other-0000000000000000000000000000wxyz", {
+      limitRemaining: 1,
+    });
+
+    ctx.openrouter.lookupsFail = "network";
+    const down = await putKey(session.token, "sk-or-v1-other-0000000000000000000000000000wxyz");
+    ctx.openrouter.lookupsFail = 500;
+    const error = await putKey(session.token, "sk-or-v1-other-0000000000000000000000000000wxyz");
+
+    expect(down.status).toBe(503);
+    expect(down.body.error.code).toBe("openrouter_unavailable");
+    expect(error.body.error.code).toBe("openrouter_unavailable");
+    const [after] = await ctx.db.select().from(family);
+    expect(after!.openrouterKeyEncrypted).toBe(before!.openrouterKeyEncrypted);
+  });
+
+  it("answers 503 when the server has no encryption key", async () => {
+    const session = await ctx.signIn();
+    ctx.useDeps({ secrets: undefined });
+
+    const res = await putKey(session.token, VALID_KEY);
+
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("encryption_unavailable");
+    expect((await ctx.db.select().from(family))[0]!.openrouterKeyEncrypted).toBeNull();
+  });
+
+  it("shows the account's credit for a key without a limit of its own", async () => {
+    const session = await ctx.signIn();
+    ctx.openrouter.keys.set(VALID_KEY, { limitRemaining: null });
+
+    const res = await putKey(session.token, VALID_KEY);
+
+    expect(res.body.creditLeftUsd).toBe(7.5);
+    // When OpenRouter will not say, the field is left out.
+    ctx.openrouter.credits = null;
+    expect((await get(session.token)).body.creditLeftUsd).toBeUndefined();
+    expect((await get(session.token)).body.keyMasked).toBe("sk-or-…abcd");
+  });
+
+  it("still answers when OpenRouter is down: the credit is left out", async () => {
+    const session = await ctx.signIn();
+    await putKey(session.token, VALID_KEY);
+    ctx.openrouter.lookupsFail = "network";
+
+    const res = await get(session.token);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      keyMasked: "sk-or-…abcd",
+      model: "anthropic/claude-sonnet-5.5",
+      toolSupport: true,
+    });
+    expect(res.body.creditLeftUsd).toBeUndefined();
+  });
+
+  it("changes the model and the reasoning level", async () => {
+    const session = await ctx.signIn();
+
+    const res = await patch(session.token, { model: "google/gemini-3.8-flash", reasoning: "off" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      model: "google/gemini-3.8-flash",
+      reasoning: "off",
+      toolSupport: true,
+    });
+    expect((await get(session.token)).body).toMatchObject({
+      model: "google/gemini-3.8-flash",
+      reasoning: "off",
+    });
+    expect((await patch(session.token, { reasoning: "high" })).body).toMatchObject({
+      model: "google/gemini-3.8-flash",
+      reasoning: "high",
+    });
+  });
+
+  it("allows any OpenRouter model and warns when it has no tool support", async () => {
+    const session = await ctx.signIn();
+
+    const res = await patch(session.token, { model: "test/no-tools" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ model: "test/no-tools", toolSupport: false });
+  });
+
+  it("refuses a model id OpenRouter does not have, and bad values", async () => {
+    const session = await ctx.signIn();
+
+    const typo = await patch(session.token, { model: "anthropic/claude-sonet" });
+
+    expect(typo.status).toBe(400);
+    expect(typo.body.error.code).toBe("unknown_model");
+    expect((await patch(session.token, { reasoning: "extreme" })).status).toBe(400);
+    expect((await patch(session.token, {})).status).toBe(400);
+    expect((await patch(session.token, { model: "x", key: "y" })).status).toBe(400);
+    expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.5");
+  });
+
+  it("accepts a model it cannot check while the model list is unknown", async () => {
+    const session = await ctx.signIn();
+    ctx.openrouter.lookupsFail = 503;
+
+    const res = await patch(session.token, { model: "someone/new-model" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.model).toBe("someone/new-model");
+    expect(res.body.toolSupport).toBeUndefined();
+  });
+
+  it("fetches the model list at most once a day", async () => {
+    const session = await ctx.signIn();
+    await get(session.token);
+    await get(session.token);
+    await patch(session.token, { model: "openai/gpt-6.1-sol" });
+    expect(ctx.openrouter.requests.filter((r) => r === "GET /models")).toHaveLength(1);
+    expect(await ctx.db.select().from(modelPrice)).toHaveLength(5);
+
+    await ctx.advance(25 * 3_600_000);
+    ctx.openrouter.models.push({ id: "new/model" });
+    await get(session.token);
+
+    expect(ctx.openrouter.requests.filter((r) => r === "GET /models")).toHaveLength(2);
+    expect(await ctx.db.select().from(modelPrice)).toHaveLength(6);
+  });
+
+  it("needs a signed-in device", async () => {
+    expect((await request("GET", "/api/settings")).status).toBe(401);
+    expect((await request("PUT", "/api/settings/key", { body: { key: VALID_KEY } })).status).toBe(
+      401,
+    );
+    expect((await request("GET", "/api/debug/calls")).status).toBe(401);
+  });
+});
+
+describe("the call log", () => {
+  const ctx = setupApi();
+  const NAP = [row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday nap.")];
+
+  it("saves tokens, cost, latency, tools and the outcome of every call", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script({
+      calls: [plan(NAP), reply("ok")],
+      usage: { prompt_tokens: 2100, completion_tokens: 320, reasoning_tokens: 96, cost: 0.0123 },
+    });
+    await push(session.token, [event("sleep", at("09:30"), {}, at("11:00"))]);
+
+    const [call] = await ctx.db.select().from(llmCall);
+    expect(call).toMatchObject({
+      familyId: session.family.id,
+      memberId: session.member.id,
+      purpose: "plan",
+      model: "anthropic/claude-sonnet-5.5",
+      reasoning: "medium",
+      promptTokens: 2100,
+      completionTokens: 320,
+      reasoningTokens: 96,
+      costUsd: "0.012300",
+      estimated: false,
+      outcome: "ok",
+      generationId: "gen-1",
+      toolCalls: ["update_plan", "reply"],
+      validation: "ok",
+    });
+    expect(call!.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("estimates the cost from the cached prices when the answer has none", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script({
+      text: "Hello.",
+      usage: { prompt_tokens: 1000, completion_tokens: 200, cost: null },
+    });
+
+    await request("POST", "/api/chat", { token: session.token, body: { text: "hi" } });
+
+    const [call] = await ctx.db.select().from(llmCall);
+    // 1000 x 0.000002 + 200 x 0.00001
+    expect(call).toMatchObject({ costUsd: "0.004000", estimated: true, purpose: "chat" });
+  });
+
+  it("adds up today's cost in the family's time zone", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    const hello = async () => {
+      ctx.openrouter.script({ text: "Hello.", usage: { cost: 0.01 } });
+      await request("POST", "/api/chat", { token, body: { text: "hi" } });
+    };
+
+    // 23:30 in New York on the 7th, then 00:30 and 09:00 on the 8th.
+    ctx.setNow(utc("23:30", -1));
+    await hello();
+    expect((await request("GET", "/api/settings", { token })).body.todayCostUsd).toBe(0.01);
+    ctx.setNow(utc("00:30"));
+    await hello();
+    ctx.setNow(utc("09:00"));
+    await hello();
+
+    expect((await request("GET", "/api/settings", { token })).body.todayCostUsd).toBe(0.02);
+  });
+
+  it("lists the last 50 calls, newest first, without the key or the messages", async () => {
+    const session = await ctx.signInReady();
+    const other = await ctx.signInReady({ sub: "apple-sub-2" });
+    ctx.setNow(utc("08:00"));
+    ctx.openrouter.respond = () => say("Hello.");
+    for (let i = 0; i < 52; i += 1) {
+      await ctx.advance(1_000);
+      await request("POST", "/api/chat", {
+        token: session.token,
+        body: { text: `secret message ${i}` },
+      });
+    }
+    ctx.openrouter.respond = undefined;
+    ctx.openrouter.script({ fail: "timeout" });
+    await ctx.advance(1_000);
+    await request("POST", "/api/chat", { token: session.token, body: { text: "one more" } });
+
+    const res = await request("GET", "/api/debug/calls", { token: session.token });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(50);
+    expect(res.body[0]).toEqual({
+      id: expect.any(String),
+      createdAt: ctx.now().toISOString(),
+      purpose: "chat",
+      model: "anthropic/claude-sonnet-5.5",
+      reasoning: "medium",
+      promptTokens: null,
+      completionTokens: null,
+      reasoningTokens: null,
+      totalTokens: null,
+      costUsd: null,
+      estimated: false,
+      latencyMs: expect.any(Number),
+      outcome: "timeout",
+      tools: [],
+      validation: null,
+    });
+    expect(
+      res.body.find((call: any) => call.purpose === "chat" && call.outcome === "ok"),
+    ).toMatchObject({
+      totalTokens: 1350,
+      costUsd: 0.0039,
+      tools: [],
+      validation: "ok",
+    });
+    // The extra call that folded old chat turns away is in the log too.
+    expect(res.body.filter((call: any) => call.purpose === "compact")).toHaveLength(1);
+    const text = JSON.stringify(res.body);
+    expect(text).not.toContain("sk-or");
+    expect(text).not.toContain("secret message");
+    // Another family sees only its own calls.
+    expect((await request("GET", "/api/debug/calls", { token: other.token })).body).toEqual([]);
+  });
+
+  it("removes the calls and the planner's state with the account", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(plan(NAP), reply("ok")));
+    await push(session.token, [event("sleep", at("09:30"), {}, at("11:00"))]);
+    expect(await countRows(ctx.db)).toMatchObject({
+      llm_call: 1,
+      plan: 1,
+      planner_state: 1,
+      chat_message: 6,
+    });
+
+    await request("DELETE", "/api/account", { token: session.token });
+
+    const counts = await countRows(ctx.db);
+    delete counts.model_price;
+    expect(
+      Object.values(counts).every((n) => n === 0),
+      JSON.stringify(counts),
+    ).toBe(true);
+  });
+});

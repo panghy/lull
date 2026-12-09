@@ -42,6 +42,8 @@ describe("GET /api/sync", () => {
       events: [],
       cursor: "0",
       hasMore: false,
+      update: { activeStatuses: [] },
+      serverTime: "2026-12-08T12:00:00.000Z",
     });
   });
 

@@ -76,6 +76,8 @@ describe("POST /api/events", () => {
           }),
         },
       ],
+      // No key yet: there is no plan to send.
+      update: { activeStatuses: [] },
     });
     expect(await countRows(ctx.db)).toMatchObject({ event: 2 });
   });
@@ -700,6 +702,7 @@ describe("PATCH /api/events/:id", () => {
         updatedAt: "2026-12-08T12:10:00.000Z",
         deletedAt: null,
       },
+      update: { activeStatuses: [] },
     });
   });
 
