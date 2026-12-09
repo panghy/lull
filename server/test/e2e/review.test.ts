@@ -209,6 +209,30 @@ describe("S1: repair and drop are counted per call", () => {
     expect(validation).toEqual(["log_event: repair", "log_event: dropped", "ok"]);
   });
 
+  it("gives a new call its own repair turn in the step where another call is dropped", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:00"));
+    const badMorning = tool("log_event", napArgs("2026-12-08T09:00:00", "2026-12-08T10:00:00"));
+    const badNoon = tool("log_event", napArgs("2026-12-08T13:00:00", "2026-12-08T14:00:00"));
+    ctx.openrouter.script(
+      calls(badMorning),
+      // The first call fails a second time; the second call is new and fails for the first time.
+      calls(badMorning, badNoon),
+      calls(tool("log_event", napArgs(at("13:00"), at("14:00"))), reply("Logged one nap.")),
+    );
+
+    await chat(session.token, "he napped 9 to 10 and 1 to 2");
+
+    const results = ctx.openrouter.chats[2]!.body.messages.slice(-2).map((m) =>
+      JSON.parse(m.content!),
+    );
+    expect(results.map((r) => (r.dropped ? "dropped" : r.repair ? "repair" : "ok"))).toEqual([
+      "dropped",
+      "repair",
+    ]);
+    expect(await ctx.db.select().from(eventTable)).toHaveLength(1);
+  });
+
   it("saves every fact of an onboarding answer turn when several calls need a repair", async () => {
     const session = await ctx.signInReady();
     const six = ["Wake-up?", "Bedtime?", "Naps?"].map((text) => ({ text, options: ["A", "B"] }));
