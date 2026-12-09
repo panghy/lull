@@ -307,6 +307,26 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(titles()).toEqual(["Wake him now"]);
   });
 
+  it("sends once when the re-plan takes longer than a claim lasts", async () => {
+    const { token, familyId } = await parent();
+    ctx.setNow(t("14:00"));
+    await log(token, "sleep", t("14:00"));
+    await savePlan(familyId, [nap("nap-2", "14:00", { mustWakeBy: "15:15" })]);
+
+    // The model answers after two and a half minutes. By then the claim of the job looks
+    // dead to the sync of the new plan, which gives the nudge a new message.
+    fakePlanner.onReplan = () => ctx.setNow("2026-12-08T15:17:30.000Z");
+    const [slow, second] = await nudges.advanceTo(t("15:15"));
+
+    // The slow job has stepped back, and the new message sends.
+    expect(slow!.body).toEqual({ outcome: "ignored" });
+    expect(second!.body).toMatchObject({ outcome: "sent" });
+    expect(titles()).toEqual(["Wake him now"]);
+    await nudges.advanceTo(t("16:00"));
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(fakePlanner.replans).toHaveLength(1);
+  });
+
   it("sends the alert with the stored time when the re-plan fails or changes nothing", async () => {
     const { token, familyId } = await parent();
     ctx.setNow(t("14:00"));

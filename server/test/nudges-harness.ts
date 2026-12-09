@@ -301,7 +301,8 @@ export function setupNudges(
         }
         responses.push(await nudges.deliver(next));
       }
-      ctx.setNow(new Date(target).toISOString());
+      // A scripted slow call may have moved the clock past the target already.
+      ctx.setNow(new Date(Math.max(target, ctx.now().getTime())).toISOString());
       return responses;
     },
   } as NudgeTestContext;

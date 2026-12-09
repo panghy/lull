@@ -83,14 +83,18 @@ export async function fireNudge(nudgeId: string): Promise<FireResult> {
     return { outcome: other?.status === "firing" ? "busy" : "ignored" };
   }
 
+  // The time of this job's claim. Only the job that holds the claim may change the row.
+  const claim = { at: now };
   try {
-    return await fire(db, services, claimed, now);
+    return await fire(db, services, claimed, claim);
   } catch (error) {
     // Give the claim back, so QStash's next try is not locked out for two minutes.
     await db
       .update(nudge)
       .set({ status: "pending", claimedAt: null })
-      .where(and(eq(nudge.id, claimed.id), eq(nudge.status, "firing")));
+      .where(
+        and(eq(nudge.id, claimed.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)),
+      );
     throw error;
   }
 }
@@ -99,9 +103,9 @@ async function fire(
   db: Db,
   services: NudgeServices,
   row: NudgeRecord,
-  startedAt: Date,
+  claim: { at: Date },
 ): Promise<FireResult> {
-  let now = startedAt;
+  let now = claim.at;
   const finish = async (status: "skipped" | "moved" | "failed", detail: string): Promise<void> => {
     await db.update(nudge).set({ status, detail }).where(eq(nudge.id, row.id));
   };
@@ -155,6 +159,15 @@ async function fire(
       // The model took its time. "Now" is when the plan came back, as it was for the sync
       // that ran when the plan was saved: both must agree on whether the point has moved.
       now = getDeps().now();
+      // A re-plan that took longer than a claim lasts: another delivery, or the sync of the
+      // new plan, may have taken the nudge. Then that one sends, and this job stops here.
+      const [mine] = await db
+        .update(nudge)
+        .set({ claimedAt: now })
+        .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)))
+        .returning({ id: nudge.id });
+      if (!mine) return { outcome: "ignored" };
+      claim.at = now;
       checked = await check();
       if ("skip" in checked) return skip(checked.skip);
     }
