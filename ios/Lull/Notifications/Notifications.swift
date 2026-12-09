@@ -171,9 +171,14 @@ final class DeviceRegistrar {
 
     init(api: APIClient, build: String? = nil) {
         self.api = api
-        let info = Bundle.main.infoDictionary
-        bundleBuild = build ?? "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
+        bundleBuild = build ?? Self.bundleBuild()
         self.build = bundleBuild
+    }
+
+    /// "1.0 (42)": the version and the build number, as the server stores `appBuild`.
+    static func bundleBuild() -> String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "0") (\(info?["CFBundleVersion"] as? String ?? "0"))"
     }
 
     /// Tells the server which tools this build can run, before any push token exists. Once per account;

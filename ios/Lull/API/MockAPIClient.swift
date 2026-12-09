@@ -184,7 +184,9 @@ final class MockAPIClient: APIClient {
     private(set) var lastSignIn: SignInBody?
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try check()
-        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone)
+        let device = SignInDevice(appBuild: DeviceRegistrar.bundleBuild())
+        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone, device: device)
+        lastDevice = DeviceInfo(appBuild: device.appBuild) // the sign-in registers the device, with its manifest
         return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby)
     }
 

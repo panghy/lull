@@ -82,8 +82,12 @@ final class HTTPAPIClient: APIClient {
     let session: URLSession
     let tokenProvider: () -> String?
 
-    init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?) {
-        self.base = base; self.session = session; self.tokenProvider = tokenProvider
+    /// "1.0 (42)": goes in the device block of the sign-in.
+    let appBuild: String
+
+    init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?,
+         appBuild: String = DeviceRegistrar.bundleBuild()) {
+        self.base = base; self.session = session; self.tokenProvider = tokenProvider; self.appBuild = appBuild
     }
 
     /// A call that waits for a model (the first plan, the onboarding questions) can take a minute.
@@ -130,7 +134,8 @@ final class HTTPAPIClient: APIClient {
     }
 
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
-        try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone))
+        try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone,
+                                                           device: SignInDevice(appBuild: appBuild)))
     }
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         var q: [URLQueryItem] = []
@@ -207,6 +212,16 @@ struct SignInBody: Encodable, Equatable {
     var nonce: String?
     var authorizationCode: String?
     var timeZone: String?
+    var device: SignInDevice?
+}
+
+/// The `device` block of the sign-in: what this install is and which tools it can run. A phone that signs in to a
+/// family that already has a baby goes straight to Home and never runs onboarding, so the manifest travels here.
+/// The push token comes later, when the parent allows notifications.
+struct SignInDevice: Encodable, Equatable {
+    var platform = "iphone"
+    var appBuild: String
+    var toolManifest = DeviceInfo.supportedTools
 }
 
 struct AnyEncodable: Encodable {

@@ -11,7 +11,7 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 
 | App call | Route | Notes |
 |---|---|---|
-| Sign in | `POST /auth/apple` `{ identityToken, nonce?, authorizationCode?, timeZone? }` | The app reads `token` and `member.id`. |
+| Sign in | `POST /auth/apple` `{ identityToken, nonce?, authorizationCode?, timeZone?, device }` | The app reads `token`, `member.id` and `baby`. `device` is `{ platform, appBuild, toolManifest }` (no push token yet), so a phone that goes straight to Home gets the planner's tools. |
 | Pull | `GET /sync?since=<cursor>&limit=500` | `{ family, baby, events, cursor, hasMore }`. |
 | Push | `POST /events` `{ events: [1 to 500] }` | `{ results: [{ id, status, event?, error? }] }`. |
 | Baby | `PATCH /baby` `{ name, birthDate, dueDate, feedingTypes }` | `{ baby }`. Used by onboarding. `birthDate` and `dueDate` are calendar days (`YYYY-MM-DD`) in the phone's calendar; `feedingTypes` is any of `breast`, `formula`, `solids`. The app writes the dates with a Gregorian calendar in the phone's time zone, whatever calendar the phone uses, and sends `dueDate: null` when there is none (it clears a saved one). |
@@ -96,8 +96,8 @@ sends `endAt: null` for an event with no end. A `409 stale` brings the stored ev
 release build), `platform: "iphone"`, `appBuild` (`1.0 (42)`) and `toolManifest`. The token and its environment are left out until the parent has allowed
 notifications. **The manifest is how the planner knows what the app can do:** the server gives the model only the tools a
 device lists, so without it there is no plan, no chat tools and no onboarding questions (409 `tools_missing`). The app
-sends it as soon as the baby is saved in onboarding (before the questions), on every push-token registration, and when the
-app becomes active, once per account until a failure. The list, agreed with the planner (`shared/schemas/manifest.json`):
+sends it in the `device` block of the sign-in, as soon as the baby is saved in onboarding (before the questions), on every
+push-token registration, when Home opens, and when the app becomes active, once per account until a failure. The list, agreed with the planner (`shared/schemas/manifest.json`):
 `update_plan@1`, `set_sleep_gradient@1`, `show_decision@1`, `ask_question@1`, `set_profile_fact@1`, `reply@1`,
 `log_event@1`, `edit_event@1`, `delete_event@1`, `get_events@1`, `get_daily_summaries@1`, `get_profile@1`,
 `get_age_reference@1`. The app retries a failed registration after each sync and when it becomes active.

@@ -73,15 +73,19 @@ import AuthenticationServices
         XCTAssertEqual(req.httpMethod, "POST")
         XCTAssertEqual(req.url?.path, "/api/auth/apple")
         XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
-        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: String])
-        XCTAssertEqual(body, ["identityToken": "idtok", "nonce": "raw-nonce", "authorizationCode": "auth-code", "timeZone": "Europe/Amsterdam"])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: Any])
+        XCTAssertEqual(body["identityToken"] as? String, "idtok")
+        XCTAssertEqual(body["nonce"] as? String, "raw-nonce")
+        XCTAssertEqual(body["authorizationCode"] as? String, "auth-code")
+        XCTAssertEqual(body["timeZone"] as? String, "Europe/Amsterdam")
+        XCTAssertNotNil(body["device"], "the device block goes with the sign-in")
     }
 
     func testBodyOmitsFieldsThatAreNil() async throws {
         let api = client()
         _ = try await api.signIn(identityToken: "idtok", nonce: nil, authorizationCode: nil, timeZone: nil)
-        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: String])
-        XCTAssertEqual(body, ["identityToken": "idtok"])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["identityToken", "device"], "nil fields are left out; the device block stays")
     }
 
     func testMockRecordsWhatSignInSent() async throws {

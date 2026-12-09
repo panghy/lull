@@ -61,7 +61,9 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
   });
 
   it("sends a sign-in body the server accepts", () => {
-    expect(signInSchema.safeParse(wire.signIn).success).toBe(true);
+    const parsed = signInSchema.safeParse(wire.signIn);
+    expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+    expect(wire.signIn.device.toolManifest).toContain("update_plan@1");
   });
 
   it("accepts the time zone names the app falls back to", () => {

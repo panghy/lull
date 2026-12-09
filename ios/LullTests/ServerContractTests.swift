@@ -611,7 +611,8 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
 
         let events = try mock.pushedEvents.map { try JSONSerialization.jsonObject(with: LullJSON.encoder.encode($0)) }
         let sign = try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(
-            SignInBody(identityToken: "x.y.z", nonce: AppleSignIn.makeNonce(), authorizationCode: "c1.0.abc", timeZone: TimeZone.current.identifier)))
+            SignInBody(identityToken: "x.y.z", nonce: AppleSignIn.makeNonce(), authorizationCode: "c1.0.abc", timeZone: TimeZone.current.identifier,
+                       device: SignInDevice(appBuild: "1.0 (42)"))))
         let device = try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(
             DeviceInfo(apnsToken: String(repeating: "0a", count: 32), appBuild: "1.0 (42)")))
         let patches = try mock.patchRequests.map { try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(PatchBody($0))) }
