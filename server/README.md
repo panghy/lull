@@ -177,6 +177,13 @@ The server reads that space as `+`, but a client library may not send it as you 
    version from replacing a newer one. Two versions of one event in the same push are ordered
    the same way.
 4. The `updatedAt` of an event never moves back.
+5. Two limits come with deciding by the phone's clock:
+   - The protection in rule 3 holds only while the late request's time is still ahead of the
+     server. Once the server's clock has passed it, the request looks like a change made with
+     a correct clock, and it wins. With a phone two minutes ahead, a retry that is more than
+     two minutes late can still replace the newer version.
+   - A phone whose clock is set back below the server's time loses for a while: its changes
+     to an event are `stale` until its clock passes the time stored for that event.
 
 ### Sync
 
@@ -216,7 +223,10 @@ the token, and the account is deleted all the same.
 Rules:
 
 1. **Change the schema** in `lib/db/schema.ts`, run `pnpm db:generate`, and commit the new
-   file in `drizzle/`. A test fails when the two are out of step.
+   file in `drizzle/`. A test fails when the two are out of step. When `main` got a new
+   migration while your branch had one too: rebase, delete your migration file, its snapshot
+   and its entry in `drizzle/meta/_journal.json`, and run `pnpm db:generate` again. A migration that is older than the one before
+   it in the journal is skipped without an error; a test fails for that as well.
 2. **Delete account** deletes the `family` row. Every table with family data must reach
    `family` through `ON DELETE CASCADE` foreign keys. A test fails for a table that does not.
 3. **Write events only through `lib/events/store.ts`.** Each write takes the next revision
