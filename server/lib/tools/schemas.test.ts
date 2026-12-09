@@ -1,0 +1,225 @@
+/**
+ * The tool schemas in `shared/schemas/` are written from `lib/tools/schemas.ts`.
+ *
+ *   pnpm schemas:generate    writes the files
+ *   pnpm test                fails when a file and the code differ
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { toolDefinitions, toolsForTurn, supportedTools } from "./registry";
+import {
+  DECISION_CHOICES,
+  FULL_MANIFEST,
+  jsonSchemaOf,
+  TOOL_ARGS,
+  TOOL_DESCRIPTIONS,
+  TOOL_NAMES,
+  toolRef,
+  type ToolName,
+} from "./schemas";
+
+const SHARED = path.resolve(import.meta.dirname, "../../../shared/schemas");
+const update = process.env.UPDATE_SCHEMAS === "1";
+
+function fileFor(name: ToolName): { file: string; text: string } {
+  const document = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: `https://lull.family/schemas/tools/${toolRef(name)}.json`,
+    title: name,
+    description: TOOL_DESCRIPTIONS[name],
+    ...jsonSchemaOf(name),
+  };
+  return {
+    file: path.join(SHARED, "tools", `${toolRef(name)}.json`),
+    text: `${JSON.stringify(document, null, 2)}\n`,
+  };
+}
+
+const manifest = {
+  file: path.join(SHARED, "manifest.json"),
+  text: `${JSON.stringify(
+    {
+      about:
+        "Every tool of the server's registry. An app build sends the ones it supports as " +
+        "toolManifest (PATCH /api/device); the model gets only those. Written by " +
+        "`pnpm schemas:generate` in server/.",
+      tools: FULL_MANIFEST,
+      decisionChoices: DECISION_CHOICES,
+    },
+    null,
+    2,
+  )}\n`,
+};
+
+describe("shared/schemas", () => {
+  if (update) {
+    it("writes the files", () => {
+      rmSync(path.join(SHARED, "tools"), { recursive: true, force: true });
+      mkdirSync(path.join(SHARED, "tools"), { recursive: true });
+      for (const name of TOOL_NAMES) writeFileSync(fileFor(name).file, fileFor(name).text);
+      writeFileSync(manifest.file, manifest.text);
+    });
+    return;
+  }
+
+  it.each(TOOL_NAMES)("has the schema of %s as the server defines it", (name) => {
+    const { file, text } = fileFor(name);
+    const onDisk = existsSync(file) ? readFileSync(file, "utf8") : "(missing)";
+
+    expect(onDisk, "run `pnpm schemas:generate` in server/ and commit the result").toBe(text);
+  });
+
+  it("has the manifest, and no schema of a tool the server does not know", () => {
+    expect(readFileSync(manifest.file, "utf8"), "run `pnpm schemas:generate`").toBe(manifest.text);
+    expect(readdirSync(path.join(SHARED, "tools")).sort()).toEqual(
+      TOOL_NAMES.map((name) => `${toolRef(name)}.json`).sort(),
+    );
+  });
+});
+
+describe("the tool registry", () => {
+  it("has the tools of the MVP, version 1 of each", () => {
+    expect(FULL_MANIFEST).toEqual([
+      "update_plan@1",
+      "set_sleep_gradient@1",
+      "show_decision@1",
+      "ask_question@1",
+      "set_profile_fact@1",
+      "reply@1",
+      "log_event@1",
+      "edit_event@1",
+      "delete_event@1",
+      "get_events@1",
+      "get_daily_summaries@1",
+      "get_profile@1",
+      "get_age_reference@1",
+    ]);
+  });
+
+  it("does not have the tools that are not in the MVP", () => {
+    for (const name of [
+      "schedule_nudge",
+      "show_playbook",
+      "show_norms",
+      "get_trends",
+      "get_attachment",
+      "propose_event",
+      "propose_edit",
+    ]) {
+      expect(TOOL_NAMES).not.toContain(name);
+    }
+  });
+
+  it("gives every tool a description and a closed object schema a model can be sent", () => {
+    for (const name of TOOL_NAMES) {
+      const schema = jsonSchemaOf(name);
+      expect(TOOL_DESCRIPTIONS[name].length, name).toBeGreaterThan(20);
+      expect(schema, name).toMatchObject({ type: "object", additionalProperties: false });
+      expect(schema.$schema, name).toBeUndefined();
+    }
+    expect(toolDefinitions(["reply"])).toEqual([
+      {
+        type: "function",
+        function: {
+          name: "reply",
+          description: TOOL_DESCRIPTIONS.reply,
+          parameters: jsonSchemaOf("reply"),
+        },
+      },
+    ]);
+  });
+
+  it("offers only tools that are in the manifest at the version the server has", () => {
+    expect(
+      supportedTools(["reply@1", "update_plan@2", "nope@1", "REPLY@1", "get_profile"]),
+    ).toEqual(["reply"]);
+    expect(supportedTools([])).toEqual([]);
+    expect(supportedTools(FULL_MANIFEST)).toEqual(TOOL_NAMES);
+  });
+
+  it("narrows the tools by the kind of turn", () => {
+    expect(toolsForTurn(FULL_MANIFEST, "onboarding_questions")).toEqual(["ask_question"]);
+    expect(toolsForTurn(FULL_MANIFEST, "onboarding_answers")).toEqual([
+      "set_profile_fact",
+      "reply",
+    ]);
+    expect(toolsForTurn(FULL_MANIFEST, "plan")).not.toContain("log_event");
+    expect(toolsForTurn(FULL_MANIFEST, "chat")).toEqual(TOOL_NAMES);
+    expect(toolsForTurn(["log_event@1"], "plan")).toEqual([]);
+  });
+});
+
+describe("tool arguments", () => {
+  const ok = (name: ToolName, args: unknown) => TOOL_ARGS[name].safeParse(args).success;
+  const row = {
+    id: "nap-1",
+    kind: "nap",
+    earliest: "2026-12-08T12:30:00-05:00",
+    likely: "2026-12-08T12:45:00-05:00",
+    latest: "2026-12-08T13:00:00-05:00",
+    why: "Midday nap.",
+  };
+
+  it("accepts a plan row and refuses unknown fields, bad ids, bad kinds and times without an offset", () => {
+    expect(ok("update_plan", { rows: [row] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T17:45:00Z" }] })).toBe(true);
+    expect(ok("update_plan", { rows: [] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, extra: 1 }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, id: "Nap 1" }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "feed" }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T12:45:00" }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, likely: "12:45" }] })).toBe(false);
+    expect(
+      ok("update_plan", {
+        rows: Array.from({ length: 13 }, (_, i) => ({ ...row, id: `nap-${i}` })),
+      }),
+    ).toBe(false);
+  });
+
+  it("limits a decision to two or three actions with known choices", () => {
+    const action = (choice: string) => ({ label: "x", choice });
+    expect(
+      ok("show_decision", {
+        text: "Wake him?",
+        actions: [action("waking_now"), action("let_sleep")],
+      }),
+    ).toBe(true);
+    expect(ok("show_decision", { text: "Wake him?", actions: [action("waking_now")] })).toBe(false);
+    expect(
+      ok("show_decision", {
+        text: "Wake him?",
+        actions: [action("waking_now"), action("wake_now")],
+      }),
+    ).toBe(false);
+    expect(
+      ok("show_decision", {
+        text: "Wake him?",
+        actions: ["waking_now", "ten_more", "let_sleep", "skip"].map(action),
+      }),
+    ).toBe(false);
+  });
+
+  it("limits a question to two to four options", () => {
+    const question = (options: string[]) => ({ questions: [{ text: "Hungry?", options }] });
+    expect(ok("ask_question", question(["Yes", "No"]))).toBe(true);
+    expect(ok("ask_question", question(["Yes"]))).toBe(false);
+    expect(ok("ask_question", question(["1", "2", "3", "4", "5"]))).toBe(false);
+    expect(ok("ask_question", { questions: [] })).toBe(false);
+  });
+
+  it("does not let the model log a decision: that is the parent's tap", () => {
+    const logged = (type: string) => ({ type, startAt: "2026-12-08T12:45:00-05:00" });
+    expect(ok("log_event", logged("sleep"))).toBe(true);
+    expect(ok("log_event", logged("status"))).toBe(true);
+    expect(ok("log_event", logged("decision"))).toBe(false);
+    expect(ok("log_event", logged("bath"))).toBe(false);
+  });
+
+  it("takes no arguments for get_profile", () => {
+    expect(ok("get_profile", {})).toBe(true);
+    expect(ok("get_profile", { anything: 1 })).toBe(false);
+  });
+});

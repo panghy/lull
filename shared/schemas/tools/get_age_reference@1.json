@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/get_age_reference@1.json",
+  "title": "get_age_reference",
+  "description": "Read the typical ranges for an age in days, and what usually changes in the next four weeks.",
+  "type": "object",
+  "properties": {
+    "ageDays": {
+      "description": "Default: his age today",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 730
+    }
+  },
+  "additionalProperties": false
+}

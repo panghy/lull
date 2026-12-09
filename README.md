@@ -11,7 +11,7 @@ This repo is private. The app is tested through TestFlight.
 |---|---|
 | [`ios/`](ios/README.md) | The iPhone app (Swift 6, SwiftUI, iOS 26). |
 | [`server/`](server/README.md) | The backend: one Next.js (TypeScript) project on Vercel. |
-| [`shared/`](shared/README.md) | Tool schemas as JSON Schema, the source for the Swift and TypeScript types. |
+| [`shared/`](shared/README.md) | The tools the model can call, as JSON Schema, and the tool manifest. Written from the server's definitions. |
 | `scripts/` | Small repo checks that CI runs. |
 
 ## Names
@@ -50,7 +50,8 @@ pnpm build
 
 1. `server`: install, typecheck, test, build. The tests run twice: on the in-process
    Postgres, and on a Postgres 18 service through `pg`, the driver production uses.
-2. `shared`: every file in `shared/schemas/` must be valid JSON.
+2. `shared`: every file in `shared/schemas/` must be valid JSON. (The `server` tests check
+   that those files match the server's tool definitions.)
 
 There is no iOS job yet. iOS builds are local Xcode archives for now.
 

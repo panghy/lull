@@ -3,14 +3,22 @@ import { emitEventsWritten } from "@/lib/events/hooks";
 import { upsertEvents, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
+import { changedEvents, planAfterEventsSafely } from "@/lib/planner";
 import { eventJson } from "@/lib/serialize";
+
+/**
+ * A re-plan waits for the model, up to 30 s (lib/llm/openrouter.ts). After the answer the
+ * function may stay up for the call at the end of the debounce window: 20 s and one more call.
+ */
+export const maxDuration = 90;
 
 /** The most events one push may hold. */
 const MAX_EVENTS_PER_PUSH = 500;
 
 /**
  * Pushes events from the app. Each event is matched by its client UUID, so sending the same
- * push again adds nothing. The answer has one result per event, in the same order.
+ * push again adds nothing. The answer has one result per event, in the same order, and
+ * `update`: the plan after these events.
  */
 export const POST = authedRoute(async (request, { db, session, now }) => {
   const body = (await readJson(request)) as { events?: unknown } | null;
@@ -26,13 +34,21 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
   if (missingId !== -1) throw badRequest(`events.${missingId}.id: must be a UUID`);
 
   const results = await upsertEvents(db, session, events, now);
+  // The nudges hear about the write first, so a decision cancels its prompts before the
+  // re-plan saves a plan.
   await emitEventsWritten({
     familyId: session.familyId,
     events: results.flatMap((result) =>
       result.status === "created" || result.status === "updated" ? [result.event] : [],
     ),
   });
-  return json({ results: results.map(resultJson) });
+  const update = await planAfterEventsSafely(
+    session.familyId,
+    session.deviceId,
+    session.memberId,
+    changedEvents(results),
+  );
+  return json({ results: results.map(resultJson), ...(update ? { update } : {}) });
 });
 
 function resultJson(result: UpsertResult) {

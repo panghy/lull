@@ -10,7 +10,12 @@ import { request, setupApi } from "../harness";
 import { APNS_TOPIC, setupNudges } from "../nudges-harness";
 
 // The planner is scripted: these tests are about what the server does with a plan.
-vi.mock("@/lib/planner", () => import("../fake-planner"));
+// The scripted planner takes the place of `replan` and `onPlanSaved`. The rest of the real
+// module stays: the event routes call it, and without a key it calls no model.
+vi.mock("@/lib/planner", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/planner")>()),
+  ...(await import("../fake-planner")),
+}));
 
 const APNS_TOKEN = "ab".repeat(32);
 /** A time on the test day, in UTC (the family's zone here). */

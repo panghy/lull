@@ -1,0 +1,133 @@
+/**
+ * The planner's data shapes. The nudges code builds on `SavedPlan`, `PromptPoint`,
+ * `ReplanReason` and `ReplanResult`; change them only together with it.
+ */
+import type { DecisionChoice, GradientPoint } from "../tools/schemas";
+
+export type { DecisionChoice, GradientPoint };
+
+export type PlanRowKind = "nap" | "bedtime" | "dream_feed";
+export type PlanStatus = "fresh" | "shifted" | "flagged";
+export type LadderEffort = "real" | "light" | "minimal" | "none";
+
+export interface LadderStep {
+  fromMin: number;
+  toMin?: number;
+  effort: LadderEffort;
+  steps: string[];
+  limitMin?: number;
+  then: string;
+}
+
+/** The zones of one sleep (spec 5.6). Times are ISO 8601 in UTC. */
+export interface Gradient {
+  cueFrom?: string;
+  idealDown?: string;
+  mustDownBy?: string;
+  canWakeFrom?: string;
+  shouldWakeBy?: string;
+  mustWakeBy?: string;
+  stirPoints?: string[];
+  ladder: LadderStep[];
+}
+
+/** One planned sleep or dream feed, as stored in `plan.rows` and sent to the app. */
+export interface PlanRow {
+  /** Stable across re-plans: "nap-1", "nap-2", "bedtime", "dream-feed". */
+  id: string;
+  kind: PlanRowKind;
+  earliest: string;
+  likely: string;
+  latest: string;
+  hardLimit?: string;
+  volumeMl?: { min: number; max: number };
+  why?: string;
+  confidence?: "low" | "medium" | "high";
+  /** The logged sleep event this row is, once it has started. */
+  sleepEventId?: string;
+  gradient?: Gradient;
+}
+
+/** One prompt the nudges code should schedule. */
+export interface PromptPoint {
+  /** `${rowId}:${point}`, for example "nap-2:should_wake_by". Also the id of the decision. */
+  decisionId: string;
+  rowId: string;
+  rowKind: PlanRowKind;
+  point: GradientPoint;
+  at: Date;
+  /** Send as `sleepId` in the push when not null. */
+  sleepEventId: string | null;
+}
+
+export interface SavedPlan {
+  id: string;
+  familyId: string;
+  babyId: string;
+  rows: PlanRow[];
+  status: PlanStatus;
+  /** Why a flagged plan is out of bounds. */
+  note: string | null;
+  /** The kind of the reason that made this plan. */
+  trigger: string;
+  dayStart: Date | null;
+  createdAt: Date;
+  /** The gradient points to prompt at: sorted by time, future only, no-nag rules applied. */
+  prompts: PromptPoint[];
+}
+
+export type ReplanReason =
+  | { kind: "event"; eventIds: string[] }
+  | { kind: "chat" }
+  | { kind: "answers"; questionId: string }
+  /** A hard-limit time passed (the nudges job). `at` is the scheduled ISO time. */
+  | { kind: "hard_limit"; rowId: string; point: GradientPoint; at: string }
+  | { kind: "morning" }
+  | { kind: "onboarding" }
+  | { kind: "manual" };
+
+export interface ReplanResult {
+  /** The plan in force after the call. Null when the baby has none. */
+  plan: SavedPlan | null;
+  /** `unchanged`: no new plan was saved (no key, no tools, or the model left the plan as it is). */
+  outcome: PlanStatus | "unchanged";
+}
+
+export interface PlanSavedEvent {
+  plan: SavedPlan;
+  previousPlanId: string | null;
+  reason: ReplanReason;
+}
+
+export interface DecisionAction {
+  id: string;
+  label: string;
+  choice: DecisionChoice;
+}
+
+/** The open decision card, as kept in `planner_state.decision`. */
+export interface DecisionRecord {
+  id: string;
+  text: string;
+  reason?: string;
+  recommended?: DecisionChoice;
+  actions: DecisionAction[];
+  deadline?: string;
+  rowId?: string;
+  point?: GradientPoint;
+  shownAt: string;
+}
+
+export interface QuestionItem {
+  id: string;
+  text: string;
+  options: string[];
+  allowText: boolean;
+}
+
+export interface QuestionAnswer {
+  itemId: string;
+  option?: string;
+  text?: string;
+  skipped: boolean;
+}

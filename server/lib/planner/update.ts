@@ -1,0 +1,46 @@
+/**
+ * The `update` the app gets after an event, a chat turn or a pull (ios/API.md "Update"):
+ * the plan in force, the status line, the open decision and question, and the active statuses.
+ */
+import { questionJson } from "../questions";
+
+import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
+import { nextPlanAt } from "./state";
+import type { PlanRow } from "./types";
+
+export function planJson(row: NonNullable<PlanningContext["plan"]>) {
+  return {
+    id: row.id,
+    rows: row.rows as PlanRow[],
+    ...(row.dayStart ? { dayStart: row.dayStart.toISOString() } : {}),
+    status: row.status,
+    ...(row.note ? { note: row.note } : {}),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function updateJson(context: PlanningContext) {
+  const decision = openDecision(context);
+  const question = context.question ? questionJson(context.question, context.now) : undefined;
+  const replanAt = nextPlanAt(context.state, context.now);
+  return {
+    ...(context.plan ? { plan: planJson(context.plan) } : {}),
+    ...(context.state?.statusLine ? { statusLine: context.state.statusLine } : {}),
+    // Omitted when none is open: the app clears its card.
+    ...(decision
+      ? {
+          decision: {
+            id: decision.id,
+            text: decision.text,
+            actions: decision.actions,
+            ...(decision.deadline ? { deadline: decision.deadline } : {}),
+          },
+        }
+      : {}),
+    ...(question ? { question } : {}),
+    activeStatuses: activeStatusKinds(context),
+    // A planner call is running, or one is waiting for the end of the debounce window: the
+    // app pulls again at this time.
+    ...(replanAt ? { replanAt: replanAt.toISOString() } : {}),
+  };
+}

@@ -1,0 +1,614 @@
+{
+  "version": 1,
+  "about": "Typical ranges by age for babies of 0 to 24 months. Ranges, not rules: about one baby in five is outside a range on a given day. A starting point for the planner, never medical advice.",
+  "rows": [
+    {
+      "fromDays": 0,
+      "toDays": 13,
+      "label": "0-2 weeks",
+      "wakeWindowMin": [
+        35,
+        60
+      ],
+      "napsPerDay": [
+        5,
+        8
+      ],
+      "daySleepHours": [
+        7,
+        9
+      ],
+      "nightSleepHours": [
+        8,
+        9
+      ],
+      "totalSleepHours": [
+        14,
+        17
+      ],
+      "napLengthMin": [
+        20,
+        180
+      ],
+      "bedtime": [
+        "21:00",
+        "23:30"
+      ],
+      "nightFeeds": [
+        3,
+        5
+      ],
+      "notes": "Sleep is spread over day and night. Feeds lead; there is no schedule yet."
+    },
+    {
+      "fromDays": 14,
+      "toDays": 27,
+      "label": "2-4 weeks",
+      "wakeWindowMin": [
+        40,
+        60
+      ],
+      "napsPerDay": [
+        5,
+        8
+      ],
+      "daySleepHours": [
+        6.5,
+        8.5
+      ],
+      "nightSleepHours": [
+        8,
+        9.5
+      ],
+      "totalSleepHours": [
+        14,
+        17
+      ],
+      "napLengthMin": [
+        20,
+        180
+      ],
+      "bedtime": [
+        "21:00",
+        "23:00"
+      ],
+      "nightFeeds": [
+        3,
+        5
+      ],
+      "notes": "Evenings can be fussy. Day and night are still mixed up."
+    },
+    {
+      "fromDays": 28,
+      "toDays": 41,
+      "label": "4-6 weeks",
+      "wakeWindowMin": [
+        45,
+        75
+      ],
+      "napsPerDay": [
+        5,
+        7
+      ],
+      "daySleepHours": [
+        6,
+        8
+      ],
+      "nightSleepHours": [
+        8.5,
+        10
+      ],
+      "totalSleepHours": [
+        14,
+        17
+      ],
+      "napLengthMin": [
+        20,
+        150
+      ],
+      "bedtime": [
+        "20:30",
+        "22:30"
+      ],
+      "nightFeeds": [
+        2,
+        4
+      ],
+      "notes": "Fussiness often peaks near 6 weeks. First social smiles."
+    },
+    {
+      "fromDays": 42,
+      "toDays": 55,
+      "label": "6-8 weeks",
+      "wakeWindowMin": [
+        50,
+        80
+      ],
+      "napsPerDay": [
+        4,
+        6
+      ],
+      "daySleepHours": [
+        5.5,
+        7.5
+      ],
+      "nightSleepHours": [
+        9,
+        10.5
+      ],
+      "totalSleepHours": [
+        14,
+        17
+      ],
+      "napLengthMin": [
+        20,
+        150
+      ],
+      "bedtime": [
+        "20:30",
+        "22:30"
+      ],
+      "nightFeeds": [
+        2,
+        4
+      ],
+      "notes": "A longer first night stretch often appears."
+    },
+    {
+      "fromDays": 56,
+      "toDays": 69,
+      "label": "8-10 weeks",
+      "wakeWindowMin": [
+        60,
+        90
+      ],
+      "napsPerDay": [
+        4,
+        5
+      ],
+      "daySleepHours": [
+        5,
+        7
+      ],
+      "nightSleepHours": [
+        9,
+        11
+      ],
+      "totalSleepHours": [
+        14,
+        17
+      ],
+      "napLengthMin": [
+        30,
+        120
+      ],
+      "bedtime": [
+        "20:00",
+        "22:00"
+      ],
+      "nightFeeds": [
+        2,
+        4
+      ],
+      "notes": "Naps start to form a rough pattern. Bedtime begins to move earlier."
+    },
+    {
+      "fromDays": 70,
+      "toDays": 83,
+      "label": "10-12 weeks",
+      "wakeWindowMin": [
+        60,
+        90
+      ],
+      "napsPerDay": [
+        4,
+        5
+      ],
+      "daySleepHours": [
+        5,
+        6.5
+      ],
+      "nightSleepHours": [
+        9.5,
+        11
+      ],
+      "totalSleepHours": [
+        14,
+        16.5
+      ],
+      "napLengthMin": [
+        30,
+        120
+      ],
+      "bedtime": [
+        "19:30",
+        "21:30"
+      ],
+      "nightFeeds": [
+        2,
+        3
+      ],
+      "notes": "Short naps of 30 to 45 min are common and normal."
+    },
+    {
+      "fromDays": 84,
+      "toDays": 97,
+      "label": "12-14 weeks",
+      "wakeWindowMin": [
+        75,
+        100
+      ],
+      "napsPerDay": [
+        4,
+        5
+      ],
+      "daySleepHours": [
+        4.5,
+        6
+      ],
+      "nightSleepHours": [
+        10,
+        11.5
+      ],
+      "totalSleepHours": [
+        14,
+        16
+      ],
+      "napLengthMin": [
+        30,
+        120
+      ],
+      "bedtime": [
+        "19:30",
+        "21:00"
+      ],
+      "nightFeeds": [
+        1,
+        3
+      ],
+      "notes": "Wake windows stretch. The last nap of the day is often a catnap."
+    },
+    {
+      "fromDays": 98,
+      "toDays": 111,
+      "label": "14-16 weeks",
+      "wakeWindowMin": [
+        80,
+        105
+      ],
+      "napsPerDay": [
+        4,
+        4
+      ],
+      "daySleepHours": [
+        4.5,
+        5.5
+      ],
+      "nightSleepHours": [
+        10,
+        11.5
+      ],
+      "totalSleepHours": [
+        14,
+        16
+      ],
+      "napLengthMin": [
+        30,
+        120
+      ],
+      "bedtime": [
+        "19:00",
+        "20:30"
+      ],
+      "nightFeeds": [
+        1,
+        3
+      ],
+      "notes": "Wake windows usually stretch toward 1 h 45 min. Sleep cycles mature soon."
+    },
+    {
+      "fromDays": 112,
+      "toDays": 139,
+      "label": "16-20 weeks",
+      "wakeWindowMin": [
+        90,
+        120
+      ],
+      "napsPerDay": [
+        3,
+        4
+      ],
+      "daySleepHours": [
+        4,
+        5
+      ],
+      "nightSleepHours": [
+        10,
+        12
+      ],
+      "totalSleepHours": [
+        13.5,
+        15.5
+      ],
+      "napLengthMin": [
+        30,
+        120
+      ],
+      "bedtime": [
+        "19:00",
+        "20:30"
+      ],
+      "nightFeeds": [
+        1,
+        3
+      ],
+      "notes": "The 4-month change: lighter sleep and more night waking for a few weeks. The move from 4 naps to 3 starts."
+    },
+    {
+      "fromDays": 140,
+      "toDays": 181,
+      "label": "5-6 months",
+      "wakeWindowMin": [
+        105,
+        150
+      ],
+      "napsPerDay": [
+        3,
+        3
+      ],
+      "daySleepHours": [
+        3.5,
+        4.5
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        13.5,
+        15.5
+      ],
+      "napLengthMin": [
+        40,
+        120
+      ],
+      "bedtime": [
+        "18:45",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        2
+      ],
+      "notes": "Three naps. Naps get longer and more regular."
+    },
+    {
+      "fromDays": 182,
+      "toDays": 212,
+      "label": "6-7 months",
+      "wakeWindowMin": [
+        120,
+        180
+      ],
+      "napsPerDay": [
+        3,
+        3
+      ],
+      "daySleepHours": [
+        3,
+        4
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        13,
+        15
+      ],
+      "napLengthMin": [
+        45,
+        120
+      ],
+      "bedtime": [
+        "18:45",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        2
+      ],
+      "notes": "Solids start. The third nap gets shorter."
+    },
+    {
+      "fromDays": 213,
+      "toDays": 273,
+      "label": "7-9 months",
+      "wakeWindowMin": [
+        150,
+        210
+      ],
+      "napsPerDay": [
+        2,
+        3
+      ],
+      "daySleepHours": [
+        3,
+        4
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        13,
+        15
+      ],
+      "napLengthMin": [
+        45,
+        120
+      ],
+      "bedtime": [
+        "18:30",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        1
+      ],
+      "notes": "The move from 3 naps to 2, usually between 7 and 9 months. Separation worries can disturb sleep."
+    },
+    {
+      "fromDays": 274,
+      "toDays": 364,
+      "label": "9-12 months",
+      "wakeWindowMin": [
+        180,
+        240
+      ],
+      "napsPerDay": [
+        2,
+        2
+      ],
+      "daySleepHours": [
+        2.5,
+        3.5
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        13,
+        14.5
+      ],
+      "napLengthMin": [
+        60,
+        120
+      ],
+      "bedtime": [
+        "18:30",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        1
+      ],
+      "notes": "Two naps. Pulling up and crawling can disturb sleep for a while."
+    },
+    {
+      "fromDays": 365,
+      "toDays": 455,
+      "label": "12-15 months",
+      "wakeWindowMin": [
+        195,
+        270
+      ],
+      "napsPerDay": [
+        1,
+        2
+      ],
+      "daySleepHours": [
+        2.5,
+        3
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        12.5,
+        14.5
+      ],
+      "napLengthMin": [
+        60,
+        150
+      ],
+      "bedtime": [
+        "18:30",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        1
+      ],
+      "notes": "Most still take two naps. Early signs of the move to one nap."
+    },
+    {
+      "fromDays": 456,
+      "toDays": 547,
+      "label": "15-18 months",
+      "wakeWindowMin": [
+        240,
+        330
+      ],
+      "napsPerDay": [
+        1,
+        2
+      ],
+      "daySleepHours": [
+        2,
+        3
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        12.5,
+        14
+      ],
+      "napLengthMin": [
+        90,
+        180
+      ],
+      "bedtime": [
+        "18:30",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        0
+      ],
+      "notes": "The move from 2 naps to 1, usually between 14 and 18 months."
+    },
+    {
+      "fromDays": 548,
+      "toDays": 730,
+      "label": "18-24 months",
+      "wakeWindowMin": [
+        300,
+        360
+      ],
+      "napsPerDay": [
+        1,
+        1
+      ],
+      "daySleepHours": [
+        1.5,
+        2.5
+      ],
+      "nightSleepHours": [
+        10.5,
+        12
+      ],
+      "totalSleepHours": [
+        12,
+        14
+      ],
+      "napLengthMin": [
+        90,
+        180
+      ],
+      "bedtime": [
+        "19:00",
+        "20:00"
+      ],
+      "nightFeeds": [
+        0,
+        0
+      ],
+      "notes": "One nap after lunch. The 18-month and 2-year changes can bring bedtime protest."
+    }
+  ]
+}

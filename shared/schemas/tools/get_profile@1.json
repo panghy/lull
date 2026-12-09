@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lull.family/schemas/tools/get_profile@1.json",
+  "title": "get_profile",
+  "description": "Read the baby's profile: facts, anchors, active statuses, feeding types.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

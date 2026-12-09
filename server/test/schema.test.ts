@@ -81,6 +81,7 @@ describe("database schema", () => {
       "model_price",
       "nudge",
       "plan",
+      "planner_state",
       "profile_fact",
       "question",
     ]);

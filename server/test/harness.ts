@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { sql } from "drizzle-orm";
 import { exportJWK, generateKeyPair, SignJWT, createLocalJWKSet } from "jose";
-import { afterAll, beforeAll, beforeEach } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 
 import { APPLE_ISSUER, createAppleVerifier, type AppleVerifier } from "@/lib/auth/apple";
 import { AppleTokenRequestError, type AppleTokenClient } from "@/lib/auth/apple-tokens";
@@ -11,6 +11,10 @@ import { createSecretBox, type SecretBox } from "@/lib/crypto";
 import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
 import { setDepsForTests, type Deps } from "@/lib/deps";
+import { createOpenRouterClient } from "@/lib/llm/openrouter";
+import { FULL_MANIFEST } from "@/lib/tools/schemas";
+
+import { createOpenRouterMock, VALID_KEY, type OpenRouterMock } from "./openrouter-mock";
 
 export const MIGRATIONS_FOLDER = path.resolve(import.meta.dirname, "../drizzle");
 
@@ -219,6 +223,29 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     params: [],
     load: () => import("@/app/api/jobs/nudge/route"),
   },
+  { pattern: /^\/api\/plan$/, params: [], load: () => import("@/app/api/plan/route") },
+  { pattern: /^\/api\/chat$/, params: [], load: () => import("@/app/api/chat/route") },
+  {
+    pattern: /^\/api\/onboarding\/questions$/,
+    params: [],
+    load: () => import("@/app/api/onboarding/questions/route"),
+  },
+  {
+    pattern: /^\/api\/questions\/([^/]+)\/answers$/,
+    params: ["id"],
+    load: () => import("@/app/api/questions/[id]/answers/route"),
+  },
+  { pattern: /^\/api\/settings$/, params: [], load: () => import("@/app/api/settings/route") },
+  {
+    pattern: /^\/api\/settings\/key$/,
+    params: [],
+    load: () => import("@/app/api/settings/key/route"),
+  },
+  {
+    pattern: /^\/api\/debug\/calls$/,
+    params: [],
+    load: () => import("@/app/api/debug/calls/route"),
+  },
 ];
 
 export interface ApiResponse<T = any> {
@@ -324,6 +351,17 @@ export function createFakeAppleTokens(): FakeAppleTokens {
   return fake;
 }
 
+export interface ReadyOptions {
+  sub?: string;
+  timeZone?: string;
+  birthDate?: string;
+  dueDate?: string;
+  /** Default: every tool of this server version. */
+  toolManifest?: string[];
+  /** Default: a key is saved. */
+  key?: boolean;
+}
+
 export interface ApiTestContext {
   db: Db;
   driver: TestDb["driver"];
@@ -332,6 +370,19 @@ export interface ApiTestContext {
   appleTokens: FakeAppleTokens;
   /** The encryption the server uses in tests. */
   secrets: SecretBox;
+  /** The scripted OpenRouter. A fresh one before each test. */
+  openrouter: OpenRouterMock;
+  /** Tasks the server deferred until after its answer, with the time each is due. */
+  deferred: { task: () => Promise<unknown>; dueAt: Date }[];
+  /** Runs the deferred tasks that are due at the current clock. Returns how many ran. */
+  runDeferred(): Promise<number>;
+  /** Moves the clock forward and runs what became due. */
+  advance(ms: number): Promise<void>;
+  /**
+   * Signs in and sets up a family the planner can work for: a baby with a birth date, a
+   * validated OpenRouter key and a device that lists every tool.
+   */
+  signInReady(options?: ReadyOptions): Promise<any>;
   /**
    * Replaces some of the server's dependencies for the rest of the test, for example
    * `{ appleTokens: undefined }` for a server without the Apple key.
@@ -364,6 +415,51 @@ export function setupApi(): ApiTestContext {
     apple: undefined as unknown as FakeApple,
     appleTokens: createFakeAppleTokens(),
     secrets: createSecretBox(Buffer.alloc(32, 7)),
+    openrouter: createOpenRouterMock(),
+    deferred: [],
+    async runDeferred() {
+      let ran = 0;
+      // A task may defer another one; those run in the same pass when they are due.
+      for (;;) {
+        const index = ctx.deferred.findIndex((item) => item.dueAt.getTime() <= current.getTime());
+        if (index === -1) return ran;
+        const [item] = ctx.deferred.splice(index, 1);
+        await item!.task();
+        ran += 1;
+      }
+    },
+    async advance(ms) {
+      current = new Date(current.getTime() + ms);
+      await ctx.runDeferred();
+    },
+    async signInReady(options = {}) {
+      const session = await ctx.signIn(options.sub ?? "apple-sub-1", {
+        timeZone: options.timeZone ?? "America/New_York",
+        device: {
+          platform: "iphone",
+          appBuild: "1.0 (1)",
+          toolManifest: options.toolManifest ?? FULL_MANIFEST,
+        },
+      });
+      const baby = await request("PATCH", "/api/baby", {
+        token: session.token,
+        body: {
+          name: "Milo",
+          birthDate: options.birthDate ?? "2026-09-01",
+          ...(options.dueDate ? { dueDate: options.dueDate } : {}),
+          feedingTypes: ["breast", "formula"],
+        },
+      });
+      if (baby.status !== 200) throw new Error(`baby: ${JSON.stringify(baby.body)}`);
+      if (options.key !== false) {
+        const key = await request("PUT", "/api/settings/key", {
+          token: session.token,
+          body: { key: VALID_KEY },
+        });
+        if (key.status !== 200) throw new Error(`key: ${JSON.stringify(key.body)}`);
+      }
+      return session;
+    },
     useDeps(overrides) {
       setDepsForTests({ ...defaultDeps(), ...overrides });
     },
@@ -386,6 +482,12 @@ export function setupApi(): ApiTestContext {
     apple: ctx.apple.verifier,
     appleTokens: ctx.appleTokens.client,
     secrets: ctx.secrets,
+    openrouter: createOpenRouterClient({
+      fetch: (input, init) => ctx.openrouter.fetch(input, init),
+    }),
+    defer: (task, delayMs) => {
+      ctx.deferred.push({ task, dueAt: new Date(current.getTime() + delayMs) });
+    },
     now: ctx.now,
   });
 
@@ -398,9 +500,22 @@ export function setupApi(): ApiTestContext {
   beforeEach(async () => {
     current = new Date(BASE_NOW);
     ctx.appleTokens = createFakeAppleTokens();
+    ctx.openrouter = createOpenRouterMock();
+    ctx.deferred = [];
     // Also undoes what a test changed with `useDeps`.
     setDepsForTests(defaultDeps());
     await testDb!.reset();
+  });
+
+  afterEach(() => {
+    // The client turns any failed request into "OpenRouter is unavailable", which would hide
+    // a request the test did not script.
+    const unscripted = ctx.openrouter.chats.find((call) => call.response === "unscripted");
+    if (unscripted) {
+      throw new Error(
+        `the model was asked more often than the test scripted. Unscripted request ended with: ${String(unscripted.last.content).slice(0, 400)}`,
+      );
+    }
   });
 
   afterAll(async () => {

@@ -1,0 +1,286 @@
+import { describe, expect, it } from "vitest";
+
+import { createOpenRouterClient, OpenRouterError } from "./openrouter";
+
+const KEY = "sk-or-v1-secret-key-0000000000000000000000";
+
+function client(respond: (url: string, init: RequestInit) => Response | Promise<Response>) {
+  const seen: { url: string; init: RequestInit }[] = [];
+  const openrouter = createOpenRouterClient({
+    fetch: async (url, init) => {
+      seen.push({ url, init });
+      return respond(url, init);
+    },
+  });
+  return { openrouter, seen };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+const failure = async (work: Promise<unknown>): Promise<OpenRouterError> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof OpenRouterError) return error;
+    throw error;
+  }
+  throw new Error("expected the call to fail");
+};
+
+describe("the OpenRouter client", () => {
+  it("sends a chat completion with the key, the tools and the reasoning effort", async () => {
+    const { openrouter, seen } = client(() =>
+      json({
+        id: "gen-1",
+        model: "a/b",
+        choices: [
+          {
+            finish_reason: "tool_calls",
+            message: {
+              role: "assistant",
+              content: null,
+              reasoning: "thinking...",
+              tool_calls: [
+                {
+                  id: "c1",
+                  type: "function",
+                  function: { name: "reply", arguments: '{"text":"hi"}' },
+                },
+                { bad: true },
+              ],
+            },
+          },
+        ],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 5,
+          cost: 0.001,
+          completion_tokens_details: { reasoning_tokens: 2 },
+        },
+      }),
+    );
+    const tools = [
+      {
+        type: "function" as const,
+        function: { name: "reply", description: "d", parameters: { type: "object" } },
+      },
+    ];
+
+    const result = await openrouter.chat(KEY, {
+      model: "a/b",
+      messages: [{ role: "user", content: "hi" }],
+      tools,
+      reasoning: { effort: "low" },
+    });
+
+    expect(seen[0]!.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(seen[0]!.init.method).toBe("POST");
+    expect(new Headers(seen[0]!.init.headers).get("authorization")).toBe(`Bearer ${KEY}`);
+    expect(new Headers(seen[0]!.init.headers).get("x-title")).toBe("Lull");
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({
+      model: "a/b",
+      messages: [{ role: "user", content: "hi" }],
+      tools,
+      reasoning: { effort: "low" },
+    });
+    expect(seen[0]!.init.signal).toBeInstanceOf(AbortSignal);
+    expect(result).toEqual({
+      id: "gen-1",
+      model: "a/b",
+      // The reasoning text and a malformed tool call are not passed on.
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "reply", arguments: '{"text":"hi"}' } },
+        ],
+      },
+      finishReason: "tool_calls",
+      usage: { promptTokens: 10, completionTokens: 5, reasoningTokens: 2, costUsd: 0.001 },
+    });
+  });
+
+  it("reads an answer without usage or cost", async () => {
+    const { openrouter } = client(() =>
+      json({ choices: [{ message: { role: "assistant", content: "ok" } }] }),
+    );
+
+    const result = await openrouter.chat(KEY, { model: "a/b", messages: [] });
+
+    expect(result.usage).toEqual({
+      promptTokens: null,
+      completionTokens: null,
+      reasoningTokens: null,
+      costUsd: null,
+    });
+    expect(result.message).toEqual({ role: "assistant", content: "ok" });
+  });
+
+  it.each([
+    [401, "invalid_key"],
+    [403, "invalid_key"],
+    [402, "no_credit"],
+    [408, "timeout"],
+    [429, "unavailable"],
+    [500, "unavailable"],
+    [503, "unavailable"],
+    [400, "rejected"],
+    [404, "rejected"],
+  ])("turns HTTP %i into the failure kind %s", async (status, kind) => {
+    const { openrouter } = client(() => json({ error: { code: status, message: "nope" } }, status));
+
+    const error = await failure(openrouter.chat(KEY, { model: "a/b", messages: [] }));
+
+    expect(error.kind).toBe(kind);
+    expect(error.status).toBe(status);
+  });
+
+  it("treats an error body in a 200 answer as a failure", async () => {
+    const { openrouter } = client(() =>
+      json({ error: { code: 502, message: "provider returned error" } }),
+    );
+
+    expect((await failure(openrouter.chat(KEY, { model: "a/b", messages: [] }))).kind).toBe(
+      "unavailable",
+    );
+  });
+
+  it("treats a network failure, a non-JSON answer and an empty answer as unavailable", async () => {
+    const network = client(() => {
+      throw new TypeError("fetch failed");
+    });
+    const html = client(() => new Response("<html>Bad gateway</html>", { status: 200 }));
+    const empty = client(() => json({ choices: [] }));
+
+    for (const { openrouter } of [network, html, empty]) {
+      expect((await failure(openrouter.chat(KEY, { model: "a/b", messages: [] }))).kind).toBe(
+        "unavailable",
+      );
+    }
+  });
+
+  it("gives up after the time-out", async () => {
+    const { openrouter } = client(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+        }),
+    );
+
+    const started = Date.now();
+    const error = await failure(
+      openrouter.chat(KEY, { model: "a/b", messages: [] }, { timeoutMs: 40 }),
+    );
+
+    expect(error.kind).toBe("timeout");
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("never puts the key in an error", async () => {
+    // Even when OpenRouter's own error text quotes it.
+    const { openrouter } = client(() =>
+      json({ error: { code: 401, message: `Invalid key ${KEY}` } }, 401),
+    );
+
+    const error = await failure(openrouter.keyInfo(KEY));
+
+    expect(error.message).toBe("OpenRouter answered 401: Invalid key [key]");
+    expect(JSON.stringify(error)).not.toContain(KEY);
+  });
+
+  it("O6: takes the key out of an error before the text is cut", async () => {
+    // The key starts before the 300th character and ends after it.
+    const message = `${"x".repeat(280)} ${KEY} trailing`;
+    const { openrouter } = client(() => json({ error: { code: 400, message } }, 400));
+
+    const error = await failure(openrouter.chat(KEY, { model: "a/b", messages: [] }));
+
+    expect(error.message).not.toContain(KEY.slice(0, 12));
+    expect(error.message).toContain("[key]");
+    expect(error.message.length).toBeLessThan(360);
+  });
+
+  it("reads the key info and the credits", async () => {
+    const { openrouter, seen } = client((url) =>
+      url.endsWith("/key")
+        ? json({
+            data: {
+              label: "sk-or-v1-abc...def",
+              limit: 10,
+              limit_remaining: 4.5,
+              is_free_tier: false,
+            },
+          })
+        : json({ data: { total_credits: 25, total_usage: 7.25 } }),
+    );
+
+    expect(await openrouter.keyInfo(KEY)).toEqual({
+      label: "sk-or-v1-abc...def",
+      limitRemainingUsd: 4.5,
+      isFreeTier: false,
+    });
+    expect(await openrouter.creditsLeftUsd(KEY)).toBe(17.75);
+    expect(seen.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+      "GET https://openrouter.ai/api/v1/key",
+      "GET https://openrouter.ai/api/v1/credits",
+    ]);
+  });
+
+  it("answers null for credits OpenRouter will not show, and for a key without a limit", async () => {
+    const refused = client(() =>
+      json({ error: { code: 403, message: "management key required" } }, 403),
+    );
+    const unlimited = client(() =>
+      json({ data: { label: "k", limit: null, limit_remaining: null } }),
+    );
+
+    expect(await refused.openrouter.creditsLeftUsd(KEY)).toBeNull();
+    expect((await unlimited.openrouter.keyInfo(KEY)).limitRemainingUsd).toBeNull();
+  });
+
+  it("reads the model list: tool support, mandatory reasoning and prices", async () => {
+    const { openrouter, seen } = client(() =>
+      json({
+        data: [
+          {
+            id: "a/tools",
+            name: "A: Tools",
+            pricing: { prompt: "0.000002", completion: "0.00001", internal_reasoning: "0.00001" },
+            supported_parameters: ["max_tokens", "tools", "reasoning"],
+            reasoning: { mandatory: true },
+          },
+          {
+            id: "b/plain",
+            pricing: { prompt: "-1", completion: "abc" },
+            supported_parameters: ["max_tokens"],
+          },
+          { name: "no id" },
+        ],
+      }),
+    );
+
+    expect(await openrouter.models()).toEqual([
+      {
+        id: "a/tools",
+        name: "A: Tools",
+        supportsTools: true,
+        reasoningMandatory: true,
+        promptPrice: "0.000002",
+        completionPrice: "0.00001",
+        reasoningPrice: "0.00001",
+      },
+      {
+        id: "b/plain",
+        name: "b/plain",
+        supportsTools: false,
+        reasoningMandatory: false,
+        promptPrice: null,
+        completionPrice: null,
+        reasoningPrice: null,
+      },
+    ]);
+    // The model list is public: no key is sent.
+    expect(new Headers(seen[0]!.init.headers).get("authorization")).toBeNull();
+  });
+});

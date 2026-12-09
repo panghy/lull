@@ -1,7 +1,10 @@
 /**
  * A scripted planner for the nudge tests. A test file swaps it in for `@/lib/planner`:
  *
- *   vi.mock("@/lib/planner", () => import("../fake-planner"));
+ *   vi.mock("@/lib/planner", async (importOriginal) => ({
+ *     ...(await importOriginal<typeof import("@/lib/planner")>()),
+ *     ...(await import("../fake-planner")),
+ *   }));
  *
  * It keeps the planner's side of the contract (lib/planner/index.ts): a saved plan is told to
  * the `onPlanSaved` listeners, and `replan` resolves after they have run. What the "model"
@@ -14,6 +17,7 @@ import { plan } from "@/lib/db/schema";
 import { getDeps } from "@/lib/deps";
 import type {
   GradientPoint,
+  PlanRow,
   PlanSavedEvent,
   ReplanReason,
   ReplanResult,
@@ -71,9 +75,14 @@ async function currentPlan(familyId: string): Promise<SavedPlan | null> {
     id: last.id,
     familyId,
     babyId: babyRow.id,
-    rows: last.rows as unknown[],
+    rows: last.rows as PlanRow[],
     status: last.status,
+    note: last.note,
+    trigger: last.trigger,
+    dayStart: last.dayStart,
     createdAt: last.createdAt,
+    // The nudges read `rows`; the planner's own prompt list is not scripted here.
+    prompts: [],
   };
 }
 
@@ -103,9 +112,13 @@ export async function savePlan(
     id: row!.id,
     familyId,
     babyId: babyRow.id,
-    rows,
+    rows: rows as PlanRow[],
     status: "fresh",
+    note: null,
+    trigger: reason.kind,
+    dayStart: null,
     createdAt: row!.createdAt,
+    prompts: [],
   };
   const event: PlanSavedEvent = { plan: saved, previousPlanId: previous?.id ?? null, reason };
   fakePlanner.onSave?.(event);

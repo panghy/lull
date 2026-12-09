@@ -1,0 +1,434 @@
+/**
+ * Plan rows: reading and saving them, the prompt points for nudges, the stir ladder, and the
+ * time-shift fallback.
+ */
+import { and, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
+
+import type { Db, Tx } from "../db/client";
+import { event, plan, type ReasoningLevel } from "../db/schema";
+import type { EventRow } from "../serialize";
+import { addMinutes } from "../time";
+
+import type {
+  Gradient,
+  GradientPoint,
+  LadderStep,
+  PlanRow,
+  PlanStatus,
+  PromptPoint,
+  SavedPlan,
+} from "./types";
+
+const MINUTE = 60_000;
+/** A snooze ("10 more min") brings the same prompt back once, this much later. */
+export const SNOOZE_MIN = 10;
+
+const GRADIENT_TIMES = [
+  "cueFrom",
+  "idealDown",
+  "mustDownBy",
+  "canWakeFrom",
+  "shouldWakeBy",
+  "mustWakeBy",
+] as const satisfies readonly (keyof Gradient)[];
+
+export const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
+
+const shiftIso = (iso: string, deltaMs: number) =>
+  new Date(Date.parse(iso) + deltaMs).toISOString();
+
+export function shiftGradient(gradient: Gradient, deltaMs: number): Gradient {
+  const shifted: Gradient = { ...gradient };
+  for (const key of GRADIENT_TIMES) {
+    if (gradient[key] !== undefined) shifted[key] = shiftIso(gradient[key], deltaMs);
+  }
+  if (gradient.stirPoints)
+    shifted.stirPoints = gradient.stirPoints.map((p) => shiftIso(p, deltaMs));
+  return shifted;
+}
+
+export function shiftRow(row: PlanRow, deltaMs: number): PlanRow {
+  return {
+    ...row,
+    earliest: shiftIso(row.earliest, deltaMs),
+    likely: shiftIso(row.likely, deltaMs),
+    latest: shiftIso(row.latest, deltaMs),
+    ...(row.hardLimit ? { hardLimit: shiftIso(row.hardLimit, deltaMs) } : {}),
+    ...(row.gradient ? { gradient: shiftGradient(row.gradient, deltaMs) } : {}),
+  };
+}
+
+/** The sleep row closest to a time: the row a sleep that starts then most likely is. */
+export function nearestSleepRow(rows: PlanRow[], at: Date): PlanRow | undefined {
+  const anchor = (row: PlanRow) => Date.parse(row.gradient?.idealDown ?? row.likely);
+  return rows
+    .filter(isSleepRow)
+    .sort((a, b) => Math.abs(anchor(a) - at.getTime()) - Math.abs(anchor(b) - at.getTime()))[0];
+}
+
+/** A sleep that started further than this from a row's time is not that row's sleep. */
+const START_SLACK_MS = 90 * MINUTE;
+/** A finished sleep shorter than this is a failed attempt, not the row's nap. */
+const MIN_NAP_MS = 20 * MINUTE;
+/** The fallback never moves the plan by more than this. */
+const MAX_SHIFT_MS = 60 * MINUTE;
+
+/**
+ * Links the sleep in progress to its plan row, when the model did not: the nearest sleep row
+ * within an hour and a half of the sleep's start.
+ */
+export function linkOpenSleep(rows: PlanRow[], openSleep: EventRow | null): PlanRow[] {
+  if (!openSleep) return rows;
+  if (rows.some((row) => row.sleepEventId === openSleep.id)) return rows;
+  const free = rows.filter((row) => !row.sleepEventId);
+  const nearest = nearestSleepRow(free, openSleep.startAt);
+  if (!nearest) return rows;
+  const anchor = Date.parse(nearest.gradient?.idealDown ?? nearest.likely);
+  if (Math.abs(anchor - openSleep.startAt.getTime()) > START_SLACK_MS) return rows;
+  return rows.map((row) => (row === nearest ? { ...row, sleepEventId: openSleep.id } : row));
+}
+
+/** A row that moved further than this between two plans is not the same sleep any more. */
+const SAME_SLEEP_MS = 3 * 60 * MINUTE;
+
+/**
+ * Carries the gradient of the previous plan over to new rows with the same id that got none.
+ * Call it after `linkOpenSleep`, so the row of the sleep in progress is known.
+ *
+ * - The same sleep in progress (same sleep event): the zones stay as they are.
+ * - A sleep that had not started: the zones move with the row.
+ * - The old row belonged to another sleep event (last night's bedtime, a failed attempt), or
+ *   the row moved by hours (the same id on another day): nothing is carried.
+ */
+export function carryGradients(rows: PlanRow[], previous: PlanRow[] | null): PlanRow[] {
+  if (!previous) return rows;
+  return rows.map((row) => {
+    if (row.gradient) return row;
+    const old = previous.find(
+      (candidate) => candidate.id === row.id && candidate.kind === row.kind,
+    );
+    if (!old?.gradient) return row;
+    if (old.sleepEventId !== undefined) {
+      return old.sleepEventId === row.sleepEventId ? { ...row, gradient: old.gradient } : row;
+    }
+    const delta = Date.parse(row.likely) - Date.parse(old.likely);
+    if (Math.abs(delta) > SAME_SLEEP_MS) return row;
+    return { ...row, gradient: shiftGradient(old.gradient, delta) };
+  });
+}
+
+/**
+ * The fallback when the model cannot be reached (spec 5.4): the last plan, moved by the
+ * difference the new event made.
+ *
+ * - A sleep started: its row and every later row move by (start - planned put-down).
+ * - A sleep ended outside its wake zone: the later rows move by the distance to the zone.
+ * - Anything else moves nothing.
+ */
+export function shiftPlan(rows: PlanRow[], trigger: EventRow | null): PlanRow[] {
+  if (!trigger || trigger.type !== "sleep" || trigger.deletedAt) return rows;
+  const sorted = [...rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  const row = nearestSleepRow(sorted, trigger.startAt);
+  if (!row) return rows;
+  const anchor = Date.parse(row.gradient?.idealDown ?? row.likely);
+  if (Math.abs(anchor - trigger.startAt.getTime()) > START_SLACK_MS) return rows;
+  const clamp = (delta: number) => Math.max(-MAX_SHIFT_MS, Math.min(MAX_SHIFT_MS, delta));
+
+  if (trigger.endAt === null) {
+    const delta = clamp(trigger.startAt.getTime() - anchor);
+    return rows.map((candidate) => {
+      if (Date.parse(candidate.likely) < Date.parse(row.likely)) return candidate;
+      const moved = Math.abs(delta) >= 30_000 ? shiftRow(candidate, delta) : candidate;
+      return candidate.id === row.id ? { ...moved, sleepEventId: trigger.id } : moved;
+    });
+  }
+
+  if (trigger.endAt.getTime() - trigger.startAt.getTime() < MIN_NAP_MS) return rows;
+  const from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy;
+  const to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom;
+  if (!from || !to) return rows;
+  const end = trigger.endAt.getTime();
+  const raw =
+    end < Date.parse(from)
+      ? end - Date.parse(from)
+      : end > Date.parse(to)
+        ? end - Date.parse(to)
+        : 0;
+  const delta = clamp(raw);
+  if (Math.abs(delta) < 30_000) return rows;
+  return rows.map((candidate) =>
+    Date.parse(candidate.likely) > Date.parse(row.likely)
+      ? shiftRow(candidate, delta)
+      : candidate.id === row.id
+        ? { ...candidate, sleepEventId: trigger.id }
+        : candidate,
+  );
+}
+
+/** The ladder step for a number of minutes asleep. With overlapping ranges the last match wins. */
+export function ladderStep(ladder: LadderStep[], elapsedMin: number): LadderStep | undefined {
+  return [...ladder]
+    .sort((a, b) => a.fromMin - b.fromMin)
+    .filter(
+      (step) => elapsedMin >= step.fromMin && (step.toMin === undefined || elapsedMin < step.toMin),
+    )
+    .at(-1);
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+interface DecisionFact {
+  at: Date;
+  choice: string;
+  sleepId: string | null;
+  /** `${rowId}:${point}` when the decision answered a prompt of the plan. */
+  rowId: string | null;
+  point: GradientPoint | null;
+}
+
+function decisionFacts(decisions: EventRow[]): DecisionFact[] {
+  return decisions
+    .filter((row) => row.type === "decision" && row.deletedAt === null)
+    .map((row) => {
+      const promptId = typeof row.payload.promptId === "string" ? row.payload.promptId : "";
+      const match =
+        /^([a-z][a-z0-9-]{0,31}):(must_down_by|should_wake_by|must_wake_by|dream_feed)$/.exec(
+          promptId,
+        );
+      return {
+        at: row.startAt,
+        choice: String(row.payload.choice ?? ""),
+        sleepId: typeof row.payload.sleepId === "string" ? row.payload.sleepId.toLowerCase() : null,
+        rowId: match?.[1] ?? null,
+        point: (match?.[2] as GradientPoint | undefined) ?? null,
+      };
+    })
+    .sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+const POINT_OF: { point: GradientPoint; key: keyof Gradient }[] = [
+  { point: "must_down_by", key: "mustDownBy" },
+  { point: "should_wake_by", key: "shouldWakeBy" },
+  { point: "must_wake_by", key: "mustWakeBy" },
+];
+
+export interface PromptInput {
+  rows: PlanRow[];
+  now: Date;
+  /** The id of the sleep event in progress, or null when he is awake. */
+  openSleepId: string | null;
+  /** Decision events of about the last day. */
+  decisions: EventRow[];
+  /** Rows of the plans saved before this one, with when each was saved. */
+  history: { rows: PlanRow[]; createdAt: Date }[];
+}
+
+/**
+ * The gradient points to prompt at (spec 5.6, 8.1), with the no-nag rules applied:
+ *
+ * - "Let him sleep": no more wake prompts for that sleep, except one "must wake" reminder.
+ *   Once that reminder's time has passed, or after a second "let him sleep", there are none.
+ * - "Not tired": one more "must put down" prompt for that sleep, then none.
+ * - "10 more min": the answered prompt comes back once, ten minutes after the answer.
+ *
+ * A sleep that has not started has only its put-down prompt; the sleep in progress has only
+ * its wake prompts. Points in the past are left out: they have fired or no longer apply.
+ */
+export function promptPoints(input: PromptInput): PromptPoint[] {
+  const facts = decisionFacts(input.decisions);
+  const now = input.now.getTime();
+  const points: PromptPoint[] = [];
+
+  for (const row of input.rows) {
+    const sleepEventId = row.sleepEventId ?? null;
+    // Decisions about this row: by its sleep event, or by a prompt id of this row.
+    const about = facts.filter(
+      (fact) => (sleepEventId !== null && fact.sleepId === sleepEventId) || fact.rowId === row.id,
+    );
+    const add = (point: GradientPoint, at: Date) => {
+      if (at.getTime() <= now) return;
+      points.push({
+        decisionId: `${row.id}:${point}`,
+        rowId: row.id,
+        rowKind: row.kind,
+        point,
+        at,
+        sleepEventId,
+      });
+    };
+    /** "10 more min" on this prompt: it comes back once. Undefined: it is not coming back. */
+    const afterSnooze = (point: GradientPoint, at: Date): Date | undefined => {
+      const snoozes = about.filter(
+        (fact) =>
+          fact.choice === "ten_more" &&
+          (fact.point === point || (fact.point === null && at.getTime() <= fact.at.getTime())),
+      );
+      if (snoozes.length > 1) return undefined;
+      return snoozes.length === 1 ? addMinutes(snoozes[0]!.at, SNOOZE_MIN) : at;
+    };
+
+    if (row.kind === "dream_feed") {
+      if (about.some((fact) => fact.choice === "skip" || fact.choice === "feeding")) continue;
+      const at = afterSnooze("dream_feed", new Date(row.likely));
+      if (at) add("dream_feed", at);
+      continue;
+    }
+
+    const gradient = row.gradient;
+    if (!gradient) continue;
+    const inProgress = sleepEventId !== null && sleepEventId === input.openSleepId;
+    const notStarted = sleepEventId === null;
+    const letSleep = about.filter((fact) => fact.choice === "let_sleep");
+    const notTired = about.filter((fact) => fact.choice === "not_tired");
+
+    for (const { point, key } of POINT_OF) {
+      const iso = gradient[key] as string | undefined;
+      if (!iso) continue;
+      const isWake = point !== "must_down_by";
+      if (isWake ? !inProgress : !notStarted) continue;
+
+      if (isWake && letSleep.length > 0) {
+        if (point !== "must_wake_by" || letSleep.length > 1) continue;
+        if (oneMoreHasFired(row, key, letSleep[0]!.at, input)) continue;
+      }
+      if (!isWake && notTired.length > 0) {
+        if (notTired.length > 1 || oneMoreHasFired(row, key, notTired[0]!.at, input)) continue;
+      }
+      const at = afterSnooze(point, new Date(iso));
+      if (at) add(point, at);
+    }
+  }
+  return points.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/**
+ * After "let him sleep" or "not tired" one more prompt is allowed. It has fired when a plan
+ * saved after that decision put the point at a time that has now passed.
+ */
+function oneMoreHasFired(
+  row: PlanRow,
+  key: keyof Gradient,
+  decidedAt: Date,
+  input: PromptInput,
+): boolean {
+  const now = input.now.getTime();
+  return input.history.some((old) => {
+    if (old.createdAt.getTime() < decidedAt.getTime()) return false;
+    const same = old.rows.find(
+      (candidate) =>
+        (row.sleepEventId !== undefined && candidate.sleepEventId === row.sleepEventId) ||
+        candidate.id === row.id,
+    );
+    const at = same?.gradient?.[key] as string | undefined;
+    return at !== undefined && Date.parse(at) > decidedAt.getTime() && Date.parse(at) <= now;
+  });
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+type PlanDbRow = typeof plan.$inferSelect;
+
+/**
+ * The rows of the last plan the model made (fresh or flagged), with the sleep links of the
+ * plan in force. The time-shift fallback starts from here, so that several shifts during one
+ * outage never add up: each is the distance of the newest event from the model's plan.
+ */
+export async function lastModelRows(
+  db: Db | Tx,
+  babyId: string,
+  current: PlanRow[],
+): Promise<PlanRow[]> {
+  const [row] = await db
+    .select({ rows: plan.rows })
+    .from(plan)
+    .where(and(eq(plan.babyId, babyId), inArray(plan.status, ["fresh", "flagged"])))
+    .orderBy(desc(plan.seq))
+    .limit(1);
+  if (!row) return current;
+  return (row.rows as PlanRow[]).map((modelRow) => {
+    const linked = current.find((candidate) => candidate.id === modelRow.id)?.sleepEventId;
+    return linked && !modelRow.sleepEventId ? { ...modelRow, sleepEventId: linked } : modelRow;
+  });
+}
+
+export async function latestPlanRow(db: Db | Tx, babyId: string): Promise<PlanDbRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(plan)
+    .where(eq(plan.babyId, babyId))
+    .orderBy(desc(plan.seq))
+    .limit(1);
+  return row;
+}
+
+/** A stored plan with its prompt points as of `now`. */
+export async function toSavedPlan(
+  db: Db | Tx,
+  row: PlanDbRow,
+  familyId: string,
+  now: Date,
+): Promise<SavedPlan> {
+  const rows = row.rows as PlanRow[];
+  const since = new Date(now.getTime() - 36 * 3_600_000);
+  const decisions = await db
+    .select()
+    .from(event)
+    .where(
+      and(eq(event.babyId, row.babyId), eq(event.type, "decision"), gte(event.startAt, since)),
+    );
+  const older = await db
+    .select({ rows: plan.rows, createdAt: plan.createdAt })
+    .from(plan)
+    .where(and(eq(plan.babyId, row.babyId), gte(plan.createdAt, since)))
+    .orderBy(desc(plan.seq))
+    .limit(200);
+  const [open] = await db
+    .select({ id: event.id })
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, row.babyId),
+        eq(event.type, "sleep"),
+        isNull(event.endAt),
+        isNull(event.deletedAt),
+        lte(event.startAt, now),
+      ),
+    )
+    .orderBy(desc(event.startAt))
+    .limit(1);
+  return {
+    id: row.id,
+    familyId,
+    babyId: row.babyId,
+    rows,
+    status: row.status,
+    note: row.note,
+    trigger: row.trigger,
+    dayStart: row.dayStart,
+    createdAt: row.createdAt,
+    prompts: promptPoints({
+      rows,
+      now,
+      openSleepId: open?.id ?? null,
+      decisions,
+      history: older.map((old) => ({ rows: old.rows as PlanRow[], createdAt: old.createdAt })),
+    }),
+  };
+}
+
+export interface NewPlan {
+  babyId: string;
+  rows: PlanRow[];
+  status: PlanStatus;
+  note: string | null;
+  trigger: string;
+  model: string | null;
+  reasoning: ReasoningLevel | null;
+  dayStart: Date | null;
+  createdAt: Date;
+}
+
+export async function insertPlan(tx: Db | Tx, values: NewPlan): Promise<PlanDbRow> {
+  const [row] = await tx.insert(plan).values(values).returning();
+  return row!;
+}

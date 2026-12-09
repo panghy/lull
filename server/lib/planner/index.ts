@@ -1,98 +1,686 @@
 /**
- * The planner's side of the contract with the nudges (lib/nudges).
+ * The planner (spec 5.4): when to call the model, and what the routes and the nudges code
+ * get back.
  *
- * STUB. The planner (spec 5.4) is not in this branch: nothing here calls a model, and nothing
- * saves a plan, so no nudge is scheduled yet. The planner's own `lib/planner/index.ts`
- * replaces this file. It keeps the names and the shapes below, which the two tasks agreed on.
+ * For the nudges code: `replan`, `onPlanSaved` and the types below are the interface.
  */
-import { desc, eq } from "drizzle-orm";
-
 import { findBaby } from "../account";
-import { plan } from "../db/schema";
+import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
+import { compactIfNeeded } from "../chat/compact";
 import { getDeps } from "../deps";
+import type { UpsertResult } from "../events/store";
+import { HttpError } from "../http";
+import {
+  answeredLines,
+  applyAnswers,
+  openQuestion,
+  questionJson,
+  type QuestionRow,
+} from "../questions";
+import { eventJson, type EventRow } from "../serialize";
+import { clock, duration, minutesBetween } from "../time";
+import { describeEvent } from "../tools/handlers";
+import { supportedTools } from "../tools/registry";
+import type { ToolName } from "../tools/schemas";
 
-export type GradientPoint = "must_down_by" | "should_wake_by" | "must_wake_by" | "dream_feed";
+import { loadContext } from "./context";
+import { doctorLine, needsDoctor } from "./guards";
+import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
+import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
+import {
+  claimCall,
+  clearPending,
+  DEBOUNCE_MS,
+  markPending,
+  readState,
+  releaseCall,
+  replanDueAt,
+  saveStatus,
+} from "./state";
+import { isNightSleep } from "./summaries";
+import {
+  prepare,
+  readiness,
+  runTurn,
+  type Prepared,
+  type Readiness,
+  type TurnInput,
+  type TurnResult,
+} from "./turn";
+import type { PlanRow, QuestionAnswer, ReplanReason, ReplanResult } from "./types";
+import { updateJson } from "./update";
 
-export type ReplanReason =
-  | { kind: "event"; eventIds: string[] }
-  | { kind: "chat" }
-  | { kind: "answers"; questionId: string }
-  /** A hard-limit time passed (the nudges job). `at` is the scheduled ISO time. */
-  | { kind: "hard_limit"; rowId: string; point: GradientPoint; at: string }
-  | { kind: "morning" }
-  | { kind: "onboarding" }
-  | { kind: "manual" };
+export { onPlanSaved } from "./hooks";
+export type * from "./types";
 
-/** A stored plan. The nudges read `rows` loosely (lib/nudges/points.ts). */
-export interface SavedPlan {
-  id: string;
-  familyId: string;
-  babyId: string;
-  /** The rows as the app gets them (ios/API.md, `Plan`), times as ISO 8601 text. */
-  rows: unknown[];
-  status: "fresh" | "shifted" | "flagged";
-  createdAt: Date;
-}
+/* ---- What must be in place before the model is called ------------------------------------- */
 
-export interface ReplanResult {
-  /** The plan in force after the call. Null when the baby has none. */
-  plan: SavedPlan | null;
-  /** `unchanged`: no new plan was saved. */
-  outcome: SavedPlan["status"] | "unchanged";
-}
-
-export interface PlanSavedEvent {
-  plan: SavedPlan;
-  previousPlanId: string | null;
-  reason: ReplanReason;
-}
-
-type Listener = (saved: PlanSavedEvent) => void | Promise<void>;
-
-// On `globalThis`, so every bundle of the server shares one list.
-const globalForPlanner = globalThis as typeof globalThis & {
-  __lullPlanSavedListeners?: Set<Listener>;
+const needs = {
+  key: () => new HttpError(409, "no_key", "Add an OpenRouter key in Settings first."),
+  birthDate: () => new HttpError(409, "no_birth_date", "The baby's birth date is needed first."),
+  tool: (name: ToolName) =>
+    new HttpError(
+      409,
+      "tools_missing",
+      `This app version does not list the tool ${name}@1 in its manifest.`,
+    ),
 };
-const listeners = (globalForPlanner.__lullPlanSavedListeners ??= new Set());
 
-/**
- * Calls `callback` after every saved plan (fresh, shifted or flagged), once the save is
- * committed. The callback is awaited. A throw is logged and does not fail the save. Returns a
- * function that removes the listener.
- */
-export function onPlanSaved(callback: Listener): () => void {
-  listeners.add(callback);
-  return () => {
-    listeners.delete(callback);
-  };
+/** Why the planner cannot run for this family, or undefined when it can. */
+function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
+  return blockerOf(
+    {
+      hasKey: prepared.key !== undefined,
+      hasBirthDate: Boolean(prepared.context.baby.birthDate),
+      manifest: prepared.manifest,
+    },
+    tool,
+  );
+}
+
+function blockerOf(
+  ready: Pick<Readiness, "hasKey" | "hasBirthDate" | "manifest">,
+  tool: ToolName,
+): HttpError | undefined {
+  if (!ready.hasKey) return needs.key();
+  if (!ready.hasBirthDate) return needs.birthDate();
+  if (!supportedTools(ready.manifest).includes(tool)) return needs.tool(tool);
+  return undefined;
+}
+
+/** Runs a turn while holding the baby's planner lease when it is free. */
+async function withLease<T>(babyId: string, claimed: boolean, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    if (claimed) await releaseCall(getDeps().db, babyId);
+  }
 }
 
 /**
- * Runs the planner now, without the debounce. A model failure does not throw. When a plan is
- * saved, the listeners of `onPlanSaved` have run before this resolves.
+ * After a turn: old chat turns are folded away, and one more planner call is scheduled when
  *
- * The stub saves nothing: it answers with the last stored plan, `unchanged`. A hard-limit job
- * then sends its alert with the stored times.
+ * - this turn's plan lost against a plan another turn saved meanwhile (`superseded`), or
+ * - a chat turn changed the log or saved a fact and left the plan alone (spec 5.4, "When to
+ *   re-plan", item 3).
+ *
+ * The call runs at the end of the debounce window, like the one for events inside it.
  */
-export async function replan(familyId: string, _reason: ReplanReason): Promise<ReplanResult> {
-  const { db } = getDeps();
-  const babyRow = await findBaby(db, familyId);
-  const [last] = await db
-    .select()
-    .from(plan)
-    .where(eq(plan.babyId, babyRow.id))
-    .orderBy(desc(plan.createdAt))
-    .limit(1);
-  if (!last) return { plan: null, outcome: "unchanged" };
+async function afterTurn(
+  familyId: string,
+  babyId: string,
+  turn: TurnResult,
+  options: { chat?: boolean; canPlan?: boolean; eventIds?: string[] } = {},
+): Promise<void> {
+  const { db, defer, now } = getDeps();
+  defer(() => compactIfNeeded(familyId), 0);
+  const leftThePlanAlone =
+    options.chat === true && turn.changedLogOrFacts && !turn.planAttempted && !turn.plan;
+  const at = now();
+  if (turn.superseded || (leftThePlanAlone && options.canPlan === true)) {
+    const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
+    await markPending(db, babyId, ids, at);
+  }
+  // Whatever is waiting now (marked here, or an event that was waiting before a chat turn
+  // moved the window) gets its call when the window ends.
+  const dueAt = replanDueAt(await readState(db, babyId), at);
+  if (dueAt) defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+}
+
+/* ---- Re-plans ----------------------------------------------------------------------------- */
+
+function hardLimitText(
+  reason: Extract<ReplanReason, { kind: "hard_limit" }>,
+  timeZone: string,
+): string {
+  const what = {
+    must_down_by: "the must-put-down time",
+    should_wake_by: "the should-wake time",
+    must_wake_by: "the must-wake time",
+    dream_feed: "the dream feed time",
+  }[reason.point];
+  return (
+    `It is ${clock(new Date(reason.at), timeZone)}: ${what} of ${reason.rowId} has come. ` +
+    "The app may be closed. Check the plan against the log and update it if it changed; " +
+    "the server then sends the prompt for this point with the time of your plan."
+  );
+}
+
+const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">, string> = {
+  chat: "The parent changed facts in chat. Update the plan if it changes.",
+  answers: "The parent answered your questions. Update the plan if it changes.",
+  morning: "Good morning. Sum up the night in one line, then plan the whole day.",
+  onboarding:
+    "This is the first plan for this baby. The parent has logged what happened today. Plan the " +
+    "rest of the day and the night, and give the next sleep its put-down zone.",
+  manual: "The parent asked for a fresh plan. Plan the rest of the day and the night.",
+};
+
+/**
+ * Runs the planner now, without the debounce. Used by the hard-limit job of the nudges code,
+ * by `POST /api/plan` and by the trailing call of the debounce window.
+ *
+ * A model failure never throws: the last plan is time-shifted and the outcome is "shifted".
+ * With no key, no birth date or no `update_plan@1` in the manifest nothing is called and the
+ * outcome is "unchanged".
+ */
+export async function replan(familyId: string, reason: ReplanReason): Promise<ReplanResult> {
+  const result = await forcedReplan(familyId, reason, undefined, { strict: false });
+  return { plan: result.plan, outcome: result.outcome };
+}
+
+async function forcedReplan(
+  familyId: string,
+  reason: ReplanReason,
+  deviceId: string | undefined,
+  options: {
+    strict: boolean;
+    opening?: string;
+    shiftBy?: EventRow | null;
+    memberId?: string | null;
+  },
+): Promise<ReplanResult> {
+  const { db, now } = getDeps();
+  // A request that cannot plan is refused before anything is claimed.
+  const ready = await readiness(familyId, deviceId);
+  const refused = blockerOf(ready, "update_plan");
+  if (refused) {
+    if (options.strict) throw refused;
+    const row = await latestPlanRow(db, ready.babyId);
+    return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
+  }
+  // Claim first, then read the log: a turn that reads first could clear the mark of an event
+  // that arrived in between, and that event would never be planned for.
+  const babyRow = { id: ready.babyId };
+  const claimed = await claimCall(db, babyRow.id, now(), true);
+  const turn = await withLease(babyRow.id, claimed, async () => {
+    const prepared = await prepare(familyId, deviceId);
+    const blocked = blocker(prepared, "update_plan");
+    if (blocked) {
+      if (options.strict) throw blocked;
+      return null;
+    }
+    const { context } = prepared;
+    const opening =
+      options.opening ??
+      (reason.kind === "hard_limit"
+        ? hardLimitText(reason, context.timeZone)
+        : reason.kind === "event"
+          ? "Events were logged. Update the plan if it changes."
+          : TRIGGER_TEXT[reason.kind]);
+    return runTurn(prepared, {
+      purpose: "plan",
+      reason,
+      opening: { from: "server", text: opening },
+      memberId: options.memberId ?? null,
+      shiftBy: options.shiftBy ?? null,
+      fallback: true,
+    });
+  });
+  if (turn) await afterTurn(familyId, babyRow.id, turn);
+  if (turn?.plan) return { plan: turn.plan, outcome: turn.planOutcome };
+  const row = await latestPlanRow(db, babyRow.id);
+  return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
+}
+
+/**
+ * `POST /api/plan`: a plan now, for the end of onboarding or a parent who asks.
+ *
+ * In onboarding the app pushes today's events and then asks for the first plan. That push
+ * has just made the plan: when a fresh plan is less than 20 s old and nothing is waiting, it
+ * is returned as it is, without a second model call.
+ */
+export async function replanNow(
+  familyId: string,
+  deviceId: string,
+  memberId: string,
+  kind: "onboarding" | "manual",
+) {
+  if (kind === "onboarding") {
+    const { db, now } = getDeps();
+    const babyRow = await findBaby(db, familyId);
+    const [state, latest] = await Promise.all([
+      readState(db, babyRow.id),
+      latestPlanRow(db, babyRow.id),
+    ]);
+    const at = now().getTime();
+    const justMade =
+      latest?.status === "fresh" &&
+      state?.lastCallAt != null &&
+      !state.pendingSince &&
+      (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
+      at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
+      latest.createdAt.getTime() >= state.lastCallAt.getTime();
+    if (justMade) return currentUpdate(familyId);
+  }
+  await forcedReplan(familyId, { kind }, deviceId, { strict: true, memberId });
+  return currentUpdate(familyId);
+}
+
+/* ---- Events ------------------------------------------------------------------------------- */
+
+export interface ChangedEvent {
+  event: EventRow;
+  change: "created" | "updated" | "deleted";
+}
+
+/** The events of a push that changed something, with what changed. */
+export function changedEvents(results: UpsertResult[]): ChangedEvent[] {
+  const changed: ChangedEvent[] = [];
+  for (const result of results) {
+    if (result.status !== "created" && result.status !== "updated") continue;
+    changed.push({
+      event: result.event,
+      change: result.event.deletedAt ? "deleted" : result.status,
+    });
+  }
+  return changed;
+}
+
+/** An event this close to now is news; an older one was back-filled. */
+const RECENT_MS = 20 * 60_000;
+
+/** One changed event in words for the model. */
+function triggerLine(
+  change: ChangedEvent,
+  rows: PlanRow[] | null,
+  sleeps: EventRow[],
+  timeZone: string,
+  now: Date,
+): string {
+  const { event: row } = change;
+  const at = (time: Date) => clock(time, timeZone);
+  if (change.change === "deleted") return `Removed from the log: ${describeEvent(row, timeZone)}.`;
+  const edited = change.change === "updated" ? " (edited)" : "";
+  switch (row.type) {
+    case "sleep": {
+      if (!row.endAt)
+        return `Sleep started at ${at(row.startAt)}${edited}. Sleep event id ${row.id}.`;
+      // A sleep that ended a while ago was back-filled; it is not what just happened.
+      if (now.getTime() - row.endAt.getTime() > RECENT_MS) {
+        return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+      }
+      const length = minutesBetween(row.startAt, row.endAt);
+      const morning = isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone);
+      return (
+        `Sleep ended at ${at(row.endAt)} after ${duration(length)} (it started at ${at(row.startAt)})${edited}.` +
+        (morning
+          ? " This is the morning wake-up: sum up the night in one line, then plan the whole day."
+          : "")
+      );
+    }
+    case "stir": {
+      const sleepId = typeof row.payload.sleepId === "string" ? row.payload.sleepId : undefined;
+      const sleep =
+        sleeps.find((candidate) => candidate.id === sleepId) ??
+        sleeps.filter((candidate) => candidate.endAt === null).at(-1);
+      const base = `Stir at ${at(row.startAt)}: ${String(row.payload.level)}${edited}.`;
+      if (!sleep) return base;
+      const elapsed = minutesBetween(sleep.startAt, row.startAt);
+      const ladder =
+        rows?.find((candidate) => candidate.sleepEventId === sleep.id)?.gradient?.ladder ?? [];
+      const step = ladderStep(ladder, elapsed);
+      return (
+        `${base} That is ${elapsed} min into the sleep.` +
+        (step
+          ? ` The app shows the cached ladder step for ${elapsed} min: ${step.effort} effort` +
+            (step.steps.length > 0 ? ` (${step.steps.join(", ")})` : "") +
+            `; then: ${step.then}`
+          : " There is no cached ladder step for this sleep.")
+      );
+    }
+    case "decision": {
+      const about = [
+        typeof row.payload.promptId === "string" ? `prompt ${row.payload.promptId}` : "",
+        typeof row.payload.sleepId === "string" ? `sleep ${row.payload.sleepId}` : "",
+      ].filter(Boolean);
+      return (
+        `The parent decided "${String(row.payload.choice)}" at ${at(row.startAt)}` +
+        (about.length > 0 ? ` (${about.join(", ")})` : "") +
+        ". Respect it and re-plan around it."
+      );
+    }
+    case "cue":
+      return `Cue at ${at(row.startAt)}: ${String(row.payload.kind).replaceAll("_", " ")}${edited}.`;
+    default:
+      return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+  }
+}
+
+async function eventTurn(
+  prepared: Prepared,
+  changes: ChangedEvent[],
+  memberId: string | null,
+): Promise<TurnResult> {
+  const { context } = prepared;
+  const sleeps = context.events.filter((row) => row.type === "sleep");
+  const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
+  const lines = changes.map((change) =>
+    triggerLine(change, rows, sleeps, context.timeZone, context.now),
+  );
+  const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");
+  return runTurn(prepared, {
+    purpose: "plan",
+    reason: { kind: "event", eventIds: changes.map((change) => change.event.id) },
+    opening: { from: "server", text: lines.join(" ") },
+    memberId,
+    shiftBy: sleepChange && sleepChange.change !== "deleted" ? sleepChange.event : null,
+    fallback: true,
+  });
+}
+
+/**
+ * Re-plans after events were stored (spec 5.4 "When to re-plan"), with the 20 s debounce: an
+ * event outside the window re-plans at once, inside this request. Events inside the window
+ * (or while a call is running) are noted, and one more call runs when the window ends.
+ */
+export async function planAfterEvents(
+  familyId: string,
+  deviceId: string | undefined,
+  memberId: string | null,
+  changes: ChangedEvent[],
+): Promise<void> {
+  if (changes.length === 0) return;
+  const { db, defer } = getDeps();
+  const prepared = await prepare(familyId, deviceId);
+  const babyId = prepared.context.baby.id;
+
+  // A new sleep state or an answer makes the open decision card stale.
+  if (changes.some((change) => change.event.type === "sleep" || change.event.type === "decision")) {
+    if (prepared.context.state?.decision) {
+      await saveStatus(db, babyId, { decision: null });
+      prepared.context.state.decision = null;
+    }
+  }
+  if (blocker(prepared, "update_plan")) return;
+
+  const now = prepared.context.now;
+  if (!(await claimCall(db, babyId, now, false))) {
+    const dueAt = await markPending(
+      db,
+      babyId,
+      changes.map((change) => change.event.id),
+      now,
+    );
+    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - now.getTime()));
+    return;
+  }
+  const turn = await withLease(babyId, true, () => eventTurn(prepared, changes, memberId));
+  await afterTurn(familyId, babyId, turn, {
+    eventIds: changes.map((change) => change.event.id),
+  });
+  // Events that arrived while this call ran wait for the end of the window.
+  const state = await readState(db, babyId);
+  if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+}
+
+/**
+ * The one call at the end of a debounce window, for the events that arrived inside it. Does
+ * nothing when the window is still open, a call is running, or nothing is waiting.
+ */
+export async function runPendingReplan(familyId: string): Promise<boolean> {
+  const { db, now, defer } = getDeps();
+  const prepared = await prepare(familyId);
+  const { context } = prepared;
+  const state = context.state;
+  const dueAt = replanDueAt(state, context.now);
+  if (!state?.pendingSince || !dueAt || dueAt.getTime() > now().getTime()) return false;
+  if (blocker(prepared, "update_plan")) {
+    // Nothing can plan for this family now (no key, no tools): do not leave the mark behind.
+    await clearPending(db, context.baby.id);
+    return false;
+  }
+
+  const pendingIds = new Set(state.pendingEventIds);
+  if (!(await claimCall(db, context.baby.id, context.now, false))) {
+    // A call is still running: look again when it must be over.
+    if (state.leaseUntil && state.leaseUntil.getTime() > context.now.getTime()) {
+      defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+    }
+    return false;
+  }
+  const changes: ChangedEvent[] = context.events
+    .filter((row) => pendingIds.has(row.id))
+    .map((row) => ({ event: row, change: "created" as const }));
+  const turn = await withLease(context.baby.id, true, async () => {
+    if (changes.length > 0) return eventTurn(prepared, changes, null);
+    return runTurn(prepared, {
+      purpose: "plan",
+      reason: { kind: "event", eventIds: [...pendingIds] },
+      opening: {
+        from: "server",
+        text: "The log or the profile changed since your last plan. Update the plan if it changes.",
+      },
+      memberId: null,
+      fallback: true,
+    });
+  });
+  await afterTurn(familyId, context.baby.id, turn, { eventIds: [...pendingIds] });
+  return true;
+}
+
+/**
+ * For the routes that store events: the events are stored already, so a failure of the
+ * planner must not turn the answer into an error. It is logged, and the app gets the plan
+ * that is in force.
+ */
+export async function planAfterEventsSafely(
+  familyId: string,
+  deviceId: string | undefined,
+  memberId: string | null,
+  changes: ChangedEvent[],
+): Promise<ReturnType<typeof updateJson> | undefined> {
+  try {
+    await planAfterEvents(familyId, deviceId, memberId, changes);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) throw error;
+    console.error("the planner failed after an event write", error);
+  }
+  try {
+    return await currentUpdate(familyId);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) throw error;
+    console.error("the plan could not be read after an event write", error);
+    return undefined;
+  }
+}
+
+/* ---- What the app reads ------------------------------------------------------------------- */
+
+/**
+ * The current `update`. A pull at or after the end of a debounce window runs the waiting
+ * call first, so the app can simply pull at `replanAt`.
+ */
+export async function currentUpdate(familyId: string) {
+  const { db, now } = getDeps();
+  let context = await loadContext(db, familyId, now());
+  const dueAt = replanDueAt(context.state, context.now);
+  if (dueAt && dueAt.getTime() <= context.now.getTime()) {
+    if (await runPendingReplan(familyId)) context = await loadContext(db, familyId, now());
+  }
+  return updateJson(context);
+}
+
+/* ---- Chat --------------------------------------------------------------------------------- */
+
+export interface ChatTurnJson {
+  messages: ChatMessageJson[];
+  update: ReturnType<typeof updateJson>;
+  events?: ReturnType<typeof eventJson>[];
+}
+
+async function chatTurnJson(
+  familyId: string,
+  turn: { rows: ChatRow[]; events: EventRow[] } | null,
+): Promise<ChatTurnJson> {
+  const { db, now } = getDeps();
+  const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
   return {
-    plan: {
-      id: last.id,
-      familyId,
-      babyId: babyRow.id,
-      rows: Array.isArray(last.rows) ? last.rows : [],
-      status: last.status,
-      createdAt: last.createdAt,
-    },
-    outcome: "unchanged",
+    // The app already shows the parent's own words.
+    messages: messages.filter((message) => message.kind !== "parent"),
+    update: updateJson(await loadContext(db, familyId, now())),
+    ...(turn && turn.events.length > 0 ? { events: turn.events.map(eventJson) } : {}),
   };
+}
+
+/** A turn the parent started: a chat message, or the answers that finish a question set. */
+async function parentTurn(
+  familyId: string,
+  deviceId: string,
+  input: Pick<TurnInput, "purpose" | "reason" | "instruction"> & { text: string; memberId: string },
+): Promise<TurnResult> {
+  const { db, now } = getDeps();
+  // Refuse before claiming; then claim first and read the log after (see `forcedReplan`).
+  // The pending mark stays: this turn may only say "you're welcome", and an event that is
+  // waiting for its re-plan must still get it.
+  const ready = await readiness(familyId, deviceId);
+  if (!ready.hasKey) throw needs.key();
+  const babyRow = { id: ready.babyId };
+  const claimed = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
+  const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
+    const prepared = await prepare(familyId, deviceId);
+    if (prepared.key === undefined) throw needs.key();
+    const turn = await runTurn(prepared, {
+      purpose: input.purpose,
+      reason: input.reason,
+      opening: { from: "parent", text: input.text },
+      instruction: input.instruction,
+      memberId: input.memberId,
+      fallback: false,
+    });
+    return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
+  });
+  await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
+  return turn;
+}
+
+/** `POST /api/chat`: a parent message. The model answers in the same thread and may use tools. */
+export async function chatTurn(
+  familyId: string,
+  deviceId: string,
+  memberId: string,
+  text: string,
+): Promise<ChatTurnJson> {
+  const turn = await parentTurn(familyId, deviceId, {
+    purpose: "chat",
+    reason: { kind: "chat" },
+    text,
+    memberId,
+  });
+  return chatTurnJson(familyId, turn);
+}
+
+/* ---- Questions ---------------------------------------------------------------------------- */
+
+/** `POST /api/onboarding/questions`: three to six questions for this baby, from one model call. */
+export async function onboardingQuestions(familyId: string, deviceId: string, memberId: string) {
+  const { db, now } = getDeps();
+  const prepared = await prepare(familyId, deviceId);
+  const blocked = blocker(prepared, "ask_question");
+  if (blocked) throw blocked;
+
+  const open = prepared.context.question;
+  if (open && open.purpose === "onboarding") {
+    const same = questionJson(open, now());
+    if (same) return { question: same };
+  }
+  const turn = await runTurn(prepared, {
+    purpose: "onboarding_questions",
+    reason: { kind: "onboarding" },
+    opening: { from: "server", text: "Ask your first questions now." },
+    instruction: ONBOARDING_QUESTIONS_PROMPT,
+    memberId,
+    fallback: false,
+  });
+  const asked = turn.question ? questionJson(turn.question, now()) : undefined;
+  if (!asked) {
+    throw new HttpError(
+      503,
+      "model_unavailable",
+      "The model gave no questions. Skip them and go on.",
+    );
+  }
+  return { question: asked };
+}
+
+/**
+ * `POST /api/questions/:id/answers`.
+ *
+ * Each answer is a parent turn in the conversation, stored as it arrives: an unfinished set
+ * that expires has still told the model what the parent said. An answer that matches an
+ * escalation rule (fever, not feeding, fewer wet diapers, hard to wake) shows the "call your
+ * doctor" line in the same answer, whether or not the set is finished (spec 5.7.1).
+ *
+ * When the set is done and at least one item was answered, the model gets the answers: it
+ * saves facts, logs a status and re-plans as the answers say.
+ */
+export async function answerQuestion(
+  familyId: string,
+  deviceId: string,
+  memberId: string,
+  setId: string,
+  answers: QuestionAnswer[],
+): Promise<ChatTurnJson> {
+  const { db, now } = getDeps();
+  const prepared = await prepare(familyId, deviceId);
+  const babyId = prepared.context.baby.id;
+  let outcome;
+  try {
+    outcome = await applyAnswers(db, babyId, setId, answers, memberId, now());
+  } catch (error) {
+    if (error instanceof HttpError && error.code === "question_closed") {
+      await openQuestion(db, babyId, now());
+      throw new HttpError(error.status, error.code, error.message, {
+        update: updateJson(await loadContext(db, familyId, now())),
+      });
+    }
+    throw error;
+  }
+  // Nothing new: the items of this request were answered before.
+  if (outcome.lines.length === 0) return chatTurnJson(familyId, null);
+  const said = outcome.lines.join("\n");
+  const set: QuestionRow = outcome.set;
+
+  if (!outcome.done || !outcome.anyAnswered || prepared.key === undefined) {
+    // No model turn yet (or none possible): the answers go into the thread now, with the
+    // doctor line when they call for it.
+    const rows = await insertChatRows(
+      db,
+      babyId,
+      [
+        { kind: "parent", visible: true, content: { text: said }, memberId },
+        ...(needsDoctor(said)
+          ? [
+              {
+                kind: "model_text" as const,
+                visible: true,
+                content: {
+                  text: doctorLine(said, prepared.context.age?.ageDays ?? null),
+                  safety: "doctor",
+                  byServer: true,
+                },
+              },
+            ]
+          : []),
+      ],
+      now(),
+    );
+    return chatTurnJson(familyId, { rows, events: [] });
+  }
+
+  const onboarding = set.purpose === "onboarding";
+  const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
+  const turn = await parentTurn(familyId, deviceId, {
+    purpose: onboarding ? "onboarding_answers" : "chat",
+    reason: { kind: "answers", questionId: set.id },
+    text: said,
+    instruction:
+      (onboarding
+        ? ONBOARDING_ANSWERS_PROMPT
+        : "The parent has finished answering your questions. Act on the answers now: save " +
+          "lasting facts, log a status if this was a teething or unwell check-in, and update " +
+          "the plan if it changes.") + `\n\n${all}`,
+    memberId,
+  });
+  return chatTurnJson(familyId, turn);
 }

@@ -1,0 +1,87 @@
+/**
+ * Keeps the conversation small (spec 5.7 "Context size"): the model sees the last 40 turns
+ * word for word, and older turns as a rolling summary made by one extra model call.
+ */
+import { findBaby, findFamily } from "../account";
+import { getDeps } from "../deps";
+import { logCall } from "../llm/calls";
+import { DEFAULT_MODEL } from "../llm/models";
+import { OpenRouterError } from "../llm/openrouter";
+import { COMPACT_PROMPT } from "../planner/prompt";
+import { readState, saveSummary } from "../planner/state";
+import { openFamilyKey } from "../settings";
+
+import { COMPACT_SLACK_TURNS, rowsAfter, splitTurns, turnAsText, VERBATIM_TURNS } from "./store";
+
+/** The text of the turns to fold in is cut to this length. */
+const MAX_INPUT_CHARS = 60_000;
+
+/**
+ * Folds the oldest turns into the summary once more than 50 turns are waiting. Returns true
+ * when a summary was saved. A failed call changes nothing; the next turn tries again.
+ */
+export async function compactIfNeeded(familyId: string): Promise<boolean> {
+  const { db, openrouter, now } = getDeps();
+  const family = await findFamily(db, familyId);
+  const baby = await findBaby(db, familyId);
+  const state = await readState(db, baby.id);
+  const turns = splitTurns(await rowsAfter(db, baby.id, state?.summaryThroughSeq ?? 0));
+  if (turns.length <= VERBATIM_TURNS + COMPACT_SLACK_TURNS) return false;
+  const key = openFamilyKey(family);
+  if (key === undefined) return false;
+
+  const old = turns.slice(0, turns.length - VERBATIM_TURNS);
+  const throughSeq = old.at(-1)!.at(-1)!.seq;
+  const text = old
+    .map((turn) => turnAsText(turn, family.timeZone))
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(-MAX_INPUT_CHARS);
+  const model = family.model ?? DEFAULT_MODEL;
+  const record = {
+    familyId,
+    memberId: null,
+    purpose: "compact" as const,
+    model,
+    reasoning: family.reasoningLevel,
+    toolCalls: [],
+    validation: null,
+    at: now(),
+  };
+  const started = performance.now();
+  try {
+    const result = await openrouter.chat(key, {
+      model,
+      messages: [
+        { role: "system", content: COMPACT_PROMPT },
+        {
+          role: "user",
+          content:
+            (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
+            `Conversation to fold in:\n${text}`,
+        },
+      ],
+    });
+    await logCall(db, {
+      ...record,
+      usage: result.usage,
+      latencyMs: performance.now() - started,
+      outcome: "ok",
+      generationId: result.id,
+    });
+    const summary = result.message.content?.trim();
+    if (!summary) return false;
+    await saveSummary(db, baby.id, summary.slice(0, 4_000), throughSeq);
+    return true;
+  } catch (error) {
+    if (!(error instanceof OpenRouterError)) throw error;
+    await logCall(db, {
+      ...record,
+      usage: null,
+      latencyMs: performance.now() - started,
+      outcome: error.kind,
+      generationId: null,
+    });
+    return false;
+  }
+}

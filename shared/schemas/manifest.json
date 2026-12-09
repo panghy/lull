@@ -1,0 +1,27 @@
+{
+  "about": "Every tool of the server's registry. An app build sends the ones it supports as toolManifest (PATCH /api/device); the model gets only those. Written by `pnpm schemas:generate` in server/.",
+  "tools": [
+    "update_plan@1",
+    "set_sleep_gradient@1",
+    "show_decision@1",
+    "ask_question@1",
+    "set_profile_fact@1",
+    "reply@1",
+    "log_event@1",
+    "edit_event@1",
+    "delete_event@1",
+    "get_events@1",
+    "get_daily_summaries@1",
+    "get_profile@1",
+    "get_age_reference@1"
+  ],
+  "decisionChoices": [
+    "waking_now",
+    "ten_more",
+    "let_sleep",
+    "putting_down",
+    "not_tired",
+    "feeding",
+    "skip"
+  ]
+}

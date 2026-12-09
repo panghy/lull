@@ -1,0 +1,147 @@
+/**
+ * What the log says about a day: the baby's state now, and one summary row per day
+ * (the `get_daily_summaries` tool and "yesterday" in the planner's context).
+ */
+import type { EventRow } from "../serialize";
+import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
+
+/** A sleep that starts from this local hour, or before `NIGHT_ENDS_HOUR`, is night sleep. */
+const NIGHT_STARTS_HOUR = 18;
+const NIGHT_ENDS_HOUR = 5;
+
+/** A finished sleep shorter than this is a failed attempt, not a sleep. */
+const MIN_SLEEP_MS = 20 * 60_000;
+
+export function isNightSleep(start: Date, timeZone: string): boolean {
+  const { hour } = localParts(start, timeZone);
+  return hour >= NIGHT_STARTS_HOUR || hour < NIGHT_ENDS_HOUR;
+}
+
+const live = (events: EventRow[]) => events.filter((event) => event.deletedAt === null);
+const byStart = (a: EventRow, b: EventRow) => a.startAt.getTime() - b.startAt.getTime();
+
+export interface DayState {
+  /** The sleep in progress, if any. */
+  openSleep: EventRow | null;
+  /** The end of the last finished sleep, when he is awake now. */
+  lastWakeAt: Date | null;
+  /** This morning's wake-up: the end of the last night sleep, within the last 18 hours. */
+  dayStart: Date | null;
+  /** Day sleeps since the morning wake-up (or in the last 14 hours), finished or not. */
+  napsToday: EventRow[];
+}
+
+/** Where the day stands at `now`, from the events of about the last day and a half. */
+export function dayState(events: EventRow[], now: Date, timeZone: string): DayState {
+  const sleeps = live(events)
+    .filter((event) => event.type === "sleep" && event.startAt.getTime() <= now.getTime())
+    .sort(byStart);
+  const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1) ?? null;
+  const finished = sleeps.filter((sleep) => sleep.endAt !== null);
+  // A sleep of a few minutes (a false start) does not restart the time awake.
+  const byEnd = [...finished].sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime());
+  const lastFinished =
+    byEnd
+      .filter((sleep) => sleep.endAt!.getTime() - sleep.startAt.getTime() >= MIN_SLEEP_MS)
+      .at(-1) ?? byEnd.at(-1);
+
+  const dayStartSleep = [...finished]
+    .reverse()
+    .find(
+      (sleep) =>
+        isNightSleep(sleep.startAt, timeZone) &&
+        !isNightSleep(sleep.endAt!, timeZone) &&
+        now.getTime() - sleep.endAt!.getTime() <= 18 * 3_600_000,
+    );
+  const dayStart = dayStartSleep?.endAt ?? null;
+  const since = dayStart ?? new Date(now.getTime() - 14 * 3_600_000);
+
+  return {
+    openSleep: open,
+    lastWakeAt: open ? null : (lastFinished?.endAt ?? null),
+    dayStart,
+    napsToday: sleeps.filter(
+      (sleep) =>
+        sleep.startAt.getTime() >= since.getTime() && !isNightSleep(sleep.startAt, timeZone),
+    ),
+  };
+}
+
+export interface DailySummary {
+  date: string;
+  daySleepMin: number;
+  nightSleepMin: number;
+  /** The longest single stretch of the night that starts on this date. */
+  longestStretchMin: number;
+  napCount: number;
+  napLengthsMin: number[];
+  /** Minutes awake between the sleeps of the day, from the morning wake-up to bedtime. */
+  wakeWindowsMin: number[];
+  nightWakings: number;
+  feedCount: number;
+  /** Bottle volume taken, in ml. Breast feeds have no volume. */
+  bottleMl: number;
+  diapers: { wet: number; dirty: number };
+}
+
+/**
+ * The summary of one local date. Day sleep: sleeps that start on the date between 05:00 and
+ * 18:00. Night sleep: the night that starts that evening. Feeds and diapers: the calendar day.
+ * Only finished sleeps count.
+ */
+export function dailySummary(events: EventRow[], date: string, timeZone: string): DailySummary {
+  const dayOpens = instantOfLocal(date, NIGHT_ENDS_HOUR, 0, timeZone).getTime();
+  const nightOpens = instantOfLocal(date, NIGHT_STARTS_HOUR, 0, timeZone).getTime();
+  const nightCloses = instantOfLocal(addDays(date, 1), NIGHT_ENDS_HOUR, 0, timeZone).getTime();
+  const midnight = instantOfLocal(date, 0, 0, timeZone).getTime();
+  const nextMidnight = instantOfLocal(addDays(date, 1), 0, 0, timeZone).getTime();
+
+  const all = live(events).sort(byStart);
+  const sleeps = all.filter((event) => event.type === "sleep" && event.endAt !== null);
+  const startsIn = (event: EventRow, from: number, to: number) =>
+    event.startAt.getTime() >= from && event.startAt.getTime() < to;
+  const length = (sleep: EventRow) => minutesBetween(sleep.startAt, sleep.endAt!);
+
+  const naps = sleeps.filter((sleep) => startsIn(sleep, dayOpens, nightOpens));
+  const night = sleeps.filter((sleep) => startsIn(sleep, nightOpens, nightCloses));
+  // The night before, for the morning wake-up that opens the first wake window.
+  const nightBefore = sleeps.filter(
+    (sleep) =>
+      sleep.startAt.getTime() < dayOpens && sleep.endAt!.getTime() > dayOpens - 6 * 3_600_000,
+  );
+
+  const wakeWindowsMin: number[] = [];
+  let lastWake = nightBefore.at(-1)?.endAt ?? null;
+  for (const sleep of [...naps, ...night.slice(0, 1)]) {
+    if (lastWake && sleep.startAt.getTime() > lastWake.getTime()) {
+      wakeWindowsMin.push(minutesBetween(lastWake, sleep.startAt));
+    }
+    lastWake = sleep.endAt;
+  }
+
+  const ofDay = all.filter((event) => startsIn(event, midnight, nextMidnight));
+  const feeds = ofDay.filter(
+    (event) => event.type === "feed_breast" || event.type === "feed_bottle",
+  );
+  const diapers = ofDay.filter((event) => event.type === "diaper");
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+
+  return {
+    date,
+    daySleepMin: sum(naps.map(length)),
+    nightSleepMin: sum(night.map(length)),
+    longestStretchMin: Math.max(0, ...night.map(length)),
+    napCount: naps.length,
+    napLengthsMin: naps.map(length),
+    wakeWindowsMin,
+    nightWakings: Math.max(0, night.length - 1),
+    feedCount: feeds.length,
+    bottleMl: sum(
+      feeds.map((feed) => (typeof feed.payload.takenMl === "number" ? feed.payload.takenMl : 0)),
+    ),
+    diapers: {
+      wet: diapers.filter((d) => d.payload.kind === "wet" || d.payload.kind === "both").length,
+      dirty: diapers.filter((d) => d.payload.kind === "dirty" || d.payload.kind === "both").length,
+    },
+  };
+}
