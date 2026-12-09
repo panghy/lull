@@ -5,7 +5,7 @@
 import { questionJson } from "../questions";
 
 import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
-import { replanDueAt } from "./state";
+import { nextPlanAt } from "./state";
 import type { PlanRow } from "./types";
 
 export function planJson(row: NonNullable<PlanningContext["plan"]>) {
@@ -22,7 +22,7 @@ export function planJson(row: NonNullable<PlanningContext["plan"]>) {
 export function updateJson(context: PlanningContext) {
   const decision = openDecision(context);
   const question = context.question ? questionJson(context.question, context.now) : undefined;
-  const replanAt = replanDueAt(context.state, context.now);
+  const replanAt = nextPlanAt(context.state, context.now);
   return {
     ...(context.plan ? { plan: planJson(context.plan) } : {}),
     ...(context.state?.statusLine ? { statusLine: context.state.statusLine } : {}),
@@ -39,7 +39,8 @@ export function updateJson(context: PlanningContext) {
       : {}),
     ...(question ? { question } : {}),
     activeStatuses: activeStatusKinds(context),
-    // One more planner call is waiting for the end of the debounce window.
+    // A planner call is running, or one is waiting for the end of the debounce window: the
+    // app pulls again at this time.
     ...(replanAt ? { replanAt: replanAt.toISOString() } : {}),
   };
 }

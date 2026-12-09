@@ -106,6 +106,26 @@ export function replanDueAt(state: PlannerStateRow | undefined, now: Date): Date
   return new Date(Math.max(afterWindow, state.pendingSince.getTime()));
 }
 
+/** While a call is running, the app is asked to pull again this soon. */
+export const RUNNING_RECHECK_MS = 5_000;
+
+/**
+ * `update.replanAt`: when the app should pull again because a newer plan may be on its way.
+ *
+ * - A planner call is running (it holds the lease): shortly from now, and not after the end
+ *   of the lease. The app pulls, and gets this again until the call is done. Without it, a
+ *   pull during the call would return the old plan and nothing to wait for.
+ * - Otherwise, a call is waiting for the end of the debounce window: that moment.
+ * - Otherwise undefined: the plan in the update is the newest there will be for now.
+ */
+export function nextPlanAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
+  const leaseEnd = state?.leaseUntil?.getTime();
+  if (leaseEnd !== undefined && leaseEnd > now.getTime()) {
+    return new Date(Math.min(now.getTime() + RUNNING_RECHECK_MS, leaseEnd));
+  }
+  return replanDueAt(state, now);
+}
+
 export async function saveStatus(
   tx: Db | Tx,
   babyId: string,
