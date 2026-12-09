@@ -221,7 +221,11 @@ final class AppStore {
 
     /// Seconds after `replanAt` that the pull waits, so the server's call has finished.
     var replanPullDelay: TimeInterval = 3
-    static let maxReplanPulls = 3
+    /// The planner re-arms `replanAt` (now + 5 s) while a call runs, at most 60 s: a slow call takes several pulls.
+    /// A chain stops after this many pulls or this many seconds, whichever comes first.
+    static let maxReplanPulls = 12
+    var maxReplanSpan: TimeInterval = 75
+    private var replanChainStart = ContinuousClock.now
     private var replanTask: Task<Void, Never>?
     private var replanPulls = 0
     private var pullInFlight = false
@@ -240,7 +244,7 @@ final class AppStore {
             guard let created = u.plan?.createdAt, created > replanStamp else { return true }
         }
         replanTask?.cancel(); replanTask = nil
-        replanPulls = 0
+        replanPulls = 0; replanChainStart = .now
         return false
     }
 
@@ -248,8 +252,9 @@ final class AppStore {
     /// `GET /api/plan` a few seconds after that time, by the server's clock. A newer `replanAt` replaces the old one.
     private func scheduleReplanPull(_ at: Date, chained: Bool) -> Bool {
         replanTask?.cancel(); replanTask = nil
-        if !chained && !pullInFlight { replanPulls = 0 }
-        guard replanPulls < Self.maxReplanPulls, signedIn else { return false }
+        if !chained && !pullInFlight && replanTask == nil { replanPulls = 0; replanChainStart = .now }
+        let elapsed = ContinuousClock.now - replanChainStart
+        guard replanPulls < Self.maxReplanPulls, elapsed < .seconds(maxReplanSpan), signedIn else { return false }
         let myEpoch = epoch
         let serverNow = now.addingTimeInterval(clockOffset)
         let delay = max(0, at.timeIntervalSince(serverNow)) + replanPullDelay

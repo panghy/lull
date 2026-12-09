@@ -78,12 +78,23 @@ import SwiftData
         XCTAssertEqual(mock.planPulls, 1)
     }
 
-    func testAPullThatKeepsAskingForAnotherStopsAfterThree() async throws {
+    func testAPullThatKeepsAskingForAnotherStopsAfterTwelve() async throws {
         let (store, mock, _) = try makeStore()
-        mock.fetchReplanAt = { self.clockNow.addingTimeInterval(0.05) }
-        store.applyPlanUpdate(PlanUpdate(replanAt: clockNow.addingTimeInterval(0.05)))
-        await wait(1.5)
-        XCTAssertEqual(mock.planPulls, 3, "a server that always has one more call waiting does not make a loop")
+        store.replanPullDelay = 0.01
+        mock.fetchReplanAt = { self.clockNow }
+        store.applyPlanUpdate(PlanUpdate(replanAt: clockNow))
+        await wait(2.5)
+        XCTAssertEqual(mock.planPulls, 12, "a server that always has one more call waiting does not make a loop")
+    }
+
+    func testTheChainAlsoStopsAfterTheTimeLimit() async throws {
+        let (store, mock, _) = try makeStore()
+        store.replanPullDelay = 0.1
+        store.maxReplanSpan = 0.5
+        mock.fetchReplanAt = { self.clockNow }
+        store.applyPlanUpdate(PlanUpdate(replanAt: clockNow))
+        await wait(2)
+        XCTAssertTrue((3...6).contains(mock.planPulls), "about 5 pulls fit in 0.5 s, not 12: \(mock.planPulls)")
     }
 
     func testSignOutCancelsThePull() async throws {
