@@ -8,6 +8,13 @@ import { nudgeServices } from "@/lib/nudges/sync";
 const bodySchema = z.object({ nudgeId: z.uuid() });
 
 /**
+ * Seconds Vercel lets this route run. A hard-limit job waits for a re-plan, which the planner
+ * bounds at 30 seconds of model time; without this a project with a shorter default would
+ * stop the job before it has pushed.
+ */
+export const maxDuration = 60;
+
+/**
  * QStash calls this at a nudge's time, with `{ "nudgeId": "…" }`. There is no device token:
  * the caller is known by QStash's signature of the body and of this route's public URL.
  *

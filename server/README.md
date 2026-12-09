@@ -320,7 +320,8 @@ URL and the SHA-256 of the body. It answers 200 for everything that is decided, 
 `{ "outcome": "sent" | "skipped" | "moved" | "failed" | "ignored" }`. It answers 503 so
 that QStash calls again (three times at most, after about 12 seconds, 2.5 minutes and
 30 minutes): with `"retry"` when APNs could not be reached, and with `"busy"` when another
-delivery holds the nudge and has not finished.
+delivery holds the nudge and has not finished. The route may run for 60 seconds
+(`maxDuration`), because a hard-limit job waits for the re-plan.
 
 ## Database
 
