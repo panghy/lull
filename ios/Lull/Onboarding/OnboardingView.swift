@@ -17,6 +17,9 @@ struct OnboardingView: View {
             Backdrop()
             VStack(spacing: 0) {
                 header
+                if let d = model.store.doctorNotice {
+                    DoctorLine(text: d.text) { model.store.dismissDoctorNotice() }.padding(.horizontal, 24).padding(.bottom, 8)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         switch model.step {
@@ -185,7 +188,7 @@ private struct ModelStep: View {
             }
             Text("How hard should it think?").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
             Picker("Reasoning", selection: $model.reasoning) {
-                ForEach(["low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
+                ForEach(model.reasoningOptions, id: \.self) { Text($0.capitalized).tag($0) }
             }.pickerStyle(.segmented).accessibilityIdentifier("reasoningPicker")
             Text("More thinking costs more and takes longer. Medium is a good start.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
             if model.toolWarning {

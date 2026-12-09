@@ -70,7 +70,7 @@ struct HomeModel: Equatable {
 
         if let s = openSleep {
             let stirred = live.contains { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }
-            let row = nearestSleepRow(to: s.start, rows: rows)
+            let row = row(for: s, rows: rows)
             let after = rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id && $0.isSleep }
             return HomeModel(phase: stirred ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: nil,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
@@ -91,6 +91,11 @@ struct HomeModel: Equatable {
 
     /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by
     /// 2 h before the first cue and 1 h after the must-be-down point, contains `t`. Nearest wins.
+    /// The plan row a sleep belongs to: the row the planner marked with this sleep's id, else the nearest by the clock.
+    static func row(for sleep: EventDTO, rows: [PlanRow]) -> PlanRow? {
+        rows.first { $0.isSleep && $0.sleepEventId == sleep.id } ?? nearestSleepRow(to: sleep.start, rows: rows)
+    }
+
     static func nearestSleepRow(to t: Date, rows: [PlanRow]) -> PlanRow? {
         rows.filter { r in
             guard r.isSleep else { return false }
@@ -142,16 +147,18 @@ struct HomeModel: Equatable {
 /// Local time-shift: applied at once when an event is logged, until the model plan arrives.
 enum PlanShift {
     /// A sleep starts at `t`: move the matching row, and everything after it, by the difference.
-    static func sleepStarted(plan: PlanDTO, at t: Date) -> PlanDTO {
-        guard let row = HomeModel.nearestSleepRow(to: t, rows: plan.rows.sorted { $0.likely < $1.likely }) else { return plan }
+    static func sleepStarted(plan: PlanDTO, at t: Date, eventID: String? = nil) -> PlanDTO {
+        let rows = plan.rows.sorted { $0.likely < $1.likely }
+        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID }) ?? HomeModel.nearestSleepRow(to: t, rows: rows) else { return plan }
         let delta = t.timeIntervalSince(row.gradient?.idealDown ?? row.likely)
         return shift(plan, from: row.likely.addingTimeInterval(-1), by: delta)
     }
 
     /// A sleep ends at `t`. The plan expected a wake between `canWakeFrom` and `shouldWakeBy`: a wake inside
     /// that window moves nothing, and a wake outside it moves the later rows by the distance to the window.
-    static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date) -> PlanDTO {
-        guard let row = HomeModel.nearestSleepRow(to: sleepStart, rows: plan.rows.sorted { $0.likely < $1.likely }),
+    static func sleepEnded(plan: PlanDTO, sleepStart: Date, at t: Date, eventID: String? = nil) -> PlanDTO {
+        let rows = plan.rows.sorted { $0.likely < $1.likely }
+        guard let row = rows.first(where: { $0.isSleep && eventID != nil && $0.sleepEventId == eventID }) ?? HomeModel.nearestSleepRow(to: sleepStart, rows: rows),
               isNap(start: sleepStart, end: t, row: row),
               let from = row.gradient?.canWakeFrom ?? row.gradient?.shouldWakeBy,
               let to = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom else { return plan }

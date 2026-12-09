@@ -189,6 +189,11 @@ struct PlanRow: Codable, Identifiable, Hashable {
     var hardLimit: Date?
     var why: String?
     var gradient: Gradient?
+    /// The logged sleep this row is, once it has started (set by the planner). Matches a sleep to its row better
+    /// than the clock does when two rows are close.
+    var sleepEventId: String?
+    var confidence: Double?
+    var volumeMl: Double?
 
     var isSleep: Bool { kind == PlanKind.nap || kind == PlanKind.bedtime }
 
@@ -208,10 +213,12 @@ struct PlanDTO: Codable, Hashable {
     var dayStart: Date?
     /// fresh, shifted or flagged
     var status: String = "fresh"
+    /// Why the plan is flagged (only when `status` is "flagged").
+    var note: String?
     var createdAt: Date
 
-    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", createdAt: Date = Date()) {
-        self.rows = rows; self.dayStart = dayStart; self.status = status; self.createdAt = createdAt
+    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date()) {
+        self.rows = rows; self.dayStart = dayStart; self.status = status; self.note = note; self.createdAt = createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -219,6 +226,7 @@ struct PlanDTO: Codable, Hashable {
         rows = try c.decode([PlanRow].self, forKey: .rows)
         dayStart = try c.decodeIfPresent(Date.self, forKey: .dayStart)
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "fresh"
+        note = try c.decodeIfPresent(String.self, forKey: .note)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
     }
 }
@@ -347,11 +355,16 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var undo: UndoOp?
     var question: QuestionDTO?
     var undone: Bool = false
+    /// "doctor" marks the "call your doctor" line the planner adds when what the parent wrote or answered matches an
+    /// escalation rule (fever, not feeding, fewer wet diapers, hard to wake).
+    var safety: String?
+
+    var isDoctorLine: Bool { safety == "doctor" }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false) {
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil) {
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
-        self.undo = undo; self.question = question; self.undone = undone
+        self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -362,6 +375,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         undo = try c.decodeIfPresent(UndoOp.self, forKey: .undo)
         question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        safety = try c.decodeIfPresent(String.self, forKey: .safety)
     }
 }
 

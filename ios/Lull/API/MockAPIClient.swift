@@ -51,6 +51,15 @@ final class MockAPIClient: APIClient {
     var onSend: (() async -> Void)?
     var onSettings: (() async -> Void)?
     var onQuestions: (() async -> Void)?
+    var onFetchPlan: (() async -> Void)?
+    private(set) var planPulls = 0
+    /// Set on every plan `update` the mock sends: one more model call waits (the planner's `replanAt`).
+    var replanAt: Date?
+    /// `replanAt` of the update `GET /api/plan` answers with (nil: nothing waits any more).
+    var fetchReplanAt: () -> Date? = { nil }
+    /// A flagged plan with this note (the planner's `plan.status == "flagged"`).
+    var planFlaggedNote: String?
+    func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
     /// The next PUT is stored by the server, then fails with this error (the response was lost).
     var putStoredThenFail: APIError?
@@ -169,14 +178,35 @@ final class MockAPIClient: APIClient {
             DecisionAction(id: "a2", label: "10 more min", choice: "ten_more"),
             DecisionAction(id: "a3", label: "Let him sleep", choice: "let_sleep")], deadline: nil) : nil
     }
+    /// Items of the open set that were already answered (a partial answer leaves the others open).
+    private var answeredItemIDs: Set<String> = []
     private var questionDTO: QuestionDTO? {
         hasQuestion ? QuestionDTO(id: "q1", items: [
             QuestionItem(id: "i1", text: "Is he still hungry?", options: ["Yes", "A little", "No"]),
-            QuestionItem(id: "i2", text: "Did he take the full bottle?", options: ["Full", "Half", "Less"])],
+            QuestionItem(id: "i2", text: "Did he take the full bottle?", options: ["Full", "Half", "Less"])]
+                .filter { !answeredItemIDs.contains($0.id) },
                                   askedAt: clock(), expiresAt: clock().addingTimeInterval(600)) : nil
     }
-    private func update(line: String? = nil) -> PlanUpdate {
-        PlanUpdate(plan: plan, statusLine: line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses)
+
+    /// The planner's escalation rule, simplified: the word "fever" in what the parent wrote or answered.
+    static func escalates(_ text: String) -> Bool { text.lowercased().contains("fever") }
+    private func doctorLine(_ now: Date) -> ChatMessageDTO {
+        ChatMessageDTO(kind: "model", text: "A fever in a baby needs a doctor. Please call your doctor now.", createdAt: now, safety: "doctor")
+    }
+    private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
+        var p: PlanDTO? = plan.rows.isEmpty ? nil : plan
+        if let note = planFlaggedNote, p != nil { p?.status = "flagged"; p?.note = note }
+        return PlanUpdate(plan: p, statusLine: line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses,
+                          replanAt: replanAt ?? self.replanAt)
+    }
+
+    func fetchPlan() async throws -> PlanUpdate {
+        try gate("fetchPlan"); try missing("plan")
+        planPulls += 1
+        if let onFetchPlan { await onFetchPlan() }
+        var u = update(line: "pulled")
+        u.replanAt = fetchReplanAt()
+        return u
     }
     private func check() throws { if offline { throw APIError.offline } }
 
@@ -355,6 +385,7 @@ final class MockAPIClient: APIClient {
         let now = clock()
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
+        if Self.escalates(text) { out.append(doctorLine(now)) }
         var evs: [EventDTO] = []
         if lower.contains("asleep") || lower.contains("nap") || lower.contains("slept") {
             let start = parseTime(lower) ?? now
@@ -392,9 +423,22 @@ final class MockAPIClient: APIClient {
         try gate("answer")
         try missing("questions")
         let now = clock()
-        if id == Self.onboardingSetID { lastAnswers = answers; return ChatTurn(messages: [], update: servesPlan ? update() : nil, events: nil) }
+        let escalates = answers.contains { Self.escalates($0.option ?? $0.text ?? "") }
+        if id == Self.onboardingSetID {
+            lastAnswers = answers
+            return ChatTurn(messages: escalates ? [doctorLine(now)] : [], update: servesPlan ? update() : nil, events: nil)
+        }
+        if id == "q1" {
+            // Items left out stay open; the answer to this request still carries the doctor line.
+            answeredItemIDs.formUnion(answers.map(\.itemId))
+            if answeredItemIDs.count < 2 {
+                return ChatTurn(messages: escalates ? [doctorLine(now)] : [], update: update(), events: nil)
+            }
+            answeredItemIDs = []
+        }
         hasQuestion = false
         var msgs = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
+        if escalates { msgs.append(doctorLine(now)) }
         if id == "tq" || id == "uq" {
             let kind = id == "tq" ? "teething" : "unwell"
             statuses.append(kind)

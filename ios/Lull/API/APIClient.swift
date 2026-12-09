@@ -75,6 +75,8 @@ protocol APIClient: AnyObject {
     func onboardingQuestions() async throws -> QuestionDTO
     /// `POST /api/plan`: plan now (for example `onboarding`, once today's events are written).
     func requestPlan(reason: String) async throws -> PlanUpdate
+    /// `GET /api/plan`: the plan in force. Pulled a few seconds after `update.replanAt`.
+    func fetchPlan() async throws -> PlanUpdate
 }
 
 final class HTTPAPIClient: APIClient {
@@ -178,6 +180,7 @@ final class HTTPAPIClient: APIClient {
         let a: Answer = try await send("POST", "onboarding/questions", [String: String](), timeout: Self.modelCallTimeout)
         return a.question
     }
+    func fetchPlan() async throws -> PlanUpdate { try await get("plan") }
     func requestPlan(reason: String) async throws -> PlanUpdate {
         try await send("POST", "plan", ["reason": reason], timeout: Self.modelCallTimeout)
     }

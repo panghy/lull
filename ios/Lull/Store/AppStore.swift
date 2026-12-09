@@ -195,7 +195,10 @@ final class AppStore {
         saveBlob("answered", answered)
     }
 
-    private func apply(_ u: PlanUpdate) {
+    /// An update from any answer (a write, a pull, a chat turn, the plan route). A newer update replaces what an older
+    /// one left pending: `replanAt` schedules one pull, and an update without it cancels the pull.
+    private func apply(_ u: PlanUpdate, fromReplanPull: Bool = false) {
+        defer { scheduleReplanPull(u.replanAt, chained: fromReplanPull) }
         if let p = u.plan { plan = p; basePlan = p; saveBlob("plan", p); saveBlob("basePlan", p) }
         statusLine = u.statusLine ?? statusLine
         // a response without a decision/question clears them: the server owns that state
@@ -205,6 +208,52 @@ final class AppStore {
         saveExtra()
         updating = false
     }
+
+    // MARK: Re-plan pull
+
+    /// Seconds after `replanAt` that the pull waits, so the server's call has finished.
+    var replanPullDelay: TimeInterval = 3
+    static let maxReplanPulls = 3
+    private var replanTask: Task<Void, Never>?
+    private var replanPulls = 0
+
+    /// `update.replanAt`: one more model call waits for the end of the server's debounce window. Pull
+    /// `GET /api/plan` a few seconds after that time. One pull per update; a newer update cancels it.
+    private func scheduleReplanPull(_ at: Date?, chained: Bool) {
+        replanTask?.cancel(); replanTask = nil
+        if !chained { replanPulls = 0 }
+        guard let at, replanPulls < Self.maxReplanPulls, signedIn else { return }
+        let myEpoch = epoch
+        let delay = max(0, at.timeIntervalSince(now)) + replanPullDelay
+        replanTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.epoch == myEpoch else { return }
+            await self.pullReplan(epoch: myEpoch)
+        }
+    }
+
+    private func pullReplan(epoch myEpoch: Int) async {
+        // Unsent events are not in the server's plan: it must not replace the phone's. The next pull has it.
+        guard pendingCount == 0 else { return }
+        replanPulls += 1
+        do {
+            let u = try await api.fetchPlan()
+            guard epoch == myEpoch, !Task.isCancelled else { return } // a newer update arrived meanwhile
+            apply(u, fromReplanPull: true)
+        } catch {
+            // No connection, a route that is not there, a failing model: quiet. The next pull or push has the plan.
+            if let e = error as? APIError, e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
+        }
+    }
+
+    // MARK: The doctor line
+
+    /// The latest "call your doctor" line the planner sent in an answer, shown on Home until dismissed.
+    private(set) var doctorNotice: ChatMessageDTO?
+    func dismissDoctorNotice() { doctorNotice = nil }
+
+    /// Why the plan is flagged, while it is.
+    var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
 
     /// The decision banner to show: none once its deadline has passed.
     func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
@@ -317,8 +366,8 @@ final class AppStore {
     private func localShift(for e: EventDTO) {
         updating = true
         guard e.type == EventKind.sleep, let base = basePlan else { return }
-        let shifted = e.end.map { PlanShift.sleepEnded(plan: base, sleepStart: e.start, at: $0) }
-            ?? PlanShift.sleepStarted(plan: base, at: e.start)
+        let shifted = e.end.map { PlanShift.sleepEnded(plan: base, sleepStart: e.start, at: $0, eventID: e.id) }
+            ?? PlanShift.sleepStarted(plan: base, at: e.start, eventID: e.id)
         if shifted != plan { plan = shifted; saveBlob("plan", shifted) }
     }
 
@@ -820,6 +869,9 @@ final class AppStore {
         }
     }
 
+    /// A chat turn (also the answer to a question set): its events, messages and update. Also for onboarding.
+    func receive(turn: ChatTurn) { apply(turn: turn) }
+
     private func apply(turn: ChatTurn) {
         for e in turn.events ?? [] {
             if let c = cached(e.id) { c.apply(e); c.localOnly = false } else { context.insert(CachedEvent(e)) }
@@ -827,6 +879,7 @@ final class AppStore {
         try? context.save()
         reloadEvents()
         for m in turn.messages where !chat.contains(where: { $0.id == m.id }) { chat.append(m) }
+        if let d = turn.messages.last(where: \.isDoctorLine) { doctorNotice = d }
         saveBlob("chat", chat)
         if let u = turn.update { apply(u) }
     }
@@ -880,6 +933,7 @@ final class AppStore {
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
+        replanTask?.cancel(); replanTask = nil; replanPulls = 0; doctorNotice = nil
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
     }
 }

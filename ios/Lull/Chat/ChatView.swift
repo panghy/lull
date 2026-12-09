@@ -46,6 +46,8 @@ struct ChatView: View {
 
     @ViewBuilder private func row(_ m: ChatMessageDTO) -> some View {
         switch m.kind {
+        case _ where m.isDoctorLine:
+            DoctorLine(text: m.text)
         case "parent":
             Text(m.text).font(Theme.ui(16)).foregroundStyle(Theme.bg)
                 .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavender))
