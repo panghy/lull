@@ -358,18 +358,66 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const repaired = new Map<ToolName, number>();
     let wantsRepair = false;
     let mustContinue = false;
-    /** A call that changed something went through in this step. */
-    let acted = false;
+    /** How many calls that changed something went through in this step (not counting reply). */
+    let acted = 0;
 
-    const handle = async (call: ToolCall): Promise<string> => {
+    /** Runs one call. A refusal is not answered yet: repair or drop is decided for the step. */
+    type Attempt = { done: string } | { refused: string; name: ToolName };
+    const attempt = async (call: ToolCall): Promise<Attempt> => {
       const name = call.function.name;
       if (!isToolName(name) || !offered.includes(name)) {
         // Not offered in this turn: either unknown, or not in the app's manifest.
         validation.push(`${name.slice(0, 40)}: unknown`);
         mustContinue = true;
-        return JSON.stringify({ error: `There is no tool "${name.slice(0, 40)}" in this turn.` });
+        return {
+          done: JSON.stringify({ error: `There is no tool "${name.slice(0, 40)}" in this turn.` }),
+        };
       }
-      const refuse = (error: string): string => {
+      // Also when the call never reaches the tool: a plan the model tried to send and could
+      // not get through must not leave the old plan looking fresh.
+      if (name === "update_plan") draft.planAttempted = true;
+      const parsed = parseArguments(name, call.function.arguments);
+      if (!parsed.ok) return { refused: parsed.error, name };
+      if (findUnstorableText(parsed.args) !== undefined) {
+        return {
+          refused: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
+          name,
+        };
+      }
+      if (PARENT_FACING.includes(name)) {
+        const unsafe = unsafeAdviceIn(parsed.args);
+        if (unsafe) {
+          return {
+            refused:
+              `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
+              "medicines, no sleep positions, props or loose bedding.",
+            name,
+          };
+        }
+      }
+      const outcome = await runTool(draft, name, parsed.args);
+      if (!outcome.ok) return { refused: outcome.error, name };
+      if (READ_TOOLS.includes(name)) mustContinue = true;
+      else if (name !== "reply") acted += 1;
+      // A call of this tool that went through is taken to be the repaired one.
+      const stillOwed = owed.get(name) ?? 0;
+      if (stillOwed > 0) owed.set(name, stillOwed - 1);
+      return { done: JSON.stringify(outcome.result) };
+    };
+
+    if (calls.length > 0) {
+      messages.push(result.message);
+      hidden.push({ kind: "tool_call", visible: false, content: { message: result.message } });
+      const attempts: Attempt[] = [];
+      for (const call of calls) attempts.push(await attempt(call));
+
+      // Repair or drop, per call. Of the calls of one tool that failed in this step, as many
+      // are second failures as repair turns of that tool are still owed after its successes;
+      // those are dropped. Every other failed call fails for the first time and gets its
+      // repair turn. Which is which cannot be known, so the earlier ones count as the second.
+      const answers = attempts.map((tried) => {
+        if ("done" in tried) return tried.done;
+        const { name, refused: error } = tried;
         const secondFailures = owed.get(name) ?? 0;
         if (secondFailures > 0) {
           owed.set(name, secondFailures - 1);
@@ -385,36 +433,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         validation.push(`${name}: repair`);
         wantsRepair = true;
         return JSON.stringify({ error, repair: "Fix exactly this and send the call once more." });
-      };
-      // Also when the call never reaches the tool: a plan the model tried to send and could
-      // not get through must not leave the old plan looking fresh.
-      if (name === "update_plan") draft.planAttempted = true;
-      const parsed = parseArguments(name, call.function.arguments);
-      if (!parsed.ok) return refuse(parsed.error);
-      if (findUnstorableText(parsed.args) !== undefined) {
-        return refuse(`The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`);
-      }
-      if (PARENT_FACING.includes(name)) {
-        const unsafe = unsafeAdviceIn(parsed.args);
-        if (unsafe) {
-          return refuse(
-            `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no medicines, ` +
-              "no sleep positions, props or loose bedding.",
-          );
-        }
-      }
-      const outcome = await runTool(draft, name, parsed.args);
-      if (!outcome.ok) return refuse(outcome.error);
-      if (READ_TOOLS.includes(name)) mustContinue = true;
-      else acted = true;
-      return JSON.stringify(outcome.result);
-    };
+      });
 
-    if (calls.length > 0) {
-      messages.push(result.message);
-      hidden.push({ kind: "tool_call", visible: false, content: { message: result.message } });
-      for (const call of calls) {
-        const content = await handle(call);
+      for (const [index, call] of calls.entries()) {
+        const content = answers[index]!;
         messages.push({ role: "tool", tool_call_id: call.id, content });
         const read = READ_TOOLS.includes(call.function.name as ToolName);
         hidden.push({
@@ -451,12 +473,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     owed = repaired;
     if (wantsRepair) continue;
-    // A chat turn ends with the model's words for the parent. A re-plan ends as soon as the
-    // model has acted and has nothing to repair or read: a closing call would only cost time.
+    // A chat turn ends with the model's words for the parent. A re-plan also ends without
+    // them when one step held several changes (a plan with its zones, say): the model has
+    // sent its work in one go, and a closing call would only cost time. A step with a single
+    // change gets one more step: a model that sends one call at a time still has the zones
+    // and its reply to send.
     const finished =
       draft.reply !== undefined ||
       (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
-      (input.purpose === "plan" && acted);
+      (input.purpose === "plan" && acted > 1);
     if (finished && !mustContinue) {
       if (retryForBounds()) continue;
       break;

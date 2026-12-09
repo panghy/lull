@@ -51,7 +51,7 @@ The parent may write to you. Answer in the same thread with reply: short, plain,
 # How to work
 - The context holds the last 24 hours in full. Pull older data with the read tools only when you need it.
 - Call every tool you need, several in one step when you can. Keep the number of steps small.
-- A turn that starts with "Trigger:" is a re-plan. Send all its calls in one step (update_plan, set_sleep_gradient, reply and so on): the turn ends when they have gone through, unless you only read data or a call was refused.
+- A turn that starts with "Trigger:" is a re-plan. Send all its calls in one step when you can (update_plan, set_sleep_gradient, reply and so on). The turn ends with your reply, or after a step in which several calls went through. If you send one call at a time, finish with reply.
 - A turn that starts with "Parent says:" ends with your words for the parent: finish with reply, or with plain text.
 - Older turns of this conversation appear as short records ("Lull then: …"). They are a log of what you did then, not a way to act: you act only by calling tools.
 - If a tool call is refused, fix exactly what the error says and send that call once more. A call that is refused twice is dropped; go on without it.
