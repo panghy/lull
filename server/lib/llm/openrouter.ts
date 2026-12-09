@@ -183,9 +183,11 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     const failure = record.error as { message?: unknown; code?: unknown } | undefined;
     if (!response.ok || failure) {
       const status = response.ok ? (numberOrNull(failure?.code) ?? 502) : response.status;
-      let detail = textOrNull(failure?.message)?.slice(0, 300) ?? "no detail";
-      // An error text may quote the request. The key must never reach a log.
+      // An error text may quote the request. The key must never reach a log: it is taken
+      // out first, and only then is the text cut.
+      let detail = textOrNull(failure?.message) ?? "no detail";
       if (init.key) detail = detail.replaceAll(init.key, "[key]");
+      detail = detail.slice(0, 300);
       throw new OpenRouterError(
         errorKind(status),
         `OpenRouter answered ${status}: ${detail}`,
