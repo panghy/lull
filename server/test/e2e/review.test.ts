@@ -458,9 +458,6 @@ describe("S7: the replayed history stays small", () => {
     const session = await ctx.signInReady();
     const token = session.token;
     ctx.setNow(utc("11:00"));
-    await request("POST", "/api/events", { token, body: { events: morningSleeps() } }).catch(
-      () => {},
-    );
     ctx.openrouter.respond = (call) => {
       const turn = ctx.openrouter.chats.length;
       return calls(
@@ -470,6 +467,7 @@ describe("S7: the replayed history stays small", () => {
         reply(`Reply of turn ${turn}, answering: ${String(call.last.content).slice(-30)}`),
       );
     };
+    await push(token, morningSleeps());
     for (let i = 1; i <= 40; i += 1) {
       await ctx.advance(60_000);
       await push(token, [event("cue", at("11:00"), { kind: i % 2 ? "yawning" : "grumpy" })]);
@@ -485,7 +483,7 @@ describe("S7: the replayed history stays small", () => {
     expect(withCalls.length).toBeLessThanOrEqual(3);
     // ...and an old turn is one short record: what happened, what Lull did and said.
     const old = last.find(
-      (m) => m.role === "user" && m.content!.includes("Cue at 11:01: yawning"),
+      (m) => m.role === "user" && m.content!.includes("Cue at 11:00: yawning"),
     )!;
     expect(old.content).toContain("Lull then:");
     expect(old.content).toContain("update_plan (nap-2");

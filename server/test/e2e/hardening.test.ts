@@ -85,7 +85,10 @@ describe("hardening", () => {
     // Plain text with such characters is stored and shown without them.
     await ctx.advance(60_000);
     ctx.openrouter.script(say("Next nap\u0000 around 12:45 \ud83d."));
-    const said = await request("POST", "/api/chat", { token: session.token, body: { text: "when?" } });
+    const said = await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "when?" },
+    });
     expect(said.status).toBe(200);
     expect(said.body.messages.map((m: any) => m.text)).toEqual(["Next nap around 12:45 \ufffd."]);
   });

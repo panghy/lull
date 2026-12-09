@@ -218,8 +218,102 @@ function modelMessage(row: ChatRow, timeZone: string): ModelMessage | undefined 
   }
 }
 
+/** The newest turns keep their tool calls and results; older ones are replayed as a short record. */
+export const FULL_TURNS = 3;
+const RECORD_TEXT_CHARS = 300;
+
+const cut = (text: string, max = RECORD_TEXT_CHARS) =>
+  text.length > max ? `${text.slice(0, max)}…` : text;
+
+/** One tool call in a few words: what it was about, not its arguments. */
+function callInBrief(name: string, rawArguments: string, timeZone: string): string {
+  let args: Record<string, any>;
+  try {
+    args = JSON.parse(rawArguments) as Record<string, any>;
+  } catch {
+    return name;
+  }
+  const at = (iso: unknown) => (typeof iso === "string" ? clock(new Date(iso), timeZone) : "?");
+  switch (name) {
+    case "update_plan":
+      return `update_plan (${(Array.isArray(args.rows) ? args.rows : [])
+        .map((row: any) => `${row.id} ${at(row.likely)}`)
+        .join(", ")})`;
+    case "set_sleep_gradient":
+      return `set_sleep_gradient ${args.rowId}`;
+    case "show_decision":
+      return `show_decision "${cut(String(args.text ?? ""), 120)}"`;
+    case "ask_question":
+      return `ask_question ${(Array.isArray(args.questions) ? args.questions : [])
+        .map((item: any) => `"${cut(String(item.text ?? ""), 100)}"`)
+        .join(" ")}`;
+    case "set_profile_fact":
+      return `set_profile_fact ${args.key} = ${cut(JSON.stringify(args.value ?? null), 120)}`;
+    case "log_event":
+      return `log_event ${args.type} ${at(args.startAt)}${args.endAt ? `–${at(args.endAt)}` : ""}`;
+    case "edit_event":
+    case "delete_event":
+      return `${name} ${args.eventId}`;
+    default:
+      return name;
+  }
+}
+
 /**
- * The stored turns as messages for the model: the last `VERBATIM_TURNS`, word for word.
+ * An older turn as one short record: what started it, what Lull did and what Lull said. The
+ * plan of that moment is not repeated: the current plan is in the context, and the arguments
+ * of every old `update_plan` would be most of the request.
+ */
+function recordOfTurn(turn: ChatRow[], timeZone: string): ModelMessage | undefined {
+  const refused = new Set<string>();
+  for (const row of turn) {
+    if (row.kind !== "tool_result") continue;
+    const content = row.content as Record<string, unknown>;
+    if (String(content.content ?? "").startsWith('{"error"'))
+      refused.add(String(content.toolCallId));
+  }
+  let opening: string | undefined;
+  const did: string[] = [];
+  let said: string | undefined;
+  for (const row of turn) {
+    const content = row.content as Record<string, unknown>;
+    const at = clock(row.createdAt, timeZone);
+    if (row.kind === "parent")
+      opening ??= `Parent (${at}): ${cut(String(content.text ?? ""), 600)}`;
+    else if (row.kind === "trigger" && content.check !== true) {
+      opening ??= `[${at}] ${cut(String(content.text ?? ""), 600)}`;
+    } else if (row.kind === "tool_call") {
+      for (const call of (content.message as ModelMessage).tool_calls ?? []) {
+        if (refused.has(call.id)) continue;
+        if (call.function.name === "reply") {
+          try {
+            said = String((JSON.parse(call.function.arguments) as { text?: unknown }).text ?? "");
+          } catch {
+            // A reply that could not be read was refused anyway.
+          }
+        } else did.push(callInBrief(call.function.name, call.function.arguments, timeZone));
+      }
+    } else if (row.kind === "model_text" && content.byServer !== true && content.viaTool !== true) {
+      said = String(content.text ?? "");
+    }
+  }
+  if (opening === undefined && did.length === 0 && said === undefined) return undefined;
+  const then = [...did, ...(said ? [`said: "${cut(said)}"`] : [])];
+  return {
+    role: "user",
+    content: [
+      opening ?? "(earlier)",
+      ...(then.length > 0 ? [`Lull then: ${then.join("; ")}`] : []),
+    ].join("\n"),
+  };
+}
+
+/**
+ * The stored turns as messages for the model. The last `VERBATIM_TURNS` turns are replayed:
+ * what the parent and the server said word for word, the newest `FULL_TURNS` with their tool
+ * calls and results, the older ones as a short record each (`recordOfTurn`). Without that, a
+ * day of re-plans makes every request carry every old plan.
+ *
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
  */
@@ -228,12 +322,16 @@ export function historyMessages(
   timeZone: string,
   withTools = true,
 ): ModelMessage[] {
-  return splitTurns(rows)
-    .slice(-VERBATIM_TURNS)
-    .flat()
-    .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
-    .map((row) => modelMessage(row, timeZone))
-    .filter((message): message is ModelMessage => message !== undefined);
+  const turns = splitTurns(rows).slice(-VERBATIM_TURNS);
+  const older = turns.slice(0, Math.max(0, turns.length - FULL_TURNS));
+  const newest = turns.slice(older.length);
+  return [
+    ...older.map((turn) => recordOfTurn(turn, timeZone)),
+    ...newest
+      .flat()
+      .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
+      .map((row) => modelMessage(row, timeZone)),
+  ].filter((message): message is ModelMessage => message !== undefined);
 }
 
 /** A turn as plain text, for the compaction call. */

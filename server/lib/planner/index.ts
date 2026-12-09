@@ -5,12 +5,7 @@
  * For the nudges code: `replan`, `onPlanSaved` and the types below are the interface.
  */
 import { findBaby } from "../account";
-import {
-  insertChatRows,
-  toChatJson,
-  type ChatMessageJson,
-  type ChatRow,
-} from "../chat/store";
+import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
 import { compactIfNeeded } from "../chat/compact";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";

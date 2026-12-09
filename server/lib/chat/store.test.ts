@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FULL_TURNS,
   historyMessages,
   splitTurns,
   storable,
@@ -88,7 +89,7 @@ describe("the stored thread as model messages", () => {
     ]);
   });
 
-  it("keeps only the last 40 turns, cut at a turn boundary", () => {
+  it("keeps the last 40 turns, cut at a turn boundary: old ones as records, the newest in full", () => {
     const rows: ChatRow[] = [];
     for (let i = 1; i <= VERBATIM_TURNS + 5; i += 1) {
       rows.push(
@@ -99,9 +100,85 @@ describe("the stored thread as model messages", () => {
 
     const messages = historyMessages(rows, "UTC");
 
-    expect(messages).toHaveLength(VERBATIM_TURNS * 2);
-    expect(messages[0]!.content).toContain("message 6");
-    expect(messages[0]!.role).toBe("user");
+    // 37 records of one message each, then 3 turns of two messages.
+    expect(messages).toHaveLength(VERBATIM_TURNS - FULL_TURNS + FULL_TURNS * 2);
+    expect(messages[0]).toEqual({
+      role: "user",
+      content: 'Parent (15:00): message 6\nLull then: said: "answer 6"',
+    });
+    expect(messages.slice(-2)).toEqual([
+      { role: "user", content: "Parent (15:00): message 45" },
+      { role: "assistant", content: "answer 45" },
+    ]);
+  });
+
+  it("replays an older turn as a record: what happened, what Lull did and said, no arguments", () => {
+    const planArgs = {
+      rows: [
+        {
+          id: "nap-2",
+          kind: "nap",
+          earliest: "2026-12-08T17:30:00Z",
+          likely: "2026-12-08T17:45:00Z",
+          latest: "2026-12-08T18:00:00Z",
+          why: "A long explanation that must not be replayed.",
+        },
+        {
+          id: "bedtime",
+          kind: "bedtime",
+          earliest: "2026-12-09T00:00:00Z",
+          likely: "2026-12-09T00:15:00Z",
+          latest: "2026-12-09T00:30:00Z",
+          why: "Usual.",
+        },
+      ],
+    };
+    const old = [
+      chatRow("trigger", { text: "Cue at 11:00: yawning." }, "2026-12-08T16:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            call("a1", "get_profile", {}),
+            call("a2", "update_plan", planArgs),
+            call("a3", "set_sleep_gradient", {
+              rowId: "nap-2",
+              ladder: [{ fromMin: 0, effort: "real", steps: ["Pause"], then: "Up." }],
+            }),
+            call("a4", "set_profile_fact", { key: "target_bedtime", value: "19:15" }),
+            call("a5", "show_decision", { text: "Wake him by 4:00?", actions: [] }),
+            call("a6", "log_event", {
+              type: "sleep",
+              startAt: "2026-12-08T14:10:00Z",
+              endAt: "2026-12-08T15:05:00Z",
+            }),
+            call("a7", "ask_question", {
+              questions: [{ text: "Hungry?", options: ["Yes", "No"] }],
+            }),
+            call("a8", "update_plan", { rows: "refused" }),
+            call("a9", "reply", { text: "Nap moved up." }),
+          ],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "a2", content: '{"saved":true}' }),
+      chatRow("tool_result", { toolCallId: "a8", content: '{"error":"rows: bad","repair":"Fix"}' }),
+      chatRow("trigger", { text: "Server check: out of bounds.", check: true }),
+      chatRow("work", { status: "fresh" }),
+      chatRow("model_text", { text: "Nap moved up.", viaTool: true }),
+    ];
+    const newer = [1, 2, 3].flatMap((i) => [chatRow("parent", { text: `later ${i}` })]);
+
+    const [record] = historyMessages([...old, ...newer], "America/New_York");
+
+    expect(record).toEqual({
+      role: "user",
+      content:
+        "[11:00] Cue at 11:00: yawning.\n" +
+        "Lull then: get_profile; update_plan (nap-2 12:45, bedtime 19:15); set_sleep_gradient nap-2; " +
+        'set_profile_fact target_bedtime = "19:15"; show_decision "Wake him by 4:00?"; ' +
+        'log_event sleep 9:10–10:05; ask_question "Hungry?"; said: "Nap moved up."',
+    });
   });
 
   it("leaves tool calls out for a request without tools", () => {

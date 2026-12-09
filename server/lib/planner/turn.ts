@@ -534,18 +534,18 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     const planRow =
       planRows && !superseded
-      ? await insertPlan(tx, {
-          babyId,
-          rows: planRows,
-          status: planStatus as PlanStatus,
-          note,
-          trigger: input.reason.kind,
-          model,
-          reasoning,
-          dayStart: context.day.dayStart,
-          createdAt: now,
-        })
-      : undefined;
+        ? await insertPlan(tx, {
+            babyId,
+            rows: planRows,
+            status: planStatus as PlanStatus,
+            note,
+            trigger: input.reason.kind,
+            model,
+            reasoning,
+            dayStart: context.day.dayStart,
+            createdAt: now,
+          })
+        : undefined;
     const set = draft.question
       ? await createQuestionSet(
           tx,
