@@ -78,6 +78,26 @@ const PARENT_FACING: ToolName[] = [
 export const SHIFTED_STATUS =
   "The plan is not refreshed: the model could not be reached. Times are shifted from the last plan.";
 export const CHAT_FAILED_TEXT = "I could not reach the model just now. Try again in a moment.";
+const DROPPED_STATUS =
+  "The plan is not refreshed: the model's plan could not be used. Times are shifted from the last plan.";
+
+/**
+ * What went wrong, for the parent, when the cause is theirs to fix: a key without credit, a
+ * key OpenRouter no longer accepts, a model OpenRouter refuses. Undefined for an outage or a
+ * time-out, which pass on their own.
+ */
+function problemToFix(failure: OpenRouterError | undefined, model: string): string | undefined {
+  switch (failure?.kind) {
+    case "no_credit":
+      return "Your OpenRouter key is out of credit. Add credit at openrouter.ai.";
+    case "invalid_key":
+      return "OpenRouter no longer accepts your key. Enter a new key in Settings.";
+    case "rejected":
+      return `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`;
+    default:
+      return undefined;
+  }
+}
 
 /** What a turn needs to know before it starts. */
 export interface Prepared {
@@ -438,12 +458,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   const isPlanTurn = input.purpose === "plan";
+  const toFix = problemToFix(failure, model);
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said) statusLine = said;
-  if (planStatus === "shifted") statusLine = SHIFTED_STATUS;
-  else if (isPlanTurn && failure && !context.plan && input.fallback) {
-    statusLine =
-      "The plan could not be made: the model could not be reached. Try again in a moment.";
+  if (planStatus === "shifted") {
+    // A key or model problem does not pass on its own: say what to do, not "try again".
+    statusLine = toFix
+      ? `${toFix} Until then the plan is not refreshed.`
+      : failure
+        ? SHIFTED_STATUS
+        : DROPPED_STATUS;
+  } else if (isPlanTurn && failure && !context.plan && input.fallback) {
+    statusLine = toFix
+      ? `${toFix} Until then there is no plan.`
+      : "The plan could not be made: the model could not be reached. Try again in a moment.";
   }
   if (statusLine && unsafeAdvice(statusLine)) statusLine = undefined;
 
@@ -531,7 +559,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       rowsToAdd.push({
         kind: "model_text",
         visible: true,
-        content: { text: CHAT_FAILED_TEXT, byServer: true },
+        content: { text: toFix ?? CHAT_FAILED_TEXT, byServer: true },
       });
     }
     const rows = await insertChatRows(tx, babyId, rowsToAdd, now);
