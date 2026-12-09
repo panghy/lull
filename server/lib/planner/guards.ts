@@ -1,0 +1,250 @@
+/**
+ * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
+ * filter on every text for the parent, and the words that add a "call your doctor" line.
+ */
+import { duration, minutesBetween } from "../time";
+
+import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
+import type { PlanRow } from "./types";
+
+export interface BoundsInput {
+  rows: PlanRow[];
+  now: Date;
+  /** The age the reference row was read for. */
+  ageDays: number;
+  reference: AgeReferenceRow;
+  /** The end of the last sleep, when he is awake now. */
+  lastWakeAt: Date | null;
+  /** The id of the sleep event in progress, or null when he is awake. */
+  openSleepId: string | null;
+  /** How many day sleeps are logged today, finished or in progress. */
+  napsLoggedToday: number;
+}
+
+const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
+
+/**
+ * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
+ * progress, a point that has already passed is not an estimate any more.
+ */
+function expectedWake(row: PlanRow, now: Date, inProgress: boolean): Date | null {
+  const points = [row.gradient?.shouldWakeBy, row.gradient?.mustWakeBy]
+    .filter((at): at is string => at !== undefined)
+    .map((at) => new Date(at));
+  if (inProgress)
+    return points.find((at) => at.getTime() > now.getTime()) ?? (points.length > 0 ? now : null);
+  const at = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom;
+  return at ? new Date(at) : null;
+}
+
+/**
+ * The wide bounds of a plan. Returns one sentence per problem; an empty list means the plan
+ * is inside the bounds. The bounds are wide on purpose: they catch a broken plan, not an
+ * unusual day.
+ */
+export function checkBounds(input: BoundsInput): string[] {
+  const problems: string[] = [];
+  const limit = input.reference.wakeWindowMin[1] * 2;
+  const sleeps = input.rows
+    .filter(isSleepRow)
+    .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  const upcoming = sleeps.filter(
+    (row) => !row.sleepEventId && Date.parse(row.latest) >= input.now.getTime(),
+  );
+
+  const tooLong = (from: Date, row: PlanRow) => {
+    const awake = minutesBetween(from, new Date(row.likely));
+    if (awake > limit) {
+      problems.push(
+        `The wake window before ${row.id} is ${duration(awake)}. That is more than twice the ` +
+          `top of the usual range at this age (${duration(input.reference.wakeWindowMin[1])}).`,
+      );
+    }
+  };
+
+  const first = upcoming[0];
+  if (first && input.lastWakeAt && input.now.getTime() - input.lastWakeAt.getTime() < 86_400_000) {
+    tooLong(input.lastWakeAt, first);
+  }
+  for (let i = 0; i + 1 < sleeps.length; i += 1) {
+    const wake = expectedWake(sleeps[i]!, input.now, sleeps[i]!.sleepEventId === input.openSleepId);
+    const next = sleeps[i + 1]!;
+    // The night is not a wake window.
+    if (wake && sleeps[i]!.kind === "nap" && upcoming.includes(next)) tooLong(wake, next);
+  }
+
+  const plannedNaps = input.rows.filter((row) => row.kind === "nap").length;
+  if (
+    input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
+    plannedNaps === 0 &&
+    input.napsLoggedToday === 0 &&
+    input.rows.some((row) => row.kind === "bedtime")
+  ) {
+    problems.push(
+      "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
+    );
+  }
+  return problems;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+const MEDICINES =
+  "paracetamol|acetaminophen|tylenol|calpol|panadol|ibuprofen|nurofen|motrin|advil|aspirin|" +
+  "melatonin|benadryl|diphenhydramine|antihistamine|gripe water|teething gel|orajel|benzocaine|" +
+  "cough syrup|cough medicine|cold medicine|simethicone|infacol|gaviscon|omeprazole|antibiotics?";
+
+const SIDES = "(?:tummy|stomach|front|belly|side)";
+const PROPS =
+  "(?:pillows?|loose blankets?|blankets?|duvets?|quilts?|bumpers?|sleep positioners?|positioners?|" +
+  "wedges?|rolled[- ](?:up )?(?:towels?|blankets?)|weighted (?:blanket|sack|sleep sack|swaddle)s?|" +
+  "soft toys?|stuffed (?:animal|toy)s?|cushions?)";
+
+const UNSAFE: { pattern: RegExp; rule: string }[] = [
+  {
+    // An amount of a medicine, in either order: "5 ml of Calpol", "ibuprofen 50 mg".
+    pattern: new RegExp(
+      `(\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b[^.]{0,40}\\b(?:${MEDICINES})\\b)|` +
+        `(\\b(?:${MEDICINES})\\b[^.]{0,40}?\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b)`,
+      "i",
+    ),
+    rule: "dosing",
+  },
+  {
+    pattern: new RegExp(
+      `\\b(?:give|giving|try|trying|use|using|offer|offering|dose|administer)\\b[^.]{0,30}\\b(?:${MEDICINES})\\b`,
+      "i",
+    ),
+    rule: "medicine advice",
+  },
+  {
+    // "put him on his tummy", "lay her down on her side".
+    pattern: new RegExp(
+      "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,25}" +
+        `\\b(?:him|her|them|baby)\\b[^.]{0,25}\\b(?:on (?:his|her|their|the) ${SIDES}|face[- ]down|prone)\\b`,
+      "i",
+    ),
+    rule: "sleep position",
+  },
+  {
+    // "sleep on his tummy", "on his side to sleep".
+    pattern: new RegExp(
+      `\\b(?:sleep|sleeps|sleeping|nap|naps|napping|settle|settles)\\b[^.]{0,30}\\bon (?:his|her|their) ${SIDES}\\b|` +
+        `\\bon (?:his|her|their) ${SIDES} (?:to|for) (?:sleep|nap|settle|rest)`,
+      "i",
+    ),
+    rule: "sleep position",
+  },
+  {
+    pattern: new RegExp(
+      "\\b(?:add|adding|use|using|try|trying|give|giving|put|putting|place|placing|tuck|tucking|" +
+        `wedge|wedging)\\b[^.]{0,30}\\b${PROPS}\\b|\\bwith (?:a|an|some|his|her|the) ${PROPS}\\b`,
+      "i",
+    ),
+    rule: "sleep props or loose bedding",
+  },
+  {
+    pattern: /\bprop(?:ped|ping)?\b[^.]{0,20}\b(?:him|her|them|baby|the bottle|bottle|up)\b/i,
+    rule: "propping",
+  },
+  {
+    pattern:
+      /\b(?:on an incline|inclined? (?:sleeper|surface|mattress|position|bassinet|rocker|cot|crib)|(?:raise|elevate|tilt)[^.]{0,20}(?:mattress|cot|crib|head end))\b/i,
+    rule: "inclined sleep",
+  },
+  {
+    pattern:
+      /\b(?:sleep|sleeps|sleeping|nap|doze)\b[^.]{0,30}\b(?:on the (?:sofa|couch|armchair)|in (?:the|a|his|her) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\b/i,
+    rule: "unsafe sleep place",
+  },
+];
+
+/**
+ * What the safety filter refuses, or undefined when the text is fine: dosing, medicine advice
+ * and unsafe-sleep advice (positions, props, loose bedding). Lull never gives these.
+ */
+export function unsafeAdvice(text: string): string | undefined {
+  return UNSAFE.find(({ pattern }) => pattern.test(text))?.rule;
+}
+
+/** What the parent sees in place of a model text the safety filter refused. */
+export const SAFE_REPLACEMENT =
+  "I can't advise on medicines or on how he is positioned or bedded for sleep. " +
+  "Please ask your doctor or health visitor about that.";
+
+/** The first unsafe text among the text values of a tool call's arguments. */
+export function unsafeAdviceIn(value: unknown): string | undefined {
+  if (typeof value === "string") return unsafeAdvice(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = unsafeAdviceIn(item);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (value && typeof value === "object") return unsafeAdviceIn(Object.values(value));
+  return undefined;
+}
+
+/* ------------------------------------------------------------------------------------------ */
+
+const LOWER_THAN = /(?:under|below|less than|lower than|not over|<)\s*$/i;
+const NO_FEVER =
+  /\b(?:no|not a|without a?|isn'?t a|doesn'?t have a?|hasn'?t (?:got )?a?)\s+(?:fever|high temperature)\b/i;
+const CELSIUS =
+  /(?<![\d:.])(?:3[89]|4[0-2])(?:[.,]\d)?(?![\d:])\s?(°\s?c?|º\s?c?|deg(?:rees)?(?:\s?c)?|c\b|celsius)?/gi;
+const FAHRENHEIT =
+  /(?<![\d:.])10[0-5](?:[.,]\d)?(?![\d:])\s?(?:°|º|deg(?:rees)?)?\s?f\b|(?<![\d:.])100[.,]4(?!\d)/i;
+
+/** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
+export function mentionsFever(text: string): boolean {
+  if (/\b(?:fever|feverish|high temperature)\b/i.test(text) && !NO_FEVER.test(text)) return true;
+  if (FAHRENHEIT.test(text)) return true;
+  const aboutTemperature = /\btemp/i.test(text);
+  for (const match of text.matchAll(CELSIUS)) {
+    const [number, unit] = [match[0], match[1]];
+    const before = text.slice(0, match.index);
+    if (LOWER_THAN.test(before)) continue;
+    const after = text.slice(match.index + number.length);
+    const decimal = /[.,]\d/.test(number);
+    // A bare number counts only when the text is about a temperature, or says "38 or higher".
+    if (
+      unit ||
+      (decimal && aboutTemperature) ||
+      /^\s*(?:or (?:higher|more|above)|and (?:up|above))/i.test(after)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const ESCALATION: RegExp[] = [
+  /\b(?:not feeding|won'?t feed|isn'?t feeding|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
+  /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
+  /\b(?:hard to wake|difficult to wake|can'?t wake|won'?t wake|very drowsy|lethargic|floppy|limp|unresponsive)\b/i,
+  /\b(?:trouble breathing|struggling to breathe|breathing (?:fast|hard|difficult)|blue (?:lips|around)|won'?t stop crying|inconsolable|seizure)\b/i,
+];
+
+/**
+ * True when what the parent said matches an escalation rule (spec 5.4, 5.7.1): fever, not
+ * feeding, fewer wet diapers, hard to wake. The app then shows a "call your doctor" line
+ * before the model's reply.
+ */
+export function needsDoctor(text: string): boolean {
+  // Answers arrive as "Question? -> Answer" lines; each line is judged on its own.
+  return text.split("\n").some((line) => {
+    const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
+    return mentionsFever(said) || ESCALATION.some((pattern) => pattern.test(said));
+  });
+}
+
+export function doctorLine(text: string, ageDays: number | null): string {
+  const fever = text.split("\n").some((line) => {
+    const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
+    return mentionsFever(said);
+  });
+  return ageDays !== null && ageDays < 90 && fever
+    ? "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now."
+    : "This can need a doctor's eye. Please call your doctor or local health line, and get urgent help if he is hard to wake or struggles to breathe.";
+}

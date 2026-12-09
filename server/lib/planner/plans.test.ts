@@ -1,0 +1,451 @@
+import { describe, expect, it } from "vitest";
+
+import type { EventRow } from "../serialize";
+
+import { carryGradients, ladderStep, linkOpenSleep, promptPoints, shiftPlan } from "./plans";
+import type { LadderStep, PlanRow } from "./types";
+
+const t = (hhmm: string, day = 8) => `2026-12-${String(day).padStart(2, "0")}T${hhmm}:00.000Z`;
+
+function row(
+  id: string,
+  kind: PlanRow["kind"],
+  likely: string,
+  extra: Partial<PlanRow> = {},
+): PlanRow {
+  const at = Date.parse(likely);
+  return {
+    id,
+    kind,
+    earliest: new Date(at - 15 * 60_000).toISOString(),
+    likely,
+    latest: new Date(at + 15 * 60_000).toISOString(),
+    ...extra,
+  };
+}
+
+function ev(
+  type: EventRow["type"],
+  start: string,
+  end: string | null,
+  payload: Record<string, unknown> = {},
+  id = "e1",
+): EventRow {
+  return {
+    id,
+    babyId: "b",
+    type,
+    startAt: new Date(start),
+    endAt: end ? new Date(end) : null,
+    payload,
+    source: "tap",
+    importJobId: null,
+    memberId: null,
+    createdAt: new Date(start),
+    updatedAt: new Date(start),
+    clientUpdatedAt: null,
+    deletedAt: null,
+    rev: 1,
+  };
+}
+
+const PLAN: PlanRow[] = [
+  row("nap-2", "nap", t("12:45"), {
+    gradient: {
+      idealDown: t("12:40"),
+      mustDownBy: t("13:00"),
+      canWakeFrom: t("13:45"),
+      shouldWakeBy: t("14:15"),
+      ladder: [],
+    },
+  }),
+  row("nap-3", "nap", t("15:45")),
+  row("bedtime", "bedtime", t("19:15"), { hardLimit: t("19:45") }),
+];
+
+describe("the time-shift fallback", () => {
+  it("moves a started sleep's row and every later row by the difference to the planned put-down", () => {
+    const shifted = shiftPlan(PLAN, ev("sleep", t("12:55"), null));
+
+    expect(shifted.map((r) => r.likely)).toEqual([t("13:00"), t("16:00"), t("19:30")]);
+    expect(shifted[0]).toMatchObject({
+      sleepEventId: "e1",
+      earliest: t("12:45"),
+      latest: t("13:15"),
+      gradient: { idealDown: t("12:55"), shouldWakeBy: t("14:30") },
+    });
+    expect(shifted[2]!.hardLimit).toBe(t("20:00"));
+    // The plan it was made from is not changed.
+    expect(PLAN[0]!.likely).toBe(t("12:45"));
+  });
+
+  it("moves rows earlier for an early sleep, and leaves earlier rows alone", () => {
+    const shifted = shiftPlan(PLAN, ev("sleep", t("15:25"), null));
+
+    expect(shifted.map((r) => r.likely)).toEqual([t("12:45"), t("15:25"), t("18:55")]);
+    expect(shifted[1]!.sleepEventId).toBe("e1");
+  });
+
+  it("links the sleep without moving anything when it started on time", () => {
+    const shifted = shiftPlan(PLAN, ev("sleep", t("12:40"), null));
+
+    expect(shifted.map((r) => r.likely)).toEqual(PLAN.map((r) => r.likely));
+    expect(shifted[0]!.sleepEventId).toBe("e1");
+  });
+
+  it("never moves the plan by more than an hour", () => {
+    const shifted = shiftPlan(PLAN, ev("sleep", t("13:55"), null));
+
+    expect(shifted.map((r) => r.likely)).toEqual([t("13:45"), t("16:45"), t("20:15")]);
+  });
+
+  it("leaves the plan alone for a sleep far from any row", () => {
+    expect(shiftPlan(PLAN, ev("sleep", t("10:00"), null))).toEqual(PLAN);
+  });
+
+  it("moves the later rows when a sleep ends outside its wake zone", () => {
+    const late = shiftPlan(PLAN, ev("sleep", t("12:40"), t("14:35")));
+    const early = shiftPlan(PLAN, ev("sleep", t("12:40"), t("13:25")));
+    const inside = shiftPlan(PLAN, ev("sleep", t("12:40"), t("14:00")));
+
+    // 20 min past should-wake: later rows move 20 min; the ended nap's row stays.
+    expect(late.map((r) => r.likely)).toEqual([t("12:45"), t("16:05"), t("19:35")]);
+    // 20 min before can-wake: later rows move 20 min earlier.
+    expect(early.map((r) => r.likely)).toEqual([t("12:45"), t("15:25"), t("18:55")]);
+    expect(inside).toEqual(PLAN);
+  });
+
+  it("does not treat a sleep of under 20 minutes as the row's nap", () => {
+    expect(shiftPlan(PLAN, ev("sleep", t("12:40"), t("12:55")))).toEqual(PLAN);
+  });
+
+  it("moves nothing for other events, deleted sleeps or no event", () => {
+    expect(shiftPlan(PLAN, ev("cue", t("12:55"), null, { kind: "yawning" }))).toEqual(PLAN);
+    expect(shiftPlan(PLAN, { ...ev("sleep", t("12:55"), null), deletedAt: new Date() })).toEqual(
+      PLAN,
+    );
+    expect(shiftPlan(PLAN, null)).toEqual(PLAN);
+  });
+});
+
+describe("linking a sleep to its row", () => {
+  it("links the sleep in progress to the nearest free sleep row", () => {
+    const linked = linkOpenSleep(PLAN, ev("sleep", t("15:50"), null, {}, "s9"));
+
+    expect(linked.map((r) => r.sleepEventId)).toEqual([undefined, "s9", undefined]);
+  });
+
+  it("changes nothing when the sleep is linked already, is far from any row, or there is none", () => {
+    const already = [{ ...PLAN[0]!, sleepEventId: "s9" }, PLAN[1]!];
+
+    expect(linkOpenSleep(already, ev("sleep", t("15:50"), null, {}, "s9"))).toBe(already);
+    expect(linkOpenSleep(PLAN, ev("sleep", t("09:00"), null))).toBe(PLAN);
+    expect(linkOpenSleep(PLAN, null)).toBe(PLAN);
+  });
+
+  it("never links a sleep to a dream feed", () => {
+    const rows = [row("dream-feed", "dream_feed", t("22:30"))];
+
+    expect(linkOpenSleep(rows, ev("sleep", t("22:30"), null))).toBe(rows);
+  });
+});
+
+describe("carrying gradients to a new plan", () => {
+  it("keeps the zones of a row with the same id, moved with the row", () => {
+    const next = [row("nap-2", "nap", t("12:55")), row("nap-3", "nap", t("15:45"))];
+
+    const carried = carryGradients(next, PLAN);
+
+    expect(carried[0]!.gradient).toMatchObject({
+      idealDown: t("12:50"),
+      mustDownBy: t("13:10"),
+      shouldWakeBy: t("14:25"),
+    });
+    expect(carried[1]!.gradient).toBeUndefined();
+  });
+
+  it("keeps the zones of the same sleep in progress as they are", () => {
+    const before = [{ ...PLAN[0]!, sleepEventId: "s1" }];
+    const next = [row("nap-2", "nap", t("12:52"), { sleepEventId: "s1" })];
+
+    expect(carryGradients(next, before)[0]!.gradient).toEqual(PLAN[0]!.gradient);
+  });
+
+  it("moves the zones with a row that starts in the new plan", () => {
+    const next = [row("nap-2", "nap", t("12:52"), { sleepEventId: "s1" })];
+
+    expect(carryGradients(next, PLAN)[0]!.gradient).toMatchObject({ shouldWakeBy: t("14:22") });
+  });
+
+  it("carries nothing from a row that belonged to another sleep", () => {
+    // Last night's bedtime row, with its ladder, and tonight's row with the same id.
+    const lastNight = [
+      row("bedtime", "bedtime", t("19:15", 7), {
+        sleepEventId: "last-night",
+        gradient: { stirPoints: [t("19:55", 7)], ladder: [] },
+      }),
+    ];
+
+    expect(
+      carryGradients([row("bedtime", "bedtime", t("19:15"))], lastNight)[0]!.gradient,
+    ).toBeUndefined();
+    // A new attempt after a false start is another sleep too.
+    const attempt = [row("bedtime", "bedtime", t("19:50", 7), { sleepEventId: "second-try" })];
+    expect(carryGradients(attempt, lastNight)[0]!.gradient).toBeUndefined();
+  });
+
+  it("carries nothing to a row that moved by more than three hours", () => {
+    const yesterday = [
+      row("nap-4", "nap", t("17:00", 7), { gradient: { mustDownBy: t("17:15", 7), ladder: [] } }),
+    ];
+
+    expect(
+      carryGradients([row("nap-4", "nap", t("17:00"))], yesterday)[0]!.gradient,
+    ).toBeUndefined();
+    const sameDay = carryGradients([row("nap-4", "nap", t("19:59", 7))], yesterday)[0]!;
+    expect(sameDay.gradient).toEqual({ mustDownBy: t("20:14", 7), ladder: [] });
+  });
+
+  it("keeps a gradient the new plan brings itself, and a different kind does not inherit", () => {
+    const own = { shouldWakeBy: t("14:00"), ladder: [] };
+    const next = [
+      row("nap-2", "nap", t("12:55"), { gradient: own }),
+      row("nap-3", "bedtime", t("15:45")),
+    ];
+
+    const carried = carryGradients(next, [
+      ...PLAN,
+      row("nap-3", "nap", t("15:45"), { gradient: own }),
+    ]);
+
+    expect(carried[0]!.gradient).toBe(own);
+    expect(carried[1]!.gradient).toBeUndefined();
+    expect(carryGradients(next, null)).toBe(next);
+  });
+});
+
+describe("the stir ladder", () => {
+  const ladder: LadderStep[] = [
+    { fromMin: 0, toMin: 50, effort: "real", steps: ["Pause"], then: "Get him up." },
+    { fromMin: 50, toMin: 85, effort: "light", steps: ["Pacifier"], then: "Accept it." },
+    { fromMin: 85, effort: "none", steps: [], then: "Get him up. Full nap." },
+  ];
+
+  it.each([
+    [0, "real"],
+    [35, "real"],
+    [49, "real"],
+    [50, "light"],
+    [84, "light"],
+    [85, "none"],
+    [95, "none"],
+    [300, "none"],
+  ])("at %i min the step is %s", (minutes, effort) => {
+    expect(ladderStep(ladder, minutes)?.effort).toBe(effort);
+  });
+
+  it("has no step outside the ladder, and the later step wins where two overlap", () => {
+    expect(
+      ladderStep([{ fromMin: 30, toMin: 45, effort: "real", steps: [], then: "" }], 10),
+    ).toBeUndefined();
+    expect(ladderStep([], 10)).toBeUndefined();
+    const overlap: LadderStep[] = [
+      { fromMin: 0, toMin: 60, effort: "real", steps: [], then: "" },
+      { fromMin: 40, toMin: 90, effort: "light", steps: [], then: "" },
+    ];
+    expect(ladderStep(overlap, 45)?.effort).toBe("light");
+  });
+});
+
+describe("prompt points", () => {
+  const now = new Date(t("15:00"));
+  const asleep = row("nap-3", "nap", t("14:00"), {
+    sleepEventId: "s1",
+    gradient: {
+      mustDownBy: t("14:10"),
+      canWakeFrom: t("15:15"),
+      shouldWakeBy: t("16:00"),
+      mustWakeBy: t("16:20"),
+      ladder: [],
+    },
+  });
+  const next = row("nap-4", "nap", t("17:45"), {
+    gradient: {
+      idealDown: t("17:40"),
+      mustDownBy: t("18:00"),
+      shouldWakeBy: t("18:30"),
+      ladder: [],
+    },
+  });
+  const feed = row("dream-feed", "dream_feed", t("22:30"));
+  const input = {
+    rows: [asleep, next, feed],
+    now,
+    openSleepId: "s1",
+    decisions: [] as EventRow[],
+    history: [],
+  };
+  const decision = (
+    choice: string,
+    at: string,
+    extra: Record<string, unknown> = { sleepId: "s1" },
+    id = at,
+  ) => ev("decision", at, null, { choice, ...extra }, id);
+  const ids = (points: ReturnType<typeof promptPoints>) =>
+    points.map((p) => `${p.decisionId}@${p.at.toISOString().slice(11, 16)}`);
+
+  it("lists the wake points of the sleep in progress, the put-down point of the next sleep and the dream feed", () => {
+    const points = promptPoints(input);
+
+    expect(ids(points)).toEqual([
+      "nap-3:should_wake_by@16:00",
+      "nap-3:must_wake_by@16:20",
+      "nap-4:must_down_by@18:00",
+      "dream-feed:dream_feed@22:30",
+    ]);
+    expect(points[0]).toEqual({
+      decisionId: "nap-3:should_wake_by",
+      rowId: "nap-3",
+      rowKind: "nap",
+      point: "should_wake_by",
+      at: new Date(t("16:00")),
+      sleepEventId: "s1",
+    });
+    expect(points[2]!.sleepEventId).toBeNull();
+  });
+
+  it("leaves out points in the past", () => {
+    expect(ids(promptPoints({ ...input, now: new Date(t("16:10")) }))).toEqual([
+      "nap-3:must_wake_by@16:20",
+      "nap-4:must_down_by@18:00",
+      "dream-feed:dream_feed@22:30",
+    ]);
+  });
+
+  it("has no wake prompts for a row whose sleep has ended", () => {
+    expect(ids(promptPoints({ ...input, openSleepId: null }))).toEqual([
+      "nap-4:must_down_by@18:00",
+      "dream-feed:dream_feed@22:30",
+    ]);
+  });
+
+  it("after 'let him sleep' keeps one must-wake reminder for that sleep only", () => {
+    const points = promptPoints({ ...input, decisions: [decision("let_sleep", t("15:00"))] });
+
+    expect(ids(points)).toEqual([
+      "nap-3:must_wake_by@16:20",
+      "nap-4:must_down_by@18:00",
+      "dream-feed:dream_feed@22:30",
+    ]);
+  });
+
+  it("matches a decision by the prompt id when it carries no sleep id", () => {
+    const points = promptPoints({
+      ...input,
+      decisions: [decision("let_sleep", t("15:00"), { promptId: "nap-3:should_wake_by" })],
+    });
+
+    expect(ids(points).filter((id) => id.startsWith("nap-3"))).toEqual([
+      "nap-3:must_wake_by@16:20",
+    ]);
+  });
+
+  it("gives no second reminder once the first one's time has passed, however the plan moves", () => {
+    const moved = { ...asleep, gradient: { ...asleep.gradient!, mustWakeBy: t("17:00") } };
+    const history = [{ rows: [asleep], createdAt: new Date(t("15:01")) }];
+    const base = {
+      ...input,
+      rows: [moved],
+      decisions: [decision("let_sleep", t("15:00"))],
+      history,
+    };
+
+    // 16:10: the reminder at 16:20 has not fired yet, so the moved one stands.
+    expect(ids(promptPoints({ ...base, now: new Date(t("16:10")) }))).toEqual([
+      "nap-3:must_wake_by@17:00",
+    ]);
+    // 16:25: it has fired. Nothing more for this sleep.
+    expect(promptPoints({ ...base, now: new Date(t("16:25")) })).toEqual([]);
+  });
+
+  it("gives nothing after a second 'let him sleep'", () => {
+    const decisions = [decision("let_sleep", t("15:00")), decision("let_sleep", t("15:05"))];
+
+    expect(ids(promptPoints({ ...input, rows: [asleep], decisions }))).toEqual([]);
+  });
+
+  it("ignores decisions about another sleep, and deleted ones", () => {
+    const other = decision("let_sleep", t("15:00"), { sleepId: "another" });
+    const deleted = { ...decision("let_sleep", t("15:01")), deletedAt: new Date() };
+
+    expect(ids(promptPoints({ ...input, rows: [asleep], decisions: [other, deleted] }))).toEqual([
+      "nap-3:should_wake_by@16:00",
+      "nap-3:must_wake_by@16:20",
+    ]);
+  });
+
+  it("after 'not tired' allows one more must-put-down prompt, then none", () => {
+    const awake = { ...input, rows: [next], openSleepId: null };
+    const once = [decision("not_tired", t("14:50"), { promptId: "nap-4:must_down_by" })];
+    const later = { ...next, gradient: { ...next.gradient!, mustDownBy: t("18:20") } };
+
+    expect(ids(promptPoints({ ...awake, decisions: once }))).toEqual(["nap-4:must_down_by@18:00"]);
+    // The one more prompt (18:00) has fired; a re-plan that moves the point does not bring another.
+    expect(
+      promptPoints({
+        ...awake,
+        rows: [later],
+        now: new Date(t("18:05")),
+        decisions: once,
+        history: [{ rows: [next], createdAt: new Date(t("14:51")) }],
+      }),
+    ).toEqual([]);
+    expect(
+      promptPoints({
+        ...awake,
+        decisions: [...once, decision("not_tired", t("14:55"), { promptId: "nap-4:must_down_by" })],
+      }),
+    ).toEqual([]);
+  });
+
+  it("brings a snoozed prompt back once, ten minutes after the answer", () => {
+    const at1600 = { ...input, rows: [asleep], now: new Date(t("16:00")) };
+    const snooze = decision("ten_more", t("16:00"), {
+      sleepId: "s1",
+      promptId: "nap-3:should_wake_by",
+    });
+    const again = decision(
+      "ten_more",
+      t("16:10"),
+      { sleepId: "s1", promptId: "nap-3:should_wake_by" },
+      "second",
+    );
+
+    expect(ids(promptPoints({ ...at1600, decisions: [snooze] }))).toEqual([
+      "nap-3:should_wake_by@16:10",
+      "nap-3:must_wake_by@16:20",
+    ]);
+    expect(
+      ids(promptPoints({ ...at1600, now: new Date(t("16:10")), decisions: [snooze, again] })),
+    ).toEqual(["nap-3:must_wake_by@16:20"]);
+  });
+
+  it("drops the dream feed prompt once it is given or skipped, and snoozes it once", () => {
+    const night = { ...input, rows: [feed], openSleepId: null, now: new Date(t("22:30")) };
+    const about = { promptId: "dream-feed:dream_feed" };
+
+    expect(promptPoints({ ...night, decisions: [decision("skip", t("22:30"), about)] })).toEqual(
+      [],
+    );
+    expect(promptPoints({ ...night, decisions: [decision("feeding", t("22:30"), about)] })).toEqual(
+      [],
+    );
+    expect(
+      ids(promptPoints({ ...night, decisions: [decision("ten_more", t("22:30"), about)] })),
+    ).toEqual(["dream-feed:dream_feed@22:40"]);
+  });
+
+  it("has no prompts for a sleep row without a gradient", () => {
+    expect(promptPoints({ ...input, rows: [row("nap-9", "nap", t("17:00"))] })).toEqual([]);
+  });
+});

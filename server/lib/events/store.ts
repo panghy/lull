@@ -10,7 +10,6 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { findBaby } from "../account";
-import type { Session } from "../auth/session";
 import type { Db, Tx } from "../db/client";
 import { baby, event, family } from "../db/schema";
 import { HttpError, notFound, unauthorized } from "../http";
@@ -24,6 +23,15 @@ import {
   type EventInput,
   type EventPatch,
 } from "./validation";
+
+/**
+ * Who writes an event: a signed-in member, or the model on the server (no member), for
+ * example in a re-plan that no request started.
+ */
+export interface EventWriter {
+  familyId: string;
+  memberId: string | null;
+}
 
 export type UpsertResult =
   | { id: string; status: "created" | "updated" | "unchanged" | "stale"; event: EventRow }
@@ -142,7 +150,7 @@ function wonTimes(time: WriteTime, stored: EventRow | undefined) {
  */
 export async function upsertEvents(
   db: Db,
-  session: Session,
+  session: EventWriter,
   rawEvents: unknown[],
   now: Date,
 ): Promise<UpsertResult[]> {
@@ -229,7 +237,7 @@ function applyInput(
   state: Map<string, EventRow>,
   input: EventInput,
   babyId: string,
-  memberId: string,
+  memberId: string | null,
   now: Date,
 ): "created" | "updated" | "unchanged" | "stale" {
   const current = state.get(input.id);
@@ -269,7 +277,11 @@ function applyInput(
 }
 
 /** Finds a live or deleted event of the caller's family. */
-async function findOwnEvent(tx: Tx, session: Session, id: string): Promise<EventRow | undefined> {
+async function findOwnEvent(
+  tx: Tx,
+  session: EventWriter,
+  id: string,
+): Promise<EventRow | undefined> {
   const [found] = await tx
     .select({ row: event })
     .from(event)
@@ -281,7 +293,7 @@ async function findOwnEvent(tx: Tx, session: Session, id: string): Promise<Event
 
 async function writeEvent(
   tx: Tx,
-  session: Session,
+  session: EventWriter,
   rev: number,
   id: string,
   changes: Partial<EventRow>,
@@ -305,7 +317,7 @@ async function writeEvent(
  */
 export async function patchEvent(
   db: Db,
-  session: Session,
+  session: EventWriter,
   id: string,
   patch: EventPatch,
   now: Date,
@@ -343,7 +355,7 @@ function staleError(current: EventRow): HttpError {
  */
 export async function deleteEvent(
   db: Db,
-  session: Session,
+  session: EventWriter,
   id: string,
   clientTime: Date | undefined,
   now: Date,

@@ -1,0 +1,244 @@
+/**
+ * The context of a planner call (spec 5.4). Small on purpose: age first, the baby, the last
+ * 24 hours in full, yesterday's summary and the current plan. The model pulls older data
+ * with the read tools.
+ */
+import { and, asc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
+
+import { findBaby, findFamily } from "../account";
+import type { Db } from "../db/client";
+import { baby, event, family, profileFact } from "../db/schema";
+import { openQuestion, questionJson, type QuestionRow } from "../questions";
+import type { EventRow } from "../serialize";
+import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
+
+import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
+import { latestPlanRow } from "./plans";
+import { readState, type PlannerStateRow } from "./state";
+import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
+import type { DecisionRecord, PlanRow } from "./types";
+
+/** Events are loaded this far back: enough for yesterday's summary and its night before. */
+const LOAD_HOURS = 66;
+
+export interface PlanningContext {
+  family: typeof family.$inferSelect;
+  baby: typeof baby.$inferSelect;
+  timeZone: string;
+  now: Date;
+  /** Null until the birth date is known. */
+  age: BabyAge | null;
+  reference: { row: AgeReferenceRow; next4Weeks: AgeReferenceRow[] } | null;
+  /** Events of the last days, deleted ones left out, oldest first. */
+  events: EventRow[];
+  day: DayState;
+  facts: Record<string, unknown>;
+  activeStatuses: EventRow[];
+  yesterday: DailySummary;
+  today: DailySummary;
+  plan: Awaited<ReturnType<typeof latestPlanRow>>;
+  state: PlannerStateRow | undefined;
+  question: QuestionRow | undefined;
+}
+
+export async function loadContext(db: Db, familyId: string, now: Date): Promise<PlanningContext> {
+  const familyRow = await findFamily(db, familyId);
+  const babyRow = await findBaby(db, familyId);
+  const timeZone = familyRow.timeZone;
+  const since = new Date(now.getTime() - LOAD_HOURS * 3_600_000);
+
+  const events = await db
+    .select()
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, babyRow.id),
+        isNull(event.deletedAt),
+        lte(event.startAt, new Date(now.getTime() + 60_000)),
+        or(gte(event.startAt, since), and(eq(event.type, "sleep"), isNull(event.endAt))),
+      ),
+    )
+    .orderBy(asc(event.startAt));
+  const activeStatuses = await db
+    .select()
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, babyRow.id),
+        eq(event.type, "status"),
+        isNull(event.deletedAt),
+        lte(event.startAt, now),
+        or(isNull(event.endAt), gt(event.endAt, now)),
+      ),
+    )
+    .orderBy(asc(event.startAt));
+  const factRows = await db.select().from(profileFact).where(eq(profileFact.babyId, babyRow.id));
+
+  const today = localDate(now, timeZone);
+  const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
+
+  return {
+    family: familyRow,
+    baby: babyRow,
+    timeZone,
+    now,
+    age,
+    reference: age ? ageReference(age.referenceAgeDays) : null,
+    events,
+    day: dayState(events, now, timeZone),
+    facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
+    activeStatuses,
+    yesterday: dailySummary(events, addDays(today, -1), timeZone),
+    today: dailySummary(events, today, timeZone),
+    plan: await latestPlanRow(db, babyRow.id),
+    state: await readState(db, babyRow.id),
+    question: await openQuestion(db, babyRow.id, now),
+  };
+}
+
+/** The kinds of the statuses that are active now, for the app ("teething", "sick"). */
+export function activeStatusKinds(context: PlanningContext): string[] {
+  return [...new Set(context.activeStatuses.map((status) => String(status.payload.kind)))];
+}
+
+/** The open decision card, or undefined once its deadline has passed. */
+export function openDecision(context: PlanningContext): DecisionRecord | undefined {
+  const decision = context.state?.decision as DecisionRecord | null | undefined;
+  if (!decision) return undefined;
+  if (decision.deadline && Date.parse(decision.deadline) <= context.now.getTime()) return undefined;
+  return decision;
+}
+
+function eventForModel(row: EventRow, timeZone: string) {
+  return {
+    id: row.id,
+    type: row.type,
+    startAt: toLocalIso(row.startAt, timeZone),
+    ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
+    ...(Object.keys(row.payload).length > 0 ? { payload: row.payload } : {}),
+    ...(row.source === "tap" ? {} : { source: row.source }),
+  };
+}
+
+/** Plan rows with local times, the way the model writes them. */
+export function rowsForModel(rows: PlanRow[], timeZone: string) {
+  const local = (iso: string | undefined) =>
+    iso ? toLocalIso(new Date(iso), timeZone) : undefined;
+  return rows.map((row) => ({
+    ...row,
+    earliest: local(row.earliest),
+    likely: local(row.likely),
+    latest: local(row.latest),
+    ...(row.hardLimit ? { hardLimit: local(row.hardLimit) } : {}),
+    ...(row.gradient
+      ? {
+          gradient: {
+            ...row.gradient,
+            ...Object.fromEntries(
+              (
+                [
+                  "cueFrom",
+                  "idealDown",
+                  "mustDownBy",
+                  "canWakeFrom",
+                  "shouldWakeBy",
+                  "mustWakeBy",
+                ] as const
+              )
+                .filter((key) => row.gradient![key] !== undefined)
+                .map((key) => [key, local(row.gradient![key])]),
+            ),
+            ...(row.gradient.stirPoints
+              ? { stirPoints: row.gradient.stirPoints.map((point) => local(point)) }
+              : {}),
+          },
+        }
+      : {}),
+  }));
+}
+
+/**
+ * What the model reads about this baby and this moment, as one JSON document. Age comes
+ * first on purpose: the prompt tells the model to plan for the baby he is today.
+ */
+export function contextForModel(context: PlanningContext): Record<string, unknown> {
+  const { timeZone, now, day } = context;
+  const local = localParts(now, timeZone);
+  const dayAgo = now.getTime() - 24 * 3_600_000;
+  const recent = context.events.filter(
+    (row) => row.startAt.getTime() >= dayAgo || row.endAt === null || row.endAt.getTime() >= dayAgo,
+  );
+  const decision = openDecision(context);
+  const question = context.question ? questionJson(context.question, now) : undefined;
+
+  return {
+    now: toLocalIso(now, timeZone),
+    weekday: local.weekday,
+    timeZone,
+    baby: {
+      name: context.baby.name,
+      birthDate: context.baby.birthDate,
+      ...(context.baby.dueDate ? { dueDate: context.baby.dueDate } : {}),
+      ...(context.age
+        ? {
+            ageDays: context.age.ageDays,
+            ageWeeks: context.age.ageWeeks,
+            ...(context.age.correctedAgeDays === undefined
+              ? {}
+              : {
+                  correctedAgeDays: context.age.correctedAgeDays,
+                  correctedAgeWeeks: Math.floor(context.age.correctedAgeDays / 7),
+                  note: "Born more than 3 weeks early: plan by the corrected age.",
+                }),
+          }
+        : {}),
+      feedingTypes: context.baby.feedingTypes,
+    },
+    ageReference: context.reference
+      ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }
+      : null,
+    profile: {
+      facts: context.facts,
+      activeStatuses: context.activeStatuses.map((status) => ({
+        eventId: status.id,
+        kind: status.payload.kind,
+        since: toLocalIso(status.startAt, timeZone),
+        ...(status.payload.details ? { details: status.payload.details } : {}),
+      })),
+    },
+    state: day.openSleep
+      ? {
+          asleep: true,
+          sleepEventId: day.openSleep.id,
+          since: toLocalIso(day.openSleep.startAt, timeZone),
+          asleepMin: minutesBetween(day.openSleep.startAt, now),
+        }
+      : {
+          asleep: false,
+          ...(day.lastWakeAt
+            ? {
+                awakeSince: toLocalIso(day.lastWakeAt, timeZone),
+                awakeMin: minutesBetween(day.lastWakeAt, now),
+              }
+            : {}),
+        },
+    today: {
+      ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
+      napsSoFar: day.napsToday.length,
+      summarySoFar: context.today,
+    },
+    yesterday: context.yesterday,
+    eventsLast24h: recent.map((row) => eventForModel(row, timeZone)),
+    currentPlan: context.plan
+      ? {
+          status: context.plan.status,
+          madeAt: toLocalIso(context.plan.createdAt, timeZone),
+          rows: rowsForModel(context.plan.rows as PlanRow[], timeZone),
+        }
+      : null,
+    ...(decision ? { openDecision: { id: decision.id, text: decision.text } } : {}),
+    ...(question ? { openQuestion: question } : {}),
+  };
+}
+
+export { eventForModel };

@@ -1,0 +1,123 @@
+/**
+ * The planner's state per baby: the debounce window and the lease that keeps two planner
+ * calls from running at once, the one-line status, and the open decision card.
+ */
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+
+import type { Db, Tx } from "../db/client";
+import { plannerState } from "../db/schema";
+
+import type { DecisionRecord } from "./types";
+
+/** Two events within this window lead to one call (spec 5.4). */
+export const DEBOUNCE_MS = 20_000;
+/** A call holds the lease this long at most; a crashed call frees it by running out. */
+const LEASE_MS = 60_000;
+
+export type PlannerStateRow = typeof plannerState.$inferSelect;
+
+export async function readState(db: Db | Tx, babyId: string): Promise<PlannerStateRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(plannerState)
+    .where(eq(plannerState.babyId, babyId))
+    .limit(1);
+  return row;
+}
+
+/**
+ * Tries to start a planner call for a baby. It succeeds when no call is running and, unless
+ * `force`, the last debounced call started more than 20 s ago. One statement, so two requests
+ * at the same moment cannot both win. On success the pending mark is cleared: this call sees
+ * every event stored so far.
+ */
+export async function claimCall(
+  db: Db,
+  babyId: string,
+  now: Date,
+  force: boolean,
+): Promise<boolean> {
+  const leaseUntil = new Date(now.getTime() + LEASE_MS);
+  const windowStart = new Date(now.getTime() - DEBOUNCE_MS);
+  const free = or(isNull(plannerState.leaseUntil), lte(plannerState.leaseUntil, now));
+  const outsideWindow = or(
+    isNull(plannerState.lastCallAt),
+    lte(plannerState.lastCallAt, windowStart),
+  );
+  const claimed = await db
+    .insert(plannerState)
+    .values({ babyId, lastCallAt: now, leaseUntil })
+    .onConflictDoUpdate({
+      target: plannerState.babyId,
+      set: { lastCallAt: now, leaseUntil, pendingSince: null, pendingEventIds: [] },
+      setWhere: force ? free : and(free, outsideWindow),
+    })
+    .returning({ babyId: plannerState.babyId });
+  return claimed.length > 0;
+}
+
+export async function releaseCall(db: Db | Tx, babyId: string): Promise<void> {
+  await db.update(plannerState).set({ leaseUntil: null }).where(eq(plannerState.babyId, babyId));
+}
+
+/**
+ * Notes that events arrived which no call has seen. Returns when the call that will see them
+ * may start: the end of the debounce window, or the end of the running call if that is later.
+ */
+export async function markPending(
+  db: Db,
+  babyId: string,
+  eventIds: string[],
+  now: Date,
+): Promise<Date> {
+  const [row] = await db
+    .insert(plannerState)
+    .values({ babyId, pendingSince: now, pendingEventIds: eventIds })
+    .onConflictDoUpdate({
+      target: plannerState.babyId,
+      set: {
+        pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
+        pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+      },
+    })
+    .returning();
+  return replanDueAt(row!, now) ?? now;
+}
+
+/** When the pending call may start, or undefined when nothing is pending. */
+export function replanDueAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
+  if (!state?.pendingSince) return undefined;
+  const afterWindow = state.lastCallAt ? state.lastCallAt.getTime() + DEBOUNCE_MS : now.getTime();
+  return new Date(Math.max(afterWindow, state.pendingSince.getTime()));
+}
+
+export async function saveStatus(
+  tx: Db | Tx,
+  babyId: string,
+  changes: { statusLine?: string | null; decision?: DecisionRecord | null },
+): Promise<void> {
+  const set = {
+    ...(changes.statusLine === undefined ? {} : { statusLine: changes.statusLine }),
+    ...(changes.decision === undefined ? {} : { decision: changes.decision }),
+  };
+  if (Object.keys(set).length === 0) return;
+  await tx
+    .insert(plannerState)
+    .values({ babyId, ...set })
+    .onConflictDoUpdate({ target: plannerState.babyId, set });
+}
+
+export async function saveSummary(
+  db: Db | Tx,
+  babyId: string,
+  summary: string,
+  throughSeq: number,
+) {
+  await db
+    .insert(plannerState)
+    .values({ babyId, summary, summaryThroughSeq: throughSeq })
+    .onConflictDoUpdate({
+      target: plannerState.babyId,
+      set: { summary, summaryThroughSeq: throughSeq },
+    });
+}

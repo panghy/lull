@@ -1,0 +1,549 @@
+/**
+ * One turn with the model: the tool loop (spec 5.3, 5.4).
+ *
+ * The server sends the conversation and the tools the app supports, runs the tools the model
+ * calls and sends the results back, for at most eight steps. Every call is checked against
+ * its schema, the tool's own rules and the safety filter. An invalid call gets one repair
+ * turn; if it is invalid again it is dropped. A plan outside the wide bounds gets one retry
+ * and is then saved as "flagged". If the model cannot be reached, the last plan is shifted.
+ *
+ * Whatever happened is saved in one transaction at the end, so the conversation never holds
+ * half a turn.
+ */
+import { and, desc, eq, inArray } from "drizzle-orm";
+
+import {
+  insertChatRows,
+  historyMessages,
+  rowsAfter,
+  storable,
+  STORED_RESULT_CHARS,
+  type ChatRow,
+  type NewChatRow,
+} from "../chat/store";
+import type { Db } from "../db/client";
+import { device, event, member, type ReasoningLevel } from "../db/schema";
+import { getDeps } from "../deps";
+import type { EventWriter } from "../events/store";
+import { logCall, type CallPurpose } from "../llm/calls";
+import { cachedModel, DEFAULT_MODEL } from "../llm/models";
+import {
+  CHAT_TIMEOUT_MS,
+  OpenRouterError,
+  type ChatMessage,
+  type ChatRequest,
+  type OpenRouterErrorKind,
+  type ToolCall,
+} from "../llm/openrouter";
+import {
+  clampExpiry,
+  createQuestionSet,
+  ONBOARDING_EXPIRES_MIN,
+  type QuestionRow,
+} from "../questions";
+import type { EventRow } from "../serialize";
+import { openFamilyKey } from "../settings";
+import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
+import { parseArguments, runTool, type TurnDraft } from "../tools/handlers";
+import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
+import { READ_TOOLS, TOOL_NAMES, type ToolName } from "../tools/schemas";
+
+import { contextForModel, loadContext, type PlanningContext } from "./context";
+import {
+  checkBounds,
+  doctorLine,
+  needsDoctor,
+  SAFE_REPLACEMENT,
+  unsafeAdvice,
+  unsafeAdviceIn,
+} from "./guards";
+import { emitPlanSaved } from "./hooks";
+import { insertPlan, linkOpenSleep, shiftPlan, toSavedPlan } from "./plans";
+import { SYSTEM_PROMPT } from "./prompt";
+import { saveStatus } from "./state";
+import "./subscribers";
+import type { PlanRow, PlanStatus, ReplanReason, SavedPlan } from "./types";
+
+/** The model may take this many steps in one turn (spec 5.3). */
+export const MAX_STEPS = 8;
+/** Tools whose text goes to the parent, so the safety filter reads their arguments. */
+const PARENT_FACING: ToolName[] = [
+  "update_plan",
+  "set_sleep_gradient",
+  "show_decision",
+  "ask_question",
+  "reply",
+];
+
+export const SHIFTED_STATUS =
+  "The plan is not refreshed: the model could not be reached. Times are shifted from the last plan.";
+export const CHAT_FAILED_TEXT = "I could not reach the model just now. Try again in a moment.";
+
+/** What a turn needs to know before it starts. */
+export interface Prepared {
+  context: PlanningContext;
+  /** The family's OpenRouter key, or undefined when none is stored. */
+  key: string | undefined;
+  model: string;
+  reasoning: ReasoningLevel;
+  /** The tool manifest of the device the turn is for. */
+  manifest: string[];
+}
+
+/** The manifest of a device, or of the family's most recently seen device. */
+async function manifestOf(
+  db: Db,
+  familyId: string,
+  deviceId: string | undefined,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: device.id, manifest: device.toolManifest })
+    .from(device)
+    .innerJoin(member, eq(member.id, device.memberId))
+    .where(eq(member.familyId, familyId))
+    .orderBy(desc(device.lastSeenAt), desc(device.createdAt));
+  return (rows.find((row) => row.id === deviceId) ?? rows[0])?.manifest ?? [];
+}
+
+export async function prepare(familyId: string, deviceId?: string): Promise<Prepared> {
+  const { db, now } = getDeps();
+  const context = await loadContext(db, familyId, now());
+  return {
+    context,
+    key: openFamilyKey(context.family),
+    model: context.family.model ?? DEFAULT_MODEL,
+    reasoning: context.family.reasoningLevel,
+    manifest: await manifestOf(db, familyId, deviceId),
+  };
+}
+
+export interface TurnInput {
+  purpose: TurnPurpose;
+  reason: ReplanReason;
+  /** What starts the turn. A parent's words are shown in the chat; a trigger is hidden. */
+  opening: { from: "parent" | "server"; text: string };
+  /** Extra words for the model in this turn only, after the context. */
+  instruction?: string;
+  memberId: string | null;
+  /** The event to shift the plan by when the model cannot be reached. */
+  shiftBy?: EventRow | null;
+  /** Save a time-shifted plan when the model fails or its plan is dropped. */
+  fallback: boolean;
+}
+
+export interface TurnResult {
+  /** The model answered. False: OpenRouter failed or timed out before the turn was done. */
+  reached: boolean;
+  failure?: OpenRouterErrorKind;
+  /** The plan saved in this turn, if any. */
+  plan: SavedPlan | null;
+  planOutcome: PlanStatus | "unchanged";
+  /** The rows this turn added to the conversation. */
+  rows: ChatRow[];
+  /** Events the model wrote, in their latest form. */
+  events: EventRow[];
+  question: QuestionRow | null;
+}
+
+const CALL_PURPOSE: Record<TurnPurpose, CallPurpose> = {
+  plan: "plan",
+  chat: "chat",
+  onboarding_questions: "onboarding",
+  onboarding_answers: "onboarding",
+};
+
+function reasoningSetting(level: ReasoningLevel, mandatory: boolean): ChatRequest["reasoning"] {
+  if (level === "off") return mandatory ? undefined : { effort: "none" };
+  return { effort: level };
+}
+
+function openingMessage(context: PlanningContext, input: TurnInput): string {
+  const said = input.opening.from === "parent" ? "Parent says" : "Trigger";
+  return [
+    `Context (JSON):\n${JSON.stringify(contextForModel(context))}`,
+    ...(input.instruction ? [input.instruction] : []),
+    `${said}: ${input.opening.text}`,
+  ].join("\n\n");
+}
+
+const isToolName = (name: string): name is ToolName => (TOOL_NAMES as string[]).includes(name);
+
+export async function runTurn(prepared: Prepared, input: TurnInput): Promise<TurnResult> {
+  const deps = getDeps();
+  const { db, openrouter } = deps;
+  const { context, model, reasoning } = prepared;
+  const { now, timeZone } = context;
+  const babyId = context.baby.id;
+  const familyId = context.family.id;
+  const key = prepared.key;
+  if (key === undefined) throw new Error("runTurn needs a key; check before calling");
+
+  const offered = toolsForTurn(prepared.manifest, input.purpose);
+  const tools = toolDefinitions(offered);
+  const cached = await cachedModel(db, model);
+  const request: Omit<ChatRequest, "messages"> = {
+    model,
+    ...(tools.length > 0 ? { tools } : {}),
+    ...(() => {
+      const setting = reasoningSetting(reasoning, cached?.reasoningMandatory === true);
+      return setting ? { reasoning: setting } : {};
+    })(),
+  };
+
+  const stored =
+    input.purpose === "onboarding_questions"
+      ? []
+      : await rowsAfter(db, babyId, context.state?.summaryThroughSeq ?? 0);
+  const messages: ChatMessage[] = [
+    { role: "system", content: SYSTEM_PROMPT },
+    ...(context.state?.summary
+      ? [
+          {
+            role: "system" as const,
+            content: `Summary of the earlier conversation:\n${context.state.summary}`,
+          },
+        ]
+      : []),
+    ...historyMessages(stored, timeZone, tools.length > 0),
+    { role: "user", content: openingMessage(context, input) },
+  ];
+
+  const writer: EventWriter = { familyId, memberId: input.memberId };
+  const draft: TurnDraft = {
+    db,
+    context,
+    purpose: input.purpose,
+    writer,
+    rows: context.plan ? (context.plan.rows as PlanRow[]) : null,
+    planChanged: false,
+    planAttempted: false,
+    receipts: [],
+    events: new Map(),
+    factsSaved: [],
+  };
+
+  const hidden: NewChatRow[] = [];
+  const repairs = new Set<ToolName>();
+  const dropped = new Set<string>();
+  let failure: OpenRouterError | undefined;
+  let finalText: string | undefined;
+  let boundsRetried = false;
+  let boundsProblems: string[] = [];
+  const startedAt = performance.now();
+
+  const outOfBounds = (): string[] =>
+    draft.planChanged && draft.rows && context.age && context.reference
+      ? checkBounds({
+          rows: draft.rows,
+          now,
+          ageDays: context.age.referenceAgeDays,
+          reference: context.reference.row,
+          lastWakeAt: context.day.lastWakeAt,
+          openSleepId: context.day.openSleep?.id ?? null,
+          napsLoggedToday: context.day.napsToday.length,
+        })
+      : [];
+
+  /** At the end of the model's work: true when the plan needs its one retry. */
+  const retryForBounds = (): boolean => {
+    boundsProblems = outOfBounds();
+    if (boundsProblems.length === 0 || boundsRetried) return false;
+    boundsRetried = true;
+    const text =
+      `Server check: the plan is out of bounds. ${boundsProblems.join(" ")} ` +
+      "Send update_plan again with a corrected plan. If today truly needs this, keep it and say why.";
+    messages.push({ role: "user", content: text });
+    hidden.push({ kind: "trigger", visible: false, content: { text, check: true } });
+    return true;
+  };
+
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    const remaining = CHAT_TIMEOUT_MS - (performance.now() - startedAt);
+    if (remaining < 500) {
+      failure = new OpenRouterError("timeout", "the turn ran out of time");
+      break;
+    }
+    const callStarted = performance.now();
+    const record = {
+      familyId,
+      memberId: input.memberId,
+      purpose: CALL_PURPOSE[input.purpose],
+      model,
+      reasoning,
+      at: now,
+    };
+    let result;
+    try {
+      result = await openrouter.chat(key, { ...request, messages }, { timeoutMs: remaining });
+    } catch (error) {
+      if (!(error instanceof OpenRouterError)) throw error;
+      failure = error;
+      await logCall(db, {
+        ...record,
+        usage: null,
+        latencyMs: performance.now() - callStarted,
+        outcome: error.kind,
+        generationId: null,
+        toolCalls: [],
+        validation: null,
+      });
+      break;
+    }
+    const latencyMs = performance.now() - callStarted;
+    const calls = result.message.tool_calls ?? [];
+    const validation: string[] = [];
+    let wantsRepair = false;
+    let mustContinue = false;
+
+    const handle = async (call: ToolCall): Promise<string> => {
+      const name = call.function.name;
+      if (!isToolName(name) || !offered.includes(name)) {
+        // Not offered in this turn: either unknown, or not in the app's manifest.
+        validation.push(`${name.slice(0, 40)}: unknown`);
+        mustContinue = true;
+        return JSON.stringify({ error: `There is no tool "${name.slice(0, 40)}" in this turn.` });
+      }
+      const refuse = (error: string): string => {
+        if (dropped.has(name) || repairs.has(name)) {
+          dropped.add(name);
+          validation.push(`${name}: dropped`);
+          mustContinue = true;
+          return JSON.stringify({
+            error,
+            dropped: true,
+            note: "This call was dropped. Do not send it again in this turn; go on without it.",
+          });
+        }
+        repairs.add(name);
+        validation.push(`${name}: repair`);
+        wantsRepair = true;
+        return JSON.stringify({ error, repair: "Fix exactly this and send the call once more." });
+      };
+      if (dropped.has(name)) return refuse("This tool was dropped for this turn.");
+      const parsed = parseArguments(name, call.function.arguments);
+      if (!parsed.ok) return refuse(parsed.error);
+      if (findUnstorableText(parsed.args) !== undefined) {
+        return refuse(`The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`);
+      }
+      if (PARENT_FACING.includes(name)) {
+        const unsafe = unsafeAdviceIn(parsed.args);
+        if (unsafe) {
+          return refuse(
+            `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no medicines, ` +
+              "no sleep positions, props or loose bedding.",
+          );
+        }
+      }
+      const outcome = await runTool(draft, name, parsed.args);
+      if (!outcome.ok) return refuse(outcome.error);
+      if (READ_TOOLS.includes(name)) mustContinue = true;
+      return JSON.stringify(outcome.result);
+    };
+
+    if (calls.length > 0) {
+      messages.push(result.message);
+      hidden.push({ kind: "tool_call", visible: false, content: { message: result.message } });
+      for (const call of calls) {
+        const content = await handle(call);
+        messages.push({ role: "tool", tool_call_id: call.id, content });
+        const read = READ_TOOLS.includes(call.function.name as ToolName);
+        hidden.push({
+          kind: "tool_result",
+          visible: false,
+          content: {
+            toolCallId: call.id,
+            name: call.function.name.slice(0, 40),
+            // What a read tool returned is data the model can read again; keep the thread small.
+            content:
+              read && content.length > STORED_RESULT_CHARS
+                ? `${content.slice(0, STORED_RESULT_CHARS)}… (cut; read again if needed)`
+                : content,
+          },
+        });
+      }
+    }
+
+    await logCall(db, {
+      ...record,
+      usage: result.usage,
+      latencyMs,
+      outcome: "ok",
+      generationId: result.id,
+      toolCalls: calls.map((call) => call.function.name.slice(0, 40)),
+      validation: validation.length > 0 ? validation.join("; ") : "ok",
+    });
+
+    if (calls.length === 0) {
+      finalText = result.message.content?.trim() || undefined;
+      if (finalText) messages.push({ role: "assistant", content: finalText });
+      if (retryForBounds()) continue;
+      break;
+    }
+    if (wantsRepair) continue;
+    const finished =
+      draft.reply !== undefined ||
+      (input.purpose === "onboarding_questions" && draft.question !== undefined);
+    if (finished && !mustContinue) {
+      if (retryForBounds()) continue;
+      break;
+    }
+  }
+  // The step limit can end the loop before the bounds were looked at.
+  if (draft.planChanged && boundsProblems.length === 0) boundsProblems = outOfBounds();
+
+  /* ---- What the turn amounts to ---------------------------------------------------------- */
+
+  let said = draft.reply ?? finalText;
+  if (said) said = storable(said).slice(0, 4_000);
+  if (said && unsafeAdvice(said)) said = SAFE_REPLACEMENT;
+
+  let planRows: PlanRow[] | null = null;
+  let planStatus: PlanStatus | "unchanged" = "unchanged";
+  let note: string | null = null;
+  if (draft.planChanged && draft.rows) {
+    planRows = draft.rows;
+    planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
+    note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
+  } else if (input.fallback && context.plan && (failure || draft.planAttempted)) {
+    // Spec 5.4: shift the last plan by the difference the new event made.
+    planRows = linkOpenSleep(
+      shiftPlan(context.plan.rows as PlanRow[], input.shiftBy ?? null),
+      context.day.openSleep,
+    );
+    planStatus = "shifted";
+  } else if (context.plan && context.day.openSleep) {
+    // The model left the plan as it is. A sleep that just started still gets linked to its
+    // row, so the stir ladder and the wake prompts of that row apply to it.
+    const current = context.plan.rows as PlanRow[];
+    const linked = linkOpenSleep(current, context.day.openSleep);
+    if (linked !== current) {
+      planRows = linked;
+      planStatus = context.plan.status;
+      note = context.plan.note;
+    }
+  }
+
+  const isPlanTurn = input.purpose === "plan";
+  let statusLine: string | undefined = draft.statusLine;
+  if (isPlanTurn && !statusLine && said) statusLine = said;
+  if (planStatus === "shifted") statusLine = SHIFTED_STATUS;
+  else if (isPlanTurn && failure && !context.plan && input.fallback) {
+    statusLine =
+      "The plan could not be made: the model could not be reached. Try again in a moment.";
+  }
+  if (statusLine && unsafeAdvice(statusLine)) statusLine = undefined;
+
+  const rowsToAdd: NewChatRow[] = [];
+  if (input.opening.from === "parent") {
+    rowsToAdd.push({
+      kind: "parent",
+      visible: true,
+      content: { text: input.opening.text },
+      memberId: input.memberId,
+    });
+    if (needsDoctor(input.opening.text)) {
+      rowsToAdd.push({
+        kind: "model_text",
+        visible: true,
+        content: {
+          text: doctorLine(input.opening.text, context.age?.ageDays ?? null),
+          safety: "doctor",
+          byServer: true,
+        },
+      });
+    }
+  } else if (input.purpose !== "onboarding_questions") {
+    rowsToAdd.push({ kind: "trigger", visible: false, content: { text: input.opening.text } });
+  }
+  // The questions of onboarding are not part of the baby's conversation: they come before it.
+  if (input.purpose !== "onboarding_questions") rowsToAdd.push(...hidden);
+
+  const saved = await db.transaction(async (tx) => {
+    const planRow = planRows
+      ? await insertPlan(tx, {
+          babyId,
+          rows: planRows,
+          status: planStatus as PlanStatus,
+          note,
+          trigger: input.reason.kind,
+          model,
+          reasoning,
+          dayStart: context.day.dayStart,
+          createdAt: now,
+        })
+      : undefined;
+    const set = draft.question
+      ? await createQuestionSet(
+          tx,
+          babyId,
+          draft.question.questions,
+          input.purpose === "onboarding_questions" ? "onboarding" : "plan",
+          input.purpose === "onboarding_questions"
+            ? ONBOARDING_EXPIRES_MIN
+            : clampExpiry(draft.question.expiresInMin),
+          now,
+        )
+      : undefined;
+    await saveStatus(tx, babyId, {
+      ...(statusLine === undefined ? {} : { statusLine: statusLine.slice(0, 300) }),
+      ...(draft.decision ? { decision: draft.decision } : {}),
+    });
+
+    if (planRow)
+      rowsToAdd.push({ kind: "work", visible: true, content: { status: planRow.status } });
+    for (const receipt of draft.receipts) {
+      rowsToAdd.push({
+        kind: "receipt",
+        visible: true,
+        content: { text: receipt.text, undo: receipt.undo },
+      });
+    }
+    if (set && input.purpose !== "onboarding_questions") {
+      const first = (set.questions as { text: string }[])[0]?.text ?? "";
+      rowsToAdd.push({
+        kind: "question",
+        visible: true,
+        content: { text: first, questionId: set.id },
+      });
+    }
+    if (said) {
+      rowsToAdd.push({
+        kind: "model_text",
+        visible: !isPlanTurn,
+        // Text sent through the reply tool is already in the stored tool call.
+        content: { text: said, ...(draft.reply !== undefined ? { viaTool: true } : {}) },
+      });
+    } else if (failure && input.opening.from === "parent") {
+      rowsToAdd.push({
+        kind: "model_text",
+        visible: true,
+        content: { text: CHAT_FAILED_TEXT, byServer: true },
+      });
+    }
+    const rows = await insertChatRows(tx, babyId, rowsToAdd, now);
+    return { planRow, set, rows };
+  });
+
+  const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
+  if (plan) {
+    await emitPlanSaved({ plan, previousPlanId: context.plan?.id ?? null, reason: input.reason });
+  }
+
+  // The model's event ids, re-read so the answer holds what is stored now.
+  const written = draft.events.size
+    ? await db
+        .select()
+        .from(event)
+        .where(and(inArray(event.id, [...draft.events.keys()]), eq(event.babyId, babyId)))
+    : [];
+
+  return {
+    reached: failure === undefined,
+    ...(failure ? { failure: failure.kind } : {}),
+    plan,
+    planOutcome: planStatus,
+    rows: saved.rows,
+    events: written,
+    question: saved.set ?? null,
+  };
+}

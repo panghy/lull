@@ -1,0 +1,165 @@
+/**
+ * Settings (spec 5.2, MVP cut E11): the family's OpenRouter key, model and reasoning level.
+ *
+ * The key is stored sealed (lib/crypto.ts) and never sent back: the app sees "sk-or-…abcd".
+ */
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+
+import { findFamily } from "./account";
+import type { Db } from "./db/client";
+import { family, type ReasoningLevel } from "./db/schema";
+import { getDeps } from "./deps";
+import { HttpError } from "./http";
+import { todayCostUsd } from "./llm/calls";
+import {
+  cachedModel,
+  DEFAULT_MODEL,
+  modelListKnown,
+  refreshModelsIfStale,
+  SHORTLIST,
+} from "./llm/models";
+import { OpenRouterError } from "./llm/openrouter";
+import { isStorableText, UNSTORABLE_TEXT } from "./text";
+
+export const REASONING_LEVELS = [
+  "off",
+  "low",
+  "medium",
+  "high",
+] as const satisfies readonly ReasoningLevel[];
+
+export const settingsPatchSchema = z
+  .strictObject({
+    model: z.string().trim().min(1).max(200).refine(isStorableText, UNSTORABLE_TEXT).optional(),
+    reasoning: z.enum(REASONING_LEVELS).optional(),
+  })
+  .refine((fields) => fields.model !== undefined || fields.reasoning !== undefined, {
+    message: "send model or reasoning",
+  });
+
+export const keyBodySchema = z.strictObject({ key: z.string() });
+
+/** The place a family's key is sealed for. A sealed key cannot be moved to another family. */
+export const keyContext = (familyId: string) => `family:${familyId}:openrouter_key`;
+
+/** "sk-or-…abcd": the only form of the key the app ever sees. */
+export function maskKey(key: string): string {
+  return `sk-or-…${key.slice(-4)}`;
+}
+
+/** The family's key, or undefined when none is stored or it cannot be opened. */
+export function openFamilyKey(row: typeof family.$inferSelect): string | undefined {
+  if (!row.openrouterKeyEncrypted) return undefined;
+  const secrets = getDeps().secrets;
+  if (!secrets) {
+    console.error("a family has an OpenRouter key but the server has no ENCRYPTION_KEY");
+    return undefined;
+  }
+  try {
+    return secrets.decrypt(row.openrouterKeyEncrypted, keyContext(row.id));
+  } catch (error) {
+    console.error("a stored OpenRouter key could not be opened", (error as Error).message);
+    return undefined;
+  }
+}
+
+async function creditLeft(key: string): Promise<number | undefined> {
+  const { openrouter } = getDeps();
+  try {
+    const info = await openrouter.keyInfo(key);
+    const left = info.limitRemainingUsd ?? (await openrouter.creditsLeftUsd(key));
+    return left ?? undefined;
+  } catch (error) {
+    if (error instanceof OpenRouterError) return undefined;
+    throw error;
+  }
+}
+
+/** The Settings answer. `creditLeftUsd` is passed in when the caller already knows it. */
+export async function settingsJson(
+  db: Db,
+  familyId: string,
+  now: Date,
+  known?: { creditLeftUsd: number | undefined },
+) {
+  const row = await findFamily(db, familyId);
+  const key = openFamilyKey(row);
+  const model = row.model ?? DEFAULT_MODEL;
+  await refreshModelsIfStale(db, getDeps().openrouter, now);
+  const cached = await cachedModel(db, model);
+  const credit = known ? known.creditLeftUsd : key ? await creditLeft(key) : undefined;
+  return {
+    ...(key ? { keyMasked: maskKey(key) } : {}),
+    ...(credit === undefined ? {} : { creditLeftUsd: Math.round(credit * 10_000) / 10_000 }),
+    model,
+    reasoning: row.reasoningLevel,
+    todayCostUsd: await todayCostUsd(db, familyId, row.timeZone, now),
+    ...(cached?.supportsTools === null || cached?.supportsTools === undefined
+      ? {}
+      : { toolSupport: cached.supportsTools }),
+    shortlist: SHORTLIST,
+  };
+}
+
+export async function patchSettings(
+  db: Db,
+  familyId: string,
+  patch: z.output<typeof settingsPatchSchema>,
+  now: Date,
+) {
+  if (patch.model !== undefined) {
+    await refreshModelsIfStale(db, getDeps().openrouter, now);
+    // Any OpenRouter model id is allowed (spec 5.2). A typo is not a model.
+    if ((await modelListKnown(db)) && !(await cachedModel(db, patch.model))) {
+      throw new HttpError(400, "unknown_model", "OpenRouter has no model with that id.");
+    }
+  }
+  await db
+    .update(family)
+    .set({
+      ...(patch.model === undefined ? {} : { model: patch.model }),
+      ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
+    })
+    .where(eq(family.id, familyId));
+  return settingsJson(db, familyId, now);
+}
+
+/** Checks a key with OpenRouter, then stores it sealed. Nothing is stored for a refused key. */
+export async function saveKey(db: Db, familyId: string, rawKey: string, now: Date) {
+  const key = rawKey.trim();
+  if (key.length < 20 || key.length > 300 || /\s/.test(key) || !isStorableText(key)) {
+    throw new HttpError(400, "invalid_key", "That does not look like an OpenRouter key.");
+  }
+  const { secrets, openrouter } = getDeps();
+  if (!secrets) {
+    throw new HttpError(
+      503,
+      "encryption_unavailable",
+      "The server cannot store keys yet. Its ENCRYPTION_KEY is not set.",
+    );
+  }
+
+  let creditLeftUsd: number | undefined;
+  try {
+    const info = await openrouter.keyInfo(key);
+    creditLeftUsd = info.limitRemainingUsd ?? (await openrouter.creditsLeftUsd(key)) ?? undefined;
+  } catch (error) {
+    if (!(error instanceof OpenRouterError)) throw error;
+    if (error.kind === "invalid_key") {
+      throw new HttpError(400, "invalid_key", "OpenRouter does not accept this key.");
+    }
+    throw new HttpError(
+      503,
+      "openrouter_unavailable",
+      "OpenRouter could not be reached to check the key. Try again.",
+    );
+  }
+
+  await findFamily(db, familyId);
+  await db
+    .update(family)
+    .set({ openrouterKeyEncrypted: secrets.encrypt(key, keyContext(familyId)) })
+    .where(eq(family.id, familyId));
+  return settingsJson(db, familyId, now, { creditLeftUsd });
+}
