@@ -524,24 +524,13 @@ describe("S7: the replayed history stays small", () => {
 describe("optional findings", () => {
   const ctx = setupApi();
 
-  it("O2: a re-plan that ends with a plan and no reply needs no closing call", async () => {
-    const session = await ctx.signInReady();
-    ctx.setNow(utc("11:00"));
-    ctx.openrouter.script(calls(plan(NAP, "Next nap around 12:45.")));
-
-    const res = await push(session.token, morningSleeps());
-
-    expect(ctx.openrouter.chats).toHaveLength(1);
-    expect(res.body.update).toMatchObject({
-      plan: { status: "fresh" },
-      statusLine: "Next nap around 12:45.",
-    });
-  });
-
   it("O2: a re-plan that only read data goes on, and a chat turn still waits for the reply", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
-    ctx.openrouter.script(calls(tool("get_profile", {})), calls(plan(NAP)));
+    ctx.openrouter.script(
+      calls(tool("get_profile", {})),
+      calls(plan(NAP), gradient("nap-2", { mustDownBy: at("13:00") })),
+    );
     await push(session.token, morningSleeps());
     expect(ctx.openrouter.chats).toHaveLength(2);
 
@@ -704,4 +693,142 @@ describe("optional findings", () => {
     expect(later.body.statusLine).toBe("First plan, later.");
     expect(ctx.openrouter.chats[2]!.last.content).toContain("This is the first plan for this baby");
   });
+});
+
+describe("re-review: N1, N2, N3", () => {
+  const ctx = setupApi();
+  const napArgs = (start: string, end: string) => ({ type: "sleep", startAt: start, endAt: end });
+
+  it("N1: a model that sends one tool call per step still reaches the gradient and the reply", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(plan(NAP)),
+      calls(gradient("nap-2", { idealDown: at("12:40"), mustDownBy: at("13:00") })),
+      calls(reply("Next nap around 12:45.")),
+    );
+
+    const res = await push(session.token, morningSleeps());
+
+    expect(ctx.openrouter.chats).toHaveLength(3);
+    expect(ctx.openrouter.pending()).toBe(0);
+    expect(res.body.update.plan.rows[0].gradient).toMatchObject({
+      idealDown: utc("12:40"),
+      mustDownBy: utc("13:00"),
+    });
+    expect(res.body.update.statusLine).toBe("Next nap around 12:45.");
+  });
+
+  it("N1: a re-plan ends without a closing call when one step held the plan and its zones", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(plan(NAP, "Next nap around 12:45."), gradient("nap-2", { mustDownBy: at("13:00") })),
+    );
+
+    const res = await push(session.token, morningSleeps());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update).toMatchObject({
+      plan: { status: "fresh" },
+      statusLine: "Next nap around 12:45.",
+    });
+  });
+
+  it("N1: a single call that is followed by plain text ends the turn there", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(plan(NAP)), say("Next nap around 12:45."));
+
+    const res = await push(session.token, morningSleeps());
+
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(res.body.update).toMatchObject({
+      plan: { status: "fresh" },
+      statusLine: "Next nap around 12:45.",
+    });
+  });
+
+  it("N2: a chat message inside the debounce window does not cancel the waiting re-plan", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(plan(NAP), reply("Next nap around 12:45.")));
+    await push(token, morningSleeps());
+
+    // 5 s: a cue arrives and waits for the end of the window. 8 s: the parent says thanks.
+    await ctx.advance(5_000);
+    const cue = await push(token, [event("cue", at("11:00"), { kind: "yawning" })]);
+    expect(cue.body.update.replanAt).toBeDefined();
+    await ctx.advance(3_000);
+    ctx.openrouter.script(say("You're welcome."));
+    const thanks = await chat(token, "thanks");
+
+    // The cue still gets its re-plan: 20 s after the chat turn's call, as for any waiting event.
+    expect(thanks.body.update.replanAt).toBe(
+      new Date(Date.parse(utc("11:00")) + 28_000).toISOString(),
+    );
+    ctx.openrouter.script(say("A yawn: nap a little earlier."));
+    await ctx.advance(20_000);
+    expect(ctx.openrouter.chats).toHaveLength(3);
+    expect(ctx.openrouter.chats[2]!.last.content).toContain("Cue at 11:00: yawning");
+    const after = await request("GET", "/api/plan", { token });
+    expect(after.body.statusLine).toBe("A yawn: nap a little earlier.");
+    expect(after.body.replanAt).toBeUndefined();
+  });
+
+  it("N2: an answers turn does not cancel the waiting re-plan either", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(
+        plan(NAP),
+        tool("ask_question", { questions: [{ text: "Is he hungry?", options: ["Yes", "No"] }] }),
+        reply("One question."),
+      ),
+    );
+    const first = await push(token, morningSleeps());
+    const set = first.body.update.question;
+
+    await ctx.advance(5_000);
+    await push(token, [event("cue", at("11:00"), { kind: "yawning" })]);
+    ctx.openrouter.script(say("Thanks."));
+    const answered = await answer(token, set.id, [
+      { itemId: set.items[0].id, option: "No", skipped: false },
+    ]);
+
+    expect(answered.body.update.replanAt).toBeDefined();
+    ctx.openrouter.script(say("A yawn: nap a little earlier."));
+    await ctx.advance(20_000);
+    expect(ctx.openrouter.chats.at(-1)!.last.content).toContain("Cue at 11:00: yawning");
+  });
+
+  it.each([
+    ["after", (good: any, bad: any) => [good, bad]],
+    ["before", (good: any, bad: any) => [bad, good]],
+  ])(
+    "N3: a new call that fails %s a repaired call of the same tool succeeds gets its repair turn",
+    async (_order, arrange) => {
+      const session = await ctx.signInReady();
+      ctx.setNow(utc("15:00"));
+      const badMorning = tool("log_event", napArgs("2026-12-08T09:00:00", "2026-12-08T10:00:00"));
+      const goodMorning = tool("log_event", napArgs(at("09:00"), at("10:00")));
+      const badNoon = tool("log_event", napArgs("2026-12-08T13:00:00", "2026-12-08T14:00:00"));
+      ctx.openrouter.script(
+        calls(badMorning),
+        // The repaired call goes through; the other call is new and fails for the first time.
+        calls(...arrange(goodMorning, badNoon)),
+        calls(tool("log_event", napArgs(at("13:00"), at("14:00"))), reply("Logged both naps.")),
+      );
+
+      await chat(session.token, "he napped 9 to 10 and 1 to 2");
+
+      const results = ctx.openrouter.chats[2]!.body.messages.slice(-2)
+        .map((m) => JSON.parse(m.content!))
+        .map((r) => (r.dropped ? "dropped" : r.repair ? "repair" : "ok"));
+      expect(results.sort()).toEqual(["ok", "repair"]);
+      expect(await ctx.db.select().from(eventTable)).toHaveLength(2);
+    },
+  );
 });
