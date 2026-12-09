@@ -953,4 +953,56 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
     await ctx.advance(18_000);
     expect((await request("GET", "/api/plan", { token })).body.replanAt).toBeUndefined();
   });
+
+  it("sends confidence as one of three words and volumeMl as a pair of numbers", async () => {
+    // The app once decoded both as plain numbers; this pins what goes over the wire.
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          { ...NAP[0]!, confidence: "medium" },
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap.", {
+            confidence: "low",
+          }),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime.", {
+            confidence: "high",
+          }),
+          row("dream-feed", "dream_feed", at("22:15"), at("22:30"), at("22:45"), "Before bed.", {
+            volumeMl: { min: 90, max: 130.5 },
+          }),
+        ]),
+        reply("Planned."),
+      ),
+    );
+
+    const pushed = await push(session.token, morningSleeps());
+    const pulled = await request("GET", "/api/plan", { token: session.token });
+
+    for (const rows of [pushed.body.update.plan.rows, pulled.body.plan.rows]) {
+      expect(rows.map((r: any) => r.confidence)).toEqual(["medium", "low", "high", undefined]);
+      expect(rows.map((r: any) => r.volumeMl)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        { min: 90, max: 130.5 },
+      ]);
+    }
+    // Anything else is refused before it can reach the app.
+    ctx.openrouter.script(
+      calls(plan([{ ...NAP[0]!, confidence: 0.7 }])),
+      calls(plan([{ ...NAP[0]!, volumeMl: 120 }])),
+      say("Kept the plan."),
+    );
+    await ctx.advance(60_000);
+    const refused = await push(session.token, [event("cue", at("11:01"), { kind: "yawning" })]);
+    expect(JSON.parse(ctx.openrouter.chats[2]!.last.content!).error).toContain("rows.0.confidence");
+    expect(JSON.parse(ctx.openrouter.chats[3]!.last.content!).error).toContain("rows.0.volumeMl");
+    expect(refused.body.update.plan.rows.map((r: any) => r.confidence)).toEqual([
+      "medium",
+      "low",
+      "high",
+      undefined,
+    ]);
+  });
 });

@@ -378,12 +378,18 @@ and inside a chat turn.
         "id": "nap-3", "kind": "nap",
         "earliest": "…", "likely": "…", "latest": "…",
         "why": "Asleep at 3:10 after a long stretch awake.",
+        "confidence": "medium",
         "sleepEventId": "…",
         "gradient": {
           "canWakeFrom": "…", "shouldWakeBy": "…", "mustWakeBy": "…",
           "stirPoints": ["…"],
           "ladder": [{ "fromMin": 0, "toMin": 50, "effort": "real", "steps": ["Pause"], "limitMin": 15, "then": "Get him up." }]
         }
+      },
+      {
+        "id": "dream-feed", "kind": "dream_feed",
+        "earliest": "…", "likely": "…", "latest": "…",
+        "volumeMl": { "min": 90, "max": 130 }
       }
     ]
   },
@@ -401,7 +407,11 @@ and inside a chat turn.
 |---|---|
 | `plan` | The plan in force. Absent until the first plan exists. |
 | `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (show "plan not refreshed"). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
-| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range; `hardLimit`, `why`, `confidence`, `volumeMl` are optional. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). |
+| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range (times as text). Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). Every other field of a row is optional. |
+| `rows[].hardLimit` | A time as text, only when a real limit exists. |
+| `rows[].why` | Text: one line the parent can read. |
+| `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
+| `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml, for a feed row. Not a single number. |
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
 | `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
@@ -409,7 +419,7 @@ and inside a chat turn.
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
 | `question` | The open question set, with only the items still waiting. Absent when none is open. |
 | `activeStatuses` | The kinds of the `status` events that are active now. |
-| `replanAt` | Set while one more model call is waiting for the end of the debounce window. Pull `GET /api/plan` a few seconds after this time. |
+| `replanAt` | A time as text. Present in every update while a newer plan may be on its way; absent when the plan in the update is the newest there will be for now. Pull `GET /api/plan` a few seconds after this time, and again while the answer still carries `replanAt`. See below for its value. |
 
 Decision choices, for `decision.actions[].choice` and for `payload.choice` of a `decision`
 event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`.
@@ -427,6 +437,15 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
 not run yet.
+
+`replanAt` in an update is:
+
+1. While a planner call is running (the delayed call, or a turn of another request): 5 s
+   from now, and not after the time the call is given up as dead (60 s after it started). A
+   pull during the call gets the old plan with a new `replanAt`, so the app keeps pulling
+   until the call is done.
+2. Otherwise, while a call is waiting: the end of the debounce window.
+3. Otherwise absent.
 
 Two turns can run at the same time (an event and a chat message). A plan is saved only when
 the plan it was made from is still the newest. The turn that loses saves no plan, no status
