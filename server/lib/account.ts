@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { and, asc, eq, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { newDeviceToken, type Session } from "./auth/session";
@@ -224,6 +224,19 @@ async function releaseApnsToken(tx: Tx, apnsToken: string, exceptDeviceId: strin
   // Two requests that register one token at once must take turns, or the second would hit the
   // unique index. The lock is held to the end of the transaction (safe behind PgBouncer).
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${apnsToken}, 0))`);
+  // Lock every device row this transaction will write, in id order: the row that holds the
+  // token and the caller's own row. Two devices that take each other's token at once would
+  // otherwise each hold one row and wait for the other.
+  await tx
+    .select({ id: device.id })
+    .from(device)
+    .where(
+      exceptDeviceId === undefined
+        ? eq(device.apnsToken, apnsToken)
+        : or(eq(device.apnsToken, apnsToken), eq(device.id, exceptDeviceId)),
+    )
+    .orderBy(asc(device.id))
+    .for("update");
   await tx
     .update(device)
     .set({ apnsToken: null })
@@ -263,7 +276,18 @@ export async function updateDevice(
   fields: DeviceFields,
 ): Promise<typeof device.$inferSelect> {
   return db.transaction(async (tx) => {
-    if (fields.apnsToken) await releaseApnsToken(tx, fields.apnsToken, session.deviceId);
+    if (fields.apnsToken) {
+      // Taking over a token also writes to another device row. Delete account removes this
+      // member's device rows too, in its own order, so the two must take turns: this lock on
+      // the member row makes the delete wait, or shows that the account is already gone.
+      const [owner] = await tx
+        .select({ id: member.id })
+        .from(member)
+        .where(eq(member.id, session.memberId))
+        .for("key share");
+      if (!owner) throw unauthorized();
+      await releaseApnsToken(tx, fields.apnsToken, session.deviceId);
+    }
     const [row] = await tx
       .update(device)
       .set({

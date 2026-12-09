@@ -158,7 +158,9 @@ push it with `deletedAt: null` and a newer `updatedAt`.
 optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": … }`.
 
 **Delete.** `DELETE /api/events/:id`, with an optional `?updatedAt=<time>`. The answer is the
-event with `deletedAt` set. Deleting again changes nothing.
+event with `deletedAt` set. Deleting again changes nothing. Write the time with `Z`, or
+percent-encode the `+` of an offset (`%2B01:00`): in a query string a bare `+` means a space.
+The server reads that space as `+`, but a client library may not send it as you wrote it.
 
 **Clocks.** The last write wins, by `updatedAt`:
 
@@ -168,8 +170,22 @@ event with `deletedAt` set. Deleting again changes nothing.
 2. Use one clock for an event. An app that sends `updatedAt` on its pushes must send it on
    every edit and delete as well. Without it the server stamps its own time, and a later
    change stamped by a phone that runs behind would lose.
-3. A phone clock ahead of the server is read as "now". Such a change always wins over the
-   stored event. Two versions of one event in the same push are ordered by the phone's clock.
+3. A phone clock ahead of the server is read as "now", so that a fast clock cannot win for
+   ever. Such a change wins over the stored event, with one exception: when the stored event
+   was also written by a phone clock ahead of the server, in the last ten minutes, the two are
+   ordered by the phone's own times. That keeps a late or retried request with an older
+   version from replacing a newer one. Two versions of one event in the same push are ordered
+   the same way.
+4. The `updatedAt` of an event never moves back.
+5. Two limits come with deciding by the phone's clock:
+   - The protection in rule 3 holds only while the late request's time is still ahead of the
+     server. Once the server's clock has passed it, the request is compared like a change
+     made with a correct clock, and it wins if the two versions were made closer together
+     than the phone's clock is ahead. With a phone two minutes ahead: a retry that is more
+     than two minutes late replaces a newer version made one minute after it, but not one
+     made three minutes after it.
+   - A phone whose clock is set back below the server's time loses for a while: its changes
+     to an event are `stale` until its clock passes the time stored for that event.
 
 ### Sync
 
@@ -209,14 +225,22 @@ the token, and the account is deleted all the same.
 Rules:
 
 1. **Change the schema** in `lib/db/schema.ts`, run `pnpm db:generate`, and commit the new
-   file in `drizzle/`. A test fails when the two are out of step.
+   file in `drizzle/`. A test fails when the two are out of step. When `main` got a new
+   migration while your branch had one too: rebase, delete your migration file, its snapshot
+   and its entry in `drizzle/meta/_journal.json`, and run `pnpm db:generate` again. A migration that is older than the one before
+   it in the journal is skipped without an error; a test fails for that as well.
 2. **Delete account** deletes the `family` row. Every table with family data must reach
    `family` through `ON DELETE CASCADE` foreign keys. A test fails for a table that does not.
 3. **Write events only through `lib/events/store.ts`.** Each write takes the next revision
-   number of the family under a row lock. Sync depends on that order.
+   number of the family under a row lock. Sync depends on that order. The same file keeps
+   `event.client_updated_at`, the app's own clock at the last write, which is never sent to
+   the app; it is there to order writes from a phone whose clock runs ahead.
 4. **Sessions.** A device token is random and opaque. The `device` row holds its SHA-256.
    Deleting the row signs the device out.
-5. **Stored secrets** go through [`lib/crypto.ts`](lib/crypto.ts): AES-256-GCM with the key
+5. **Lock order.** A transaction that writes more than one `device` row first locks its
+   `member` row (`FOR KEY SHARE`), then the rows in id order. Delete account then waits for
+   it, and two such transactions cannot wait on each other.
+6. **Stored secrets** go through [`lib/crypto.ts`](lib/crypto.ts): AES-256-GCM with the key
    from `ENCRYPTION_KEY`, each value bound to its row and column. Today that is the member's
    Apple refresh token (`member.apple_refresh_token_encrypted`).
 

@@ -1,0 +1,1 @@
+ALTER TABLE "event" ADD COLUMN "client_updated_at" timestamp with time zone;

@@ -252,6 +252,177 @@ describe("POST /api/events", () => {
       expect(res.status).toBe(200);
       expect(res.body.event.endAt).toBe(v2.endAt);
     });
+
+    describe("when the newer version reaches the server first", () => {
+      // The phone made v1, then v2. The request with v2 arrives first; the one with v1 is late
+      // (a slow network, or a retry of a request that had timed out). Both are ahead of the
+      // server, so only the phone's own clock can tell which is newer.
+      async function storeNewerFirst() {
+        const session = await ctx.signIn();
+        const nap = sleep();
+        const first = await push(session.token, [{ ...nap, ...v2 }]);
+        expect(first.body.results[0].status).toBe("created");
+        ctx.setNow("2026-12-08T12:00:00.500Z");
+        return { session, nap };
+      }
+      const storedRow = async () => (await ctx.db.select().from(event))[0]!;
+
+      it("keeps the newer version when the older push arrives late", async () => {
+        const { session, nap } = await storeNewerFirst();
+
+        const late = await push(session.token, [{ ...nap, ...v1 }]);
+
+        expect(late.body.results[0]).toMatchObject({
+          status: "stale",
+          event: { endAt: v2.endAt, updatedAt: "2026-12-08T12:00:00.000Z" },
+        });
+        expect(await storedRow()).toMatchObject({
+          endAt: new Date(v2.endAt),
+          updatedAt: new Date("2026-12-08T12:00:00.000Z"),
+        });
+      });
+
+      it("keeps the newer version however often the older push is retried", async () => {
+        const { session, nap } = await storeNewerFirst();
+
+        for (const now of ["12:00:01.000", "12:00:01.500", "12:00:01.999"]) {
+          ctx.setNow(`2026-12-08T${now}Z`);
+          const retry = await push(session.token, [
+            { ...nap, ...v1, updatedAt: "2026-12-08T12:00:01.999Z" },
+          ]);
+          expect(retry.body.results[0].status).toBe("stale");
+        }
+
+        expect((await storedRow()).endAt).toEqual(new Date(v2.endAt));
+        const sync = await request("GET", "/api/sync", { token: session.token });
+        expect(sync.body.events).toHaveLength(1);
+        expect(sync.body.events[0].endAt).toBe(v2.endAt);
+      });
+
+      it("refuses an older edit that arrives late", async () => {
+        const { session, nap } = await storeNewerFirst();
+
+        const late = await request("PATCH", `/api/events/${nap.id}`, {
+          token: session.token,
+          body: v1,
+        });
+
+        expect(late.status).toBe(409);
+        expect(late.body.error.code).toBe("stale");
+        expect((await storedRow()).endAt).toEqual(new Date(v2.endAt));
+      });
+
+      it("refuses an older delete that arrives late", async () => {
+        const { session, nap } = await storeNewerFirst();
+
+        const late = await request(
+          "DELETE",
+          `/api/events/${nap.id}?updatedAt=${encodeURIComponent(v1.updatedAt)}`,
+          { token: session.token },
+        );
+
+        expect(late.status).toBe(409);
+        expect((await storedRow()).deletedAt).toBeNull();
+      });
+
+      it("still applies a version that is newer on the phone's clock", async () => {
+        const { session, nap } = await storeNewerFirst();
+        const v3 = { endAt: "2026-12-08T07:00:00.000Z", updatedAt: "2026-12-08T12:00:02.001Z" };
+
+        const res = await push(session.token, [{ ...nap, ...v3 }]);
+
+        expect(res.body.results[0]).toMatchObject({
+          status: "updated",
+          event: { endAt: v3.endAt },
+        });
+        // From now on v3 is the one to beat. A tie goes to the stored version, as always.
+        const tie = await push(session.token, [
+          { ...nap, endAt: "2026-12-08T07:30:00.000Z", updatedAt: v3.updatedAt },
+        ]);
+        expect(tie.body.results[0]).toMatchObject({ status: "stale", event: { endAt: v3.endAt } });
+      });
+    });
+
+    it("stops comparing phone times ten minutes after the stored write", async () => {
+      // A late request is seconds or minutes late. After ten minutes an earlier phone time
+      // more likely means the phone's clock was set back (and is still ahead). Without this
+      // limit, an event written with a clock far in the future could not be edited for as
+      // long as that old clock was ahead.
+      const session = await ctx.signIn();
+      const nap = sleep();
+      await push(session.token, [{ ...nap, ...v1, updatedAt: "2027-06-01T00:00:00.000Z" }]);
+      const smaller = { endAt: "2026-12-08T07:00:00.000Z", updatedAt: "2026-12-08T12:30:00.000Z" };
+
+      ctx.setNow("2026-12-08T12:10:00.000Z");
+      const inside = await push(session.token, [{ ...nap, ...smaller }]);
+      expect(inside.body.results[0].status).toBe("stale");
+
+      ctx.setNow("2026-12-08T12:10:00.001Z");
+      const after = await push(session.token, [{ ...nap, ...smaller }]);
+      expect(after.body.results[0]).toMatchObject({
+        status: "updated",
+        event: { endAt: smaller.endAt, updatedAt: "2026-12-08T12:10:00.001Z" },
+      });
+    });
+
+    it("never moves updatedAt back when the server clock steps back", async () => {
+      // Two server instances can disagree by a little. The stored time must not go backwards.
+      const session = await ctx.signIn();
+      const nap = sleep();
+      ctx.setNow("2026-12-08T12:00:00.900Z");
+      await push(session.token, [{ ...nap, ...v1 }]);
+      ctx.setNow("2026-12-08T12:00:00.300Z");
+
+      const res = await push(session.token, [{ ...nap, ...v2 }]);
+
+      expect(res.body.results[0]).toMatchObject({
+        status: "updated",
+        event: { endAt: v2.endAt, updatedAt: "2026-12-08T12:00:00.900Z" },
+      });
+    });
+
+    it("lets the phone win at once after its clock is corrected", async () => {
+      // A fast clock must not win for ever: the stored time is the server's, so a change made
+      // with a correct clock a few minutes later is newer.
+      const session = await ctx.signIn();
+      const nap = sleep();
+      await push(session.token, [{ ...nap, ...v1, updatedAt: "2026-12-08T13:00:00.000Z" }]);
+      ctx.setNow("2026-12-08T12:10:00.000Z");
+
+      const res = await push(session.token, [
+        { ...nap, endAt: "2026-12-08T07:30:00.000Z", updatedAt: "2026-12-08T12:09:00.000Z" },
+      ]);
+
+      expect(res.body.results[0]).toMatchObject({
+        status: "updated",
+        event: { endAt: "2026-12-08T07:30:00.000Z", updatedAt: "2026-12-08T12:09:00.000Z" },
+      });
+    });
+
+    it("lets a change stamped by the server win, and the phone's next change win after it", async () => {
+      const session = await ctx.signIn();
+      const nap = sleep();
+      await push(session.token, [{ ...nap, ...v1, updatedAt: "2026-12-08T13:00:00.000Z" }]);
+
+      ctx.setNow("2026-12-08T12:05:00.000Z");
+      const byServer = await request("PATCH", `/api/events/${nap.id}`, {
+        token: session.token,
+        body: { endAt: "2026-12-08T06:30:00.000Z" },
+      });
+      expect(byServer.status).toBe(200);
+      expect(byServer.body.event.updatedAt).toBe("2026-12-08T12:05:00.000Z");
+
+      // The phone's clock is still an hour ahead. Its time is earlier than the 13:00 it sent
+      // before, but that older write was replaced by the server's, so it must not count.
+      ctx.setNow("2026-12-08T12:06:00.000Z");
+      const byPhone = await push(session.token, [
+        { ...nap, endAt: "2026-12-08T07:00:00.000Z", updatedAt: "2026-12-08T12:59:00.000Z" },
+      ]);
+      expect(byPhone.body.results[0]).toMatchObject({
+        status: "updated",
+        event: { endAt: "2026-12-08T07:00:00.000Z" },
+      });
+    });
   });
 
   it("uses the server time when the app sends no client clock", async () => {
@@ -327,6 +498,22 @@ describe("POST /api/events", () => {
     expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "updated"]);
     const [row] = await ctx.db.select().from(event);
     expect(row!.endAt).toEqual(new Date("2026-12-08T06:00:00.000Z"));
+  });
+
+  it("lets the version without a client clock win over one with an earlier clock in the same push", async () => {
+    // Without a clock a version is stamped "now", so a version with a clock just before now is
+    // older. This is why an app must use one clock for an event (see the README).
+    const session = await ctx.signIn();
+    const { updatedAt: _dropped, ...nap } = sleep();
+
+    const res = await push(session.token, [
+      { ...nap, endAt: "2026-12-08T05:00:00.000Z" },
+      { ...nap, endAt: "2026-12-08T06:00:00.000Z", updatedAt: "2026-12-08T11:59:59.999Z" },
+    ]);
+
+    expect(res.body.results.map((r: any) => r.status)).toEqual(["created", "stale"]);
+    const [row] = await ctx.db.select().from(event);
+    expect(row!.endAt).toEqual(new Date("2026-12-08T05:00:00.000Z"));
   });
 
   it("stores a deletion pushed from the offline queue, and a newer push restores the event", async () => {
@@ -687,6 +874,26 @@ describe("DELETE /api/events/:id", () => {
       body: { events: [{ ...nap, deletedAt: null, updatedAt: "2026-12-08T12:09:59.500Z" }] },
     });
     expect(undo.body.results[0]).toMatchObject({ status: "updated", event: { deletedAt: null } });
+  });
+
+  it("reads an offset whose plus sign was not percent-encoded", async () => {
+    // In a query string "+" means a space, so "+01:00" arrives as " 01:00".
+    const session = await ctx.signIn();
+    const nap = sleep({ updatedAt: "2026-12-08T11:00:00.000Z" });
+    await request("POST", "/api/events", { token: session.token, body: { events: [nap] } });
+    ctx.setNow("2026-12-08T12:10:00.000Z");
+
+    const res = await request(
+      "DELETE",
+      `/api/events/${nap.id}?updatedAt=2026-12-08T13:09:59.000+01:00`,
+      { token: session.token },
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.event).toMatchObject({
+      deletedAt: "2026-12-08T12:09:59.000Z",
+      updatedAt: "2026-12-08T12:09:59.000Z",
+    });
   });
 
   it("answers 409 when the delete is older than the stored event", async () => {
