@@ -8,7 +8,7 @@
  *   reminder stays (spec 5.6.2 item 4).
  * - Any answer: the pending nudges are checked against the rules again.
  */
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
 import { nudge } from "../db/schema";
 import { getDeps } from "../deps";
@@ -49,8 +49,12 @@ export async function handleDecisions(written: EventsWritten): Promise<void> {
   if (!services) return;
 
   for (const decision of decisions) {
-    if (decision.deletedAt) continue;
     const { choice } = decision.payload as DecisionPayload;
+    if (decision.deletedAt) {
+      // Undo of "10 more min": the re-fire it asked for does not come.
+      if (choice === "ten_more") await cancelSnoozeOf(services, decision);
+      continue;
+    }
     if (choice === "ten_more") await snooze(services, decision);
     if (choice === "let_sleep") await cancelWakeSnoozes(services, decision);
   }
@@ -118,6 +122,8 @@ async function snooze(services: NudgeServices, decision: EventRow): Promise<void
           eq(nudge.collapseId, prompt.collapseId!),
           eq(nudge.kind, prompt.kind),
           eq(nudge.origin, "snooze"),
+          // A re-fire that was cancelled (Undo, or "Let him sleep") never happened.
+          ne(nudge.status, "cancelled"),
         ),
       )
       .limit(1);
@@ -156,6 +162,23 @@ async function snooze(services: NudgeServices, decision: EventRow): Promise<void
     return row;
   });
   if (created) await publishNudges(db, services, [created]);
+}
+
+/** The pending re-fire a "10 more min" answer made: the one set for 10 minutes after it. */
+async function cancelSnoozeOf(services: NudgeServices, decision: EventRow): Promise<void> {
+  const { db } = getDeps();
+  const snoozed = await db
+    .select()
+    .from(nudge)
+    .where(
+      and(
+        eq(nudge.babyId, decision.babyId),
+        eq(nudge.status, "pending"),
+        eq(nudge.origin, "snooze"),
+        eq(nudge.fireAt, new Date(decision.startAt.getTime() + SNOOZE_MS)),
+      ),
+    );
+  await cancelNudges(db, services, snoozed, "the parent took the answer back");
 }
 
 /** "Let him sleep": a snoozed should-wake prompt for that sleep must not come back. */

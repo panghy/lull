@@ -241,9 +241,16 @@ night: night mode is the app's own.
 2. **A new plan replaces the pending nudges.** A nudge whose kind and time did not change
    keeps its message. The others are cancelled in QStash and marked `cancelled`, and the new
    points are published. The `nudge` row is the truth: a message that arrives for a row that
-   is not `pending` does nothing, so a cancel that fails is harmless.
+   is not `pending` does nothing, so a cancel that fails is harmless. A nudge that has no
+   message (QStash was down, or its job died) gets one at the next sync.
+   A point of the past gets no nudge, with two exceptions. A point that passed in the last
+   90 seconds, while the plan was being made, fires at once. And a hard limit of what is
+   going on now (must wake of the sleep in progress, must put down of the sleep he should be
+   in) that the plan puts up to 2 hours in the past fires at once, if no alert of that kind
+   went for it yet.
 3. **At its time the job decides** ([`fire.ts`](lib/nudges/fire.ts)):
-   1. It claims the row, so two deliveries of one message send once.
+   1. It claims the row, so two deliveries of one message send once. A claim left by a job
+      that died is taken over after two minutes; a delivery before that is answered 503.
    2. It reads the log. A wake alert needs a sleep in progress; "put him down" needs none.
    3. It applies the no-nag rules below.
    4. For the three sleep points it **re-makes the plan first** (`replan(familyId, { kind:
@@ -257,7 +264,8 @@ night: night mode is the app's own.
 4. **An answer is handled at once** ([`decisions.ts`](lib/nudges/decisions.ts)). The app
    writes each answer as a `decision` event. `ten_more` schedules the same prompt once more,
    10 minutes after the answer. `let_sleep` cancels the pending should-wake prompts of that
-   sleep. Deleting the decision event (Undo) brings back what it had stopped.
+   sleep. Deleting the decision event (Undo) brings back what it had stopped, and takes back
+   the re-fire of a `ten_more`.
 
 **No-nag rules** (spec 8.1 rule 6, [`policy.ts`](lib/nudges/policy.ts)). They count per
 sleep for the wake alerts, per wake window for "put him down", per night for the dream feed,
@@ -309,8 +317,10 @@ own on purpose: it can see the production database, and must not schedule or sen
 `POST /api/jobs/nudge` checks the `Upstash-Signature` header: a JWT signed with
 `QSTASH_CURRENT_SIGNING_KEY` (or the next key, after a rotation), for this route's public
 URL and the SHA-256 of the body. It answers 200 for everything that is decided, with
-`{ "outcome": "sent" | "skipped" | "moved" | "failed" | "ignored" }`, and 503 with
-`"retry"` when APNs could not be reached, so QStash calls again (twice at most).
+`{ "outcome": "sent" | "skipped" | "moved" | "failed" | "ignored" }`. It answers 503 so
+that QStash calls again (three times at most, after about 12 seconds, 2.5 minutes and
+30 minutes): with `"retry"` when APNs could not be reached, and with `"busy"` when another
+delivery holds the nudge and has not finished.
 
 ## Database
 
@@ -350,8 +360,8 @@ Rules:
 | `DATABASE_URL` | Postgres connection string for the app. On Neon: the pooled one. Without it the API answers 503. |
 | `DATABASE_URL_UNPOOLED` | Direct (not pooled) connection string, used only for migrations. On Vercel: set for **Production only**. |
 | `APPLE_BUNDLE_ID` | The audience an Apple identity token must have. Several ids can be given, separated by commas. Default `baby.lull.app`. It is also the client id for Apple's token and revoke calls. |
-| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account. |
-| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. |
+| `APPLE_TEAM_ID` | The Apple developer Team ID. For the revoke at delete account, and for pushes. |
+| `APPLE_KEY_ID` | The Key ID of the Sign in with Apple key. Pushes are signed with the same key unless `APNS_KEY_ID` is set. |
 | `APPLE_PRIVATE_KEY` | The whole text of that key's `.p8` file, with the BEGIN and END lines. |
 | `ENCRYPTION_KEY` | Master key for secrets stored in the database: 32 random bytes as base64 (`openssl rand -base64 32`). |
 | `QSTASH_TOKEN`, `QSTASH_URL` | Upstash QStash: the token and the regional URL that comes with it. Set by the Upstash integration on Vercel. |
@@ -359,9 +369,9 @@ Rules:
 | `APNS_KEY_ID`, `APNS_PRIVATE_KEY` | Optional: a separate APNs key (Key ID and the text of its `.p8` file) of the same team. Set both or neither. |
 | `PUBLIC_BASE_URL` | Optional: the origin QStash calls back (`https://lull.family`). On Vercel production the project's production domain is used. |
 
-The last four are optional as a group. Without the three Apple key variables, or without
-`ENCRYPTION_KEY`, sign-in works and no refresh token is stored, so delete account cannot
-revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
+`APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `ENCRYPTION_KEY` are optional as a
+group. Without the three Apple key variables, or without `ENCRYPTION_KEY`, sign-in works and
+no refresh token is stored, so delete account cannot revoke at Apple. Changing or losing `ENCRYPTION_KEY` makes the stored values unreadable; a
 delete account then still removes the data and logs that it could not revoke.
 
 **Push.** By default pushes are signed with the Sign in with Apple key (`APPLE_TEAM_ID`,

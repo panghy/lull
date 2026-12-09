@@ -1,7 +1,8 @@
 /**
  * What happens when a nudge's time comes (QStash calls `POST /api/jobs/nudge`).
  *
- * 1. Claim the row, so two deliveries of one message cannot both send.
+ * 1. Claim the row, so two deliveries of one message cannot both send. A claim left by a job
+ *    that died is taken over after two minutes; until then the answer asks QStash to call again.
  * 2. A point of the sleep gradient: re-make the plan first (spec 4.0, decision 2). If the new
  *    plan moved the point later, do not send now: the nudge at the new time does, without
  *    another re-plan. If the point is gone, do not send.
@@ -23,25 +24,28 @@ import { mayFire } from "./policy";
 import { readHistory, readSleepState, subjectOf, type SleepState, type Subject } from "./subject";
 import {
   familyOfBaby,
+  CLAIM_MS,
   latestPlan,
   MOVED_AFTER_MS,
   nudgeServices,
   syncNudges,
+  TOO_LATE_MS,
   type NudgeRecord,
   type NudgeServices,
   type PlanRecord,
 } from "./sync";
 
-/** A job that runs this long after its time (QStash retries) no longer sends. */
-export const TOO_LATE_MS = 20 * 60_000;
-/** A claim older than this was left by a job that died. Another delivery may take it. */
-const CLAIM_MS = 2 * 60_000;
 /** APNs stops trying to deliver a nudge after this long. */
 const PUSH_EXPIRES_MS = 30 * 60_000;
 
 export type FireResult =
   /** No pending nudge with this id: cancelled, already handled, or unknown. */
   | { outcome: "ignored" }
+  /**
+   * Another delivery claimed the nudge less than two minutes ago and has not finished. It may
+   * still be at work, or it died. QStash should call again: a later call takes the claim over.
+   */
+  | { outcome: "busy" }
   | { outcome: "sent"; devices: number; collapseId: string }
   | { outcome: "skipped"; reason: string }
   /** The re-plan moved the point; the alert goes at `to`. */
@@ -70,7 +74,14 @@ export async function fireNudge(nudgeId: string): Promise<FireResult> {
       ),
     )
     .returning();
-  if (!claimed) return { outcome: "ignored" };
+  if (!claimed) {
+    const [other] = await db
+      .select({ status: nudge.status })
+      .from(nudge)
+      .where(eq(nudge.id, nudgeId))
+      .limit(1);
+    return { outcome: other?.status === "firing" ? "busy" : "ignored" };
+  }
 
   try {
     return await fire(db, services, claimed, now);

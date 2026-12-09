@@ -14,8 +14,12 @@ import { jwtVerify } from "jose";
 
 export const DEFAULT_QSTASH_URL = "https://qstash.upstash.io";
 const REQUEST_TIMEOUT_MS = 5_000;
-/** How many times QStash tries again after a delivery that did not answer 2xx. */
-const DELIVERY_RETRIES = 2;
+/**
+ * How many times QStash tries again after a delivery that did not answer 2xx: after about
+ * 12 seconds, 2.5 minutes and 30 minutes. The second retry is the one that takes over a nudge
+ * whose first job died (lib/nudges/fire.ts); by the third a nudge is too late and says so.
+ */
+const DELIVERY_RETRIES = 3;
 /** Seconds of difference between QStash's clock and ours that a signature may have. */
 const CLOCK_TOLERANCE_SECONDS = 30;
 

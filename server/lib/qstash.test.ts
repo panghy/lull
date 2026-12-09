@@ -92,7 +92,7 @@ describe("QStash client: publish", () => {
           "upstash-method": "POST",
           "upstash-not-before": "1796742000",
           "upstash-deduplication-id": "nudge-1",
-          "upstash-retries": "2",
+          "upstash-retries": "3",
         },
         body: BODY,
       },

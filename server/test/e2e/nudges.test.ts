@@ -83,12 +83,12 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     fields: { endAt?: string; payload?: Record<string, unknown> } = {},
   ): Promise<string> {
     const id = randomUUID();
+    nudges.note(`app: logged ${type}`, { id, startAt, ...fields });
     const res = await request("POST", "/api/events", {
       token,
       body: { events: [{ id, type, startAt, payload: {}, ...fields }] },
     });
     expect(res.body.results[0].status).toBe("created");
-    nudges.note(`app: logged ${type}`, { id, startAt, ...fields });
     return id;
   }
 
@@ -630,6 +630,57 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(fakePlanner.replans).toHaveLength(1);
   });
 
+  it("takes over a nudge whose job died, and until then asks QStash to call again", async () => {
+    const { familyId } = await parent();
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    const [message] = nudges.qstash.scheduled();
+    // What a job leaves that died after its claim (a timeout, a crash): the row stays "firing".
+    await ctx.db
+      .update(nudge)
+      .set({ status: "firing", claimedAt: new Date(t("13:30")), replanned: true });
+
+    // QStash's first retry, 12 seconds later: the claim is fresh, so the answer is not a 200.
+    ctx.setNow("2026-12-08T13:30:12.000Z");
+    const early = await nudges.deliver(message!);
+    expect(early.status).toBe(503);
+    expect(early.body).toEqual({ outcome: "busy" });
+    expect(message!.state).toBe("scheduled");
+
+    // The next retry comes after the claim has run out: it takes the nudge over and sends.
+    ctx.setNow("2026-12-08T13:32:40.000Z");
+    const late = await nudges.deliver(message!);
+    expect(late.body).toMatchObject({ outcome: "sent" });
+    expect(nudges.apns.pushes).toHaveLength(1);
+  });
+
+  it("gives a nudge whose job died a new message at the next plan", async () => {
+    const { familyId } = await parent();
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    await ctx.db
+      .update(nudge)
+      .set({ status: "firing", claimedAt: new Date(t("13:30")), replanned: true });
+
+    // Within the two minutes of the claim a plan leaves the nudge to its job.
+    ctx.setNow(t("13:31"));
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    expect((await rows()).map((row) => row.status)).toEqual(["firing"]);
+
+    ctx.setNow(t("13:33"));
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    expect((await rows()).map((row) => row.status)).toEqual(["pending"]);
+    await nudges.deliverDue();
+    expect(titles()).toEqual(["Put him down now"]);
+
+    // Long after its time such a nudge is closed, not sent.
+    await ctx.db.update(nudge).set({ status: "firing", claimedAt: new Date(t("13:33")) });
+    ctx.setNow(t("14:00"));
+    await savePlan(familyId, []);
+    expect((await rows()).map((row) => [row.status, row.detail])).toEqual([
+      ["skipped", "its job died"],
+    ]);
+    expect(nudges.apns.pushes).toHaveLength(1);
+  });
+
   it("sends once when QStash delivers a message twice", async () => {
     const { familyId } = await parent();
     await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
@@ -687,6 +738,125 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(pending()).toEqual([t("13:30")]);
     await nudges.deliverDue();
     expect(titles()).toEqual(["Put him down now"]);
+  });
+
+  it("alerts at once for a hard limit that a new plan puts in the past, and only once", async () => {
+    const { token, familyId } = await parent();
+    ctx.setNow(t("14:00"));
+    await log(token, "sleep", t("14:00"));
+    await savePlan(familyId, [
+      nap("nap-2", "14:00", { shouldWakeBy: "15:20", mustWakeBy: "15:30" }),
+    ]);
+
+    // The parent back-dates something, and the new plan says he had to be up by 15:05.
+    ctx.setNow(t("15:10"));
+    await savePlan(familyId, [
+      nap("nap-2", "14:00", { shouldWakeBy: "14:55", mustWakeBy: "15:05" }),
+    ]);
+    expect(pending()).toEqual([t("15:10")]);
+    await nudges.deliverDue();
+    expect(nudges.apns.pushes.map((push) => [push.at, push.payload.aps.alert.title])).toEqual([
+      [t("15:10"), "Wake him now"],
+    ]);
+    // The plan is brand new: the job does not re-make it.
+    expect(fakePlanner.replans).toEqual([]);
+
+    // Later plans with the limit still in the past do not alert again.
+    ctx.setNow(t("15:20"));
+    await savePlan(familyId, [
+      nap("nap-2", "14:00", { shouldWakeBy: "14:55", mustWakeBy: "15:06" }),
+    ]);
+    expect(pending()).toEqual([]);
+    await nudges.advanceTo(t("16:00"));
+    expect(nudges.apns.pushes).toHaveLength(1);
+  });
+
+  it("alerts for an overdue must-put-down of this wake window only, and not for old rows", async () => {
+    const { token, familyId } = await parent();
+    await log(token, "sleep", t("12:00"), { endAt: t("13:00") });
+    ctx.setNow(t("14:00"));
+    const old = [
+      // More than two hours ago: too old to alert for.
+      nap("nap-1", "11:40", { mustDownBy: "11:50" }),
+      // Before he last woke: the limit of an earlier wake window.
+      nap("nap-2", "12:30", { mustDownBy: "12:45" }),
+      // Tied to a sleep that happened.
+      { ...nap("nap-2b", "13:40", { mustDownBy: "13:50" }), sleepEventId: randomUUID() },
+      nap("nap-4", "17:00", { mustDownBy: "17:15" }),
+    ];
+
+    await savePlan(familyId, old);
+    expect(pending()).toEqual([t("17:15")]);
+
+    // A limit that passed in this wake window, for a sleep that has not started: due now.
+    await savePlan(familyId, [...old, nap("nap-3", "13:30", { mustDownBy: "13:45" })]);
+    expect(pending()).toEqual([t("14:00"), t("17:15")]);
+    await nudges.deliverDue();
+    expect(nudges.apns.pushes.map((push) => push.payload.decisionId)).toEqual([
+      "nap-3:must_down_by",
+    ]);
+  });
+
+  it("takes back the re-fire when the 10 more min answer is deleted (Undo)", async () => {
+    const { token, familyId } = await parent();
+    ctx.setNow(t("14:00"));
+    await log(token, "sleep", t("14:00"));
+    await savePlan(familyId, [nap("nap-2", "14:00", { shouldWakeBy: "15:00" })]);
+    await nudges.advanceTo(t("15:00"));
+
+    ctx.setNow(t("15:01"));
+    const decision = await answer(token, nudges.apns.pushes[0]!, "ten_more");
+    expect(pending()).toEqual([t("15:11")]);
+    await request("DELETE", `/api/events/${decision}`, { token });
+    expect(pending()).toEqual([]);
+
+    // The parent may still ask for it again.
+    ctx.setNow(t("15:02"));
+    await answer(token, nudges.apns.pushes[0]!, "ten_more");
+    expect(pending()).toEqual([t("15:12")]);
+    await nudges.advanceTo(t("15:30"));
+    expect(titles()).toEqual(["Wake him by 3:00", "Wake him by 3:12"]);
+  });
+
+  it("publishes a re-fire that QStash did not take at first", async () => {
+    const { token, familyId } = await parent();
+    ctx.setNow(t("14:00"));
+    await log(token, "sleep", t("14:00"));
+    await savePlan(familyId, [nap("nap-2", "14:00", { shouldWakeBy: "15:00" })]);
+    await nudges.advanceTo(t("15:00"));
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    nudges.qstash.down = true;
+    ctx.setNow(t("15:01"));
+    await answer(token, nudges.apns.pushes[0]!, "ten_more");
+    expect(pending()).toEqual([]);
+    // The publish failed, and so did the second try in the check that follows an answer.
+    expect(failures).toHaveBeenCalledTimes(2);
+    failures.mockRestore();
+
+    nudges.qstash.down = false;
+    ctx.setNow(t("15:02"));
+    await savePlan(familyId, [nap("nap-2", "14:00", { shouldWakeBy: "15:00" })]);
+    expect(pending()).toEqual([t("15:11")]);
+    await nudges.advanceTo(t("15:11"));
+    expect(titles()).toEqual(["Wake him by 3:00", "Wake him by 3:11"]);
+  });
+
+  it("closes a nudge that could not be scheduled before it was too late", async () => {
+    const { familyId } = await parent();
+    const failures = vi.spyOn(console, "error").mockImplementation(() => {});
+    nudges.qstash.down = true;
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    failures.mockRestore();
+
+    nudges.qstash.down = false;
+    ctx.setNow(t("13:51"));
+    await savePlan(familyId, []);
+
+    expect((await rows()).map((row) => [row.status, row.detail])).toEqual([
+      ["skipped", "it could not be scheduled in time"],
+    ]);
+    expect(pending()).toEqual([]);
   });
 
   it("brings a prompt back when the answer that stopped it is deleted (Undo)", async () => {

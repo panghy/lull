@@ -12,7 +12,8 @@ const bodySchema = z.object({ nudgeId: z.uuid() });
  * the caller is known by QStash's signature of the body and of this route's public URL.
  *
  * The answer is 200 for everything that is decided, also "not sent". A 503 asks QStash to
- * call again: APNs could not be reached.
+ * call again: APNs could not be reached (`retry`), or another delivery holds the nudge and
+ * has not finished (`busy`).
  */
 export const POST = route(async (request) => {
   const services = nudgeServices(getDeps());
@@ -37,5 +38,6 @@ export const POST = route(async (request) => {
   const { nudgeId } = parse(bodySchema, parsed);
 
   const result = await fireNudge(nudgeId.toLowerCase());
-  return json(result, result.outcome === "retry" ? 503 : 200);
+  const again = result.outcome === "retry" || result.outcome === "busy";
+  return json(result, again ? 503 : 200);
 });

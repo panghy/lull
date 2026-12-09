@@ -18,9 +18,16 @@ import { getDeps, type Deps } from "../deps";
 import type { QStashClient } from "../qstash";
 
 import { KIND_RULES, nudgeCopy } from "./kinds";
-import { matchingPoint, planPoints, planRows, rowForSleep, type PlanPoint } from "./points";
+import {
+  matchingPoint,
+  planPoints,
+  planRows,
+  rowForSleep,
+  type PlanPoint,
+  type PlanRowTimes,
+} from "./points";
 import { mayFire } from "./policy";
-import { readHistory, readSleepState, subjectOf } from "./subject";
+import { readHistory, readSleepState, subjectOf, type SleepState } from "./subject";
 
 export const NUDGE_JOB_PATH = "/api/jobs/nudge";
 /**
@@ -30,6 +37,12 @@ export const NUDGE_JOB_PATH = "/api/jobs/nudge";
 export const GRACE_MS = 90_000;
 /** A point the new plan puts this much later, or more, has moved. Less is "now". */
 export const MOVED_AFTER_MS = 60_000;
+/** A job that runs this long after its time (QStash retries) no longer sends. */
+export const TOO_LATE_MS = 20 * 60_000;
+/** A claim older than this was left by a job that died. Another delivery may take it. */
+export const CLAIM_MS = 2 * 60_000;
+/** An act point the plan puts up to this long in the past still gets its alert, once. */
+export const OVERDUE_MS = 2 * 3_600_000;
 /** Nudge rows are the memory of the no-nag rules. No rule looks back further than a day. */
 export const KEEP_MS = 14 * 86_400_000;
 
@@ -143,6 +156,43 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         ),
       );
 
+    // A claim that is older than two minutes was left by a job that died. Its nudge gets a
+    // new message, or is closed when its time is long past.
+    for (const row of live) {
+      const claimedAt = row.claimedAt?.getTime() ?? 0;
+      if (row.status !== "firing" || now.getTime() - claimedAt <= CLAIM_MS) continue;
+      const late = now.getTime() - row.fireAt.getTime() > TOO_LATE_MS;
+      row.status = late ? "skipped" : "pending";
+      row.detail = late ? "its job died" : row.detail;
+      row.claimedAt = null;
+      row.qstashId = late ? row.qstashId : null;
+      await tx
+        .update(nudge)
+        .set({ status: row.status, detail: row.detail, claimedAt: null, qstashId: row.qstashId })
+        .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing")));
+    }
+
+    // A hard limit the plan puts in the past (a back-dated sleep, a shifted plan): the alert
+    // is due now, if none went for it and none is on its way.
+    const overdue = overdueActPoint(rows, state, now);
+    if (overdue) {
+      const found = subjectOf(overdue.kind, state, babyId);
+      const history = "subject" in found ? await readHistory(tx, babyId, found.subject) : undefined;
+      const onItsWay = live.some(
+        (row) =>
+          row.kind === overdue.kind &&
+          (row.status === "firing" ||
+            (row.status === "pending" && row.fireAt.getTime() <= now.getTime())),
+      );
+      const dueNow =
+        history !== undefined &&
+        !onItsWay &&
+        !points.some((point) => point.kind === overdue.kind && point.rowId === overdue.rowId) &&
+        !history.sent.some((sent) => sent.kind === overdue.kind) &&
+        mayFire({ kind: overdue.kind, origin: "plan" }, history, now).send;
+      if (dueNow) points.unshift({ ...overdue, at: now });
+    }
+
     // A job that is re-making the plan right now (fire.ts) looks for its point in the new
     // plan. If the point moved later, the nudge made here takes its place, and must not
     // re-make the plan again at its own time. If not, the job sends the alert itself.
@@ -192,7 +242,8 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
           title: copy.title,
           text: copy.body,
           status: "pending",
-          replanned: continued.has(point),
+          // No re-plan at its time: the plan was re-made for it just now, or is brand new.
+          replanned: continued.has(point) || point.at.getTime() <= now.getTime(),
           createdAt: now,
         })
         .returning();
@@ -234,25 +285,89 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
       .delete(nudge)
       .where(and(eq(nudge.babyId, babyId), lt(nudge.fireAt, new Date(now.getTime() - KEEP_MS))));
 
-    // A nudge an earlier sync stored but could not publish (QStash was down) gets another try.
-    const unpublished = live.filter(
-      (row) => row.status === "pending" && row.qstashId === null && kept.has(row.id),
+    // A nudge that has no QStash message gets one: QStash was down when it was stored (a plan
+    // nudge or a "10 more min" re-fire), or its job died. One that is long past is closed.
+    const gone = new Set(dropped.map((row) => row.id));
+    const orphans = live.filter(
+      (row) => row.status === "pending" && row.qstashId === null && !gone.has(row.id),
     );
-    return { publish: [...created, ...unpublished], cancel: dropped, kept: kept.size };
+    const tooLate = orphans.filter((row) => now.getTime() - row.fireAt.getTime() > TOO_LATE_MS);
+    if (tooLate.length > 0) {
+      await tx
+        .update(nudge)
+        .set({ status: "skipped", detail: "it could not be scheduled in time" })
+        .where(
+          and(
+            inArray(
+              nudge.id,
+              tooLate.map((row) => row.id),
+            ),
+            eq(nudge.status, "pending"),
+          ),
+        );
+    }
+    return {
+      publish: created,
+      publishAgain: orphans.filter((row) => !tooLate.includes(row)),
+      cancel: dropped,
+      kept: kept.size,
+    };
   });
   if (!diff) return { configured: true, kept: 0, scheduled: 0, cancelled: 0 };
 
   // QStash is called after the commit, so no transaction waits on the network.
-  const scheduled = await publishNudges(db, services, diff.publish);
+  const scheduled =
+    (await publishNudges(db, services, diff.publish)) +
+    (await publishNudges(db, services, diff.publishAgain, now));
   await cancelMessages(services, diff.cancel);
   return { configured: true, kept: diff.kept, scheduled, cancelled: diff.cancel.length };
 }
 
-/** Publishes one QStash message per nudge and stores its id. Returns how many were published. */
+/**
+ * The act point of what is going on now that the plan puts in the past, beyond the grace of
+ * `GRACE_MS`: must wake of the sleep in progress, or must put down of the sleep he should be
+ * in by now. Undefined when there is none, or when it passed more than `OVERDUE_MS` ago.
+ */
+function overdueActPoint(
+  rows: PlanRowTimes[],
+  state: SleepState,
+  now: Date,
+): PlanPoint | undefined {
+  const overdue = (at: Date | undefined, since: Date | undefined): at is Date =>
+    at !== undefined &&
+    at.getTime() <= now.getTime() - GRACE_MS &&
+    at.getTime() >= now.getTime() - OVERDUE_MS &&
+    at.getTime() >= (since?.getTime() ?? 0);
+
+  if (state.open) {
+    const row = rowForSleep(rows, state.open);
+    return row && overdue(row.mustWakeBy, state.open.startAt)
+      ? { kind: "must_wake", at: row.mustWakeBy, rowId: row.id }
+      : undefined;
+  }
+  // Awake: the latest must-put-down time that passed in this wake window, of a sleep that
+  // has not started.
+  let latest: PlanPoint | undefined;
+  for (const row of rows) {
+    if (row.kind === "dream_feed" || row.sleepEventId) continue;
+    if (!overdue(row.mustDownBy, state.lastEnded?.endAt)) continue;
+    if (!latest || row.mustDownBy.getTime() > latest.at.getTime()) {
+      latest = { kind: "must_put_down", at: row.mustDownBy, rowId: row.id };
+    }
+  }
+  return latest;
+}
+
+/**
+ * Publishes one QStash message per nudge and stores its id. Returns how many were published.
+ * `again` is set for a nudge that may have had a message before: QStash drops a message whose
+ * deduplication id it saw in the last 10 minutes, so the second one needs its own id.
+ */
 export async function publishNudges(
   db: Db,
   services: NudgeServices,
   rows: NudgeRecord[],
+  again?: Date,
 ): Promise<number> {
   const results = await Promise.all(
     rows.map(async (row) => {
@@ -261,7 +376,7 @@ export async function publishNudges(
           url: services.jobUrl,
           body: JSON.stringify({ nudgeId: row.id }),
           notBefore: row.fireAt,
-          deduplicationId: `nudge-${row.id}`,
+          deduplicationId: again ? `nudge-${row.id}-${again.getTime()}` : `nudge-${row.id}`,
         });
         await db.update(nudge).set({ qstashId: messageId }).where(eq(nudge.id, row.id));
         return true;
