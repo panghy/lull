@@ -105,4 +105,26 @@ describe("GET /api/health", () => {
       expect(await res.json()).toMatchObject({ ok: true, db: "error" });
     });
   });
+
+  describe("push", () => {
+    const db = { execute: () => Promise.resolve({ rows: [{ applied: 99 }] }) } as unknown as Db;
+    const push = { qstash: {}, apns: {}, publicBaseUrl: "https://lull.test" };
+    const useDeps = (deps: object) =>
+      setDepsForTests({ db, now: () => new Date(), ...deps } as Deps);
+
+    it("says ok when QStash, the APNs key and the public URL are all set", async () => {
+      useDeps(push);
+
+      expect(await (await GET()).json()).toMatchObject({ ok: true, push: "ok" });
+    });
+
+    it.each(["qstash", "apns", "publicBaseUrl"] as const)(
+      "says unconfigured without %s: the server then sends no nudges",
+      async (missing) => {
+        useDeps({ ...push, [missing]: undefined });
+
+        expect(await (await GET()).json()).toMatchObject({ ok: true, push: "unconfigured" });
+      },
+    );
+  });
 });

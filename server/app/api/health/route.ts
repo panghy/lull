@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import journal from "@/drizzle/meta/_journal.json";
 import { DbUnconfiguredError } from "@/lib/db/client";
 import { getDeps } from "@/lib/deps";
+import { nudgeServices } from "@/lib/nudges/sync";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,18 @@ export const dynamic = "force-dynamic";
  * - `error`: the database cannot be reached, or was never migrated. See the logs.
  */
 type DbStatus = "ok" | "outdated" | "unconfigured" | "error";
+
+/**
+ * - `ok`: QStash, the APNs key and the public URL are all set, so nudges are scheduled and sent.
+ * - `unconfigured`: one of them is missing. The server then schedules and sends nothing.
+ *
+ * It says the variables are there, not that Upstash or Apple accept them.
+ */
+type PushStatus = "ok" | "unconfigured";
+
+function pushStatus(): PushStatus {
+  return nudgeServices(getDeps()) ? "ok" : "unconfigured";
+}
 
 /** How many migrations this build of the server expects (drizzle/meta/_journal.json). */
 const EXPECTED_MIGRATIONS = journal.entries.length;
@@ -41,6 +54,7 @@ export async function GET(): Promise<Response> {
       service: "lull-server",
       commit: process.env.VERCEL_GIT_COMMIT_SHA || null,
       db: await dbStatus(),
+      push: pushStatus(),
     },
     { headers: { "cache-control": "no-store" } },
   );

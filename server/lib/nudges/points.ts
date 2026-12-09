@@ -1,0 +1,147 @@
+/**
+ * Reads the plan's rows for the points that get a nudge. The planner owns the shape of
+ * `plan.rows`; this file reads it loosely, so a field it does not know, a missing point or a
+ * malformed row never stops the other nudges.
+ *
+ * The shape is the app's (ios/API.md): `{ id, kind, earliest, likely, latest, hardLimit?,
+ * gradient?: { cueFrom, idealDown, mustDownBy, canWakeFrom, shouldWakeBy, mustWakeBy } }`, with
+ * times as ISO 8601 text. The snake_case names of spec 5.5 are read too.
+ */
+import type { NudgeKind } from "../db/schema";
+
+export interface PlanRowTimes {
+  id: string;
+  /** `nap`, `bedtime` or `dream_feed`. */
+  kind: string;
+  /** The logged sleep this row is, once it has started. */
+  sleepEventId?: string;
+  earliest?: Date;
+  likely?: Date;
+  latest?: Date;
+  hardLimit?: Date;
+  cueFrom?: Date;
+  mustDownBy?: Date;
+  shouldWakeBy?: Date;
+  mustWakeBy?: Date;
+}
+
+export interface PlanPoint {
+  kind: NudgeKind;
+  at: Date;
+  rowId: string;
+}
+
+const HOUR_MS = 3_600_000;
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function time(source: Record<string, unknown> | undefined, ...names: string[]): Date | undefined {
+  for (const name of names) {
+    const value = source?.[name];
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) continue;
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return undefined;
+}
+
+/** The rows of a stored plan, in plan order. `rows` is the JSON of `plan.rows`. */
+export function planRows(rows: unknown): PlanRowTimes[] {
+  if (!Array.isArray(rows)) return [];
+  const out: PlanRowTimes[] = [];
+  rows.forEach((raw, index) => {
+    const row = record(raw);
+    if (!row) return;
+    const gradient = record(row.gradient);
+    out.push({
+      id: typeof row.id === "string" && row.id !== "" ? row.id : `row-${index}`,
+      kind: typeof row.kind === "string" ? row.kind : "",
+      sleepEventId: typeof row.sleepEventId === "string" ? row.sleepEventId : undefined,
+      earliest: time(row, "earliest"),
+      likely: time(row, "likely"),
+      latest: time(row, "latest"),
+      hardLimit: time(row, "hardLimit", "hard_limit"),
+      cueFrom: time(gradient, "cueFrom", "cue_from"),
+      mustDownBy: time(gradient, "mustDownBy", "must_down_by"),
+      shouldWakeBy: time(gradient, "shouldWakeBy", "should_wake_by"),
+      mustWakeBy: time(gradient, "mustWakeBy", "must_wake_by"),
+    });
+  });
+  return out;
+}
+
+const isDreamFeed = (row: PlanRowTimes) => row.kind === "dream_feed";
+
+/** Every point of the plan that gets a nudge, earliest first. */
+export function planPoints(rows: PlanRowTimes[]): PlanPoint[] {
+  const points: PlanPoint[] = [];
+  const add = (kind: NudgeKind, at: Date | undefined, rowId: string) => {
+    if (at) points.push({ kind, at, rowId });
+  };
+  for (const row of rows) {
+    if (isDreamFeed(row)) {
+      add("dream_feed", row.likely, row.id);
+      continue;
+    }
+    add("must_put_down", row.mustDownBy, row.id);
+    add("should_wake", row.shouldWakeBy, row.id);
+    add("must_wake", row.mustWakeBy, row.id);
+  }
+  return points.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
+/**
+ * The row a sleep belongs to: the row the planner tied to that sleep event, or else, by the
+ * app's own rule (HomeModel `nearestSleepRow`), a sleep row whose put-down window, widened by
+ * 2 h before and 1 h after, holds the sleep's start. The nearest `likely` wins.
+ */
+export function rowForSleep(
+  rows: PlanRowTimes[],
+  sleep: { id: string; startAt: Date },
+): PlanRowTimes | undefined {
+  const tied = rows.find((row) => row.sleepEventId === sleep.id && !isDreamFeed(row));
+  if (tied) return tied;
+  const t = sleep.startAt.getTime();
+  let best: PlanRowTimes | undefined;
+  let bestDistance = Infinity;
+  for (const row of rows) {
+    // A row tied to another sleep is not this sleep's row.
+    if (isDreamFeed(row) || !row.likely || row.sleepEventId) continue;
+    const low = (row.cueFrom ?? row.earliest ?? row.likely).getTime() - 2 * HOUR_MS;
+    const high = (row.mustDownBy ?? row.hardLimit ?? row.latest ?? row.likely).getTime() + HOUR_MS;
+    if (t < low || t > high) continue;
+    const distance = Math.abs(row.likely.getTime() - t);
+    if (distance < bestDistance) {
+      best = row;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/**
+ * The point of a new plan that stands for `old` after a re-plan: the same kind on the same
+ * row, or else the nearest point of that kind within 3 hours.
+ */
+export function matchingPoint(
+  points: PlanPoint[],
+  old: { kind: NudgeKind; rowId: string | null; fireAt: Date },
+): PlanPoint | undefined {
+  const sameKind = points.filter((point) => point.kind === old.kind);
+  const sameRow = sameKind.filter((point) => point.rowId === old.rowId);
+  const candidates = sameRow.length > 0 ? sameRow : sameKind;
+  let best: PlanPoint | undefined;
+  let bestDistance = 3 * HOUR_MS;
+  for (const point of candidates) {
+    const distance = Math.abs(point.at.getTime() - old.fireAt.getTime());
+    if (distance <= bestDistance) {
+      best = point;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}

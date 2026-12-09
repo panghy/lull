@@ -1,0 +1,182 @@
+/**
+ * The parent's answers. The app writes each answer as a `decision` event; this runs right
+ * after the events are stored, so it does not wait for the next plan.
+ *
+ * - `ten_more`: the prompt fires once more, 10 minutes after the answer. Once per sleep and
+ *   kind (spec 8.1 rule 6: "10 min snoozes once").
+ * - `let_sleep`: the pending should-wake prompts for that sleep are cancelled. One must-wake
+ *   reminder stays (spec 5.6.2 item 4).
+ * - Any answer: the pending nudges are checked against the rules again.
+ */
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
+
+import { nudge } from "../db/schema";
+import { getDeps } from "../deps";
+import type { EventsWritten } from "../events/hooks";
+import type { EventRow } from "../serialize";
+
+import { KIND_RULES, nudgeCopy, NUDGE_KINDS, parsePromptId } from "./kinds";
+import { mayFire } from "./policy";
+import { readHistory, readSleepState, subjectOf } from "./subject";
+import {
+  cancelNudges,
+  familyOfBaby,
+  lockNudges,
+  nudgeServices,
+  publishNudges,
+  syncNudges,
+  type NudgeRecord,
+  type NudgeServices,
+} from "./sync";
+
+export const SNOOZE_MS = 10 * 60_000;
+/** An answer without a prompt id is matched to a prompt pushed at most this long before it. */
+const RECENT_PROMPT_MS = 30 * 60_000;
+
+interface DecisionPayload {
+  choice?: unknown;
+  promptId?: unknown;
+  sleepId?: unknown;
+  category?: unknown;
+}
+
+export async function handleDecisions(written: EventsWritten): Promise<void> {
+  const decisions = written.events
+    .filter((row) => row.type === "decision")
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+  if (decisions.length === 0) return;
+  const services = nudgeServices(getDeps());
+  if (!services) return;
+
+  for (const decision of decisions) {
+    if (decision.deletedAt) continue;
+    const { choice } = decision.payload as DecisionPayload;
+    if (choice === "ten_more") await snooze(services, decision);
+    if (choice === "let_sleep") await cancelWakeSnoozes(services, decision);
+  }
+  // Also for a deleted answer (Undo): what it had stopped may come back.
+  for (const babyId of new Set(decisions.map((row) => row.babyId))) await syncNudges(babyId);
+}
+
+/**
+ * The pushed prompt an answer belongs to: the latest push before the answer with the answer's
+ * prompt id (`<row id>:<point>`), or else, for an answer without one, of its category.
+ */
+async function promptOf(decision: EventRow): Promise<NudgeRecord | undefined> {
+  const { db } = getDeps();
+  const { promptId, sleepId, category } = decision.payload as DecisionPayload;
+  const named = parsePromptId(promptId);
+  const kinds = named
+    ? [named.kind]
+    : NUDGE_KINDS.filter((kind) => KIND_RULES[kind].category === category);
+  if (kinds.length === 0) return undefined;
+
+  const recent = await db
+    .select()
+    .from(nudge)
+    .where(
+      and(
+        eq(nudge.babyId, decision.babyId),
+        eq(nudge.status, "sent"),
+        inArray(nudge.kind, kinds),
+        gte(nudge.sentAt, new Date(decision.startAt.getTime() - RECENT_PROMPT_MS)),
+      ),
+    )
+    .orderBy(desc(nudge.sentAt));
+  return recent.find(
+    (row) =>
+      // A minute of slack for a phone clock that runs behind the server's.
+      row.sentAt!.getTime() <= decision.startAt.getTime() + 60_000 &&
+      (!named || row.rowId === named.rowId) &&
+      (typeof sleepId !== "string" ||
+        row.sleepId === null ||
+        row.sleepId === sleepId.toLowerCase()),
+  );
+}
+
+/** "10 more min": the same prompt once more, 10 minutes after the answer. */
+async function snooze(services: NudgeServices, decision: EventRow): Promise<void> {
+  const deps = getDeps();
+  const { db } = deps;
+  const now = deps.now();
+  const prompt = await promptOf(decision);
+  // Not an answer to one of our pushes (for example a card in the app): the plan decides.
+  if (!prompt?.collapseId || prompt.kind === "dream_feed") return;
+  const fireAt = new Date(decision.startAt.getTime() + SNOOZE_MS);
+  if (fireAt.getTime() <= now.getTime()) return;
+  const home = await familyOfBaby(db, decision.babyId);
+  if (!home) return;
+
+  const created = await db.transaction(async (tx) => {
+    await lockNudges(tx, decision.babyId);
+    const [earlier] = await tx
+      .select({ id: nudge.id })
+      .from(nudge)
+      .where(
+        and(
+          eq(nudge.babyId, decision.babyId),
+          eq(nudge.collapseId, prompt.collapseId!),
+          eq(nudge.kind, prompt.kind),
+          eq(nudge.origin, "snooze"),
+        ),
+      )
+      .limit(1);
+    if (earlier) return undefined;
+
+    // The prompt must still be about what is going on: he has not woken or fallen asleep since.
+    const found = subjectOf(
+      prompt.kind,
+      await readSleepState(tx, decision.babyId, now),
+      decision.babyId,
+    );
+    if ("none" in found || found.subject.key !== prompt.collapseId) return undefined;
+    const history = await readHistory(tx, decision.babyId, found.subject);
+    if (!mayFire({ kind: prompt.kind, origin: "snooze" }, history, fireAt).send) return undefined;
+
+    const copy = nudgeCopy(prompt.kind, fireAt, home.timeZone);
+    const [row] = await tx
+      .insert(nudge)
+      .values({
+        babyId: decision.babyId,
+        planId: prompt.planId,
+        rowId: prompt.rowId,
+        fireAt,
+        kind: prompt.kind,
+        origin: "snooze",
+        title: copy.title,
+        text: copy.body,
+        status: "pending",
+        // The answer already led to a new plan. The re-fire does not pay for another.
+        replanned: true,
+        collapseId: prompt.collapseId,
+        sleepId: prompt.sleepId,
+        createdAt: now,
+      })
+      .returning();
+    return row;
+  });
+  if (created) await publishNudges(db, services, [created]);
+}
+
+/** "Let him sleep": a snoozed should-wake prompt for that sleep must not come back. */
+async function cancelWakeSnoozes(services: NudgeServices, decision: EventRow): Promise<void> {
+  const deps = getDeps();
+  const { db } = deps;
+  const { sleepId } = decision.payload as DecisionPayload;
+  const state = await readSleepState(db, decision.babyId, deps.now());
+  const sleep = typeof sleepId === "string" ? sleepId.toLowerCase() : state.open?.id;
+  if (!sleep) return;
+  const snoozed = await db
+    .select()
+    .from(nudge)
+    .where(
+      and(
+        eq(nudge.babyId, decision.babyId),
+        eq(nudge.status, "pending"),
+        eq(nudge.origin, "snooze"),
+        eq(nudge.kind, "should_wake"),
+        eq(nudge.collapseId, `wake.${sleep}`),
+      ),
+    );
+  await cancelNudges(db, services, snoozed, "the parent chose to let him sleep");
+}

@@ -214,6 +214,11 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
   },
   { pattern: /^\/api\/sync$/, params: [], load: () => import("@/app/api/sync/route") },
   { pattern: /^\/api\/account$/, params: [], load: () => import("@/app/api/account/route") },
+  {
+    pattern: /^\/api\/jobs\/nudge$/,
+    params: [],
+    load: () => import("@/app/api/jobs/nudge/route"),
+  },
 ];
 
 export interface ApiResponse<T = any> {
