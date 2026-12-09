@@ -179,9 +179,11 @@ The server reads that space as `+`, but a client library may not send it as you 
 4. The `updatedAt` of an event never moves back.
 5. Two limits come with deciding by the phone's clock:
    - The protection in rule 3 holds only while the late request's time is still ahead of the
-     server. Once the server's clock has passed it, the request looks like a change made with
-     a correct clock, and it wins. With a phone two minutes ahead, a retry that is more than
-     two minutes late can still replace the newer version.
+     server. Once the server's clock has passed it, the request is compared like a change
+     made with a correct clock, and it wins if the two versions were made closer together
+     than the phone's clock is ahead. With a phone two minutes ahead: a retry that is more
+     than two minutes late replaces a newer version made one minute after it, but not one
+     made three minutes after it.
    - A phone whose clock is set back below the server's time loses for a while: its changes
      to an event are `stale` until its clock passes the time stored for that event.
 
