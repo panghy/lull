@@ -2,11 +2,16 @@ import { getDefaultAppleVerifier, type AppleVerifier } from "./auth/apple";
 import { getDefaultAppleTokenClient, type AppleTokenClient } from "./auth/apple-tokens";
 import { getDefaultSecretBox, type SecretBox } from "./crypto";
 import { getDb, type Db } from "./db/client";
+import { deferAfterResponse, type Defer } from "./defer";
+import { getDefaultOpenRouterClient, type OpenRouterClient } from "./llm/openrouter";
 import { registerNudges } from "./nudges/register";
 import { getDefaultApns, type ApnsClient } from "./push/apns";
 import { getDefaultQStash, publicBaseUrl, type QStashClient } from "./qstash";
 
-/** What a route needs from outside: the database, Apple, encryption, push and the clock. */
+/**
+ * What a route needs from outside: the database, Apple, encryption, push, the model and the
+ * clock.
+ */
 export interface Deps {
   db: Db;
   /** Checks Apple identity tokens. */
@@ -21,6 +26,10 @@ export interface Deps {
   apns?: ApnsClient;
   /** The origin QStash calls back, for example `https://lull.family`. */
   publicBaseUrl?: string;
+  /** OpenRouter: chat calls with the family's key, key checks and the model list. */
+  openrouter: OpenRouterClient;
+  /** Runs a task after the answer is sent, not before `delayMs` have passed. */
+  defer: Defer;
   now: () => Date;
 }
 
@@ -46,6 +55,10 @@ const production: Deps = {
   get publicBaseUrl() {
     return publicBaseUrl();
   },
+  get openrouter() {
+    return getDefaultOpenRouterClient();
+  },
+  defer: deferAfterResponse,
   now: () => new Date(),
 };
 
@@ -57,7 +70,19 @@ export function getDeps(): Deps {
   return override ?? production;
 }
 
+/** What a test must supply. The model and the deferred tasks default to the production ones. */
+export type TestDeps = Omit<Deps, "openrouter" | "defer"> &
+  Partial<Pick<Deps, "openrouter" | "defer">>;
+
 /** Tests swap in a test database, a stand-in for Apple, a test key and a fixed clock. */
-export function setDepsForTests(deps: Deps | undefined): void {
-  override = deps;
+export function setDepsForTests(deps: TestDeps | undefined): void {
+  if (!deps) {
+    override = undefined;
+    return;
+  }
+  // Built on top of `deps` without copying it: a test may pass getters that must not run yet.
+  const filled = Object.create(deps) as Deps;
+  if (!("openrouter" in deps)) filled.openrouter = production.openrouter;
+  if (!("defer" in deps)) filled.defer = production.defer;
+  override = filled;
 }
