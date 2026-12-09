@@ -420,24 +420,32 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 |---|---|
 | An event is stored, edited or deleted | A re-plan inside the request. The answer carries the new plan. A push that changes nothing calls nothing. |
 | More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
-| `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). |
-| `POST /api/chat`, answers to a question set | A chat turn now. The model may change the plan in the same turn. |
+| `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
+| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it changed the log or saved a fact and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). |
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
 not run yet.
 
+Two turns can run at the same time (an event and a chat message). A plan is saved only when
+the plan it was made from is still the newest. The turn that loses saves no plan, no status
+line and no decision card, and one more call is scheduled (`replanAt`).
+
 **The turn.** The model gets the system prompt ([`lib/planner/prompt.ts`](lib/planner/prompt.ts)),
-a rolling summary of old turns, the last 40 turns of the conversation, and a context as JSON:
+a rolling summary of old turns, the last 40 turns of the conversation (the three newest
+with their tool calls, the older ones as one short record each), and a context as JSON:
 age first (age in days and weeks, corrected age for a baby born more than three weeks early,
 and the row of [`age-reference.json`](lib/planner/age-reference.json) for today), then the
 profile, the state now, today so far, yesterday's summary, the events of the last 24 hours
-and the current plan. It may take up to 8 steps. Read tools answer in the same turn.
+and the current plan. It may take up to 8 steps. Read tools answer in the same turn. A
+re-plan ends as soon as the model has acted and has nothing to repair or read; a chat turn
+ends with the model's words for the parent.
 
 **Checks on every tool call:** its JSON Schema, the tool's own rules (times in order, a known
 row, at most three questions, and so on) and the safety filter. An invalid call gets one
-repair turn with the reason. If it is invalid again it is dropped, and the model is told.
+repair turn with the reason. If it is invalid again that call is dropped, and the model is
+told. This is counted per call: other calls of the same tool are not affected.
 
 **Guards** ([`lib/planner/guards.ts`](lib/planner/guards.ts)):
 
@@ -448,8 +456,12 @@ repair turn with the reason. If it is invalid again it is dropped, and the model
    replaced by a fixed sentence.
 3. Escalation words in what the parent writes or answers (fever, not feeding, fewer wet
    diapers, hard to wake): a "call your doctor" line is added before the model's reply, as a
-   `model` message with `"safety": "doctor"`.
-4. Fallback: OpenRouter fails or 30 s pass. The last plan is shifted and saved as `shifted`.
+   `model` message with `"safety": "doctor"`. For an answer to a question it comes in the
+   answer to that request, also when the set is not finished.
+4. Fallback: OpenRouter fails, 30 s pass, or the model's plan is dropped. The plan is saved
+   as `shifted`: the last plan the model made, moved by the difference the newest sleep event
+   made. Edits of the same sleep do not add up. The status line says why: an outage, or what
+   the parent has to do (add credit, enter a new key, pick another model).
 
 ### Tools
 
@@ -487,7 +499,8 @@ when the two differ.
 
 `POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ] }`:
 the new rows without the parent's own message, the update, and the events the model wrote.
-When the model cannot be reached, `messages` holds one short line that says so.
+When the model cannot be reached, `messages` holds one short line that says so, or says what
+is wrong with the key or the model.
 
 The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model
 keeps context across the day. When more than 50 turns wait, one extra call (purpose
@@ -500,7 +513,10 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    model call.
 2. `POST /api/questions/:id/answers { "answers": [{ "itemId", "option"?, "text"?, "skipped" }] }`
    answers like a chat turn. Send all items at once or one at a time; items left out stay
-   open. When every item is answered or skipped and at least one was answered, the model gets
+   open. Each request is stored in the conversation as a parent turn ("Question -> Answer"),
+   so the model also learns the answers of a set that expires unfinished. An answer that
+   matches an escalation rule returns the "call your doctor" line in `messages` at once.
+   When every item is answered or skipped and at least one was answered, the model gets
    the answers: it saves facts, logs a status after a teething or unwell check-in, and
    re-plans. For the onboarding set it only saves the facts.
 3. A set past its `expiresAt` disappears: it is no longer in `update`, and an answer gets
