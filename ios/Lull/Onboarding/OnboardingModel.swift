@@ -153,6 +153,8 @@ struct BackfillDraft: Equatable {
     var settings: SettingsDTO?
     var chosenModel: String? { didSet { if oldValue != chosenModel { toolWarning = false } } }
     var reasoning = "medium"
+    /// Onboarding offers three levels; "off" is shown too when the server already has it (the parent chose it before).
+    var reasoningOptions: [String] { settings?.reasoning == "off" || reasoning == "off" ? ["off", "low", "medium", "high"] : ["low", "medium", "high"] }
     var toolWarning = false
     /// The server cannot take a key yet (no settings route): the parent may go on and add it in Settings later.
     var canSkipForNow = false
@@ -287,7 +289,7 @@ struct BackfillDraft: Equatable {
     func useSavedKey() {
         guard let s = settings else { return }
         chosenModel = s.model
-        if ["low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+        if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
         error = nil; step = .model
     }
 
@@ -305,7 +307,7 @@ struct BackfillDraft: Equatable {
             keyText = "" // the server keeps it, encrypted; the phone does not
             settings = s
             chosenModel = s.model
-            if ["low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+            if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
             step = .model
             return true
         } catch {
@@ -401,7 +403,10 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
-            _ = try await api.answerQuestion(id: set.id, answers: questionAnswers)
+            let turn = try await api.answerQuestion(id: set.id, answers: questionAnswers)
+            // Signed out while it was on the wire: the answer is for the old account.
+            guard store.currentEpoch == epoch else { return false }
+            store.receive(turn: turn) // a doctor line in the answer reaches the parent
             step = .backfill
             return true
         } catch {

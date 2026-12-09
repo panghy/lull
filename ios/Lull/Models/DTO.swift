@@ -189,6 +189,13 @@ struct PlanRow: Codable, Identifiable, Hashable {
     var hardLimit: Date?
     var why: String?
     var gradient: Gradient?
+    /// The logged sleep this row is, once it has started (set by the planner). Matches a sleep to its row better
+    /// than the clock does when two rows are close.
+    var sleepEventId: String?
+    /// "low", "medium" or "high".
+    var confidence: String?
+    /// A dream feed's amount, as a range.
+    var volumeMl: VolumeRange?
 
     var isSleep: Bool { kind == PlanKind.nap || kind == PlanKind.bedtime }
 
@@ -203,23 +210,68 @@ struct PlanRow: Codable, Identifiable, Hashable {
     }
 }
 
+/// `volumeMl` of a plan row: `{ min, max }` in millilitres.
+struct VolumeRange: Codable, Hashable {
+    var min: Double
+    var max: Double
+
+    init(min: Double, max: Double) { self.min = min; self.max = max }
+
+    /// A bad shape is not an error here: the caller reads it with `try?` and shows no amount.
+    init(from decoder: Decoder) throws {
+        if let n = try? decoder.singleValueContainer().decode(Double.self) { min = n; max = n; return }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let lo = try c.decode(Double.self, forKey: .min), hi = try c.decode(Double.self, forKey: .max)
+        min = Swift.min(lo, hi); max = Swift.max(lo, hi)
+    }
+    private enum CodingKeys: String, CodingKey { case min, max }
+}
+
+extension PlanRow {
+    /// The times and the kind must be there. Every other field is optional and read leniently: a field with an
+    /// unexpected shape is dropped, not an error, so one odd field never loses a whole update.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        earliest = try c.decode(Date.self, forKey: .earliest)
+        likely = try c.decode(Date.self, forKey: .likely)
+        latest = try c.decode(Date.self, forKey: .latest)
+        hardLimit = try? c.decodeIfPresent(Date.self, forKey: .hardLimit)
+        why = try? c.decodeIfPresent(String.self, forKey: .why)
+        gradient = try? c.decodeIfPresent(Gradient.self, forKey: .gradient)
+        sleepEventId = try? c.decodeIfPresent(String.self, forKey: .sleepEventId)
+        confidence = try? c.decodeIfPresent(String.self, forKey: .confidence)
+        volumeMl = try? c.decodeIfPresent(VolumeRange.self, forKey: .volumeMl)
+    }
+}
+
+/// Decodes to `nil` instead of throwing, so a row that does not decode is left out of its list.
+private struct Lossy<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T.init(from: decoder) }
+}
+
 struct PlanDTO: Codable, Hashable {
     var rows: [PlanRow]
     var dayStart: Date?
     /// fresh, shifted or flagged
     var status: String = "fresh"
+    /// Why the plan is flagged (only when `status` is "flagged").
+    var note: String?
     var createdAt: Date
 
-    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", createdAt: Date = Date()) {
-        self.rows = rows; self.dayStart = dayStart; self.status = status; self.createdAt = createdAt
+    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date()) {
+        self.rows = rows; self.dayStart = dayStart; self.status = status; self.note = note; self.createdAt = createdAt
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        rows = try c.decode([PlanRow].self, forKey: .rows)
-        dayStart = try c.decodeIfPresent(Date.self, forKey: .dayStart)
-        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "fresh"
-        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        rows = try c.decode([Lossy<PlanRow>].self, forKey: .rows).compactMap(\.value)
+        dayStart = try? c.decodeIfPresent(Date.self, forKey: .dayStart)
+        status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "fresh"
+        note = try? c.decodeIfPresent(String.self, forKey: .note)
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
     }
 }
 
@@ -276,9 +328,26 @@ struct PlanUpdate: Codable, Hashable {
     var decision: DecisionDTO?
     var question: QuestionDTO?
     var activeStatuses: [String]?
-    /// Set when events arrived inside the server's debounce window and one more model call is scheduled: a pull of
-    /// `GET /api/plan` a few seconds after this time gets that plan. The app does not act on it yet.
+    /// Set while one more model call is scheduled or running (the server's debounce window): a pull of
+    /// `GET /api/plan` a few seconds after this time gets that plan.
     var replanAt: Date?
+
+    init(plan: PlanDTO? = nil, statusLine: String? = nil, decision: DecisionDTO? = nil, question: QuestionDTO? = nil,
+         activeStatuses: [String]? = nil, replanAt: Date? = nil) {
+        self.plan = plan; self.statusLine = statusLine; self.decision = decision; self.question = question
+        self.activeStatuses = activeStatuses; self.replanAt = replanAt
+    }
+
+    /// Every field is optional and read leniently: one field with an unexpected shape is dropped, the rest is kept.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try? c.decodeIfPresent(PlanDTO.self, forKey: .plan)
+        statusLine = try? c.decodeIfPresent(String.self, forKey: .statusLine)
+        decision = try? c.decodeIfPresent(DecisionDTO.self, forKey: .decision)
+        question = try? c.decodeIfPresent(QuestionDTO.self, forKey: .question)
+        activeStatuses = try? c.decodeIfPresent([String].self, forKey: .activeStatuses)
+        replanAt = try? c.decodeIfPresent(Date.self, forKey: .replanAt)
+    }
 }
 
 /// One page of `GET /api/sync`. `update` and `serverTime` are the planner's proposed additions (ios/API.md):
@@ -347,11 +416,16 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var undo: UndoOp?
     var question: QuestionDTO?
     var undone: Bool = false
+    /// "doctor" marks the "call your doctor" line the planner adds when what the parent wrote or answered matches an
+    /// escalation rule (fever, not feeding, fewer wet diapers, hard to wake).
+    var safety: String?
+
+    var isDoctorLine: Bool { safety == "doctor" }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false) {
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil) {
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
-        self.undo = undo; self.question = question; self.undone = undone
+        self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -362,6 +436,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         undo = try c.decodeIfPresent(UndoOp.self, forKey: .undo)
         question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        safety = try c.decodeIfPresent(String.self, forKey: .safety)
     }
 }
 

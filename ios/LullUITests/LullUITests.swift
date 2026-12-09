@@ -169,4 +169,22 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
     }
+
+    // MARK: Planner fields
+
+    @MainActor func testDoctorLineShowsInChat() {
+        let app = launch()
+        tap(app, "askButton")
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("he has a fever")
+        tap(app, "chatSend")
+        XCTAssertTrue(exists(app, "doctorLine", timeout: 8))
+    }
+
+    @MainActor func testFlaggedPlanNoteShowsOnHome() {
+        let app = launch(extra: ["LULL_PLAN_NOTE": "Wake windows look long for his age."])
+        XCTAssertTrue(exists(app, "planNote", timeout: 8))
+    }
 }

@@ -1,0 +1,874 @@
+{
+  "push": {
+    "results": [
+      {
+        "id": "530f02ed-ba92-46f2-94cf-2a552a6bf2bb",
+        "status": "created",
+        "event": {
+          "id": "530f02ed-ba92-46f2-94cf-2a552a6bf2bb",
+          "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+          "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+          "type": "sleep",
+          "startAt": "2026-12-08T00:30:00.000Z",
+          "endAt": "2026-12-08T12:00:00.000Z",
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T18:45:00.000Z",
+          "updatedAt": "2026-12-08T18:45:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "92ca00b6-b445-45b9-b5c1-e58d4ec2a341",
+        "status": "created",
+        "event": {
+          "id": "92ca00b6-b445-45b9-b5c1-e58d4ec2a341",
+          "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+          "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+          "type": "sleep",
+          "startAt": "2026-12-08T14:30:00.000Z",
+          "endAt": "2026-12-08T16:00:00.000Z",
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T18:45:00.000Z",
+          "updatedAt": "2026-12-08T18:45:00.000Z",
+          "deletedAt": null
+        }
+      },
+      {
+        "id": "94971f23-dcc2-4e90-9950-54cb57db3955",
+        "status": "created",
+        "event": {
+          "id": "94971f23-dcc2-4e90-9950-54cb57db3955",
+          "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+          "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+          "type": "sleep",
+          "startAt": "2026-12-08T18:40:00.000Z",
+          "endAt": null,
+          "payload": {
+            "location": "crib"
+          },
+          "source": "tap",
+          "createdAt": "2026-12-08T18:45:00.000Z",
+          "updatedAt": "2026-12-08T18:45:00.000Z",
+          "deletedAt": null
+        }
+      }
+    ],
+    "update": {
+      "plan": {
+        "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+        "rows": [
+          {
+            "id": "nap-2",
+            "why": "Asleep at 1:40.",
+            "kind": "nap",
+            "latest": "2026-12-08T18:50:00.000Z",
+            "likely": "2026-12-08T18:40:00.000Z",
+            "earliest": "2026-12-08T18:30:00.000Z",
+            "gradient": {
+              "ladder": [
+                {
+                  "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                  "steps": [
+                    "Pause 1 to 2 min",
+                    "Pacifier",
+                    "Hand on chest",
+                    "Shush"
+                  ],
+                  "toMin": 50,
+                  "effort": "real",
+                  "fromMin": 0,
+                  "limitMin": 15
+                },
+                {
+                  "then": "Accept it. Next wake window about 75 min.",
+                  "steps": [
+                    "Pacifier",
+                    "Hand on chest"
+                  ],
+                  "toMin": 85,
+                  "effort": "light",
+                  "fromMin": 50,
+                  "limitMin": 10
+                },
+                {
+                  "then": "Get him up. It was a full nap.",
+                  "steps": [],
+                  "effort": "none",
+                  "fromMin": 85
+                }
+              ],
+              "mustWakeBy": "2026-12-08T20:15:00.000Z",
+              "stirPoints": [
+                "2026-12-08T19:10:00.000Z"
+              ],
+              "canWakeFrom": "2026-12-08T19:40:00.000Z",
+              "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+            },
+            "confidence": "high",
+            "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+          },
+          {
+            "id": "nap-3",
+            "why": "A short nap to bedtime.",
+            "kind": "nap",
+            "latest": "2026-12-08T22:00:00.000Z",
+            "likely": "2026-12-08T21:45:00.000Z",
+            "earliest": "2026-12-08T21:30:00.000Z",
+            "confidence": "low"
+          },
+          {
+            "id": "bedtime",
+            "why": "Usual bedtime.",
+            "kind": "bedtime",
+            "latest": "2026-12-09T00:30:00.000Z",
+            "likely": "2026-12-09T00:15:00.000Z",
+            "earliest": "2026-12-09T00:00:00.000Z",
+            "confidence": "medium"
+          },
+          {
+            "id": "dream-feed",
+            "why": "Before you go to bed.",
+            "kind": "dream_feed",
+            "latest": "2026-12-09T03:45:00.000Z",
+            "likely": "2026-12-09T03:30:00.000Z",
+            "earliest": "2026-12-09T03:15:00.000Z",
+            "volumeMl": {
+              "max": 130,
+              "min": 90
+            },
+            "confidence": "medium"
+          }
+        ],
+        "dayStart": "2026-12-08T12:00:00.000Z",
+        "status": "fresh",
+        "createdAt": "2026-12-08T18:45:00.000Z"
+      },
+      "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+      "activeStatuses": []
+    }
+  },
+  "plan": {
+    "plan": {
+      "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+      "rows": [
+        {
+          "id": "nap-2",
+          "why": "Asleep at 1:40.",
+          "kind": "nap",
+          "latest": "2026-12-08T18:50:00.000Z",
+          "likely": "2026-12-08T18:40:00.000Z",
+          "earliest": "2026-12-08T18:30:00.000Z",
+          "gradient": {
+            "ladder": [
+              {
+                "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                "steps": [
+                  "Pause 1 to 2 min",
+                  "Pacifier",
+                  "Hand on chest",
+                  "Shush"
+                ],
+                "toMin": 50,
+                "effort": "real",
+                "fromMin": 0,
+                "limitMin": 15
+              },
+              {
+                "then": "Accept it. Next wake window about 75 min.",
+                "steps": [
+                  "Pacifier",
+                  "Hand on chest"
+                ],
+                "toMin": 85,
+                "effort": "light",
+                "fromMin": 50,
+                "limitMin": 10
+              },
+              {
+                "then": "Get him up. It was a full nap.",
+                "steps": [],
+                "effort": "none",
+                "fromMin": 85
+              }
+            ],
+            "mustWakeBy": "2026-12-08T20:15:00.000Z",
+            "stirPoints": [
+              "2026-12-08T19:10:00.000Z"
+            ],
+            "canWakeFrom": "2026-12-08T19:40:00.000Z",
+            "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+          },
+          "confidence": "high",
+          "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+        },
+        {
+          "id": "nap-3",
+          "why": "A short nap to bedtime.",
+          "kind": "nap",
+          "latest": "2026-12-08T22:00:00.000Z",
+          "likely": "2026-12-08T21:45:00.000Z",
+          "earliest": "2026-12-08T21:30:00.000Z",
+          "confidence": "low"
+        },
+        {
+          "id": "bedtime",
+          "why": "Usual bedtime.",
+          "kind": "bedtime",
+          "latest": "2026-12-09T00:30:00.000Z",
+          "likely": "2026-12-09T00:15:00.000Z",
+          "earliest": "2026-12-09T00:00:00.000Z",
+          "confidence": "medium"
+        },
+        {
+          "id": "dream-feed",
+          "why": "Before you go to bed.",
+          "kind": "dream_feed",
+          "latest": "2026-12-09T03:45:00.000Z",
+          "likely": "2026-12-09T03:30:00.000Z",
+          "earliest": "2026-12-09T03:15:00.000Z",
+          "volumeMl": {
+            "max": 130,
+            "min": 90
+          },
+          "confidence": "medium"
+        }
+      ],
+      "dayStart": "2026-12-08T12:00:00.000Z",
+      "status": "fresh",
+      "createdAt": "2026-12-08T18:45:00.000Z"
+    },
+    "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+    "activeStatuses": []
+  },
+  "sync": {
+    "family": {
+      "id": "148e914b-5b87-43cf-a368-0255281ceb80",
+      "timeZone": "America/New_York",
+      "model": null,
+      "reasoningLevel": "medium",
+      "hasOpenRouterKey": true
+    },
+    "baby": {
+      "id": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+      "name": "Milo",
+      "birthDate": "2026-09-01",
+      "dueDate": null,
+      "feedingTypes": [
+        "breast",
+        "formula"
+      ]
+    },
+    "events": [
+      {
+        "id": "530f02ed-ba92-46f2-94cf-2a552a6bf2bb",
+        "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+        "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+        "type": "sleep",
+        "startAt": "2026-12-08T00:30:00.000Z",
+        "endAt": "2026-12-08T12:00:00.000Z",
+        "payload": {
+          "location": "crib"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "updatedAt": "2026-12-08T18:45:00.000Z",
+        "deletedAt": null
+      },
+      {
+        "id": "92ca00b6-b445-45b9-b5c1-e58d4ec2a341",
+        "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+        "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+        "type": "sleep",
+        "startAt": "2026-12-08T14:30:00.000Z",
+        "endAt": "2026-12-08T16:00:00.000Z",
+        "payload": {
+          "location": "crib"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "updatedAt": "2026-12-08T18:45:00.000Z",
+        "deletedAt": null
+      },
+      {
+        "id": "94971f23-dcc2-4e90-9950-54cb57db3955",
+        "babyId": "7e94a771-208c-4206-bf42-27edfd9e60b2",
+        "memberId": "1d6a1a27-0422-4024-8c1a-74696c3c75dc",
+        "type": "sleep",
+        "startAt": "2026-12-08T18:40:00.000Z",
+        "endAt": null,
+        "payload": {
+          "location": "crib"
+        },
+        "source": "tap",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "updatedAt": "2026-12-08T18:45:00.000Z",
+        "deletedAt": null
+      }
+    ],
+    "cursor": "3",
+    "hasMore": false,
+    "update": {
+      "plan": {
+        "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+        "rows": [
+          {
+            "id": "nap-2",
+            "why": "Asleep at 1:40.",
+            "kind": "nap",
+            "latest": "2026-12-08T18:50:00.000Z",
+            "likely": "2026-12-08T18:40:00.000Z",
+            "earliest": "2026-12-08T18:30:00.000Z",
+            "gradient": {
+              "ladder": [
+                {
+                  "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                  "steps": [
+                    "Pause 1 to 2 min",
+                    "Pacifier",
+                    "Hand on chest",
+                    "Shush"
+                  ],
+                  "toMin": 50,
+                  "effort": "real",
+                  "fromMin": 0,
+                  "limitMin": 15
+                },
+                {
+                  "then": "Accept it. Next wake window about 75 min.",
+                  "steps": [
+                    "Pacifier",
+                    "Hand on chest"
+                  ],
+                  "toMin": 85,
+                  "effort": "light",
+                  "fromMin": 50,
+                  "limitMin": 10
+                },
+                {
+                  "then": "Get him up. It was a full nap.",
+                  "steps": [],
+                  "effort": "none",
+                  "fromMin": 85
+                }
+              ],
+              "mustWakeBy": "2026-12-08T20:15:00.000Z",
+              "stirPoints": [
+                "2026-12-08T19:10:00.000Z"
+              ],
+              "canWakeFrom": "2026-12-08T19:40:00.000Z",
+              "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+            },
+            "confidence": "high",
+            "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+          },
+          {
+            "id": "nap-3",
+            "why": "A short nap to bedtime.",
+            "kind": "nap",
+            "latest": "2026-12-08T22:00:00.000Z",
+            "likely": "2026-12-08T21:45:00.000Z",
+            "earliest": "2026-12-08T21:30:00.000Z",
+            "confidence": "low"
+          },
+          {
+            "id": "bedtime",
+            "why": "Usual bedtime.",
+            "kind": "bedtime",
+            "latest": "2026-12-09T00:30:00.000Z",
+            "likely": "2026-12-09T00:15:00.000Z",
+            "earliest": "2026-12-09T00:00:00.000Z",
+            "confidence": "medium"
+          },
+          {
+            "id": "dream-feed",
+            "why": "Before you go to bed.",
+            "kind": "dream_feed",
+            "latest": "2026-12-09T03:45:00.000Z",
+            "likely": "2026-12-09T03:30:00.000Z",
+            "earliest": "2026-12-09T03:15:00.000Z",
+            "volumeMl": {
+              "max": 130,
+              "min": 90
+            },
+            "confidence": "medium"
+          }
+        ],
+        "dayStart": "2026-12-08T12:00:00.000Z",
+        "status": "fresh",
+        "createdAt": "2026-12-08T18:45:00.000Z"
+      },
+      "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+      "activeStatuses": []
+    },
+    "serverTime": "2026-12-08T18:45:00.000Z"
+  },
+  "chat": {
+    "messages": [
+      {
+        "id": "67f566b5-8371-4c98-b72c-3f3e84b7d0d1",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "kind": "model",
+        "text": "Got it."
+      }
+    ],
+    "update": {
+      "plan": {
+        "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+        "rows": [
+          {
+            "id": "nap-2",
+            "why": "Asleep at 1:40.",
+            "kind": "nap",
+            "latest": "2026-12-08T18:50:00.000Z",
+            "likely": "2026-12-08T18:40:00.000Z",
+            "earliest": "2026-12-08T18:30:00.000Z",
+            "gradient": {
+              "ladder": [
+                {
+                  "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                  "steps": [
+                    "Pause 1 to 2 min",
+                    "Pacifier",
+                    "Hand on chest",
+                    "Shush"
+                  ],
+                  "toMin": 50,
+                  "effort": "real",
+                  "fromMin": 0,
+                  "limitMin": 15
+                },
+                {
+                  "then": "Accept it. Next wake window about 75 min.",
+                  "steps": [
+                    "Pacifier",
+                    "Hand on chest"
+                  ],
+                  "toMin": 85,
+                  "effort": "light",
+                  "fromMin": 50,
+                  "limitMin": 10
+                },
+                {
+                  "then": "Get him up. It was a full nap.",
+                  "steps": [],
+                  "effort": "none",
+                  "fromMin": 85
+                }
+              ],
+              "mustWakeBy": "2026-12-08T20:15:00.000Z",
+              "stirPoints": [
+                "2026-12-08T19:10:00.000Z"
+              ],
+              "canWakeFrom": "2026-12-08T19:40:00.000Z",
+              "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+            },
+            "confidence": "high",
+            "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+          },
+          {
+            "id": "nap-3",
+            "why": "A short nap to bedtime.",
+            "kind": "nap",
+            "latest": "2026-12-08T22:00:00.000Z",
+            "likely": "2026-12-08T21:45:00.000Z",
+            "earliest": "2026-12-08T21:30:00.000Z",
+            "confidence": "low"
+          },
+          {
+            "id": "bedtime",
+            "why": "Usual bedtime.",
+            "kind": "bedtime",
+            "latest": "2026-12-09T00:30:00.000Z",
+            "likely": "2026-12-09T00:15:00.000Z",
+            "earliest": "2026-12-09T00:00:00.000Z",
+            "confidence": "medium"
+          },
+          {
+            "id": "dream-feed",
+            "why": "Before you go to bed.",
+            "kind": "dream_feed",
+            "latest": "2026-12-09T03:45:00.000Z",
+            "likely": "2026-12-09T03:30:00.000Z",
+            "earliest": "2026-12-09T03:15:00.000Z",
+            "volumeMl": {
+              "max": 130,
+              "min": 90
+            },
+            "confidence": "medium"
+          }
+        ],
+        "dayStart": "2026-12-08T12:00:00.000Z",
+        "status": "fresh",
+        "createdAt": "2026-12-08T18:45:00.000Z"
+      },
+      "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+      "activeStatuses": []
+    }
+  },
+  "chatDoctor": {
+    "messages": [
+      {
+        "id": "6a65a578-afd1-4ea3-a4f3-a48a128175ea",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "kind": "model",
+        "text": "This can need a doctor's eye. Please call your doctor or local health line, and get urgent help if he is hard to wake or struggles to breathe.",
+        "safety": "doctor"
+      },
+      {
+        "id": "47add608-83a3-4455-a496-c358582d22a4",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "kind": "model",
+        "text": "Keep an eye on him."
+      }
+    ],
+    "update": {
+      "plan": {
+        "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+        "rows": [
+          {
+            "id": "nap-2",
+            "why": "Asleep at 1:40.",
+            "kind": "nap",
+            "latest": "2026-12-08T18:50:00.000Z",
+            "likely": "2026-12-08T18:40:00.000Z",
+            "earliest": "2026-12-08T18:30:00.000Z",
+            "gradient": {
+              "ladder": [
+                {
+                  "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                  "steps": [
+                    "Pause 1 to 2 min",
+                    "Pacifier",
+                    "Hand on chest",
+                    "Shush"
+                  ],
+                  "toMin": 50,
+                  "effort": "real",
+                  "fromMin": 0,
+                  "limitMin": 15
+                },
+                {
+                  "then": "Accept it. Next wake window about 75 min.",
+                  "steps": [
+                    "Pacifier",
+                    "Hand on chest"
+                  ],
+                  "toMin": 85,
+                  "effort": "light",
+                  "fromMin": 50,
+                  "limitMin": 10
+                },
+                {
+                  "then": "Get him up. It was a full nap.",
+                  "steps": [],
+                  "effort": "none",
+                  "fromMin": 85
+                }
+              ],
+              "mustWakeBy": "2026-12-08T20:15:00.000Z",
+              "stirPoints": [
+                "2026-12-08T19:10:00.000Z"
+              ],
+              "canWakeFrom": "2026-12-08T19:40:00.000Z",
+              "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+            },
+            "confidence": "high",
+            "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+          },
+          {
+            "id": "nap-3",
+            "why": "A short nap to bedtime.",
+            "kind": "nap",
+            "latest": "2026-12-08T22:00:00.000Z",
+            "likely": "2026-12-08T21:45:00.000Z",
+            "earliest": "2026-12-08T21:30:00.000Z",
+            "confidence": "low"
+          },
+          {
+            "id": "bedtime",
+            "why": "Usual bedtime.",
+            "kind": "bedtime",
+            "latest": "2026-12-09T00:30:00.000Z",
+            "likely": "2026-12-09T00:15:00.000Z",
+            "earliest": "2026-12-09T00:00:00.000Z",
+            "confidence": "medium"
+          },
+          {
+            "id": "dream-feed",
+            "why": "Before you go to bed.",
+            "kind": "dream_feed",
+            "latest": "2026-12-09T03:45:00.000Z",
+            "likely": "2026-12-09T03:30:00.000Z",
+            "earliest": "2026-12-09T03:15:00.000Z",
+            "volumeMl": {
+              "max": 130,
+              "min": 90
+            },
+            "confidence": "medium"
+          }
+        ],
+        "dayStart": "2026-12-08T12:00:00.000Z",
+        "status": "fresh",
+        "createdAt": "2026-12-08T18:45:00.000Z"
+      },
+      "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+      "activeStatuses": []
+    }
+  },
+  "chatHistory": [
+    {
+      "id": "fd44ba1e-53b0-4bc5-997a-9a93783f0bd4",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "work",
+      "text": "Lull updated the plan"
+    },
+    {
+      "id": "085f4f62-3523-4a1f-bc2b-47cd13b3f308",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "parent",
+      "text": "he is a bit grumpy"
+    },
+    {
+      "id": "67f566b5-8371-4c98-b72c-3f3e84b7d0d1",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "model",
+      "text": "Got it."
+    },
+    {
+      "id": "ecffd30d-7bf3-4313-8af7-d26a22808b48",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "parent",
+      "text": "He has a fever of 38.5 and is not feeding well"
+    },
+    {
+      "id": "6a65a578-afd1-4ea3-a4f3-a48a128175ea",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "model",
+      "text": "This can need a doctor's eye. Please call your doctor or local health line, and get urgent help if he is hard to wake or struggles to breathe.",
+      "safety": "doctor"
+    },
+    {
+      "id": "47add608-83a3-4455-a496-c358582d22a4",
+      "createdAt": "2026-12-08T18:45:00.000Z",
+      "kind": "model",
+      "text": "Keep an eye on him."
+    }
+  ],
+  "questions": {
+    "question": {
+      "id": "e1f980c1-82e0-4b62-8769-7ee7f165f43d",
+      "items": [
+        {
+          "id": "92b6fc70-dc93-4d14-a81f-caec06244367",
+          "text": "Is he still hungry?",
+          "options": [
+            "Yes",
+            "No"
+          ],
+          "allowText": false
+        },
+        {
+          "id": "3953bdd6-fe9f-42e4-859c-31a9867701fa",
+          "text": "Any other signs?",
+          "options": [
+            "None",
+            "Fever",
+            "Rash"
+          ],
+          "allowText": true
+        },
+        {
+          "id": "e2a5c8e9-093e-4246-b357-2704c257245e",
+          "text": "Is he sleeping in the crib?",
+          "options": [
+            "Yes",
+            "No"
+          ],
+          "allowText": false
+        }
+      ],
+      "askedAt": "2026-12-08T18:45:00.000Z",
+      "expiresAt": "2026-12-09T18:45:00.000Z"
+    }
+  },
+  "partialAnswer": {
+    "messages": [
+      {
+        "id": "ade0eb2e-4c18-4e1a-bdf9-11d226beb711",
+        "createdAt": "2026-12-08T18:45:00.000Z",
+        "kind": "model",
+        "text": "This can need a doctor's eye. Please call your doctor or local health line, and get urgent help if he is hard to wake or struggles to breathe.",
+        "safety": "doctor"
+      }
+    ],
+    "update": {
+      "plan": {
+        "id": "3ea8868b-2a88-40ee-a10e-2faaf4a4313d",
+        "rows": [
+          {
+            "id": "nap-2",
+            "why": "Asleep at 1:40.",
+            "kind": "nap",
+            "latest": "2026-12-08T18:50:00.000Z",
+            "likely": "2026-12-08T18:40:00.000Z",
+            "earliest": "2026-12-08T18:30:00.000Z",
+            "gradient": {
+              "ladder": [
+                {
+                  "then": "Get him up. Next wake window shorter, about 60 to 75 min.",
+                  "steps": [
+                    "Pause 1 to 2 min",
+                    "Pacifier",
+                    "Hand on chest",
+                    "Shush"
+                  ],
+                  "toMin": 50,
+                  "effort": "real",
+                  "fromMin": 0,
+                  "limitMin": 15
+                },
+                {
+                  "then": "Accept it. Next wake window about 75 min.",
+                  "steps": [
+                    "Pacifier",
+                    "Hand on chest"
+                  ],
+                  "toMin": 85,
+                  "effort": "light",
+                  "fromMin": 50,
+                  "limitMin": 10
+                },
+                {
+                  "then": "Get him up. It was a full nap.",
+                  "steps": [],
+                  "effort": "none",
+                  "fromMin": 85
+                }
+              ],
+              "mustWakeBy": "2026-12-08T20:15:00.000Z",
+              "stirPoints": [
+                "2026-12-08T19:10:00.000Z"
+              ],
+              "canWakeFrom": "2026-12-08T19:40:00.000Z",
+              "shouldWakeBy": "2026-12-08T20:00:00.000Z"
+            },
+            "confidence": "high",
+            "sleepEventId": "94971f23-dcc2-4e90-9950-54cb57db3955"
+          },
+          {
+            "id": "nap-3",
+            "why": "A short nap to bedtime.",
+            "kind": "nap",
+            "latest": "2026-12-08T22:00:00.000Z",
+            "likely": "2026-12-08T21:45:00.000Z",
+            "earliest": "2026-12-08T21:30:00.000Z",
+            "confidence": "low"
+          },
+          {
+            "id": "bedtime",
+            "why": "Usual bedtime.",
+            "kind": "bedtime",
+            "latest": "2026-12-09T00:30:00.000Z",
+            "likely": "2026-12-09T00:15:00.000Z",
+            "earliest": "2026-12-09T00:00:00.000Z",
+            "confidence": "medium"
+          },
+          {
+            "id": "dream-feed",
+            "why": "Before you go to bed.",
+            "kind": "dream_feed",
+            "latest": "2026-12-09T03:45:00.000Z",
+            "likely": "2026-12-09T03:30:00.000Z",
+            "earliest": "2026-12-09T03:15:00.000Z",
+            "volumeMl": {
+              "max": 130,
+              "min": 90
+            },
+            "confidence": "medium"
+          }
+        ],
+        "dayStart": "2026-12-08T12:00:00.000Z",
+        "status": "fresh",
+        "createdAt": "2026-12-08T18:45:00.000Z"
+      },
+      "statusLine": "Asleep at 1:40. Wake him by 3:00.",
+      "question": {
+        "id": "e1f980c1-82e0-4b62-8769-7ee7f165f43d",
+        "items": [
+          {
+            "id": "92b6fc70-dc93-4d14-a81f-caec06244367",
+            "text": "Is he still hungry?",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "allowText": false
+          },
+          {
+            "id": "e2a5c8e9-093e-4246-b357-2704c257245e",
+            "text": "Is he sleeping in the crib?",
+            "options": [
+              "Yes",
+              "No"
+            ],
+            "allowText": false
+          }
+        ],
+        "askedAt": "2026-12-08T18:45:00.000Z",
+        "expiresAt": "2026-12-09T18:45:00.000Z"
+      },
+      "activeStatuses": []
+    }
+  },
+  "flagged": {
+    "plan": {
+      "id": "c762d934-33b7-4869-ac3f-f1972039bcba",
+      "rows": [
+        {
+          "id": "nap-2",
+          "why": "A very long stretch.",
+          "kind": "nap",
+          "latest": "2026-12-09T01:15:00.000Z",
+          "likely": "2026-12-09T01:00:00.000Z",
+          "earliest": "2026-12-09T00:45:00.000Z"
+        }
+      ],
+      "dayStart": "2026-12-08T12:00:00.000Z",
+      "status": "fresh",
+      "createdAt": "2026-12-08T20:10:00.000Z"
+    },
+    "statusLine": "Next nap at 8.",
+    "question": {
+      "id": "e1f980c1-82e0-4b62-8769-7ee7f165f43d",
+      "items": [
+        {
+          "id": "92b6fc70-dc93-4d14-a81f-caec06244367",
+          "text": "Is he still hungry?",
+          "options": [
+            "Yes",
+            "No"
+          ],
+          "allowText": false
+        },
+        {
+          "id": "e2a5c8e9-093e-4246-b357-2704c257245e",
+          "text": "Is he sleeping in the crib?",
+          "options": [
+            "Yes",
+            "No"
+          ],
+          "allowText": false
+        }
+      ],
+      "askedAt": "2026-12-08T18:45:00.000Z",
+      "expiresAt": "2026-12-09T18:45:00.000Z"
+    },
+    "activeStatuses": []
+  }
+}

@@ -663,7 +663,7 @@ import SwiftData
     }
 
     func testPlanUpdateWithTheNewFieldsDecodes() throws {
-        let json = #"{"plan":{"rows":[{"id":"r","kind":"nap","earliest":"2026-12-08T13:00:00Z","likely":"2026-12-08T13:30:00Z","latest":"2026-12-08T14:00:00Z","sleepEventId":"e1","confidence":0.8}],"status":"flagged","note":"check this","createdAt":"2026-12-08T12:00:00Z"},"activeStatuses":[],"replanAt":"2026-12-08T12:00:25Z"}"#
+        let json = #"{"plan":{"rows":[{"id":"r","kind":"nap","earliest":"2026-12-08T13:00:00Z","likely":"2026-12-08T13:30:00Z","latest":"2026-12-08T14:00:00Z","sleepEventId":"e1","confidence":"high"}],"status":"flagged","note":"check this","createdAt":"2026-12-08T12:00:00Z"},"activeStatuses":[],"replanAt":"2026-12-08T12:00:25Z"}"#
         let u = try LullJSON.decoder.decode(PlanUpdate.self, from: Data(json.utf8))
         XCTAssertEqual(u.plan?.rows.count, 1)
         XCTAssertEqual(u.plan?.status, "flagged")

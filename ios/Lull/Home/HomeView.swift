@@ -87,6 +87,13 @@ struct HomeView: View {
         if let c = store.stirCard(home: h, now: now) {
             StirCardView(text: c).transition(.opacity)
         }
+        if let d = store.doctorNotice {
+            DoctorLine(text: d.text) { store.dismissDoctorNotice() }
+        }
+        if let note = store.planNote {
+            Label(note, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+        }
         if let err = store.lastError {
             Button { store.lastError = nil } label: {
                 Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)

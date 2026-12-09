@@ -82,7 +82,7 @@ final class LocalNudges {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
         var slept: [String: EventDTO] = [:]
         for s in events where s.type == EventKind.sleep && !s.deleted {
-            guard let r = HomeModel.nearestSleepRow(to: s.start, rows: rows) else { continue }
+            guard let r = HomeModel.row(for: s, rows: rows) else { continue }
             // A short or far-off sleep that has ended is not this row's nap: its nudges stay.
             if let end = s.end, !PlanShift.isNap(start: s.start, end: end, row: r) { continue }
             if let prev = slept[r.id], prev.start > s.start { continue }

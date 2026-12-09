@@ -41,6 +41,7 @@ enum Fixtures {
 
 final class HTTPStub: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var requests: [(request: URLRequest, body: Data)] = []
+    nonisolated(unsafe) static var headers: [String: String] = [:]
     nonisolated(unsafe) static var respond: (URLRequest, Data) -> (Int, String) = { _, _ in (200, "{}") }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -53,7 +54,7 @@ final class HTTPStub: URLProtocol, @unchecked Sendable {
         }
         HTTPStub.requests.append((request, data))
         let (code, body) = HTTPStub.respond(request, data)
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!,
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: HTTPStub.headers)!,
                             cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
