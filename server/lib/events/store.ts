@@ -75,30 +75,58 @@ function sameContent(row: EventRow, next: EventContent & { deletedAt: Date | nul
 }
 
 /**
+ * How long after a stored write the phone's own times are still compared (see `isStale`).
+ * A late or retried request is seconds or minutes late. Ten minutes covers that and keeps a
+ * phone whose clock was set back, but is still ahead, from being refused for long.
+ */
+const REORDER_WINDOW_MS = 10 * 60_000;
+
+/**
  * When a write happened, for "the last write wins".
  *
- * `at` is the writer's clock, but never ahead of the server's: a fast clock must not win for
- * ever. `clamped` says the writer's clock was at or ahead of the server's. `raw` is the
- * writer's own time, used only to order two versions inside one push.
+ * - `at` goes into `updated_at`: the writer's clock, but never ahead of the server's, so that
+ *   a fast clock cannot win for ever.
+ * - `client` goes into `client_updated_at`: the app's clock as it was sent, or null when the
+ *   server stamps the write.
+ * - `ahead` says the app's clock was at or ahead of the server's, so `at` is just "now".
  */
 interface WriteTime {
   at: Date;
-  clamped: boolean;
-  raw: number;
+  client: Date | null;
+  ahead: boolean;
 }
 
 function writeTime(clientTime: Date | undefined, now: Date): WriteTime {
-  if (!clientTime) return { at: now, clamped: true, raw: now.getTime() };
-  const clamped = clientTime.getTime() >= now.getTime();
-  return { at: clamped ? now : clientTime, clamped, raw: clientTime.getTime() };
+  if (!clientTime) return { at: now, client: null, ahead: false };
+  const ahead = clientTime.getTime() >= now.getTime();
+  return { at: ahead ? now : clientTime, client: clientTime, ahead };
 }
 
 /**
- * True when a write with this time must lose against the stored row. A clamped write is "now",
- * and nothing stored is later than now, so it wins. Otherwise a tie goes to the stored row.
+ * True when a write with this time must lose against the stored row.
+ *
+ * - Stamped by the server: it is "now" and always wins.
+ * - A phone clock behind the server: it loses unless it is after the stored time. A tie goes
+ *   to the stored row.
+ * - A phone clock ahead of the server: its stored time would be "now", which says nothing
+ *   about order. So it is compared with the phone time of the stored write, when there is one
+ *   and that write is recent. This is what keeps a late or retried request with an older
+ *   version from replacing a newer one. In every other case it wins.
  */
-function isStale(time: WriteTime, stored: EventRow): boolean {
-  return !time.clamped && time.at.getTime() <= stored.updatedAt.getTime();
+function isStale(time: WriteTime, stored: EventRow, now: Date): boolean {
+  if (!time.client) return false;
+  if (!time.ahead) return time.at.getTime() <= stored.updatedAt.getTime();
+  return (
+    stored.clientUpdatedAt !== null &&
+    time.client.getTime() <= stored.clientUpdatedAt.getTime() &&
+    now.getTime() - stored.updatedAt.getTime() <= REORDER_WINDOW_MS
+  );
+}
+
+/** The times to store for a write that won. `updated_at` never moves back. */
+function wonTimes(time: WriteTime, stored: EventRow | undefined) {
+  const at = stored && stored.updatedAt.getTime() > time.at.getTime() ? stored.updatedAt : time.at;
+  return { updatedAt: at, clientUpdatedAt: time.client };
 }
 
 /**
@@ -138,8 +166,6 @@ export async function upsertEvents(
     }
 
     const dirty = new Set<string>();
-    // The writer's own time of the version this push last applied, per event id.
-    const appliedInPush = new Map<string, number>();
     const outcomes: { id: string; status: UpsertResult["status"]; message?: string }[] = [];
     for (const { id, input } of parsed) {
       if (!input.ok) {
@@ -150,21 +176,10 @@ export async function upsertEvents(
         outcomes.push({ id, status: "rejected" });
         continue;
       }
-      const time = writeTime(input.value.updatedAt, now);
-      const earlier = appliedInPush.get(id);
-      const current = state.get(id);
-      // Two versions of one event in one push share the server's "now", so only the app's
-      // own clock can order them.
-      // Without a client clock the write is "now": the last one in the list wins.
-      const loses =
-        current !== undefined &&
-        input.value.updatedAt !== undefined &&
-        (earlier !== undefined ? time.raw <= earlier : isStale(time, current));
-      const status = applyInput(state, input.value, babyRow.id, session.memberId, now, time, loses);
-      if (status === "created" || status === "updated") {
-        dirty.add(id);
-        appliedInPush.set(id, time.raw);
-      }
+      // `state` holds what this push has applied so far, so a second version of one event in
+      // the same push is compared with the first one, not with the row in the database.
+      const status = applyInput(state, input.value, babyRow.id, session.memberId, now);
+      if (status === "created" || status === "updated") dirty.add(id);
       outcomes.push({ id, status });
     }
 
@@ -182,6 +197,7 @@ export async function upsertEvents(
             endAt: sql.raw("excluded.end_at"),
             payload: sql.raw("excluded.payload"),
             updatedAt: sql.raw("excluded.updated_at"),
+            clientUpdatedAt: sql.raw("excluded.client_updated_at"),
             deletedAt: sql.raw("excluded.deleted_at"),
             rev: sql.raw("excluded.rev"),
           },
@@ -215,10 +231,9 @@ function applyInput(
   babyId: string,
   memberId: string,
   now: Date,
-  time: WriteTime,
-  loses: boolean,
 ): "created" | "updated" | "unchanged" | "stale" {
   const current = state.get(input.id);
+  const time = writeTime(input.updatedAt, now);
 
   if (!current) {
     state.set(input.id, {
@@ -232,14 +247,14 @@ function applyInput(
       importJobId: null,
       memberId,
       createdAt: now,
-      updatedAt: time.at,
+      ...wonTimes(time, undefined),
       deletedAt: input.deletedAt,
       rev: 0,
     });
     return "created";
   }
   if (sameContent(current, input)) return "unchanged";
-  if (loses) return "stale";
+  if (isStale(time, current, now)) return "stale";
 
   state.set(input.id, {
     ...current,
@@ -247,7 +262,7 @@ function applyInput(
     startAt: input.startAt,
     endAt: input.endAt,
     payload: input.payload,
-    updatedAt: time.at,
+    ...wonTimes(time, current),
     deletedAt: input.deletedAt,
   });
   return "updated";
@@ -310,8 +325,8 @@ export async function patchEvent(
     if (sameContent(current, { ...next.value, deletedAt: null })) return current;
 
     const time = writeTime(patch.updatedAt, now);
-    if (isStale(time, current)) throw staleError(current);
-    return writeEvent(tx, session, rev, id, { ...next.value, updatedAt: time.at });
+    if (isStale(time, current, now)) throw staleError(current);
+    return writeEvent(tx, session, rev, id, { ...next.value, ...wonTimes(time, current) });
   });
 }
 
@@ -340,8 +355,9 @@ export async function deleteEvent(
     if (current.deletedAt) return current;
 
     const time = writeTime(clientTime, now);
-    if (isStale(time, current)) throw staleError(current);
-    return writeEvent(tx, session, rev, id, { deletedAt: time.at, updatedAt: time.at });
+    if (isStale(time, current, now)) throw staleError(current);
+    const times = wonTimes(time, current);
+    return writeEvent(tx, session, rev, id, { deletedAt: times.updatedAt, ...times });
   });
 }
 

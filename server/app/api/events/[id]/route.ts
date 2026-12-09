@@ -26,9 +26,10 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
  */
 export const DELETE = authedRoute<Params>(async (request, { db, session, now }, params) => {
   const id = eventId(params);
-  const raw = new URL(request.url).searchParams.get("updatedAt");
-  const clientTime = raw === null ? undefined : parseInstant(raw);
-  if (raw !== null && !clientTime) {
+  // In a query string an unencoded "+" is read as a space, so "+01:00" arrives as " 01:00".
+  const raw = new URL(request.url).searchParams.get("updatedAt")?.replace(/ (\d{2}:\d{2})$/, "+$1");
+  const clientTime = raw === undefined ? undefined : parseInstant(raw);
+  if (raw !== undefined && !clientTime) {
     throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
   }
   return json({ event: eventJson(await deleteEvent(db, session, id, clientTime, now)) });

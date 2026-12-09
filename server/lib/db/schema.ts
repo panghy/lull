@@ -172,6 +172,12 @@ export const event = pgTable(
     createdAt: createdAt(),
     /** The writer's clock, never later than the server's. The last write wins on this. */
     updatedAt: timestamptz("updated_at").notNull(),
+    /**
+     * The app's own clock at the last write, as it was sent, even when it is ahead of the
+     * server's. Null when the server stamped the write. Only lib/events/store.ts reads it, to
+     * order two writes from a phone whose clock runs ahead. Never sent to the app.
+     */
+    clientUpdatedAt: timestamptz("client_updated_at"),
     /** Set on delete. The row stays so sync can tell the app. */
     deletedAt: timestamptz("deleted_at"),
     /**
