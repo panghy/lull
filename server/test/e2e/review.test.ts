@@ -581,6 +581,27 @@ describe("optional findings", () => {
     );
   });
 
+  it("O4: a request the server refuses does not use up the debounce window", async () => {
+    // Found by the real HTTP run after the O4 fix: a refused POST /api/plan had claimed the
+    // call, so the first event after it was not planned at once.
+    const session = await ctx.signInReady({ key: false });
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    expect((await request("POST", "/api/plan", { token })).body.error.code).toBe("no_key");
+    expect((await chat(token, "hello")).body.error.code).toBe("no_key");
+    await request("PUT", "/api/settings/key", {
+      token,
+      body: { key: "sk-or-v1-test-0000000000000000000000000000abcd" },
+    });
+
+    ctx.openrouter.script(calls(plan(NAP), reply("First plan.")));
+    const pushed = await push(token, morningSleeps());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(pushed.body.update).toMatchObject({ plan: { status: "fresh" } });
+    expect(pushed.body.update.replanAt).toBeUndefined();
+  });
+
   it("O7: a chat turn that changed the log without a new plan is followed by one re-plan", async () => {
     const session = await ctx.signInReady();
     const token = session.token;

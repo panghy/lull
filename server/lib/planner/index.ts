@@ -38,7 +38,15 @@ import {
   saveStatus,
 } from "./state";
 import { isNightSleep } from "./summaries";
-import { prepare, runTurn, type Prepared, type TurnInput, type TurnResult } from "./turn";
+import {
+  prepare,
+  readiness,
+  runTurn,
+  type Prepared,
+  type Readiness,
+  type TurnInput,
+  type TurnResult,
+} from "./turn";
 import type { PlanRow, QuestionAnswer, ReplanReason, ReplanResult } from "./types";
 import { updateJson } from "./update";
 
@@ -60,9 +68,23 @@ const needs = {
 
 /** Why the planner cannot run for this family, or undefined when it can. */
 function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
-  if (prepared.key === undefined) return needs.key();
-  if (!prepared.context.baby.birthDate) return needs.birthDate();
-  if (!supportedTools(prepared.manifest).includes(tool)) return needs.tool(tool);
+  return blockerOf(
+    {
+      hasKey: prepared.key !== undefined,
+      hasBirthDate: Boolean(prepared.context.baby.birthDate),
+      manifest: prepared.manifest,
+    },
+    tool,
+  );
+}
+
+function blockerOf(
+  ready: Pick<Readiness, "hasKey" | "hasBirthDate" | "manifest">,
+  tool: ToolName,
+): HttpError | undefined {
+  if (!ready.hasKey) return needs.key();
+  if (!ready.hasBirthDate) return needs.birthDate();
+  if (!supportedTools(ready.manifest).includes(tool)) return needs.tool(tool);
   return undefined;
 }
 
@@ -155,9 +177,17 @@ async function forcedReplan(
   },
 ): Promise<ReplanResult> {
   const { db, now } = getDeps();
-  // Claim first, then read: a turn that reads first could clear the mark of an event that
-  // arrived in between, and that event would never be planned for.
-  const babyRow = await findBaby(db, familyId);
+  // A request that cannot plan is refused before anything is claimed.
+  const ready = await readiness(familyId, deviceId);
+  const refused = blockerOf(ready, "update_plan");
+  if (refused) {
+    if (options.strict) throw refused;
+    const row = await latestPlanRow(db, ready.babyId);
+    return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
+  }
+  // Claim first, then read the log: a turn that reads first could clear the mark of an event
+  // that arrived in between, and that event would never be planned for.
+  const babyRow = { id: ready.babyId };
   const claimed = await claimCall(db, babyRow.id, now(), true);
   const turn = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, deviceId);
@@ -496,8 +526,10 @@ async function parentTurn(
   input: Pick<TurnInput, "purpose" | "reason" | "instruction"> & { text: string; memberId: string },
 ): Promise<TurnResult> {
   const { db, now } = getDeps();
-  // Claim first, then read (see `forcedReplan`).
-  const babyRow = await findBaby(db, familyId);
+  // Refuse before claiming; then claim first and read the log after (see `forcedReplan`).
+  const ready = await readiness(familyId, deviceId);
+  if (!ready.hasKey) throw needs.key();
+  const babyRow = { id: ready.babyId };
   const claimed = await claimCall(db, babyRow.id, now(), true);
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, deviceId);

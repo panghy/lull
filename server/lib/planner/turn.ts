@@ -12,6 +12,7 @@
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
 
+import { findBaby, findFamily } from "../account";
 import {
   insertChatRows,
   historyMessages,
@@ -130,6 +131,33 @@ async function manifestOf(
     .where(eq(member.familyId, familyId))
     .orderBy(desc(device.lastSeenAt), desc(device.createdAt));
   return (rows.find((row) => row.id === deviceId) ?? rows[0])?.manifest ?? [];
+}
+
+/** What decides whether the planner can run at all. None of it depends on the log. */
+export interface Readiness {
+  babyId: string;
+  hasKey: boolean;
+  hasBirthDate: boolean;
+  manifest: string[];
+}
+
+/**
+ * A light look at the family before a call is claimed: a request the server must refuse (no
+ * key, no birth date, no tool) should not use up the debounce window.
+ */
+export async function readiness(familyId: string, deviceId?: string): Promise<Readiness> {
+  const { db } = getDeps();
+  const [familyRow, babyRow, manifest] = await Promise.all([
+    findFamily(db, familyId),
+    findBaby(db, familyId),
+    manifestOf(db, familyId, deviceId),
+  ]);
+  return {
+    babyId: babyRow.id,
+    hasKey: openFamilyKey(familyRow) !== undefined,
+    hasBirthDate: Boolean(babyRow.birthDate),
+    manifest,
+  };
 }
 
 export async function prepare(familyId: string, deviceId?: string): Promise<Prepared> {
