@@ -27,14 +27,22 @@ const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime
  * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
  * progress, a point that has already passed is not an estimate any more.
  */
-function expectedWake(row: PlanRow, now: Date, inProgress: boolean): Date | null {
+function expectedWake(
+  row: PlanRow,
+  now: Date,
+  inProgress: boolean,
+  longestNapMin: number,
+): Date | null {
   const points = [row.gradient?.shouldWakeBy, row.gradient?.mustWakeBy]
     .filter((at): at is string => at !== undefined)
     .map((at) => new Date(at));
   if (inProgress)
     return points.find((at) => at.getTime() > now.getTime()) ?? (points.length > 0 ? now : null);
   const at = row.gradient?.shouldWakeBy ?? row.gradient?.canWakeFrom;
-  return at ? new Date(at) : null;
+  if (at) return new Date(at);
+  // No wake zone yet: the nap ends at the latest after the longest nap usual at this age.
+  // That is the kindest reading, so a gap that is too long from there is too long for sure.
+  return new Date(Date.parse(row.likely) + longestNapMin * 60_000);
 }
 
 /**
@@ -67,7 +75,12 @@ export function checkBounds(input: BoundsInput): string[] {
     tooLong(input.lastWakeAt, first);
   }
   for (let i = 0; i + 1 < sleeps.length; i += 1) {
-    const wake = expectedWake(sleeps[i]!, input.now, sleeps[i]!.sleepEventId === input.openSleepId);
+    const wake = expectedWake(
+      sleeps[i]!,
+      input.now,
+      sleeps[i]!.sleepEventId === input.openSleepId,
+      input.reference.napLengthMin[1],
+    );
     const next = sleeps[i + 1]!;
     // The night is not a wake window.
     if (wake && sleeps[i]!.kind === "nap" && upcoming.includes(next)) tooLong(wake, next);
@@ -191,37 +204,47 @@ export function unsafeAdviceIn(value: unknown): string | undefined {
 const LOWER_THAN = /(?:under|below|less than|lower than|not over|<)\s*$/i;
 const NO_FEVER =
   /\b(?:no|not a|without a?|isn'?t a|doesn'?t have a?|hasn'?t (?:got )?a?)\s+(?:fever|high temperature)\b/i;
-const CELSIUS =
-  /(?<![\d:.])(?:3[89]|4[0-2])(?:[.,]\d)?(?![\d:])\s?(°\s?c?|º\s?c?|deg(?:rees)?(?:\s?c)?|c\b|celsius)?/gi;
+/** After a number, these make it an amount of something else: "100 ml", "39 days". */
+const OTHER_UNIT =
+  "(?!\\s?(?:ml|min|minutes?|h|hrs?|hours?|g|kg|oz|lbs?|days?|weeks?|months?|times|%)\\b)";
+const CELSIUS = new RegExp(
+  `(?<![\\d:.])(?:3[89]|4[0-2])(?:[.,]\\d)?(?![\\d:])${OTHER_UNIT}` +
+    "\\s?(°\\s?c?|º\\s?c?|deg(?:rees)?(?:\\s?c)?|c\\b|celsius)?",
+  "gi",
+);
 const FAHRENHEIT =
   /(?<![\d:.])10[0-5](?:[.,]\d)?(?![\d:])\s?(?:°|º|deg(?:rees)?)?\s?f\b|(?<![\d:.])100[.,]4(?!\d)/i;
+/** A bare 100 to 105: a fever in °F when the text is about a temperature. */
+const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${OTHER_UNIT}`, "gi");
 
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
   if (/\b(?:fever|feverish|high temperature)\b/i.test(text) && !NO_FEVER.test(text)) return true;
   if (FAHRENHEIT.test(text)) return true;
   const aboutTemperature = /\btemp/i.test(text);
+  const notLower = (index: number) => !LOWER_THAN.test(text.slice(0, index));
   for (const match of text.matchAll(CELSIUS)) {
-    const [number, unit] = [match[0], match[1]];
-    const before = text.slice(0, match.index);
-    if (LOWER_THAN.test(before)) continue;
-    const after = text.slice(match.index + number.length);
-    const decimal = /[.,]\d/.test(number);
-    // A bare number counts only when the text is about a temperature, or says "38 or higher".
-    if (
-      unit ||
-      (decimal && aboutTemperature) ||
-      /^\s*(?:or (?:higher|more|above)|and (?:up|above))/i.test(after)
-    ) {
-      return true;
+    if (!notLower(match.index)) continue;
+    const after = text.slice(match.index + match[0].length);
+    // A number without a unit counts when the text is about a temperature ("temp 39"), or
+    // says "38 or higher".
+    const orHigher = /^\s*(?:or (?:higher|more|above)|and (?:up|above))/i.test(after);
+    if (match[1] || aboutTemperature || orHigher) return true;
+  }
+  if (aboutTemperature) {
+    for (const match of text.matchAll(BARE_FAHRENHEIT)) {
+      if (notLower(match.index)) return true;
     }
   }
   return false;
 }
 
 const ESCALATION: RegExp[] = [
-  /\b(?:not feeding|won'?t feed|isn'?t feeding|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
-  /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
+  // Not feeding.
+  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
+  // Fewer wet diapers.
+  /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
+  // Hard to wake.
   /\b(?:hard to wake|difficult to wake|can'?t wake|won'?t wake|very drowsy|lethargic|floppy|limp|unresponsive)\b/i,
   /\b(?:trouble breathing|struggling to breathe|breathing (?:fast|hard|difficult)|blue (?:lips|around)|won'?t stop crying|inconsolable|seizure)\b/i,
 ];

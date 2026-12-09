@@ -595,6 +595,8 @@ describe("scenario replay", () => {
             at("12:30"),
             "About 95 min after a full nap.",
           ),
+          row("nap-3", "nap", at("15:00"), at("15:15"), at("15:30"), "Afternoon nap."),
+          row("nap-4", "nap", at("17:15"), at("17:30"), at("17:45"), "A short catnap."),
           row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime."),
         ]),
         gradient("nap-1", {
@@ -633,6 +635,7 @@ describe("scenario replay", () => {
             at("14:00"),
             "Back on track if nap 2 is longer.",
           ),
+          row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "A short catnap."),
           row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime."),
         ]),
         gradient("nap-2", {
@@ -725,6 +728,7 @@ describe("scenario replay", () => {
     const rec = recorder(ctx, "invalid-tool-call");
     const good = [
       row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday nap."),
+      row("nap-3", "nap", at("15:45"), at("16:00"), at("16:15"), "Afternoon nap."),
       row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime."),
     ];
 

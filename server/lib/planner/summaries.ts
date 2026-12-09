@@ -9,6 +9,9 @@ import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
 const NIGHT_STARTS_HOUR = 18;
 const NIGHT_ENDS_HOUR = 5;
 
+/** A finished sleep shorter than this is a failed attempt, not a sleep. */
+const MIN_SLEEP_MS = 20 * 60_000;
+
 export function isNightSleep(start: Date, timeZone: string): boolean {
   const { hour } = localParts(start, timeZone);
   return hour >= NIGHT_STARTS_HOUR || hour < NIGHT_ENDS_HOUR;
@@ -35,7 +38,12 @@ export function dayState(events: EventRow[], now: Date, timeZone: string): DaySt
     .sort(byStart);
   const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1) ?? null;
   const finished = sleeps.filter((sleep) => sleep.endAt !== null);
-  const lastFinished = [...finished].sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime()).at(-1);
+  // A sleep of a few minutes (a false start) does not restart the time awake.
+  const byEnd = [...finished].sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime());
+  const lastFinished =
+    byEnd
+      .filter((sleep) => sleep.endAt!.getTime() - sleep.startAt.getTime() >= MIN_SLEEP_MS)
+      .at(-1) ?? byEnd.at(-1);
 
   const dayStartSleep = [...finished]
     .reverse()
