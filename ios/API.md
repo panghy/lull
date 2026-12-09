@@ -14,7 +14,7 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 | Sign in | `POST /auth/apple` `{ identityToken, nonce?, authorizationCode?, timeZone? }` | The app reads `token` and `member.id`. |
 | Pull | `GET /sync?since=<cursor>&limit=500` | `{ family, baby, events, cursor, hasMore }`. |
 | Push | `POST /events` `{ events: [1 to 500] }` | `{ results: [{ id, status, event?, error? }] }`. |
-| Baby | `PATCH /baby` `{ name, birthDate, dueDate?, feedingTypes }` | `{ baby }`. Used by onboarding. `birthDate` and `dueDate` are calendar days (`YYYY-MM-DD`) in the phone's calendar; `feedingTypes` is any of `breast`, `formula`, `solids`. |
+| Baby | `PATCH /baby` `{ name, birthDate, dueDate, feedingTypes }` | `{ baby }`. Used by onboarding. `birthDate` and `dueDate` are calendar days (`YYYY-MM-DD`) in the phone's calendar; `feedingTypes` is any of `breast`, `formula`, `solids`. The app writes the dates with a Gregorian calendar in the phone's time zone, whatever calendar the phone uses, and sends `dueDate: null` when there is none (it clears a saved one). |
 | Edit | `PATCH /events/:id` `{ type, startAt, endAt, payload, updatedAt }` | `{ event }`; 404 `not_found` if the event is deleted or unknown, 409 `stale` with the stored `event`. |
 | Delete | `DELETE /events/:id?updatedAt=<time>` | `{ event }`; 404 unknown, 409 `stale` with the stored `event`. |
 | Register device | `PATCH /device` | `{ apnsToken, apnsEnvironment, platform, appBuild, toolManifest }`. |
@@ -135,7 +135,7 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 ### Onboarding
 
 The first-run flow after sign-in (spec section 7, no QR). The app keeps `onboardingPending` until it ends, so a phone
-that is killed half way starts again at the baby step, with the facts the server already has.
+that is killed half way starts again at the baby step, with the facts the server already has. Whether today's back-fill was written is saved, so it is never written twice, and an account that already has a sleep today is not filled.
 
 1. **Baby:** `PATCH /baby`.
 2. **Key:** `PUT /settings/key { key }`. The server checks it with OpenRouter. The app reads `400 invalid_key` as "not
@@ -156,7 +156,7 @@ that is killed half way starts again at the baby step, with the facts the server
 6. **First plan:** `POST /plan { reason: "onboarding" }` after the events are written (the request may take a minute).
    Without a plan (404, 409, no network, or a 200 with no `plan`) the flow still ends: Home shows the events, and the plan
    comes with the next pull or push answer. `update.replanAt` (one more model call is scheduled) is read but not acted on yet.
-7. **Notifications:** asked at the end, with a reason. Home never asks. Settings has a row for it.
+7. **Notifications:** asked at the end, with a reason. Home asks once, only for an account that did not go through onboarding (a reinstall, a second phone). Settings has a row for it.
 
 ### Decision choices
 

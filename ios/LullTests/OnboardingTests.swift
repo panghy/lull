@@ -64,7 +64,7 @@ import SwiftData
         XCTAssertEqual(Set(o.keys), ["name", "birthDate", "dueDate", "feedingTypes"])
         d.hasDueDate = false
         let o2 = try XCTUnwrap(try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(d.fields(calendar: cal))) as? [String: Any])
-        XCTAssertNil(o2["dueDate"], "no due date is left out")
+        XCTAssertTrue(o2["dueDate"] is NSNull, "no due date is sent as null, so a date saved earlier is cleared")
     }
 
     func testBirthDateIsTheCalendarDayEvenLateAtNight() {
@@ -555,6 +555,7 @@ import SwiftData
         let path = #filePath.replacingOccurrences(of: "LullTests/OnboardingTests.swift", with: "Lull/App/RootView.swift")
         let src = try String(contentsOfFile: path, encoding: .utf8)
         XCTAssertFalse(src.contains("requestPermission"), "onboarding asks, with a reason, at its end")
+        XCTAssertTrue(src.contains("shouldAskForNotifications"), "Home asks at most once, only for an account that skipped onboarding")
     }
 
     // MARK: What the planner needs (agreed with the planner agent)

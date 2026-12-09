@@ -4,7 +4,10 @@ import Observation
 /// What the parent types about the baby. Becomes the body of `PATCH /api/baby`.
 struct BabyDraft: Equatable {
     var name = ""
-    var birthDate: Date
+    /// Choosing a date (or the picker moving it) counts as choosing: the default is only a starting point,
+    /// and the plan depends on his age, so an untouched date must not pass silently.
+    var birthDate: Date { didSet { birthDateChosen = true } }
+    var birthDateChosen = false
     var hasDueDate = false
     var dueDate: Date
     /// `breast`, `formula`, `solids` (any mix; "both" is breast and formula).
@@ -19,9 +22,18 @@ struct BabyDraft: Equatable {
         dueDate = birthDate
     }
 
-    /// A calendar day as `YYYY-MM-DD`, in the phone's calendar (a birth at 11:50 pm is that day).
+    /// The Gregorian calendar in the phone's time zone. The server wants Gregorian `YYYY-MM-DD`: a Buddhist, Japanese,
+    /// Persian or Islamic phone calendar would write the year as 2569, 0008, 1405 or 1448.
+    static func gregorian(like calendar: Calendar) -> Calendar {
+        var g = Calendar(identifier: .gregorian)
+        g.timeZone = calendar.timeZone
+        g.locale = Locale(identifier: "en_US_POSIX")
+        return g
+    }
+
+    /// A calendar day as `YYYY-MM-DD`, Gregorian, in the phone's time zone (a birth at 11:50 pm is that day).
     static func day(_ d: Date, calendar: Calendar) -> String {
-        let p = calendar.dateComponents([.year, .month, .day], from: d)
+        let p = gregorian(like: calendar).dateComponents([.year, .month, .day], from: d)
         return String(format: "%04d-%02d-%02d", p.year ?? 1970, p.month ?? 1, p.day ?? 1)
     }
 
@@ -30,10 +42,13 @@ struct BabyDraft: Equatable {
                    dueDate: hasDueDate ? Self.day(dueDate, calendar: calendar) : nil, feedingTypes: feeding.sorted())
     }
 
-    func validationError(now: Date, calendar: Calendar) -> String? {
+    func validationError(now: Date, calendar phone: Calendar) -> String? {
+        let calendar = Self.gregorian(like: phone)
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if n.isEmpty { return "Add his name." }
-        if n.count > 100 { return "That name is too long." }
+        // The server counts UTF-16 units, not characters: 20 family emoji are 20 characters and over 100 units.
+        if n.utf16.count > 100 { return "That name is too long." }
+        if !birthDateChosen { return "Choose his birth date." }
         if calendar.startOfDay(for: birthDate) > calendar.startOfDay(for: now) { return "His birth date cannot be in the future." }
         if let limit = calendar.date(byAdding: .month, value: -Self.maxAgeMonths, to: now), birthDate < limit {
             return "Lull plans for babies up to \(Self.maxAgeMonths) months old."
@@ -64,16 +79,33 @@ struct BackfillDraft: Equatable {
     var freeText = ""
 
     init(now: Date, calendar: Calendar) {
+        // Just after midnight "today" has barely begun: last night is not over, so nothing is filled in for it.
+        includeNight = calendar.component(.hour, from: now) >= 6
         let seven = calendar.date(bySettingHour: 7, minute: 0, second: 0, of: now) ?? now
         wakeTime = seven <= now ? seven : now.addingTimeInterval(-30 * 60)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: wakeTime) ?? wakeTime.addingTimeInterval(-86_400)
         bedtime = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: yesterday) ?? yesterday
     }
 
+    static let maxNight: TimeInterval = 16 * 3600
+
+    /// The two time pickers show the hour and minute only, so they keep the day they had. Bedtime is the latest
+    /// moment with that time of day before the wake-up: 00:30 is after midnight the same morning, 19:30 is yesterday.
+    func settled(calendar: Calendar) -> BackfillDraft {
+        var s = self
+        let t = calendar.dateComponents([.hour, .minute], from: bedtime)
+        if var c = calendar.date(bySettingHour: t.hour ?? 0, minute: t.minute ?? 0, second: 0, of: wakeTime) {
+            if c >= wakeTime { c = calendar.date(byAdding: .day, value: -1, to: c) ?? c.addingTimeInterval(-86_400) }
+            s.bedtime = c
+        }
+        return s
+    }
+
     func validationError(now: Date, calendar: Calendar) -> String? {
         let slack: TimeInterval = 5 * 60
+        let wakeTime = settled(calendar: calendar).wakeTime
         if includeNight {
-            if bedtime >= wakeTime { return "Bedtime has to be before the wake-up." }
+            if wakeTime.timeIntervalSince(settled(calendar: calendar).bedtime) > Self.maxNight { return "A night is not longer than 16 hours. Check the bedtime." }
             if wakeTime > now.addingTimeInterval(slack) { return "The wake-up is in the future." }
         }
         let sorted = naps.sorted { $0.start < $1.start }
@@ -104,6 +136,8 @@ struct BackfillDraft: Equatable {
     let calendar: Calendar
     let now: () -> Date
     let requestNotifications: () async -> Bool
+    /// Signs the parent out (a wrong Apple ID): there is no other way out of onboarding.
+    let signOut: () async -> Void
     /// Sends the tool manifest to the server. The planner gives the model only the tools a device lists, so this
     /// goes first: before the questions and the plan.
     let registerDevice: () async -> Void
@@ -135,21 +169,24 @@ struct BackfillDraft: Equatable {
     var planSummary: String?
 
     init(store: AppStore, api: APIClient, calendar: Calendar = .current, now: @escaping () -> Date = { Date() },
-         requestNotifications: @escaping () async -> Bool, registerDevice: @escaping () async -> Void = {}) {
+         requestNotifications: @escaping () async -> Bool, registerDevice: @escaping () async -> Void = {},
+         signOut: @escaping () async -> Void = {}) {
+        let calendar = BabyDraft.gregorian(like: calendar)
         self.store = store; self.api = api; self.calendar = calendar; self.now = now
-        self.requestNotifications = requestNotifications; self.registerDevice = registerDevice
+        self.requestNotifications = requestNotifications; self.registerDevice = registerDevice; self.signOut = signOut
         baby = BabyDraft(now: now(), calendar: calendar)
         backfill = BackfillDraft(now: now(), calendar: calendar)
     }
 
     // MARK: Navigation
 
-    var canGoBack: Bool { [.key, .model, .backfill].contains(step) }
+    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) }
 
     func back() {
         switch step {
         case .key: step = .baby
         case .model: step = .key
+        case .questions: step = .model
         case .backfill: step = .model
         default: break
         }
@@ -192,16 +229,17 @@ struct BackfillDraft: Equatable {
     /// A returning install (killed mid-flow) starts again here, with what the server already has.
     func loadExistingBaby() async {
         guard let page = try? await api.sync(since: nil, limit: 1), let b = page.baby else { return }
-        if let n = b.name { baby.name = n }
-        if let d = b.birthDate, let date = Self.date(d, calendar: calendar) { baby.birthDate = date }
-        if let d = b.dueDate, let date = Self.date(d, calendar: calendar) { baby.hasDueDate = true; baby.dueDate = date }
-        if !b.feedingTypes.isEmpty { baby.feeding = Set(b.feedingTypes) }
+        // The answer can arrive after the parent has started typing: only empty fields are filled.
+        if baby.name.isEmpty, let n = b.name { baby.name = n }
+        if !baby.birthDateChosen, let d = b.birthDate, let date = Self.date(d, calendar: calendar) { baby.birthDate = date }
+        if !baby.hasDueDate, let d = b.dueDate, let date = Self.date(d, calendar: calendar) { baby.hasDueDate = true; baby.dueDate = date }
+        if baby.feeding.isEmpty, !b.feedingTypes.isEmpty { baby.feeding = Set(b.feedingTypes) }
     }
 
     static func date(_ ymd: String, calendar: Calendar) -> Date? {
         let p = ymd.split(separator: "-").compactMap { Int($0) }
         guard p.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12))
+        return BabyDraft.gregorian(like: calendar).date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12))
     }
 
     @discardableResult
@@ -234,6 +272,26 @@ struct BackfillDraft: Equatable {
     }
 
     // MARK: Key, model, reasoning
+
+    /// The server already has a key (after Back, or a restart): no need to paste it again.
+    var savedKeyMasked: String?
+
+    func checkSavedKey() async {
+        let epoch = store.currentEpoch
+        do {
+            let s = try await api.settings()
+            if let masked = s.keyMasked { settings = s; savedKeyMasked = masked }
+        } catch { _ = signedOutBy(error, epoch: epoch) } // a missing route or no connection: the field is needed
+    }
+
+    func useSavedKey() {
+        guard let s = settings else { return }
+        chosenModel = s.model
+        if ["low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+        error = nil; step = .model
+    }
+
+    func signOutFromOnboarding() async { await signOut() }
 
     @discardableResult
     func saveKey() async -> Bool {
@@ -295,6 +353,9 @@ struct BackfillDraft: Equatable {
 
     // MARK: Model questions
 
+    /// "Skip for now" while the model is still writing the questions: a late answer is ignored.
+    func skipQuestionsWhileWaiting() { questionsSkipped = true; busy = false }
+
     func loadQuestions() async {
         guard questionSet == nil, !questionsSkipped else { return }
         busy = true
@@ -303,6 +364,7 @@ struct BackfillDraft: Equatable {
         await registerDevice()
         do {
             var q = try await api.onboardingQuestions()
+            if questionsSkipped { return }
             if q.items.count > 6 { q.items = Array(q.items.prefix(6)) }
             if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = [] }
         } catch {
@@ -344,8 +406,9 @@ struct BackfillDraft: Equatable {
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
-            // The set expired, was replaced or is done already: nothing left to send.
-            if case .server(409, let body)? = error as? APIError, body.contains("question_closed") { step = .backfill; return true }
+            // The set expired, was replaced or is done already (409), or the route is missing (404): nothing to send.
+            if let e = error as? APIError, AppStore.isNotFound(e) { step = .backfill; return true }
+            if case .server(409, _)? = error as? APIError { step = .backfill; return true }
             self.error = "Your answers were not sent. Check your connection and try again."
             return false
         }
@@ -353,21 +416,29 @@ struct BackfillDraft: Equatable {
 
     func continueAfterSkippedQuestions() { step = .backfill }
 
+    /// The answers could not be sent: go on without them (the questions come again in chat).
+    func skipAnswers() { error = nil; step = .backfill }
+
     // MARK: Today
 
     /// Writes last night and today's naps as plain sleep events, through the normal queue. Once only.
     @discardableResult
     func writeBackfill() async -> Bool {
-        if backfillWritten { step = .plan; return true }
+        // Never twice: after a restart the flag is saved, and an account that already has a sleep today is not filled.
+        if backfillWritten || store.onboardingBackfillDone || todayHasASleep() {
+            backfillWritten = true; store.markBackfillDone(); step = .plan; return true
+        }
         if let problem = backfill.validationError(now: now(), calendar: calendar) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
         let crib: [String: JSONValue] = ["location": "crib"]
-        if backfill.includeNight { store.log(EventKind.sleep, start: backfill.bedtime, end: backfill.wakeTime, payload: crib) }
-        for n in backfill.naps.sorted(by: { $0.start < $1.start }) {
+        let day = backfill.settled(calendar: calendar)
+        if day.includeNight { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
+        for n in day.naps.sorted(by: { $0.start < $1.start }) {
             store.log(EventKind.sleep, start: n.start, end: n.stillAsleep ? nil : n.end, payload: crib)
         }
         backfillWritten = true
+        store.markBackfillDone()
         await store.flush()
         let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !line.isEmpty { await store.send(line) } // a chat route that is not built yet answers calmly
@@ -375,15 +446,32 @@ struct BackfillDraft: Equatable {
         return true
     }
 
+    /// Today is already in the log (this account, or an earlier run of this flow).
+    private func todayHasASleep() -> Bool {
+        let t = now()
+        return store.events.contains { e in
+            e.type == EventKind.sleep && (calendar.isDate(e.start, inSameDayAs: t) || (e.end.map { calendar.isDate($0, inSameDayAs: t) } ?? false))
+        }
+    }
+
+    var backfillAlreadyDone: Bool { backfillWritten || store.onboardingBackfillDone }
+
     // MARK: First plan
 
+    private var planSkipped = false
+
+    /// "Skip for now" while the plan is being made: Home shows it when it arrives.
+    func skipPlanWhileWaiting() { planSkipped = true; planState = .notReady }
+
     func makePlan() async {
-        planState = .working; error = nil
+        planState = .working; error = nil; planSkipped = false
         let epoch = store.currentEpoch
         await registerDevice()
         do {
             let u = try await api.requestPlan(reason: "onboarding")
+            guard store.currentEpoch == epoch else { planState = .notReady; return } // signed out meanwhile
             store.applyPlanUpdate(u)
+            if planSkipped { return }
             if store.plan?.rows.isEmpty == false { planSummary = summary(); planState = .ready } else { planState = .notReady }
         } catch {
             // Not built yet, no key, the model failed, no connection: Home shows the events and the plan comes later.
@@ -405,6 +493,8 @@ struct BackfillDraft: Equatable {
     // MARK: The end
 
     func finish(allowNotifications: Bool) async {
+        // Asked here (or declined here): Home does not ask again.
+        store.markNotificationPromptDone()
         if allowNotifications { _ = await requestNotifications() }
         store.finishOnboarding()
     }

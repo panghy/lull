@@ -50,6 +50,8 @@ final class MockAPIClient: APIClient {
     var onSnapshot: (() async -> Void)?
     var onSend: (() async -> Void)?
     var onSettings: (() async -> Void)?
+    var onQuestions: (() async -> Void)?
+    var onPlan: (() async -> Void)?
     /// The next PUT is stored by the server, then fails with this error (the response was lost).
     var putStoredThenFail: APIError?
     /// Events pushed so far, over all pushes.
@@ -438,6 +440,7 @@ final class MockAPIClient: APIClient {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list ask_question@1."}}"#)
         }
         guard key != nil else { throw APIError.server(409, #"{"error":{"code":"no_key","message":"Add an OpenRouter key first."}}"#) }
+        if let onQuestions { await onQuestions() }
         let t = clock()
         return QuestionDTO(id: Self.onboardingSetID, items: [
             QuestionItem(id: "oq-1a", text: "What time does he usually wake up?", options: ["Before 6:30", "6:30 to 7:30", "After 7:30"], allowText: true),
@@ -453,6 +456,7 @@ final class MockAPIClient: APIClient {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@1."}}"#)
         }
         planReasons.append(reason)
+        if let onPlan { await onPlan() }
         let t = clock()
         let nap = t.addingTimeInterval(100 * 60)
         let bed = max(at(19, 10), t.addingTimeInterval(5 * 3600))

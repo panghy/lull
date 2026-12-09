@@ -113,6 +113,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "birthDateChoose")
         tap(app, "feeding.breast")
         tap(app, "babyContinue")
         // Key
@@ -152,6 +153,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "birthDateChoose")
         tap(app, "feeding.formula")
         tap(app, "babyContinue")
         let key = app.secureTextFields["keyField"]

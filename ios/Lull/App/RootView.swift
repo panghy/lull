@@ -35,9 +35,15 @@ struct RootView: View {
 
     private func requestPush() async {
         if AppEnvironment.shared.isMock { return }
-        // Home never asks: onboarding asks, with a reason, at its end (and Settings can later).
-        // If it was allowed, make sure this install has a push token.
-        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        // Onboarding asks, with a reason, at its end. Home asks only once, for an account that did not go through
+        // onboarding (a reinstall, a second phone). If it was allowed, make sure this install has a push token.
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        if store.shouldAskForNotifications(status: status), !store.onboardingPending {
+            store.markNotificationPromptDone()
+            _ = await AppEnvironment.shared.requestNotificationPermission()
+            return
+        }
+        switch status {
         case .authorized, .provisional, .ephemeral: UIApplication.shared.registerForRemoteNotifications()
         default: break
         }

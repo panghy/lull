@@ -8,7 +8,8 @@ struct OnboardingView: View {
         let store = env.store, registrar = env.registrar
         _model = State(initialValue: OnboardingModel(store: store, api: env.api, now: { store.now },
                                                      requestNotifications: { await env.requestNotificationPermission() },
-                                                     registerDevice: { await registrar.registerManifest() }))
+                                                     registerDevice: { await registrar.registerManifest() },
+                                                     signOut: { _ = await env.endSession(deleteAccount: false, force: true) }))
     }
 
     var body: some View {
@@ -105,7 +106,14 @@ private struct BabyStep: View {
     var body: some View {
         StepTitle(title: "Tell me about him", subtitle: "A few facts, so the plan fits his age.")
         Field { TextField("His name", text: $model.baby.name).textContentType(.givenName).accessibilityIdentifier("babyName") }
-        Field { DatePicker("Birth date", selection: $model.baby.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate") }
+        if model.baby.birthDateChosen {
+            Field { DatePicker("Birth date", selection: $model.baby.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate") }
+        } else {
+            // The plan depends on his age: the date is chosen, not left at a default.
+            Button { model.baby.birthDateChosen = true } label: {
+                Field { HStack { Text("Birth date"); Spacer(); Text("Choose").foregroundStyle(Theme.lavender) } }
+            }.buttonStyle(.plain).accessibilityIdentifier("birthDateChoose")
+        }
         Field {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("He was born early", isOn: $model.baby.hasDueDate).accessibilityIdentifier("hasDueDate")
@@ -131,6 +139,8 @@ private struct BabyStep: View {
         }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "babyContinue") { Task { await model.saveBaby() } }
+        Button("Not you? Sign out") { Task { await model.signOutFromOnboarding() } }
+            .font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("onboardingSignOut")
     }
 }
 
@@ -147,10 +157,15 @@ private struct KeyStep: View {
         Text("The key is kept on Lull's server, encrypted. It is never stored on this phone.")
             .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         ErrorLine(text: model.error)
-        PrimaryButton(title: "Check key", busy: model.busy, id: "keyCheck") { Task { await model.saveKey() } }
+        if let masked = model.savedKeyMasked {
+            // The server already has a key (after Back, or a restart): no need to paste it again.
+            PrimaryButton(title: "Use the saved key (\(masked))", id: "keyUseSaved") { model.useSavedKey() }
+        }
+        PrimaryButton(title: "Check key", busy: model.busy, id: "keyCheck", filled: model.savedKeyMasked == nil) { Task { await model.saveKey() } }
         if model.canSkipForNow {
             PrimaryButton(title: "Go on without a key", id: "keySkip", filled: false) { model.skipForNow() }
         }
+        Color.clear.frame(height: 0).task { await model.checkSavedKey() }
     }
 }
 
@@ -210,10 +225,14 @@ private struct QuestionsStep: View {
             } else if model.questionsAnswered {
                 StepTitle(title: "Thank you", subtitle: "Sending your answers…")
                 ErrorLine(text: model.error)
-                if model.error != nil { PrimaryButton(title: "Try again", busy: model.busy, id: "questionsRetry") { Task { await model.submitAnswers() } } }
+                if model.error != nil || !model.busy {
+                    PrimaryButton(title: "Try again", busy: model.busy, id: "questionsRetry") { Task { await model.submitAnswers() } }
+                    PrimaryButton(title: "Continue without sending", id: "questionsSkip", filled: false) { model.skipAnswers() }
+                }
             } else {
                 StepTitle(title: "A few questions", subtitle: "Lull is thinking of questions for him…")
                 ProgressView().accessibilityIdentifier("questionsLoading")
+                PrimaryButton(title: "Skip for now", id: "questionsLoadingSkip", filled: false) { model.skipQuestionsWhileWaiting() }
             }
         }
         .task { await model.loadQuestions() }
@@ -226,6 +245,10 @@ private struct BackfillStep: View {
     var body: some View {
         StepTitle(title: "What has happened today?", subtitle: "Last night and today's naps, so the first plan starts from the real day.")
             .accessibilityIdentifier("backfillTitle")
+        if model.backfillAlreadyDone {
+            Text("Today is already saved. Nothing is added twice.").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("backfillDone")
+            PrimaryButton(title: "Continue", id: "backfillContinue") { Task { await model.writeBackfill() } }
+        } else {
         Field {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Add last night", isOn: $model.backfill.includeNight).accessibilityIdentifier("includeNight")
@@ -256,6 +279,7 @@ private struct BackfillStep: View {
         Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue") { Task { await model.writeBackfill() } }
+        }
     }
 }
 
@@ -267,6 +291,7 @@ private struct PlanStep: View {
             case .idle, .working:
                 StepTitle(title: "Making his first plan", subtitle: "This can take up to a minute.")
                 ProgressView().accessibilityIdentifier("planWorking")
+                PrimaryButton(title: "Skip for now", id: "planSkip", filled: false) { model.skipPlanWhileWaiting() }
             case .ready:
                 StepTitle(title: "Your first plan is ready", subtitle: model.planSummary)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("planReady")

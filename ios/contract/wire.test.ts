@@ -48,6 +48,11 @@ describe.skipIf(!wire)("what the iOS app sends", () => {
     }
   });
 
+  it("clears a due date with null", () => {
+    const parsed = babyPatchSchema.safeParse({ name: "Mika", birthDate: "2026-10-01", dueDate: null, feedingTypes: ["breast"] });
+    expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+  });
+
   it("sends lower-case ids and times with milliseconds", () => {
     for (const e of wire.events) {
       expect(e.id).toBe(e.id.toLowerCase());

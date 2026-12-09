@@ -421,7 +421,7 @@ struct BabyDTO: Codable, Equatable, Hashable {
     }
 }
 
-/// Body of `PATCH /api/baby`. `dueDate` is left out when there is none.
+/// Body of `PATCH /api/baby`. `dueDate` is null when there is none.
 struct BabyFields: Encodable, Equatable {
     var name: String
     var birthDate: String
@@ -432,7 +432,8 @@ struct BabyFields: Encodable, Equatable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(birthDate, forKey: .birthDate)
-        try c.encodeIfPresent(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
+        // Null clears a due date saved earlier; the server's schema takes it.
+        try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
     }
 }
 
