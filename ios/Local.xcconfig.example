@@ -1,2 +1,0 @@
-// Copy to Local.xcconfig (gitignored) and set your team for device builds.
-DEVELOPMENT_TEAM = XXXXXXXXXX

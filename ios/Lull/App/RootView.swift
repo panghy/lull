@@ -5,7 +5,15 @@ struct RootView: View {
     @Bindable var store: AppStore
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.scenePhase) private var scenePhase
-    @State private var sheet: Sheet? = ProcessInfo.processInfo.environment["LULL_SHEET"].flatMap(Sheet.init(rawValue:))
+    @State private var sheet: Sheet? = RootView.testSheet
+
+    private static var testSheet: Sheet? {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULL_SHEET"].flatMap(Sheet.init(rawValue:))
+        #else
+        nil
+        #endif
+    }
 
     enum Sheet: String, Identifiable { case log, chat, settings, list; var id: String { rawValue } }
 

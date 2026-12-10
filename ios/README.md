@@ -13,7 +13,6 @@ The iPhone app: Swift 6, SwiftUI, SwiftData. Minimum iOS 26.
 
 ```bash
 cd ios
-cp Local.xcconfig.example Local.xcconfig   # set DEVELOPMENT_TEAM for device builds
 xcodegen generate
 xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
 ```
@@ -27,6 +26,17 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
 sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
+
+## Upload to TestFlight (Xcode Organizer)
+
+Prerequisites: Xcode 26 or later, XcodeGen (`brew install xcodegen`), and the developer account signed in to Xcode.
+
+1. `cd ios && xcodegen generate`, then open `Lull.xcodeproj`. The team (6947A73B2N), the bundle id and automatic signing are in `project.yml`; Xcode must be signed in to the developer account (Settings > Accounts).
+2. Pick the Lull scheme and "Any iOS Device (arm64)", then Product > Archive. Archive uses the Release configuration: push `production`, no mock server, `https://lull.family/api`.
+3. In the Organizer (Window > Organizer > Archives): Distribute App > TestFlight & App Store > Distribute (upload). Let Xcode manage signing (it sets `aps-environment` production when it re-signs for distribution). Check the build number shown in the Organizer before you upload.
+4. The build appears in App Store Connect > TestFlight after processing; add it to the internal group "Family".
+
+The version is `MARKETING_VERSION` (1.0) in `project.yml`. The build number is set automatically when a Release build runs (UTC time, `yymmddHHMM`), so every archive is unique and rising. The Debug build is not touched.
 
 ## Check against the server's own schemas
 
