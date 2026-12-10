@@ -10,6 +10,7 @@ import {
   linkOpenSleep,
   promptPoints,
   shiftPlan,
+  untieFailedStarts,
 } from "./plans";
 import type { LadderStep, PlanRow } from "./types";
 
@@ -217,6 +218,54 @@ describe("the put-down zone of a sleep that has started", () => {
 
     expect(endPutDownOfStarted(PLAN)).toBe(PLAN);
     expect(endPutDownOfStarted(done)).toBe(done);
+  });
+});
+
+describe("the row of a false start", () => {
+  // nap-2 as it is while he sleeps: tied, the put-down zone gone.
+  const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+  const tied: PlanRow = { ...PLAN[0]!, sleepEventId: "s1", gradient: wakeZone };
+  const failed = new Map([["s1", new Date(t("12:40"))]]);
+
+  it("goes back to what it was before it was tied", () => {
+    const rows = [tied, PLAN[1]!];
+
+    const untied = untieFailedStarts(rows, failed, [[tied, PLAN[1]!], PLAN]);
+
+    expect(untied[0]).toBe(PLAN[0]);
+    expect(untied[1]).toBe(PLAN[1]);
+  });
+
+  it("takes the newest plan in which the row was free", () => {
+    const moved: PlanRow = { ...PLAN[0]!, why: "Moved a little." };
+
+    const untied = untieFailedStarts([tied], failed, [[tied], [moved], PLAN]);
+
+    expect(untied[0]).toBe(moved);
+  });
+
+  it("does not take a row of the same name from hours away", () => {
+    const yesterday = [row("nap-2", "nap", t("12:45", 7))];
+    const morning = [row("nap-2", "nap", t("08:00"))];
+
+    expect(untieFailedStarts([tied], failed, [[tied], yesterday])).toEqual([tied]);
+    expect(untieFailedStarts([tied], failed, [[tied], morning])).toEqual([tied]);
+  });
+
+  it("leaves a row that was never free, and a row of another kind", () => {
+    const rows = [tied];
+
+    expect(untieFailedStarts(rows, failed, [[tied]])).toBe(rows);
+    expect(untieFailedStarts(rows, failed, [])).toBe(rows);
+    expect(untieFailedStarts(rows, failed, [[{ ...PLAN[0]!, kind: "bedtime" }]])).toBe(rows);
+  });
+
+  it("leaves the rows of sleeps that were no false start", () => {
+    const rows = [tied, PLAN[1]!];
+
+    expect(untieFailedStarts(rows, new Map(), [PLAN])).toBe(rows);
+    expect(untieFailedStarts(rows, new Map([["other", new Date(t("12:40"))]]), [PLAN])).toBe(rows);
+    expect(untieFailedStarts(PLAN, failed, [PLAN])).toBe(PLAN);
   });
 });
 
