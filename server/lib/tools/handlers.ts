@@ -557,11 +557,38 @@ export async function runTool(
   }
 }
 
-/** Parses a call's arguments: JSON first, then the tool's schema. */
+/**
+ * Takes one extra pair of quotes off text values: `"\"feeding\""` becomes `"feeding"`. Some
+ * models now and then write a value as a JSON string inside the string.
+ */
+function unquoted(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
+    try {
+      const inner: unknown = JSON.parse(value);
+      return typeof inner === "string" ? inner : value;
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) return value.map(unquoted);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, unquoted(item)]));
+  }
+  return value;
+}
+
+/**
+ * Parses a call's arguments: JSON first, then the tool's schema.
+ *
+ * A call that fails only because a value came in an extra pair of quotes is accepted without
+ * them (`unquoted: true`), so it does not cost a repair turn. Quotes in a call that is valid as
+ * it is are never touched.
+ */
 export function parseArguments(
   name: ToolName,
   raw: string,
-): { ok: true; args: unknown } | { ok: false; error: string } {
+): { ok: true; args: unknown; unquoted?: true } | { ok: false; error: string } {
   let value: unknown;
   try {
     value = raw.trim() === "" ? {} : JSON.parse(raw);
@@ -569,6 +596,9 @@ export function parseArguments(
     return { ok: false, error: "The arguments are not valid JSON." };
   }
   const parsed = TOOL_ARGS[name].safeParse(value);
-  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
-  return { ok: true, args: parsed.data };
+  if (parsed.success) return { ok: true, args: parsed.data };
+  const second = TOOL_ARGS[name].safeParse(unquoted(value));
+  if (second.success) return { ok: true, args: second.data, unquoted: true };
+  // The problems that are left without the quotes are the real ones.
+  return { ok: false, error: describeIssues(second.error) };
 }

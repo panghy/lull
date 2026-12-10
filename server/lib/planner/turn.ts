@@ -378,6 +378,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (name === "update_plan") draft.planAttempted = true;
       const parsed = parseArguments(name, call.function.arguments);
       if (!parsed.ok) return { refused: parsed.error, name };
+      if (parsed.unquoted) validation.push(`${name}: unquoted`);
       if (findUnstorableText(parsed.args) !== undefined) {
         return {
           refused: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
