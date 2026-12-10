@@ -200,6 +200,17 @@ describe("the put-down zone of a sleep that has started", () => {
     expect(rows.slice(1)).toEqual(PLAN.slice(1));
   });
 
+  it("leaves the zone of a sleep that has not started, next to one that has", () => {
+    const bedtime = row("bedtime", "bedtime", t("19:15"), {
+      gradient: { idealDown: t("19:05"), mustDownBy: t("19:40"), ladder: [] },
+    });
+
+    const rows = endPutDownOfStarted([{ ...PLAN[0]!, sleepEventId: "s1" }, bedtime]);
+
+    expect(rows[0]!.gradient).not.toHaveProperty("mustDownBy");
+    expect(rows[1]).toBe(bedtime);
+  });
+
   it("returns the rows themselves when there is nothing to take off", () => {
     const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
     const done = [{ ...PLAN[0]!, sleepEventId: "s1", gradient: wakeZone }, PLAN[1]!];
@@ -325,7 +336,12 @@ describe("carrying gradients to a new plan", () => {
   it("moves the zones with a row that starts in the new plan", () => {
     const next = [row("nap-2", "nap", t("12:52"), { sleepEventId: "s1" })];
 
-    expect(carryGradients(next, PLAN)[0]!.gradient).toMatchObject({ shouldWakeBy: t("14:22") });
+    // The wake zone moves with the row. The put-down zone is over: it is not carried.
+    expect(carryGradients(next, PLAN)[0]!.gradient).toEqual({
+      canWakeFrom: t("13:52"),
+      shouldWakeBy: t("14:22"),
+      ladder: [],
+    });
   });
 
   it("carries nothing from a row that belonged to another sleep", () => {
