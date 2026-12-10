@@ -60,6 +60,7 @@ import {
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
 import {
+  endPutDownOfStarted,
   insertPlan,
   lastModelRows,
   latestPlanRow,
@@ -532,6 +533,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       note = context.plan.note;
     }
   }
+
+  // Whichever way the rows were made: a sleep that has started has no put-down zone.
+  if (planRows) planRows = endPutDownOfStarted(planRows);
 
   const isPlanTurn = input.purpose === "plan";
   const toFix = problemToFix(failure, model);

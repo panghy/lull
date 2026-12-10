@@ -248,7 +248,7 @@ The server pushes four alerts from the plan (spec 8.1), also while the app is cl
 
 | Kind | Point of the plan | Level | Category | Buttons in the app |
 |---|---|---|---|---|
-| `must_put_down` | `gradient.mustDownBy` | act | `PUT_DOWN` | Putting down, 10 more min, He's not tired |
+| `must_put_down` | `gradient.mustDownBy` of a row that is not tied to a sleep | act | `PUT_DOWN` | Putting down, 10 more min, He's not tired |
 | `should_wake` | `gradient.shouldWakeBy` | attention | `WAKE` | Waking now, 10 more min, Let him sleep |
 | `must_wake` | `gradient.mustWakeBy` | act | `WAKE` | Waking now, 10 more min, Let him sleep |
 | `dream_feed` | `likely` of the `dream_feed` row | attention | `DREAM_FEED` | Feeding, Skip |
@@ -413,7 +413,7 @@ and inside a chat turn.
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
 | `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml, for a feed row. Not a single number. |
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
-| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more, so no "put him down" prompt comes from it. The app picks the ladder step by minutes asleep, without waiting for the model. |
+| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
 | `statusLine` | The model's one line for the Home status card. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
@@ -431,7 +431,7 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 | An event is stored, edited or deleted | A re-plan inside the request. The answer carries the new plan. A push that changes nothing calls nothing. |
 | More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
 | `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
-| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it logged or deleted an event, moved one in time, changed its type or saved a fact, and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A turn that only corrected the details of an event ("130 ml, not 120") gets none: it has answered already. A re-plan that was already waiting for an event stays scheduled. |
+| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it logged or deleted an event, moved one in time, changed its type, changed a status, or saved a fact about the day with a new value, and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A turn that only corrected the details of another event ("130 ml, not 120"), saved a fact with the value it had, or saved `question_preference`, gets none: it has answered already. A re-plan that was already waiting for an event stays scheduled. |
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
@@ -773,7 +773,8 @@ What it does:
    summary says how many calls were estimated (`costUsd.estimatedCalls`, and a note).
 
 It refuses to start with `TEST_DATABASE_URL` set: a live run puts a real key into its
-database, so it uses the in-process one, which is gone when the run ends.
+database, so it uses the in-process one, which is gone when the run ends. A new live test
+starts with `setupLiveApi()` instead of `setupApi()`, which holds that refusal.
 
 It writes three files, again after every step, so a run that is cut off keeps what it has:
 

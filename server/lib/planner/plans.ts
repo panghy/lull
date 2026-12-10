@@ -149,6 +149,22 @@ export function withoutPutDownZone(gradient: Gradient): Gradient {
 }
 
 /**
+ * Takes the put-down zone off every row that is tied to a sleep. Every plan goes through this
+ * just before it is saved, whichever way its rows were made: the time-shift starts again from
+ * the model's last plan, and that plan may still have the zone.
+ *
+ * Returns `rows` itself when there is nothing to take off.
+ */
+export function endPutDownOfStarted(rows: PlanRow[]): PlanRow[] {
+  if (!rows.some((row) => row.sleepEventId && hasPutDownZone(row.gradient))) return rows;
+  return rows.map((row) =>
+    row.sleepEventId && hasPutDownZone(row.gradient)
+      ? { ...row, gradient: withoutPutDownZone(row.gradient!) }
+      : row,
+  );
+}
+
+/**
  * `earliest`, `likely` and `latest` say when a sleep starts. Once it has started that is no
  * longer a plan, so for the sleep in progress the model's values are not taken: the row keeps
  * the times it was planned with, and a sleep that had no row gets the time he fell asleep.

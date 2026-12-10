@@ -12,16 +12,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { setupApi } from "../harness";
-
 import { prdDay } from "./prd-day";
-import { liveTimeoutMs, readLiveEnv, refuseSharedDatabase, runLive } from "./runner";
-
-// Before `setupApi` opens a database: a live run never uses a shared one.
-refuseSharedDatabase(process.env);
+import { liveTimeoutMs, readLiveEnv, runLive, setupLiveApi } from "./runner";
 
 describe("live run", () => {
-  const ctx = setupApi();
+  // Refuses a shared database (TEST_DATABASE_URL) before one is opened.
+  const ctx = setupLiveApi();
 
   // Long enough for every call the cap allows (LIVE_MAX_CALLS) to take its full 30 s.
   it("plays the PRD day with a real model", { timeout: liveTimeoutMs(process.env) }, async () => {

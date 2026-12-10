@@ -46,7 +46,7 @@ import { updateJson } from "@/lib/planner/update";
 import { REASONING_LEVELS } from "@/lib/settings";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
-import { request, type ApiResponse, type ApiTestContext } from "../harness";
+import { request, setupApi, type ApiResponse, type ApiTestContext } from "../harness";
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -106,6 +106,15 @@ export function refuseSharedDatabase(env: Env): void {
       "Unset TEST_DATABASE_URL: a live run uses its own in-process database, never a shared one.",
     );
   }
+}
+
+/**
+ * The set-up of a live test: `setupApi`, after the refusal of a shared database. Every live
+ * test starts with this, so none can leave the refusal out.
+ */
+export function setupLiveApi(env: Env = process.env): ApiTestContext {
+  refuseSharedDatabase(env);
+  return setupApi();
 }
 
 /**
@@ -1262,13 +1271,23 @@ export class LiveRun {
                 .join("; ")
             : "";
           // The window is when the sleep was planned to start. For the sleep in progress the
-          // real start is shown next to it.
-          const asleep =
+          // real start is shown next to it, or alone when the sleep had no planned window (its
+          // three times are then the start itself).
+          const planned = `${this.hhmm(row.earliest)}–${this.hhmm(row.latest)}`;
+          const start =
             step.openSleep && row.sleepEventId === step.openSleep.id
-              ? ` (asleep since ${this.hhmm(step.openSleep.startAt)})`
-              : "";
+              ? step.openSleep.startAt
+              : undefined;
+          const noWindow =
+            start !== undefined &&
+            [row.earliest, row.latest].every((time) => Date.parse(time) === Date.parse(start));
+          const window = !start
+            ? planned
+            : noWindow
+              ? `asleep since ${this.hhmm(start)}`
+              : `${planned} (asleep since ${this.hhmm(start)})`;
           lines.push(
-            `| ${row.id} | ${row.kind} | ${this.hhmm(row.likely)} | ${this.hhmm(row.earliest)}–${this.hhmm(row.latest)}${asleep} | ${zones} | ${String(row.why ?? "").replaceAll("|", "/")} |`,
+            `| ${row.id} | ${row.kind} | ${this.hhmm(row.likely)} | ${window} | ${zones} | ${String(row.why ?? "").replaceAll("|", "/")} |`,
           );
         }
         lines.push("");

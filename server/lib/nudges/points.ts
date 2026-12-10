@@ -87,7 +87,9 @@ export function planPoints(rows: PlanRowTimes[]): PlanPoint[] {
       add("dream_feed", row.likely, row.id);
       continue;
     }
-    add("must_put_down", row.mustDownBy, row.id);
+    // A row tied to a sleep has started: "put him down" has nothing to say for it, whatever
+    // the stored plan still holds.
+    if (!row.sleepEventId) add("must_put_down", row.mustDownBy, row.id);
     add("should_wake", row.shouldWakeBy, row.id);
     add("must_wake", row.mustWakeBy, row.id);
   }

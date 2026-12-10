@@ -60,8 +60,8 @@ export interface TurnDraft {
   factsSaved: string[];
   /**
    * The model changed something the plan is made from: it logged or deleted an event, moved
-   * an event in time or changed its type, or saved a fact. Changing only the details of an
-   * event (130 ml, not 120) does not count.
+   * an event in time, changed its type, changed a status, or saved a fact about the day with
+   * a new value. Changing only the details of another event (130 ml, not 120) does not count.
    */
   planMayChange: boolean;
 }
@@ -88,7 +88,9 @@ function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | u
   if (id === undefined) return undefined;
   const known =
     draft.events.get(id) ?? draft.context.events.find((candidate) => candidate.id === id);
-  if (!known || known.type !== "sleep") return `sleepEventId: ${id} is not a logged sleep event`;
+  if (!known || known.type !== "sleep" || known.deletedAt !== null) {
+    return `sleepEventId: ${id} is not a logged sleep event`;
+  }
   return undefined;
 }
 
@@ -308,11 +310,18 @@ function askQuestion(draft: TurnDraft, args: ToolArgs<"ask_question">): ToolOutc
   return done({ asked: true, note: "The parent answers later. Do not wait for it in this turn." });
 }
 
+/** Facts about how Lull talks to the parent. The plan is not made from them. */
+const FACTS_NOT_ABOUT_THE_DAY = new Set(["question_preference"]);
+
 async function setProfileFact(
   draft: TurnDraft,
   args: ToolArgs<"set_profile_fact">,
 ): Promise<ToolOutcome> {
   const source = draft.purpose === "onboarding_answers" ? "onboarding" : "model";
+  const [before] = await draft.db
+    .select({ value: profileFact.value })
+    .from(profileFact)
+    .where(and(eq(profileFact.babyId, draft.context.baby.id), eq(profileFact.key, args.key)));
   await draft.db
     .insert(profileFact)
     .values({
@@ -327,7 +336,9 @@ async function setProfileFact(
       set: { value: args.value, source, updatedAt: draft.context.now },
     });
   draft.factsSaved.push(args.key);
-  draft.planMayChange = true;
+  // A fact with the value it had, or one about how Lull talks, moves no plan.
+  const same = before !== undefined && JSON.stringify(before.value) === JSON.stringify(args.value);
+  if (!same && !FACTS_NOT_ABOUT_THE_DAY.has(args.key)) draft.planMayChange = true;
   return done({ saved: true });
 }
 
@@ -455,8 +466,10 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       draft.context.now,
     );
     draft.events.set(eventId, updated);
+    // A status loosens the plan by what its details say, so any change to one counts.
     if (
       updated.type !== old.type ||
+      updated.type === "status" ||
       updated.startAt.getTime() !== old.startAt.getTime() ||
       updated.endAt?.getTime() !== old.endAt?.getTime()
     ) {

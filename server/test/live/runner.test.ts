@@ -155,11 +155,11 @@ describe("the live runner", () => {
     expect(summary.steps.deferred).toBe(0);
 
     // The window of a row is when the sleep was planned to start. The first nap had no row
-    // before he fell asleep, so there is no window to show; the catnap had one.
+    // before he fell asleep, so there is no window to show; the night had one.
     const windows = read("timeline.md");
     expect(windows).toContain("| asleep since 15:10 |");
     expect(windows).not.toContain("15:10–15:10");
-    expect(windows).toMatch(/\| \d\d:\d\d–\d\d:\d\d \(asleep since 17:02\) \|/);
+    expect(windows).toMatch(/\| \d\d:\d\d–\d\d:\d\d \(asleep since 19:15\) \|/);
 
     // The numbers are those of the calls that really went out.
     const sent = ctx.openrouter.chats;
