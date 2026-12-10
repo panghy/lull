@@ -24,8 +24,8 @@
 	<false/>
 	<key>UIAppFonts</key>
 	<array>
-		<string>Fonts/Fraunces.ttf</string>
-		<string>Fonts/Inter.ttf</string>
+		<string>Fraunces.ttf</string>
+		<string>Inter.ttf</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

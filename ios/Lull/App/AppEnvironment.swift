@@ -17,7 +17,12 @@ final class AppEnvironment {
     let registrar: DeviceRegistrar
 
     private init() {
+        // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
+        #if DEBUG
         let env = ProcessInfo.processInfo.environment
+        #else
+        let env: [String: String] = [:]
+        #endif
         // The mock server exists only in debug builds: a release build always talks to lull.family.
         #if DEBUG
         isMock = env["LULL_MOCK"] == "1"
