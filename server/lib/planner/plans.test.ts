@@ -4,6 +4,7 @@ import type { EventRow } from "../serialize";
 
 import {
   carryGradients,
+  endPutDownOfStarted,
   keepPlannedStart,
   ladderStep,
   linkOpenSleep,
@@ -181,6 +182,30 @@ describe("linking a sleep to its row", () => {
     const rows = [row("dream-feed", "dream_feed", t("22:30"))];
 
     expect(linkOpenSleep(rows, ev("sleep", t("22:30"), null))).toBe(rows);
+  });
+});
+
+describe("the put-down zone of a sleep that has started", () => {
+  it("goes from every row that is tied to a sleep, whoever tied it", () => {
+    const started = [{ ...PLAN[0]!, sleepEventId: "s1" }, PLAN[1]!, PLAN[2]!];
+
+    const rows = endPutDownOfStarted(started);
+
+    expect(rows[0]!.gradient).toEqual({
+      canWakeFrom: PLAN[0]!.gradient!.canWakeFrom,
+      shouldWakeBy: PLAN[0]!.gradient!.shouldWakeBy,
+      ladder: [],
+    });
+    expect(rows[0]).toMatchObject({ id: "nap-2", sleepEventId: "s1", likely: PLAN[0]!.likely });
+    expect(rows.slice(1)).toEqual(PLAN.slice(1));
+  });
+
+  it("returns the rows themselves when there is nothing to take off", () => {
+    const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+    const done = [{ ...PLAN[0]!, sleepEventId: "s1", gradient: wakeZone }, PLAN[1]!];
+
+    expect(endPutDownOfStarted(PLAN)).toBe(PLAN);
+    expect(endPutDownOfStarted(done)).toBe(done);
   });
 });
 

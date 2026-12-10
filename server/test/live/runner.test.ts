@@ -13,7 +13,14 @@ import { request, setupApi } from "../harness";
 import { calls, say, tool, VALID_KEY, type ChatCall, type Step } from "../openrouter-mock";
 
 import { prdDay } from "./prd-day";
-import { LiveSetupError, liveTimeoutMs, readLiveEnv, runLive, type LiveOptions } from "./runner";
+import {
+  LiveSetupError,
+  liveTimeoutMs,
+  readLiveEnv,
+  runLive,
+  setupLiveApi,
+  type LiveOptions,
+} from "./runner";
 
 const MINUTE = 60_000;
 
@@ -146,6 +153,13 @@ describe("the live runner", () => {
     expect(summary.steps.skipped).toBe(0);
     // The chat turn fixes an amount and says so: no re-plan follows it to say it again.
     expect(summary.steps.deferred).toBe(0);
+
+    // The window of a row is when the sleep was planned to start. The first nap had no row
+    // before he fell asleep, so there is no window to show; the catnap had one.
+    const windows = read("timeline.md");
+    expect(windows).toContain("| asleep since 15:10 |");
+    expect(windows).not.toContain("15:10–15:10");
+    expect(windows).toMatch(/\| \d\d:\d\d–\d\d:\d\d \(asleep since 17:02\) \|/);
 
     // The numbers are those of the calls that really went out.
     const sent = ctx.openrouter.chats;
@@ -594,6 +608,15 @@ describe("the settings of a live run", () => {
     ],
   ])("refuses %j", (env, message) => {
     expect(() => readLiveEnv(env)).toThrow(new LiveSetupError(message));
+  });
+
+  it("refuses a shared database where a live test sets itself up", () => {
+    // Review of #10, O4: every live test starts with setupLiveApi, so none can forget it.
+    expect(() =>
+      setupLiveApi({ TEST_DATABASE_URL: "postgres://postgres@localhost/postgres" }),
+    ).toThrow(
+      "Unset TEST_DATABASE_URL: a live run uses its own in-process database, never a shared one.",
+    );
   });
 
   it("gives the test enough time for every call the cap allows", () => {
