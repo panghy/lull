@@ -772,14 +772,17 @@ describe("3: a false start", () => {
   const bedtimeOf = (res: any) => res.body.update.plan.rows.find((r: any) => r.id === "bedtime");
 
   /** 18:30, awake since 17:36: bedtime around 19:15, down by 19:30 at the latest. */
-  async function beforeBedtime() {
+  async function beforeBedtime(more: unknown[] = []) {
     const session = await ctx.signInReady();
     const token = session.token as string;
     await request("PATCH", "/api/device", { token, body: { apnsToken: "ab".repeat(32) } });
     ctx.setNow(utc("18:30"));
     ctx.openrouter.script(
       calls(
-        plan([row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime.")]),
+        plan([
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime."),
+          ...more,
+        ]),
         gradient("bedtime", {
           cueFrom: at("18:55"),
           idealDown: at("19:10"),
@@ -792,19 +795,22 @@ describe("3: a false start", () => {
       event("sleep", at("13:00"), {}, at("14:30")),
       event("sleep", at("17:02"), {}, at("17:36")),
     ]);
-    expect(pending()).toEqual([utc("19:30")]);
+    expect(pending().slice(0, 1)).toEqual([utc("19:30")]);
     return token;
   }
   const ZONE = { cueFrom: utc("18:55"), idealDown: utc("19:10"), mustDownBy: utc("19:30") };
 
   it("gives the row back its put-down zone when the model is down", async () => {
-    const token = await beforeBedtime();
+    const token = await beforeBedtime([
+      row("dream-feed", "dream_feed", at("22:15"), at("22:30"), at("22:50"), "Before your bed."),
+    ]);
     ctx.openrouter.respond = () => ({ fail: 503 });
     ctx.setNow(utc("19:05"));
     const attempt = event("sleep", at("19:05"), {});
     const down = await push(token, [attempt]);
-    expect(bedtimeOf(down)).toMatchObject({ sleepEventId: attempt.id });
-    expect(pending()).toEqual([]);
+    // He fell asleep 5 minutes before the planned put-down: the shift moves the night with it.
+    expect(bedtimeOf(down)).toMatchObject({ sleepEventId: attempt.id, likely: utc("19:10") });
+    expect(pending()).toEqual([utc("22:25")]);
 
     // 19:15: up again after ten minutes.
     ctx.setNow(utc("19:15"));
@@ -818,7 +824,12 @@ describe("3: a false start", () => {
       latest: utc("19:40"),
       gradient: ZONE,
     });
-    expect(pending()).toEqual([utc("19:30")]);
+    // The attempt is undone: the rest of the night is where the model planned it.
+    expect(up.body.update.plan.rows.map((r: any) => [r.id, r.likely])).toEqual([
+      ["bedtime", utc("19:15")],
+      ["dream-feed", utc("22:30")],
+    ]);
+    expect(pending()).toEqual([utc("19:30"), utc("22:30")]);
 
     await nudges.advanceTo(utc("19:40"));
     expect(nudges.apns.pushes.map((sent) => sent.payload.decisionId)).toEqual([
@@ -842,6 +853,24 @@ describe("3: a false start", () => {
     expect(bedtime.sleepEventId).toBeUndefined();
     expect(bedtime).toMatchObject({ likely: utc("19:15"), gradient: ZONE });
     expect(up.body.update.plan.status).toBe("fresh");
+    expect(pending()).toEqual([utc("19:30")]);
+  });
+
+  it("gives it back when the model was there for the start and is down for the end", async () => {
+    // The model's last plan is then the one with the row tied to the attempt.
+    const token = await beforeBedtime();
+    ctx.setNow(utc("19:05"));
+    const attempt = event("sleep", at("19:05"), {});
+    ctx.openrouter.script(say("Asleep at 7:05."));
+    await push(token, [attempt]);
+
+    ctx.setNow(utc("19:15"));
+    ctx.openrouter.respond = () => ({ fail: 503 });
+    const up = await push(token, [{ ...attempt, endAt: at("19:15") }]);
+
+    expect(up.body.update.plan.status).toBe("shifted");
+    expect(bedtimeOf(up).sleepEventId).toBeUndefined();
+    expect(bedtimeOf(up)).toMatchObject({ likely: utc("19:15"), gradient: ZONE });
     expect(pending()).toEqual([utc("19:30")]);
   });
 
@@ -907,6 +936,26 @@ describe("3: a false start", () => {
     expect(bedtime.sleepEventId).toBeUndefined();
     expect(bedtime.gradient).toMatchObject({ idealDown: utc("19:10"), mustDownBy: utc("19:40") });
     expect(pending()).toEqual([utc("19:40")]);
+  });
+
+  it("frees the row in the turn that ends the attempt", async () => {
+    const token = await beforeBedtime();
+    ctx.setNow(utc("19:05"));
+    const attempt = event("sleep", at("19:05"), {});
+    ctx.openrouter.script(say("Asleep at 7:05."));
+    await push(token, [attempt]);
+
+    ctx.setNow(utc("19:16"));
+    ctx.openrouter.script(
+      calls(tool("edit_event", { eventId: attempt.id, endAt: at("19:15") })),
+      calls(gradient("bedtime", { mustDownBy: at("19:45") }), reply("Logged. Down by 7:45.")),
+    );
+    const said = await chat(token, "he woke up a minute ago");
+
+    const bedtime = bedtimeOf(said);
+    expect(bedtime.sleepEventId).toBeUndefined();
+    expect(bedtime.gradient).toMatchObject({ idealDown: utc("19:10"), mustDownBy: utc("19:45") });
+    expect(pending()).toEqual([utc("19:45")]);
   });
 
   it("carries the zone to the row of a new plan, moved with the row", async () => {

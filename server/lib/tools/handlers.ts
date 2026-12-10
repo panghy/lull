@@ -18,6 +18,7 @@ import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import {
   carryGradients,
+  freeFailedStarts,
   keepPlannedStart,
   linkOpenSleep,
   PUT_DOWN_ZONE,
@@ -438,6 +439,13 @@ async function findEvent(draft: TurnDraft, id: string): Promise<EventRow | undef
   return row;
 }
 
+/** After the model ended or deleted a sleep: a row tied to a false start is free again. */
+async function freeRows(draft: TurnDraft): Promise<void> {
+  if (draft.rows) {
+    draft.rows = await freeFailedStarts(draft.db, draft.context.baby.id, draft.rows);
+  }
+}
+
 const storeError = (error: unknown): ToolOutcome => {
   if (error instanceof HttpError) return fail(error.message);
   throw error;
@@ -466,6 +474,7 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       draft.context.now,
     );
     draft.events.set(eventId, updated);
+    await freeRows(draft);
     // A status loosens the plan by what its details say, so any change to one counts.
     if (
       updated.type !== old.type ||
@@ -499,6 +508,7 @@ async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Pr
     );
     draft.events.set(args.eventId, deleted);
     draft.planMayChange = true;
+    await freeRows(draft);
     draft.receipts.push({
       text: `Deleted ${describeEvent(old, draft.context.timeZone)}`,
       undo: { op: "restore", event: eventJson(old) },

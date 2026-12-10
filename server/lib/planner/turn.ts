@@ -61,6 +61,7 @@ import {
 import { emitPlanSaved } from "./hooks";
 import {
   endPutDownOfStarted,
+  freeFailedStarts,
   insertPlan,
   lastModelRows,
   latestPlanRow,
@@ -274,12 +275,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   ];
 
   const writer: EventWriter = { familyId, memberId: input.memberId };
+  const inForce = context.plan ? (context.plan.rows as PlanRow[]) : null;
   const draft: TurnDraft = {
     db,
     context,
     purpose: input.purpose,
     writer,
-    rows: context.plan ? (context.plan.rows as PlanRow[]) : null,
+    // The row of a false start is free again before the model works on the plan.
+    rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
     planAttempted: false,
     receipts: [],
@@ -513,24 +516,32 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     planRows = draft.rows;
     planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
     note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
-  } else if (input.fallback && context.plan && (failure || draft.planAttempted)) {
-    // Spec 5.4: shift the last plan by the difference the new event made. The shift is
-    // measured from the last plan the model made, not from an earlier shift, so editing the
-    // same sleep again moves nothing more. An event that moves nothing keeps the plan in force.
-    const current = context.plan.rows as PlanRow[];
-    const base = input.shiftBy ? await lastModelRows(db, babyId, current) : current;
-    const shifted = shiftPlan(base, input.shiftBy ?? null);
-    planRows = linkOpenSleep(shifted === base ? current : shifted, openSleep);
-    planStatus = "shifted";
-  } else if (context.plan && openSleep) {
-    // The model left the plan as it is. A sleep that just started still gets linked to its
-    // row, so the stir ladder and the wake prompts of that row apply to it.
-    const current = context.plan.rows as PlanRow[];
-    const linked = linkOpenSleep(current, openSleep);
-    if (linked !== current) {
-      planRows = linked;
-      planStatus = context.plan.status;
-      note = context.plan.note;
+  } else if (inForce && context.plan) {
+    // The model left the plan as it is, or could not be reached. Read again: this turn may
+    // itself have ended or deleted the sleep a row was tied to.
+    const current = await freeFailedStarts(db, babyId, inForce);
+    if (input.fallback && (failure || draft.planAttempted)) {
+      // Spec 5.4: shift the last plan by the difference the new event made. The shift is
+      // measured from the last plan the model made, not from an earlier shift, so editing
+      // the same sleep again moves nothing more.
+      const base = input.shiftBy
+        ? await freeFailedStarts(db, babyId, await lastModelRows(db, babyId, current))
+        : current;
+      const shifted = shiftPlan(base, input.shiftBy ?? null);
+      // An event that moves nothing keeps the plan in force. A false start that is over is
+      // undone: the plan is the model's again, without the shift the attempt made.
+      const kept = current === inForce ? current : base;
+      planRows = linkOpenSleep(shifted === base ? kept : shifted, openSleep);
+      planStatus = "shifted";
+    } else {
+      // A sleep that just started still gets linked to its row, so the stir ladder and the
+      // wake prompts of that row apply to it.
+      const linked = linkOpenSleep(current, openSleep);
+      if (linked !== inForce) {
+        planRows = linked;
+        planStatus = context.plan.status;
+        note = context.plan.note;
+      }
     }
   }
 

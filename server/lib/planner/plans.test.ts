@@ -260,6 +260,13 @@ describe("the row of a false start", () => {
     expect(untieFailedStarts(rows, failed, [[{ ...PLAN[0]!, kind: "bedtime" }]])).toBe(rows);
   });
 
+  it("stops at a plan in which the row belonged to another sleep", () => {
+    const rows = [tied];
+    const earlierSleep = [{ ...PLAN[0]!, sleepEventId: "s0" }];
+
+    expect(untieFailedStarts(rows, failed, [[tied], earlierSleep, PLAN])).toBe(rows);
+  });
+
   it("leaves the rows of sleeps that were no false start", () => {
     const rows = [tied, PLAN[1]!];
 

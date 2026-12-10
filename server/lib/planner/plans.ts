@@ -164,6 +164,80 @@ export function endPutDownOfStarted(rows: PlanRow[]): PlanRow[] {
   );
 }
 
+/** How many plans back the row of a false start is looked for. */
+const FALSE_START_HISTORY = 20;
+
+/**
+ * A sleep of under 20 minutes, or one that was deleted, is a failed attempt and not the
+ * row's sleep. The row was tied to it and lost its put-down zone; it goes back to what it was
+ * in the newest plan before it was tied, so the next try has its zone and its prompt.
+ *
+ * `failed`: the failed attempts, id to start. `history`: the rows of the latest plans, newest
+ * first. A row that was never free, or whose free version is hours from the attempt (the row
+ * of the same name of another day), stays as it is. Returns `rows` itself when nothing changes.
+ */
+export function untieFailedStarts(
+  rows: PlanRow[],
+  failed: Map<string, Date>,
+  history: PlanRow[][],
+): PlanRow[] {
+  let changed = false;
+  const untied = rows.map((row) => {
+    const start = row.sleepEventId ? failed.get(row.sleepEventId) : undefined;
+    if (!start) return row;
+    for (const old of history) {
+      const before = old.find(
+        (candidate) => candidate.id === row.id && candidate.kind === row.kind,
+      );
+      if (!before || before.sleepEventId === row.sleepEventId) continue;
+      if (before.sleepEventId) return row;
+      const anchor = Date.parse(before.gradient?.idealDown ?? before.likely);
+      if (Math.abs(anchor - start.getTime()) > SAME_SLEEP_MS) return row;
+      changed = true;
+      return before;
+    }
+    return row;
+  });
+  return changed ? untied : rows;
+}
+
+/** `untieFailedStarts` with the log and the plans of this baby. Reads nothing for a plan without tied rows. */
+export async function freeFailedStarts(
+  db: Db | Tx,
+  babyId: string,
+  rows: PlanRow[],
+): Promise<PlanRow[]> {
+  const ids = rows.flatMap((row) => (row.sleepEventId ? [row.sleepEventId] : []));
+  if (ids.length === 0) return rows;
+  const sleeps = await db
+    .select({
+      id: event.id,
+      startAt: event.startAt,
+      endAt: event.endAt,
+      deletedAt: event.deletedAt,
+    })
+    .from(event)
+    .where(and(eq(event.babyId, babyId), inArray(event.id, ids)));
+  const failed = new Map<string, Date>();
+  for (const sleep of sleeps) {
+    const short =
+      sleep.endAt !== null && sleep.endAt.getTime() - sleep.startAt.getTime() < MIN_NAP_MS;
+    if (sleep.deletedAt !== null || short) failed.set(sleep.id, sleep.startAt);
+  }
+  if (failed.size === 0) return rows;
+  const history = await db
+    .select({ rows: plan.rows })
+    .from(plan)
+    .where(eq(plan.babyId, babyId))
+    .orderBy(desc(plan.seq))
+    .limit(FALSE_START_HISTORY);
+  return untieFailedStarts(
+    rows,
+    failed,
+    history.map((old) => old.rows as PlanRow[]),
+  );
+}
+
 /**
  * `earliest`, `likely` and `latest` say when a sleep starts. Once it has started that is no
  * longer a plan, so for the sleep in progress the model's values are not taken: the row keeps
