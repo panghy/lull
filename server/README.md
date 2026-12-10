@@ -407,13 +407,13 @@ and inside a chat turn.
 |---|---|
 | `plan` | The plan in force. Absent until the first plan exists. |
 | `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (show "plan not refreshed"). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
-| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range (times as text). Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). Every other field of a row is optional. |
+| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). Every other field of a row is optional. |
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
 | `rows[].why` | Text: one line the parent can read. |
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
 | `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml, for a feed row. Not a single number. |
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
-| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. The app picks the ladder step by minutes asleep, without waiting for the model. |
+| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more, so no "put him down" prompt comes from it. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
 | `statusLine` | The model's one line for the Home status card. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
@@ -431,7 +431,7 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 | An event is stored, edited or deleted | A re-plan inside the request. The answer carries the new plan. A push that changes nothing calls nothing. |
 | More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
 | `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
-| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it changed the log or saved a fact and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A re-plan that was already waiting for an event stays scheduled. |
+| `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it logged or deleted an event, moved one in time, changed its type or saved a fact, and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A turn that only corrected the details of an event ("130 ml, not 120") gets none: it has answered already. A re-plan that was already waiting for an event stays scheduled. |
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
@@ -463,7 +463,9 @@ after a step in which several changing calls went through (a plan with its zones
 nothing is left to repair or read; a step with one call gets one more step.
 
 **Checks on every tool call:** its JSON Schema, the tool's own rules (times in order, a known
-row, at most three questions, and so on) and the safety filter. An invalid call gets one
+row, at most three questions, and so on) and the safety filter. A call that is invalid only
+because a value came in an extra pair of quotes (`"\"feeding\""`, which a real model sent)
+is taken without them, and `llm_call.validation` says `<tool>: unquoted`. An invalid call gets one
 repair turn with the reason. If it is invalid again that call is dropped, and the model is
 told. This is counted per call: other calls of the same tool are not affected, and a new
 call that fails next to a repaired one gets its own repair turn.
@@ -492,8 +494,8 @@ when the two differ.
 
 | Tool | Effect | Offered in |
 |---|---|---|
-| `update_plan` | Replaces the plan rows. | every turn |
-| `set_sleep_gradient` | Sets the zones, stir points and ladder of one row. | every turn |
+| `update_plan` | Replaces the plan rows. The row of the sleep in progress keeps the start times it was planned with; the result tells the model so. | every turn |
+| `set_sleep_gradient` | Sets the zones, stir points and ladder of one row. A row whose sleep has started takes no put-down zone. | every turn |
 | `show_decision` | Opens the decision card. | every turn |
 | `ask_question` | Opens a question set of 1 to 3 items (3 to 6 in onboarding). Expiry 5 to 15 min, clamped, default 15. One open set per baby. | every turn |
 | `set_profile_fact` | Saves a lasting fact (`profile_fact`). | every turn |
@@ -745,8 +747,8 @@ OPENROUTER_API_KEY=sk-or-… LIVE_OUT=/path/to/a/folder pnpm live:prd-day
 | `LIVE_MODEL` | the server's default model ([`lib/llm/models.ts`](lib/llm/models.ts)) | Any OpenRouter model id that can call tools. |
 | `LIVE_REASONING` | `medium` | `off`, `low`, `medium` or `high`. |
 | `LIVE_OUT` | `test-artifacts/live/<model>-<reasoning>` | The folder for the three files below. |
-| `LIVE_MAX_CALLS` | `40` | The run sends at most this many model calls. |
-| `LIVE_MAX_USD` | `2` | After the call that brings the cost to this amount, no further call is sent. |
+| `LIVE_MAX_CALLS` | `40` | The run sends at most this many model calls. The test's time limit follows it: 30 s per call plus 5 minutes (25 minutes by default). |
+| `LIVE_MAX_USD` | `2` | After the call that brings the cost to this amount, no further call is sent. A call OpenRouter reports no cost for is counted by an estimate (see below). |
 | `LIVE_PROFILE` | `onboarded` | `onboarded`: the baby has the facts onboarding would have saved (bedtime, dream feed). `empty`: none. |
 | `LIVE_BASE_URL` | OpenRouter | Another server that speaks the same API, for a dry run without cost. |
 
@@ -763,6 +765,15 @@ What it does:
    not, the step is skipped with a note, and the prompt it would have sent is not answered.
 4. It stops after the step in which a cap was reached, or after three failed model calls in a
    row. A call that would pass the call cap is never sent.
+5. Every call counts against the cost cap. Where OpenRouter reports no cost, the call is
+   counted by its tokens times the model's list prices; without token counts, by the size of
+   the texts (2.5 characters per token); for a model the list gives no price for, at $5 per
+   million tokens in and $25 out. A call that timed out counts as sent in full with an answer
+   of 1,000 tokens. A request OpenRouter refused with an error status costs nothing. The
+   summary says how many calls were estimated (`costUsd.estimatedCalls`, and a note).
+
+It refuses to start with `TEST_DATABASE_URL` set: a live run puts a real key into its
+database, so it uses the in-process one, which is gone when the run ends.
 
 It writes three files, again after every step, so a run that is cut off keeps what it has:
 
