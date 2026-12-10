@@ -16,12 +16,19 @@ import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../even
 import { HttpError } from "../http";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
-import { carryGradients, linkOpenSleep } from "../planner/plans";
-import { dailySummary, isNightSleep } from "../planner/summaries";
+import {
+  carryGradients,
+  freeFailedStarts,
+  keepPlannedStart,
+  linkOpenSleep,
+  PUT_DOWN_ZONE,
+  withoutPutDownZone,
+} from "../planner/plans";
+import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { addDays, clock12, daysBetween, instantOfLocal } from "../time";
+import { addDays, clock, clock12, daysBetween, instantOfLocal } from "../time";
 
 import type { TurnPurpose } from "./registry";
 import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
@@ -52,6 +59,12 @@ export interface TurnDraft {
   /** Events the model wrote in this turn, by id, in their latest form. */
   events: Map<string, EventRow>;
   factsSaved: string[];
+  /**
+   * The model changed something the plan is made from: it logged or deleted an event, moved
+   * an event in time, changed its type, changed a status, or saved a fact about the day with
+   * a new value. Changing only the details of another event (130 ml, not 120) does not count.
+   */
+  planMayChange: boolean;
 }
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
@@ -76,8 +89,24 @@ function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | u
   if (id === undefined) return undefined;
   const known =
     draft.events.get(id) ?? draft.context.events.find((candidate) => candidate.id === id);
-  if (!known || known.type !== "sleep") return `sleepEventId: ${id} is not a logged sleep event`;
+  if (!known || known.type !== "sleep" || known.deletedAt !== null) {
+    return `sleepEventId: ${id} is not a logged sleep event`;
+  }
   return undefined;
+}
+
+/**
+ * Where the day stands as this turn has left it. The context was read before the turn, and
+ * the model may since have logged a sleep, ended one or deleted one.
+ */
+export function dayOf(draft: TurnDraft): DayState {
+  const { context } = draft;
+  if (draft.events.size === 0) return context.day;
+  const events = [
+    ...context.events.filter((known) => !draft.events.has(known.id)),
+    ...draft.events.values(),
+  ];
+  return dayState(events, context.now, context.timeZone);
 }
 
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
@@ -120,11 +149,24 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),
     });
   }
-  rows.sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
-  draft.rows = carryGradients(linkOpenSleep(rows, draft.context.day.openSleep), draft.rows);
+  const { openSleep } = dayOf(draft);
+  const kept = keepPlannedStart(linkOpenSleep(rows, openSleep), draft.rows, openSleep);
+  const sorted = [...kept.rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  draft.rows = carryGradients(sorted, draft.rows);
   draft.planChanged = true;
   if (args.statusLine) draft.statusLine = args.statusLine;
-  return done({ saved: true, rows: draft.rows.map((row) => row.id) });
+
+  let note: string | undefined;
+  if (kept.changed) {
+    const row = draft.rows.find((candidate) => candidate.id === kept.changed!.rowId)!;
+    const local = (time: string) => clock(new Date(time), draft.context.timeZone);
+    note =
+      `${row.id} is the sleep in progress: its start times are ` +
+      (kept.changed.from === "plan"
+        ? `kept as planned (${local(row.earliest)}, ${local(row.likely)}, ${local(row.latest)}).`
+        : `the time he fell asleep (${local(row.likely)}).`);
+  }
+  return done({ saved: true, rows: draft.rows.map((row) => row.id), ...(note ? { note } : {}) });
 }
 
 const GRADIENT_ORDER = [
@@ -137,8 +179,11 @@ const GRADIENT_ORDER = [
 ] as const;
 
 function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">): ToolOutcome {
-  const row = draft.rows?.find((candidate) => candidate.id === args.rowId);
-  if (!draft.rows || !row) {
+  // The sleep in progress is tied to its row first: whether this row has started decides
+  // which zones it takes.
+  const rows = draft.rows && linkOpenSleep(draft.rows, dayOf(draft).openSleep);
+  const row = rows?.find((candidate) => candidate.id === args.rowId);
+  if (!rows || !row) {
     const ids = draft.rows?.map((candidate) => candidate.id).join(", ") || "none";
     return fail(
       `rowId: the plan has no row "${args.rowId}". Rows: ${ids}. Call update_plan first.`,
@@ -148,9 +193,18 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
   const sleepProblem = sleepEventProblem(draft, args.sleepEventId);
   if (sleepProblem) return fail(sleepProblem);
 
-  const gradient: Gradient = { ...(row.gradient ?? { ladder: [] }) };
+  // A sleep that has started has no put-down zone any more: it is neither kept nor taken.
+  // (He may fall asleep before the zone, and the wake zone may then begin inside it.)
+  const started = (args.sleepEventId ?? row.sleepEventId) !== undefined;
+  const before: Gradient = row.gradient ?? { ladder: [] };
+  const gradient: Gradient = { ...(started ? withoutPutDownZone(before) : before) };
+  const notTaken: string[] = [];
   let given = 0;
   for (const key of GRADIENT_ORDER) {
+    if (started && (PUT_DOWN_ZONE as readonly string[]).includes(key)) {
+      if (args[key] !== undefined) notTaken.push(key);
+      continue;
+    }
     if (args[key] !== undefined) {
       gradient[key] = iso(args[key]);
       given += 1;
@@ -169,7 +223,7 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     gradient.ladder = [...args.ladder].sort((a, b) => a.fromMin - b.fromMin);
     given += 1;
   }
-  if (given === 0 && args.sleepEventId === undefined) {
+  if (given === 0 && notTaken.length === 0 && args.sleepEventId === undefined) {
     return fail("send at least one zone time, stirPoints or ladder");
   }
 
@@ -187,7 +241,7 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     previous = { key, at };
   }
 
-  draft.rows = draft.rows.map((candidate) =>
+  draft.rows = rows.map((candidate) =>
     candidate.id === row.id
       ? {
           ...candidate,
@@ -196,9 +250,15 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
         }
       : candidate,
   );
-  draft.rows = linkOpenSleep(draft.rows, draft.context.day.openSleep);
   draft.planChanged = true;
-  return done({ saved: true });
+  return done({
+    saved: true,
+    ...(notTaken.length > 0
+      ? {
+          note: `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`,
+        }
+      : {}),
+  });
 }
 
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
@@ -251,11 +311,18 @@ function askQuestion(draft: TurnDraft, args: ToolArgs<"ask_question">): ToolOutc
   return done({ asked: true, note: "The parent answers later. Do not wait for it in this turn." });
 }
 
+/** Facts about how Lull talks to the parent. The plan is not made from them. */
+const FACTS_NOT_ABOUT_THE_DAY = new Set(["question_preference"]);
+
 async function setProfileFact(
   draft: TurnDraft,
   args: ToolArgs<"set_profile_fact">,
 ): Promise<ToolOutcome> {
   const source = draft.purpose === "onboarding_answers" ? "onboarding" : "model";
+  const [before] = await draft.db
+    .select({ value: profileFact.value })
+    .from(profileFact)
+    .where(and(eq(profileFact.babyId, draft.context.baby.id), eq(profileFact.key, args.key)));
   await draft.db
     .insert(profileFact)
     .values({
@@ -270,6 +337,9 @@ async function setProfileFact(
       set: { value: args.value, source, updatedAt: draft.context.now },
     });
   draft.factsSaved.push(args.key);
+  // A fact with the value it had, or one about how Lull talks, moves no plan.
+  const same = before !== undefined && JSON.stringify(before.value) === JSON.stringify(args.value);
+  if (!same && !FACTS_NOT_ABOUT_THE_DAY.has(args.key)) draft.planMayChange = true;
   return done({ saved: true });
 }
 
@@ -352,6 +422,7 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
     );
   }
   draft.events.set(id, result.event);
+  draft.planMayChange = true;
   draft.receipts.push({
     text: `Logged ${describeEvent(result.event, context.timeZone)}`,
     undo: { op: "delete", eventId: id },
@@ -366,6 +437,13 @@ async function findEvent(draft: TurnDraft, id: string): Promise<EventRow | undef
     .where(and(eq(event.id, id), eq(event.babyId, draft.context.baby.id), isNull(event.deletedAt)))
     .limit(1);
   return row;
+}
+
+/** After the model ended or deleted a sleep: a row tied to a false start is free again. */
+async function freeRows(draft: TurnDraft): Promise<void> {
+  if (draft.rows) {
+    draft.rows = await freeFailedStarts(draft.db, draft.context.baby.id, draft.rows);
+  }
 }
 
 const storeError = (error: unknown): ToolOutcome => {
@@ -396,6 +474,16 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       draft.context.now,
     );
     draft.events.set(eventId, updated);
+    await freeRows(draft);
+    // A status loosens the plan by what its details say, so any change to one counts.
+    if (
+      updated.type !== old.type ||
+      updated.type === "status" ||
+      updated.startAt.getTime() !== old.startAt.getTime() ||
+      updated.endAt?.getTime() !== old.endAt?.getTime()
+    ) {
+      draft.planMayChange = true;
+    }
     const { timeZone } = draft.context;
     draft.receipts.push({
       text: `Changed ${describeEvent(updated, timeZone)} (was ${describeEvent(old, timeZone)})`,
@@ -419,6 +507,8 @@ async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Pr
       draft.context.now,
     );
     draft.events.set(args.eventId, deleted);
+    draft.planMayChange = true;
+    await freeRows(draft);
     draft.receipts.push({
       text: `Deleted ${describeEvent(old, draft.context.timeZone)}`,
       undo: { op: "restore", event: eventJson(old) },
@@ -557,11 +647,38 @@ export async function runTool(
   }
 }
 
-/** Parses a call's arguments: JSON first, then the tool's schema. */
+/**
+ * Takes one extra pair of quotes off text values: `"\"feeding\""` becomes `"feeding"`. Some
+ * models now and then write a value as a JSON string inside the string.
+ */
+function unquoted(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
+    try {
+      const inner: unknown = JSON.parse(value);
+      return typeof inner === "string" ? inner : value;
+    } catch {
+      return value;
+    }
+  }
+  if (Array.isArray(value)) return value.map(unquoted);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, unquoted(item)]));
+  }
+  return value;
+}
+
+/**
+ * Parses a call's arguments: JSON first, then the tool's schema.
+ *
+ * A call that fails only because a value came in an extra pair of quotes is accepted without
+ * them (`unquoted: true`), so it does not cost a repair turn. Quotes in a call that is valid as
+ * it is are never touched.
+ */
 export function parseArguments(
   name: ToolName,
   raw: string,
-): { ok: true; args: unknown } | { ok: false; error: string } {
+): { ok: true; args: unknown; unquoted?: true } | { ok: false; error: string } {
   let value: unknown;
   try {
     value = raw.trim() === "" ? {} : JSON.parse(raw);
@@ -569,6 +686,9 @@ export function parseArguments(
     return { ok: false, error: "The arguments are not valid JSON." };
   }
   const parsed = TOOL_ARGS[name].safeParse(value);
-  if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
-  return { ok: true, args: parsed.data };
+  if (parsed.success) return { ok: true, args: parsed.data };
+  const second = TOOL_ARGS[name].safeParse(unquoted(value));
+  if (second.success) return { ok: true, args: second.data, unquoted: true };
+  // The problems that are left without the quotes are the real ones.
+  return { ok: false, error: describeIssues(second.error) };
 }

@@ -101,8 +101,10 @@ async function withLease<T>(babyId: string, claimed: boolean, work: () => Promis
  * After a turn: old chat turns are folded away, and one more planner call is scheduled when
  *
  * - this turn's plan lost against a plan another turn saved meanwhile (`superseded`), or
- * - a chat turn changed the log or saved a fact and left the plan alone (spec 5.4, "When to
- *   re-plan", item 3).
+ * - a chat turn changed what the plan is made from (an event logged, deleted, moved in time
+ *   or changed in type, or a fact saved) and left the plan alone (spec 5.4, "When to
+ *   re-plan", item 3). A chat turn that only corrected the details of an event ("130 ml, not
+ *   120") has said all there is to say: a second call would only repeat its reply.
  *
  * The call runs at the end of the debounce window, like the one for events inside it.
  */
@@ -114,8 +116,8 @@ async function afterTurn(
 ): Promise<void> {
   const { db, defer, now } = getDeps();
   defer(() => compactIfNeeded(familyId), 0);
-  const leftThePlanAlone =
-    options.chat === true && turn.changedLogOrFacts && !turn.planAttempted && !turn.plan;
+  // A plan the server saved only to tie a sleep to its row is not a plan of the model.
+  const leftThePlanAlone = options.chat === true && turn.planMayChange && !turn.planAttempted;
   const at = now();
   if (turn.superseded || (leftThePlanAlone && options.canPlan === true)) {
     const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];

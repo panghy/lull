@@ -75,17 +75,34 @@ const MAX_SHIFT_MS = 60 * MINUTE;
 
 /**
  * Links the sleep in progress to its plan row, when the model did not: the nearest sleep row
- * within an hour and a half of the sleep's start.
+ * within an hour and a half of the sleep's start. The put-down zone of that row is over, so
+ * it goes: a "put him down" prompt must never come from a sleep that has started.
+ *
+ * Returns `rows` itself when there is nothing to change.
  */
 export function linkOpenSleep(rows: PlanRow[], openSleep: EventRow | null): PlanRow[] {
   if (!openSleep) return rows;
-  if (rows.some((row) => row.sleepEventId === openSleep.id)) return rows;
+  const linked = rows.find((row) => row.sleepEventId === openSleep.id);
+  if (linked) {
+    if (!hasPutDownZone(linked.gradient)) return rows;
+    return rows.map((row) =>
+      row === linked ? { ...row, gradient: withoutPutDownZone(row.gradient!) } : row,
+    );
+  }
   const free = rows.filter((row) => !row.sleepEventId);
   const nearest = nearestSleepRow(free, openSleep.startAt);
   if (!nearest) return rows;
   const anchor = Date.parse(nearest.gradient?.idealDown ?? nearest.likely);
   if (Math.abs(anchor - openSleep.startAt.getTime()) > START_SLACK_MS) return rows;
-  return rows.map((row) => (row === nearest ? { ...row, sleepEventId: openSleep.id } : row));
+  return rows.map((row) =>
+    row === nearest
+      ? {
+          ...row,
+          sleepEventId: openSleep.id,
+          ...(row.gradient ? { gradient: withoutPutDownZone(row.gradient) } : {}),
+        }
+      : row,
+  );
 }
 
 /** A row that moved further than this between two plans is not the same sleep any more. */
@@ -113,8 +130,160 @@ export function carryGradients(rows: PlanRow[], previous: PlanRow[] | null): Pla
     }
     const delta = Date.parse(row.likely) - Date.parse(old.likely);
     if (Math.abs(delta) > SAME_SLEEP_MS) return row;
-    return { ...row, gradient: shiftGradient(old.gradient, delta) };
+    const moved = shiftGradient(old.gradient, delta);
+    // The sleep has started: its put-down zone is over, and must not prompt any more.
+    return { ...row, gradient: row.sleepEventId ? withoutPutDownZone(moved) : moved };
   });
+}
+
+/** The points of the put-down zone, in order. */
+export const PUT_DOWN_ZONE = ["cueFrom", "idealDown", "mustDownBy"] as const;
+
+const hasPutDownZone = (gradient: Gradient | undefined): boolean =>
+  gradient !== undefined && PUT_DOWN_ZONE.some((key) => gradient[key] !== undefined);
+
+/** The zones of a sleep that has started: the wake zone and the ladder. */
+export function withoutPutDownZone(gradient: Gradient): Gradient {
+  const { cueFrom: _cueFrom, idealDown: _idealDown, mustDownBy: _mustDownBy, ...rest } = gradient;
+  return rest;
+}
+
+/**
+ * Takes the put-down zone off every row that is tied to a sleep. Every plan goes through this
+ * just before it is saved, whichever way its rows were made: the time-shift starts again from
+ * the model's last plan, and that plan may still have the zone.
+ *
+ * Returns `rows` itself when there is nothing to take off.
+ */
+export function endPutDownOfStarted(rows: PlanRow[]): PlanRow[] {
+  if (!rows.some((row) => row.sleepEventId && hasPutDownZone(row.gradient))) return rows;
+  return rows.map((row) =>
+    row.sleepEventId && hasPutDownZone(row.gradient)
+      ? { ...row, gradient: withoutPutDownZone(row.gradient!) }
+      : row,
+  );
+}
+
+/** How many plans back the row of a false start is looked for. */
+const FALSE_START_HISTORY = 20;
+
+/**
+ * A sleep of under 20 minutes, or one that was deleted, is a failed attempt and not the
+ * row's sleep. The row was tied to it and lost its put-down zone; it goes back to what it was
+ * in the newest plan before it was tied, so the next try has its zone and its prompt.
+ *
+ * `failed`: the failed attempts, id to start. `history`: the rows of the latest plans, newest
+ * first. A row that was never free, or whose free version is hours from the attempt (the row
+ * of the same name of another day), stays as it is. Returns `rows` itself when nothing changes.
+ */
+export function untieFailedStarts(
+  rows: PlanRow[],
+  failed: Map<string, Date>,
+  history: PlanRow[][],
+): PlanRow[] {
+  let changed = false;
+  const untied = rows.map((row) => {
+    const start = row.sleepEventId ? failed.get(row.sleepEventId) : undefined;
+    if (!start) return row;
+    for (const old of history) {
+      const before = old.find(
+        (candidate) => candidate.id === row.id && candidate.kind === row.kind,
+      );
+      if (!before || before.sleepEventId === row.sleepEventId) continue;
+      if (before.sleepEventId) return row;
+      const anchor = Date.parse(before.gradient?.idealDown ?? before.likely);
+      if (Math.abs(anchor - start.getTime()) > SAME_SLEEP_MS) return row;
+      changed = true;
+      return before;
+    }
+    return row;
+  });
+  return changed ? untied : rows;
+}
+
+/** `untieFailedStarts` with the log and the plans of this baby. Reads nothing for a plan without tied rows. */
+export async function freeFailedStarts(
+  db: Db | Tx,
+  babyId: string,
+  rows: PlanRow[],
+): Promise<PlanRow[]> {
+  const ids = rows.flatMap((row) => (row.sleepEventId ? [row.sleepEventId] : []));
+  if (ids.length === 0) return rows;
+  const sleeps = await db
+    .select({
+      id: event.id,
+      startAt: event.startAt,
+      endAt: event.endAt,
+      deletedAt: event.deletedAt,
+    })
+    .from(event)
+    .where(and(eq(event.babyId, babyId), inArray(event.id, ids)));
+  const failed = new Map<string, Date>();
+  for (const sleep of sleeps) {
+    const short =
+      sleep.endAt !== null && sleep.endAt.getTime() - sleep.startAt.getTime() < MIN_NAP_MS;
+    if (sleep.deletedAt !== null || short) failed.set(sleep.id, sleep.startAt);
+  }
+  if (failed.size === 0) return rows;
+  const history = await db
+    .select({ rows: plan.rows })
+    .from(plan)
+    .where(eq(plan.babyId, babyId))
+    .orderBy(desc(plan.seq))
+    .limit(FALSE_START_HISTORY);
+  return untieFailedStarts(
+    rows,
+    failed,
+    history.map((old) => old.rows as PlanRow[]),
+  );
+}
+
+/**
+ * `earliest`, `likely` and `latest` say when a sleep starts. Once it has started that is no
+ * longer a plan, so for the sleep in progress the model's values are not taken: the row keeps
+ * the times it was planned with, and a sleep that had no row gets the time he fell asleep.
+ * (A real model sent the start three times for one sleep, and the span of the nap for another.)
+ *
+ * Call it after `linkOpenSleep`. `changed` says what was done, for the model.
+ */
+export function keepPlannedStart(
+  rows: PlanRow[],
+  previous: PlanRow[] | null,
+  openSleep: EventRow | null,
+): { rows: PlanRow[]; changed?: { rowId: string; from: "plan" | "start" } } {
+  const row = openSleep
+    ? rows.find((candidate) => candidate.sleepEventId === openSleep.id)
+    : undefined;
+  if (!row || !openSleep) return { rows };
+  const start = openSleep.startAt.getTime();
+  const old = previous?.find((candidate) => candidate.id === row.id && candidate.kind === row.kind);
+  const planned =
+    old &&
+    (old.sleepEventId === openSleep.id ||
+      (old.sleepEventId === undefined &&
+        Math.abs(Date.parse(old.gradient?.idealDown ?? old.likely) - start) <= SAME_SLEEP_MS))
+      ? old
+      : undefined;
+  const at = openSleep.startAt.toISOString();
+  const times = planned
+    ? { earliest: planned.earliest, likely: planned.likely, latest: planned.latest }
+    : { earliest: at, likely: at, latest: at };
+  if (
+    row.earliest === times.earliest &&
+    row.likely === times.likely &&
+    row.latest === times.latest
+  ) {
+    return { rows };
+  }
+  // A limit before the earliest start says nothing about the start (the model may have meant
+  // the wake time, which belongs in the gradient): it goes.
+  const { hardLimit, ...rest } = row;
+  const limitHolds = hardLimit !== undefined && Date.parse(hardLimit) >= Date.parse(times.earliest);
+  const kept: PlanRow = { ...rest, ...times, ...(limitHolds ? { hardLimit } : {}) };
+  return {
+    rows: rows.map((candidate) => (candidate === row ? kept : candidate)),
+    changed: { rowId: row.id, from: planned ? "plan" : "start" },
+  };
 }
 
 /**

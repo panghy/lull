@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lull.family/schemas/tools/show_decision@1.json",
   "title": "show_decision",
-  "description": "Show one decision card with two or three buttons, when the parent has to act at a gradient point.",
+  "description": "Show one decision card with two or three buttons, when the parent has to act at a gradient point. The choice of an action, and recommended, is one of: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. point is one of: must_down_by, should_wake_by, must_wake_by, dream_feed.",
   "type": "object",
   "properties": {
     "text": {
@@ -17,6 +17,7 @@
       "maxLength": 200
     },
     "recommended": {
+      "description": "The choice you would take: one of the choices of your actions. One plain value from the list, without extra quotes, for example feeding",
       "type": "string",
       "enum": [
         "waking_now",
@@ -39,7 +40,7 @@
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
     },
     "point": {
-      "description": "The gradient point this decision is about",
+      "description": "The point of that row this decision is about: must_down_by (put him down now), should_wake_by or must_wake_by (wake him), dream_feed (the dream feed is due). One plain value from the list, without extra quotes, for example dream_feed",
       "type": "string",
       "enum": [
         "must_down_by",
@@ -58,7 +59,8 @@
           "label": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 40
+            "maxLength": 40,
+            "description": "The words on the button"
           },
           "choice": {
             "type": "string",
@@ -70,7 +72,8 @@
               "not_tired",
               "feeding",
               "skip"
-            ]
+            ],
+            "description": "What the button means. One plain value from the list, without extra quotes, for example let_sleep"
           }
         },
         "required": [

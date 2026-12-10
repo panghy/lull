@@ -45,7 +45,7 @@ import {
 import type { EventRow } from "../serialize";
 import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
-import { parseArguments, runTool, type TurnDraft } from "../tools/handlers";
+import { dayOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
 import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
 import { READ_TOOLS, TOOL_NAMES, type ToolName } from "../tools/schemas";
 
@@ -60,6 +60,8 @@ import {
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
 import {
+  endPutDownOfStarted,
+  freeFailedStarts,
   insertPlan,
   lastModelRows,
   latestPlanRow,
@@ -195,8 +197,11 @@ export interface TurnResult {
   planOutcome: PlanStatus | "unchanged";
   /** Another turn saved a plan while this one ran, so this turn's plan was not saved. */
   superseded: boolean;
-  /** The model changed the log or saved a fact. */
-  changedLogOrFacts: boolean;
+  /**
+   * The model changed something the plan is made from: an event logged, deleted, moved in
+   * time or changed in type, or a fact saved. Not: only the details of an event.
+   */
+  planMayChange: boolean;
   /** The model sent a plan, or changed the plan in force. */
   planAttempted: boolean;
   /** The rows this turn added to the conversation. */
@@ -270,17 +275,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   ];
 
   const writer: EventWriter = { familyId, memberId: input.memberId };
+  const inForce = context.plan ? (context.plan.rows as PlanRow[]) : null;
   const draft: TurnDraft = {
     db,
     context,
     purpose: input.purpose,
     writer,
-    rows: context.plan ? (context.plan.rows as PlanRow[]) : null,
+    // The row of a false start is free again before the model works on the plan.
+    rows: inForce ? await freeFailedStarts(db, babyId, inForce) : null,
     planChanged: false,
     planAttempted: false,
     receipts: [],
     events: new Map(),
     factsSaved: [],
+    planMayChange: false,
   };
 
   const hidden: NewChatRow[] = [];
@@ -294,18 +302,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let boundsProblems: string[] = [];
   const startedAt = performance.now();
 
-  const outOfBounds = (): string[] =>
-    draft.planChanged && draft.rows && context.age && context.reference
-      ? checkBounds({
-          rows: draft.rows,
-          now,
-          ageDays: context.age.referenceAgeDays,
-          reference: context.reference.row,
-          lastWakeAt: context.day.lastWakeAt,
-          openSleepId: context.day.openSleep?.id ?? null,
-          napsLoggedToday: context.day.napsToday.length,
-        })
-      : [];
+  // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
+  const outOfBounds = (): string[] => {
+    if (!(draft.planChanged && draft.rows && context.age && context.reference)) return [];
+    const day = dayOf(draft);
+    return checkBounds({
+      rows: draft.rows,
+      now,
+      ageDays: context.age.referenceAgeDays,
+      reference: context.reference.row,
+      lastWakeAt: day.lastWakeAt,
+      openSleepId: day.openSleep?.id ?? null,
+      napsLoggedToday: day.napsToday.length,
+    });
+  };
 
   /** At the end of the model's work: true when the plan needs its one retry. */
   const retryForBounds = (): boolean => {
@@ -378,6 +388,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (name === "update_plan") draft.planAttempted = true;
       const parsed = parseArguments(name, call.function.arguments);
       if (!parsed.ok) return { refused: parsed.error, name };
+      if (parsed.unquoted) validation.push(`${name}: unquoted`);
       if (findUnstorableText(parsed.args) !== undefined) {
         return {
           refused: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
@@ -500,30 +511,42 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
+  const { openSleep } = dayOf(draft);
   if (draft.planChanged && draft.rows) {
     planRows = draft.rows;
     planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
     note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
-  } else if (input.fallback && context.plan && (failure || draft.planAttempted)) {
-    // Spec 5.4: shift the last plan by the difference the new event made. The shift is
-    // measured from the last plan the model made, not from an earlier shift, so editing the
-    // same sleep again moves nothing more. An event that moves nothing keeps the plan in force.
-    const current = context.plan.rows as PlanRow[];
-    const base = input.shiftBy ? await lastModelRows(db, babyId, current) : current;
-    const shifted = shiftPlan(base, input.shiftBy ?? null);
-    planRows = linkOpenSleep(shifted === base ? current : shifted, context.day.openSleep);
-    planStatus = "shifted";
-  } else if (context.plan && context.day.openSleep) {
-    // The model left the plan as it is. A sleep that just started still gets linked to its
-    // row, so the stir ladder and the wake prompts of that row apply to it.
-    const current = context.plan.rows as PlanRow[];
-    const linked = linkOpenSleep(current, context.day.openSleep);
-    if (linked !== current) {
-      planRows = linked;
-      planStatus = context.plan.status;
-      note = context.plan.note;
+  } else if (inForce && context.plan) {
+    // The model left the plan as it is, or could not be reached. Read again: this turn may
+    // itself have ended or deleted the sleep a row was tied to.
+    const current = await freeFailedStarts(db, babyId, inForce);
+    if (input.fallback && (failure || draft.planAttempted)) {
+      // Spec 5.4: shift the last plan by the difference the new event made. The shift is
+      // measured from the last plan the model made, not from an earlier shift, so editing
+      // the same sleep again moves nothing more.
+      const base = input.shiftBy
+        ? await freeFailedStarts(db, babyId, await lastModelRows(db, babyId, current))
+        : current;
+      const shifted = shiftPlan(base, input.shiftBy ?? null);
+      // An event that moves nothing keeps the plan in force. A false start that is over is
+      // undone: the plan is the model's again, without the shift the attempt made.
+      const kept = current === inForce ? current : base;
+      planRows = linkOpenSleep(shifted === base ? kept : shifted, openSleep);
+      planStatus = "shifted";
+    } else {
+      // A sleep that just started still gets linked to its row, so the stir ladder and the
+      // wake prompts of that row apply to it.
+      const linked = linkOpenSleep(current, openSleep);
+      if (linked !== inForce) {
+        planRows = linked;
+        planStatus = context.plan.status;
+        note = context.plan.note;
+      }
     }
   }
+
+  // Whichever way the rows were made: a sleep that has started has no put-down zone.
+  if (planRows) planRows = endPutDownOfStarted(planRows);
 
   const isPlanTurn = input.purpose === "plan";
   const toFix = problemToFix(failure, model);
@@ -680,7 +703,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     plan,
     planOutcome: saved.superseded ? "unchanged" : planStatus,
     superseded: saved.superseded,
-    changedLogOrFacts: draft.events.size > 0 || draft.factsSaved.length > 0,
+    planMayChange: draft.planMayChange,
     planAttempted: draft.planAttempted || draft.planChanged,
     rows: saved.rows,
     events: written,

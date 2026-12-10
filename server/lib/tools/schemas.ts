@@ -37,6 +37,9 @@ export type GradientPoint = (typeof GRADIENT_POINTS)[number];
 export const PLAN_ROW_KINDS = ["nap", "bedtime", "dream_feed"] as const;
 export const LADDER_EFFORTS = ["real", "light", "minimal", "none"] as const;
 
+/** Said on every field that takes one of a fixed list of values. */
+const PLAIN_VALUE = "One plain value from the list, without extra quotes";
+
 const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 /** A time. `what` says which one; every time field tells the model the format. */
 const time = (what?: string) =>
@@ -97,9 +100,9 @@ const planRow = z.strictObject({
       '"bedtime", "dream-feed"',
   ),
   kind: z.enum(PLAN_ROW_KINDS),
-  earliest: time(),
-  likely: time(),
-  latest: time(),
+  earliest: time("The earliest he may fall asleep (or the feed may start)"),
+  likely: time("When he most likely falls asleep (or the feed starts)"),
+  latest: time("The latest he should fall asleep (or the feed should start)"),
   hardLimit: time("Only when a real limit exists, such as a wake-by time").optional(),
   volumeMl: z
     .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
@@ -109,7 +112,11 @@ const planRow = z.strictObject({
   confidence: z.enum(["low", "medium", "high"]).optional(),
   sleepEventId: eventId()
     .optional()
-    .describe("For the sleep that is in progress: the id of its logged sleep event"),
+    .describe(
+      "For the sleep that is in progress: the id of its logged sleep event. Its start is no " +
+        "longer a plan: the server keeps the times this row was planned with, or the time he " +
+        "fell asleep. Say when it should end with set_sleep_gradient, not with these times",
+    ),
 });
 
 export const TOOL_ARGS = {
@@ -153,15 +160,30 @@ export const TOOL_ARGS = {
       .max(200)
       .describe('The sentence on the card: "Wake him by 4:00 to protect bedtime."'),
     reason: z.string().min(1).max(200).optional(),
-    recommended: z.enum(DECISION_CHOICES).optional(),
+    recommended: z
+      .enum(DECISION_CHOICES)
+      .optional()
+      .describe(
+        `The choice you would take: one of the choices of your actions. ${PLAIN_VALUE}, for ` +
+          "example feeding",
+      ),
     deadline: time("When the card goes away").optional(),
     rowId: rowId().optional().describe("The plan row this decision is about"),
-    point: z.enum(GRADIENT_POINTS).optional().describe("The gradient point this decision is about"),
+    point: z
+      .enum(GRADIENT_POINTS)
+      .optional()
+      .describe(
+        "The point of that row this decision is about: must_down_by (put him down now), " +
+          "should_wake_by or must_wake_by (wake him), dream_feed (the dream feed is due). " +
+          `${PLAIN_VALUE}, for example dream_feed`,
+      ),
     actions: z
       .array(
         z.strictObject({
-          label: z.string().min(1).max(40),
-          choice: z.enum(DECISION_CHOICES),
+          label: z.string().min(1).max(40).describe("The words on the button"),
+          choice: z
+            .enum(DECISION_CHOICES)
+            .describe(`What the button means. ${PLAIN_VALUE}, for example let_sleep`),
         }),
       )
       .min(2)
@@ -258,13 +280,16 @@ export const TOOL_NAMES = Object.keys(TOOL_ARGS) as ToolName[];
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_plan:
     "Replace the plan for the rest of the day and the night. The parent sees only now and next, " +
-    "but plan every sleep until tomorrow morning. Use ranges: earliest, likely, latest.",
+    "but plan every sleep until tomorrow morning. Use ranges: earliest, likely and latest say " +
+    "when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +
     "for the next sleep, and again when a sleep starts.",
   show_decision:
-    "Show one decision card with two or three buttons, when the parent has to act at a gradient point.",
+    "Show one decision card with two or three buttons, when the parent has to act at a gradient " +
+    `point. The choice of an action, and recommended, is one of: ${DECISION_CHOICES.join(", ")}. ` +
+    `point is one of: ${GRADIENT_POINTS.join(", ")}.`,
   ask_question:
     "Ask the parent one to three short questions with tap options, only when the answer changes the plan.",
   set_profile_fact:

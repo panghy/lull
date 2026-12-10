@@ -48,6 +48,19 @@ describe("planPoints", () => {
     ]);
   });
 
+  it("has no put-down point for a row whose sleep has started", () => {
+    // He is asleep, or has slept: "put him down" has nothing to say for this row.
+    const [nap, ...rest] = PLAN;
+    const rows = planRows([{ ...nap, sleepEventId: "sleep-1" }, ...rest]);
+
+    expect(planPoints(rows)).toEqual([
+      { kind: "should_wake", at: at("16:15"), rowId: "nap-2" },
+      { kind: "must_wake", at: at("16:30"), rowId: "nap-2" },
+      { kind: "must_put_down", at: at("19:20"), rowId: "bedtime" },
+      { kind: "dream_feed", at: at("22:30"), rowId: "dream" },
+    ]);
+  });
+
   it("reads the snake_case names of the data model too", () => {
     const rows = planRows([
       {

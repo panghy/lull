@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
 
-import { carryGradients, ladderStep, linkOpenSleep, promptPoints, shiftPlan } from "./plans";
+import {
+  carryGradients,
+  endPutDownOfStarted,
+  keepPlannedStart,
+  ladderStep,
+  linkOpenSleep,
+  promptPoints,
+  shiftPlan,
+  untieFailedStarts,
+} from "./plans";
 import type { LadderStep, PlanRow } from "./types";
 
 const t = (hhmm: string, day = 8) => `2026-12-${String(day).padStart(2, "0")}T${hhmm}:00.000Z`;
@@ -135,8 +144,35 @@ describe("linking a sleep to its row", () => {
     expect(linked.map((r) => r.sleepEventId)).toEqual([undefined, "s9", undefined]);
   });
 
+  it("ends the put-down zone of the row: a sleep that has started needs no put-down prompt", () => {
+    const [nap] = linkOpenSleep(PLAN, ev("sleep", t("12:35"), null, {}, "s9"));
+
+    expect(nap).toMatchObject({ id: "nap-2", sleepEventId: "s9", likely: PLAN[0]!.likely });
+    expect(nap!.gradient).toEqual({
+      canWakeFrom: PLAN[0]!.gradient!.canWakeFrom,
+      shouldWakeBy: PLAN[0]!.gradient!.shouldWakeBy,
+      ladder: [],
+    });
+    // The zones of the sleeps that have not started stay.
+    expect(linkOpenSleep(PLAN, ev("sleep", t("12:35"), null, {}, "s9")).slice(1)).toEqual(
+      PLAN.slice(1),
+    );
+  });
+
+  it("ends it too when the model linked the row itself and kept the zone", () => {
+    const byModel = [{ ...PLAN[0]!, sleepEventId: "s9" }, PLAN[1]!];
+
+    const [nap, next] = linkOpenSleep(byModel, ev("sleep", t("12:35"), null, {}, "s9"));
+
+    expect(nap!.gradient).not.toHaveProperty("idealDown");
+    expect(nap!.gradient).not.toHaveProperty("mustDownBy");
+    expect(nap!.gradient).toHaveProperty("shouldWakeBy");
+    expect(next).toBe(PLAN[1]);
+  });
+
   it("changes nothing when the sleep is linked already, is far from any row, or there is none", () => {
-    const already = [{ ...PLAN[0]!, sleepEventId: "s9" }, PLAN[1]!];
+    const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+    const already = [{ ...PLAN[0]!, sleepEventId: "s9", gradient: wakeZone }, PLAN[1]!];
 
     expect(linkOpenSleep(already, ev("sleep", t("15:50"), null, {}, "s9"))).toBe(already);
     expect(linkOpenSleep(PLAN, ev("sleep", t("09:00"), null))).toBe(PLAN);
@@ -147,6 +183,188 @@ describe("linking a sleep to its row", () => {
     const rows = [row("dream-feed", "dream_feed", t("22:30"))];
 
     expect(linkOpenSleep(rows, ev("sleep", t("22:30"), null))).toBe(rows);
+  });
+});
+
+describe("the put-down zone of a sleep that has started", () => {
+  it("goes from every row that is tied to a sleep, whoever tied it", () => {
+    const started = [{ ...PLAN[0]!, sleepEventId: "s1" }, PLAN[1]!, PLAN[2]!];
+
+    const rows = endPutDownOfStarted(started);
+
+    expect(rows[0]!.gradient).toEqual({
+      canWakeFrom: PLAN[0]!.gradient!.canWakeFrom,
+      shouldWakeBy: PLAN[0]!.gradient!.shouldWakeBy,
+      ladder: [],
+    });
+    expect(rows[0]).toMatchObject({ id: "nap-2", sleepEventId: "s1", likely: PLAN[0]!.likely });
+    expect(rows.slice(1)).toEqual(PLAN.slice(1));
+  });
+
+  it("leaves the zone of a sleep that has not started, next to one that has", () => {
+    const bedtime = row("bedtime", "bedtime", t("19:15"), {
+      gradient: { idealDown: t("19:05"), mustDownBy: t("19:40"), ladder: [] },
+    });
+
+    const rows = endPutDownOfStarted([{ ...PLAN[0]!, sleepEventId: "s1" }, bedtime]);
+
+    expect(rows[0]!.gradient).not.toHaveProperty("mustDownBy");
+    expect(rows[1]).toBe(bedtime);
+  });
+
+  it("returns the rows themselves when there is nothing to take off", () => {
+    const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+    const done = [{ ...PLAN[0]!, sleepEventId: "s1", gradient: wakeZone }, PLAN[1]!];
+
+    expect(endPutDownOfStarted(PLAN)).toBe(PLAN);
+    expect(endPutDownOfStarted(done)).toBe(done);
+  });
+});
+
+describe("the row of a false start", () => {
+  // nap-2 as it is while he sleeps: tied, the put-down zone gone.
+  const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+  const tied: PlanRow = { ...PLAN[0]!, sleepEventId: "s1", gradient: wakeZone };
+  const failed = new Map([["s1", new Date(t("12:40"))]]);
+
+  it("goes back to what it was before it was tied", () => {
+    const rows = [tied, PLAN[1]!];
+
+    const untied = untieFailedStarts(rows, failed, [[tied, PLAN[1]!], PLAN]);
+
+    expect(untied[0]).toBe(PLAN[0]);
+    expect(untied[1]).toBe(PLAN[1]);
+  });
+
+  it("takes the newest plan in which the row was free", () => {
+    const moved: PlanRow = { ...PLAN[0]!, why: "Moved a little." };
+
+    const untied = untieFailedStarts([tied], failed, [[tied], [moved], PLAN]);
+
+    expect(untied[0]).toBe(moved);
+  });
+
+  it("does not take a row of the same name from hours away", () => {
+    const yesterday = [row("nap-2", "nap", t("12:45", 7))];
+    const morning = [row("nap-2", "nap", t("08:00"))];
+
+    expect(untieFailedStarts([tied], failed, [[tied], yesterday])).toEqual([tied]);
+    expect(untieFailedStarts([tied], failed, [[tied], morning])).toEqual([tied]);
+  });
+
+  it("leaves a row that was never free, and a row of another kind", () => {
+    const rows = [tied];
+
+    expect(untieFailedStarts(rows, failed, [[tied]])).toBe(rows);
+    expect(untieFailedStarts(rows, failed, [])).toBe(rows);
+    expect(untieFailedStarts(rows, failed, [[{ ...PLAN[0]!, kind: "bedtime" }]])).toBe(rows);
+  });
+
+  it("stops at a plan in which the row belonged to another sleep", () => {
+    const rows = [tied];
+    const earlierSleep = [{ ...PLAN[0]!, sleepEventId: "s0" }];
+
+    expect(untieFailedStarts(rows, failed, [[tied], earlierSleep, PLAN])).toBe(rows);
+  });
+
+  it("leaves the rows of sleeps that were no false start", () => {
+    const rows = [tied, PLAN[1]!];
+
+    expect(untieFailedStarts(rows, new Map(), [PLAN])).toBe(rows);
+    expect(untieFailedStarts(rows, new Map([["other", new Date(t("12:40"))]]), [PLAN])).toBe(rows);
+    expect(untieFailedStarts(PLAN, failed, [PLAN])).toBe(PLAN);
+  });
+});
+
+describe("the start times of the sleep in progress", () => {
+  const sleep = (start: string, id = "s1") => ev("sleep", start, null, {}, id);
+  const sent = (start: string, extra: Partial<PlanRow> = {}): PlanRow => ({
+    id: "nap-2",
+    kind: "nap",
+    earliest: start,
+    likely: start,
+    latest: start,
+    sleepEventId: "s1",
+    ...extra,
+  });
+
+  it("keeps the times the row was planned with", () => {
+    const kept = keepPlannedStart([sent(t("12:52")), PLAN[1]!], PLAN, sleep(t("12:52")));
+
+    expect(kept.rows[0]).toMatchObject({
+      id: "nap-2",
+      sleepEventId: "s1",
+      earliest: t("12:30"),
+      likely: t("12:45"),
+      latest: t("13:00"),
+    });
+    expect(kept.rows[1]).toBe(PLAN[1]);
+    expect(kept.changed).toEqual({ rowId: "nap-2", from: "plan" });
+  });
+
+  it("drops a hard limit that is before the planned start, and keeps one that is not", () => {
+    const early = keepPlannedStart(
+      [sent(t("12:20"), { hardLimit: t("12:25") })],
+      PLAN,
+      sleep(t("12:20")),
+    );
+    const later = keepPlannedStart(
+      [sent(t("12:20"), { hardLimit: t("13:30") })],
+      PLAN,
+      sleep(t("12:20")),
+    );
+
+    expect(early.rows[0]).toMatchObject({ earliest: t("12:30") });
+    expect(early.rows[0]).not.toHaveProperty("hardLimit");
+    expect(later.rows[0]).toMatchObject({ earliest: t("12:30"), hardLimit: t("13:30") });
+  });
+
+  it("keeps them again when the row already belongs to this sleep", () => {
+    const before = [{ ...PLAN[0]!, sleepEventId: "s1" }];
+
+    const kept = keepPlannedStart(
+      [sent(t("12:52"), { why: "New words." })],
+      before,
+      sleep(t("12:52")),
+    );
+
+    expect(kept.rows[0]).toMatchObject({ likely: t("12:45"), why: "New words." });
+  });
+
+  it("uses the time he fell asleep when the sleep had no row", () => {
+    const span = sent(t("12:52"), {
+      likely: t("13:50"),
+      latest: t("14:20"),
+      hardLimit: t("14:20"),
+    });
+
+    for (const previous of [null, [PLAN[2]!], [{ ...PLAN[0]!, sleepEventId: "another" }]]) {
+      const kept = keepPlannedStart([span], previous, sleep(t("12:52")));
+      expect(kept.rows[0]).toMatchObject({
+        earliest: t("12:52"),
+        likely: t("12:52"),
+        latest: t("12:52"),
+        hardLimit: t("14:20"),
+      });
+      expect(kept.changed).toEqual({ rowId: "nap-2", from: "start" });
+    }
+  });
+
+  it("does not take the times of a row that was planned for hours away", () => {
+    // The same id the day before: not this sleep's plan.
+    const yesterday = [row("nap-2", "nap", t("12:45", 7))];
+
+    const kept = keepPlannedStart([sent(t("12:52"))], yesterday, sleep(t("12:52")));
+
+    expect(kept.rows[0]!.likely).toBe(t("12:52"));
+  });
+
+  it("changes nothing when the times are already those, when he is awake, or when no row is his sleep", () => {
+    const same = [{ ...PLAN[0]!, sleepEventId: "s1" }];
+
+    expect(keepPlannedStart(same, PLAN, sleep(t("12:52")))).toEqual({ rows: same });
+    expect(keepPlannedStart(PLAN, PLAN, null)).toEqual({ rows: PLAN });
+    expect(keepPlannedStart(PLAN, PLAN, sleep(t("12:52"), "unlinked"))).toEqual({ rows: PLAN });
   });
 });
 
@@ -174,7 +392,12 @@ describe("carrying gradients to a new plan", () => {
   it("moves the zones with a row that starts in the new plan", () => {
     const next = [row("nap-2", "nap", t("12:52"), { sleepEventId: "s1" })];
 
-    expect(carryGradients(next, PLAN)[0]!.gradient).toMatchObject({ shouldWakeBy: t("14:22") });
+    // The wake zone moves with the row. The put-down zone is over: it is not carried.
+    expect(carryGradients(next, PLAN)[0]!.gradient).toEqual({
+      canWakeFrom: t("13:52"),
+      shouldWakeBy: t("14:22"),
+      ladder: [],
+    });
   });
 
   it("carries nothing from a row that belonged to another sleep", () => {

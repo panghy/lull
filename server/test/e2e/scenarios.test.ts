@@ -365,10 +365,14 @@ describe("scenario replay", () => {
       token,
       body: { events: [nap4] },
     });
-    expect(rowOf(catnap.body.update, "nap-4")).toMatchObject({
+    // The catnap has started: its row has the wake zone, and no put-down zone any more.
+    const catnapRow = rowOf(catnap.body.update, "nap-4");
+    expect(catnapRow).toMatchObject({
       sleepEventId: nap4.id,
-      gradient: { idealDown: utc("16:55"), shouldWakeBy: utc("17:35") },
+      gradient: { canWakeFrom: utc("17:25"), shouldWakeBy: utc("17:35") },
     });
+    expect(catnapRow.gradient).not.toHaveProperty("idealDown");
+    expect(catnapRow.gradient).not.toHaveProperty("mustDownBy");
 
     // 17:36 — awake. Bedtime gets its put-down zone.
     ctx.setNow(utc("17:36"));
