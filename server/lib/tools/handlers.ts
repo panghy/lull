@@ -58,6 +58,12 @@ export interface TurnDraft {
   /** Events the model wrote in this turn, by id, in their latest form. */
   events: Map<string, EventRow>;
   factsSaved: string[];
+  /**
+   * The model changed something the plan is made from: it logged or deleted an event, moved
+   * an event in time or changed its type, or saved a fact. Changing only the details of an
+   * event (130 ml, not 120) does not count.
+   */
+  planMayChange: boolean;
 }
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
@@ -321,6 +327,7 @@ async function setProfileFact(
       set: { value: args.value, source, updatedAt: draft.context.now },
     });
   draft.factsSaved.push(args.key);
+  draft.planMayChange = true;
   return done({ saved: true });
 }
 
@@ -403,6 +410,7 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
     );
   }
   draft.events.set(id, result.event);
+  draft.planMayChange = true;
   draft.receipts.push({
     text: `Logged ${describeEvent(result.event, context.timeZone)}`,
     undo: { op: "delete", eventId: id },
@@ -447,6 +455,13 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       draft.context.now,
     );
     draft.events.set(eventId, updated);
+    if (
+      updated.type !== old.type ||
+      updated.startAt.getTime() !== old.startAt.getTime() ||
+      updated.endAt?.getTime() !== old.endAt?.getTime()
+    ) {
+      draft.planMayChange = true;
+    }
     const { timeZone } = draft.context;
     draft.receipts.push({
       text: `Changed ${describeEvent(updated, timeZone)} (was ${describeEvent(old, timeZone)})`,
@@ -470,6 +485,7 @@ async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Pr
       draft.context.now,
     );
     draft.events.set(args.eventId, deleted);
+    draft.planMayChange = true;
     draft.receipts.push({
       text: `Deleted ${describeEvent(old, draft.context.timeZone)}`,
       undo: { op: "restore", event: eventJson(old) },

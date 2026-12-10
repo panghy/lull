@@ -195,8 +195,11 @@ export interface TurnResult {
   planOutcome: PlanStatus | "unchanged";
   /** Another turn saved a plan while this one ran, so this turn's plan was not saved. */
   superseded: boolean;
-  /** The model changed the log or saved a fact. */
-  changedLogOrFacts: boolean;
+  /**
+   * The model changed something the plan is made from: an event logged, deleted, moved in
+   * time or changed in type, or a fact saved. Not: only the details of an event.
+   */
+  planMayChange: boolean;
   /** The model sent a plan, or changed the plan in force. */
   planAttempted: boolean;
   /** The rows this turn added to the conversation. */
@@ -281,6 +284,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     receipts: [],
     events: new Map(),
     factsSaved: [],
+    planMayChange: false,
   };
 
   const hidden: NewChatRow[] = [];
@@ -684,7 +688,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     plan,
     planOutcome: saved.superseded ? "unchanged" : planStatus,
     superseded: saved.superseded,
-    changedLogOrFacts: draft.events.size > 0 || draft.factsSaved.length > 0,
+    planMayChange: draft.planMayChange,
     planAttempted: draft.planAttempted || draft.planChanged,
     rows: saved.rows,
     events: written,
