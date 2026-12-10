@@ -13,7 +13,7 @@ import { request, setupApi } from "../harness";
 import { calls, say, tool, VALID_KEY, type ChatCall, type Step } from "../openrouter-mock";
 
 import { prdDay } from "./prd-day";
-import { LiveSetupError, readLiveEnv, runLive, type LiveOptions } from "./runner";
+import { LiveSetupError, liveTimeoutMs, readLiveEnv, runLive, type LiveOptions } from "./runner";
 
 const MINUTE = 60_000;
 
@@ -144,6 +144,8 @@ describe("the live runner", () => {
     expect(summary.steps.planned).toBe(prdDay.plannedSteps);
     expect(summary.steps.run + summary.steps.skipped).toBe(prdDay.plannedSteps);
     expect(summary.steps.skipped).toBe(0);
+    // The chat turn fixes an amount and says so: no re-plan follows it to say it again.
+    expect(summary.steps.deferred).toBe(0);
 
     // The numbers are those of the calls that really went out.
     const sent = ctx.openrouter.chats;
@@ -349,6 +351,60 @@ describe("the live runner", () => {
     expect(json("transcript.json").calls[0]).toMatchObject({ costEstimated: true });
   });
 
+  it("counts an answer without usage by its size, so the cost cap holds", async () => {
+    // A provider that reports neither a cost nor tokens.
+    const withoutUsage = async (input: string, init: RequestInit) => {
+      const response = await ctx.openrouter.fetch(input, init);
+      if (!input.endsWith("/chat/completions")) return response;
+      const { usage: _usage, ...body } = (await response.json()) as Record<string, unknown>;
+      return new Response(JSON.stringify(body), { status: response.status });
+    };
+
+    const summary = await runLive(ctx, prdDay, options({ fetch: withoutUsage, maxUsd: 0.05 }));
+
+    const transcript = json("transcript.json");
+    expect(transcript.calls[0]).toMatchObject({ costEstimated: true });
+    // About 20,000 characters go out per call: several thousand tokens at $2 per million.
+    expect(transcript.calls[0].costUsd).toBeGreaterThan(0.005);
+    expect(transcript.calls[0].costUsd).toBeLessThan(0.05);
+    expect(summary.result).toBe("stopped: cost cap ($0.05)");
+    expect(summary.costUsd.estimatedCalls).toBe(summary.modelCalls.total);
+    expect(summary.notes).toContain(
+      `${summary.modelCalls.total} model calls reported no cost: they are counted by an estimate ` +
+        "from the model's list prices.",
+    );
+  });
+
+  it("counts a call that timed out, which the provider may still charge", async () => {
+    ctx.openrouter.respond = () => ({ fail: "timeout" });
+
+    const summary = await runLive(ctx, prdDay, options({ maxUsd: 0.02 }));
+
+    // One call of this size with an assumed answer of 1,000 tokens passes two cents.
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(summary.result).toBe("stopped: cost cap ($0.02)");
+    expect(summary.costUsd).toMatchObject({ estimatedCalls: 1 });
+    expect(summary.costUsd.total).toBeGreaterThan(0.02);
+    expect(json("transcript.json").calls[0]).toMatchObject({
+      costEstimated: true,
+      error: { kind: "timeout" },
+    });
+  });
+
+  it("assumes a price for a model the list gives none for, and says so", async () => {
+    ctx.openrouter.models.push({ id: "test/unpriced", prompt: "n/a", completion: "n/a" });
+    ctx.openrouter.respond = (call) => ({ ...scriptedModel(call), usage: { cost: null } }) as Step;
+
+    const summary = await runLive(ctx, prdDay, options({ model: "test/unpriced", maxCalls: 1 }));
+
+    // 1200 tokens in at $5 per million, 150 out at $25 per million.
+    expect(summary.costUsd.total).toBeCloseTo(1200 * 5e-6 + 150 * 25e-6, 6);
+    expect(summary.notes).toContain(
+      "OpenRouter lists no price for test/unpriced: calls without a reported cost are counted " +
+        "at $5 per million tokens in and $25 per million out.",
+    );
+  });
+
   it("counts repairs, drops and failed calls", async () => {
     let n = 0;
     ctx.openrouter.respond = (call) => {
@@ -362,7 +418,7 @@ describe("the live runner", () => {
         }));
         return calls(tool("update_plan", { rows: [{ ...rows[0], latest: rows[0].likely }] }));
       }
-      // The fourth call is the re-plan that follows the chat turn: OpenRouter is down for it.
+      // The fourth call is the re-plan after the stir: OpenRouter is down for it.
       if (n === 4) return { fail: 503 };
       return scriptedModel(call);
     };
@@ -379,10 +435,12 @@ describe("the live runner", () => {
       error: { kind: "unavailable" },
       server: { outcome: "unavailable" },
     });
-    expect(transcript.steps.find((step: any) => step.kind === "deferred")).toMatchObject({
+    expect(transcript.steps.find((step: any) => step.what === "stirring at 15:45")).toMatchObject({
       modelCalls: 1,
       plan: { status: "shifted" },
     });
+    // OpenRouter does not charge for a request it answers with an error.
+    expect(transcript.calls[3]).toMatchObject({ costUsd: 0, costEstimated: false });
     // An outage during the run shows as a shifted plan.
     expect(summary.plans.shifted).toBe(1);
   });
@@ -530,8 +588,19 @@ describe("the settings of a live run", () => {
     [{ ...base, LIVE_MAX_CALLS: "many" }, "LIVE_MAX_CALLS must be a whole number from 1 to 500."],
     [{ ...base, LIVE_MAX_USD: "-1" }, "LIVE_MAX_USD must be a number above 0 and at most 50."],
     [{ ...base, LIVE_PROFILE: "full" }, "LIVE_PROFILE must be onboarded or empty."],
+    [
+      { ...base, TEST_DATABASE_URL: "postgres://postgres@localhost:5432/postgres" },
+      "Unset TEST_DATABASE_URL: a live run uses its own in-process database, never a shared one.",
+    ],
   ])("refuses %j", (env, message) => {
     expect(() => readLiveEnv(env)).toThrow(new LiveSetupError(message));
+  });
+
+  it("gives the test enough time for every call the cap allows", () => {
+    // Each call may take the 30 s a turn has; five minutes are for everything else.
+    expect(liveTimeoutMs({})).toBe(40 * 30_000 + 5 * 60_000);
+    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "100" })).toBe(100 * 30_000 + 5 * 60_000);
+    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "many" })).toBe(40 * 30_000 + 5 * 60_000);
   });
 
   it("never puts the key in an error", () => {

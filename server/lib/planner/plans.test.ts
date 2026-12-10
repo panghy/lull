@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
 
-import { carryGradients, ladderStep, linkOpenSleep, promptPoints, shiftPlan } from "./plans";
+import {
+  carryGradients,
+  keepPlannedStart,
+  ladderStep,
+  linkOpenSleep,
+  promptPoints,
+  shiftPlan,
+} from "./plans";
 import type { LadderStep, PlanRow } from "./types";
 
 const t = (hhmm: string, day = 8) => `2026-12-${String(day).padStart(2, "0")}T${hhmm}:00.000Z`;
@@ -147,6 +154,81 @@ describe("linking a sleep to its row", () => {
     const rows = [row("dream-feed", "dream_feed", t("22:30"))];
 
     expect(linkOpenSleep(rows, ev("sleep", t("22:30"), null))).toBe(rows);
+  });
+});
+
+describe("the start times of the sleep in progress", () => {
+  const sleep = (start: string, id = "s1") => ev("sleep", start, null, {}, id);
+  const sent = (start: string, extra: Partial<PlanRow> = {}): PlanRow => ({
+    id: "nap-2",
+    kind: "nap",
+    earliest: start,
+    likely: start,
+    latest: start,
+    sleepEventId: "s1",
+    ...extra,
+  });
+
+  it("keeps the times the row was planned with", () => {
+    const kept = keepPlannedStart([sent(t("12:52")), PLAN[1]!], PLAN, sleep(t("12:52")));
+
+    expect(kept.rows[0]).toMatchObject({
+      id: "nap-2",
+      sleepEventId: "s1",
+      earliest: t("12:30"),
+      likely: t("12:45"),
+      latest: t("13:00"),
+    });
+    expect(kept.rows[1]).toBe(PLAN[1]);
+    expect(kept.changed).toEqual({ rowId: "nap-2", from: "plan" });
+  });
+
+  it("keeps them again when the row already belongs to this sleep", () => {
+    const before = [{ ...PLAN[0]!, sleepEventId: "s1" }];
+
+    const kept = keepPlannedStart(
+      [sent(t("12:52"), { why: "New words." })],
+      before,
+      sleep(t("12:52")),
+    );
+
+    expect(kept.rows[0]).toMatchObject({ likely: t("12:45"), why: "New words." });
+  });
+
+  it("uses the time he fell asleep when the sleep had no row", () => {
+    const span = sent(t("12:52"), {
+      likely: t("13:50"),
+      latest: t("14:20"),
+      hardLimit: t("14:20"),
+    });
+
+    for (const previous of [null, [PLAN[2]!], [{ ...PLAN[0]!, sleepEventId: "another" }]]) {
+      const kept = keepPlannedStart([span], previous, sleep(t("12:52")));
+      expect(kept.rows[0]).toMatchObject({
+        earliest: t("12:52"),
+        likely: t("12:52"),
+        latest: t("12:52"),
+        hardLimit: t("14:20"),
+      });
+      expect(kept.changed).toEqual({ rowId: "nap-2", from: "start" });
+    }
+  });
+
+  it("does not take the times of a row that was planned for hours away", () => {
+    // The same id the day before: not this sleep's plan.
+    const yesterday = [row("nap-2", "nap", t("12:45", 7))];
+
+    const kept = keepPlannedStart([sent(t("12:52"))], yesterday, sleep(t("12:52")));
+
+    expect(kept.rows[0]!.likely).toBe(t("12:52"));
+  });
+
+  it("changes nothing when the times are already those, when he is awake, or when no row is his sleep", () => {
+    const same = [{ ...PLAN[0]!, sleepEventId: "s1" }];
+
+    expect(keepPlannedStart(same, PLAN, sleep(t("12:52")))).toEqual({ rows: same });
+    expect(keepPlannedStart(PLAN, PLAN, null)).toEqual({ rows: PLAN });
+    expect(keepPlannedStart(PLAN, PLAN, sleep(t("12:52"), "unlinked"))).toEqual({ rows: PLAN });
   });
 });
 

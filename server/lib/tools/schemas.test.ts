@@ -210,6 +210,36 @@ describe("tool arguments", () => {
     expect(ok("ask_question", { questions: [] })).toBe(false);
   });
 
+  it("names the allowed values of a decision, in the schema and in the tool description", () => {
+    // A real model sent these two with an extra pair of quotes on its first try.
+    const schema = jsonSchemaOf("show_decision") as any;
+    const { recommended, point, actions } = schema.properties;
+
+    expect(recommended.enum).toEqual([...DECISION_CHOICES]);
+    expect(point.enum).toEqual(["must_down_by", "should_wake_by", "must_wake_by", "dream_feed"]);
+    expect(actions.items.properties.choice.enum).toEqual([...DECISION_CHOICES]);
+    for (const field of [recommended, point, actions.items.properties.choice]) {
+      expect(field.description).toContain("without extra quotes");
+    }
+    expect(recommended.description).toContain("one of the choices of your actions");
+    for (const value of point.enum) expect(point.description).toContain(value);
+    for (const value of [...DECISION_CHOICES, ...point.enum]) {
+      expect(TOOL_DESCRIPTIONS.show_decision).toContain(value);
+    }
+  });
+
+  it("says that the three times of a plan row are when the sleep starts", () => {
+    const row = (jsonSchemaOf("update_plan") as any).properties.rows.items.properties;
+
+    expect(row.earliest.description).toContain("The earliest he may fall asleep");
+    expect(row.likely.description).toContain("When he most likely falls asleep");
+    expect(row.latest.description).toContain("The latest he should fall asleep");
+    expect(row.sleepEventId.description).toContain(
+      "the server keeps the times this row was planned with",
+    );
+    expect(TOOL_DESCRIPTIONS.update_plan).toContain("when a sleep or feed starts");
+  });
+
   it("does not let the model log a decision: that is the parent's tap", () => {
     const logged = (type: string) => ({ type, startAt: "2026-12-08T12:45:00-05:00" });
     expect(ok("log_event", logged("sleep"))).toBe(true);
