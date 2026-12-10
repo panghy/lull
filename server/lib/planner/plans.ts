@@ -75,17 +75,34 @@ const MAX_SHIFT_MS = 60 * MINUTE;
 
 /**
  * Links the sleep in progress to its plan row, when the model did not: the nearest sleep row
- * within an hour and a half of the sleep's start.
+ * within an hour and a half of the sleep's start. The put-down zone of that row is over, so
+ * it goes: a "put him down" prompt must never come from a sleep that has started.
+ *
+ * Returns `rows` itself when there is nothing to change.
  */
 export function linkOpenSleep(rows: PlanRow[], openSleep: EventRow | null): PlanRow[] {
   if (!openSleep) return rows;
-  if (rows.some((row) => row.sleepEventId === openSleep.id)) return rows;
+  const linked = rows.find((row) => row.sleepEventId === openSleep.id);
+  if (linked) {
+    if (!hasPutDownZone(linked.gradient)) return rows;
+    return rows.map((row) =>
+      row === linked ? { ...row, gradient: withoutPutDownZone(row.gradient!) } : row,
+    );
+  }
   const free = rows.filter((row) => !row.sleepEventId);
   const nearest = nearestSleepRow(free, openSleep.startAt);
   if (!nearest) return rows;
   const anchor = Date.parse(nearest.gradient?.idealDown ?? nearest.likely);
   if (Math.abs(anchor - openSleep.startAt.getTime()) > START_SLACK_MS) return rows;
-  return rows.map((row) => (row === nearest ? { ...row, sleepEventId: openSleep.id } : row));
+  return rows.map((row) =>
+    row === nearest
+      ? {
+          ...row,
+          sleepEventId: openSleep.id,
+          ...(row.gradient ? { gradient: withoutPutDownZone(row.gradient) } : {}),
+        }
+      : row,
+  );
 }
 
 /** A row that moved further than this between two plans is not the same sleep any more. */
@@ -113,8 +130,70 @@ export function carryGradients(rows: PlanRow[], previous: PlanRow[] | null): Pla
     }
     const delta = Date.parse(row.likely) - Date.parse(old.likely);
     if (Math.abs(delta) > SAME_SLEEP_MS) return row;
-    return { ...row, gradient: shiftGradient(old.gradient, delta) };
+    const moved = shiftGradient(old.gradient, delta);
+    // The sleep has started: its put-down zone is over, and must not prompt any more.
+    return { ...row, gradient: row.sleepEventId ? withoutPutDownZone(moved) : moved };
   });
+}
+
+/** The points of the put-down zone, in order. */
+export const PUT_DOWN_ZONE = ["cueFrom", "idealDown", "mustDownBy"] as const;
+
+const hasPutDownZone = (gradient: Gradient | undefined): boolean =>
+  gradient !== undefined && PUT_DOWN_ZONE.some((key) => gradient[key] !== undefined);
+
+/** The zones of a sleep that has started: the wake zone and the ladder. */
+export function withoutPutDownZone(gradient: Gradient): Gradient {
+  const { cueFrom: _cueFrom, idealDown: _idealDown, mustDownBy: _mustDownBy, ...rest } = gradient;
+  return rest;
+}
+
+/**
+ * `earliest`, `likely` and `latest` say when a sleep starts. Once it has started that is no
+ * longer a plan, so for the sleep in progress the model's values are not taken: the row keeps
+ * the times it was planned with, and a sleep that had no row gets the time he fell asleep.
+ * (A real model sent the start three times for one sleep, and the span of the nap for another.)
+ *
+ * Call it after `linkOpenSleep`. `changed` says what was done, for the model.
+ */
+export function keepPlannedStart(
+  rows: PlanRow[],
+  previous: PlanRow[] | null,
+  openSleep: EventRow | null,
+): { rows: PlanRow[]; changed?: { rowId: string; from: "plan" | "start" } } {
+  const row = openSleep
+    ? rows.find((candidate) => candidate.sleepEventId === openSleep.id)
+    : undefined;
+  if (!row || !openSleep) return { rows };
+  const start = openSleep.startAt.getTime();
+  const old = previous?.find((candidate) => candidate.id === row.id && candidate.kind === row.kind);
+  const planned =
+    old &&
+    (old.sleepEventId === openSleep.id ||
+      (old.sleepEventId === undefined &&
+        Math.abs(Date.parse(old.gradient?.idealDown ?? old.likely) - start) <= SAME_SLEEP_MS))
+      ? old
+      : undefined;
+  const at = openSleep.startAt.toISOString();
+  const times = planned
+    ? { earliest: planned.earliest, likely: planned.likely, latest: planned.latest }
+    : { earliest: at, likely: at, latest: at };
+  if (
+    row.earliest === times.earliest &&
+    row.likely === times.likely &&
+    row.latest === times.latest
+  ) {
+    return { rows };
+  }
+  // A limit before the earliest start says nothing about the start (the model may have meant
+  // the wake time, which belongs in the gradient): it goes.
+  const { hardLimit, ...rest } = row;
+  const limitHolds = hardLimit !== undefined && Date.parse(hardLimit) >= Date.parse(times.earliest);
+  const kept: PlanRow = { ...rest, ...times, ...(limitHolds ? { hardLimit } : {}) };
+  return {
+    rows: rows.map((candidate) => (candidate === row ? kept : candidate)),
+    changed: { rowId: row.id, from: planned ? "plan" : "start" },
+  };
 }
 
 /**

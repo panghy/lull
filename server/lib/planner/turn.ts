@@ -45,7 +45,7 @@ import {
 import type { EventRow } from "../serialize";
 import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
-import { parseArguments, runTool, type TurnDraft } from "../tools/handlers";
+import { dayOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
 import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
 import { READ_TOOLS, TOOL_NAMES, type ToolName } from "../tools/schemas";
 
@@ -294,18 +294,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let boundsProblems: string[] = [];
   const startedAt = performance.now();
 
-  const outOfBounds = (): string[] =>
-    draft.planChanged && draft.rows && context.age && context.reference
-      ? checkBounds({
-          rows: draft.rows,
-          now,
-          ageDays: context.age.referenceAgeDays,
-          reference: context.reference.row,
-          lastWakeAt: context.day.lastWakeAt,
-          openSleepId: context.day.openSleep?.id ?? null,
-          napsLoggedToday: context.day.napsToday.length,
-        })
-      : [];
+  // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
+  const outOfBounds = (): string[] => {
+    if (!(draft.planChanged && draft.rows && context.age && context.reference)) return [];
+    const day = dayOf(draft);
+    return checkBounds({
+      rows: draft.rows,
+      now,
+      ageDays: context.age.referenceAgeDays,
+      reference: context.reference.row,
+      lastWakeAt: day.lastWakeAt,
+      openSleepId: day.openSleep?.id ?? null,
+      napsLoggedToday: day.napsToday.length,
+    });
+  };
 
   /** At the end of the model's work: true when the plan needs its one retry. */
   const retryForBounds = (): boolean => {
@@ -501,6 +503,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
+  const { openSleep } = dayOf(draft);
   if (draft.planChanged && draft.rows) {
     planRows = draft.rows;
     planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
@@ -512,13 +515,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const current = context.plan.rows as PlanRow[];
     const base = input.shiftBy ? await lastModelRows(db, babyId, current) : current;
     const shifted = shiftPlan(base, input.shiftBy ?? null);
-    planRows = linkOpenSleep(shifted === base ? current : shifted, context.day.openSleep);
+    planRows = linkOpenSleep(shifted === base ? current : shifted, openSleep);
     planStatus = "shifted";
-  } else if (context.plan && context.day.openSleep) {
+  } else if (context.plan && openSleep) {
     // The model left the plan as it is. A sleep that just started still gets linked to its
     // row, so the stir ladder and the wake prompts of that row apply to it.
     const current = context.plan.rows as PlanRow[];
-    const linked = linkOpenSleep(current, context.day.openSleep);
+    const linked = linkOpenSleep(current, openSleep);
     if (linked !== current) {
       planRows = linked;
       planStatus = context.plan.status;

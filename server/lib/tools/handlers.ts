@@ -16,12 +16,18 @@ import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../even
 import { HttpError } from "../http";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
-import { carryGradients, linkOpenSleep } from "../planner/plans";
-import { dailySummary, isNightSleep } from "../planner/summaries";
+import {
+  carryGradients,
+  keepPlannedStart,
+  linkOpenSleep,
+  PUT_DOWN_ZONE,
+  withoutPutDownZone,
+} from "../planner/plans";
+import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { addDays, clock12, daysBetween, instantOfLocal } from "../time";
+import { addDays, clock, clock12, daysBetween, instantOfLocal } from "../time";
 
 import type { TurnPurpose } from "./registry";
 import { TOOL_ARGS, type ToolArgs, type ToolName } from "./schemas";
@@ -80,6 +86,20 @@ function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | u
   return undefined;
 }
 
+/**
+ * Where the day stands as this turn has left it. The context was read before the turn, and
+ * the model may since have logged a sleep, ended one or deleted one.
+ */
+export function dayOf(draft: TurnDraft): DayState {
+  const { context } = draft;
+  if (draft.events.size === 0) return context.day;
+  const events = [
+    ...context.events.filter((known) => !draft.events.has(known.id)),
+    ...draft.events.values(),
+  ];
+  return dayState(events, context.now, context.timeZone);
+}
+
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
   draft.planAttempted = true;
   const now = draft.context.now.getTime();
@@ -120,11 +140,24 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),
     });
   }
-  rows.sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
-  draft.rows = carryGradients(linkOpenSleep(rows, draft.context.day.openSleep), draft.rows);
+  const { openSleep } = dayOf(draft);
+  const kept = keepPlannedStart(linkOpenSleep(rows, openSleep), draft.rows, openSleep);
+  const sorted = [...kept.rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
+  draft.rows = carryGradients(sorted, draft.rows);
   draft.planChanged = true;
   if (args.statusLine) draft.statusLine = args.statusLine;
-  return done({ saved: true, rows: draft.rows.map((row) => row.id) });
+
+  let note: string | undefined;
+  if (kept.changed) {
+    const row = draft.rows.find((candidate) => candidate.id === kept.changed!.rowId)!;
+    const local = (time: string) => clock(new Date(time), draft.context.timeZone);
+    note =
+      `${row.id} is the sleep in progress: its start times are ` +
+      (kept.changed.from === "plan"
+        ? `kept as planned (${local(row.earliest)}, ${local(row.likely)}, ${local(row.latest)}).`
+        : `the time he fell asleep (${local(row.likely)}).`);
+  }
+  return done({ saved: true, rows: draft.rows.map((row) => row.id), ...(note ? { note } : {}) });
 }
 
 const GRADIENT_ORDER = [
@@ -137,8 +170,11 @@ const GRADIENT_ORDER = [
 ] as const;
 
 function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">): ToolOutcome {
-  const row = draft.rows?.find((candidate) => candidate.id === args.rowId);
-  if (!draft.rows || !row) {
+  // The sleep in progress is tied to its row first: whether this row has started decides
+  // which zones it takes.
+  const rows = draft.rows && linkOpenSleep(draft.rows, dayOf(draft).openSleep);
+  const row = rows?.find((candidate) => candidate.id === args.rowId);
+  if (!rows || !row) {
     const ids = draft.rows?.map((candidate) => candidate.id).join(", ") || "none";
     return fail(
       `rowId: the plan has no row "${args.rowId}". Rows: ${ids}. Call update_plan first.`,
@@ -148,9 +184,18 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
   const sleepProblem = sleepEventProblem(draft, args.sleepEventId);
   if (sleepProblem) return fail(sleepProblem);
 
-  const gradient: Gradient = { ...(row.gradient ?? { ladder: [] }) };
+  // A sleep that has started has no put-down zone any more: it is neither kept nor taken.
+  // (He may fall asleep before the zone, and the wake zone may then begin inside it.)
+  const started = (args.sleepEventId ?? row.sleepEventId) !== undefined;
+  const before: Gradient = row.gradient ?? { ladder: [] };
+  const gradient: Gradient = { ...(started ? withoutPutDownZone(before) : before) };
+  const notTaken: string[] = [];
   let given = 0;
   for (const key of GRADIENT_ORDER) {
+    if (started && (PUT_DOWN_ZONE as readonly string[]).includes(key)) {
+      if (args[key] !== undefined) notTaken.push(key);
+      continue;
+    }
     if (args[key] !== undefined) {
       gradient[key] = iso(args[key]);
       given += 1;
@@ -169,7 +214,7 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     gradient.ladder = [...args.ladder].sort((a, b) => a.fromMin - b.fromMin);
     given += 1;
   }
-  if (given === 0 && args.sleepEventId === undefined) {
+  if (given === 0 && notTaken.length === 0 && args.sleepEventId === undefined) {
     return fail("send at least one zone time, stirPoints or ladder");
   }
 
@@ -187,7 +232,7 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     previous = { key, at };
   }
 
-  draft.rows = draft.rows.map((candidate) =>
+  draft.rows = rows.map((candidate) =>
     candidate.id === row.id
       ? {
           ...candidate,
@@ -196,9 +241,15 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
         }
       : candidate,
   );
-  draft.rows = linkOpenSleep(draft.rows, draft.context.day.openSleep);
   draft.planChanged = true;
-  return done({ saved: true });
+  return done({
+    saved: true,
+    ...(notTaken.length > 0
+      ? {
+          note: `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`,
+        }
+      : {}),
+  });
 }
 
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
