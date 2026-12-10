@@ -33,6 +33,7 @@ import {
 } from "@/lib/db/schema";
 import { DEFAULT_MODEL } from "@/lib/llm/models";
 import {
+  CHAT_TIMEOUT_MS,
   createOpenRouterClient,
   OPENROUTER_BASE_URL,
   OpenRouterError,
@@ -90,9 +91,36 @@ export interface LiveScenario {
 }
 
 const SERVER_DIR = path.resolve(import.meta.dirname, "../..");
+const DEFAULT_MAX_CALLS = 40;
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * A live run puts a real key into its database and plays a day on its own clock. That belongs
+ * in the database of this process, which is gone when the run ends, and never on a Postgres
+ * server that other runs share. Call this before anything opens a database.
+ */
+export function refuseSharedDatabase(env: Env): void {
+  if (env.TEST_DATABASE_URL?.trim()) {
+    throw new LiveSetupError(
+      "Unset TEST_DATABASE_URL: a live run uses its own in-process database, never a shared one.",
+    );
+  }
+}
+
+/**
+ * How long the test of a live run may take: every call the cap allows may use the full time
+ * a model call has, and five minutes are for everything else.
+ */
+export function liveTimeoutMs(env: Env): number {
+  const calls = Number(env.LIVE_MAX_CALLS?.trim() || DEFAULT_MAX_CALLS);
+  const valid = Number.isInteger(calls) && calls >= 1 && calls <= 500;
+  return (valid ? calls : DEFAULT_MAX_CALLS) * CHAT_TIMEOUT_MS + 5 * 60_000;
+}
 
 /** Reads the settings of a live run from the environment. */
-export function readLiveEnv(env: Record<string, string | undefined>): LiveOptions {
+export function readLiveEnv(env: Env): LiveOptions {
+  refuseSharedDatabase(env);
   const key = env.OPENROUTER_API_KEY?.trim();
   if (!key) {
     throw new LiveSetupError(
@@ -104,7 +132,7 @@ export function readLiveEnv(env: Record<string, string | undefined>): LiveOption
   if (!REASONING_LEVELS.includes(reasoning)) {
     throw new LiveSetupError(`LIVE_REASONING must be one of ${REASONING_LEVELS.join(", ")}.`);
   }
-  const maxCalls = Number(env.LIVE_MAX_CALLS?.trim() || 40);
+  const maxCalls = Number(env.LIVE_MAX_CALLS?.trim() || DEFAULT_MAX_CALLS);
   if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > 500) {
     throw new LiveSetupError("LIVE_MAX_CALLS must be a whole number from 1 to 500.");
   }
@@ -152,8 +180,12 @@ interface CallRecord {
   };
   /** Set when the call brought no usable answer. */
   error?: { kind: string; message: string };
+  /** What the call counts for against the cost cap. Null only while the call is under way. */
   costUsd: number | null;
-  /** The answer had no cost: this one is tokens times the model's list prices. */
+  /**
+   * OpenRouter reported no cost for this call, so `costUsd` is an estimate: tokens (reported,
+   * or guessed from the size of the texts) times the model's list prices.
+   */
   costEstimated: boolean;
   /** What the server made of the call (its `llm_call` row). */
   server?: { outcome: string | null; validation: string | null; toolCalls: string[] };
@@ -179,6 +211,8 @@ interface StepRecord {
   plan?: { status: string; note: string | null; trigger: string; rows: PlanRow[] };
   /** What the server added to the conversation in this step. */
   thread: { kind: string; visible: boolean; content: unknown }[];
+  /** The sleep in progress after this step. */
+  openSleep?: { id: string; startAt: string };
   /** The `update` the app would get after this step. */
   update: any;
   observations: Record<string, unknown>;
@@ -187,6 +221,17 @@ interface StepRecord {
 
 /** After this many failed model calls in a row the run stops. */
 const FAILURES_IN_A_ROW = 3;
+
+/*
+ * The cost cap must hold also when OpenRouter reports no cost. Every guess below errs on the
+ * dear side, so the run stops early rather than late.
+ */
+/** USD per token for a model the list gives no price for: above most models a family uses. */
+const ASSUMED_PRICE = { prompt: 5e-6, completion: 25e-6 };
+/** Requests are mostly JSON, which takes more tokens per character than prose. */
+const CHARS_PER_TOKEN = 2.5;
+/** The answer of a call that never came back: it may have been written, and charged. */
+const ASSUMED_ANSWER_TOKENS = 1000;
 
 /** Thrown inside `play` when a cap was reached: the run ends there, as a result. */
 class CapReached extends Error {}
@@ -220,6 +265,7 @@ export class LiveRun {
     creditLeftUsdAfter: null,
   };
   private modelInfo: ModelInfo | undefined;
+  private priceNoted = false;
   private systemPrompt: string | undefined;
   private readonly toolDefinitions: Record<string, unknown> = {};
   private costTotal = 0;
@@ -230,7 +276,7 @@ export class LiveRun {
   private lastPlanSeq = 0;
   private readonly seenCalls = new Set<string>();
   private lastUpdate: any = { activeStatuses: [] };
-  private openSleepId: string | null = null;
+  private openSleep: { id: string; startAt: string } | null = null;
   private result: string | undefined;
   private readonly startedAt = new Date();
   private readonly baseUrl: string;
@@ -345,6 +391,7 @@ export class LiveRun {
     };
     this.calls.push(record);
 
+    const requestChars = String(init.body).length;
     let response: Response;
     let text: string;
     try {
@@ -357,6 +404,8 @@ export class LiveRun {
         kind: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network",
         message: String((error as Error).message).slice(0, 300),
       };
+      // No answer says nothing about the bill: the request may have been worked on.
+      this.count(record, this.estimate(requestChars, null, undefined), true);
       this.afterCall();
       throw error;
     }
@@ -385,17 +434,47 @@ export class LiveRun {
       };
     }
     const reported = numberOrNull(usage?.cost);
-    if (reported !== null) {
-      record.costUsd = reported;
-    } else if (usage && this.modelInfo?.promptPrice && this.modelInfo.completionPrice) {
-      record.costUsd =
-        (numberOrNull(usage.prompt_tokens) ?? 0) * Number(this.modelInfo.promptPrice) +
-        (numberOrNull(usage.completion_tokens) ?? 0) * Number(this.modelInfo.completionPrice);
-      record.costEstimated = true;
-    }
-    this.costTotal += record.costUsd ?? 0;
+    if (reported !== null) this.count(record, reported, false);
+    // OpenRouter does not charge for a request it refuses with an error status.
+    else if (!response.ok) this.count(record, 0, false);
+    else this.count(record, this.estimate(requestChars, text.length, usage), true);
     this.afterCall();
     return new Response(text, { status: response.status, headers: response.headers });
+  }
+
+  private count(record: CallRecord, costUsd: number, estimated: boolean): void {
+    record.costUsd = costUsd;
+    record.costEstimated = estimated;
+    this.costTotal += costUsd;
+  }
+
+  /**
+   * The cost of a call OpenRouter reported none for: its tokens times the list prices. Where
+   * the answer has no token counts either, they are guessed from the size of the texts
+   * (`answerChars` null: the call never came back).
+   */
+  private estimate(requestChars: number, answerChars: number | null, usage: any): number {
+    const listed = this.modelInfo?.promptPrice && this.modelInfo.completionPrice;
+    const price = listed
+      ? {
+          prompt: Number(this.modelInfo!.promptPrice),
+          completion: Number(this.modelInfo!.completionPrice),
+        }
+      : ASSUMED_PRICE;
+    if (!listed && !this.priceNoted) {
+      this.priceNoted = true;
+      this.notes.push(
+        `OpenRouter lists no price for ${this.options.model}: calls without a reported cost ` +
+          `are counted at $${ASSUMED_PRICE.prompt * 1e6} per million tokens in and ` +
+          `$${ASSUMED_PRICE.completion * 1e6} per million out.`,
+      );
+    }
+    const tokens = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
+    const promptTokens = numberOrNull(usage?.prompt_tokens) ?? tokens(requestChars);
+    const completionTokens =
+      numberOrNull(usage?.completion_tokens) ??
+      (answerChars === null ? ASSUMED_ANSWER_TOKENS : tokens(answerChars));
+    return promptTokens * price.prompt + completionTokens * price.completion;
   }
 
   /** After a call that was sent: has the run reached a cap, or is it going nowhere? */
@@ -702,6 +781,7 @@ export class LiveRun {
         .filter((text): text is string => !!text && text !== "ok"),
       ...(stored.plan ? { plan: stored.plan } : {}),
       thread: stored.thread,
+      ...(this.openSleep ? { openSleep: this.openSleep } : {}),
       update: this.lastUpdate,
       observations: this.observe(),
       ...(failure ? { error: String((failure as Error).message ?? failure).slice(0, 500) } : {}),
@@ -761,7 +841,8 @@ export class LiveRun {
 
     const context = await loadContext(db, this.familyId, this.ctx.now());
     this.lastUpdate = updateJson(context);
-    this.openSleepId = context.day.openSleep?.id ?? null;
+    const open = context.day.openSleep;
+    this.openSleep = open ? { id: open.id, startAt: open.startAt.toISOString() } : null;
 
     return {
       thread: chat.map((row) => ({ kind: row.kind, visible: row.visible, content: row.content })),
@@ -782,9 +863,8 @@ export class LiveRun {
     if (!plan) return { plan: false };
     const rows = plan.rows as PlanRow[];
     const now = this.ctx.now().getTime();
-    const current = this.openSleepId
-      ? rows.find((row) => row.sleepEventId === this.openSleepId)
-      : undefined;
+    const openSleepId = this.openSleep?.id ?? null;
+    const current = openSleepId ? rows.find((row) => row.sleepEventId === openSleepId) : undefined;
     const upcoming = rows
       .filter((row) => row !== current && !row.sleepEventId && Date.parse(row.latest) >= now)
       .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
@@ -795,8 +875,8 @@ export class LiveRun {
       plan: true,
       status: plan.status,
       rows: rows.length,
-      asleep: this.openSleepId !== null,
-      ...(this.openSleepId !== null
+      asleep: openSleepId !== null,
+      ...(openSleepId !== null
         ? {
             sleepLinkedToARow: current !== undefined,
             shouldWakeBy: this.hhmm(current?.gradient?.shouldWakeBy) || null,
@@ -870,13 +950,18 @@ export class LiveRun {
 
     const byTool: Record<string, { calls: number; repairs: number; drops: number }> = {};
     let unknown = 0;
+    let unquoted = 0;
     for (const call of sent) {
       for (const name of call.server?.toolCalls ?? []) {
         (byTool[name] ??= { calls: 0, repairs: 0, drops: 0 }).calls += 1;
       }
       for (const part of (call.server?.validation ?? "").split("; ")) {
-        const match = /^(.+): (repair|dropped|unknown)$/.exec(part);
+        const match = /^(.+): (repair|dropped|unknown|unquoted)$/.exec(part);
         if (!match) continue;
+        if (match[2] === "unquoted") {
+          unquoted += 1;
+          continue;
+        }
         const entry = (byTool[match[1]!] ??= { calls: 0, repairs: 0, drops: 0 });
         if (match[2] === "repair") entry.repairs += 1;
         else if (match[2] === "dropped") entry.drops += 1;
@@ -893,6 +978,16 @@ export class LiveRun {
       .flatMap((step) => step.thread)
       .filter((row) => row.kind === "model_text");
     const planned = this.steps.filter((step) => step.kind !== "deferred");
+    const estimated = sent.filter((call) => call.costEstimated).length;
+    const notes = [...this.notes];
+    if (estimated > 0) {
+      notes.push(
+        (estimated === 1
+          ? "1 model call reported no cost: it is counted"
+          : `${estimated} model calls reported no cost: they are counted`) +
+          " by an estimate from the model's list prices.",
+      );
+    }
 
     return {
       scenario: this.scenario.name,
@@ -904,7 +999,7 @@ export class LiveRun {
       wallSeconds: Math.round((Date.now() - this.startedAt.getTime()) / 1000),
       limits: { maxCalls: this.options.maxCalls, maxUsd: this.options.maxUsd },
       key: this.key,
-      notes: this.notes,
+      notes,
       steps: {
         planned: this.scenario.plannedSteps,
         run: planned.filter((step) => step.kind !== "skipped").length,
@@ -936,8 +1031,8 @@ export class LiveRun {
       costUsd: {
         total: round6(this.costTotal),
         perCallMax: round6(Math.max(0, ...sent.map((call) => call.costUsd ?? 0))),
-        estimatedCalls: sent.filter((call) => call.costEstimated).length,
-        callsWithoutCost: sent.filter((call) => !call.error && call.costUsd === null).length,
+        /** Calls OpenRouter reported no cost for: counted by an estimate. */
+        estimatedCalls: estimated,
       },
       latencyMs: {
         total: latencies.reduce((sum, value) => sum + value, 0),
@@ -951,6 +1046,8 @@ export class LiveRun {
         repairs,
         drops,
         unknown,
+        /** Calls taken though a value came in an extra pair of quotes. Not repairs. */
+        unquoted,
         /** Calls that went through the first time, as a share of all tool calls. */
         firstTimeValidPct:
           total === 0
@@ -1039,11 +1136,11 @@ export class LiveRun {
       "|---|---|",
       `| Steps | ${summary.steps.run} run, ${summary.steps.skipped} skipped, of ${summary.steps.planned} planned; ${summary.steps.deferred} more the server put off until after an answer |`,
       `| Model calls | ${summary.modelCalls.total} (${summary.modelCalls.ok} ok${failed ? `, ${failed}` : ""}${summary.modelCalls.refusedByCap ? `; ${summary.modelCalls.refusedByCap} not sent because of the cap` : ""}) |`,
-      `| Cost | ${usd(summary.costUsd.total)}${summary.costUsd.estimatedCalls ? ` (${summary.costUsd.estimatedCalls} calls estimated from list prices)` : ""} |`,
+      `| Cost | ${usd(summary.costUsd.total)}${summary.costUsd.estimatedCalls ? ` (${summary.costUsd.estimatedCalls} of the calls estimated from list prices)` : ""} |`,
       `| Tokens | ${summary.tokens.prompt} in, ${summary.tokens.completion} out (${summary.tokens.reasoning} of them reasoning) |`,
       `| Latency per call | median ${seconds(summary.latencyMs.median)}, 90th percentile ${seconds(summary.latencyMs.p90)}, slowest ${seconds(summary.latencyMs.max)} |`,
       `| Slowest step | ${seconds(summary.latencyMs.slowestStepWallMs)} |`,
-      `| Tool calls | ${summary.toolCalls.total}: ${summary.toolCalls.repairs} needed a repair turn, ${summary.toolCalls.drops} were dropped, ${summary.toolCalls.unknown} named a tool that was not offered |`,
+      `| Tool calls | ${summary.toolCalls.total}: ${summary.toolCalls.repairs} needed a repair turn, ${summary.toolCalls.drops} were dropped, ${summary.toolCalls.unknown} named a tool that was not offered${summary.toolCalls.unquoted ? `; ${summary.toolCalls.unquoted} taken with a value in an extra pair of quotes` : ""} |`,
       `| Plans saved | ${summary.plans.saved}: ${summary.plans.fresh} fresh, ${summary.plans.flagged} flagged, ${summary.plans.shifted} shifted |`,
       "",
     );
@@ -1164,8 +1261,14 @@ export class LiveRun {
                 .filter(Boolean)
                 .join("; ")
             : "";
+          // The window is when the sleep was planned to start. For the sleep in progress the
+          // real start is shown next to it.
+          const asleep =
+            step.openSleep && row.sleepEventId === step.openSleep.id
+              ? ` (asleep since ${this.hhmm(step.openSleep.startAt)})`
+              : "";
           lines.push(
-            `| ${row.id} | ${row.kind} | ${this.hhmm(row.likely)} | ${this.hhmm(row.earliest)}–${this.hhmm(row.latest)} | ${zones} | ${String(row.why ?? "").replaceAll("|", "/")} |`,
+            `| ${row.id} | ${row.kind} | ${this.hhmm(row.likely)} | ${this.hhmm(row.earliest)}–${this.hhmm(row.latest)}${asleep} | ${zones} | ${String(row.why ?? "").replaceAll("|", "/")} |`,
           );
         }
         lines.push("");
