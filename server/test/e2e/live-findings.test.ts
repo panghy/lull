@@ -10,6 +10,7 @@ import { llmCall, plan as planTable, plannerState } from "@/lib/db/schema";
 import { replan } from "@/lib/planner";
 
 import { request, setupApi } from "../harness";
+import { setupNudges } from "../nudges-harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -163,10 +164,35 @@ describe("2: the re-plan after a chat turn", () => {
     expect((await request("GET", "/api/plan", { token })).body.replanAt).toBeUndefined();
   });
 
+  it("does not run after an edit that sends the times the event already has", async () => {
+    const { token, nap } = await afternoon();
+    ctx.openrouter.script(
+      calls(
+        tool("edit_event", {
+          eventId: nap.id,
+          startAt: at("13:30"),
+          endAt: at("15:10"),
+          payload: { location: "crib" },
+        }),
+        reply("Noted: that nap was in the crib."),
+      ),
+    );
+
+    const said = await chat(token, "that nap was in the crib");
+
+    expect(said.body.update.replanAt).toBeUndefined();
+    await ctx.advance(60_000);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+  });
+
   it.each([
     [
-      "moved an event's time",
+      "moved the end of an event",
       (ids: { nap: string }) => tool("edit_event", { eventId: ids.nap, endAt: at("15:00") }),
+    ],
+    [
+      "moved the start of an event",
+      (ids: { nap: string }) => tool("edit_event", { eventId: ids.nap, startAt: at("13:40") }),
     ],
     [
       "changed an event's type",
@@ -263,13 +289,14 @@ describe("3: the row of a sleep that has started", () => {
       why: "Short last catnap.",
       gradient: { shouldWakeBy: utc("17:45") },
     });
-    // The put-down zone stays as planned too; the wake zone is the model's new one.
+    // The put-down zone is over once he sleeps: only the model's wake zone is left, so no
+    // "put him down" prompt can come from this row any more.
     const stored = await rowsOf();
     expect(stored.map((r) => r.id)).toEqual(["nap-4", "bedtime"]);
-    expect(stored[0].gradient).toMatchObject({
-      idealDown: utc("17:25"),
-      mustDownBy: utc("17:50"),
+    expect(stored[0].gradient).toEqual({
+      ladder: [],
       canWakeFrom: utc("17:30"),
+      shouldWakeBy: utc("17:45"),
     });
   });
 
@@ -292,6 +319,8 @@ describe("3: the row of a sleep that has started", () => {
       likely: utc("17:25"),
       latest: utc("17:50"),
     });
+    // The zones of the old row come along, but not the put-down zone: he is asleep.
+    expect(res.body.update.plan.rows[0].gradient).toEqual({ ladder: [] });
   });
 
   it("keeps it through later plans of the same sleep", async () => {
@@ -378,5 +407,214 @@ describe("3: the row of a sleep that has started", () => {
       rows: ["nap-4", "bedtime"],
       note: "nap-4 is the sleep in progress: its start times are kept as planned (17:10, 17:25, 17:50).",
     });
+  });
+
+  it("does not tie a row to a sleep the same turn has deleted", async () => {
+    const token = await beforeTheCatnap();
+    const nap = event("sleep", at("17:02"), {});
+    ctx.openrouter.script(say("Asleep."));
+    await push(token, [nap]);
+    expect((await rowsOf())[0]).toMatchObject({ id: "nap-4", sleepEventId: nap.id });
+
+    // 17:06: a false alarm. The model deletes the sleep and plans the catnap again.
+    ctx.setNow(utc("17:06"));
+    ctx.openrouter.script(
+      calls(
+        tool("delete_event", { eventId: nap.id }),
+        plan([
+          row("nap-4", "nap", at("17:20"), at("17:30"), at("17:55"), "Try again."),
+          bedtimeRow,
+        ]),
+        reply("No nap yet. Try again around 5:30."),
+      ),
+    );
+    const said = await chat(token, "false alarm, he is awake");
+
+    const [catnap] = said.body.update.plan.rows;
+    expect(catnap).toMatchObject({
+      id: "nap-4",
+      earliest: utc("17:20"),
+      likely: utc("17:30"),
+      latest: utc("17:55"),
+    });
+    expect(catnap.sleepEventId).toBeUndefined();
+  });
+
+  it("ties the row to a sleep the same turn has logged", async () => {
+    const token = await beforeTheCatnap();
+    ctx.setNow(utc("17:04"));
+    ctx.openrouter.script(
+      calls(tool("log_event", { type: "sleep", startAt: at("17:02") })),
+      calls(
+        plan([row("nap-4", "nap", at("17:02"), at("17:02"), at("17:02"), "Asleep."), bedtimeRow]),
+        gradient("nap-4", { canWakeFrom: at("17:30"), shouldWakeBy: at("17:45") }),
+        reply("Logged: asleep at 5:02."),
+      ),
+    );
+
+    const said = await chat(token, "he fell asleep 2 minutes ago");
+
+    const [catnap] = said.body.update.plan.rows;
+    expect(catnap).toMatchObject({
+      id: "nap-4",
+      earliest: utc("17:10"),
+      likely: utc("17:25"),
+      latest: utc("17:50"),
+      gradient: { ladder: [], canWakeFrom: utc("17:30"), shouldWakeBy: utc("17:45") },
+    });
+    expect(catnap.sleepEventId).toEqual(expect.any(String));
+    expect(catnap.gradient.mustDownBy).toBeUndefined();
+    // The checks on the plan know the sleep too: nothing is flagged.
+    expect(said.body.update.plan.status).toBe("fresh");
+  });
+
+  it("ties the row at once when the turn logged the sleep and left the plan alone", async () => {
+    const token = await beforeTheCatnap();
+    ctx.setNow(utc("17:04"));
+    ctx.openrouter.script(
+      calls(tool("log_event", { type: "sleep", startAt: at("17:02") })),
+      say("Logged: asleep at 5:02."),
+    );
+
+    const said = await chat(token, "he fell asleep 2 minutes ago");
+
+    const [catnap] = said.body.update.plan.rows;
+    expect(catnap).toMatchObject({ id: "nap-4", likely: utc("17:25") });
+    expect(catnap.sleepEventId).toEqual(expect.any(String));
+    expect(catnap.gradient).toEqual({ ladder: [] });
+    // Tying the row is the server's doing, not a plan of the model: the re-plan still follows.
+    expect(said.body.update.replanAt).toBe(
+      new Date(Date.parse(utc("17:04")) + 20_000).toISOString(),
+    );
+    ctx.openrouter.script(
+      calls(gradient("nap-4", { shouldWakeBy: at("17:45") })),
+      say("Wake him by 5:45."),
+    );
+    await ctx.advance(20_000);
+    expect((await rowsOf())[0].gradient).toEqual({ ladder: [], shouldWakeBy: utc("17:45") });
+  });
+
+  it("checks the plan against the day as the turn has left it", async () => {
+    // 18:20: the parent says he has been asleep since 17:02. In the context of this turn he
+    // was still awake since 16:02, which would make the time awake before a 21:30 bedtime
+    // 5 h 28 min, and the nap's wake time (17:45) has passed.
+    const token = await beforeTheCatnap();
+    ctx.setNow(utc("18:20"));
+    ctx.openrouter.script(
+      calls(tool("log_event", { type: "sleep", startAt: at("17:02") })),
+      calls(
+        plan([
+          row("nap-4", "nap", at("17:02"), at("17:02"), at("17:02"), "A long late nap."),
+          row("bedtime", "bedtime", at("21:10"), at("21:30"), at("21:50"), "Later tonight."),
+        ]),
+        gradient("nap-4", { shouldWakeBy: at("17:45"), mustWakeBy: at("18:00") }),
+        reply("Logged. Wake him now; bedtime moves to about 9:30."),
+      ),
+    );
+
+    const said = await chat(token, "he has been asleep since 5:02");
+
+    // He is asleep, so the time awake before bedtime counts from now: 3 h 10 min. In bounds.
+    expect(said.body.update.plan).toMatchObject({ status: "fresh" });
+    expect(said.body.update.plan.note).toBeUndefined();
+    // No retry was asked for: the first plan, then the two steps of this turn.
+    expect(ctx.openrouter.chats).toHaveLength(3);
+  });
+
+  it("does not take a put-down zone for a sleep that has started, and says so", async () => {
+    const token = await beforeTheCatnap();
+    const nap = event("sleep", at("17:02"), {});
+    ctx.openrouter.script(
+      calls(
+        gradient("nap-4", {
+          sleepEventId: nap.id,
+          idealDown: at("17:00"),
+          mustDownBy: at("17:02"),
+          shouldWakeBy: at("17:45"),
+        }),
+      ),
+      say("Asleep."),
+    );
+
+    await push(token, [nap]);
+
+    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({
+      saved: true,
+      note: "nap-4 has started: its put-down zone is over (idealDown, mustDownBy not saved).",
+    });
+    expect((await rowsOf())[0].gradient).toEqual({ ladder: [], shouldWakeBy: utc("17:45") });
+  });
+
+  it("takes a wake zone that starts before the planned put-down zone ends", async () => {
+    // He fell asleep at 17:02, before the zone (17:05 to 17:50). A wake zone from 17:30 is
+    // in order for this sleep, though 17:30 is before the old must-be-down time.
+    const token = await beforeTheCatnap();
+    const nap = event("sleep", at("17:02"), {});
+    ctx.openrouter.script(
+      calls(gradient("nap-4", { canWakeFrom: at("17:30"), shouldWakeBy: at("17:45") })),
+      say("Asleep."),
+    );
+
+    await push(token, [nap]);
+
+    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({ saved: true });
+    expect((await rowsOf())[0]).toMatchObject({
+      id: "nap-4",
+      sleepEventId: nap.id,
+      gradient: { ladder: [], canWakeFrom: utc("17:30"), shouldWakeBy: utc("17:45") },
+    });
+  });
+});
+
+describe("3: the put-down prompt of a sleep that has started", () => {
+  const ctx = setupApi();
+  const nudges = setupNudges(ctx);
+  const pending = () => nudges.qstash.scheduled().map((message) => message.notBefore.toISOString());
+
+  it("is not sent for a nap he has already taken", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    await request("PATCH", "/api/device", { token, body: { apnsToken: "ab".repeat(32) } });
+    ctx.setNow(utc("16:10"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-4", "nap", at("17:10"), at("17:25"), at("17:50"), "A short catnap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:40"), "Bedtime."),
+        ]),
+        gradient("nap-4", {
+          cueFrom: at("17:05"),
+          idealDown: at("17:25"),
+          mustDownBy: at("17:50"),
+        }),
+        gradient("bedtime", { idealDown: at("19:15"), mustDownBy: at("19:40") }),
+        reply("Catnap around 5:25."),
+      ),
+    );
+    await push(token, [event("sleep", at("15:10"), {}, at("16:02"))]);
+    expect(pending()).toEqual([utc("17:50"), utc("19:40")]);
+
+    // 17:02: asleep, before the zone. The model leaves the plan alone; the server ties the
+    // sleep to its row, and the row's "put him down by 17:50" goes with that.
+    ctx.setNow(utc("17:02"));
+    const nap = event("sleep", at("17:02"), {});
+    ctx.openrouter.script(say("Asleep at 5:02."));
+    await push(token, [nap]);
+
+    const [stored] = (await ctx.db.select().from(planTable).orderBy(asc(planTable.seq))).at(-1)!
+      .rows as any[];
+    expect(stored).toMatchObject({ id: "nap-4", sleepEventId: nap.id, latest: utc("17:50") });
+    expect(stored.gradient).toEqual({ ladder: [] });
+    expect(pending()).toEqual([utc("19:40")]);
+
+    // 17:36: awake again, and the model is down, so the old plan stays in force (shifted).
+    ctx.setNow(utc("17:36"));
+    ctx.openrouter.respond = () => ({ fail: 503 });
+    const woke = await push(token, [{ ...nap, endAt: at("17:36") }]);
+    expect(woke.body.update.plan.status).toBe("shifted");
+
+    // 17:50 passes without a "put him down" for the catnap that is over.
+    await nudges.advanceTo(utc("17:55"));
+    expect(nudges.apns.pushes).toEqual([]);
   });
 });

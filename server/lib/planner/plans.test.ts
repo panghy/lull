@@ -142,8 +142,35 @@ describe("linking a sleep to its row", () => {
     expect(linked.map((r) => r.sleepEventId)).toEqual([undefined, "s9", undefined]);
   });
 
+  it("ends the put-down zone of the row: a sleep that has started needs no put-down prompt", () => {
+    const [nap] = linkOpenSleep(PLAN, ev("sleep", t("12:35"), null, {}, "s9"));
+
+    expect(nap).toMatchObject({ id: "nap-2", sleepEventId: "s9", likely: PLAN[0]!.likely });
+    expect(nap!.gradient).toEqual({
+      canWakeFrom: PLAN[0]!.gradient!.canWakeFrom,
+      shouldWakeBy: PLAN[0]!.gradient!.shouldWakeBy,
+      ladder: [],
+    });
+    // The zones of the sleeps that have not started stay.
+    expect(linkOpenSleep(PLAN, ev("sleep", t("12:35"), null, {}, "s9")).slice(1)).toEqual(
+      PLAN.slice(1),
+    );
+  });
+
+  it("ends it too when the model linked the row itself and kept the zone", () => {
+    const byModel = [{ ...PLAN[0]!, sleepEventId: "s9" }, PLAN[1]!];
+
+    const [nap, next] = linkOpenSleep(byModel, ev("sleep", t("12:35"), null, {}, "s9"));
+
+    expect(nap!.gradient).not.toHaveProperty("idealDown");
+    expect(nap!.gradient).not.toHaveProperty("mustDownBy");
+    expect(nap!.gradient).toHaveProperty("shouldWakeBy");
+    expect(next).toBe(PLAN[1]);
+  });
+
   it("changes nothing when the sleep is linked already, is far from any row, or there is none", () => {
-    const already = [{ ...PLAN[0]!, sleepEventId: "s9" }, PLAN[1]!];
+    const { idealDown: _ideal, mustDownBy: _must, ...wakeZone } = PLAN[0]!.gradient!;
+    const already = [{ ...PLAN[0]!, sleepEventId: "s9", gradient: wakeZone }, PLAN[1]!];
 
     expect(linkOpenSleep(already, ev("sleep", t("15:50"), null, {}, "s9"))).toBe(already);
     expect(linkOpenSleep(PLAN, ev("sleep", t("09:00"), null))).toBe(PLAN);
@@ -181,6 +208,23 @@ describe("the start times of the sleep in progress", () => {
     });
     expect(kept.rows[1]).toBe(PLAN[1]);
     expect(kept.changed).toEqual({ rowId: "nap-2", from: "plan" });
+  });
+
+  it("drops a hard limit that is before the planned start, and keeps one that is not", () => {
+    const early = keepPlannedStart(
+      [sent(t("12:20"), { hardLimit: t("12:25") })],
+      PLAN,
+      sleep(t("12:20")),
+    );
+    const later = keepPlannedStart(
+      [sent(t("12:20"), { hardLimit: t("13:30") })],
+      PLAN,
+      sleep(t("12:20")),
+    );
+
+    expect(early.rows[0]).toMatchObject({ earliest: t("12:30") });
+    expect(early.rows[0]).not.toHaveProperty("hardLimit");
+    expect(later.rows[0]).toMatchObject({ earliest: t("12:30"), hardLimit: t("13:30") });
   });
 
   it("keeps them again when the row already belongs to this sleep", () => {
