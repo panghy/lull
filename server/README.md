@@ -684,6 +684,7 @@ pnpm build
 pnpm db:generate   # write the next migration after a schema change
 pnpm db:migrate    # apply migrations to DATABASE_URL
 pnpm schemas:generate   # write shared/schemas/ after a change in lib/tools/schemas.ts
+pnpm live:prd-day       # a day with a real model; costs money, see "Live run"
 ```
 
 ## Tests
@@ -724,6 +725,58 @@ migrations applied) and a fixed clock.
    and the real nudges together, between the OpenRouter stand-in, the QStash mock and the
    APNs sink: a plan the model made schedules the prompts, and a hard-limit job re-plans with
    the model before it pushes.
+
+### Live run
+
+Everything above runs against a scripted model. A live run plays the same day (the "PRD day":
+a three-month-old from 15:10 to the next morning) through the real planner against the real
+OpenRouter API, with a real key and a real model. It shows the tool calls a model really
+makes, how often they need a repair, what its plans look like, how long it takes and what it
+costs. **It spends money on the key.** It is not part of `pnpm test`.
+
+```bash
+cd server
+OPENROUTER_API_KEY=sk-or-… LIVE_OUT=/path/to/a/folder pnpm live:prd-day
+```
+
+| Variable | Default | Use |
+|---|---|---|
+| `OPENROUTER_API_KEY` | none, required | The key. Read from the environment only; never written to a file and never printed. |
+| `LIVE_MODEL` | the server's default model ([`lib/llm/models.ts`](lib/llm/models.ts)) | Any OpenRouter model id that can call tools. |
+| `LIVE_REASONING` | `medium` | `off`, `low`, `medium` or `high`. |
+| `LIVE_OUT` | `test-artifacts/live/<model>-<reasoning>` | The folder for the three files below. |
+| `LIVE_MAX_CALLS` | `40` | The run sends at most this many model calls. |
+| `LIVE_MAX_USD` | `2` | After the call that brings the cost to this amount, no further call is sent. |
+| `LIVE_PROFILE` | `onboarded` | `onboarded`: the baby has the facts onboarding would have saved (bedtime, dream feed). `empty`: none. |
+| `LIVE_BASE_URL` | OpenRouter | Another server that speaks the same API, for a dry run without cost. |
+
+What it does:
+
+1. **Before any model call** it checks the key at OpenRouter, reads the credit left, and
+   checks that the model exists and can call tools. If one fails it stops with a message
+   that says which.
+2. It makes a family on the in-process Postgres through the server's own routes, then sends
+   the day's events, a chat message and the pulls as the app would. The clock is the
+   scenario's, so the model sees 8 December; latency and time-outs are real.
+3. A hard-limit re-plan (should wake, dream feed) fires at the time the model's own plan
+   gives, as the server's job would, if that time comes before the parent's next action. If
+   not, the step is skipped with a note, and the prompt it would have sent is not answered.
+4. It stops after the step in which a cap was reached, or after three failed model calls in a
+   row. A call that would pass the call cap is never sent.
+
+It writes three files, again after every step, so a run that is cut off keeps what it has:
+
+| File | Content |
+|---|---|
+| `timeline.md` | The day as a person reads it: per step the model calls, time, cost, tools, what the checks refused, what the parent sees, and each plan the model made. Start here. |
+| `summary.json` | Totals: calls (ok, failed by kind, with what OpenRouter answered), tokens, cost, latency, tool calls with repairs and drops per tool, plans by status, and a few facts per step. |
+| `transcript.json` | Every model call (the messages sent, the answer, usage, cost, latency, and the server's verdict on it) and every step (request, answer, what the server stored). The system prompt and the tool definitions are in it once. |
+
+The test passes when the run could be made. What the model did, good or bad, is the result
+in those files. The code is [`test/live/runner.ts`](test/live/runner.ts) and
+[`test/live/prd-day.ts`](test/live/prd-day.ts); [`test/live/runner.test.ts`](test/live/runner.test.ts)
+checks the runner against the scripted model in the normal test run. Not replayed: the
+other prompts of the day (must put down, must wake), which the nudges would also fire.
 
 ## Deploy
 

@@ -14,7 +14,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.mts",
-    "schemas:generate": "UPDATE_SCHEMAS=1 vitest run lib/tools/schemas.test.ts"
+    "schemas:generate": "UPDATE_SCHEMAS=1 vitest run lib/tools/schemas.test.ts",
+    "live:prd-day": "vitest run --config vitest.live.config.mts test/live/prd-day.live.test.ts"
   },
   "dependencies": {
     "@vercel/functions": "3.12.2",
