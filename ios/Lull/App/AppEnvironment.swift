@@ -18,7 +18,12 @@ final class AppEnvironment {
 
     private init() {
         let env = ProcessInfo.processInfo.environment
+        // The mock server exists only in debug builds: a release build always talks to lull.family.
+        #if DEBUG
         isMock = env["LULL_MOCK"] == "1"
+        #else
+        isMock = false
+        #endif
         session = SessionStore(useKeychain: !isMock)
         let underTest = env["XCTestConfigurationFilePath"] != nil
         try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
