@@ -458,6 +458,38 @@ import UserNotifications
         XCTAssertEqual(h.centerLabel, "Awake")
     }
 
+    // MARK: Times with AM or PM, in the phone's 12 or 24 hour style
+
+    func testZoneTimesShowAmPmIn12HourStyle() {
+        XCTAssertEqual(Fmt.zoneClock(t(13, 10), calendar: cal, use24h: false), Fmt.ZoneClock(main: "1:10", suffix: "PM"))
+        XCTAssertEqual(Fmt.zoneClock(t(0, 5), calendar: cal, use24h: false), Fmt.ZoneClock(main: "12:05", suffix: "AM"))
+        XCTAssertEqual(Fmt.zoneClock(t(12, 0), calendar: cal, use24h: false), Fmt.ZoneClock(main: "12:00", suffix: "PM"))
+        XCTAssertEqual(Fmt.zoneClock(t(9, 30), calendar: cal, use24h: false).text, "9:30 AM")
+    }
+
+    func testZoneTimesFollowThe24HourSetting() {
+        XCTAssertEqual(Fmt.zoneClock(t(13, 10), calendar: cal, use24h: true), Fmt.ZoneClock(main: "13:10", suffix: nil))
+        XCTAssertEqual(Fmt.zoneClock(t(7, 5), calendar: cal, use24h: true).text, "07:05")
+        XCTAssertEqual(Fmt.zoneClock(t(0, 0), calendar: cal, use24h: true).text, "00:00")
+    }
+
+    func testThePhoneSettingIsReadFromTheLocale() {
+        XCTAssertFalse(Fmt.uses24Hour(locale: Locale(identifier: "en_US")))
+        XCTAssertTrue(Fmt.uses24Hour(locale: Locale(identifier: "de_DE")))
+        XCTAssertTrue(Fmt.uses24Hour(locale: Locale(identifier: "en_GB")))
+    }
+
+    func testLabelsUnderTheBarKeepApartAtTheNarrowestWidthWithAmPm() {
+        let w = ZoneBarView.labelWidth(barWidth: 280, count: 4)
+        XCTAssertLessThanOrEqual(w * 4, 280, "four labels fit side by side")
+        XCTAssertGreaterThanOrEqual(w, 64)
+        let bar = ZoneBarModel(title: "x", start: t(11), end: t(13), marks: (0..<4).map { .init(label: "m\($0)", time: t(11, $0 * 30)) })
+        let c = bar.labelCenters(width: 280, labelWidth: w)
+        for i in 1..<c.count { XCTAssertGreaterThanOrEqual(c[i] - c[i - 1], w - 0.001) }
+        XCTAssertGreaterThanOrEqual(c.first!, w / 2 - 0.001); XCTAssertLessThanOrEqual(c.last!, 280 - w / 2 + 0.001)
+        XCTAssertEqual(ZoneBarView.labelWidth(barWidth: 340, count: 4), 76, "76 when there is room")
+    }
+
     func testLabelsUnderTheBarKeepApart() {
         let bar = ZoneBarModel(title: "x", start: t(11), end: t(13), marks: (0..<4).map { .init(label: "m\($0)", time: t(11, $0 * 30)) })
         let centers = bar.labelCenters(width: 340, labelWidth: 70)

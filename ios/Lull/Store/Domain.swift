@@ -7,6 +7,21 @@ enum Fmt {
         let h12 = h % 12 == 0 ? 12 : h % 12
         return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
     }
+    /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
+    struct ZoneClock: Equatable {
+        var main: String
+        var suffix: String?
+        var text: String { suffix.map { main + " " + $0 } ?? main }
+    }
+    static func zoneClock(_ d: Date, calendar: Calendar = .current, use24h: Bool = uses24Hour()) -> ZoneClock {
+        let h = calendar.component(.hour, from: d), m = calendar.component(.minute, from: d)
+        if use24h { return ZoneClock(main: String(format: "%02d:%02d", h, m), suffix: nil) }
+        return ZoneClock(main: String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), suffix: h < 12 ? "AM" : "PM")
+    }
+    /// Whether the phone shows 24-hour time (Settings, General, Date & Time, or the region's style).
+    static func uses24Hour(locale: Locale = .autoupdatingCurrent) -> Bool {
+        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a").contains("a")
+    }
     static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
         let h = calendar.component(.hour, from: d)
         return clock(d, calendar: calendar) + (h < 12 ? " am" : " pm")

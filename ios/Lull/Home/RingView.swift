@@ -98,6 +98,9 @@ struct ZoneBarView: View {
     let now: Date
     var calendar: Calendar = .current
 
+    /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
+    static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
+
     var body: some View {
         VStack(spacing: 6) {
             HStack {
@@ -121,13 +124,18 @@ struct ZoneBarView: View {
             }.frame(height: 20)
             // each label is centred under its tick (kept inside the bar at the two ends)
             GeometryReader { g in
-                let centers = bar.labelCenters(width: g.size.width, labelWidth: 72)
+                let lw = Self.labelWidth(barWidth: g.size.width, count: bar.marks.count)
+                let centers = bar.labelCenters(width: g.size.width, labelWidth: lw)
                 ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
                     VStack(spacing: 1) {
                         Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(Fmt.clock(m.time, calendar: calendar)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                        let z = Fmt.zoneClock(m.time, calendar: calendar)
+                        // "1:10" with a smaller "PM": the suffix is a different size, so one Text of two runs
+                        (Text(z.main).font(Theme.ui(16, weight: .semibold)) + Text(z.suffix.map { " " + $0 } ?? "").font(Theme.ui(10, weight: .semibold)))
+                            .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
+                            .accessibilityLabel(z.text)
                     }
-                    .frame(width: 72)
+                    .frame(width: lw)
                     .position(x: centers[i], y: 20)
                 }
             }.frame(height: 40)
