@@ -244,6 +244,319 @@ import SwiftData
         XCTAssertTrue(m.toolWarning)
     }
 
+    // MARK: Back inside the question set
+
+    func sixQuestions(_ m: OnboardingModel) {
+        let items = (1...6).map { QuestionItem(id: "i\($0)", text: "Q\($0)", options: ["a", "b"]) }
+        m.questionSet = QuestionDTO(id: "set", items: items, askedAt: now, expiresAt: now.addingTimeInterval(3600))
+        m.questionIndex = 0; m.questionAnswers = []
+    }
+
+    func testBackOnQuestionsTwoToSixGoesToThePreviousQuestion() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        for target in 2...6 {
+            m.step = .questions
+            sixQuestions(m)
+            for _ in 1..<target { m.answerQuestion(option: "a") }
+            XCTAssertEqual(m.questionIndex, target - 1)
+            m.back()
+            XCTAssertEqual(m.step, .questions, "Back on question \(target)")
+            XCTAssertEqual(m.questionIndex, target - 2)
+            XCTAssertEqual(m.questionAnswers.count, target - 2, "the earlier answers stay, the one being redone goes")
+            XCTAssertEqual(m.currentQuestion?.id, "i\(target - 1)")
+        }
+    }
+
+    func testBackOnTheFirstQuestionGoesToTheModelStep() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testBackAfterTheLastAnswerReopensTheLastQuestion() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        XCTAssertTrue(m.questionsAnswered)
+        m.back()
+        XCTAssertEqual(m.step, .questions)
+        XCTAssertEqual(m.currentQuestion?.id, "i6")
+        XCTAssertEqual(m.questionAnswers.count, 5)
+    }
+
+    func testBackWhileTheQuestionsLoadGoesToTheModelStep() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testRedoneAnswerIsSentInPlaceOfTheOldOne() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        m.answerQuestion(option: "a"); m.answerQuestion(option: "a")
+        m.back()
+        m.answerQuestion(option: "b")
+        XCTAssertEqual(m.questionAnswers.map(\.option), ["a", "b"])
+        XCTAssertEqual(m.questionAnswers.map(\.itemId), ["i1", "i2"])
+    }
+
+    // MARK: Back and forward over the whole flow
+
+    func testBackFromTodayReopensTheLastQuestionThenStepsBackToTheModel() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        m.step = .backfill
+        m.back()
+        XCTAssertEqual(m.step, .questions)
+        XCTAssertEqual(m.currentQuestion?.id, "i6", "today goes back to the last question, not past the questions")
+        for expected in [5, 4, 3, 2, 1] { m.back(); XCTAssertEqual(m.currentQuestion?.id, "i\(expected)") }
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testBackFromTodayWithNoQuestionsGoesToTheModel() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.questionsSkipped = true
+        m.step = .backfill
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testAfterTheAnswersWereSentBackSkipsTheQuestionsAndForwardDoesToo() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        await m.loadQuestions()
+        for item in m.questionSet!.items { m.answerQuestion(option: item.options.first ?? "x") }
+        let first = await m.submitAnswers()
+        XCTAssertTrue(first)
+        XCTAssertEqual(mock.answerCalls, 1)
+        XCTAssertEqual(m.step, .backfill)
+        m.back()
+        XCTAssertEqual(m.step, .model, "the questions were sent: nothing to ask again")
+        let saved = await m.saveModel()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(m.step, .backfill, "forward from the model goes to today, not to questions that are done")
+        XCTAssertEqual(mock.answerCalls, 1, "the set was sent once")
+        XCTAssertNil(m.error)
+    }
+
+    func testAClosedSetCountsAsSentAndBackSkipsIt() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        mock.failOnce["answer"] = .server(409, #"{"error":{"code":"question_closed"}}"#)
+        let ok = await m.submitAnswers()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .backfill)
+        m.back()
+        XCTAssertEqual(m.step, .model)
+        XCTAssertEqual(mock.answerCalls, 1)
+    }
+
+    func testBackIsOffWhileTheAnswersAreBeingSent() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        var during: (canGoBack: Bool, step: OnboardingModel.Step)?
+        mock.onAnswer = { m.back(); during = (m.canGoBack, m.step) }
+        _ = await m.submitAnswers()
+        XCTAssertEqual(during?.canGoBack, false)
+        XCTAssertEqual(during?.step, .questions, "Back did nothing while sending")
+        XCTAssertEqual(m.step, .backfill)
+        XCTAssertTrue(m.canGoBack, "and it is back on afterwards")
+    }
+
+    func testAFailedSendShowsARealMessageNotSending() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        mock.failOnce["answer"] = .server(500, "boom")
+        let ok = await m.submitAnswers()
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(m.error)
+        XCTAssertEqual(m.sendingSubtitle, "Your answers were not sent.", "not 'Sending your answers…' next to the error")
+        m.error = nil; m.busy = true
+        XCTAssertEqual(m.sendingSubtitle, "Sending your answers…")
+    }
+
+    // MARK: The today step
+
+    func testPickingATimeCommitsAtOnce() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.addNap()
+        let id = m.backfill.naps[0].id
+        let t = clockNow.addingTimeInterval(-3 * 3600)
+        m.setNapStart(id, t)
+        XCTAssertEqual(m.backfill.naps[0].start, t)
+        m.setNapEnd(id, t.addingTimeInterval(1800))
+        XCTAssertEqual(m.backfill.naps[0].end, t.addingTimeInterval(1800))
+        m.setBedtime(t); m.setWakeTime(t.addingTimeInterval(7200))
+        XCTAssertEqual(m.backfill.bedtime, t); XCTAssertEqual(m.backfill.wakeTime, t.addingTimeInterval(7200))
+    }
+
+    func testStillAsleepAndRemovingANapNeedNoBindingIntoTheList() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.addNap(); m.addNap()
+        let a = m.backfill.naps[0].id, b = m.backfill.naps[1].id
+        m.setNapStillAsleep(b, true)
+        XCTAssertTrue(m.backfill.naps[1].stillAsleep); XCTAssertNil(m.backfill.naps[1].end)
+        m.setNapStillAsleep(b, false)
+        XCTAssertNotNil(m.backfill.naps[1].end)
+        m.removeNap(a)
+        XCTAssertEqual(m.backfill.naps.map(\.id), [b])
+        m.removeNap(UUID()) // an old tap: nothing happens
+        XCTAssertEqual(m.backfill.naps.count, 1)
+    }
+
+    func testPickersReadTheModelByIdNotACopy() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.addNap()
+        let id = m.backfill.naps[0].id
+        let t = clockNow.addingTimeInterval(-5 * 3600)
+        m.setNapStart(id, t)
+        XCTAssertEqual(m.nap(id)?.start, t)
+        m.removeNap(id)
+        XCTAssertNil(m.nap(id))
+    }
+
+    func testOneLineBoxComesBackWhenNoTimeIsLeft() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        XCTAssertTrue(m.oneLineVisible)
+        m.addNap()
+        XCTAssertFalse(m.oneLineVisible)
+        m.removeNap(m.backfill.naps[0].id)
+        XCTAssertTrue(m.oneLineVisible, "no nap and no time changed: the box is back")
+        let original = m.backfill.bedtime
+        m.setBedtime(original.addingTimeInterval(-3600))
+        XCTAssertFalse(m.oneLineVisible)
+        m.setBedtime(original)
+        XCTAssertTrue(m.oneLineVisible, "the time is back to the default")
+    }
+
+    func testTouchingATimeWhileTheLineHasTextAsksNothingYet() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.backfill.freeText = "he napped from 9 to 10"
+        m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
+        XCTAssertTrue(m.lineConflict)
+        XCTAssertFalse(m.askWhichToKeep, "nothing opens while a picker is in use")
+        XCTAssertEqual(m.backfill.freeText, "he napped from 9 to 10", "nothing is erased")
+    }
+
+    func conflicted() throws -> (OnboardingModel, AppStore) {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        m.backfill.freeText = "he was a bit grumpy this morning"
+        m.addNap()
+        return (m, store)
+    }
+
+    func testContinueWithALineAndTimesAsksAndWritesNothingYet() async throws {
+        let (m, store) = try conflicted()
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok)
+        XCTAssertTrue(m.askWhichToKeep)
+        XCTAssertEqual(m.step, .backfill)
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testDismissingTheQuestionNeverSendsTheHiddenLine() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        m.askWhichToKeep = false // closed some other way than a choice
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok, "Continue asks again: the line is still there")
+        XCTAssertTrue(m.askWhichToKeep)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testChoosingTheTimesWritesThemAndDropsTheLine() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        await m.chooseTimes()
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertFalse(m.askWhichToKeep)
+        XCTAssertFalse(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" }, "only what was chosen")
+    }
+
+    func testChoosingTheLineSendsItAndWritesNoSleep() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        await m.chooseLine()
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertTrue(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testALineAloneIsSaidOnScreen() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        XCTAssertFalse(m.lineOnly)
+        m.backfill.freeText = "he had a bottle at 10"
+        XCTAssertTrue(m.lineOnly, "the screen says the night comes from the line")
+        m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
+        XCTAssertFalse(m.lineOnly)
+    }
+
+    func testNightTimesCountOnlyWhileLastNightIsOn() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.backfill.includeNight = true
+        m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
+        XCTAssertTrue(m.timesEntered)
+        m.backfill.includeNight = false
+        XCTAssertFalse(m.timesEntered, "turning the night off leaves no time entered")
+        XCTAssertTrue(m.oneLineVisible)
+    }
+
+    func testOnlyTheLineWritesNoDefaultNight() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        m.backfill.freeText = "he was a bit grumpy this morning"
+        XCTAssertTrue(m.backfill.includeNight, "the default is on")
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.sleep }.isEmpty, "no invented night next to the parent's own words")
+        XCTAssertTrue(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testTimesWithNoLineStillWriteTheNight() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.events.filter { $0.type == EventKind.sleep }.count, m.backfill.includeNight ? 1 : 0)
+    }
+
     // MARK: Model questions
 
     func testQuestionsAreOneSetOfThreeToSixAnsweredOneByOne() async throws {

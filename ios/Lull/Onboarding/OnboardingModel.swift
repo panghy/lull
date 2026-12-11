@@ -163,6 +163,11 @@ struct BackfillDraft: Equatable {
     var questionIndex = 0
     var questionAnswers: [QuestionAnswer] = []
     var questionsSkipped = false
+    /// The question set was sent (or the server says it is closed): never send it again after Back and forward.
+    var answersSent = false
+
+    /// The line under "Thank you": what is happening, not "Sending…" next to an error.
+    var sendingSubtitle: String { error != nil && !busy ? "Your answers were not sent." : "Sending your answers…" }
 
     var backfill: BackfillDraft
     private var backfillWritten = false
@@ -177,22 +182,84 @@ struct BackfillDraft: Equatable {
         self.store = store; self.api = api; self.calendar = calendar; self.now = now
         self.requestNotifications = requestNotifications; self.registerDevice = registerDevice; self.signOut = signOut
         baby = BabyDraft(now: now(), calendar: calendar)
-        backfill = BackfillDraft(now: now(), calendar: calendar)
+        let fresh = BackfillDraft(now: now(), calendar: calendar)
+        backfill = fresh
+        defaultBackfill = fresh
     }
 
     // MARK: Navigation
 
-    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) }
+    /// True while the answers are on the wire (up to two minutes): Back is off, so the answer cannot land on another step.
+    private(set) var sendingAnswers = false
+    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) && !sendingAnswers }
 
     func back() {
+        guard !sendingAnswers else { return }
         switch step {
         case .key: step = .baby
         case .model: step = .key
-        case .questions: step = .model
-        case .backfill: step = .model
+        case .questions:
+            // Inside the question set, Back reopens the previous question and drops its answer. Only the first
+            // question (or the wait for the set) goes back to the model step.
+            if questionSet != nil, !questionsSkipped, questionIndex > 0, !busy {
+                questionIndex -= 1
+                if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
+            } else { step = .model }
+        case .backfill:
+            // One step at a time. Questions that were sent are not asked again: today goes back to the model step.
+            // Unsent ones (the send failed or was skipped) are reopened, last one first.
+            if let set = questionSet, !questionsSkipped, !set.items.isEmpty, !answersSent {
+                questionIndex = set.items.count - 1
+                if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
+                step = .questions
+            } else { step = .model }
         default: break
         }
         error = nil
+    }
+
+    // The today step changes the draft only through these, one source of truth for the time pickers and the buttons.
+
+    /// Times count as entered once a nap is added or the night's times differ from the defaults.
+    var timesEntered: Bool {
+        !backfill.naps.isEmpty
+            || (backfill.includeNight && (backfill.bedtime != defaultBackfill.bedtime || backfill.wakeTime != defaultBackfill.wakeTime))
+    }
+    /// The parent wrote a line and entered no time: the night on screen is only the default, so it is not written.
+    var lineOnly: Bool { !timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Set by Continue when there is both a line and a time: the parent picks one. Nothing asks while a picker is in use.
+    var askWhichToKeep = false
+    func chooseTimes() async { keepTimes(); askWhichToKeep = false; await writeBackfill() }
+    func chooseLine() async { keepLine(); askWhichToKeep = false; await writeBackfill() }
+    /// The one-line box shows while no time was entered. With text in it and a time entered, `lineConflict` asks which to keep.
+    var oneLineVisible: Bool { !timesEntered }
+    var lineConflict: Bool { timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private let defaultBackfill: BackfillDraft
+
+    /// "Use my times": the line goes.
+    func keepTimes() { backfill.freeText = "" }
+    /// "Use my line": the times go back to what they were, and no night is written next to the line.
+    func keepLine() {
+        let line = backfill.freeText
+        backfill = defaultBackfill
+        backfill.includeNight = false
+        backfill.freeText = line
+    }
+    func nap(_ id: UUID) -> NapDraft? { backfill.naps.first { $0.id == id } }
+
+    func setBedtime(_ d: Date) { backfill.bedtime = d; }
+    func setWakeTime(_ d: Date) { backfill.wakeTime = d; }
+    func setNapStart(_ id: UUID, _ d: Date) { editNap(id) { $0.start = d } }
+    func setNapEnd(_ id: UUID, _ d: Date) { editNap(id) { $0.end = d } }
+    func setNapStillAsleep(_ id: UUID, _ on: Bool) {
+        editNap(id) { n in n.stillAsleep = on; n.end = on ? nil : n.start.addingTimeInterval(3600) }
+    }
+    func removeNap(_ id: UUID) { backfill.naps.removeAll { $0.id == id } }
+    private func editNap(_ id: UUID, _ change: (inout NapDraft) -> Void) {
+        guard let i = backfill.naps.firstIndex(where: { $0.id == id }) else { return }
+        var n = backfill.naps[i]
+        change(&n)
+        backfill.naps[i] = n
     }
 
     /// A nap to start from: a plausible hour in the past, after he woke up.
@@ -355,6 +422,9 @@ struct BackfillDraft: Equatable {
         }
     }
 
+    /// Questions that were already sent are not asked again.
+    private var stepAfterModel: Step { answersSent ? .backfill : .questions }
+
     @discardableResult
     func saveModel() async -> Bool {
         busy = true; error = nil
@@ -365,11 +435,11 @@ struct BackfillDraft: Equatable {
             settings = s
             // A model that cannot call tools cannot plan: say so once, and let the parent decide.
             if s.toolSupport == false, !toolWarning { toolWarning = true; return false }
-            step = .questions
+            step = stepAfterModel
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
-            if let e = error as? APIError, AppStore.isNotFound(e) { step = .questions; return true }
+            if let e = error as? APIError, AppStore.isNotFound(e) { step = stepAfterModel; return true }
             self.error = friendly(error, what: "save the model")
             return false
         }
@@ -390,7 +460,7 @@ struct BackfillDraft: Equatable {
             var q = try await api.onboardingQuestions()
             if questionsSkipped { return }
             if q.items.count > 6 { q.items = Array(q.items.prefix(6)) }
-            if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = [] }
+            if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = []; answersSent = false }
         } catch {
             // Not built yet, no key, the model failed, no connection: the questions come later in chat. Not an error.
             if signedOutBy(error, epoch: epoch) { return }
@@ -421,7 +491,10 @@ struct BackfillDraft: Equatable {
     @discardableResult
     func submitAnswers() async -> Bool {
         guard let set = questionSet, questionsAnswered else { return false }
-        busy = true; error = nil
+        // Already sent (the parent went back and forward again): the server has them, and a second send would fail.
+        if answersSent { error = nil; step = .backfill; return true }
+        busy = true; error = nil; sendingAnswers = true
+        defer { sendingAnswers = false }
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
@@ -429,13 +502,14 @@ struct BackfillDraft: Equatable {
             // Signed out while it was on the wire: the answer is for the old account.
             guard store.currentEpoch == epoch else { return false }
             store.receive(turn: turn) // a doctor line in the answer reaches the parent
+            answersSent = true
             step = .backfill
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
             // The set expired, was replaced or is done already (409), or the route is missing (404): nothing to send.
-            if let e = error as? APIError, AppStore.isNotFound(e) { step = .backfill; return true }
-            if case .server(409, _)? = error as? APIError { step = .backfill; return true }
+            if let e = error as? APIError, AppStore.isNotFound(e) { answersSent = true; step = .backfill; return true }
+            if case .server(409, _)? = error as? APIError { answersSent = true; step = .backfill; return true }
             self.error = "Your answers were not sent. Check your connection and try again."
             return false
         }
@@ -455,19 +529,21 @@ struct BackfillDraft: Equatable {
         if backfillWritten || store.onboardingBackfillDone || todayHasASleep() {
             backfillWritten = true; store.markBackfillDone(); step = .plan; return true
         }
+        if lineConflict { askWhichToKeep = true; return false }
         if let problem = backfill.validationError(now: now(), calendar: calendar) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
         let crib: [String: JSONValue] = ["location": "crib"]
         let day = backfill.settled(calendar: calendar)
-        if day.includeNight { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
+        let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only the parent's own words, no time entered: the default night is a guess, so it is not written next to them.
+        if day.includeNight, !lineOnly { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
         for n in day.naps.sorted(by: { $0.start < $1.start }) {
             store.log(EventKind.sleep, start: n.start, end: n.stillAsleep ? nil : n.end, payload: crib)
         }
         backfillWritten = true
         store.markBackfillDone()
         await store.flush()
-        let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !line.isEmpty { await store.send(line) } // a chat route that is not built yet answers calmly
         step = .plan
         return true

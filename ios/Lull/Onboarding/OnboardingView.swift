@@ -230,7 +230,7 @@ private struct QuestionsStep: View {
                 }
                 Button("Skip") { model.skipQuestion(); text = "" }.font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("q.skip")
             } else if model.questionsAnswered {
-                StepTitle(title: "Thank you", subtitle: "Sending your answers…")
+                StepTitle(title: "Thank you", subtitle: model.sendingSubtitle)
                 ErrorLine(text: model.error)
                 if model.error != nil || !model.busy {
                     PrimaryButton(title: "Try again", busy: model.busy, id: "questionsRetry") { Task { await model.submitAnswers() } }
@@ -249,6 +249,7 @@ private struct QuestionsStep: View {
 
 private struct BackfillStep: View {
     @Bindable var model: OnboardingModel
+    @FocusState private var lineFocused: Bool
     var body: some View {
         StepTitle(title: "What has happened today?", subtitle: "Last night and today's naps, so the first plan starts from the real day.")
             .accessibilityIdentifier("backfillTitle")
@@ -259,33 +260,57 @@ private struct BackfillStep: View {
         Field {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Add last night", isOn: $model.backfill.includeNight).accessibilityIdentifier("includeNight")
+                if model.lineOnly && model.backfill.includeNight {
+                    Text("Lull takes the night from your line.").font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("nightFromLine")
+                }
                 if model.backfill.includeNight {
-                    DatePicker("Bedtime", selection: $model.backfill.bedtime, displayedComponents: .hourAndMinute).accessibilityIdentifier("bedtime")
-                    DatePicker("Woke up", selection: $model.backfill.wakeTime, displayedComponents: .hourAndMinute).accessibilityIdentifier("wakeTime")
+                    DatePicker("Bedtime", selection: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
+                               displayedComponents: .hourAndMinute).accessibilityIdentifier("bedtime")
+                    DatePicker("Woke up", selection: Binding(get: { model.backfill.wakeTime }, set: { model.setWakeTime($0) }),
+                               displayedComponents: .hourAndMinute).accessibilityIdentifier("wakeTime")
                 }
             }
         }
-        ForEach($model.backfill.naps) { $nap in
+        // Read-only copies: every change goes through the model by id, so no binding into the list is read while the list changes.
+        ForEach(model.backfill.naps) { nap in
+            let id = nap.id
             Field {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack { Text("Nap").font(Theme.ui(15, weight: .semibold)); Spacer()
-                        Button(role: .destructive) { model.backfill.naps.removeAll { $0.id == nap.id } } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { model.removeNap(id) } label: { Image(systemName: "trash") }
                             .accessibilityLabel("Remove nap") }
-                    DatePicker("Fell asleep", selection: $nap.start, displayedComponents: .hourAndMinute)
-                    if !nap.stillAsleep {
-                        DatePicker("Woke up", selection: Binding(get: { nap.end ?? nap.start.addingTimeInterval(3600) }, set: { nap.end = $0 }),
-                                   displayedComponents: .hourAndMinute)
+                    // Every value is read from the model by id, never from the copy this row was drawn with.
+                    DatePicker("Fell asleep", selection: Binding(get: { model.nap(id)?.start ?? nap.start }, set: { model.setNapStart(id, $0) }),
+                               displayedComponents: .hourAndMinute).accessibilityIdentifier("napStart.\(id)")
+                    if !(model.nap(id)?.stillAsleep ?? nap.stillAsleep) {
+                        DatePicker("Woke up", selection: Binding(get: { model.nap(id)?.end ?? model.nap(id)?.start.addingTimeInterval(3600) ?? nap.start },
+                                                                 set: { model.setNapEnd(id, $0) }), displayedComponents: .hourAndMinute)
                     }
-                    Toggle("Still asleep", isOn: Binding(get: { nap.stillAsleep }, set: { on in
-                        nap.stillAsleep = on; nap.end = on ? nil : nap.start.addingTimeInterval(3600) }))
+                    Toggle("Still asleep", isOn: Binding(get: { model.nap(id)?.stillAsleep ?? nap.stillAsleep }, set: { model.setNapStillAsleep(id, $0) }))
+                        .accessibilityIdentifier("stillAsleep.\(id)")
                 }
             }
         }
         Button { model.addNap() } label: { Label("Add a nap", systemImage: "plus").chip() }.accessibilityIdentifier("addNap")
-        Field { TextField("Or tell me in one line", text: $model.backfill.freeText, axis: .vertical).accessibilityIdentifier("backfillText") }
-        Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        if model.oneLineVisible {
+            Field { TextField("Or tell me in one line", text: $model.backfill.freeText, axis: .vertical).focused($lineFocused)
+                .submitLabel(.done).onSubmit { lineFocused = false }.accessibilityIdentifier("backfillText") }
+            if lineFocused {
+                // The multi-line box has no Done key: this button, a tap outside and scrolling all close the keyboard.
+                Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                    .accessibilityIdentifier("keyboardDone")
+            }
+            Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        } else {
+            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue") { Task { await model.writeBackfill() } }
+            // Asked at Continue, never while a picker is open. No Cancel: the parent picks one.
+            .alert("Your times and your line say different things", isPresented: $model.askWhichToKeep) {
+                Button("Use my times") { Task { await model.chooseTimes() } }
+                Button("Use my line") { Task { await model.chooseLine() } }
+            } message: { Text("Which one should Lull use?") }
         }
     }
 }

@@ -148,6 +148,96 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["nextLine"].firstMatch.label.contains("Next:"))
     }
 
+    /// Forward to the today step, back to the model step, and forward again: no error, and the answers are not sent
+    /// a second time (which would fail).
+    @MainActor func testBackAndForwardOverTheQuestionsHasNoError() {
+        let app = launchOnboarding()
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        let key = app.secureTextFields["keyField"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap(); key.typeText("sk-or-v1-abcdef123456")
+        tap(app, "keyCheck")
+        XCTAssertTrue(exists(app, "modelStep"))
+        tap(app, "modelContinue")
+        func answerAll() {
+            var n = 0
+            while !app.descendants(matching: .any)["backfillTitle"].exists && n < 8 {
+                let option = app.descendants(matching: .any)["q.option.0"].firstMatch
+                if option.waitForExistence(timeout: 4) { option.tap() }
+                n += 1
+            }
+        }
+        answerAll()
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        // The answers were sent: Back from today goes to the model step (nothing to ask again), and forward comes back to today
+        tap(app, "onboardingBack")
+        XCTAssertTrue(exists(app, "modelStep"))
+        tap(app, "modelContinue")
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        XCTAssertFalse(app.descendants(matching: .any)["questionsRetry"].exists, "no failed send")
+        XCTAssertFalse(app.staticTexts["Your answers were not sent. Check your connection and try again."].exists)
+    }
+
+    /// The controls of the today step respond: toggles switch, a picked time sticks the first time, and the one-line box
+    /// goes once a time is entered.
+    @MainActor func testTodayStepControlsRespond() {
+        let app = launchOnboarding()
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        let key = app.secureTextFields["keyField"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap(); key.typeText("sk-or-v1-abcdef123456")
+        tap(app, "keyCheck")
+        tap(app, "modelContinue")
+        var n = 0
+        while !app.descendants(matching: .any)["backfillTitle"].exists && n < 8 {
+            let option = app.descendants(matching: .any)["q.option.0"].firstMatch
+            if option.waitForExistence(timeout: 4) { option.tap() }
+            n += 1
+        }
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        XCTAssertTrue(exists(app, "backfillText"), "the one-line box is there before any time is entered")
+        // toggles switch
+        let night = app.switches["includeNight"]
+        XCTAssertTrue(night.waitForExistence(timeout: 5))
+        let before = night.value as? String
+        night.tap()
+        XCTAssertNotEqual(night.value as? String, before, "the toggle switched")
+        night.tap()
+        XCTAssertEqual(night.value as? String, before)
+        // a nap: add it, switch Still asleep, remove it
+        tap(app, "addNap")
+        XCTAssertFalse(app.descendants(matching: .any)["backfillText"].exists, "a time was entered: the box is gone")
+        let still = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH 'stillAsleep.'")).firstMatch
+        XCTAssertTrue(still.waitForExistence(timeout: 5))
+        let stillBefore = still.value as? String
+        still.tap()
+        XCTAssertNotEqual(still.value as? String, stillBefore)
+        app.buttons["Remove nap"].firstMatch.tap()
+        XCTAssertTrue(exists(app, "backfillText"), "no time left: the box is back")
+        // a time picker: the first pick sticks
+        let bedtime = app.descendants(matching: .any)["bedtime"].firstMatch
+        XCTAssertTrue(bedtime.waitForExistence(timeout: 5))
+        bedtime.tap()
+        let wheel = app.pickerWheels.firstMatch
+        if wheel.waitForExistence(timeout: 5) {
+            wheel.adjust(toPickerWheelValue: wheel.value as? String == "9" ? "8" : "9")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() // tap outside: close the picker
+            XCTAssertFalse(app.descendants(matching: .any)["backfillText"].waitForExistence(timeout: 2), "the picked time was kept at once")
+        }
+    }
+
     @MainActor func testOnboardingWithNoPlannerYetStillReachesHome() {
         let app = launchOnboarding(extra: ["LULL_MISSING_ROUTES": "settings,onboarding,plan,chat"])
         tap(app, "mockSignIn")
