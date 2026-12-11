@@ -45,9 +45,11 @@ final class LullTests: XCTestCase {
         XCTAssertEqual(HomeModel.make(events: [s, stir], plan: nil, now: now, calendar: cal).phase, .stirring)
     }
 
-    @MainActor func testFeedingPhaseUsesOpenFeed() {
+    @MainActor func testARunningFeedDoesNotChangeTheState() {
         let f = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-300))
-        XCTAssertEqual(HomeModel.make(events: [f], plan: nil, now: now, calendar: cal).phase, .feeding)
+        let h = HomeModel.make(events: [f], plan: nil, now: now, calendar: cal)
+        XCTAssertEqual(h.phase, .awake, "Home stays Awake for ...: the feed adds its bar, nothing else")
+        XCTAssertEqual(h.openFeed?.id, f.id)
     }
 
     @MainActor func testWakeZoneShowsLabelOnlyAfterCanWake() throws {

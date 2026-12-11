@@ -11,6 +11,10 @@ final class SettingsModel {
     let store: AppStore
     init(api: APIClient, store: AppStore? = nil) { self.api = api; self.store = store ?? AppEnvironment.shared.store }
 
+    /// True after a failed load (or none yet): the page loads again when it is shown again.
+    var needsReload: Bool { settings == nil || error != nil }
+    func reloadIfNeeded() async { if needsReload { error = nil; await load() } }
+
     func load() async {
         let e = store.currentEpoch
         do { settings = try await api.settings() }
@@ -92,6 +96,8 @@ struct SettingsView: View {
     @State private var model: SettingsModel
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inTab) private var inTab
+    @Environment(\.tabActive) private var tabActive
     @State private var nightOverride = NightMode.override
     @State private var nightNow = NightModeState()
     @State private var newKey = ""
@@ -183,7 +189,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } }
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }
@@ -193,6 +199,8 @@ struct SettingsView: View {
             }
         }
         .task { await model.load(); await loadNotificationStatus() }
+        // the page stays alive between visits: after a failed load, showing it again tries again
+        .onChange(of: tabActive) { _, active in if active { Task { await model.reloadIfNeeded(); await loadNotificationStatus() } } }
     }
 
     private func loadNotificationStatus() async {

@@ -41,6 +41,7 @@ struct EventEditor: View {
 struct LogListView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inTab) private var inTab
     @State private var editing: EventDTO?
 
     struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
@@ -83,8 +84,8 @@ struct LogListView: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Backdrop())
-            .navigationTitle("Log").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
+            .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } } }
             .sheet(item: $editing) { e in EventEditor(store: store, event: e) }
         }
         .accessibilityIdentifier("logList")

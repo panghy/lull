@@ -5,47 +5,53 @@ struct RootView: View {
     @Bindable var store: AppStore
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.scenePhase) private var scenePhase
-    @State private var sheet: Sheet? = RootView.testSheet
-
-    private static var testSheet: Sheet? {
-        #if DEBUG
-        switch ProcessInfo.processInfo.environment["LULL_SHEET"] {
-        case "log": Sheet.log
-        case "chat": Sheet.chat
-        case "settings": Sheet.settings
-        case "list": Sheet.list
-        default: nil
-        }
-        #else
-        nil
-        #endif
-    }
+    @State private var sheet: Sheet?
 
     enum Sheet: Identifiable {
-        case log, feed, asleep, chat, settings, list
+        case log, feed, asleep
         /// The confirm sheet is built when it opens, from the sleep as it was then.
         case awake(SleepConfirm)
         var id: String {
-            switch self { case .log: "log"; case .feed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .chat: "chat"; case .settings: "settings"; case .list: "list" }
+            switch self { case .log: "log"; case .feed: "feed"; case .asleep: "asleep"; case .awake: "awake" }
         }
+    }
+    enum Tab: String, CaseIterable { case home, chat, history, settings }
+    @State private var tabs = TabState()
+    @State private var keyboardUp = false
+
+    private static var testTab: Tab {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["LULL_SHEET"] {
+        case "chat": return .chat
+        case "list": return .history
+        case "settings": return .settings
+        default: return .home
+        }
+        #else
+        .home
+        #endif
     }
 
     var body: some View {
-        ZStack {
-            Backdrop()
-            HomeView(store: store, openLog: { sheet = .log }, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
-                     openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } }, openChat: { sheet = .chat },
-                     openSettings: { sheet = .settings }, openLogList: { sheet = .list })
+        VStack(spacing: 0) {
+            ZStack {
+                Backdrop()
+                page
+            }
+            // While a field has focus (Chat), the bar goes, so it does not ride up between the keyboard and the input.
+            if !keyboardUp { TabBarView(selection: Binding(get: { tabs.current }, set: { tabs.select($0) }), openLog: { sheet = .log }) }
         }
+        .background(Backdrop())
+        .onAppear { tabs.select(RootView.testTab) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+        .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openHome)) { _ in tabs.openHome() }
         .sheet(item: $sheet) { s in
             switch s {
             case .log: LogSheet(store: store).presentationDetents([.large])
             case .feed: LogSheet(store: store, startRoute: .feed).presentationDetents([.large])
             case .asleep: AsleepConfirmSheet(store: store)
             case .awake(let c): AwakeConfirmSheet(store: store, confirm: c)
-            case .chat: ChatView(store: store)
-            case .settings: SettingsView(api: store.api, onSignOut: onSignOut)
-            case .list: LogListView(store: store)
             }
         }
         .task {
@@ -59,6 +65,30 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { Task { await NightMode.syncFromSystem() /* a missed Focus call corrects itself */; AppEnvironment.shared.rescheduleBackupNudges() }; Task { await store.refresh(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+        }
+    }
+
+    /// Every tab that was opened stays in the tree, so its state survives a switch; only the current one shows.
+    @ViewBuilder private var page: some View {
+        ZStack {
+            ForEach(Tab.allCases, id: \.self) { t in
+                if tabs.alive.contains(t) {
+                    pageView(t)
+                        .opacity(tabs.current == t ? 1 : 0)
+                        .allowsHitTesting(tabs.current == t)
+                        .accessibilityHidden(tabs.current != t)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func pageView(_ t: Tab) -> some View {
+        switch t {
+        case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
+                             openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } })
+        case .chat: ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
+        case .history: LogListView(store: store).environment(\.inTab, true)
+        case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
         }
     }
 

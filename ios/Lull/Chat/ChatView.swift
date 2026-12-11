@@ -3,6 +3,8 @@ import SwiftUI
 struct ChatView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inTab) private var inTab
+    @Environment(\.tabActive) private var tabActive
     @State private var input = ""
     @FocusState private var focused: Bool
 
@@ -32,6 +34,9 @@ struct ChatView: View {
                             if store.chatBusy { ProgressView().padding() }
                         }.padding()
                     }
+                    // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
+                    .scrollDismissesKeyboard(.interactively)
+                    .simultaneousGesture(TapGesture().onEnded { focused = false })
                     .onChange(of: store.chat.count) { _, _ in if let id = Self.collapsed(store.chat).last?.id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } } }
                 }
                 chips
@@ -39,9 +44,11 @@ struct ChatView: View {
             }
             .background(Backdrop())
             .navigationTitle("Ask").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } }
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } } }
         }
         .task { await store.refreshChat() }
+        // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
+        .onChange(of: tabActive) { _, active in if active { Task { await store.refreshChat() } } }
     }
 
     @ViewBuilder private func row(_ m: ChatMessageDTO) -> some View {

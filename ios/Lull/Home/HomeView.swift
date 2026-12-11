@@ -2,92 +2,94 @@ import SwiftUI
 
 struct HomeView: View {
     @Bindable var store: AppStore
-    var openLog: () -> Void
     var openFeed: () -> Void
     var openAsleep: () -> Void
     var openAwake: () -> Void
-    var openChat: () -> Void
-    var openSettings: () -> Void
-    var openLogList: () -> Void
-    @State private var showUpcoming = false
-
-    private let cues: [(String, String)] = [("yawning", "Yawning"), ("rubbing_eyes", "Rubbing eyes"), ("grumpy", "Grumpy"),
-                                            ("hungry", "Hungry"), ("happy_alert", "Happy and alert")]
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
+        // Home shows no seconds: it is built once a minute, with its model built once per tick. Only the Undo line has a short timer.
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
             let now = store.now
             let h = store.home
-            VStack(spacing: 14) {
+            let feed = store.feed
+            let stale = store.planNotRefreshed
+            let dim = h.isNight
+            VStack(spacing: 12) {
                 topBar
                 ZStack {
-                    RingView(events: store.events, plan: store.plan, now: now, phase: h.phase, zone: h.zone)
-                    VStack(spacing: 2) {
-                        Text(h.title).font(Theme.display(34, weight: .medium)).foregroundStyle(Theme.text)
-                            .accessibilityIdentifier("stateTitle")
-                        Text(Fmt.timer(now.timeIntervalSince(h.since))).font(Theme.ui(22, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Theme.textDim).accessibilityIdentifier("stateTimer")
-                    }
+                    RingView(events: store.events, plan: store.plan, now: now, phase: h.phase, calendar: store.calendar,
+                             openSleepRowID: h.openSleep == nil ? nil : h.sleepRow?.id, wakeBy: h.openSleep == nil ? nil : h.sleepRow?.gradient?.shouldWakeBy)
+                    center(h, now: now, stale: stale)
                 }
-                .frame(height: 280)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 30).onEnded { if $0.translation.height > 70 { openLogList() } })
+                .frame(maxHeight: 360)
+                .frame(minHeight: 260)
+                .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
 
-                zoneBlock(h)
-                statusArea(h, now: now)
+                if let bar = h.zoneBar(now: now, approximate: stale) {
+                    ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                }
+                statusArea(h, now: now, stale: stale)
                 Spacer(minLength: 0)
                 buttons(h)
-                cueChips
-                bottomRow
+                if let f = feed { RunningFeedBar(store: store, feed: f, open: openFeed) }
             }
-            .padding(.horizontal, 20).padding(.bottom, 10)
-            .overlay(alignment: .top) { savedLine(now: now) }
+            .padding(.horizontal, 20).padding(.bottom, 6)
         }
-        .sheet(isPresented: $showUpcoming) { UpcomingSheet(rows: store.home.upcoming) .presentationDetents([.medium]) }
+        .overlay(alignment: .top) {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
+        }
+    }
+
+    /// "Asleep for / 46 min / wake by 1:10", no seconds. With nothing logged and no plan there is no time to show.
+    private func center(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+        VStack(spacing: 6) {
+            Text(h.centerLabel).font(Theme.ui(18)).foregroundStyle(Theme.textDim)
+                .accessibilityLabel(h.title).accessibilityIdentifier("stateTitle")
+            if let value = h.centerValue(now: now) {
+                Text(value).font(Theme.display(52, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("stateTimer")
+            } else {
+                Text("Log his first sleep or feed").font(Theme.ui(16)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("stateTimer")
+            }
+            if let chip = h.chip(now: now, calendar: store.calendar, approximate: stale) {
+                Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                    .padding(.horizontal, 14).frame(minHeight: 36)
+                    .background(Capsule().fill(Theme.card)).overlay(Capsule().stroke(Theme.line)).accessibilityIdentifier("zoneChip")
+            }
+        }
     }
 
     private var topBar: some View {
         HStack {
-            Button(action: openSettings) { Image(systemName: "gearshape").font(.system(size: 20)).frame(width: 44, height: 44) }
-                .accessibilityIdentifier("settingsButton").accessibilityLabel("Settings")
+            Color.clear.frame(width: 44, height: 28)
             Spacer()
-            Button(action: openLogList) {
-                HStack(spacing: 6) { Text("Today"); Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)) }
-                    .font(Theme.ui(15, weight: .medium)).padding(.horizontal, 14).frame(minHeight: 44)
-            }
-            .accessibilityIdentifier("logListButton")
+            Text("Today").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.textDim).accessibilityIdentifier("todayTitle")
             Spacer()
             Group {
-                if store.planNotRefreshed { Label("Plan not refreshed", systemImage: "exclamationmark.circle").labelStyle(.iconOnly).foregroundStyle(Theme.sand) }
-                else if store.updating { ProgressView().controlSize(.small) }
-                else { Color.clear }
-            }.frame(width: 44, height: 44)
+                if store.updating && !store.planNotRefreshed { ProgressView().controlSize(.small) } else { Color.clear }
+            }.frame(width: 44, height: 28)
         }
-        .foregroundStyle(Theme.textDim)
         .overlay(alignment: .bottom) {
-            if store.planNotRefreshed { Text("Plan not refreshed").font(Theme.ui(12)).foregroundStyle(Theme.sand).offset(y: 14).accessibilityIdentifier("planStale") }
-            else if store.updating { Text("updating").font(Theme.ui(12)).foregroundStyle(Theme.textDim).offset(y: 14).accessibilityIdentifier("updating") }
+            if store.updating && !store.planNotRefreshed { Text("updating").font(Theme.ui(12)).foregroundStyle(Theme.textDim).offset(y: 14).accessibilityIdentifier("updating") }
         }
     }
 
-    @ViewBuilder private func zoneBlock(_ h: HomeModel) -> some View {
-        VStack(spacing: 8) {
-            if let z = h.zone {
-                ZoneBar(zone: z)
-                if let label = z.label {
-                    Text(label).font(Theme.display(24, weight: .medium))
-                        .foregroundStyle(z.intensity > 0.6 ? Theme.coral : Theme.text).accessibilityIdentifier("zoneLabel")
+    @ViewBuilder private func statusArea(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+        if stale {
+            // The model could not be reached: the times above are the last plan's.
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Plan not refreshed").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sand).accessibilityIdentifier("planStale")
+                    Text("Showing the last plan, so the times say about.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
+                Spacer(minLength: 0)
+                Button("Try again") { Task { await store.refresh() } }
+                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).frame(minHeight: 44).accessibilityIdentifier("planRetry")
             }
-            if let next = h.nextLine {
-                Button { showUpcoming = true } label: {
-                    Text(next).font(Theme.ui(16)).foregroundStyle(Theme.textDim).frame(minHeight: 36)
-                }.accessibilityIdentifier("nextLine")
-            }
+            .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.sand.opacity(0.5)))
         }
-    }
-
-    @ViewBuilder private func statusArea(_ h: HomeModel, now: Date) -> some View {
         if let c = store.stirCard(home: h, now: now) {
             StirCardView(text: c).transition(.opacity)
         }
@@ -110,11 +112,17 @@ struct HomeView: View {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
                 .id("\(q.id)-\(store.answerAttempt)")
-        } else if let line = store.statusLine {
-            Text(line).font(Theme.ui(15)).foregroundStyle(Theme.text)
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavender.opacity(0.12)))
-                .accessibilityIdentifier("statusCard")
+        } else if let headline = h.headline(now: now, calendar: store.calendar) ?? store.statusLine {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("headline")
+                // the planner's own line, when it says more than the headline
+                if let line = store.statusLine, line != headline {
+                    Text(line).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         }
     }
 
@@ -131,9 +139,6 @@ struct HomeView: View {
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.stirring")
                 Button("Awake") { Haptics.tap(); openAwake() }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("btn.awake")
-            case .feeding:
-                Button("Done") { Haptics.tap(); if store.feed != nil { store.finishFeed() } else if let f = h.openFeed { store.endOpen(f) } }
-                    .buttonStyle(BigButtonStyle(tint: Theme.sand)).accessibilityIdentifier("btn.done")
             }
         }
     }
@@ -149,28 +154,53 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 16).frame(minHeight: 48)
-            .background(Capsule().fill(Theme.cardHi)).overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 8).padding(.top, 58)
+            .background(Capsule().fill(Theme.cardHi)).overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 8).padding(.top, 36)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
+}
 
-    private var cueChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(cues, id: \.0) { c in
-                    Button { Haptics.tap(); store.cue(c.0) } label: { Text(c.1).chip() }
-                        .accessibilityIdentifier("cue.\(c.0)")
-                }
-            }
+/// While a breast feed runs: "Feeding · right, 12 min", with switch side, pause and stop. Tap the bar for the timer sheet.
+struct RunningFeedBar: View {
+    @Bindable var store: AppStore
+    let feed: FeedSession
+    let open: () -> Void
+
+    var body: some View {
+        let f = feed
+        let other = f.currentSide == "left" ? "right" : "left"
+        HStack(spacing: 10) {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    Image(systemName: "heart").frame(width: 40, height: 40).background(Circle().fill(Color(red: 0.2, green: 0.45, blue: 0.4)))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(f.isPaused ? "Paused" : "Feeding") · \(f.currentSide ?? "")").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                        Text(HomeModel.durationText(f.activeElapsed(now: store.now))).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("feedBar.open")
+                .accessibilityLabel("Feeding on the \(f.currentSide ?? "") side, \(HomeModel.durationText(f.activeElapsed(now: store.now)))\(f.isPaused ? ", paused" : ""). Opens the timer.")
+            barButton("arrow.left.arrow.right", other.capitalized, "feedBar.switch", "Switch to the \(other) side") { store.switchFeedSide(to: other) }
+            barButton(f.isPaused ? "play.fill" : "pause.fill", nil, "feedBar.pause", f.isPaused ? "Resume" : "Pause") { f.isPaused ? store.resumeFeed() : store.pauseFeed() }
+            barButton("stop.fill", nil, "feedBar.stop", "Stop and save the feed") { Haptics.ok(); store.finishFeed() }
         }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.cardHi))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color(red: 0.45, green: 0.85, blue: 0.7).opacity(0.6)))
+        .foregroundStyle(Theme.text)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("feedBar")
     }
 
-    private var bottomRow: some View {
-        HStack {
-            Button { openLog() } label: { Label("Log", systemImage: "plus").chip() }.accessibilityIdentifier("logButton")
-            Spacer()
-            Button { openChat() } label: { Label("Ask", systemImage: "bubble.left").chip() }.accessibilityIdentifier("askButton")
-        }
+    private func barButton(_ icon: String, _ title: String?, _ id: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button { Haptics.tap(); action() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                if let title { Text(title).font(Theme.ui(15, weight: .semibold)) }
+            }.padding(.horizontal, title == nil ? 0 : 12).frame(minWidth: 44, minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
+        }.buttonStyle(.plain).accessibilityIdentifier(id).accessibilityLabel(label)
     }
 }
 

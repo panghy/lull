@@ -31,7 +31,7 @@ enum Fmt {
 
 /// What Home shows, derived from the cached events and plan. No network involved.
 struct HomeModel: Equatable {
-    enum Phase: String { case awake, asleep, stirring, feeding }
+    enum Phase: String { case awake, asleep, stirring }
     enum ZoneKind { case putDown, wake }
     struct Zone: Equatable {
         var kind: ZoneKind
@@ -50,13 +50,18 @@ struct HomeModel: Equatable {
     var nextLine: String?
     var upcoming: [PlanRow]
     var sleepRow: PlanRow?
+    /// False when nothing says when the day began (no plan and nothing logged): then no "Awake for 14 h" is shown.
+    var sinceKnown = true
+    /// When the baby stirred in the open sleep, if he did.
+    var stirAt: Date?
+    /// Between bedtime and the morning: the ring shows the night and the bar the morning window.
+    var isNight = false
 
     var title: String {
         switch phase {
         case .awake: "Awake"
         case .asleep: "Asleep"
         case .stirring: "Stirring"
-        case .feeding: "Feeding"
         }
     }
 
@@ -68,25 +73,49 @@ struct HomeModel: Equatable {
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
 
+        let night = nightState(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
         if let s = openSleep {
-            let stirred = live.contains { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }
+            let stirEvent = live.filter { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }.max(by: { $0.start < $1.start })
             let row = row(for: s, rows: rows)
             let after = rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id && $0.isSleep }
-            return HomeModel(phase: stirred ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: nil,
+            return HomeModel(phase: stirEvent != nil ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
-                             upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row)
+                             upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
+                             stirAt: stirEvent?.start, isNight: night)
         }
-        if let f = openFeed {
-            let up = rows.filter { $0.latest > now }
-            return HomeModel(phase: .feeding, since: f.start, openSleep: nil, openFeed: f, zone: nil,
-                             nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nil)
-        }
-        let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max() ?? plan?.dayStart ?? calendar.startOfDay(for: now)
+        // A running feed adds its own bar: Home stays Awake, with its window.
+        let lastWakeEvent = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
+        let known = lastWakeEvent != nil || plan?.dayStart != nil
+        let lastWake = lastWakeEvent ?? plan?.dayStart ?? calendar.startOfDay(for: now)
         let up = rows.filter { ($0.gradient?.mustDownBy ?? $0.latest) > now || $0.likely > now }
         let nextSleep = up.first(where: { $0.isSleep })
-        return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: nil,
+        return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: openFeed,
                          zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
-                         nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep)
+                         nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
+                         sinceKnown: known, isNight: night)
+    }
+
+    /// Whether a sleep is the night's: it began before 6:30 in the morning, or in the evening within 75 minutes of the plan's bedtime of
+    /// that day (or from 6:30 PM with no plan). A nap at 6:05 PM with the bedtime at 8:30 is a nap.
+    static func isNightSleep(_ s: EventDTO, plan: PlanDTO?, calendar: Calendar) -> Bool {
+        let minutes = calendar.component(.hour, from: s.start) * 60 + calendar.component(.minute, from: s.start)
+        if minutes < 6 * 60 + 30 { return true }
+        if let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && calendar.isDate($0.likely, inSameDayAs: s.start) })?.likely {
+            return s.start >= bed.addingTimeInterval(-75 * 60)
+        }
+        return minutes >= 18 * 60 + 30
+    }
+
+    /// Night: he is down for the night (or was tonight), or it is before 6:30 in the morning. The morning has begun once he woke in the
+    /// morning hours, even before a new plan arrives. Awake in the evening with no night sleep yet is still the day.
+    static func nightState(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) }
+        let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
+        let morningBegun = lastWake.map { w in let h = calendar.component(.hour, from: w); return h >= 5 && h < 12 && now.timeIntervalSince(w) < 12 * 3600 } ?? false
+        if morningBegun { return false }
+        if sleeps.contains(where: { isNightSleep($0, plan: plan, calendar: calendar) && now.timeIntervalSince($0.end ?? now) < 14 * 3600 && $0.start <= now }) { return true }
+        let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        return m < 6 * 60 + 30
     }
 
     /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by
