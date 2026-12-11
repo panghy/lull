@@ -29,7 +29,7 @@ struct HomeView: View {
                             }
                             .overlay { PlanningShimmer(metrics: metrics, mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion)) }
                             .frame(width: metrics.side, height: metrics.side)
-                            .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing")
+                            .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
                             .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
 
                             if let bar = h.zoneBar(now: now, approximate: stale) {
@@ -44,9 +44,12 @@ struct HomeView: View {
                     .accessibilityIdentifier("homeScroll")
                     // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
                     VStack(spacing: 12) {
+                        if RingMetrics.pinsZoneBar(height: geo.size.height), let bar = h.zoneBar(now: now, approximate: stale) {
+                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, compact: true).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                        }
                         pinnedStatus(h, now: now)
                         buttons(h)
-                        if let f = feed { RunningFeedBar(store: store, feed: f, open: openFeed) }
+                        if let f = feed { RunningFeedBar(store: store, feed: f, narrow: RingMetrics.isNarrow(width: geo.size.width), open: openFeed) }
                     }
                     .padding(.horizontal, 20).padding(.bottom, 6)
                 }
@@ -87,7 +90,7 @@ struct HomeView: View {
             }
             if let chip = h.chip(now: now, calendar: store.calendar, approximate: stale) {
                 Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12).frame(minHeight: 36)
+                    .padding(.horizontal, 12).frame(minHeight: 36).frame(maxWidth: metrics.innerWidth - 28)
                     .background(Capsule().fill(Theme.card)).overlay(Capsule().stroke(Theme.line)).accessibilityIdentifier("zoneChip")
             }
         }
@@ -216,6 +219,7 @@ struct HomeView: View {
 struct RunningFeedBar: View {
     @Bindable var store: AppStore
     let feed: FeedSession
+    var narrow = false
     let open: () -> Void
 
     var body: some View {
@@ -229,12 +233,13 @@ struct RunningFeedBar: View {
                         Text("\(f.isPaused ? "Paused" : "Feeding") · \(f.currentSide ?? "")").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                             .lineLimit(1).minimumScaleFactor(0.8)
                         Text(HomeModel.durationText(f.activeElapsed(now: store.now))).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("feedBar.open")
                 .accessibilityLabel("Feeding on the \(f.currentSide ?? "") side, \(HomeModel.durationText(f.activeElapsed(now: store.now)))\(f.isPaused ? ", paused" : ""). Opens the timer.")
-            barButton("arrow.left.arrow.right", other.capitalized, "feedBar.switch", "Switch to the \(other) side") { store.switchFeedSide(to: other) }
+            barButton("arrow.left.arrow.right", narrow ? nil : other.capitalized, "feedBar.switch", "Switch to the \(other) side") { store.switchFeedSide(to: other) }
             barButton(f.isPaused ? "play.fill" : "pause.fill", nil, "feedBar.pause", f.isPaused ? "Resume" : "Pause") { f.isPaused ? store.resumeFeed() : store.pauseFeed() }
             barButton("stop.fill", nil, "feedBar.stop", "Stop and save the feed") { Haptics.ok(); store.finishFeed() }
         }

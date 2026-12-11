@@ -49,7 +49,8 @@ final class AppEnvironment {
             let firstRun = env["LULL_ONBOARDING"] == "1"
             if !firstRun { session.token = "mock-token" }
             let mock = MockAPIClient(clock: clock, seed: env["LULL_SEED"] != "0" && !firstRun, decision: env["LULL_DECISION"] == "1",
-                                     question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun)
+                                     question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun,
+                                     lastNight: env["LULL_LAST_NIGHT"] == "1")
             // LULL_MISSING_ROUTES=settings,onboarding,plan,chat: the proposed routes answer 404, like the server today.
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).

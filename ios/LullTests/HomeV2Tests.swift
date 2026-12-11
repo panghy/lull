@@ -7,6 +7,8 @@ import UserNotifications
     var cal: Calendar = {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c
     }()
+    override func setUp() { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
     func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
 
     /// Nap 1 (11:04 ...), nap 2 at 2:55, bedtime at 7:00.
@@ -381,6 +383,15 @@ import UserNotifications
         XCTAssertEqual(RingMetrics(width: 1024).side, 380, "capped on a wide screen")
     }
 
+    func testShortPhonesPinACompactZoneBarAndNarrowOnesDropTheSwitchLabel() {
+        XCTAssertTrue(RingMetrics.pinsZoneBar(height: 667), "iPhone SE: the full bar is below the fold")
+        XCTAssertTrue(RingMetrics.pinsZoneBar(height: 740))
+        XCTAssertFalse(RingMetrics.pinsZoneBar(height: 874), "iPhone 17 Pro: it fits in the page")
+        XCTAssertFalse(RingMetrics.pinsZoneBar(height: 812))
+        XCTAssertTrue(RingMetrics.isNarrow(width: 375))
+        XCTAssertFalse(RingMetrics.isNarrow(width: 402))
+    }
+
     func testTheCentreIsInsideTheRingsInnerCircleWithAMargin() {
         for w in [320.0, 375, 390, 430] {
             let m = RingMetrics(width: w)
@@ -394,6 +405,86 @@ import UserNotifications
         XCTAssertEqual(HomeModel.durationCompact(12 * 3600 + 59 * 60), "12h 59m")
         XCTAssertEqual(HomeModel.durationCompact(3 * 3600), "3h")
         XCTAssertEqual(HomeModel.durationCompact(46 * 60), "46m")
+    }
+
+    // MARK: With last night in the log (review of the follow-ups)
+
+    func yesterday(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: h, minute: m))! }
+    /// Last night: 7:30 PM yesterday to 6:50 AM today. Plan bedtime 7:10 PM.
+    func lastNight() -> EventDTO { ev("last", yesterday(19, 30), t(6, 50)) }
+
+    func testAnAfternoonNapAfterAFullNightIsTheDay() {
+        let nap = ev("nap", t(12, 30), t(13, 25))
+        let p = planWithBedtime(19, 10)
+        for now in [t(14, 35), t(16, 55)] {
+            XCTAssertFalse(HomeModel.make(events: [lastNight(), nap], plan: p, now: now, calendar: cal).isNight, "\(now)")
+            XCTAssertFalse(DayRingGeometry.make(events: [lastNight(), nap], plan: p, now: now, calendar: cal).isNight)
+        }
+    }
+
+    func testAwakeAtTwentyPastSevenWithNothingLoggedTonightIsTheDay() {
+        let nap = ev("nap", t(15, 0), t(16, 0))
+        let h = HomeModel.make(events: [lastNight(), nap], plan: planWithBedtime(19, 10), now: t(19, 20), calendar: cal)
+        XCTAssertFalse(h.isNight, "last night began 24 hours ago")
+    }
+
+    func testDownForTheNightAtFiveAfterSevenShowsTonightsRingFromTheStart() {
+        let down = ev("tonight", t(19, 5), nil)
+        let p = planWithBedtime(19, 10)
+        for now in [t(19, 30), t(20, 45), t(21, 0)] {
+            let g = DayRingGeometry.make(events: [lastNight(), down], plan: p, now: now, calendar: cal)
+            XCTAssertTrue(g.isNight, "\(now)")
+            XCTAssertEqual(g.start, t(19, 5), "tonight's sleep is on the ring, not last night's")
+            XCTAssertTrue(HomeModel.make(events: [lastNight(), down], plan: p, now: now, calendar: cal).isNight)
+        }
+    }
+
+    func testTheMorningWakeClosesTheNightAndANapAtNoonDoesNotReopenIt() {
+        let p = planWithBedtime(19, 10)
+        XCTAssertFalse(HomeModel.make(events: [lastNight()], plan: p, now: t(8, 0), calendar: cal).isNight, "woke at 6:50")
+        let nightWake = ev("nw", yesterday(19, 30), night(0, 0).addingTimeInterval(-86_400 + 2 * 3600))  // woke at 2:00 AM on the 11th
+        XCTAssertTrue(HomeModel.make(events: [nightWake], plan: p, now: t(2, 30), calendar: cal).isNight, "up at 2 AM: still the night")
+    }
+
+    func testAMorningWakeBeforeCanWakeFromDoesNotCloseTheNight() {
+        // the bedtime row's can-wake time is 6:00 AM: a wake at 5:30 is a stir, not the morning
+        var p = planWithBedtime(19, 10)
+        p.rows = p.rows.map { var r = $0; if r.kind == "bedtime" { r.gradient = Gradient(canWakeFrom: night(6, 0)) }; return r }
+        let a = ev("a", t(19, 30), night(5, 30))
+        XCTAssertTrue(HomeModel.make(events: [a], plan: p, now: night(5, 45), calendar: cal).isNight)
+        let b = ev("b", t(19, 30), night(6, 20))
+        XCTAssertFalse(HomeModel.make(events: [b], plan: p, now: night(6, 40), calendar: cal).isNight, "after can-wake-from: the morning")
+        // no plan: 5:00 AM
+        XCTAssertTrue(HomeModel.make(events: [ev("c", t(19, 30), night(4, 40))], plan: nil, now: night(4, 50), calendar: cal).isNight)
+        XCTAssertFalse(HomeModel.make(events: [ev("d", t(19, 30), night(5, 10))], plan: nil, now: night(5, 20), calendar: cal).isNight)
+    }
+
+    // MARK: The rule's gaps (review of the follow-ups)
+
+    func testWithNoPlanASleepFromFortyPastFiveStaysTheNightPastMidnight() {
+        let down = ev("s", t(17, 40), nil)
+        XCTAssertFalse(HomeModel.make(events: [down], plan: nil, now: t(17, 56), calendar: cal).isNight, "a late nap at 5:56")
+        for now in [t(22, 20), night(0, 5), night(3, 0)] {
+            XCTAssertTrue(HomeModel.make(events: [down], plan: nil, now: now, calendar: cal).isNight, "\(now)")
+            XCTAssertTrue(DayRingGeometry.make(events: [down], plan: nil, now: now, calendar: cal).isNight)
+        }
+    }
+
+    func testYesterdaysPlanDoesNotMakeAMorningNapTheNight() {
+        var p = plan(); p.rows = p.rows.map { var r = $0; r.likely = r.likely.addingTimeInterval(-86_400); r.earliest = r.likely; r.latest = r.likely; r.gradient = nil; return r }
+        let nap = ev("nap", t(7, 0), nil)
+        XCTAssertFalse(HomeModel.make(events: [nap], plan: p, now: t(7, 30), calendar: cal).isNight, "bedtime 7:10 PM yesterday")
+        var p2 = planWithBedtime(20, 0); p2.rows = p2.rows.map { var r = $0; r.likely = r.likely.addingTimeInterval(-86_400); r.earliest = r.likely; r.latest = r.likely; r.gradient = nil; return r }
+        XCTAssertFalse(HomeModel.make(events: [ev("n", t(7, 45), nil)], plan: p2, now: t(8, 10), calendar: cal).isNight)
+    }
+
+    func testALateNapIsADayNapUntilTheBedtimeItselfAndKeepsTheWakeWindowTitle() {
+        let nap = ev("nap", t(17, 0), nil)
+        let p = planWithBedtime(19, 10)
+        let h = HomeModel.make(events: [nap], plan: p, now: t(17, 56), calendar: cal)   // the 75-minute window opened at 5:55
+        XCTAssertFalse(h.isNight)
+        XCTAssertEqual(h.zoneBarTitle(base: "Wake window"), "Wake window")
+        XCTAssertTrue(HomeModel.make(events: [nap], plan: p, now: t(19, 10), calendar: cal).isNight, "still asleep at the bedtime itself: the night")
     }
 
     // MARK: A late evening sleep is the night (TestFlight 3: asleep at 10:20 PM, still the day ring)
@@ -481,6 +572,18 @@ import UserNotifications
         let c = try LullSchema.container(inMemory: true)
         let store = AppStore(api: MockAPIClient(clock: { self.t(12) }, seed: false), context: c.mainContext, session: SessionStore(useKeychain: false), clock: { self.t(12) }, calendar: cal)
         XCTAssertFalse(store.isPlanning)
+    }
+
+    func testTheChipTheStatusLineAndTheRingLabelsFollowThe24HourSetting() {
+        Fmt.use24hOverride = true
+        defer { Fmt.use24hOverride = nil }
+        let h = awakeHome(now: t(13, 0))
+        XCTAssertEqual(h.chip(now: t(13, 0), calendar: cal), "next nap about 14:55")
+        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal)?.contains("14:") ?? false, true)
+        XCTAssertEqual(Fmt.clockAmPm(t(13, 10), calendar: cal), "13:10", "no pm in 24-hour style")
+        Fmt.use24hOverride = false
+        XCTAssertEqual(h.chip(now: t(13, 0), calendar: cal), "next nap about 2:55")
+        XCTAssertEqual(Fmt.clockAmPm(t(13, 10), calendar: cal), "1:10 pm")
     }
 
     // MARK: Times with AM or PM, in the phone's 12 or 24 hour style

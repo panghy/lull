@@ -78,6 +78,11 @@ enum PlanningIndicator {
 
 /// The ring is the same size in every state: it comes from the screen width, never from what is shown under it.
 struct RingMetrics: Equatable {
+    /// On a short screen (iPhone SE, mini) the full zone bar is below the fold with a decision and the buttons showing: a compact one
+    /// (title, time left, the bar) is pinned with the status. The height is the Home area's (the screen less the tab bar).
+    static func pinsZoneBar(height: Double) -> Bool { height < 760 }
+    /// Below 390 points the feed bar's switch button shows only its arrows.
+    static func isNarrow(width: Double) -> Bool { width < 390 }
     var width: Double
     var side: Double { min(width - 40, 380) }
     /// The track's radius (the ring is drawn 34 points in from the edge), and the width left inside it for the centre text:
@@ -216,7 +221,10 @@ struct DayRingGeometry: Equatable {
         if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
             // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now })?.likely
-            let nights = sleeps.filter { (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || ($0.end == nil && HomeModel.runsIntoTheNight($0, plan: plan, now: now, calendar: calendar))) && $0.start <= now && now.timeIntervalSince($0.end ?? now) < 14 * 3600 }
+            let nights = sleeps.filter {
+                $0.start <= now && now.timeIntervalSince($0.start) < 14 * 3600
+                    && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
+            }
             let down = nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
