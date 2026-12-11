@@ -214,8 +214,37 @@ struct NudgeStyle: ButtonStyle {
     }
 }
 
-/// A nudge button: a short press moves once; holding it repeats, faster the longer it is held, until the finger lifts, the view goes
-/// away, or a step moves nothing (the cap, or the earliest time).
+/// Repeats a step while a button is held, faster the longer it is held. It stops when told to, and by itself when a step moves nothing.
+@MainActor final class HoldRepeater {
+    var delay: Double = 0.4
+    var interval: (Int) -> Double = { TimeSelection.repeatInterval(afterRepeats: $0) }
+    private(set) var task: Task<Void, Never>?
+    /// True once the hold has begun to repeat: the release is then not also a short press.
+    private(set) var repeated = false
+    var isRunning: Bool { task != nil }
+
+    /// Starts the hold. `step` returns false when nothing moved.
+    func start(_ step: @escaping () -> Bool) {
+        stop(); repeated = false
+        task = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: .seconds(self.delay))
+            var n = 0
+            while !Task.isCancelled {
+                self.repeated = true
+                if !step() { break }
+                try? await Task.sleep(for: .seconds(self.interval(n)))
+                n += 1
+            }
+            if !Task.isCancelled { self.task = nil }
+        }
+    }
+
+    func stop() { task?.cancel(); task = nil }
+}
+
+/// A nudge button: a short press moves once (when the finger lifts on the button); holding it repeats until the touch ends for any
+/// reason: lifted, taken over by a scroll, the app going to the background, the button turning off, or the view going away.
 struct NudgeButton: View {
     let title: String
     let spoken: String
@@ -223,9 +252,11 @@ struct NudgeButton: View {
     let id: String
     /// One step; false when nothing moved.
     let action: () -> Bool
-    @State private var holding: Task<Void, Never>?
-    @State private var pressed = false
-    @State private var repeated = false
+    @State private var repeater = HoldRepeater()
+    @State private var size = CGSize.zero
+    /// True while a finger is down on the button. It resets by itself when the gesture ends or is cancelled.
+    @GestureState private var pressing = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Text(title).frame(maxWidth: .infinity)
@@ -235,34 +266,24 @@ struct NudgeButton: View {
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
             .contentShape(Rectangle())
-            // A drag with no minimum distance lasts as long as the finger is down (a long press would end at its duration).
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in if !pressed { pressed = true; repeated = false; startHold() } }
-                .onEnded { _ in
-                    holding?.cancel(); holding = nil
-                    if !repeated, enabled { _ = action() } // a short press: one step
-                    pressed = false
+                .updating($pressing) { _, state, _ in state = true }
+                .onEnded { value in
+                    // a short press counts when the finger lifts on the button
+                    if !repeater.repeated, enabled, CGRect(origin: .zero, size: size).contains(value.location) { _ = action() }
                 })
-            .onDisappear { holding?.cancel(); holding = nil; pressed = false }
+            .onChange(of: pressing) { _, down in
+                if down, enabled { repeater.start(action) } else { repeater.stop() }
+            }
+            .onChange(of: enabled) { _, on in if !on { repeater.stop() } }
+            .onChange(of: scenePhase) { _, _ in repeater.stop() }
+            .onDisappear { repeater.stop() }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { if enabled { _ = action() } }
             .accessibilityIdentifier(id)
             .disabled(!enabled)
-    }
-
-    private func startHold() {
-        guard enabled else { return }
-        holding = Task {
-            try? await Task.sleep(for: .seconds(0.4))
-            var n = 0
-            while !Task.isCancelled {
-                repeated = true
-                if !action() { break }
-                try? await Task.sleep(for: .seconds(TimeSelection.repeatInterval(afterRepeats: n)))
-                n += 1
-            }
-        }
     }
 }

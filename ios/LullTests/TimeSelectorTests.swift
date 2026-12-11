@@ -192,4 +192,51 @@ import XCTest
         XCTAssertEqual(TimeSelector.spokenStep(1), "1 minute later")
         XCTAssertEqual(TimeSelector.spokenStep(5), "5 minutes later")
     }
+
+    // MARK: The hold stops however the touch ends
+
+    func testAHoldRepeatsUntilItIsStopped() async {
+        let r = HoldRepeater(); r.delay = 0.02; r.interval = { _ in 0.01 }
+        var steps = 0
+        r.start { steps += 1; return true }
+        try? await Task.sleep(for: .seconds(0.2))
+        XCTAssertGreaterThan(steps, 3)
+        XCTAssertTrue(r.repeated)
+        r.stop()
+        let at = steps
+        try? await Task.sleep(for: .seconds(0.1))
+        XCTAssertEqual(steps, at, "stopped: no more steps (a cancelled touch, a scroll, backgrounding or a disabled button all call stop)")
+        XCTAssertFalse(r.isRunning)
+    }
+
+    func testAShortPressNeverRepeats() async {
+        let r = HoldRepeater(); r.delay = 0.2
+        var steps = 0
+        r.start { steps += 1; return true }
+        try? await Task.sleep(for: .seconds(0.05))
+        r.stop()   // lifted before the hold began
+        try? await Task.sleep(for: .seconds(0.3))
+        XCTAssertEqual(steps, 0)
+        XCTAssertFalse(r.repeated, "so the release counts as one short press")
+    }
+
+    func testAHoldStopsByItselfWhenAStepMovesNothing() async {
+        let r = HoldRepeater(); r.delay = 0.01; r.interval = { _ in 0.01 }
+        var steps = 0
+        r.start { steps += 1; return steps < 3 }
+        try? await Task.sleep(for: .seconds(0.2))
+        XCTAssertEqual(steps, 3)
+        XCTAssertFalse(r.isRunning)
+    }
+
+    func testStartingAgainReplacesTheOldHold() async {
+        let r = HoldRepeater(); r.delay = 0.01; r.interval = { _ in 0.01 }
+        var a = 0, b = 0
+        r.start { a += 1; return true }
+        r.start { b += 1; return true }
+        try? await Task.sleep(for: .seconds(0.1))
+        r.stop()
+        XCTAssertEqual(a, 0, "only one hold at a time")
+        XCTAssertGreaterThan(b, 0)
+    }
 }

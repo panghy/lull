@@ -251,6 +251,21 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(hint.label, after)
     }
 
+    /// A hold ends when the touch is taken away too (dragged off the button, as a scroll would): no steps after that.
+    @MainActor func testADragThatLeavesTheButtonStopsTheRepeat() {
+        let app = launch()
+        tap(app, "logButton")
+        tap(app, "type.diaper")
+        let hint = app.staticTexts["start.hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        let button = app.descendants(matching: .any)["start.minus1"].firstMatch
+        let away = app.staticTexts["start.hint"]
+        button.press(forDuration: 1.6, thenDragTo: away)
+        let after = hint.label
+        sleep(2)
+        XCTAssertEqual(hint.label, after, "the repeat stopped when the finger left: \(hint.label)")
+    }
+
     /// The selector in the Log sheet: nudges, the wheel, the cap at now.
     @MainActor func testTimeSelectorNudgesAndStopsAtNow() {
         let app = launch()
