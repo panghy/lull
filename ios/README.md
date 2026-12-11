@@ -22,6 +22,7 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
 `PlannerFixesTests` decodes the planner's real answers (`Fixtures/planner-responses.json`, made by `contract/dump-planner.test.ts` run inside the planner's checkout) and tests the pull chain, the doctor banner and the server clock. `PlannerFieldsTests` holds the planner's fields (`replanAt` pulls, the doctor line, `plan.note`, `rows[].sleepEventId`, reasoning `off`).
+`NightModeTests` holds night mode (the Sleep Focus Filter, the Settings override, the old switch, a relaunch).
 `OpenRouterConnectTests` holds "Connect with OpenRouter" (PKCE, the callback, the exchange, errors, the key is not kept on the phone).
 `OnboardingTests` holds the first-run flow (baby, key, model, questions, back-fill, first plan, notifications); the UI tests
 `testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.

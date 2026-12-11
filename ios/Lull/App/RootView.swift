@@ -40,7 +40,7 @@ struct RootView: View {
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { Task { await store.refresh(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { AppEnvironment.shared.rescheduleBackupNudges() /* the Sleep Focus may have changed while closed */; Task { await store.refresh(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

@@ -55,7 +55,7 @@ final class SystemNudgeCenter: NudgeCenter {
 final class LocalNudges {
     static let prefix = "local."
     let center: NudgeCenter
-    var nightModeEnabled: () -> Bool = { UserDefaults.standard.bool(forKey: "nightMode") }
+    var nightModeEnabled: () -> Bool = { NightMode.isOn }
     var calendar = Calendar.current
     /// Ids this object added and has not removed since. Removed by id, so nothing depends on the async read.
     private var scheduledIDs: Set<String> = []

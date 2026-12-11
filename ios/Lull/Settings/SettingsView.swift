@@ -91,7 +91,7 @@ struct SettingsView: View {
     @State private var model: SettingsModel
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("nightMode") private var nightMode = false
+    @State private var nightOverride = NightMode.override
     @State private var newKey = ""
     @State private var customModel = ""
     @State private var confirmDelete = false
@@ -142,8 +142,14 @@ struct SettingsView: View {
                     } else { ProgressView() }
                 }
                 Section("Night") {
-                    Toggle("Night mode", isOn: $nightMode).accessibilityIdentifier("nightMode")
-                        .onChange(of: nightMode) { _, _ in AppEnvironment.shared.rescheduleBackupNudges() }
+                    Picker("Night mode", selection: $nightOverride) {
+                        ForEach(NightMode.Override.allCases) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("nightMode")
+                    .onChange(of: nightOverride) { _, new in NightMode.override = new; AppEnvironment.shared.rescheduleBackupNudges() }
+                    LabeledContent("Now", value: NightMode.isOn ? "On" : "Off").accessibilityIdentifier("nightModeNow")
+                    Text("To follow the Sleep Focus: Settings, then Focus, Sleep, Focus Filters, Add Filter, Lull night mode, and turn Night mode on. Lull then switches by itself when Sleep Focus starts and ends, even when the app is closed.")
+                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    Button("Open Lull in Settings") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
                     // The server does not know this setting yet, so it only covers the alerts this phone schedules itself.
                     Text("When the plan could not be refreshed, this phone's backup alerts at night are only the must-act ones and the dream feed, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
