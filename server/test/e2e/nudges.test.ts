@@ -195,7 +195,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
             alert: { title: "Put him down now", body: "He is past the ideal window." },
             category: "PUT_DOWN",
             sound: "default",
-            "interruption-level": "time-sensitive",
+            "interruption-level": "active",
             "thread-id": "lull",
             "content-available": 1,
           },
@@ -280,7 +280,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     });
     expect(nudges.apns.pushes[1]!.payload.aps).toMatchObject({
       alert: { title: "Wake him now", body: "Lights up, sleep sack off, diaper, talk." },
-      "interruption-level": "time-sensitive",
+      "interruption-level": "active",
     });
     expect(nudges.apns.pushes[1]!.headers["apns-collapse-id"]).toBe(`wake.${sleepId}`);
 

@@ -91,11 +91,14 @@ export function parsePromptId(promptId: unknown): { rowId: string; kind: NudgeKi
   return kind ? { rowId: promptId.slice(0, split), kind } : undefined;
 }
 
-/** The `interruption-level` of the push. "Act" breaks through a Focus (spec 8.1 rule 8). */
-export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active" | "time-sensitive"> = {
+/**
+ * The `interruption-level` of the push. No level is time-sensitive (decided 2026-12-11): a parent
+ * who wants Lull's alerts during a Focus allows Lull in that Focus.
+ */
+export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active"> = {
   info: "passive",
   attention: "active",
-  act: "time-sensitive",
+  act: "active",
 };
 
 /** A time as the app shows it: "4:00", "3:45" (12-hour, no am or pm), in the family's zone. */
