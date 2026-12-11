@@ -134,6 +134,9 @@ import SwiftData
     func testBackFromTheQuestionsGoesToTheModelAndComesBackToTheSameQuestions() async throws {
         let (m, _, _) = try await answeredModel()
         let set = m.questionSet?.id
+        // all answered: Back steps through the questions one by one, then to the model
+        for _ in 0..<(m.questionSet?.items.count ?? 0) { XCTAssertEqual(m.step, .questions); m.back() }
+        XCTAssertEqual(m.step, .questions, "the first question again")
         m.back()
         XCTAssertEqual(m.step, .model)
         XCTAssertEqual(m.questionSet?.id, set)

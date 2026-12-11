@@ -188,7 +188,13 @@ struct BackfillDraft: Equatable {
         switch step {
         case .key: step = .baby
         case .model: step = .key
-        case .questions: step = .model
+        case .questions:
+            // Inside the question set, Back reopens the previous question and drops its answer. Only the first
+            // question (or the wait for the set) goes back to the model step.
+            if questionSet != nil, !questionsSkipped, questionIndex > 0, !busy {
+                questionIndex -= 1
+                if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
+            } else { step = .model }
         case .backfill: step = .model
         default: break
         }

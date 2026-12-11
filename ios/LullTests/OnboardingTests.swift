@@ -244,6 +244,72 @@ import SwiftData
         XCTAssertTrue(m.toolWarning)
     }
 
+    // MARK: Back inside the question set
+
+    func sixQuestions(_ m: OnboardingModel) {
+        let items = (1...6).map { QuestionItem(id: "i\($0)", text: "Q\($0)", options: ["a", "b"]) }
+        m.questionSet = QuestionDTO(id: "set", items: items, askedAt: now, expiresAt: now.addingTimeInterval(3600))
+        m.questionIndex = 0; m.questionAnswers = []
+    }
+
+    func testBackOnQuestionsTwoToSixGoesToThePreviousQuestion() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        for target in 2...6 {
+            m.step = .questions
+            sixQuestions(m)
+            for _ in 1..<target { m.answerQuestion(option: "a") }
+            XCTAssertEqual(m.questionIndex, target - 1)
+            m.back()
+            XCTAssertEqual(m.step, .questions, "Back on question \(target)")
+            XCTAssertEqual(m.questionIndex, target - 2)
+            XCTAssertEqual(m.questionAnswers.count, target - 2, "the earlier answers stay, the one being redone goes")
+            XCTAssertEqual(m.currentQuestion?.id, "i\(target - 1)")
+        }
+    }
+
+    func testBackOnTheFirstQuestionGoesToTheModelStep() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testBackAfterTheLastAnswerReopensTheLastQuestion() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        XCTAssertTrue(m.questionsAnswered)
+        m.back()
+        XCTAssertEqual(m.step, .questions)
+        XCTAssertEqual(m.currentQuestion?.id, "i6")
+        XCTAssertEqual(m.questionAnswers.count, 5)
+    }
+
+    func testBackWhileTheQuestionsLoadGoesToTheModelStep() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testRedoneAnswerIsSentInPlaceOfTheOldOne() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        m.answerQuestion(option: "a"); m.answerQuestion(option: "a")
+        m.back()
+        m.answerQuestion(option: "b")
+        XCTAssertEqual(m.questionAnswers.map(\.option), ["a", "b"])
+        XCTAssertEqual(m.questionAnswers.map(\.itemId), ["i1", "i2"])
+    }
+
     // MARK: Model questions
 
     func testQuestionsAreOneSetOfThreeToSixAnsweredOneByOne() async throws {
