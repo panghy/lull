@@ -373,6 +373,29 @@ import UserNotifications
         XCTAssertEqual(g.start, t(19, 0), "last evening's bedtime to the morning")
     }
 
+    // MARK: The ring has one size, and its centre fits inside it
+
+    func testTheRingSizeComesFromTheWidthAlone() {
+        XCTAssertEqual(RingMetrics(width: 375).side, 335)
+        XCTAssertEqual(RingMetrics(width: 400).side, 360)
+        XCTAssertEqual(RingMetrics(width: 1024).side, 380, "capped on a wide screen")
+    }
+
+    func testTheCentreIsInsideTheRingsInnerCircleWithAMargin() {
+        for w in [320.0, 375, 390, 430] {
+            let m = RingMetrics(width: w)
+            XCTAssertLessThanOrEqual(m.innerWidth, 2 * (m.radius - 7) - 16, "\(w): the track is 14 wide, keep 8 clear each side")
+            XCTAssertGreaterThan(m.innerWidth, 150, "\(w): still room for the value")
+        }
+    }
+
+    func testTheCompactDurationForTheLongestValues() {
+        XCTAssertEqual(HomeModel.durationCompact(2 * 3600 + 49 * 60), "2h 49m")
+        XCTAssertEqual(HomeModel.durationCompact(12 * 3600 + 59 * 60), "12h 59m")
+        XCTAssertEqual(HomeModel.durationCompact(3 * 3600), "3h")
+        XCTAssertEqual(HomeModel.durationCompact(46 * 60), "46m")
+    }
+
     // MARK: A late evening sleep is the night (TestFlight 3: asleep at 10:20 PM, still the day ring)
 
     func testASleepLoggedAfterTheFactAtTenTwentyIsTheNight() {

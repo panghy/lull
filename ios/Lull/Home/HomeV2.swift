@@ -62,9 +62,26 @@ struct ZoneBarModel: Equatable {
     }
 }
 
+/// The ring is the same size in every state: it comes from the screen width, never from what is shown under it.
+struct RingMetrics: Equatable {
+    var width: Double
+    var side: Double { min(width - 40, 380) }
+    /// The track's radius (the ring is drawn 34 points in from the edge), and the width left inside it for the centre text:
+    /// inside the 14-wide track with 10 clear on each side.
+    var radius: Double { side / 2 - 34 }
+    var innerWidth: Double { 2 * (radius - 7 - 10) }
+}
+
 extension HomeModel {
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
+
+    /// "46m", "2h 12m", "3h": the same duration, shorter, for a centre that is too narrow for "2 h 12 min".
+    static func durationCompact(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return "\(m)m" }
+        return m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
+    }
 
     /// "46 min", "2 h 12 min", "3 h". No seconds.
     static func durationText(_ s: TimeInterval) -> String {
@@ -82,10 +99,11 @@ extension HomeModel {
     }
 
     /// Nil when nothing says when the day began (no plan, nothing logged).
-    func centerValue(now: Date) -> String? {
+    func centerValue(now: Date) -> String? { centerSeconds(now: now).map(Self.durationText) }
+    func centerSeconds(now: Date) -> TimeInterval? {
         guard sinceKnown else { return nil }
-        if phase == .stirring, let stirAt { return Self.durationText(stirAt.timeIntervalSince(since)) }
-        return Self.durationText(now.timeIntervalSince(since))
+        if phase == .stirring, let stirAt { return stirAt.timeIntervalSince(since) }
+        return now.timeIntervalSince(since)
     }
 
     /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.

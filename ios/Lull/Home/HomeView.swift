@@ -7,57 +7,89 @@ struct HomeView: View {
     var openAwake: () -> Void
 
     var body: some View {
-        // Home shows no seconds: it is built once a minute, with its model built once per tick. Only the Undo line has a short timer.
-        TimelineView(.periodic(from: .now, by: 60)) { _ in
-            let now = store.now
-            let h = store.home
-            let feed = store.feed
-            let stale = store.planNotRefreshed
-            let dim = h.isNight
-            VStack(spacing: 12) {
-                topBar
-                ZStack {
-                    RingView(events: store.events, plan: store.plan, now: now, phase: h.phase, calendar: store.calendar,
-                             openSleepRowID: h.openSleep == nil ? nil : h.sleepRow?.id, wakeBy: h.openSleep == nil ? nil : h.sleepRow?.gradient?.shouldWakeBy)
-                    center(h, now: now, stale: stale)
-                }
-                .frame(maxHeight: 360)
-                .frame(minHeight: 260)
-                .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+        GeometryReader { geo in
+            // Home shows no seconds: it is built once a minute, with its model built once per tick. Only the Undo line has a short timer.
+            TimelineView(.periodic(from: .now, by: 60)) { _ in
+                let now = store.now
+                let h = store.home
+                let feed = store.feed
+                let stale = store.planNotRefreshed
+                let dim = h.isNight
+                let metrics = RingMetrics(width: geo.size.width)
+                VStack(spacing: 0) {
+                    // The page scrolls: the ring keeps one size whatever shows under it.
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            topBar
+                            ZStack {
+                                RingView(events: store.events, plan: store.plan, now: now, phase: h.phase, calendar: store.calendar,
+                                         openSleepRowID: h.openSleep == nil ? nil : h.sleepRow?.id, wakeBy: h.openSleep == nil ? nil : h.sleepRow?.gradient?.shouldWakeBy)
+                                center(h, now: now, stale: stale, metrics: metrics).offset(y: -6)
+                            }
+                            .frame(width: metrics.side, height: metrics.side)
+                            .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing")
+                            .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
 
-                if let bar = h.zoneBar(now: now, approximate: stale) {
-                    ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                            if let bar = h.zoneBar(now: now, approximate: stale) {
+                                ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                            }
+                            scrollingCards(h, now: now, stale: stale)
+                        }
+                        .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
+                    }
+                    .scrollIndicators(.hidden)
+                    .mask(fadeMask)
+                    .accessibilityIdentifier("homeScroll")
+                    // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
+                    VStack(spacing: 12) {
+                        pinnedStatus(h, now: now)
+                        buttons(h)
+                        if let f = feed { RunningFeedBar(store: store, feed: f, open: openFeed) }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 6)
                 }
-                statusArea(h, now: now, stale: stale)
-                Spacer(minLength: 0)
-                buttons(h)
-                if let f = feed { RunningFeedBar(store: store, feed: f, open: openFeed) }
             }
-            .padding(.horizontal, 20).padding(.bottom, 6)
         }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
     }
 
+    /// Height of the soft edge where the scrolling content meets the top and the pinned section.
+    static let fade: CGFloat = 18
+    private var fadeMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+        }
+    }
+
     /// "Asleep for / 46 min / wake by 1:10", no seconds. With nothing logged and no plan there is no time to show.
-    private func center(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+    /// Everything is sized to the ring's inner circle: a long value gets its short form ("2h 49m") before it shrinks.
+    private func center(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         VStack(spacing: 6) {
-            Text(h.centerLabel).font(Theme.ui(18)).foregroundStyle(Theme.textDim)
+            Text(h.centerLabel).font(Theme.ui(18)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel(h.title).accessibilityIdentifier("stateTitle")
-            if let value = h.centerValue(now: now) {
-                Text(value).font(Theme.display(52, weight: .semibold)).foregroundStyle(Theme.text)
-                    .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("stateTimer")
+            if let seconds = h.centerSeconds(now: now) {
+                ViewThatFits(in: .horizontal) {
+                    Text(HomeModel.durationText(seconds)).font(Theme.display(52, weight: .semibold))
+                    Text(HomeModel.durationText(seconds)).font(Theme.display(40, weight: .semibold))
+                    Text(HomeModel.durationCompact(seconds)).font(Theme.display(46, weight: .semibold))
+                }
+                .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+                .accessibilityLabel(HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
             } else {
                 Text(HomeModel.firstLogLine(store.ref)).font(Theme.ui(16)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
             }
             if let chip = h.chip(now: now, calendar: store.calendar, approximate: stale) {
-                Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-                    .padding(.horizontal, 14).frame(minHeight: 36)
+                Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 12).frame(minHeight: 36)
                     .background(Capsule().fill(Theme.card)).overlay(Capsule().stroke(Theme.line)).accessibilityIdentifier("zoneChip")
             }
         }
+        .frame(width: metrics.innerWidth)
     }
 
     private var topBar: some View {
@@ -93,7 +125,7 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func statusArea(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool) -> some View {
         pronounCard
         if stale {
             // The model could not be reached: the times above are the last plan's.
@@ -125,6 +157,10 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).accessibilityIdentifier("lastError").accessibilityHint("Dismiss")
         }
+    }
+
+    /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
+    @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
         if let d = store.visibleDecision(store.decision, now: now) {
             DecisionBanner(decision: d) { store.choose($0) }
         } else if let q = store.question, q.expiresAt > now {
