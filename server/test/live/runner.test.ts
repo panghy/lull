@@ -459,6 +459,24 @@ describe("the live runner", () => {
     expect(summary.plans.shifted).toBe(1);
   });
 
+  it("plays the day for the baby of the PRD, a he, and counts a text the safety filter replaced", async () => {
+    let n = 0;
+    ctx.openrouter.respond = (call) => {
+      n += 1;
+      // The second call is the chat turn: the model answers with advice Lull never gives.
+      return n === 2 ? say("Add a pillow so he sleeps longer.") : scriptedModel(call);
+    };
+
+    const summary = await runLive(ctx, prdDay, options({ maxCalls: 2 }));
+
+    expect(json("transcript.json").systemPrompt).toContain('The parent calls the baby "he"');
+    expect(summary.safety.textsReplacedByTheSafetyFilter).toBe(1);
+    expect(read("timeline.md")).toContain(
+      "- Lull, in chat: I can't advise on medicines or on how he is positioned or bedded for sleep.",
+    );
+    expect(read("timeline.md")).not.toContain("pillow");
+  });
+
   it("stops after three failed model calls in a row, and says what OpenRouter answered", async () => {
     // A request OpenRouter refuses, for example a tool schema the provider does not take.
     ctx.openrouter.respond = () => ({ fail: 400, message: "tools.0: unsupported schema keyword" });

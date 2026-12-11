@@ -84,7 +84,14 @@ export interface LiveScenario {
   /** How many steps `play` takes when nothing is cut off (skipped steps count). */
   plannedSteps: number;
   timeZone: string;
-  baby: { name: string; birthDate: string; dueDate?: string; feedingTypes: string[] };
+  baby: {
+    name: string;
+    /** What the parent chose. Left out: not chosen, and the texts say "they". */
+    pronoun?: "he" | "she" | "they";
+    birthDate: string;
+    dueDate?: string;
+    feedingTypes: string[];
+  };
   /** What onboarding would have saved about this baby. */
   facts: Record<string, unknown>;
   play(run: LiveRun): Promise<void>;
