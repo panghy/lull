@@ -144,7 +144,9 @@ struct HomeView: View {
             HStack {
                 Text(saved.text).font(Theme.ui(15, weight: .medium)).accessibilityIdentifier("savedLine")
                 Spacer()
-                Button("Undo") { store.undoLastSaved() }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
+                if saved.canUndo {
+                    Button("Undo") { store.undoLastSaved() }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
+                }
             }
             .padding(.horizontal, 16).frame(minHeight: 48)
             .background(Capsule().fill(Theme.cardHi)).overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 8).padding(.top, 58)

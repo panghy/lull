@@ -41,6 +41,8 @@ struct SavedLine: Equatable {
     var text: String
     var eventIDs: [String]
     var at: Date
+    /// A line that only says what happened (no Undo).
+    var canUndo: Bool { !eventIDs.isEmpty }
 }
 
 enum BottleAmount {
@@ -211,7 +213,8 @@ extension AppStore {
     @discardableResult
     func finishFeed(at end: Date? = nil) -> EventDTO? {
         guard let f = feed, var e = event(id: f.eventID) else { return nil }
-        let finish = min(max(end ?? now, f.startedAt), now)
+        // Done on a paused feed ends at the pause, not now.
+        let finish = min(max(end ?? f.pausedAt ?? now, f.startedAt), now)
         if let c = f.currentSide { e.payload["sides"] = .array((f.sides.filter { $0 != c } + [c]).map { .string($0) }) }
         let active = min(f.activeElapsed(now: finish), finish.timeIntervalSince(f.startedAt))
         e.payload["activeSeconds"] = .number(active.rounded())
@@ -256,8 +259,11 @@ extension AppStore {
     func logSleep(start: Date, end: Date?, location: String) -> EventDTO {
         prefs.lastLocation = location; prefs.used(.sleep)
         // He fell asleep at the breast: the feed was over then (a feed that started after the sleep did is left alone).
-        if end == nil, let f = feed, f.startedAt <= start { finishFeed(at: start) }
-        return log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
+        let endedFeed: Bool = end == nil && (feed.map { $0.startedAt <= start } ?? false)
+        if endedFeed { finishFeed(at: start) }
+        let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
+        if endedFeed { lastSaved = SavedLine(text: "Feed ended at \(Fmt.clock(start, calendar: calendar)) when he fell asleep", eventIDs: [], at: now) }
+        return e
     }
 
     @discardableResult

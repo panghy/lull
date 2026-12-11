@@ -92,7 +92,7 @@ import SwiftData
         clockNow = start.addingTimeInterval(minutes(6)); store.pauseFeed()
         clockNow = start.addingTimeInterval(minutes(30))
         let done = try XCTUnwrap(store.finishFeed())
-        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(30)), "the real end")
+        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(6)), "Done on a paused feed ends at the pause, not now")
         XCTAssertEqual(done.payload["activeSeconds"]?.doubleValue, minutes(6), "paused at 6: the pause is not feeding time")
     }
 
@@ -123,6 +123,15 @@ import SwiftData
         XCTAssertNil(store.feed, "the feed is over when he fell asleep")
         let feed = try XCTUnwrap(store.events.first { $0.type == EventKind.breast })
         XCTAssertEqual(feed.end, clockNow.addingTimeInterval(-minutes(5)))
+    }
+
+    func testTheFeedThatEndedWhenHeFellAsleepIsSaidOnHome() throws {
+        let (store, _, _) = try makeStore()
+        store.startFeed(side: "left", at: t(13, 50))
+        clockNow = t(14, 50)
+        store.logSleep(start: t(14, 10), end: nil, location: "crib")
+        XCTAssertEqual(store.lastSaved?.text, "Feed ended at 2:10 when he fell asleep")
+        XCTAssertFalse(store.lastSaved?.canUndo ?? true, "nothing to undo: the line only says it")
     }
 
     func testAFeedStartedAfterTheSleepBeganIsNotEndedByIt() throws {
