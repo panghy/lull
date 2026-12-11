@@ -371,4 +371,45 @@ import SwiftData
         XCTAssertEqual(v, 1)
         XCTAssertFalse(once.resume(3))
     }
+
+    // MARK: A 2xx the app cannot read means the key was saved
+
+    func testAnUnreadableSuccessAnswerCountsAsSavedInOnboarding() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-abc"}"#) }
+        m.connector = connector(web: approving())
+        mock.undecodableKeyOnce = true
+        let ok = await m.connectOpenRouter()
+        XCTAssertTrue(ok, "the server stored it: do not make the parent connect again")
+        XCTAssertEqual(mock.keyReceived, "sk-or-v1-abc")
+        XCTAssertEqual(m.step, .model)
+        XCTAssertNil(m.error)
+        XCTAssertFalse(m.hasUnsavedConnectedKey)
+    }
+
+    func testAnUnreadableSuccessAnswerCountsAsSavedWhenPasting() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        m.keyText = "sk-or-v1-pasted"
+        mock.undecodableKeyOnce = true
+        let ok = await m.saveKey()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testAnUnreadableSuccessAnswerCountsAsSavedInSettings() async throws {
+        let (_, mock) = try makeStore()
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-new"}"#) }
+        let s = SettingsModel(api: mock)
+        s.connector = connector(web: approving())
+        mock.undecodableKeyOnce = true
+        await s.connectOpenRouter()
+        XCTAssertNil(s.error)
+        XCTAssertFalse(s.hasUnsavedConnectedKey)
+        XCTAssertNotNil(s.settings, "the settings are read again to show the new key")
+        mock.undecodableKeyOnce = true
+        await s.setKey("sk-or-v1-pasted")
+        XCTAssertNil(s.error)
+    }
 }

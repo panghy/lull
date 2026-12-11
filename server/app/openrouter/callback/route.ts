@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
  * which the iOS app's ASWebAuthenticationSession picks up. The server keeps nothing: the app exchanges the code itself.
  */
 /** OpenRouter's codes and our state are short. Anything longer is not passed on. */
-const MAX_LENGTH = 512;
+const MAX_LENGTH = 2048;
 
 export function GET(request: Request): Response {
   const params = new URL(request.url).searchParams;

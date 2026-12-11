@@ -404,11 +404,18 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
-            let s = try await api.setKey(key)
+            var saved: SettingsDTO?
+            do { saved = try await api.setKey(key) }
+            catch let e as APIError where e == .undecodable {
+                // A 2xx the app cannot read: the server stored the key. Do not make the parent connect again.
+                saved = try? await api.settings()
+            }
             keyText = "" // the server keeps it, encrypted; the phone does not
-            settings = s
-            chosenModel = s.model
-            if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+            if let s = saved {
+                settings = s
+                chosenModel = s.model
+                if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+            }
             step = .model
             return true
         } catch {

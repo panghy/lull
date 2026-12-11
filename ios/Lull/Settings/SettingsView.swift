@@ -71,8 +71,12 @@ final class SettingsModel {
         saving = true; defer { saving = false }
         pendingConnectedKey = nil
         let e = store.currentEpoch
-        do { let s = try await api.setKey(key); if store.currentEpoch == e { settings = s; error = nil } }
-        catch {
+        do {
+            var saved: SettingsDTO?
+            do { saved = try await api.setKey(key) }
+            catch let u as APIError where u == .undecodable { saved = try? await api.settings() } // stored; the answer was unreadable
+            if store.currentEpoch == e { if let saved { settings = saved }; error = nil }
+        } catch {
             if expired(error, epoch: e) { return }
             if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
             self.error = KeySaveFailure.message(error)
