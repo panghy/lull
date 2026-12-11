@@ -62,6 +62,20 @@ struct ZoneBarModel: Equatable {
     }
 }
 
+/// "A plan is being made": a soft light that travels along the ring, or (Reduce Motion) a still label.
+enum PlanningIndicator {
+    enum Mode: Equatable { case none, shimmer, label }
+    static func mode(planning: Bool, reduceMotion: Bool) -> Mode { planning ? (reduceMotion ? .label : .shimmer) : .none }
+    static let labelText = "Updating plan…"
+    /// Seconds for one trip around the ring.
+    static let period = 3.2
+    /// 0...1 along the ring.
+    static func progress(at now: Date, since start: Date) -> Double {
+        let t = now.timeIntervalSince(start).truncatingRemainder(dividingBy: period)
+        return (t < 0 ? t + period : t) / period
+    }
+}
+
 /// The ring is the same size in every state: it comes from the screen width, never from what is shown under it.
 struct RingMetrics: Equatable {
     var width: Double

@@ -458,6 +458,31 @@ import UserNotifications
         XCTAssertEqual(h.centerLabel, "Awake")
     }
 
+    // MARK: Planning is shown on the ring
+
+    func testThePlanningIndicatorIsAShimmerOrAStaticLabel() {
+        XCTAssertEqual(PlanningIndicator.mode(planning: false, reduceMotion: false), .none)
+        XCTAssertEqual(PlanningIndicator.mode(planning: false, reduceMotion: true), .none)
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: false), .shimmer)
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: true), .label, "no motion under Reduce Motion")
+        XCTAssertEqual(PlanningIndicator.labelText, "Updating plan…")
+    }
+
+    func testTheShimmerTravelsTheWholeRingSlowlyAndRepeats() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(PlanningIndicator.progress(at: t0, since: t0), 0, accuracy: 0.001)
+        XCTAssertEqual(PlanningIndicator.progress(at: t0.addingTimeInterval(PlanningIndicator.period / 2), since: t0), 0.5, accuracy: 0.001)
+        XCTAssertEqual(PlanningIndicator.progress(at: t0.addingTimeInterval(PlanningIndicator.period * 3 + 0.5), since: t0),
+                       0.5 / PlanningIndicator.period, accuracy: 0.001, "it wraps")
+        XCTAssertGreaterThanOrEqual(PlanningIndicator.period, 2.5, "slow, not a spinner")
+    }
+
+    @MainActor func testThePlanningFlagFollowsTheStoresUpdatingAndTheStaleState() throws {
+        let c = try LullSchema.container(inMemory: true)
+        let store = AppStore(api: MockAPIClient(clock: { self.t(12) }, seed: false), context: c.mainContext, session: SessionStore(useKeychain: false), clock: { self.t(12) }, calendar: cal)
+        XCTAssertFalse(store.isPlanning)
+    }
+
     // MARK: Times with AM or PM, in the phone's 12 or 24 hour style
 
     func testZoneTimesShowAmPmIn12HourStyle() {

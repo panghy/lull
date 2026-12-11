@@ -143,3 +143,40 @@ struct ZoneBarView: View {
         .accessibilityElement(children: .combine).accessibilityIdentifier("zoneBar")
     }
 }
+
+/// While a plan is being made: a soft light travels along the ring track (never a spinner); under Reduce Motion, a still label in
+/// the gap at the bottom of the ring instead. Both say "Updating plan" to VoiceOver.
+struct PlanningShimmer: View {
+    let metrics: RingMetrics
+    let mode: PlanningIndicator.Mode
+    @State private var began = Date()
+
+    var body: some View {
+        switch mode {
+        case .none: EmptyView()
+        case .label:
+            Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 8)
+                .accessibilityIdentifier("updating")
+        case .shimmer:
+            TimelineView(.animation) { tl in
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2 - 6)
+                    let p = PlanningIndicator.progress(at: tl.date, since: began)
+                    let mid = DayRingGeometry.startDegrees + DayRingGeometry.sweep * p
+                    // a soft head: seven short arcs, brightest in the middle
+                    for i in -3...3 {
+                        var path = Path()
+                        let a0 = mid + Double(i) * 4
+                        let lo = max(DayRingGeometry.startDegrees, a0), hi = min(DayRingGeometry.startDegrees + DayRingGeometry.sweep, a0 + 4.5)
+                        guard hi > lo else { continue }
+                        path.addArc(center: c, radius: metrics.radius, startAngle: .degrees(lo), endAngle: .degrees(hi), clockwise: false)
+                        ctx.stroke(path, with: .color(Theme.lavender.opacity(0.32 * (1 - abs(Double(i)) / 4))), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityElement().accessibilityLabel(PlanningIndicator.labelText).accessibilityIdentifier("updating")
+        }
+    }
+}

@@ -5,6 +5,7 @@ struct HomeView: View {
     var openFeed: () -> Void
     var openAsleep: () -> Void
     var openAwake: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -26,6 +27,7 @@ struct HomeView: View {
                                          openSleepRowID: h.openSleep == nil ? nil : h.sleepRow?.id, wakeBy: h.openSleep == nil ? nil : h.sleepRow?.gradient?.shouldWakeBy)
                                 center(h, now: now, stale: stale, metrics: metrics).offset(y: -6)
                             }
+                            .overlay { PlanningShimmer(metrics: metrics, mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion)) }
                             .frame(width: metrics.side, height: metrics.side)
                             .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing")
                             .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
@@ -98,12 +100,7 @@ struct HomeView: View {
             Spacer()
             Text("Today").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.textDim).accessibilityIdentifier("todayTitle")
             Spacer()
-            Group {
-                if store.updating && !store.planNotRefreshed { ProgressView().controlSize(.small) } else { Color.clear }
-            }.frame(width: 44, height: 28)
-        }
-        .overlay(alignment: .bottom) {
-            if store.updating && !store.planNotRefreshed { Text("updating").font(Theme.ui(12)).foregroundStyle(Theme.textDim).offset(y: 14).accessibilityIdentifier("updating") }
+            Color.clear.frame(width: 44, height: 28)
         }
     }
 

@@ -21,6 +21,8 @@ final class AppStore {
     private(set) var pendingCount = 0
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
+    /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
+    var isPlanning: Bool { updating && !planNotRefreshed }
     /// True when the last sync failed: the plan on screen may be old.
     private(set) var planNotRefreshed = false
     private(set) var chatBusy = false
