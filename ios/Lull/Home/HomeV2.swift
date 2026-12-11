@@ -8,10 +8,39 @@ struct ZoneBarModel: Equatable {
     var start: Date
     var end: Date
     var marks: [Mark]
+    /// When the window opens (the sleepy cues, awake): before that the bar says "opens in ...".
+    var opensAt: Date? = nil
 
     func fraction(of t: Date) -> Double { min(1, max(0, t.timeIntervalSince(start) / max(1, end.timeIntervalSince(start)))) }
 
+    /// Where the marks (and their labels) sit across the bar: fixed places, as in the mockup, so a label is always under its tick.
+    var slots: [Double] {
+        switch marks.count {
+        case 4: [0, 0.42, 0.71, 1]
+        case 3: [0, 0.5, 1]
+        case 2: [0, 1]
+        case 1: [0]
+        default: marks.indices.map { marks.count > 1 ? Double($0) / Double(marks.count - 1) : 0 }
+        }
+    }
+
+    /// The knob: at a mark's place when the time is that mark's, between two places in proportion, at the ends outside.
+    func position(of t: Date) -> Double {
+        let s = slots
+        guard marks.count >= 2, s.count == marks.count else { return fraction(of: t) }
+        if t <= marks[0].time { return s[0] }
+        for i in 1..<marks.count {
+            let a = marks[i - 1].time, b = marks[i].time
+            if t <= b {
+                let span = b.timeIntervalSince(a)
+                return span <= 0 ? s[i] : s[i - 1] + (s[i] - s[i - 1]) * t.timeIntervalSince(a) / span
+            }
+        }
+        return s[s.count - 1]
+    }
+
     func timeLeft(now: Date) -> String {
+        if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }
         let left = end.timeIntervalSince(now)
         if left <= 0 { return "past the limit" }
         return HomeModel.durationText(left) + " left"
@@ -28,50 +57,71 @@ extension HomeModel {
 
     var centerLabel: String {
         switch phase {
-        case .asleep, .stirring: "Asleep for"
+        case .asleep: "Asleep for"
+        case .stirring: "Stirring at"
         case .awake: "Awake for"
-        case .feeding: "Feeding for"
         }
     }
 
-    func centerValue(now: Date) -> String { Self.durationText(now.timeIntervalSince(since)) }
-
-    /// "wake by 1:10" or "down by 3:10", from the plan.
-    func chip(now: Date, calendar: Calendar = .current) -> String? {
-        guard let z = zone, let must = z.mustPoint else { return nil }
-        return (z.kind == .wake ? "wake by " : "down by ") + Fmt.clock(must, calendar: calendar)
+    /// Nil when nothing says when the day began (no plan, nothing logged).
+    func centerValue(now: Date) -> String? {
+        guard sinceKnown else { return nil }
+        if phase == .stirring, let stirAt { return Self.durationText(stirAt.timeIntervalSince(since)) }
+        return Self.durationText(now.timeIntervalSince(since))
     }
 
+    /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.
+    func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false) -> String? {
+        guard sinceKnown, let z = zone, let must = z.mustPoint else { return nil }
+        let about = approximate ? "about " : ""
+        switch z.kind {
+        case .wake: return "wake by \(about)\(Fmt.clock(must, calendar: calendar))"
+        case .putDown:
+            if let row = sleepRow, let cue = row.gradient?.cueFrom, now < cue {
+                return "next nap about \(Fmt.clock(row.gradient?.idealDown ?? row.likely, calendar: calendar))"
+            }
+            return "down by \(about)\(Fmt.clock(must, calendar: calendar))"
+        }
+    }
+
+    /// "Morning window" at night.
+    func zoneBarTitle(base: String) -> String { isNight && base == "Wake window" ? "Morning window" : base }
+
     /// The sleep-zone bar: the labeled marks of the window and the time left.
-    func zoneBar(now: Date) -> ZoneBarModel? {
+    func zoneBar(now: Date, approximate: Bool = false) -> ZoneBarModel? {
         guard let row = sleepRow, let g = row.gradient else { return nil }
         func marks(_ items: [(String, Date?)]) -> [ZoneBarModel.Mark] {
             items.compactMap { l, d in d.map { ZoneBarModel.Mark(label: l, time: $0) } }
         }
+        let suffix = approximate ? " · last plan" : ""
         switch phase {
         case .asleep, .stirring:
             guard let s = openSleep, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
             let m = marks([("asleep", s.start), ("can wake", g.canWakeFrom), ("should wake", g.shouldWakeBy), ("must wake", g.mustWakeBy)])
-            return ZoneBarModel(title: "Wake window", start: s.start, end: end, marks: m)
+            return ZoneBarModel(title: zoneBarTitle(base: "Wake window") + suffix, start: s.start, end: end, marks: m)
         case .awake:
-            guard let end = g.mustDownBy ?? row.hardLimit else { return nil }
+            guard sinceKnown, let end = g.mustDownBy ?? row.hardLimit else { return nil }
             let m = marks([("awake", since), ("sleepy cues", g.cueFrom), ("ideal", g.idealDown), ("down by", g.mustDownBy)])
-            return ZoneBarModel(title: row.kind == PlanKind.bedtime ? "Bedtime window" : "Nap window", start: since, end: end, marks: m)
-        case .feeding: return nil
+            return ZoneBarModel(title: (row.kind == PlanKind.bedtime ? "Bedtime window" : "Nap window") + suffix, start: since, end: end, marks: m,
+                                opensAt: g.cueFrom)
         }
     }
 
     /// A specific status line from the plan, for example "Wake by 1:10 to protect a 7:00 bedtime."
     func headline(now: Date, calendar: Calendar = .current) -> String? {
         func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
+        if isNight {
+            let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+            if m < 6 * 60 + 30 { return "Before 6:30 it's still night." }
+        }
         let bed = upcoming.first(where: { $0.kind == PlanKind.bedtime })
         switch phase {
         case .asleep, .stirring:
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
             if let bed, bed.id != sleepRow?.id { return "Wake by \(clock(by)) to protect a \(clock(bed.likely)) bedtime." }
             return "Wake by \(clock(by))."
-        case .awake, .feeding:
-            guard let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
+        case .awake:
+            guard sinceKnown, let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
             let g = next.gradient
             let inWindow = g?.cueFrom.map { now >= $0 } ?? false
             if inWindow, let down = g?.mustDownBy {
@@ -87,33 +137,51 @@ extension HomeModel {
 
 // MARK: The ring
 
-/// The day ring: the day from wake-up to bedtime on 270 degrees, open at the bottom.
+/// The day ring: the day from wake-up to bedtime on 270 degrees, open at the bottom. At night it is the night: bedtime to the morning.
 struct DayRingGeometry: Equatable {
     var start: Date
     var end: Date
+    var isNight = false
+    var startIsGuess = false
+    var endIsGuess = false
+    /// An anchor that is a guess, not the plan's: shown with a "~".
+    var isGuess: Bool { startIsGuess || endIsGuess }
     static let startDegrees = 135.0, sweep = 270.0
 
-    /// 135 at the wake-up (bottom left), 270 at the top, 405 at bedtime (bottom right). Outside the day: the nearest end.
+    /// 135 at the start (bottom left), 270 at the top, 405 at the end (bottom right). Outside the ring: the nearest end.
     func degrees(at t: Date) -> Double {
         let f = min(1, max(0, t.timeIntervalSince(start) / max(1, end.timeIntervalSince(start))))
         return Self.startDegrees + Self.sweep * f
     }
 
-    /// From the plan's day start and bedtime, else the first wake today (or 6:30) and 13 hours later.
+    /// By day: from the plan's day start and bedtime, else the first wake today (or 6:30) and 13 hours later.
+    /// At night: from the plan's bedtime (else 19:30) to the next 7:00.
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> DayRingGeometry {
-        let d0 = plan?.dayStart
-            ?? events.filter { $0.type == EventKind.sleep }.compactMap(\.end).filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
-            ?? calendar.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
+        let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
+        let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
+        if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
+            let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now })?.likely
+            var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
+            if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
+            let start = bed ?? guess
+            let morning = calendar.nextDate(after: start.addingTimeInterval(6 * 3600), matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime)
+                ?? start.addingTimeInterval(11.5 * 3600)
+            return DayRingGeometry(start: start, end: morning, isNight: true, startIsGuess: bed == nil, endIsGuess: true)
+        }
+        let firstWake = sleeps.compactMap(\.end).filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
+        let dayStart = plan?.dayStart ?? firstWake
+        let d0 = dayStart ?? calendar.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
         let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.likely
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
         if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
-        return DayRingGeometry(start: d0, end: d1)
+        return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil)
     }
 
     struct Capsule: Equatable { var id: String; var start: Date; var end: Date }
     /// Planned naps still to come: a dotted capsule from the expected start to the should-wake point (else 65 min).
-    static func plannedNaps(plan: PlanDTO?, now: Date) -> [Capsule] {
-        (plan?.rows ?? []).filter { $0.kind == PlanKind.nap && $0.likely > now }.sorted { $0.likely < $1.likely }.map {
+    /// `excluding` is the row of the nap he is already in: it is drawn as the sleep, not as a plan.
+    static func plannedNaps(plan: PlanDTO?, now: Date, excluding: String? = nil) -> [Capsule] {
+        (plan?.rows ?? []).filter { $0.kind == PlanKind.nap && $0.likely > now && $0.id != excluding }.sorted { $0.likely < $1.likely }.map {
             Capsule(id: $0.id, start: $0.likely, end: max($0.likely.addingTimeInterval(20 * 60), $0.gradient?.shouldWakeBy ?? $0.likely.addingTimeInterval(65 * 60)))
         }
     }
@@ -124,5 +192,14 @@ struct DayRingGeometry: Equatable {
         events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted }.sorted { $0.start < $1.start }.map {
             FeedMark(id: $0.id, at: $0.start, isBreast: $0.type == EventKind.breast, tailEnd: $0.end == nil && $0.type == EventKind.breast ? now : nil)
         }
+    }
+}
+
+/// Which ring labels fit: not two within 40 minutes of each other.
+enum RingLabels {
+    static func visible(_ times: [Date], minGap: TimeInterval = 40 * 60) -> [Date] {
+        var out: [Date] = []
+        for t in times.sorted() where out.last.map({ t.timeIntervalSince($0) >= minGap }) ?? true { out.append(t) }
+        return out
     }
 }

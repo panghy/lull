@@ -8,6 +8,9 @@ struct RingView: View {
     let now: Date
     let phase: HomeModel.Phase
     var calendar: Calendar = .current
+    /// The plan row of the nap he is in (not drawn as a plan), and the point he should wake by (the sleep is drawn up to it, lighter).
+    var openSleepRowID: String?
+    var wakeBy: Date?
 
     var body: some View {
         Canvas { ctx, size in
@@ -26,55 +29,60 @@ struct RingView: View {
                 return CGPoint(x: c.x + radius * CGFloat(cos(a)), y: c.y + radius * CGFloat(sin(a)))
             }
             let labelFont = Theme.ui(11, weight: .medium)
-            let label: (GraphicsContext, String, Date, CGFloat, Color) -> Void = { context, text, t, radius, color in
-                // along the ring, on the outside
-                var inner = context
-                let p = point(t, radius)
-                inner.translateBy(x: p.x, y: p.y)
-                inner.rotate(by: .degrees(g.degrees(at: t) + 90))
-                inner.draw(Text(text).font(labelFont).foregroundColor(color), at: .zero)
-            }
+            let green = Color(red: 0.45, green: 0.85, blue: 0.7)
 
-            // the track
+            // the track, and the part of the day already passed, brighter
             ctx.stroke(arc(g.start, g.end, r), with: .color(.white.opacity(0.08)), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+            if now > g.start { ctx.stroke(arc(g.start, min(now, g.end), r), with: .color(.white.opacity(0.17)), style: StrokeStyle(lineWidth: 14, lineCap: .round)) }
 
-            // planned naps: dotted capsules with a start time
-            for cap in DayRingGeometry.plannedNaps(plan: plan, now: now) {
-                ctx.stroke(arc(cap.start, cap.end, r), with: .color(Theme.lavender.opacity(0.75)),
+            // labels: a start time near each nap, upright, and never two close together
+            var labels: [(Date, String, Color)] = []
+
+            // planned naps: dotted capsules with a start time (not the nap he is in)
+            for cap in DayRingGeometry.plannedNaps(plan: plan, now: now, excluding: openSleepRowID) where cap.start < g.end {
+                ctx.stroke(arc(cap.start, min(cap.end, g.end), r), with: .color(Theme.lavender.opacity(0.75)),
                            style: StrokeStyle(lineWidth: 14, lineCap: .round, dash: [1, 7]))
-                label(ctx, "~" + Fmt.clock(cap.start, calendar: calendar), cap.start.addingTimeInterval(8 * 60), r + 26, Theme.lavender)
+                labels.append((cap.start, "~" + Fmt.clock(cap.start, calendar: calendar), Theme.lavender))
             }
-            // logged sleeps: solid
-            for e in events where e.type == EventKind.sleep && !e.deleted && e.start >= g.start.addingTimeInterval(-3600) {
+            // logged sleeps: solid; the one in progress is drawn on to its should-wake point, lighter
+            for e in events where e.type == EventKind.sleep && !e.deleted && e.start >= g.start.addingTimeInterval(-3600) && e.start < g.end {
                 let end = e.end ?? now
                 ctx.stroke(arc(max(e.start, g.start), min(end, g.end), r), with: .color(Theme.lavenderSolid.opacity(0.95)),
                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                if e.end != nil { label(ctx, Fmt.clock(e.start, calendar: calendar), e.start, r + 26, Theme.textDim) }
+                if e.end == nil, let by = wakeBy, by > now {
+                    ctx.stroke(arc(now, min(by, g.end), r), with: .color(Theme.lavenderSolid.opacity(0.35)), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                }
+                if e.end != nil { labels.append((e.start, Fmt.clock(e.start, calendar: calendar), Theme.textDim)) }
+            }
+            let shown = Set(RingLabels.visible(labels.map(\.0)))
+            for (t, text, color) in labels where shown.contains(t) {
+                var p = point(t, r + 28)
+                p.x = min(max(p.x, 22), size.width - 22)   // a label at the side of the ring stays on the screen
+                ctx.draw(Text(text).font(labelFont).foregroundColor(color), at: p)
             }
             // feeds: icons; a running feed has a tail
             for m in DayRingGeometry.feedMarks(events: events, now: now) where m.at >= g.start && m.at <= g.end {
-                if let tail = m.tailEnd {
-                    ctx.stroke(arc(m.at, min(tail, g.end), r), with: .color(Color(red: 0.45, green: 0.85, blue: 0.7)),
-                               style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                }
+                if let tail = m.tailEnd { ctx.stroke(arc(m.at, min(tail, g.end), r), with: .color(green), style: StrokeStyle(lineWidth: 5, lineCap: .round)) }
                 let p = point(m.at, r + 1)
                 let dot = CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)
                 ctx.fill(Path(ellipseIn: dot), with: .color(Theme.bg))
-                ctx.stroke(Path(ellipseIn: dot), with: .color(Color(red: 0.45, green: 0.85, blue: 0.7)), lineWidth: 2)
-                ctx.draw(Text(Image(systemName: m.isBreast ? "heart.fill" : "drop.fill")).font(.system(size: 9)).foregroundColor(Color(red: 0.45, green: 0.85, blue: 0.7)), at: p)
+                ctx.stroke(Path(ellipseIn: dot), with: .color(green), lineWidth: 2)
+                ctx.draw(Text(Image(systemName: m.isBreast ? "heart.fill" : "drop.fill")).font(.system(size: 9)).foregroundColor(green), at: p)
             }
             // now
             let np = point(min(max(now, g.start), g.end), r)
             let nowDot = CGRect(x: np.x - 8, y: np.y - 8, width: 16, height: 16)
             ctx.fill(Path(ellipseIn: nowDot), with: .color(.white))
             ctx.stroke(Path(ellipseIn: nowDot), with: .color(Theme.bg), lineWidth: 3)
-            // anchors with their times
-            let sun = point(g.start, r + 4), set = point(g.end, r + 4)
-            ctx.draw(Text(Image(systemName: "sun.max.fill")).font(.system(size: 22)).foregroundColor(Theme.sun), at: sun.offset(dx: -4, dy: 22))
-            ctx.draw(Text(Fmt.clockAmPm(g.start, calendar: calendar).uppercased()).font(Theme.ui(13, weight: .semibold)).foregroundColor(Theme.sun), at: sun.offset(dx: -4, dy: 46))
-            ctx.draw(Text(Image(systemName: "sunset.fill")).font(.system(size: 22)).foregroundColor(Theme.sunset), at: set.offset(dx: 4, dy: 22))
-            ctx.draw(Text(((plan?.rows.contains { $0.kind == PlanKind.bedtime } ?? false) ? "~" : "") + Fmt.clockAmPm(g.end, calendar: calendar).uppercased())
-                .font(Theme.ui(13, weight: .semibold)).foregroundColor(Theme.sunset), at: set.offset(dx: 4, dy: 46))
+            // anchors with their times: wake-up and bedtime by day; bedtime and the morning at night. A guess has a "~".
+            let a0 = point(g.start, r + 4), a1 = point(g.end, r + 4)
+            let startIcon = g.isNight ? "moon.fill" : "sun.max.fill", endIcon = g.isNight ? "sunrise.fill" : "sunset.fill"
+            let startColor = g.isNight ? Theme.lavender : Theme.sun, endColor = g.isNight ? Theme.sun : Theme.sunset
+            ctx.draw(Text(Image(systemName: startIcon)).font(.system(size: 22)).foregroundColor(startColor), at: a0.offset(dx: -4, dy: 22))
+            ctx.draw(Text((g.startIsGuess ? "~" : "") + Fmt.clockAmPm(g.start, calendar: calendar).uppercased()).font(Theme.ui(13, weight: .semibold)).foregroundColor(startColor), at: a0.offset(dx: -4, dy: 46))
+            ctx.draw(Text(Image(systemName: endIcon)).font(.system(size: 22)).foregroundColor(endColor), at: a1.offset(dx: 4, dy: 22))
+            ctx.draw(Text((g.endIsGuess ? "~" : "") + Fmt.clockAmPm(g.end, calendar: calendar).uppercased())
+                .font(Theme.ui(13, weight: .semibold)).foregroundColor(endColor), at: a1.offset(dx: 4, dy: 46))
         }
         .accessibilityHidden(true)
     }
@@ -102,23 +110,26 @@ struct ZoneBarView: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(LinearGradient(colors: [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
-                    ForEach(bar.marks, id: \.label) { m in
-                        Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: w * bar.fraction(of: m.time) - 0.75)
+                    // ticks and labels share the same fixed places; the knob moves between them by time
+                    ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in
+                        Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: w * bar.slots[i] - 0.75)
                     }
                     Circle().fill(.white).frame(width: 20, height: 20).overlay(Circle().stroke(Theme.bg, lineWidth: 3))
-                        .offset(x: w * bar.fraction(of: now) - 10)
+                        .offset(x: min(max(w * bar.position(of: now) - 10, 0), w - 20))
                 }
                 .frame(height: 20)
             }.frame(height: 20)
-            HStack(alignment: .top) {
+            // each label is centred under its tick (kept inside the bar at the two ends)
+            GeometryReader { g in
                 ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
                     VStack(spacing: 1) {
-                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1)
                         Text(Fmt.clock(m.time, calendar: calendar)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
                     }
-                    .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : (i == bar.marks.count - 1 ? .trailing : .center))
+                    .frame(width: 84)
+                    .position(x: min(max(g.size.width * bar.slots[i], 42), g.size.width - 42), y: 20)
                 }
-            }
+            }.frame(height: 40)
         }
         .accessibilityElement(children: .combine).accessibilityIdentifier("zoneBar")
     }

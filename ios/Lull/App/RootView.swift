@@ -15,8 +15,9 @@ struct RootView: View {
             switch self { case .log: "log"; case .feed: "feed"; case .asleep: "asleep"; case .awake: "awake" }
         }
     }
-    enum Tab: String { case home, chat, history, settings }
-    @State private var tab: Tab = RootView.testTab
+    enum Tab: String, CaseIterable { case home, chat, history, settings }
+    @State private var tabs = TabState()
+    @State private var keyboardUp = false
 
     private static var testTab: Tab {
         #if DEBUG
@@ -37,9 +38,14 @@ struct RootView: View {
                 Backdrop()
                 page
             }
-            TabBarView(selection: $tab, openLog: { sheet = .log })
+            // While a field has focus (Chat), the bar goes, so it does not ride up between the keyboard and the input.
+            if !keyboardUp { TabBarView(selection: Binding(get: { tabs.current }, set: { tabs.select($0) }), openLog: { sheet = .log }) }
         }
         .background(Backdrop())
+        .onAppear { tabs.select(RootView.testTab) }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
+        .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openHome)) { _ in tabs.openHome() }
         .sheet(item: $sheet) { s in
             switch s {
             case .log: LogSheet(store: store).presentationDetents([.large])
@@ -62,15 +68,29 @@ struct RootView: View {
         }
     }
 
+    /// Every tab that was opened stays in the tree, so its state survives a switch; only the current one shows.
     @ViewBuilder private var page: some View {
-            switch tab {
-            case .home:
-                HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep }, openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } })
-            case .chat: ChatView(store: store).environment(\.inTab, true)
-            case .history: LogListView(store: store).environment(\.inTab, true)
-            case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true)
+        ZStack {
+            ForEach(Tab.allCases, id: \.self) { t in
+                if tabs.alive.contains(t) {
+                    pageView(t)
+                        .opacity(tabs.current == t ? 1 : 0)
+                        .allowsHitTesting(tabs.current == t)
+                        .accessibilityHidden(tabs.current != t)
+                }
             }
         }
+    }
+
+    @ViewBuilder private func pageView(_ t: Tab) -> some View {
+        switch t {
+        case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
+                             openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } })
+        case .chat: ChatView(store: store).environment(\.inTab, true)
+        case .history: LogListView(store: store).environment(\.inTab, true)
+        case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true)
+        }
+    }
 
     private func requestPush() async {
         if AppEnvironment.shared.isMock { return }

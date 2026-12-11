@@ -43,8 +43,13 @@ struct SavedLine: Equatable {
     var at: Date
     /// A line that only says what happened (no Undo).
     var canUndo: Bool { !eventIDs.isEmpty || reopen != nil }
-    /// Undo puts this event back to running (a feed that was stopped) instead of deleting `eventIDs`.
-    var reopen: String? = nil
+    /// Undo puts this feed back to running (a feed that was stopped) instead of deleting `eventIDs`, with its pause as it was.
+    var reopen: ReopenFeed? = nil
+}
+
+struct ReopenFeed: Equatable {
+    var eventID: String
+    var pause: FeedPause
 }
 
 enum BottleAmount {
@@ -217,6 +222,11 @@ extension AppStore {
         guard let f = feed, var e = event(id: f.eventID) else { return nil }
         // Done on a paused feed ends at the pause, not now.
         let finish = min(max(end ?? f.pausedAt ?? now, f.startedAt), now)
+        // what Undo needs to put the feed back: its pause total and its sides, with the stretch that was running closed.
+        // Taken now: saving the end drops the pause state of a feed that is over.
+        var kept = feedPauses[f.eventID] ?? FeedPause()
+        Self.credit(&kept, side: f.currentSide, at: finish)
+        kept.currentSide = f.currentSide
         if let c = f.currentSide { e.payload["sides"] = .array((f.sides.filter { $0 != c } + [c]).map { .string($0) }) }
         let active = min(f.activeElapsed(now: finish), finish.timeIntervalSince(f.startedAt))
         e.payload["activeSeconds"] = .number(active.rounded())
@@ -226,7 +236,7 @@ extension AppStore {
         update(e)
         feedPauses[f.eventID] = nil
         saveBlob("feedPauses", feedPauses)
-        lastSaved = SavedLine(text: "Feed saved", eventIDs: [], at: now, reopen: f.eventID)
+        lastSaved = SavedLine(text: "Feed saved", eventIDs: [], at: now, reopen: ReopenFeed(eventID: f.eventID, pause: kept))
         return event(id: f.eventID)
     }
 
@@ -311,7 +321,15 @@ extension AppStore {
     func undoLastSaved() {
         guard let s = lastSaved else { return }
         lastSaved = nil
-        if let id = s.reopen, var e = event(id: id) { e.end = nil; update(e) }
+        if let r = s.reopen, var e = event(id: r.eventID) {
+            e.end = nil
+            e.payload["activeSeconds"] = nil; e.payload["sideSeconds"] = nil
+            update(e)
+            var p = r.pause
+            p.pausedAt = nil; p.sideSince = now   // it runs again from now; the pause total and the minutes so far are kept
+            feedPauses[r.eventID] = p
+            saveBlob("feedPauses", feedPauses)
+        }
         for id in s.eventIDs { delete(id: id) }
     }
 }

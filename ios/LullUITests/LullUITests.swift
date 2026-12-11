@@ -76,6 +76,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Logged sleep from 2:10"].exists)
         tap(app, "undo")
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 5))
+        app.staticTexts["Undone"].tap()   // a tap on the messages: the keyboard goes, and the bar comes back
         tap(app, "tab.home")
         XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
     }
@@ -251,7 +252,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testADragThatLeavesTheButtonStopsTheRepeat() {
         let app = launch()
         tap(app, "logButton")
-        tap(app, "type.diaper")
+        tap(app, "tile.diaper")
         let hint = app.staticTexts["start.hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
         let button = app.descendants(matching: .any)["start.minus1"].firstMatch
@@ -340,7 +341,8 @@ final class LullUITests: XCTestCase {
         tap(app, "side.left")
         XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5))
         tap(app, "logCancel")
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Feeding")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "Home stays Awake: the feed adds its bar")
+        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
         tap(app, "logButton")
         XCTAssertTrue(app.staticTexts["Timer running"].waitForExistence(timeout: 5))
         tap(app, "tile.feed")
@@ -418,13 +420,34 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "the bar shows while a feed runs")
         tap(app, "feedBar.switch")
         tap(app, "feedBar.pause")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'paused'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'paused'")).firstMatch.waitForExistence(timeout: 5))
         tap(app, "feedBar.pause") // go on
         tap(app, "feedBar.stop")
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Feed saved")
         XCTAssertFalse(app.descendants(matching: .any)["feedBar"].firstMatch.exists, "stopped")
         tap(app, "undo")
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "undo puts the feed back to running")
+    }
+
+    @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() {
+        let app = launch()
+        tap(app, "tab.chat")
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        input.typeText("a half written message")
+        XCTAssertFalse(app.descendants(matching: .any)["logButton"].firstMatch.isHittable, "no tab bar between the keyboard and the input")
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ask about'")).firstMatch.tap()
+        tap(app, "tab.home")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
+        tap(app, "tab.chat")
+        XCTAssertEqual(app.textFields["chatInput"].value as? String, "a half written message", "the draft survived the switch")
+    }
+
+    @MainActor func testThePlanNotRefreshedCardHasTryAgain() {
+        let app = launch(extra: ["LULL_OFFLINE": "1"])
+        XCTAssertTrue(app.descendants(matching: .any)["planStale"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["planRetry"].exists)
     }
 
     /// Screenshots of every Home state (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
@@ -447,15 +470,19 @@ final class LullUITests: XCTestCase {
         _ = app.descendants(matching: .any)["decisionBanner"].firstMatch.waitForExistence(timeout: 8)
         shot(app, "home-6-decision")
         app.terminate()
-        app = launch(now: "2026-12-08T21:10")
+        app = launch(now: "2026-12-08T02:14")
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(1)
         shot(app, "home-7-night")
         app.terminate()
         app = launch(now: "2026-12-08T14:35", extra: ["LULL_OFFLINE": "1"])
         sleep(2)
         shot(app, "home-8-plan-not-refreshed")
         tap(app, "tab.history"); shot(app, "home-9-history")
-        tap(app, "tab.chat"); shot(app, "home-10-chat")
         tap(app, "tab.settings"); shot(app, "home-11-settings")
+        tap(app, "tab.chat"); shot(app, "home-10-chat")
+        let chatInput = app.textFields["chatInput"]
+        _ = chatInput.waitForExistence(timeout: 5); chatInput.tap(); chatInput.typeText("he is a bit grumpy today")
+        shot(app, "home-12-chat-keyboard")
     }
 
     /// Screenshots for review (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.

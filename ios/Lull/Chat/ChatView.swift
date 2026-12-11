@@ -33,6 +33,9 @@ struct ChatView: View {
                             if store.chatBusy { ProgressView().padding() }
                         }.padding()
                     }
+                    // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
+                    .scrollDismissesKeyboard(.interactively)
+                    .simultaneousGesture(TapGesture().onEnded { focused = false })
                     .onChange(of: store.chat.count) { _, _ in if let id = Self.collapsed(store.chat).last?.id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } } }
                 }
                 chips

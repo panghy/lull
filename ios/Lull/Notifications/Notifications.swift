@@ -245,6 +245,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.actionIdentifier
+        // The decision a nudge is about is on Home: a tap on the banner or a button opens Home, whatever tab was showing.
+        if NotificationRouting.opensHome(actionID: id) { await MainActor.run { NotificationCenter.default.post(name: NotificationRouting.openHome, object: nil) } }
         guard id != UNNotificationDefaultActionIdentifier, id != UNNotificationDismissActionIdentifier else { return }
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()
