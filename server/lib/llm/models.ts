@@ -11,9 +11,14 @@ import { modelPrice } from "../db/schema";
 import type { OpenRouterClient } from "./openrouter";
 
 /**
- * The models the picker offers. PROVISIONAL: three ids that exist on OpenRouter today and
- * support tools. The task "Model shortlist (manual run)" picks the final three.
- * The first one is the default for a family that has not chosen yet.
+ * The models the picker offers, chosen from live runs of the PRD day at medium reasoning
+ * (2026-12-10). The first one is the default for a family that has not chosen yet.
+ * - Claude Sonnet 5.5: the default. Fastest (median 4 s) and the clearest explanations;
+ *   about $0.44 a day.
+ * - Gemini 3.8 Flash: the cheapest (about $0.16 a day), but the slowest (median 11 s,
+ *   up to 29 s).
+ * - GPT-6.1 Sol: a cheaper middle option (about $0.20 a day, median 7 s).
+ * All three made valid tool calls on the first try in those runs.
  */
 export const SHORTLIST: { id: string; name: string }[] = [
   { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5" },
