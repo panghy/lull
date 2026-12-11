@@ -469,7 +469,7 @@ describe("the live runner", () => {
 
     const summary = await runLive(ctx, prdDay, options({ maxCalls: 2 }));
 
-    expect(json("transcript.json").systemPrompt).toContain("The baby's name is Milo.");
+    expect(json("transcript.json").systemPrompt).toContain('{"name":"Milo","pronoun":"he"}');
     expect(json("transcript.json").systemPrompt).toContain('and then only "he" (he, him, his)');
     expect(summary.safety.textsReplacedByTheSafetyFilter).toBe(1);
     expect(read("timeline.md")).toContain(

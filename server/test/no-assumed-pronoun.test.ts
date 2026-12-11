@@ -2,8 +2,8 @@
  * No text of the server may assume the baby is a "he". Texts about the baby take their words
  * from `lib/pronoun.ts`; texts for the model that fit every baby say "the baby".
  *
- * This reads the source of `lib/` and `app/` (comments left out) and fails for a line that
- * says he, him or his. The few lines that may are listed below, each with its reason.
+ * This reads the source of `lib/` and `app/` (comments left out; `.ts` and `.json`) and fails
+ * for a line that says he, him or his. The few lines that may are listed below, each with its reason.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -38,7 +38,10 @@ function sourceFiles(dir: string): string[] {
   return readdirSync(path.join(SERVER, dir), { withFileTypes: true }).flatMap((entry) => {
     const relative = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return sourceFiles(relative);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [relative] : [];
+    // Code, and the JSON the model reads (the age reference and its notes).
+    return /\.(?:tsx?|json)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)
+      ? [relative]
+      : [];
   });
 }
 
@@ -50,6 +53,10 @@ function withoutComments(source: string): string {
 }
 
 describe("no text assumes the baby is a he", () => {
+  it("reads the age reference the model gets, too", () => {
+    expect(sourceFiles("lib")).toContain("lib/planner/age-reference.json");
+  });
+
   const found = [...sourceFiles("lib"), ...sourceFiles("app")]
     .filter((file) => !ALLOWED_FILES.has(file))
     .flatMap((file) =>

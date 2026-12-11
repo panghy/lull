@@ -313,6 +313,14 @@ describe("the words of a nudge", () => {
     );
   });
 
+  it("counts the 20 characters as a reader sees them, like the app", () => {
+    const faces = "👶🏽".repeat(6);
+
+    expect(nudgeCopy("must_wake", at("16:30"), "UTC", { name: faces, pronoun: "she" }).title).toBe(
+      `Wake ${faces} now`,
+    );
+  });
+
   it("never says he, him or his unless the pronoun is he", () => {
     for (const name of ["Mila", null]) {
       for (const pronoun of ["she", "they", null] as const) {

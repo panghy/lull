@@ -122,6 +122,19 @@ describe("the words for a baby: the name first", () => {
     expect(babyWords({ name: "  Milo ", pronoun: "he" }).nameOrObject).toBe("Milo");
   });
 
+  it("counts the length of a name in characters as a reader sees them", () => {
+    // Six faces with a skin tone: 6 characters for a reader, 24 units in the text.
+    const faces = "👶🏽".repeat(6);
+    const accents = "e\u0301".repeat(20);
+
+    expect(faces.length).toBe(24);
+    expect(babyWords({ name: faces, pronoun: "she" }, { maxNameLength: 20 }).name).toBe(faces);
+    expect(babyWords({ name: accents, pronoun: "she" }, { maxNameLength: 20 }).name).toBe(accents);
+    expect(
+      babyWords({ name: "👶🏽".repeat(21), pronoun: "she" }, { maxNameLength: 20 }).name,
+    ).toBeNull();
+  });
+
   it("drops a name that is too long for the place, and says the pronoun", () => {
     const long = { name: "Maximilian-Alexander Jr", pronoun: "he" } as const;
 

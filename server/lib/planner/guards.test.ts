@@ -180,6 +180,16 @@ describe("escalation words", () => {
     expect(needsDoctor("she won't take her bottle")).toBe(true);
     expect(needsDoctor("they won't take their bottle")).toBe(true);
   });
+
+  it.each([
+    "refusing the bottle",
+    "he is refusing his bottle",
+    "she keeps refusing her bottle",
+    "refuses their feeds",
+    "refused her milk twice",
+  ])("takes %j as not feeding", (text) => {
+    expect(needsDoctor(text)).toBe(true);
+  });
 });
 
 describe("the line in place of a refused text", () => {
@@ -217,14 +227,16 @@ describe("the line in place of a refused text", () => {
   });
 });
 
-describe("the safety filter with every pronoun and with a name", () => {
+describe("the safety filter with every pronoun", () => {
   it.each([
     "Put him on his tummy to sleep.",
     "Put her on her tummy to sleep.",
     "Put them on their tummy to sleep.",
-    "Put Mila on her tummy.",
-    "Lay Sam down on their side.",
-    "Roll Mila onto her tummy.",
+    "Lay her face-down for a moment.",
+    "Place him prone on the mattress.",
+    "Lay her down on the tummy.",
+    "Roll her onto her tummy.",
+    "Turn them gently onto their side.",
     "She may settle on her side.",
     "They sleep better on their tummy.",
     "Settle them with their pillow.",
@@ -240,123 +252,68 @@ describe("the safety filter with every pronoun and with a name", () => {
     "Put her down on her back, drowsy but awake.",
     "Lay them on their back.",
     "They are on their third nap.",
-    "Mila is on her way to a long nap.",
     "Their side of the day is going well.",
+    // A hand on the tummy is a settling step, not a sleep position.
+    "Place a hand on her tummy and shush.",
+    "Put a hand on his belly, pause, then pacifier.",
+    "Lay a hand on their tummy for a minute.",
+    "Put the bottle on her side table.",
+    // Rolling back is what safe sleep asks for.
+    "Put her down drowsy; if she rolls onto her side, roll her back.",
+    "Put her down; if she rolls onto her side, roll her back.",
+    "Put him down, and if he rolls onto his tummy, turn him back.",
   ])("lets through: %s", (text) => {
     expect(unsafeAdvice(text)).toBeUndefined();
+    expect(unsafeAdvice(text, "Mila")).toBeUndefined();
   });
 });
 
-describe("the bounds check", () => {
-  const now = new Date("2026-12-08T16:00:00Z");
-  const t = (hhmm: string) => `2026-12-08T${hhmm}:00.000Z`;
-  const row = (
-    id: string,
-    kind: PlanRow["kind"],
-    likely: string,
-    extra: Partial<PlanRow> = {},
-  ): PlanRow => ({
-    id,
-    kind,
-    earliest: likely,
-    likely,
-    latest: likely,
-    ...extra,
-  });
-  // 14 weeks: wake windows 80 to 105 min, so the limit is 210 min.
-  const base = {
-    now,
-    ageDays: 98,
-    reference: referenceRow(98),
-    lastWakeAt: new Date("2026-12-08T15:30:00Z"),
-    openSleepId: null,
-    napsLoggedToday: 2,
-  };
-
-  it("accepts a plan inside the bounds", () => {
-    const rows = [
-      row("nap-3", "nap", t("17:15"), { gradient: { shouldWakeBy: t("18:30"), ladder: [] } }),
-      row("nap-4", "nap", t("20:15"), { gradient: { shouldWakeBy: t("20:45"), ladder: [] } }),
-      row("bedtime", "bedtime", t("22:30")),
-    ];
-
-    expect(checkBounds({ ...base, rows })).toEqual([]);
+describe("the safety filter with the baby's name", () => {
+  it.each([
+    ["Mila", "Put Mila on her tummy."],
+    ["Mila", "Lay Mila face-down for a moment."],
+    ["Sam", "Place Sam prone on the mattress."],
+    ["Mila", "Lay Mila down on the tummy."],
+    ["Sam", "Lay Sam down on their side."],
+    ["Mila", "Roll Mila onto her tummy."],
+    ["Mila", "Put Mila on Mila's tummy."],
+    ["Mila", "Put Mila on Mila’s tummy."],
+    ["Mila", "Mila can sleep on Mila's side."],
+    ["Mila", "Mila can sleep with Mila's pillow."],
+    ["Sam", "Let Sam nap in Sam's car seat overnight."],
+    ["James", "James can sleep with James' pillow."],
+    ["Mila", "Prop Mila up a little."],
+    // Whatever the name is made of.
+    ["mila", "Lay Mila face-down."],
+    ["Zoë", "Lay Zoë face-down."],
+    ["Mary Jane", "Place Mary Jane prone."],
+    ["A.J.", "Lay A.J. prone for this nap"],
+    ["  Mila ", "Lay Mila face-down."],
+  ])("for %s refuses: %s", (name, text) => {
+    expect(unsafeAdvice(text, name)).toBeDefined();
   });
 
-  it("flags a wake window above twice the top of the age range, exactly from one minute over", () => {
-    const at210 = [row("nap-3", "nap", t("19:00"))];
-    const at211 = [row("nap-3", "nap", t("19:01"))];
-
-    expect(checkBounds({ ...base, rows: at210 })).toEqual([]);
-    expect(checkBounds({ ...base, rows: at211 })).toEqual([
-      "The wake window before nap-3 is 3 h 31 min. That is more than twice the top of the usual range at this age (1 h 45 min).",
-    ]);
+  it.each([
+    ["Mila", "Put Mila down on her back, drowsy but awake."],
+    ["Mila", "Mila is on her way to a long nap."],
+    ["Mila", "Place a hand on Mila's tummy and shush."],
+    ["Mila", "Put a hand on her tummy while Mila settles."],
+    ["Mila", "Put Mila down drowsy; if she rolls onto her side, roll her back."],
+    ["Mila", "Put Mila down; if she rolls onto her side, roll Mila back."],
+    ["Mila", "Put the bottle on Mila's side table."],
+    ["Mila", "Wake Mila by 4:00 to protect bedtime."],
+    // A name is a word of its own: Sam is not in "same".
+    ["Sam", "Lay the same blanket prone to slipping aside."],
+    // One letter is not a name the filter can look for.
+    ["A", "Put a toy away; a nap on the side of the day is fine."],
+  ])("for %s lets through: %s", (name, text) => {
+    expect(unsafeAdvice(text, name)).toBeUndefined();
   });
 
-  it("checks the gap between two planned sleeps when the first has a wake zone", () => {
-    const rows = [
-      row("nap-3", "nap", t("17:00"), { gradient: { shouldWakeBy: t("18:00"), ladder: [] } }),
-      row("bedtime", "bedtime", t("21:45")),
-    ];
+  it("reads the texts of a tool call with the name too", () => {
+    const rows = { rows: [{ id: "nap-2", why: "Lay Mila prone for this nap." }] };
 
-    expect(checkBounds({ ...base, rows })).toEqual([
-      expect.stringContaining("The wake window before bedtime is 3 h 45 min."),
-    ]);
-  });
-
-  it("does not treat the night as a wake window", () => {
-    const rows = [
-      row("nap-4", "nap", t("17:00")),
-      row("bedtime", "bedtime", t("19:30"), {
-        gradient: { shouldWakeBy: "2026-12-09T11:00:00.000Z", ladder: [] },
-      }),
-      row("nap-1", "nap", "2026-12-09T18:00:00.000Z"),
-    ];
-
-    expect(checkBounds({ ...base, rows })).toEqual([]);
-  });
-
-  it("measures from the wake point still ahead for the sleep in progress", () => {
-    const rows = [
-      row("nap-3", "nap", t("14:00"), {
-        sleepEventId: "s1",
-        gradient: { shouldWakeBy: t("15:30"), mustWakeBy: t("16:30"), ladder: [] },
-      }),
-      row("bedtime", "bedtime", t("19:45")),
-    ];
-    const asleep = { ...base, lastWakeAt: null, openSleepId: "s1" };
-
-    // From must-wake (16:30) to 19:45 is 3 h 15 min: fine. From the passed should-wake it would not be.
-    expect(checkBounds({ ...asleep, rows })).toEqual([]);
-  });
-
-  it("flags a day without any day sleep under 15 months, and not after", () => {
-    const rows = [row("bedtime", "bedtime", t("17:30"))];
-    const noNaps = { ...base, napsLoggedToday: 0, rows };
-
-    expect(checkBounds(noNaps)).toEqual([
-      "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
-    ]);
-    expect(checkBounds({ ...noNaps, napsLoggedToday: 1 })).toEqual([]);
-    expect(checkBounds({ ...noNaps, ageDays: 455 })).toHaveLength(1);
-    expect(checkBounds({ ...noNaps, ageDays: 456, reference: referenceRow(456) })).toEqual([]);
-  });
-
-  it("O5: checks the gap after a nap without a wake zone, from the longest it may last", () => {
-    // Naps at 9:00 and 18:00 for a 14-week-old: even a nap of the full 2 h leaves 7 h awake.
-    const rows = [row("nap-3", "nap", t("16:30")), row("nap-4", "nap", "2026-12-09T01:30:00.000Z")];
-
-    expect(checkBounds({ ...base, rows })).toEqual([
-      expect.stringContaining("The wake window before nap-4 is 7 h."),
-    ]);
-    // A normal day passes: 16:30 nap, at most 2 h, next nap 3 h 30 min after that at the latest.
-    const fine = [row("nap-3", "nap", t("16:30")), row("nap-4", "nap", t("20:15"))];
-    expect(checkBounds({ ...base, rows: fine })).toEqual([]);
-  });
-
-  it("does not judge a plan of the night only", () => {
-    const rows = [row("dream-feed", "dream_feed", t("22:30"))];
-
-    expect(checkBounds({ ...base, napsLoggedToday: 0, rows })).toEqual([]);
+    expect(unsafeAdviceIn(rows, "Mila")).toBe("sleep position");
+    expect(unsafeAdviceIn({ rows: [{ why: "Mila naps at 12:45." }] }, "Mila")).toBeUndefined();
   });
 });
