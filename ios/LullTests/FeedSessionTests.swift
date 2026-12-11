@@ -96,6 +96,19 @@ import SwiftData
         XCTAssertEqual(done.payload["activeSeconds"]?.doubleValue, minutes(6), "paused at 6: the pause is not feeding time")
     }
 
+    func testStoppingAFeedHasUndoThatPutsItBackToRunning() throws {
+        let (store, _, _) = try makeStore()
+        store.startFeed(side: "left", at: clockNow.addingTimeInterval(-minutes(8)))
+        let done = try XCTUnwrap(store.finishFeed())
+        XCTAssertEqual(store.lastSaved?.text, "Feed saved")
+        XCTAssertNotNil(done.end)
+        XCTAssertNil(store.feed)
+        store.undoLastSaved()
+        XCTAssertNotNil(store.feed, "running again")
+        XCTAssertEqual(store.feed?.startedAt, clockNow.addingTimeInterval(-minutes(8)))
+        XCTAssertNotNil(store.event(id: done.id), "not deleted")
+    }
+
     func testDoneWithoutAPauseEndsNow() throws {
         let (store, _, _) = try makeStore()
         store.startFeed(side: "left", at: clockNow.addingTimeInterval(-minutes(9)))

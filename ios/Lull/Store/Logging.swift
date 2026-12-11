@@ -42,7 +42,9 @@ struct SavedLine: Equatable {
     var eventIDs: [String]
     var at: Date
     /// A line that only says what happened (no Undo).
-    var canUndo: Bool { !eventIDs.isEmpty }
+    var canUndo: Bool { !eventIDs.isEmpty || reopen != nil }
+    /// Undo puts this event back to running (a feed that was stopped) instead of deleting `eventIDs`.
+    var reopen: String? = nil
 }
 
 enum BottleAmount {
@@ -224,6 +226,7 @@ extension AppStore {
         update(e)
         feedPauses[f.eventID] = nil
         saveBlob("feedPauses", feedPauses)
+        lastSaved = SavedLine(text: "Feed saved", eventIDs: [], at: now, reopen: f.eventID)
         return event(id: f.eventID)
     }
 
@@ -308,6 +311,7 @@ extension AppStore {
     func undoLastSaved() {
         guard let s = lastSaved else { return }
         lastSaved = nil
+        if let id = s.reopen, var e = event(id: id) { e.end = nil; update(e) }
         for id in s.eventIDs { delete(id: id) }
     }
 }

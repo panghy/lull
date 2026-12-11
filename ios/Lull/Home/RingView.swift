@@ -1,88 +1,82 @@
 import SwiftUI
 
-/// The open day ring: wake-up (sun) to predicted bedtime (sunset). Naps are pills, logged feeds and diapers are badges.
+/// The day ring: wake-up (sun, with its time) to bedtime (sunset, with its time) on 270 degrees. Past naps are solid, planned naps
+/// dotted capsules with a start time, feeds are icons (a running feed has a green tail to now), now is a marker.
 struct RingView: View {
     let events: [EventDTO]
     let plan: PlanDTO?
     let now: Date
     let phase: HomeModel.Phase
-    var zone: HomeModel.Zone?
-
-    private let startAngle = 135.0
-    private let sweep = 270.0
+    var calendar: Calendar = .current
 
     var body: some View {
         Canvas { ctx, size in
             let side = min(size.width, size.height)
-            let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            let r = side / 2 - 30
-            let (d0, d1) = span()
-            func angle(_ t: Date) -> Angle {
-                let f = min(1, max(0, t.timeIntervalSince(d0) / max(1, d1.timeIntervalSince(d0))))
-                return .degrees(startAngle + sweep * f)
-            }
-            func arc(_ a: Date, _ b: Date, radius: CGFloat) -> Path {
+            let c = CGPoint(x: size.width / 2, y: size.height / 2 - 6)
+            let r = side / 2 - 34
+            let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
+            let angle: (Date) -> Angle = { .degrees(g.degrees(at: $0)) }
+            let arc: (Date, Date, CGFloat) -> Path = { a, b, radius in
                 var p = Path()
                 p.addArc(center: c, radius: radius, startAngle: angle(a), endAngle: angle(max(a, b)), clockwise: false)
                 return p
             }
-            func point(_ t: Date, radius: CGFloat) -> CGPoint {
+            let point: (Date, CGFloat) -> CGPoint = { t, radius in
                 let a = angle(t).radians
                 return CGPoint(x: c.x + radius * CGFloat(cos(a)), y: c.y + radius * CGFloat(sin(a)))
             }
-
-            ctx.stroke(arc(d0, d1, radius: r), with: .color(.white.opacity(0.08)), style: StrokeStyle(lineWidth: 14, lineCap: .round))
-
-            // planned (dotted)
-            for row in (plan?.rows ?? []) where row.kind == PlanKind.nap && row.likely > now {
-                let end = row.likely.addingTimeInterval(65 * 60)
-                ctx.stroke(arc(row.likely, end, radius: r), with: .color(Theme.lavender.opacity(0.7)),
-                           style: StrokeStyle(lineWidth: 12, lineCap: .round, dash: [1, 7]))
-                ctx.draw(Text(Fmt.clock(row.likely)).font(Theme.ui(11)).foregroundColor(Theme.textDim),
-                         at: point(row.likely.addingTimeInterval(20 * 60), radius: r + 22))
+            let labelFont = Theme.ui(11, weight: .medium)
+            let label: (GraphicsContext, String, Date, CGFloat, Color) -> Void = { context, text, t, radius, color in
+                // along the ring, on the outside
+                var inner = context
+                let p = point(t, radius)
+                inner.translateBy(x: p.x, y: p.y)
+                inner.rotate(by: .degrees(g.degrees(at: t) + 90))
+                inner.draw(Text(text).font(labelFont).foregroundColor(color), at: .zero)
             }
-            // logged sleeps (solid)
-            for e in events where e.type == EventKind.sleep && e.start >= d0.addingTimeInterval(-3600) {
+
+            // the track
+            ctx.stroke(arc(g.start, g.end, r), with: .color(.white.opacity(0.08)), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+
+            // planned naps: dotted capsules with a start time
+            for cap in DayRingGeometry.plannedNaps(plan: plan, now: now) {
+                ctx.stroke(arc(cap.start, cap.end, r), with: .color(Theme.lavender.opacity(0.75)),
+                           style: StrokeStyle(lineWidth: 14, lineCap: .round, dash: [1, 7]))
+                label(ctx, "~" + Fmt.clock(cap.start, calendar: calendar), cap.start.addingTimeInterval(8 * 60), r + 26, Theme.lavender)
+            }
+            // logged sleeps: solid
+            for e in events where e.type == EventKind.sleep && !e.deleted && e.start >= g.start.addingTimeInterval(-3600) {
                 let end = e.end ?? now
-                ctx.stroke(arc(max(e.start, d0), min(end, d1), radius: r), with: .color(Theme.lavender),
+                ctx.stroke(arc(max(e.start, g.start), min(end, g.end), r), with: .color(Theme.lavenderSolid.opacity(0.95)),
                            style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                if e.end != nil {
-                    ctx.draw(Text(Fmt.clock(e.start)).font(Theme.ui(11)).foregroundColor(Theme.textDim),
-                             at: point(e.start, radius: r + 22))
+                if e.end != nil { label(ctx, Fmt.clock(e.start, calendar: calendar), e.start, r + 26, Theme.textDim) }
+            }
+            // feeds: icons; a running feed has a tail
+            for m in DayRingGeometry.feedMarks(events: events, now: now) where m.at >= g.start && m.at <= g.end {
+                if let tail = m.tailEnd {
+                    ctx.stroke(arc(m.at, min(tail, g.end), r), with: .color(Color(red: 0.45, green: 0.85, blue: 0.7)),
+                               style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 }
+                let p = point(m.at, r + 1)
+                let dot = CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)
+                ctx.fill(Path(ellipseIn: dot), with: .color(Theme.bg))
+                ctx.stroke(Path(ellipseIn: dot), with: .color(Color(red: 0.45, green: 0.85, blue: 0.7)), lineWidth: 2)
+                ctx.draw(Text(Image(systemName: m.isBreast ? "heart.fill" : "drop.fill")).font(.system(size: 9)).foregroundColor(Color(red: 0.45, green: 0.85, blue: 0.7)), at: p)
             }
-            // feeds and diapers inside the ring
-            for e in events where [EventKind.breast, EventKind.bottle, EventKind.diaper].contains(e.type) && e.start >= d0 && e.start <= d1 {
-                let p = point(e.start, radius: r - 24)
-                let color = e.type == EventKind.diaper ? Color(red: 0.55, green: 0.8, blue: 0.95) : Theme.sand
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), with: .color(color))
-            }
-            // zone line
-            if let z = zone {
-                let color = z.intensity > 0.6 ? Theme.coral : Theme.lavender.opacity(0.5 + z.intensity * 0.5)
-                ctx.stroke(arc(d0, min(now, d1), radius: r + 10), with: .color(color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            }
-            // now marker
-            let np = point(min(max(now, d0), d1), radius: r)
-            ctx.fill(Path(ellipseIn: CGRect(x: np.x - 7, y: np.y - 7, width: 14, height: 14)), with: .color(.white))
-            ctx.stroke(Path(ellipseIn: CGRect(x: np.x - 7, y: np.y - 7, width: 14, height: 14)), with: .color(Theme.bg), lineWidth: 3)
-            // sun and sunset
-            ctx.draw(Text(Image(systemName: "sun.max.fill")).font(.system(size: 20)).foregroundColor(Theme.sun), at: point(d0, radius: r + 4).offset(dx: -2, dy: 22))
-            ctx.draw(Text(Image(systemName: "sunset.fill")).font(.system(size: 20)).foregroundColor(Theme.sunset), at: point(d1, radius: r + 4).offset(dx: 2, dy: 22))
+            // now
+            let np = point(min(max(now, g.start), g.end), r)
+            let nowDot = CGRect(x: np.x - 8, y: np.y - 8, width: 16, height: 16)
+            ctx.fill(Path(ellipseIn: nowDot), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: nowDot), with: .color(Theme.bg), lineWidth: 3)
+            // anchors with their times
+            let sun = point(g.start, r + 4), set = point(g.end, r + 4)
+            ctx.draw(Text(Image(systemName: "sun.max.fill")).font(.system(size: 22)).foregroundColor(Theme.sun), at: sun.offset(dx: -4, dy: 22))
+            ctx.draw(Text(Fmt.clockAmPm(g.start, calendar: calendar).uppercased()).font(Theme.ui(13, weight: .semibold)).foregroundColor(Theme.sun), at: sun.offset(dx: -4, dy: 46))
+            ctx.draw(Text(Image(systemName: "sunset.fill")).font(.system(size: 22)).foregroundColor(Theme.sunset), at: set.offset(dx: 4, dy: 22))
+            ctx.draw(Text(((plan?.rows.contains { $0.kind == PlanKind.bedtime } ?? false) ? "~" : "") + Fmt.clockAmPm(g.end, calendar: calendar).uppercased())
+                .font(Theme.ui(13, weight: .semibold)).foregroundColor(Theme.sunset), at: set.offset(dx: 4, dy: 46))
         }
         .accessibilityHidden(true)
-    }
-
-    private func span() -> (Date, Date) {
-        let cal = Calendar.current
-        // Without a plan day start: the first wake today, else 6:30 today (never a sleep from days ago).
-        let d0 = plan?.dayStart
-            ?? events.filter { $0.type == EventKind.sleep }.compactMap(\.end).filter { cal.isDate($0, inSameDayAs: now) && $0 <= now }.min()
-            ?? cal.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
-        let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.likely
-        var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
-        if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
-        return (d0, d1)
     }
 }
 
@@ -90,19 +84,42 @@ private extension CGPoint {
     func offset(dx: CGFloat, dy: CGFloat) -> CGPoint { CGPoint(x: x + dx, y: y + dy) }
 }
 
-/// The soft zone bar under the ring.
-struct ZoneBar: View {
-    let zone: HomeModel.Zone
+/// The labeled sleep-zone bar: the window as a gradient, the marks with their times, now, and the time left.
+struct ZoneBarView: View {
+    let bar: ZoneBarModel
+    let now: Date
+    var calendar: Calendar = .current
+
     var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.08))
-                Capsule()
-                    .fill(LinearGradient(colors: [Theme.lavender.opacity(0.35), zone.intensity > 0.5 ? Theme.coral : Theme.lavender],
-                                         startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(10, g.size.width * zone.progress))
+        VStack(spacing: 6) {
+            HStack {
+                Text(bar.title).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.textDim)
+                Spacer()
+                Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("zoneLeft")
+            }
+            GeometryReader { g in
+                let w = g.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(LinearGradient(colors: [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
+                                                  startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
+                    ForEach(bar.marks, id: \.label) { m in
+                        Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: w * bar.fraction(of: m.time) - 0.75)
+                    }
+                    Circle().fill(.white).frame(width: 20, height: 20).overlay(Circle().stroke(Theme.bg, lineWidth: 3))
+                        .offset(x: w * bar.fraction(of: now) - 10)
+                }
+                .frame(height: 20)
+            }.frame(height: 20)
+            HStack(alignment: .top) {
+                ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
+                    VStack(spacing: 1) {
+                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                        Text(Fmt.clock(m.time, calendar: calendar)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                    }
+                    .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : (i == bar.marks.count - 1 ? .trailing : .center))
+                }
             }
         }
-        .frame(height: 10)
+        .accessibilityElement(children: .combine).accessibilityIdentifier("zoneBar")
     }
 }

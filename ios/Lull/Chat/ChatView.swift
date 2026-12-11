@@ -3,6 +3,7 @@ import SwiftUI
 struct ChatView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inTab) private var inTab
     @State private var input = ""
     @FocusState private var focused: Bool
 
@@ -39,7 +40,7 @@ struct ChatView: View {
             }
             .background(Backdrop())
             .navigationTitle("Ask").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } }
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } } }
         }
         .task { await store.refreshChat() }
     }

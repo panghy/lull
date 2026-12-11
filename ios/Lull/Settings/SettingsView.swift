@@ -92,6 +92,7 @@ struct SettingsView: View {
     @State private var model: SettingsModel
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.inTab) private var inTab
     @State private var nightOverride = NightMode.override
     @State private var nightNow = NightModeState()
     @State private var newKey = ""
@@ -183,7 +184,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } }
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }

@@ -25,15 +25,11 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["btn.stirring"].exists)
         tap(app, "btn.awake"); tap(app, "confirm.awake")
         XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
-        // cue chip: the model's one-line reply shows in the status card
-        tap(app, "cue.yawning")
-        let card = app.staticTexts["Yawning is a sleepy cue. I moved his nap up to around 1:40."]
-        XCTAssertTrue(card.waitForExistence(timeout: 8))
         // log a diaper
         tap(app, "logButton")
         tap(app, "tile.diaper")
         tap(app, "diaper.wet")
-        tap(app, "logListButton")
+        tap(app, "tab.history")
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForExistence(timeout: 5))
     }
 
@@ -51,7 +47,7 @@ final class LullUITests: XCTestCase {
         tap(app, "logButton")
         tap(app, "tile.diaper")
         tap(app, "diaper.wet")
-        tap(app, "logListButton")
+        tap(app, "tab.history")
         // the new diaper is under Today
         let row = app.buttons["logRow.diaper"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -70,7 +66,7 @@ final class LullUITests: XCTestCase {
 
     @MainActor func testChatLogsEventWithReceiptAndUndo() {
         let app = launch()
-        tap(app, "askButton")
+        tap(app, "tab.chat")
         let input = app.textFields["chatInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
@@ -80,7 +76,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Logged sleep from 2:10"].exists)
         tap(app, "undo")
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 5))
-        tap(app, "closeChat")
+        tap(app, "tab.home")
         XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
     }
 
@@ -90,7 +86,7 @@ final class LullUITests: XCTestCase {
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
-        tap(app, "settingsButton")
+        tap(app, "tab.settings")
         XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 5))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
@@ -144,8 +140,8 @@ final class LullUITests: XCTestCase {
         tap(app, "notifAllow")
         // Home, with a plan
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
-        XCTAssertTrue(exists(app, "nextLine"), "the plan's next nap and bedtime are on Home")
-        XCTAssertTrue(app.descendants(matching: .any)["nextLine"].firstMatch.label.contains("Next:"))
+        XCTAssertTrue(exists(app, "headline"), "a line about the plan's next nap and bedtime is on Home")
+        XCTAssertFalse(app.descendants(matching: .any)["headline"].firstMatch.label.isEmpty)
     }
 
     /// Forward to the today step, back to the model step, and forward again: no error, and the answers are not sent
@@ -376,7 +372,7 @@ final class LullUITests: XCTestCase {
         tap(app, "diaper.dirty")
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Diaper saved")
         tap(app, "undo")
-        tap(app, "logListButton")
+        tap(app, "tab.history")
         XCTAssertFalse(app.buttons["logRow.diaper"].waitForExistence(timeout: 2), "undone")
     }
 
@@ -387,6 +383,79 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Stirring saved")
         tap(app, "undo")
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
+    }
+
+    // MARK: Home v2
+
+    @MainActor func testHomeHasTheTabBarAndNoCueChips() {
+        let app = launch()
+        for id in ["tab.home", "tab.chat", "logButton", "tab.history", "tab.settings"] {
+            XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: 8), id)
+        }
+        XCTAssertFalse(app.buttons["cue.yawning"].exists, "no cue chips")
+        XCTAssertFalse(app.buttons["settingsButton"].exists, "Settings moved into the bar")
+        tap(app, "tab.settings"); XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 8))
+        tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
+        tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
+        tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
+        let app = launch()
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
+        XCTAssertTrue(app.staticTexts["stateTimer"].label.hasSuffix("min") || app.staticTexts["stateTimer"].label == "0 min", app.staticTexts["stateTimer"].label)
+        XCTAssertFalse(app.staticTexts["stateTimer"].label.contains(":"), "no seconds")
+        XCTAssertTrue(exists(app, "headline"))
+    }
+
+    @MainActor func testTheRunningFeedBarSwitchPauseStopAndUndo() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        tap(app, "side.left")
+        tap(app, "logCancel")
+        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "the bar shows while a feed runs")
+        tap(app, "feedBar.switch")
+        tap(app, "feedBar.pause")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'paused'")).firstMatch.waitForExistence(timeout: 5))
+        tap(app, "feedBar.pause") // go on
+        tap(app, "feedBar.stop")
+        XCTAssertEqual(app.staticTexts["savedLine"].label, "Feed saved")
+        XCTAssertFalse(app.descendants(matching: .any)["feedBar"].firstMatch.exists, "stopped")
+        tap(app, "undo")
+        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "undo puts the feed back to running")
+    }
+
+    /// Screenshots of every Home state (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
+    @MainActor func testScreenshotsOfHome() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        var app = launch(now: "2026-12-08T14:35")
+        shot(app, "home-1-awake-window")
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(1)
+        shot(app, "home-2-asleep")
+        app.terminate()
+        app = launch(now: "2026-12-08T10:30")
+        shot(app, "home-3-awake-far")
+        tap(app, "btn.feeding"); tap(app, "side.right"); tap(app, "logCancel"); sleep(1)
+        shot(app, "home-4-running-feed")
+        tap(app, "feedBar.pause"); shot(app, "home-5-paused-feed")
+        app.terminate()
+        app = launch(now: "2026-12-08T14:35", extra: ["LULL_DECISION": "1"])
+        _ = app.descendants(matching: .any)["decisionBanner"].firstMatch.waitForExistence(timeout: 8)
+        shot(app, "home-6-decision")
+        app.terminate()
+        app = launch(now: "2026-12-08T21:10")
+        shot(app, "home-7-night")
+        app.terminate()
+        app = launch(now: "2026-12-08T14:35", extra: ["LULL_OFFLINE": "1"])
+        sleep(2)
+        shot(app, "home-8-plan-not-refreshed")
+        tap(app, "tab.history"); shot(app, "home-9-history")
+        tap(app, "tab.chat"); shot(app, "home-10-chat")
+        tap(app, "tab.settings"); shot(app, "home-11-settings")
     }
 
     /// Screenshots for review (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
@@ -489,7 +558,7 @@ final class LullUITests: XCTestCase {
 
     @MainActor func testDoctorLineShowsInChat() {
         let app = launch()
-        tap(app, "askButton")
+        tap(app, "tab.chat")
         let input = app.textFields["chatInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
