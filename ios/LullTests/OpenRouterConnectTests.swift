@@ -1,0 +1,259 @@
+import XCTest
+import AuthenticationServices
+import SwiftData
+@testable import Lull
+
+/// "Connect with OpenRouter": OAuth PKCE (https://openrouter.ai/docs/guides/overview/auth/oauth). The key is exchanged
+/// on the phone and handed to the server with PUT /api/settings/key; the phone never stores it.
+@MainActor final class OpenRouterConnectTests: XCTestCase {
+    var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c
+    }()
+    var clockNow: Date!
+    var containers: [ModelContainerBox] = []
+    final class ModelContainerBox { let c: Any; init(_ c: Any) { self.c = c } }
+
+    override func setUp() async throws {
+        clockNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 10))!
+        HTTPStub.requests = []; HTTPStub.headers = [:]
+        HTTPStub.respond = { _, _ in (200, "{}") }
+    }
+
+    func stubSession() -> URLSession {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [HTTPStub.self]
+        return URLSession(configuration: cfg)
+    }
+
+    func connector(web: @escaping (URL, String) async throws -> URL) -> OpenRouterConnector {
+        OpenRouterConnector(session: stubSession(), webAuth: web)
+    }
+
+    /// A browser that signs in and comes back with `code`, echoing the state of the request.
+    func approving(code: String = "the-code", capture: ((URL) -> Void)? = nil) -> (URL, String) async throws -> URL {
+        { url, scheme in
+            capture?(url)
+            XCTAssertEqual(scheme, "lull")
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+            return URL(string: "lull://openrouter?code=\(code)&state=\(state)")!
+        }
+    }
+
+    // MARK: PKCE
+
+    func testChallengeMatchesTheRFC7636Example() {
+        XCTAssertEqual(OpenRouterConnector.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+                       "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    }
+
+    func testVerifierIsLongRandomAndUrlSafe() {
+        let a = OpenRouterConnector.makeVerifier(), b = OpenRouterConnector.makeVerifier()
+        XCTAssertNotEqual(a, b)
+        XCTAssertTrue((43...128).contains(a.count), "\(a.count)")
+        XCTAssertNil(a.rangeOfCharacter(from: CharacterSet(charactersIn: "+/=").union(.whitespaces)))
+        XCTAssertNotEqual(OpenRouterConnector.makeState(), OpenRouterConnector.makeState())
+    }
+
+    // MARK: The authorization URL
+
+    func testAuthURLHasTheCallbackTheChallengeAndTheState() throws {
+        let url = OpenRouterConnector.authURL(challenge: "CH", state: "ST")
+        let c = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(c.scheme, "https"); XCTAssertEqual(c.host, "openrouter.ai"); XCTAssertEqual(c.path, "/auth")
+        let q = Dictionary(uniqueKeysWithValues: (c.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(q["callback_url"], "https://lull.family/openrouter/callback")
+        XCTAssertEqual(q["code_challenge"], "CH")
+        XCTAssertEqual(q["code_challenge_method"], "S256")
+        XCTAssertEqual(q["state"], "ST")
+        XCTAssertEqual(q.count, 4)
+    }
+
+    // MARK: The callback
+
+    func testCallbackGivesTheCode() throws {
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=ST")!, state: "ST"), "abc")
+    }
+
+    func testCallbackWithAnotherStateIsRefused() {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=OTHER")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .badState)
+        }
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .badState)
+        }
+    }
+
+    func testCallbackWithoutACodeOrWithAnErrorIsDenied() {
+        for s in ["lull://openrouter?state=ST", "lull://openrouter?error=missing_code&state=ST", "lull://openrouter?code=&state=ST"] {
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) {
+                XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s)
+            }
+        }
+    }
+
+    func testCallbackForAnotherHostIsRefused() {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://evil?code=abc&state=ST")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+        }
+    }
+
+    // MARK: The exchange
+
+    func testExchangeRequestHasTheCodeAndTheVerifierAndNoAuthorization() async throws {
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-abc","user_id":"u"}"#) }
+        let key = try await connector(web: approving()).exchange(code: "the-code", verifier: "VER")
+        XCTAssertEqual(key, "sk-or-v1-abc")
+        let r = try XCTUnwrap(HTTPStub.requests.last)
+        XCTAssertEqual(r.request.httpMethod, "POST")
+        XCTAssertEqual(r.request.url?.absoluteString, "https://openrouter.ai/api/v1/auth/keys")
+        XCTAssertEqual(r.request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertNil(r.request.value(forHTTPHeaderField: "Authorization"))
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: r.body) as? [String: String])
+        XCTAssertEqual(body, ["code": "the-code", "code_verifier": "VER", "code_challenge_method": "S256"])
+    }
+
+    func testExchangeFailuresAreNamed() async {
+        for (code, body) in [(403, #"{"error":"bad code"}"#), (400, "{}"), (500, "oops")] {
+            HTTPStub.respond = { _, _ in (code, body) }
+            do { _ = try await connector(web: approving()).exchange(code: "c", verifier: "v"); XCTFail("\(code)") }
+            catch { XCTAssertEqual(error as? OpenRouterConnectError, .exchangeFailed, "\(code)") }
+        }
+        HTTPStub.respond = { _, _ in (200, #"{"nokey":1}"#) }
+        do { _ = try await connector(web: approving()).exchange(code: "c", verifier: "v"); XCTFail() }
+        catch { XCTAssertEqual(error as? OpenRouterConnectError, .exchangeFailed) }
+    }
+
+    // MARK: The whole flow
+
+    func testConnectSignsInExchangesAndReturnsTheKey() async throws {
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-xyz"}"#) }
+        var started: URL?
+        let key = try await connector(web: approving(code: "C1", capture: { started = $0 })).connect()
+        XCTAssertEqual(key, "sk-or-v1-xyz")
+        // the verifier sent in the exchange is the one whose challenge was in the sign-in URL
+        let q = try XCTUnwrap(URLComponents(url: XCTUnwrap(started), resolvingAgainstBaseURL: false)?.queryItems)
+        let challenge = q.first { $0.name == "code_challenge" }?.value
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(HTTPStub.requests.last).body) as? [String: String])
+        XCTAssertEqual(body["code"], "C1")
+        XCTAssertEqual(OpenRouterConnector.challenge(for: try XCTUnwrap(body["code_verifier"])), challenge)
+    }
+
+    func testCancellingTheSheetIsCancelled() async {
+        let c = connector { _, _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
+        do { _ = try await c.connect(); XCTFail() } catch { XCTAssertEqual(error as? OpenRouterConnectError, .cancelled) }
+        XCTAssertTrue(HTTPStub.requests.isEmpty, "nothing is exchanged")
+    }
+
+    func testADeniedSignInDoesNotExchange() async {
+        let c = connector { _, _ in URL(string: "lull://openrouter?error=missing_code")! }
+        do { _ = try await c.connect(); XCTFail() } catch { XCTAssertEqual(error as? OpenRouterConnectError, .denied) }
+        XCTAssertTrue(HTTPStub.requests.isEmpty)
+    }
+
+    func testAnOfflinePhoneIsNamed() async {
+        let c = connector { _, _ in throw URLError(.notConnectedToInternet) }
+        do { _ = try await c.connect(); XCTFail() } catch { XCTAssertEqual(error as? OpenRouterConnectError, .network) }
+    }
+
+    // MARK: Onboarding and Settings
+
+    func makeStore() throws -> (AppStore, MockAPIClient) {
+        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+        mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); containers.append(ModelContainerBox(c))
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        return (AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal), mock)
+    }
+
+    func onboarding(_ store: AppStore, _ mock: MockAPIClient) -> OnboardingModel {
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() })
+        m.step = .key
+        return m
+    }
+
+    func testOnboardingConnectSavesTheKeyOnTheServerAndGoesToTheModel() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-abc123"}"#) }
+        m.connector = connector(web: approving())
+        let ok = await m.connectOpenRouter()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(mock.keyReceived, "sk-or-v1-abc123")
+        XCTAssertEqual(m.step, .model)
+        XCTAssertNil(m.error)
+    }
+
+    func testTheKeyIsNotKeptOnThePhone() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-SECRETKEY"}"#) }
+        m.connector = connector(web: approving())
+        _ = await m.connectOpenRouter()
+        XCTAssertEqual(m.keyText, "")
+        XCTAssertFalse(UserDefaults.standard.dictionaryRepresentation().description.contains("SECRETKEY"))
+        let blobs = (try? store.context.fetch(FetchDescriptor<CacheBlob>())) ?? []
+        XCTAssertFalse(blobs.contains { String(decoding: $0.data, as: UTF8.self).contains("SECRETKEY") })
+    }
+
+    func testCancellingStaysOnTheKeyStepQuietly() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        m.connector = connector { _, _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
+        let ok = await m.connectOpenRouter()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.step, .key)
+        XCTAssertNil(m.error, "closing the sheet is not an error")
+        XCTAssertNil(mock.keyReceived)
+        XCTAssertFalse(m.busy)
+    }
+
+    func testFailuresSayWhatHappenedAndKeepPasteAsAWayOut() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        m.connector = connector { _, _ in URL(string: "lull://openrouter?code=c&state=wrong")! }
+        var ok = await m.connectOpenRouter()
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(m.error); XCTAssertEqual(m.step, .key)
+        m.error = nil
+        HTTPStub.respond = { _, _ in (403, "{}") }
+        m.connector = connector(web: approving())
+        ok = await m.connectOpenRouter()
+        XCTAssertFalse(ok)
+        XCTAssertTrue(m.error?.contains("paste") == true || m.error?.contains("Paste") == true, m.error ?? "nil")
+        m.error = nil
+        m.connector = connector { _, _ in throw URLError(.notConnectedToInternet) }
+        ok = await m.connectOpenRouter()
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(m.error)
+    }
+
+    func testTheServerRefusingTheKeyIsShown() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"not-an-or-key"}"#) } // the mock server refuses it, like OpenRouter would
+        m.connector = connector(web: approving())
+        let ok = await m.connectOpenRouter()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.step, .key)
+        XCTAssertNotNil(m.error)
+    }
+
+    func testSettingsConnectReplacesTheKey() async throws {
+        let (_, mock) = try makeStore()
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-new"}"#) }
+        let s = SettingsModel(api: mock)
+        s.connector = connector(web: approving())
+        await s.connectOpenRouter()
+        XCTAssertEqual(mock.keyReceived, "sk-or-v1-new")
+        XCTAssertNil(s.error)
+        s.connector = connector { _, _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
+        await s.connectOpenRouter()
+        XCTAssertNil(s.error, "cancelling is quiet")
+        HTTPStub.respond = { _, _ in (403, "{}") }
+        s.connector = connector(web: approving())
+        await s.connectOpenRouter()
+        XCTAssertNotNil(s.error)
+    }
+}

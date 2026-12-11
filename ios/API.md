@@ -138,7 +138,8 @@ The first-run flow after sign-in (spec section 7, no QR). The app keeps `onboard
 that is killed half way starts again at the baby step, with the facts the server already has. Whether today's back-fill was written is saved, so it is never written twice, and an account that already has a sleep today is not filled.
 
 1. **Baby:** `PATCH /baby`.
-2. **Key:** `PUT /settings/key { key }`. The server checks it with OpenRouter. The app reads `400 invalid_key` as "not
+2. **Key:** the parent taps "Connect with OpenRouter" (OpenRouter's OAuth PKCE flow: the app opens `openrouter.ai/auth` with `callback_url=https://lull.family/openrouter/callback`, which the server redirects to `lull://openrouter?code=…&state=…`; the app swaps the code for a key at `POST openrouter.ai/api/v1/auth/keys`) or pastes a key. Either way the app sends `PUT /settings/key { key }` and never stores the key. Settings has the same two ways to replace it.
+   `PUT /settings/key { key }`. The server checks it with OpenRouter. The app reads `400 invalid_key` as "not
    accepted" (the text stays so a typo can be fixed), `503 openrouter_unavailable` as "OpenRouter cannot be reached" (retry),
    `503 encryption_unavailable` as a setup problem on the server (said so, not blamed on the parent), and a `404` as "the
    server cannot take a key yet": the parent may go on and add it in Settings later. The key is never kept on the phone.
