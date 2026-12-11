@@ -37,6 +37,15 @@ describe("GET /openrouter/callback", () => {
     expect(res.headers.get("location")).toBe("lull://openrouter?code=a%26b%3Dc");
   });
 
+  it("does not pass on a code or state that is too long", async () => {
+    const res = await call(`?code=${"a".repeat(2049)}&state=s`);
+
+    expect(res.headers.get("location")).toBe("lull://openrouter?error=missing_code");
+    const noState = await call(`?code=c&state=${"s".repeat(2049)}`);
+    expect(noState.headers.get("location")).toBe("lull://openrouter?code=c");
+    expect((await call(`?code=${"a".repeat(2048)}`)).headers.get("location")).toContain("code=");
+  });
+
   it("is never cached and is not indexed", async () => {
     const res = await call("?code=c");
 

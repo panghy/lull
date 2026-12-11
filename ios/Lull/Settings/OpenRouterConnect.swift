@@ -41,7 +41,8 @@ struct OpenRouterConnector {
     static let appHost = "openrouter"
     static let exchangeURL = URL(string: "https://openrouter.ai/api/v1/auth/keys")!
 
-    var session: URLSession = .shared
+    /// Ephemeral: nothing of the exchange, the key included, is written to disk by URLSession.
+    var session: URLSession = URLSession(configuration: .ephemeral)
     /// Shows the sign-in sheet for the URL and returns the URL the sheet was sent back to (scheme `lull`).
     var webAuth: (_ url: URL, _ callbackScheme: String) async throws -> URL
     /// Replaces the exchange with OpenRouter. For the mock build, where there is no OpenRouter.
@@ -72,6 +73,7 @@ struct OpenRouterConnector {
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "key_label", value: "Lull"),
         ]
         return c.url!
     }
@@ -136,19 +138,65 @@ struct OpenRouterConnector {
 
     /// ASWebAuthenticationSession, with OpenRouter's sign-in kept between uses (not ephemeral).
     @MainActor static func systemWebAuth(_ url: URL, _ scheme: String) async throws -> URL {
-        try await withCheckedThrowingContinuation { (k: CheckedContinuation<URL, Error>) in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callback, error in
-                if let callback { k.resume(returning: callback) } else { k.resume(throwing: error ?? OpenRouterConnectError.denied) }
+        let once = ResumeOnce<URL>()
+        return try await withCheckedThrowingContinuation { (k: CheckedContinuation<URL, any Error>) in
+            once.set(k)
+            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(scheme)) { @Sendable callback, error in
+                if let callback { once.resume(callback) } else { once.fail(error ?? OpenRouterConnectError.denied) }
+                Task { @MainActor in webAuthKeepAlive = nil } // the sheet is closed: let the session and its presenter go
             }
             let presenter = WebAuthPresenter()
             session.presentationContextProvider = presenter
             webAuthKeepAlive = (session, presenter)
-            if !session.start() { k.resume(throwing: OpenRouterConnectError.denied) }
+            // start() false: the sheet never opens and the completion handler may not be called. A call that does come is ignored.
+            if !session.start() { once.fail(OpenRouterConnectError.denied); webAuthKeepAlive = nil }
         }
     }
     @MainActor private static var webAuthKeepAlive: (ASWebAuthenticationSession, WebAuthPresenter)?
 
     static var system: OpenRouterConnector { OpenRouterConnector(webAuth: { try await systemWebAuth($0, $1) }) }
+}
+
+/// Resumes a continuation once, whichever caller comes first. A second resume would crash a raw continuation.
+final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    private var giveValue: ((T) -> Void)?
+    private var giveError: ((any Error) -> Void)?
+
+    func set<E: Error>(_ k: CheckedContinuation<T, E>) {
+        giveValue = { k.resume(returning: $0) }
+        giveError = { if let e = $0 as? E { k.resume(throwing: e) } }
+    }
+
+    private func claim() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+
+    @discardableResult func resume(_ value: T) -> Bool { guard claim() else { return false }; giveValue?(value); return true }
+    @discardableResult func fail(_ error: any Error) -> Bool { guard claim() else { return false }; giveError?(error); return true }
+}
+
+/// What to tell the parent when saving a key on Lull's server fails. Offline and a down OpenRouter are not "not accepted".
+enum KeySaveFailure {
+    static func message(_ error: Error) -> String {
+        guard let e = error as? APIError else { return "The key could not be saved. Try again." }
+        if e == .offline { return "Lull could not reach its server. Check your connection and try again." }
+        if AppStore.isNotFound(e) { return "Settings are not available yet." }
+        if case .server(let code, let body) = e {
+            if body.contains("encryption_unavailable") { return "Lull's server cannot keep keys yet. That is a setup problem on our side, not yours." }
+            if code == 503 || body.contains("openrouter_unavailable") { return "Lull could not reach OpenRouter to check the key. Try again in a moment." }
+            if code == 400 || code == 422 { return "That key was not accepted." }
+        }
+        return "The key could not be saved. Try again."
+    }
+
+    /// The key was fine and the save failed for a reason that may pass: keep it for "Save again".
+    static func isRetriable(_ error: Error) -> Bool {
+        guard let e = error as? APIError else { return true }
+        if e == .offline { return true }
+        if e == .unauthorized || AppStore.isNotFound(e) { return false }
+        if case .server(let code, _) = e { return !(code == 400 || code == 422) }
+        return true
+    }
 }
 
 private final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {

@@ -45,6 +45,8 @@ final class MockAPIClient: APIClient {
     var strictDelete = false
     /// The push is stored but the 2xx body does not decode.
     var undecodablePut = false
+    /// The next key save is stored, then answers 2xx with a body the app cannot read.
+    var undecodableKeyOnce = false
     /// Runs inside the call, before it answers: lets a test change the app while a request is in flight.
     var onPut: (() async -> Void)?
     var onSnapshot: (() async -> Void)?
@@ -545,6 +547,7 @@ final class MockAPIClient: APIClient {
         // A real server checks the key with OpenRouter; the mock accepts what looks like one.
         guard key.hasPrefix("sk-or-") else { throw APIError.server(400, #"{"error":{"code":"invalid_key","message":"OpenRouter did not accept the key."}}"#) }
         keyReceived = key; self.key = key
+        if undecodableKeyOnce { undecodableKeyOnce = false; throw APIError.undecodable }
         return settingsDTO()
     }
     func debugCalls() async throws -> [DebugCall] {
