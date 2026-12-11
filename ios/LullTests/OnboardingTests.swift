@@ -54,14 +54,14 @@ import SwiftData
         d.name = "  Mika "
         d.birthDate = day(15, 9, month: 9)
         d.hasDueDate = true; d.dueDate = day(25, 9, month: 9)
-        d.feeding = ["breast", "formula"]
+        d.feeding = ["breast", "formula"]; d.pronoun = .he
         let f = d.fields(calendar: cal)
         let o = try XCTUnwrap(try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(f)) as? [String: Any])
         XCTAssertEqual(o["name"] as? String, "Mika")
         XCTAssertEqual(o["birthDate"] as? String, "2026-09-15", "a calendar day, in the phone's time zone")
         XCTAssertEqual(o["dueDate"] as? String, "2026-09-25")
         XCTAssertEqual((o["feedingTypes"] as? [String])?.sorted(), ["breast", "formula"])
-        XCTAssertEqual(Set(o.keys), ["name", "birthDate", "dueDate", "feedingTypes"])
+        XCTAssertEqual(Set(o.keys), ["name", "birthDate", "dueDate", "feedingTypes", "pronoun"])
         d.hasDueDate = false
         let o2 = try XCTUnwrap(try JSONSerialization.jsonObject(with: LullJSON.encoder.encode(d.fields(calendar: cal))) as? [String: Any])
         XCTAssertTrue(o2["dueDate"] is NSNull, "no due date is sent as null, so a date saved earlier is cleared")
@@ -78,7 +78,7 @@ import SwiftData
         XCTAssertNotNil(d.validationError(now: now, calendar: cal), "a name is needed")
         d.name = "Mika"; d.birthDate = day(1, 8, month: 10)
         XCTAssertNotNil(d.validationError(now: now, calendar: cal), "pick how he is fed")
-        d.feeding = ["breast"]
+        d.feeding = ["breast"]; d.pronoun = .he
         XCTAssertNil(d.validationError(now: now, calendar: cal))
         d.birthDate = now.addingTimeInterval(3 * 86400)
         XCTAssertNotNil(d.validationError(now: now, calendar: cal), "born in the future")
@@ -97,7 +97,7 @@ import SwiftData
     func testSavingTheBabyPatchesTheServer() async throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast", "solids"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast", "solids"]; m.baby.pronoun = .he
         let ok = await m.saveBaby()
         XCTAssertTrue(ok)
         XCTAssertEqual(mock.baby.name, "Mika")
@@ -108,7 +108,7 @@ import SwiftData
 
     func testBabyPatchOnTheWire() async throws {
         HTTPStub.respond = { _, _ in (200, #"{"baby":{"id":"b1","name":"Mika","birthDate":"2026-10-01","dueDate":null,"feedingTypes":["breast"]}}"#) }
-        var d = BabyDraft(now: now, calendar: cal); d.name = "Mika"; d.birthDate = day(1, 8, month: 10); d.feeding = ["breast"]
+        var d = BabyDraft(now: now, calendar: cal); d.name = "Mika"; d.birthDate = day(1, 8, month: 10); d.feeding = ["breast"]; d.pronoun = .he
         let b = try await http().updateBaby(d.fields(calendar: cal))
         XCTAssertEqual(b.name, "Mika"); XCTAssertEqual(b.feedingTypes, ["breast"]); XCTAssertNil(b.dueDate)
         let req = HTTPStub.requests[0]
@@ -129,7 +129,7 @@ import SwiftData
     func testBabyErrorsStayOnTheStep() async throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         mock.failOnce["baby"] = .offline
         let ok = await m.saveBaby()
         XCTAssertFalse(ok)
@@ -801,7 +801,7 @@ import SwiftData
         session.token = s.token
         XCTAssertTrue(store.onboardingPending)
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         let babyOK = await m.saveBaby()
         XCTAssertTrue(babyOK)
         m.keyText = "sk-or-v1-abcdef123456"
@@ -831,7 +831,7 @@ import SwiftData
     func testBackButtonGoesToThePreviousStepAndKeepsWhatWasTyped() async throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         _ = await m.saveBaby()
         XCTAssertEqual(m.step, .key)
         m.back()
@@ -917,7 +917,7 @@ import SwiftData
         let (store, mock, _) = try makeStore()
         XCTAssertNil(mock.lastDevice)
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         _ = await m.saveBaby()
         XCTAssertEqual(mock.lastDevice?.toolManifest, DeviceInfo.supportedTools, "sent as soon as the baby is saved")
         m.step = .questions

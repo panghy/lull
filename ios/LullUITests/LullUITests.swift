@@ -145,6 +145,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
         tap(app, "birthDateChoose")
         tap(app, "feeding.breast")
         tap(app, "babyContinue")
@@ -186,6 +187,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
         tap(app, "birthDateChoose")
         tap(app, "feeding.breast")
         tap(app, "babyContinue")
@@ -222,6 +224,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
         tap(app, "birthDateChoose")
         tap(app, "feeding.breast")
         tap(app, "babyContinue")
@@ -420,6 +423,52 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
     }
 
+    // MARK: Pronoun
+
+    @MainActor func testBabyStepNeedsAPronounAndReturnClosesTheKeyboard() {
+        let app = launchOnboarding()
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika\n")   // Return closes the keyboard
+        XCTAssertEqual(app.keyboards.count, 0, "the keyboard is gone")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        XCTAssertFalse(app.secureTextFields["keyField"].waitForExistence(timeout: 2), "no pronoun: Continue says so and stays")
+        tap(app, "pronoun.they")
+        tap(app, "babyContinue")
+        XCTAssertTrue(app.secureTextFields["keyField"].waitForExistence(timeout: 8))
+    }
+
+    /// The keyboard goes with a tap on the page too, and the chips still work after that.
+    @MainActor func testATapOutsideTheNameFieldClosesTheKeyboardWithoutBlockingChips() {
+        let app = launchOnboarding()
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        XCTAssertGreaterThan(app.keyboards.count, 0)
+        app.staticTexts["Tell me about them"].tap()   // a tap outside the field
+        XCTAssertEqual(app.keyboards.count, 0)
+        tap(app, "pronoun.she")                        // not blocked
+        XCTAssertEqual(app.descendants(matching: .any)["pronoun.she"].firstMatch.isSelected, true)
+        name.tap()
+        app.swipeUp()                                  // a scroll closes it too
+        XCTAssertEqual(app.keyboards.count, 0)
+    }
+
+    @MainActor func testHomeAsksForAPronounOnceAndSettingsChangesIt() {
+        let app = launch(extra: ["LULL_BABY": "1"])
+        XCTAssertTrue(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 10))
+        tap(app, "pronounCard.she")
+        XCTAssertFalse(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 3), "the card goes once chosen")
+        tap(app, "tab.settings")
+        XCTAssertTrue(app.descendants(matching: .any)["settings.pronoun.she"].firstMatch.waitForExistence(timeout: 8))
+        tap(app, "settings.pronoun.he")
+        XCTAssertEqual(app.descendants(matching: .any)["settings.pronoun.he"].firstMatch.isSelected, true)
+    }
+
     // MARK: Home v2
 
     @MainActor func testHomeHasTheTabBarAndNoCueChips() {
@@ -552,6 +601,7 @@ final class LullUITests: XCTestCase {
         let name = onb.textFields["babyName"]
         _ = name.waitForExistence(timeout: 8)
         name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
         tap(onb, "birthDateChoose"); tap(onb, "feeding.breast"); tap(onb, "babyContinue")
         let key = onb.secureTextFields["keyField"]
         _ = key.waitForExistence(timeout: 8)
@@ -597,6 +647,7 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
         tap(app, "birthDateChoose")
         tap(app, "feeding.formula")
         tap(app, "babyContinue")

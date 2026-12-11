@@ -54,6 +54,8 @@ final class AppEnvironment {
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).
             mock.planFlaggedNote = env["LULL_PLAN_NOTE"]
+            // LULL_BABY=1: an account with a baby that has no pronoun yet (Home asks once).
+            if env["LULL_BABY"] == "1" { mock.baby = BabyDTO(id: mock.baby.id, name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"]) }
             api = mock
         } else {
             let s = session
@@ -74,6 +76,11 @@ final class AppEnvironment {
         // The mock build starts with nothing remembered, so each UI test starts from the same Log sheet.
         if isMock { store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.mock.\(UUID().uuidString)") ?? .standard) }
         let n = nudges, r = registrar
+        n.baby = { [store] in store.ref }
+        store.onPronounChanged = { [weak self] in
+            NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
+            self?.rescheduleBackupNudges()
+        }
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }

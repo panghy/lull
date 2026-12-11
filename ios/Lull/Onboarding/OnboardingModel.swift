@@ -12,6 +12,8 @@ struct BabyDraft: Equatable {
     var dueDate: Date
     /// `breast`, `formula`, `solids` (any mix; "both" is breast and formula).
     var feeding: Set<String> = []
+    /// Required: he, she or they.
+    var pronoun: Pronoun?
 
     static let maxAgeMonths = 24
     /// A due date further than this from the birth date is probably a typo.
@@ -39,25 +41,27 @@ struct BabyDraft: Equatable {
 
     func fields(calendar: Calendar) -> BabyFields {
         BabyFields(name: name.trimmingCharacters(in: .whitespacesAndNewlines), birthDate: Self.day(birthDate, calendar: calendar),
-                   dueDate: hasDueDate ? Self.day(dueDate, calendar: calendar) : nil, feedingTypes: feeding.sorted())
+                   dueDate: hasDueDate ? Self.day(dueDate, calendar: calendar) : nil, feedingTypes: feeding.sorted(), pronoun: pronoun)
     }
 
     func validationError(now: Date, calendar phone: Calendar) -> String? {
         let calendar = Self.gregorian(like: phone)
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if n.isEmpty { return "Add his name." }
+        let ref = BabyRef(name: n, pronoun: pronoun ?? .they)
+        if n.isEmpty { return OnboardingText.addName(ref) }
         // The server counts UTF-16 units, not characters: 20 family emoji are 20 characters and over 100 units.
         if n.utf16.count > 100 { return "That name is too long." }
-        if !birthDateChosen { return "Choose his birth date." }
-        if calendar.startOfDay(for: birthDate) > calendar.startOfDay(for: now) { return "His birth date cannot be in the future." }
+        if pronoun == nil { return OnboardingText.choosePronoun }
+        if !birthDateChosen { return OnboardingText.chooseBirthDate(ref) }
+        if calendar.startOfDay(for: birthDate) > calendar.startOfDay(for: now) { return OnboardingText.birthDateInFuture(ref) }
         if let limit = calendar.date(byAdding: .month, value: -Self.maxAgeMonths, to: now), birthDate < limit {
             return "Lull plans for babies up to \(Self.maxAgeMonths) months old."
         }
         if hasDueDate {
             let gap = abs(dueDate.timeIntervalSince(birthDate))
-            if gap > Double(Self.maxDueGapWeeks) * 7 * 86_400 { return "That due date is far from his birth date. Check it." }
+            if gap > Double(Self.maxDueGapWeeks) * 7 * 86_400 { return OnboardingText.dueFar(ref) }
         }
-        if feeding.isEmpty { return "Pick how he is fed." }
+        if feeding.isEmpty { return OnboardingText.pickFed(ref) }
         return nil
     }
 }
@@ -101,7 +105,7 @@ struct BackfillDraft: Equatable {
         return s
     }
 
-    func validationError(now: Date, calendar: Calendar) -> String? {
+    func validationError(now: Date, calendar: Calendar, baby: BabyRef = .they) -> String? {
         let slack: TimeInterval = 5 * 60
         let wakeTime = settled(calendar: calendar).wakeTime
         if includeNight {
@@ -111,7 +115,7 @@ struct BackfillDraft: Equatable {
         let sorted = naps.sorted { $0.start < $1.start }
         for (i, n) in sorted.enumerated() {
             if n.start > now.addingTimeInterval(slack) { return "A nap starts in the future." }
-            if includeNight, n.start < wakeTime { return "A nap starts before he woke up." }
+            if includeNight, n.start < wakeTime { return OnboardingText.napBeforeWake(baby) }
             if n.stillAsleep {
                 if i != sorted.count - 1 { return "Only the last nap can still be going." }
             } else {
@@ -304,6 +308,7 @@ struct BackfillDraft: Equatable {
         if !baby.birthDateChosen, let d = b.birthDate, let date = Self.date(d, calendar: calendar) { baby.birthDate = date }
         if !baby.hasDueDate, let d = b.dueDate, let date = Self.date(d, calendar: calendar) { baby.hasDueDate = true; baby.dueDate = date }
         if baby.feeding.isEmpty, !b.feedingTypes.isEmpty { baby.feeding = Set(b.feedingTypes) }
+        if baby.pronoun == nil, let p = Pronoun(raw: b.pronoun) { baby.pronoun = p }
     }
 
     static func date(_ ymd: String, calendar: Calendar) -> Date? {
@@ -319,7 +324,8 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
-            _ = try await api.updateBaby(baby.fields(calendar: calendar))
+            let saved = try await api.updateBaby(baby.fields(calendar: calendar))
+            if epoch == store.currentEpoch { store.setBaby(saved) }
             await registerDevice()
             step = .key
             return true
@@ -551,7 +557,7 @@ struct BackfillDraft: Equatable {
             backfillWritten = true; store.markBackfillDone(); step = .plan; return true
         }
         if lineConflict { askWhichToKeep = true; return false }
-        if let problem = backfill.validationError(now: now(), calendar: calendar) { error = problem; return false }
+        if let problem = backfill.validationError(now: now(), calendar: calendar, baby: store.ref) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
         let crib: [String: JSONValue] = ["location": "crib"]

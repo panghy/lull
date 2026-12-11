@@ -477,6 +477,13 @@ final class MockAPIClient: APIClient {
         let tomorrow = Self.ymd(clock().addingTimeInterval(86_400))
         if f.birthDate > tomorrow { throw refuse("birthDate: must not be after today") }
         baby.name = name; baby.birthDate = f.birthDate; baby.dueDate = f.dueDate; baby.feedingTypes = Array(Set(f.feedingTypes)).sorted()
+        if let p = f.pronoun { baby.pronoun = p.rawValue }
+        return baby
+    }
+
+    func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO {
+        try gate("baby")
+        baby.pronoun = patch.pronoun.rawValue
         return baby
     }
 

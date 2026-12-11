@@ -45,7 +45,7 @@ import SwiftData
         for id in [Calendar.Identifier.buddhist, .japanese, .persian, .islamicUmmAlQura, .hebrew, .gregorian] {
             var phone = Calendar(identifier: id); phone.timeZone = cal.timeZone
             var d = BabyDraft(now: now, calendar: phone)
-            d.name = "Mika"; d.feeding = ["breast"]; d.birthDate = birth; d.hasDueDate = true; d.dueDate = due
+            d.name = "Mika"; d.feeding = ["breast"]; d.pronoun = .he; d.birthDate = birth; d.hasDueDate = true; d.dueDate = due
             let f = d.fields(calendar: phone)
             XCTAssertEqual(f.birthDate, "2026-09-16", "\(id)")
             XCTAssertEqual(f.dueDate, "2026-09-25", "\(id)")
@@ -292,13 +292,13 @@ import SwiftData
 
     func testBirthDateMustBeChosen() throws {
         var d = BabyDraft(now: now, calendar: cal)
-        d.name = "Mika"; d.feeding = ["breast"]
+        d.name = "Mika"; d.feeding = ["breast"]; d.pronoun = .he
         XCTAssertFalse(d.birthDateChosen)
         XCTAssertEqual(d.validationError(now: now, calendar: cal), "Choose his birth date.")
         d.birthDateChosen = true
         XCTAssertNil(d.validationError(now: now, calendar: cal))
         var e = BabyDraft(now: now, calendar: cal)
-        e.name = "Mika"; e.feeding = ["breast"]; e.birthDate = day(1, 8, month: 10)
+        e.name = "Mika"; e.feeding = ["breast"]; e.pronoun = .he; e.birthDate = day(1, 8, month: 10)
         XCTAssertTrue(e.birthDateChosen, "picking a date counts")
         XCTAssertNil(e.validationError(now: now, calendar: cal))
     }
@@ -314,7 +314,7 @@ import SwiftData
     func testDueDateIsClearedWhenTurnedOff() async throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]
+        m.baby.name = "Mika"; m.baby.birthDate = day(1, 8, month: 10); m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         m.baby.hasDueDate = true; m.baby.dueDate = day(20, 8, month: 10)
         _ = await m.saveBaby()
         XCTAssertEqual(mock.baby.dueDate, "2026-10-20")
@@ -327,7 +327,7 @@ import SwiftData
     func testNameLengthIsCountedLikeTheServerCounts() {
         var d = BabyDraft(now: now, calendar: cal)
         d.name = String(repeating: "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}", count: 20)
-        d.birthDate = day(1, 8, month: 10); d.feeding = ["breast"]
+        d.birthDate = day(1, 8, month: 10); d.feeding = ["breast"]; d.pronoun = .he
         XCTAssertEqual(d.name.count, 20)
         XCTAssertNotNil(d.validationError(now: now, calendar: cal), "over 100 UTF-16 units")
     }
@@ -336,7 +336,7 @@ import SwiftData
         let (store, mock, _) = try makeStore()
         mock.baby = BabyDTO(id: "b", name: "Server Name", birthDate: "2026-10-01", dueDate: nil, feedingTypes: ["formula"])
         let m = makeModel(store: store, mock: mock)
-        m.baby.name = "Typed"; m.baby.feeding = ["breast"]
+        m.baby.name = "Typed"; m.baby.feeding = ["breast"]; m.baby.pronoun = .he
         await m.loadExistingBaby()
         XCTAssertEqual(m.baby.name, "Typed")
         XCTAssertEqual(m.baby.feeding, ["breast"])
