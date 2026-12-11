@@ -58,6 +58,7 @@ targets:
       path: Lull/Resources/Lull.entitlements
       properties:
         aps-environment: development
+        com.apple.developer.usernotifications.time-sensitive: true
         com.apple.developer.applesignin: [Default]
   LullTests:
     type: bundle.unit-test

@@ -15,6 +15,7 @@ import AppIntents
         NightMode.defaults = defaults
     }
     override func tearDown() {
+        NightMode.systemFilter = NightMode.defaultSystemFilter
         NightMode.defaults = saved
         defaults.removePersistentDomain(forName: suite)
     }
@@ -115,5 +116,109 @@ import AppIntents
         XCTAssertEqual(String(localized: LullNightModeFilter.title), "Lull night mode")
         var on = LullNightModeFilter(); on.nightMode = true
         XCTAssertNotNil(on.displayRepresentation)
+    }
+
+    // MARK: The system's own answer corrects a missed call
+
+    func testTheSystemAnswerIsReadAndStored() async {
+        NightMode.setFocus(true) // the call that turned it off was missed
+        NightMode.systemFilter = { false }
+        await NightMode.syncFromSystem()
+        XCTAssertFalse(NightMode.focusIsOn)
+        NightMode.systemFilter = { true }
+        await NightMode.syncFromSystem()
+        XCTAssertTrue(NightMode.focusIsOn)
+    }
+
+    func testAnUnreadableSystemAnswerChangesNothing() async {
+        NightMode.setFocus(true)
+        NightMode.systemFilter = { throw URLError(.unknown) }
+        await NightMode.syncFromSystem()
+        XCTAssertTrue(NightMode.focusIsOn)
+        NightMode.systemFilter = { nil }
+        await NightMode.syncFromSystem()
+        XCTAssertTrue(NightMode.focusIsOn)
+    }
+
+    func testSyncingAnnouncesOnlyARealChange() async {
+        NightMode.setFocus(true)
+        var count = 0
+        let token = NotificationCenter.default.addObserver(forName: NightMode.didChange, object: nil, queue: nil) { _ in count += 1 }
+        NightMode.systemFilter = { true }
+        await NightMode.syncFromSystem()
+        XCTAssertEqual(count, 0, "nothing changed: no re-plan")
+        NightMode.systemFilter = { false }
+        await NightMode.syncFromSystem()
+        XCTAssertEqual(count, 1)
+        NotificationCenter.default.removeObserver(token)
+    }
+
+    // MARK: The Settings row follows a change
+
+    func testTheNowRowFollowsAChange() {
+        let state = NightModeState()
+        XCTAssertFalse(state.isOn)
+        NightMode.setFocus(true)
+        XCTAssertTrue(state.isOn, "no need to reopen Settings")
+        NightMode.override = .off
+        XCTAssertFalse(state.isOn)
+    }
+
+    func testOnePickerChangeAnnouncesOnce() {
+        var count = 0
+        let token = NotificationCenter.default.addObserver(forName: NightMode.didChange, object: nil, queue: nil) { _ in count += 1 }
+        NightMode.override = .on
+        XCTAssertEqual(count, 1)
+        NotificationCenter.default.removeObserver(token)
+    }
+
+    // MARK: At night the alerts that must be seen break through the Focus
+
+    var utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func at(_ h: Int, _ m: Int = 0) -> Date { utc.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: h, minute: m))! }
+
+    func nightPlan() -> PlanDTO {
+        func row(_ id: String, _ kind: String, _ likely: Date, _ g: Gradient?) -> PlanRow {
+            PlanRow(id: id, kind: kind, earliest: likely, likely: likely, latest: likely, gradient: g)
+        }
+        let day = Gradient(mustDownBy: at(14))
+        let night = Gradient(mustDownBy: at(21), shouldWakeBy: at(22), mustWakeBy: at(23))
+        return PlanDTO(rows: [row("nap", "nap", at(13), day), row("bed", "bedtime", at(20), night), row("df", "dream_feed", at(22, 30), nil)],
+                       createdAt: at(11))
+    }
+
+    func requestsByID(night: Bool) -> [String: UNNotificationRequest] {
+        let n = LocalNudges()
+        n.calendar = utc
+        n.nightModeEnabled = { night }
+        return Dictionary(uniqueKeysWithValues: n.requests(plan: nightPlan(), events: [], now: at(12)).map { ($0.identifier, $0) })
+    }
+
+    func testAtNightMustActAlertsAndTheDreamFeedAreTimeSensitiveAndQuiet() {
+        let r = requestsByID(night: true)
+        for id in ["local.bed.down", "local.bed.must", "local.df.dream"] {
+            let c = r[id]?.content
+            XCTAssertEqual(c?.interruptionLevel, .timeSensitive, id)
+            XCTAssertNil(c?.sound, "\(id): quiet")
+        }
+        XCTAssertNil(r["local.bed.should"], "an alert that only asks for attention waits at night")
+    }
+
+    func testByDayNothingChanges() {
+        let r = requestsByID(night: false)
+        XCTAssertEqual(r["local.nap.down"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertNotNil(r["local.nap.down"]?.content.sound)
+        XCTAssertEqual(r["local.bed.should"]?.content.interruptionLevel, .active)
+        XCTAssertEqual(r["local.df.dream"]?.content.interruptionLevel, .active)
+        // and a must-act alert in the daytime with night mode on stays loud
+        let day = requestsByID(night: true)
+        XCTAssertEqual(day["local.nap.down"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertNotNil(day["local.nap.down"]?.content.sound)
+    }
+
+    func testTheAppIsAllowedToSendTimeSensitiveAlerts() throws {
+        let path = #filePath.replacingOccurrences(of: "LullTests/NightModeTests.swift", with: "Lull/Resources/Lull.entitlements")
+        let plist = try XCTUnwrap(NSDictionary(contentsOfFile: path))
+        XCTAssertEqual(plist["com.apple.developer.usernotifications.time-sensitive"] as? Bool, true)
     }
 }

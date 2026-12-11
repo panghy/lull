@@ -119,7 +119,9 @@ final class LocalNudges {
             let c = UNMutableNotificationContent()
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
-            c.interruptionLevel = isNightPoint ? .passive : (p.act ? .timeSensitive : .active)
+            // At night the alerts that remain (must act, dream feed) still break through the Sleep Focus, without a sound:
+            // a passive alert would wait in Notification Center and the parent would never see "Wake him now".
+            c.interruptionLevel = isNightPoint ? .timeSensitive : (p.act ? .timeSensitive : .active)
             c.sound = isNightPoint ? nil : .default
             let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: p.date)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
