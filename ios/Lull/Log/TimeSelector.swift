@@ -52,25 +52,34 @@ struct TimeSelection: Equatable {
     var canAdd: Bool { now.timeIntervalSince(value) >= 30 }
     var canSubtract: Bool { earliest.map { value.timeIntervalSince($0) >= 30 } ?? true }
 
-    mutating func nudge(_ minutes: Int) {
+    /// Moves by `minutes`. Returns false when nothing moved (at the cap, or at the earliest time): a held button stops there.
+    @discardableResult
+    mutating func nudge(_ minutes: Int) -> Bool {
+        let before = value
         let target = value.addingTimeInterval(Double(minutes) * 60)
         limitHit = false
-        set(target)
+        set(target, moving: minutes)
+        return value != before
     }
 
     mutating func setNow() { value = now; limitHit = false }
 
     /// A pick on the wheel.
-    mutating func pick(_ d: Date) { limitHit = false; set(d) }
+    mutating func pick(_ d: Date) { limitHit = false; set(d, moving: 1) }
 
-    private mutating func set(_ d: Date) {
-        if d > now { value = now; limitHit = true; return }
+    /// `moving` is the direction of the change: only a step or pick that goes later than now says "can't be later".
+    private mutating func set(_ d: Date, moving: Int) {
+        if d > now { value = now; limitHit = moving > 0; return }
         if let earliest, d < earliest { value = earliest; return }
         value = d
     }
 
     /// What the wheel offers: up to now, and not before `earliest`.
-    var wheelRange: ClosedRange<Date> { (earliest ?? .distantPast)...now }
+    /// An earliest later than now (a phone with a clock ahead) would make the range invalid, so it is held at now.
+    var wheelRange: ClosedRange<Date> { min(earliest ?? .distantPast, now)...now }
+
+    /// The cap note lasts a few seconds: a later redraw drops it.
+    static func limitNoteVisible(hitAt: Date?, now: Date) -> Bool { hitAt.map { now.timeIntervalSince($0) < 20 } ?? false }
 
     /// Seconds between repeats while a nudge button is held: starts at 0.30 s and speeds up to 0.05 s.
     static func repeatInterval(afterRepeats n: Int) -> Double { max(0.05, 0.30 - 0.025 * Double(n)) }
@@ -89,56 +98,88 @@ struct TimeSelector: View {
     /// Accessibility id prefix: `<id>.readout`, `<id>.minus5`, `<id>.minus1`, `<id>.now`, `<id>.plus1`, `<id>.plus5`, `<id>.hint`.
     var id: String = "time"
 
-    @State private var limitNote = false
+    @State private var limitAt: Date?
     @State private var wheelOpen = false
     @State private var wheelValue = Date()
 
-    private var selection: TimeSelection { TimeSelection(value: date, now: now(), earliest: earliest, limitHit: limitNote) }
+    /// "When" for an instant (diaper, bottle, note), "Fell asleep" for a sleep, "Started" for a feed with an end.
+    static func startLabel(type: String) -> String {
+        switch type {
+        case EventKind.sleep: "Fell asleep"
+        case EventKind.breast: "Started"
+        default: "When"
+        }
+    }
+
+    /// What VoiceOver says for a nudge button.
+    static func spokenStep(_ minutes: Int) -> String {
+        let n = abs(minutes)
+        return "\(n) minute\(n == 1 ? "" : "s") \(minutes < 0 ? "earlier" : "later")"
+    }
+
+    private func selection(at t: Date) -> TimeSelection {
+        TimeSelection(value: date, now: t, earliest: earliest, limitHit: TimeSelection.limitNoteVisible(hitAt: limitAt, now: t))
+    }
 
     var body: some View {
-        let s = selection
-        VStack(spacing: 10) {
-            Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let day = s.dayLabel { Text(day).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.sun) }
-                        Text(s.readout).font(Theme.display(34, weight: .semibold)).foregroundStyle(Theme.text)
-                            .accessibilityIdentifier("\(id).readout")
-                        Spacer(minLength: 4)
-                        Text(s.hint).font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
-                            .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
-                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+        // Redrawn every 30 s, so the hint and the + buttons follow the clock in a sheet that stays open.
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            let s = selection(at: now())
+            VStack(spacing: 10) {
+                Button { wheelValue = min(date, now()); wheelOpen = true } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+                            Spacer(minLength: 4)
+                            Text(s.hint).font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
+                                .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if let day = s.dayLabel { Text(day).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.sun) }
+                            Text(s.readout).font(Theme.display(34, weight: .semibold)).foregroundStyle(Theme.text)
+                                .lineLimit(1).minimumScaleFactor(0.7).accessibilityIdentifier("\(id).readout")
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
+                .accessibilityHint("Opens a wheel to pick a time. Swipe up or down to change it by a minute.")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: _ = nudge(1)
+                    case .decrement: _ = nudge(-1)
+                    @unknown default: break
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
-            .accessibilityHint("Opens a wheel to pick a time")
-            .accessibilityIdentifier("\(id).open")
+                .accessibilityIdentifier("\(id).open")
 
-            HStack(spacing: 8) {
-                NudgeButton(title: "−5", enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
-                NudgeButton(title: "−1", enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
-                Button { var x = selection; x.setNow(); apply(x) } label: { Text("Now").frame(maxWidth: .infinity) }
-                    .buttonStyle(NudgeStyle(highlight: !s.canAdd)).accessibilityIdentifier("\(id).now")
-                NudgeButton(title: "+1", enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
-                NudgeButton(title: "+5", enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                HStack(spacing: 8) {
+                    NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
+                    NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
+                    Button { var x = selection(at: now()); x.setNow(); apply(x) } label: { Text("Now").frame(maxWidth: .infinity) }
+                        .buttonStyle(NudgeStyle(highlight: !s.canAdd)).accessibilityIdentifier("\(id).now")
+                    NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
+                    NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                }
             }
         }
         .sheet(isPresented: $wheelOpen) { wheelSheet }
     }
 
-    private func nudge(_ minutes: Int) { var x = selection; x.nudge(minutes); apply(x) }
-    private func apply(_ x: TimeSelection) { date = x.value; limitNote = x.limitHit }
+    /// One step. False when nothing moved, which stops a held button.
+    @discardableResult
+    private func nudge(_ minutes: Int) -> Bool { var x = selection(at: now()); let moved = x.nudge(minutes); apply(x); return moved }
+    private func apply(_ x: TimeSelection) { date = x.value; limitAt = x.limitHit ? now() : nil }
 
     private var wheelSheet: some View {
-        let range = selection.wheelRange
+        let range = selection(at: now()).wheelRange
         return NavigationStack {
             VStack(spacing: 8) {
                 DatePicker("", selection: $wheelValue, in: range, displayedComponents: [.date, .hourAndMinute])
@@ -150,7 +191,7 @@ struct TimeSelector: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { wheelOpen = false } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { var x = selection; x.pick(wheelValue); apply(x); wheelOpen = false }.accessibilityIdentifier("\(id).wheelDone")
+                    Button("Done") { var x = selection(at: now()); x.pick(wheelValue); apply(x); wheelOpen = false }.accessibilityIdentifier("\(id).wheelDone")
                 }
             }
         }
@@ -173,13 +214,18 @@ struct NudgeStyle: ButtonStyle {
     }
 }
 
-/// A nudge button: one press moves once; holding it repeats, faster the longer it is held.
+/// A nudge button: a short press moves once; holding it repeats, faster the longer it is held, until the finger lifts, the view goes
+/// away, or a step moves nothing (the cap, or the earliest time).
 struct NudgeButton: View {
     let title: String
+    let spoken: String
     let enabled: Bool
     let id: String
-    let action: () -> Void
+    /// One step; false when nothing moved.
+    let action: () -> Bool
     @State private var holding: Task<Void, Never>?
+    @State private var pressed = false
+    @State private var repeated = false
 
     var body: some View {
         Text(title).frame(maxWidth: .infinity)
@@ -189,25 +235,34 @@ struct NudgeButton: View {
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
             .contentShape(Rectangle())
-            .onTapGesture { if enabled { action() } }
-            .onLongPressGesture(minimumDuration: 0.4, maximumDistance: 40, perform: {}, onPressingChanged: { pressing in
-                holding?.cancel(); holding = nil
-                guard pressing, enabled else { return }
-                holding = Task {
-                    try? await Task.sleep(for: .seconds(0.4))
-                    var n = 0
-                    while !Task.isCancelled {
-                        action()
-                        try? await Task.sleep(for: .seconds(TimeSelection.repeatInterval(afterRepeats: n)))
-                        n += 1
-                    }
-                }
-            })
+            // A drag with no minimum distance lasts as long as the finger is down (a long press would end at its duration).
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in if !pressed { pressed = true; repeated = false; startHold() } }
+                .onEnded { _ in
+                    holding?.cancel(); holding = nil
+                    if !repeated, enabled { _ = action() } // a short press: one step
+                    pressed = false
+                })
+            .onDisappear { holding?.cancel(); holding = nil; pressed = false }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title.replacingOccurrences(of: "−", with: "minus ").replacingOccurrences(of: "+", with: "plus ") + " minutes")
+            .accessibilityLabel(spoken)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if enabled { action() } }
+            .accessibilityAction { if enabled { _ = action() } }
             .accessibilityIdentifier(id)
-            .opacity(enabled ? 1 : 0.9)
+            .disabled(!enabled)
+    }
+
+    private func startHold() {
+        guard enabled else { return }
+        holding = Task {
+            try? await Task.sleep(for: .seconds(0.4))
+            var n = 0
+            while !Task.isCancelled {
+                repeated = true
+                if !action() { break }
+                try? await Task.sleep(for: .seconds(TimeSelection.repeatInterval(afterRepeats: n)))
+                n += 1
+            }
+        }
     }
 }

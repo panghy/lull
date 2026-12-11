@@ -30,6 +30,12 @@ struct EventDraft: Equatable {
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
 
+    /// Moves the start. An end that would then be before the start goes along with it.
+    mutating func moveStart(to d: Date) {
+        start = d
+        if let e = end, e < d { end = d }
+    }
+
     /// The payload the server stores: typed fields (`offeredMl` is a number), not strings.
     /// Fields the form does not edit stay as they were.
     var payload: [String: JSONValue] {
@@ -107,7 +113,8 @@ struct EventForm: View {
             }
             fields
             Section {
-                TimeSelector(label: draft.type == EventKind.sleep ? "Fell asleep" : "Started", date: $draft.start, now: { now }, id: "start")
+                TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
+                             date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start")
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             if draft.hasEnd {
                 Section {

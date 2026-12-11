@@ -112,4 +112,84 @@ import XCTest
         XCTAssertLessThan(TimeSelection.repeatInterval(afterRepeats: 10), TimeSelection.repeatInterval(afterRepeats: 0))
         XCTAssertGreaterThanOrEqual(TimeSelection.repeatInterval(afterRepeats: 100), 0.05)
     }
+
+    // MARK: Review fixes
+
+    func testTheWheelRangeIsValidWhenTheEarliestIsInTheFuture() {
+        // an event from a phone whose clock is ahead: its start is later than this phone's now
+        let s = sel(t(14, 40), earliest: t(15, 30))
+        let r = s.wheelRange
+        XCTAssertLessThanOrEqual(r.lowerBound, r.upperBound, "an invalid range would stop the app")
+        XCTAssertEqual(r.upperBound, now)
+    }
+
+    func testMovingDownFromAFutureValueIsNotACapMessage() {
+        var s = sel(t(15, 30))
+        s.nudge(-1)
+        XCTAssertEqual(s.value, now, "still later than now: stops at now")
+        XCTAssertFalse(s.limitHit, "a minus press is not the + limit")
+        s.nudge(5)
+        XCTAssertTrue(s.limitHit)
+    }
+
+    func testAStepThatChangesNothingSaysSo() {
+        var s = sel(now)
+        XCTAssertFalse(s.nudge(5), "at the cap: nothing moved")
+        var e = sel(t(14, 30), earliest: t(14, 30))
+        XCTAssertFalse(e.nudge(-1))
+        var m = sel(t(14, 30))
+        XCTAssertTrue(m.nudge(-1))
+    }
+
+    func testTheCapNoteFadesWithTime() {
+        var s = sel(t(14, 40))
+        s.nudge(5); s.nudge(5); s.nudge(5)
+        XCTAssertTrue(s.limitHit)
+        XCTAssertTrue(TimeSelection.limitNoteVisible(hitAt: now, now: now.addingTimeInterval(10)))
+        XCTAssertFalse(TimeSelection.limitNoteVisible(hitAt: now, now: now.addingTimeInterval(30)), "gone on a later redraw")
+        XCTAssertFalse(TimeSelection.limitNoteVisible(hitAt: nil, now: now))
+    }
+
+    func testMovingTheStartPastTheEndMovesTheEnd() {
+        var d = EventDraft(now: t(14, 40))
+        d.type = EventKind.sleep
+        d.start = t(14, 0); d.end = t(14, 30)
+        d.moveStart(to: t(14, 20))
+        XCTAssertEqual(d.end, t(14, 30), "still after the start: untouched")
+        d.moveStart(to: t(14, 45))
+        XCTAssertEqual(d.end, t(14, 45), "the end goes along")
+        var open = EventDraft(now: t(14, 40)); open.start = t(14, 0)
+        open.moveStart(to: t(14, 10))
+        XCTAssertNil(open.end)
+    }
+
+    func testANapEndGoesAlongWithItsStart() {
+        let mock = MockAPIClient(clock: { self.t(14, 50) }, seed: false)
+        let container = try! LullSchema.container(inMemory: true)
+        let session = SessionStore(useKeychain: false); session.token = "t"
+        let store = AppStore(api: mock, context: container.mainContext, session: session, clock: { self.t(14, 50) }, calendar: cal)
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.t(14, 50) }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() })
+        m.addNap()
+        let id = m.backfill.naps[0].id
+        m.setNapStart(id, t(13, 0)); m.setNapEnd(id, t(13, 30))
+        m.setNapStart(id, t(13, 50))
+        XCTAssertEqual(m.nap(id)?.end, t(13, 50))
+    }
+
+    func testTheLabelIsWhenForAnInstant() {
+        XCTAssertEqual(TimeSelector.startLabel(type: EventKind.diaper), "When")
+        XCTAssertEqual(TimeSelector.startLabel(type: EventKind.bottle), "When")
+        XCTAssertEqual(TimeSelector.startLabel(type: EventKind.note), "When")
+        XCTAssertEqual(TimeSelector.startLabel(type: EventKind.sleep), "Fell asleep")
+        XCTAssertEqual(TimeSelector.startLabel(type: EventKind.breast), "Started")
+    }
+
+    func testTheButtonsAreReadAsEarlierAndLater() {
+        XCTAssertEqual(TimeSelector.spokenStep(-5), "5 minutes earlier")
+        XCTAssertEqual(TimeSelector.spokenStep(-1), "1 minute earlier")
+        XCTAssertEqual(TimeSelector.spokenStep(1), "1 minute later")
+        XCTAssertEqual(TimeSelector.spokenStep(5), "5 minutes later")
+    }
 }

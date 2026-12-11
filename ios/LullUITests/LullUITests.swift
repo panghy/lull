@@ -235,6 +235,22 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["backfillText"].waitForExistence(timeout: 2), "a time was entered: the box is gone")
     }
 
+    /// Holding a nudge button repeats it (it is one of the things the selector is for).
+    @MainActor func testHoldingANudgeButtonRepeats() {
+        let app = launch()
+        tap(app, "logButton")
+        tap(app, "type.diaper")
+        let hint = app.staticTexts["start.hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        app.descendants(matching: .any)["start.minus1"].firstMatch.press(forDuration: 2.5)
+        let minutes = Int(hint.label.split(separator: " ").first ?? "") ?? 0
+        XCTAssertGreaterThanOrEqual(minutes, 4, "a 2.5 s hold gave several steps: \(hint.label)")
+        // and it stopped when the finger lifted
+        let after = hint.label
+        sleep(1)
+        XCTAssertEqual(hint.label, after)
+    }
+
     /// The selector in the Log sheet: nudges, the wheel, the cap at now.
     @MainActor func testTimeSelectorNudgesAndStopsAtNow() {
         let app = launch()
@@ -281,6 +297,31 @@ final class LullUITests: XCTestCase {
         tap(app, "start.wheelDone")
         for _ in 0..<36 { tap(app, "start.minus5") }
         shot(app, "time-5-three-hours-back")
+        app.terminate()
+        // yesterday, and the onboarding today step (the cases the review asked to see)
+        let late = launch(now: "2026-12-08T00:30")
+        tap(late, "logButton"); tap(late, "type.sleep")
+        for _ in 0..<12 { tap(late, "start.minus5") }
+        shot(late, "time-6-yesterday")
+        late.terminate()
+        let onb = launchOnboarding()
+        tap(onb, "mockSignIn")
+        let name = onb.textFields["babyName"]
+        _ = name.waitForExistence(timeout: 8)
+        name.tap(); name.typeText("Mika")
+        tap(onb, "birthDateChoose"); tap(onb, "feeding.breast"); tap(onb, "babyContinue")
+        let key = onb.secureTextFields["keyField"]
+        _ = key.waitForExistence(timeout: 8)
+        key.tap(); key.typeText("sk-or-v1-abcdef123456"); tap(onb, "keyCheck")
+        tap(onb, "modelContinue")
+        var n = 0
+        while !onb.descendants(matching: .any)["backfillTitle"].exists && n < 8 {
+            let option = onb.descendants(matching: .any)["q.option.0"].firstMatch
+            if option.waitForExistence(timeout: 4) { option.tap() }
+            n += 1
+        }
+        _ = onb.descendants(matching: .any)["backfillTitle"].waitForExistence(timeout: 8)
+        shot(onb, "time-7-onboarding-today")
     }
 
     @MainActor func testOnboardingWithNoPlannerYetStillReachesHome() {
