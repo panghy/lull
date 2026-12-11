@@ -270,8 +270,11 @@ struct NudgeButton: View {
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($pressing) { _, state, _ in state = true }
                 .onEnded { value in
+                    // stop first: whatever else happens below, no step follows the lift
+                    let wasRepeating = repeater.repeated
+                    repeater.stop()
                     // a short press counts when the finger lifts on the button
-                    if !repeater.repeated, enabled, CGRect(origin: .zero, size: size).contains(value.location) { _ = action() }
+                    if !wasRepeating, enabled, CGRect(origin: .zero, size: size).contains(value.location) { _ = action() }
                 })
             .onChange(of: pressing) { _, down in
                 if down, enabled { repeater.start(action) } else { repeater.stop() }
