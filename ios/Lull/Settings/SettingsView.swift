@@ -41,6 +41,7 @@ final class SettingsModel {
         catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
     var connector: OpenRouterConnector = .system
+    static let focusAlertsNote = "To get Lull's alerts during Sleep Focus, allow Lull in Settings → Focus → Sleep → Apps."
     static let connectNote = "Connecting makes a new key at OpenRouter. The old key stays valid there until you delete it at openrouter.ai/keys."
 
     /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
@@ -91,7 +92,8 @@ struct SettingsView: View {
     @State private var model: SettingsModel
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("nightMode") private var nightMode = false
+    @State private var nightOverride = NightMode.override
+    @State private var nightNow = NightModeState()
     @State private var newKey = ""
     @State private var customModel = ""
     @State private var confirmDelete = false
@@ -142,8 +144,15 @@ struct SettingsView: View {
                     } else { ProgressView() }
                 }
                 Section("Night") {
-                    Toggle("Night mode", isOn: $nightMode).accessibilityIdentifier("nightMode")
-                        .onChange(of: nightMode) { _, _ in AppEnvironment.shared.rescheduleBackupNudges() }
+                    Picker("Night mode", selection: $nightOverride) {
+                        ForEach(NightMode.Override.allCases) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("nightMode")
+                    // One change, one announcement: the app re-plans its backup alerts when it hears it.
+                    .onChange(of: nightOverride) { _, new in NightMode.override = new }
+                    LabeledContent("Now", value: nightNow.isOn ? "On" : "Off").accessibilityIdentifier("nightModeNow")
+                    Text("To follow the Sleep Focus: open the Settings app, then Focus, Sleep, Focus Filters, Add Filter, Lull night mode, and turn Night mode on. Lull then follows Sleep Focus; opening Lull updates it.")
+                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    Text(SettingsModel.focusAlertsNote).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                     // The server does not know this setting yet, so it only covers the alerts this phone schedules itself.
                     Text("When the plan could not be refreshed, this phone's backup alerts at night are only the must-act ones and the dream feed, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }

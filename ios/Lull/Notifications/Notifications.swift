@@ -27,7 +27,7 @@ enum NotificationSetup {
 
     static func requestPermission() async -> Bool {
         (try? await UNUserNotificationCenter.current()
-            .requestAuthorization(options: [.alert, .sound, .badge, .timeSensitive])) ?? false
+            .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 }
 
@@ -55,7 +55,7 @@ final class SystemNudgeCenter: NudgeCenter {
 final class LocalNudges {
     static let prefix = "local."
     let center: NudgeCenter
-    var nightModeEnabled: () -> Bool = { UserDefaults.standard.bool(forKey: "nightMode") }
+    var nightModeEnabled: () -> Bool = { NightMode.isOn }
     var calendar = Calendar.current
     /// Ids this object added and has not removed since. Removed by id, so nothing depends on the async read.
     private var scheduledIDs: Set<String> = []
@@ -119,7 +119,9 @@ final class LocalNudges {
             let c = UNMutableNotificationContent()
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
-            c.interruptionLevel = isNightPoint ? .passive : (p.act ? .timeSensitive : .active)
+            // Always .active, never time-sensitive. At night the alerts that remain (must act, dream feed) are active, not passive,
+            // so they come through when the parent has allowed Lull in the Sleep Focus; a passive one would wait in Notification Center.
+            c.interruptionLevel = .active
             c.sound = isNightPoint ? nil : .default
             let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: p.date)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
