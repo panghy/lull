@@ -308,6 +308,21 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
     }
 
+    @MainActor func testFeedingOpensOnTheKindUsedLast() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "the first time: Breast")
+        tap(app, "logCancel")
+        tap(app, "logButton"); tap(app, "tile.feed")
+        app.buttons["Bottle"].firstMatch.tap()
+        tap(app, "bottle.save")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.staticTexts["ml.value"].waitForExistence(timeout: 5), "Feeding opens on Bottle, as it was used last")
+        app.buttons["Breast"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "and Breast is one tap away")
+    }
+
     @MainActor func testBreastTimerFromFeedingSwitchPauseAndDone() {
         let app = launch()
         tap(app, "btn.feeding")

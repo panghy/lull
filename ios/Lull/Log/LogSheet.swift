@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The + sheet (the tiles: Feed, Sleep, Diaper, last used first) and the entries behind them. The big Feeding button opens the
-/// Feed entry directly, on Breast. Nothing is logged until a side is tapped or Save is pressed (a diaper saves on its tap).
+/// Feed entry directly, on the kind used last. Nothing is logged until a side is tapped or Save is pressed (a diaper saves on its tap).
 struct LogSheet: View {
     @Bindable var store: AppStore
     enum Route: Hashable { case tiles, feed, sleep, diaper }
@@ -9,11 +9,10 @@ struct LogSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var route: Route
     /// The first open of the Feed entry from the + tile: on the kind used last. From Feeding: on Breast.
-    @State private var breastFirst: Bool
 
-    init(store: AppStore, startRoute: Route = .tiles, breastFirst: Bool = false) {
+    init(store: AppStore, startRoute: Route = .tiles) {
         self.store = store; self.startRoute = startRoute
-        _route = State(initialValue: startRoute); _breastFirst = State(initialValue: breastFirst)
+        _route = State(initialValue: startRoute)
     }
 
     var body: some View {
@@ -21,7 +20,7 @@ struct LogSheet: View {
             Group {
                 switch route {
                 case .tiles: tiles
-                case .feed: FeedEntry(store: store, breastFirst: breastFirst, close: { dismiss() })
+                case .feed: FeedEntry(store: store, close: { dismiss() })
                 case .sleep: SleepEntry(store: store, close: { dismiss() })
                 case .diaper: DiaperEntry(store: store, close: { dismiss() })
                 }
@@ -70,7 +69,7 @@ struct LogSheet: View {
 
     private func open(_ t: LogPrefs.Tile) {
         switch t {
-        case .feed: breastFirst = store.feed != nil; route = .feed
+        case .feed: route = .feed
         case .sleep: route = .sleep
         case .diaper: route = .diaper
         }
@@ -120,7 +119,6 @@ struct BigAction: View {
 
 struct FeedEntry: View {
     @Bindable var store: AppStore
-    let breastFirst: Bool
     let close: () -> Void
     @State private var kind: LogPrefs.FeedKind
     @State private var past = false
@@ -132,9 +130,9 @@ struct FeedEntry: View {
     @State private var unfinished = false
     @State private var offered: Int
 
-    init(store: AppStore, breastFirst: Bool, close: @escaping () -> Void) {
-        self.store = store; self.breastFirst = breastFirst; self.close = close
-        _kind = State(initialValue: breastFirst || store.feed != nil ? .breast : store.prefs.feedKind)
+    init(store: AppStore, close: @escaping () -> Void) {
+        self.store = store; self.close = close
+        _kind = State(initialValue: LogPrefs.openingKind(feedRunning: store.feed != nil, last: store.prefs.feedKind))
         _start = State(initialValue: store.now); _end = State(initialValue: store.now)
         _ml = State(initialValue: store.prefs.lastMl); _milk = State(initialValue: store.prefs.lastMilk)
         _offered = State(initialValue: store.prefs.lastMl)

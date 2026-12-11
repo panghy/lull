@@ -7,6 +7,9 @@ import Foundation
     enum FeedKind: String { case breast, bottle }
     enum Tile: String, CaseIterable { case feed, sleep, diaper }
 
+    /// The kind the Feed entry opens on, from Feeding or from the Feed tile: the kind used last, but a running timer always shows.
+    static func openingKind(feedRunning: Bool, last: FeedKind) -> FeedKind { feedRunning ? .breast : last }
+
     @ObservationIgnored let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 

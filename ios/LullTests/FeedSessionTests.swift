@@ -156,6 +156,15 @@ import SwiftData
         XCTAssertEqual(store.prefs.feedKind, .breast)
     }
 
+    func testTheFeedEntryOpensOnTheKindUsedLastFromBothWays() throws {
+        let (store, _, _) = try makeStore()
+        XCTAssertEqual(LogPrefs.openingKind(feedRunning: false, last: store.prefs.feedKind), .breast, "the first time")
+        store.logBottle(ml: 90, milk: "formula", offered: nil, at: clockNow)
+        XCTAssertEqual(LogPrefs.openingKind(feedRunning: false, last: store.prefs.feedKind), .bottle,
+                       "Feeding and the Feed tile both open on Bottle when it was used last")
+        XCTAssertEqual(LogPrefs.openingKind(feedRunning: true, last: .bottle), .breast, "a running timer is always shown")
+    }
+
     func testTheTilesPutTheLastUsedTypeFirst() throws {
         let (store, _, _) = try makeStore()
         XCTAssertEqual(store.prefs.tileOrder, [.feed, .sleep, .diaper])

@@ -27,7 +27,7 @@ struct RootView: View {
         .sheet(item: $sheet) { s in
             switch s {
             case .log: LogSheet(store: store).presentationDetents([.large])
-            case .feed: LogSheet(store: store, startRoute: .feed, breastFirst: true).presentationDetents([.large])
+            case .feed: LogSheet(store: store, startRoute: .feed).presentationDetents([.large])
             case .asleep: AsleepConfirmSheet(store: store)
             case .awake:
                 if let s = store.home.openSleep { AwakeConfirmSheet(store: store, sleep: s) }
