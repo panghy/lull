@@ -15,17 +15,22 @@ struct RootView: View {
         #endif
     }
 
-    enum Sheet: String, Identifiable { case log, chat, settings, list; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case log, feed, asleep, awake, chat, settings, list; var id: String { rawValue } }
 
     var body: some View {
         ZStack {
             Backdrop()
-            HomeView(store: store, openLog: { sheet = .log }, openChat: { sheet = .chat },
+            HomeView(store: store, openLog: { sheet = .log }, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
+                     openAwake: { sheet = .awake }, openChat: { sheet = .chat },
                      openSettings: { sheet = .settings }, openLogList: { sheet = .list })
         }
         .sheet(item: $sheet) { s in
             switch s {
             case .log: LogSheet(store: store).presentationDetents([.large])
+            case .feed: LogSheet(store: store, startRoute: .feed, breastFirst: true).presentationDetents([.large])
+            case .asleep: AsleepConfirmSheet(store: store)
+            case .awake:
+                if let s = store.home.openSleep { AwakeConfirmSheet(store: store, sleep: s) }
             case .chat: ChatView(store: store)
             case .settings: SettingsView(api: store.api, onSignOut: onSignOut)
             case .list: LogListView(store: store)

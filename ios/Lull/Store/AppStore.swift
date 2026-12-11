@@ -77,6 +77,13 @@ final class AppStore {
         loadCache()
     }
 
+    /// Pause state of running breast feeds (local only: the server has no pause), by event id.
+    var feedPauses: [String: FeedPause] = [:]
+    /// What the Log sheet remembers (last kind, amount, place, tile order).
+    var prefs = LogPrefs()
+    /// "Diaper saved · Undo": the last quick entry, for a few seconds.
+    var lastSaved: SavedLine?
+
     var now: Date { clock() }
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
     private var signedIn: Bool { session.token != nil }
@@ -118,6 +125,7 @@ final class AppStore {
         onboardingPending = blob("onboardingPending", Bool.self) ?? false
         onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
         notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
+        feedPauses = blob("feedPauses", [String: FeedPause].self) ?? [:]
         plan = blob("plan", PlanDTO.self)
         basePlan = blob("basePlan", PlanDTO.self) ?? plan
         answered = blob("answered", [String].self) ?? []
@@ -161,11 +169,11 @@ final class AppStore {
         return (try? context.fetch(d))?.first
     }
 
-    private func blob<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
+    func blob<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
         blobRow(key).flatMap { try? LullJSON.decoder.decode(T.self, from: $0.data) }
     }
 
-    private func saveBlob<T: Encodable>(_ key: String, _ value: T?) {
+    func saveBlob<T: Encodable>(_ key: String, _ value: T?) {
         let existing = blobRow(key)
         guard let value, let data = try? LullJSON.encoder.encode(value) else {
             if let existing { context.delete(existing) }
@@ -991,6 +999,7 @@ final class AppStore {
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
+        feedPauses = [:]; lastSaved = nil
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
     }
 }
