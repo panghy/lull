@@ -65,7 +65,8 @@ import SwiftData
         XCTAssertEqual(q["code_challenge"], "CH")
         XCTAssertEqual(q["code_challenge_method"], "S256")
         XCTAssertEqual(q["state"], "ST")
-        XCTAssertEqual(q.count, 4)
+        XCTAssertEqual(q["key_label"], "Lull", "the parent can tell this key from the others at OpenRouter")
+        XCTAssertEqual(q.count, 5)
     }
 
     // MARK: The callback
@@ -261,5 +262,113 @@ import SwiftData
         s.connector = connector(web: approving())
         await s.connectOpenRouter()
         XCTAssertNotNil(s.error)
+    }
+
+    // MARK: A save that fails after Connect keeps the key in memory
+
+    func testASaveThatFailsKeepsTheKeyAndRetriesWithoutANewSignIn() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-kept"}"#) }
+        var signIns = 0
+        m.connector = connector { url, scheme in signIns += 1; return try await self.approving()(url, scheme) }
+        mock.failOnce["key"] = .offline
+        let first = await m.connectOpenRouter()
+        XCTAssertFalse(first)
+        XCTAssertTrue(m.hasUnsavedConnectedKey)
+        XCTAssertNotNil(m.error)
+        XCTAssertEqual(m.step, .key)
+        let retried = await m.retryConnectedKeySave()
+        XCTAssertTrue(retried)
+        XCTAssertEqual(signIns, 1, "no second sign-in")
+        XCTAssertEqual(mock.keyReceived, "sk-or-v1-kept")
+        XCTAssertFalse(m.hasUnsavedConnectedKey)
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testAKeyTheServerRefusesIsDroppedNotKept() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"not-an-or-key"}"#) }
+        m.connector = connector(web: approving())
+        _ = await m.connectOpenRouter()
+        XCTAssertFalse(m.hasUnsavedConnectedKey, "a refused key is not offered again")
+    }
+
+    func testTheKeptKeyIsDroppedOnSignOutAndWhenLeavingTheStep() async throws {
+        let (store, mock) = try makeStore()
+        let m = onboarding(store, mock)
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-kept"}"#) }
+        m.connector = connector(web: approving())
+        mock.failOnce["key"] = .server(503, #"{"error":{"code":"openrouter_unavailable"}}"#)
+        _ = await m.connectOpenRouter()
+        XCTAssertTrue(m.hasUnsavedConnectedKey)
+        m.back()
+        XCTAssertFalse(m.hasUnsavedConnectedKey, "going to another step forgets it")
+    }
+
+    func testSettingsKeepsTheKeyAndRetries() async throws {
+        let (_, mock) = try makeStore()
+        HTTPStub.respond = { _, _ in (200, #"{"key":"sk-or-v1-new"}"#) }
+        let s = SettingsModel(api: mock)
+        var signIns = 0
+        s.connector = connector { url, scheme in signIns += 1; return try await self.approving()(url, scheme) }
+        mock.failOnce["key"] = .server(503, #"{"error":{"code":"openrouter_unavailable"}}"#)
+        await s.connectOpenRouter()
+        XCTAssertTrue(s.hasUnsavedConnectedKey)
+        await s.retryConnectedKeySave()
+        XCTAssertEqual(signIns, 1)
+        XCTAssertEqual(mock.keyReceived, "sk-or-v1-new")
+        XCTAssertFalse(s.hasUnsavedConnectedKey); XCTAssertNil(s.error)
+    }
+
+    func testSettingsSaysThatTheOldKeyStaysAtOpenRouter() {
+        XCTAssertTrue(SettingsModel.connectNote.contains("old key"))
+        XCTAssertTrue(SettingsModel.connectNote.contains("openrouter.ai/keys"))
+    }
+
+    // MARK: Settings tells failures apart
+
+    func testSettingsErrorsAreAccurate() async throws {
+        let cases: [(APIError, String)] = [
+            (.offline, "reach"),
+            (.server(503, #"{"error":{"code":"openrouter_unavailable"}}"#), "OpenRouter"),
+            (.server(503, #"{"error":{"code":"encryption_unavailable"}}"#), "setup"),
+            (.server(400, #"{"error":{"code":"invalid_key"}}"#), "not accepted"),
+            (.server(500, "boom"), "try again"),
+        ]
+        var seen: Set<String> = []
+        for (failure, word) in cases {
+            let (_, mock) = try makeStore()
+            let s = SettingsModel(api: mock)
+            mock.failOnce["key"] = failure
+            await s.setKey("sk-or-v1-abc")
+            let message = try XCTUnwrap(s.error, "\(failure)")
+            XCTAssertTrue(message.localizedCaseInsensitiveContains(word), "\(failure): \(message)")
+            if word != "not accepted" { XCTAssertFalse(message.contains("not accepted"), "\(failure): \(message)") }
+            seen.insert(message)
+        }
+        XCTAssertEqual(seen.count, cases.count, "each case has its own message")
+    }
+
+    func testSettingsPasteAlsoSaysWhenTheRouteIsMissing() async throws {
+        let (_, mock) = try makeStore()
+        mock.missingRoutes = ["settings"]
+        let s = SettingsModel(api: mock)
+        await s.setKey("sk-or-v1-abc")
+        XCTAssertEqual(s.error, "Settings are not available yet.")
+    }
+
+    // MARK: The sign-in sheet's one-time resume
+
+    func testResumeOnceOnlyCountsTheFirst() async {
+        let once = ResumeOnce<Int>()
+        let v = await withCheckedContinuation { (k: CheckedContinuation<Int, Never>) in
+            once.set(k)
+            once.resume(1)
+            once.resume(2) // a second call would crash a raw continuation
+        }
+        XCTAssertEqual(v, 1)
+        XCTAssertFalse(once.resume(3))
     }
 }

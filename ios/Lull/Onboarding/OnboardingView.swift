@@ -155,6 +155,9 @@ private struct KeyStep: View {
         StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
         Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
             .font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.lavender)
+        if model.hasUnsavedConnectedKey {
+            PrimaryButton(title: "Save the key again", busy: model.busy, id: "retryConnectedKey") { Task { await model.retryConnectedKeySave() } }
+        }
         PrimaryButton(title: "Connect with OpenRouter", busy: model.busy, id: "connectOpenRouter") { Task { await model.connectOpenRouter() } }
         Text("or paste a key").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         Field {

@@ -6,14 +6,17 @@ export const dynamic = "force-dynamic";
  * not custom schemes, so the callback is a normal https page. It redirects to `lull://openrouter?code=…&state=…`,
  * which the iOS app's ASWebAuthenticationSession picks up. The server keeps nothing: the app exchanges the code itself.
  */
+/** OpenRouter's codes and our state are short. Anything longer is not passed on. */
+const MAX_LENGTH = 512;
+
 export function GET(request: Request): Response {
   const params = new URL(request.url).searchParams;
   const out = new URLSearchParams();
   const code = params.get("code");
-  if (code) {
+  if (code && code.length <= MAX_LENGTH) {
     out.set("code", code);
     const state = params.get("state");
-    if (state) out.set("state", state);
+    if (state && state.length <= MAX_LENGTH) out.set("state", state);
   } else {
     out.set("error", "missing_code");
   }

@@ -41,23 +41,45 @@ final class SettingsModel {
         catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
     var connector: OpenRouterConnector = .system
+    static let connectNote = "Connecting makes a new key at OpenRouter. The old key stays valid there until you delete it at openrouter.ai/keys."
+
+    /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
+    /// needs no new sign-in.
+    private var pendingConnectedKey: String?
+    var hasUnsavedConnectedKey: Bool { pendingConnectedKey != nil }
+
     /// "Connect with OpenRouter" replaces the key without copy and paste. The key goes to the server only.
     func connectOpenRouter() async {
+        saving = true
+        let key: String
+        do { key = try await connector.connect() }
+        catch {
+            saving = false
+            if let c = error as? OpenRouterConnectError, let m = c.message { self.error = m }
+            return
+        }
+        saving = false
+        await save(key, connected: true)
+    }
+
+    func retryConnectedKeySave() async {
+        guard let key = pendingConnectedKey else { return }
+        await save(key, connected: true)
+    }
+
+    private func save(_ key: String, connected: Bool) async {
         saving = true; defer { saving = false }
+        pendingConnectedKey = nil
         let e = store.currentEpoch
-        do {
-            let key = try await connector.connect()
-            let s = try await api.setKey(key)
-            if store.currentEpoch == e { settings = s; error = nil }
-        } catch let c as OpenRouterConnectError {
-            if let m = c.message { error = m }
-        } catch { if !expired(error, epoch: e) { self.error = "That key was not accepted." } }
+        do { let s = try await api.setKey(key); if store.currentEpoch == e { settings = s; error = nil } }
+        catch {
+            if expired(error, epoch: e) { return }
+            if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
+            self.error = KeySaveFailure.message(error)
+        }
     }
     func setKey(_ k: String) async {
-        saving = true; defer { saving = false }
-        let e = store.currentEpoch
-        do { settings = try await api.setKey(k.trimmingCharacters(in: .whitespacesAndNewlines)); error = nil }
-        catch { if !expired(error, epoch: e) { self.error = Self.notBuilt(error) ? "Settings are not available yet." : "That key was not accepted." } }
+        await save(k.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
     }
 }
 
@@ -88,6 +110,11 @@ struct SettingsView: View {
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                     Button("Connect with OpenRouter") { Task { await model.connectOpenRouter() } }
                         .disabled(model.saving).accessibilityIdentifier("connectOpenRouter")
+                    Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
+                    if model.hasUnsavedConnectedKey {
+                        Button("Save the new key again") { Task { await model.retryConnectedKeySave() } }
+                            .disabled(model.saving).accessibilityIdentifier("retryConnectedKey")
+                    }
                     SecureField("Or paste a new key", text: $newKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Save key") { Task { await model.setKey(newKey); newKey = "" } }.disabled(newKey.isEmpty || model.saving)
                     if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }

@@ -195,6 +195,7 @@ struct BackfillDraft: Equatable {
 
     func back() {
         guard !sendingAnswers else { return }
+        pendingConnectedKey = nil
         switch step {
         case .key: step = .baby
         case .model: step = .key
@@ -385,8 +386,20 @@ struct BackfillDraft: Equatable {
         await saveKey(keyText.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
     }
 
+    /// A key from Connect that the server could not take yet (no connection, a 5xx). It exists at OpenRouter already, so it
+    /// is kept in memory only, for "Save again" without a new sign-in. Dropped when the step is left.
+    private var pendingConnectedKey: String?
+    var hasUnsavedConnectedKey: Bool { pendingConnectedKey != nil }
+
+    @discardableResult
+    func retryConnectedKeySave() async -> Bool {
+        guard let key = pendingConnectedKey else { return false }
+        return await saveKey(key, connected: true)
+    }
+
     private func saveKey(_ key: String, connected: Bool) async -> Bool {
         guard !key.isEmpty else { error = "Paste your OpenRouter key."; return false }
+        pendingConnectedKey = nil
         busy = true; error = nil; canSkipForNow = false
         defer { busy = false }
         let epoch = store.currentEpoch
@@ -400,6 +413,7 @@ struct BackfillDraft: Equatable {
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
+            if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
             if let e = error as? APIError {
                 if AppStore.isNotFound(e) {
                     canSkipForNow = true
