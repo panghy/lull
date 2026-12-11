@@ -216,6 +216,13 @@ describe("the line in place of a refused text", () => {
     }
     expect(isSafeReplacement("Next nap around 12:45.")).toBe(false);
     expect(isSafeReplacement("I can't advise on medicines. Your doctor can.")).toBe(false);
+    // The model's own words may start like the line; the line is more than its start.
+    expect(
+      isSafeReplacement(
+        "I can't advise on medicines or on how much to give. A pharmacist can tell you about " +
+          "doses and timing, and your doctor about anything that worries you tonight.",
+      ),
+    ).toBe(false);
     expect(isSafeReplacement("")).toBe(false);
   });
 
@@ -287,6 +294,9 @@ describe("the safety filter with the baby's name", () => {
     ["mila", "Lay Mila face-down."],
     ["Zoë", "Lay Zoë face-down."],
     ["Mary Jane", "Place Mary Jane prone."],
+    // Two spaces, or a space that does not break, between the words of the name.
+    ["Mary Jane", "Place Mary  Jane prone."],
+    ["Mary Jane", "Place Mary\u00a0Jane prone."],
     ["A.J.", "Lay A.J. prone for this nap"],
     ["  Mila ", "Lay Mila face-down."],
   ])("for %s refuses: %s", (name, text) => {
@@ -302,8 +312,11 @@ describe("the safety filter with the baby's name", () => {
     ["Mila", "Put Mila down; if she rolls onto her side, roll Mila back."],
     ["Mila", "Put the bottle on Mila's side table."],
     ["Mila", "Wake Mila by 4:00 to protect bedtime."],
-    // A name is a word of its own: Sam is not in "same".
+    // A name is a word of its own: Sam is not in "same", Ella is not in "umbrella".
     ["Sam", "Lay the same blanket prone to slipping aside."],
+    ["Ella", "Put the umbrella prone on the shelf by the door."],
+    // Rolling is the baby's own doing here, in another clause than "put".
+    ["Mila", "Put it away, and if Mila rolls onto her tummy, roll Mila back."],
     // One letter is not a name the filter can look for.
     ["A", "Put a toy away; a nap on the side of the day is fine."],
   ])("for %s lets through: %s", (name, text) => {
