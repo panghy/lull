@@ -32,6 +32,8 @@ export function babyJson(row: typeof baby.$inferSelect) {
   return {
     id: row.id,
     name: row.name,
+    /** "he", "she" or "they"; null while the parent has not chosen. */
+    pronoun: row.pronoun,
     birthDate: row.birthDate,
     dueDate: row.dueDate,
     feedingTypes: row.feedingTypes,

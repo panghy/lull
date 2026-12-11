@@ -5,6 +5,7 @@ import { newDeviceToken, type Session } from "./auth/session";
 import type { Db, Tx } from "./db/client";
 import { baby, device, family, member, type FeedingType } from "./db/schema";
 import { badRequest, unauthorized } from "./http";
+import { PRONOUNS } from "./pronoun";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
 
 /** Text that goes into a Postgres column. */
@@ -84,6 +85,8 @@ const calendarDate = z
 export const babyPatchSchema = z
   .strictObject({
     name: storable(z.string().trim().min(1).max(100)).optional(),
+    /** Null clears it: "not chosen yet", and the texts say "they". */
+    pronoun: z.enum(PRONOUNS).nullable().optional(),
     birthDate: calendarDate.optional(),
     /** For corrected age. Null clears it. */
     dueDate: calendarDate.nullable().optional(),
@@ -327,6 +330,7 @@ export async function updateBaby(
     .update(baby)
     .set({
       ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.pronoun !== undefined && { pronoun: patch.pronoun }),
       ...(patch.birthDate !== undefined && { birthDate: patch.birthDate }),
       ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
       ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
