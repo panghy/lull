@@ -30,6 +30,12 @@ struct EventDraft: Equatable {
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
 
+    /// Moves the start. An end that would then be before the start goes along with it.
+    mutating func moveStart(to d: Date) {
+        start = d
+        if let e = end, e < d { end = d }
+    }
+
     /// The payload the server stores: typed fields (`offeredMl` is a number), not strings.
     /// Fields the form does not edit stay as they were.
     var payload: [String: JSONValue] {
@@ -106,12 +112,19 @@ struct EventForm: View {
                 }.listRowBackground(Color.clear)
             }
             fields
-            Section("Start") { timeRows(date: $draft.start) }
+            Section {
+                TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
+                             date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start")
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             if draft.hasEnd {
-                Section("End") {
+                Section {
                     Toggle("Has an end", isOn: Binding(get: { draft.end != nil }, set: { draft.end = $0 ? max(now, draft.start) : nil }))
                         .accessibilityIdentifier("hasEnd")
-                    if draft.end != nil { timeRows(date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }), prefix: "end") }
+                    if draft.end != nil {
+                        TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
+                                     now: { now }, earliest: draft.start, id: "end")
+                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    }
                 }
             }
             if let error {
@@ -146,24 +159,5 @@ struct EventForm: View {
     private func segmented(_ options: [String], _ sel: Binding<String>, id: String) -> some View {
         Picker("", selection: sel) { ForEach(options, id: \.self) { Text($0.capitalized).tag($0) } }
             .pickerStyle(.segmented).accessibilityIdentifier(id)
-    }
-
-    @ViewBuilder private func timeRows(date: Binding<Date>, prefix: String = "start") -> some View {
-        DatePicker("Time", selection: date, displayedComponents: [.date, .hourAndMinute]).accessibilityIdentifier("\(prefix).picker")
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button { date.wrappedValue = EventDraft.shifted(date.wrappedValue, days: -1, calendar: .current) } label: { Text("−1 day").chip() }
-                    .buttonStyle(.plain).accessibilityIdentifier("\(prefix).minus1d")
-                nudge("−1 h", -3600, date, "\(prefix).minus1h")
-                nudge("−15 min", -900, date, "\(prefix).minus15m")
-                nudge("+15 min", 900, date, "\(prefix).plus15m")
-                Button { date.wrappedValue = now } label: { Text("Now").chip() }.buttonStyle(.plain).accessibilityIdentifier("\(prefix).now")
-            }
-        }.listRowBackground(Color.clear)
-    }
-
-    private func nudge(_ label: String, _ s: TimeInterval, _ date: Binding<Date>, _ id: String) -> some View {
-        Button { date.wrappedValue = date.wrappedValue.addingTimeInterval(s) } label: { Text(label).chip() }
-            .buttonStyle(.plain).accessibilityIdentifier(id)
     }
 }

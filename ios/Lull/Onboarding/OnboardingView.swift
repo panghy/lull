@@ -267,10 +267,10 @@ private struct BackfillStep: View {
                     Text("Lull takes the night from your line.").font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("nightFromLine")
                 }
                 if model.backfill.includeNight {
-                    DatePicker("Bedtime", selection: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
-                               displayedComponents: .hourAndMinute).accessibilityIdentifier("bedtime")
-                    DatePicker("Woke up", selection: Binding(get: { model.backfill.wakeTime }, set: { model.setWakeTime($0) }),
-                               displayedComponents: .hourAndMinute).accessibilityIdentifier("wakeTime")
+                    TimeSelector(label: "Bedtime last night", date: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
+                                 now: model.now, id: "bedtime")
+                    TimeSelector(label: "Woke up this morning", date: Binding(get: { model.backfill.wakeTime }, set: { model.setWakeTime($0) }),
+                                 now: model.now, id: "wakeTime")
                 }
             }
         }
@@ -283,11 +283,12 @@ private struct BackfillStep: View {
                         Button(role: .destructive) { model.removeNap(id) } label: { Image(systemName: "trash") }
                             .accessibilityLabel("Remove nap") }
                     // Every value is read from the model by id, never from the copy this row was drawn with.
-                    DatePicker("Fell asleep", selection: Binding(get: { model.nap(id)?.start ?? nap.start }, set: { model.setNapStart(id, $0) }),
-                               displayedComponents: .hourAndMinute).accessibilityIdentifier("napStart.\(id)")
+                    TimeSelector(label: "Nap started", date: Binding(get: { model.nap(id)?.start ?? nap.start }, set: { model.setNapStart(id, $0) }),
+                                 now: model.now, id: "napStart.\(id)")
                     if !(model.nap(id)?.stillAsleep ?? nap.stillAsleep) {
-                        DatePicker("Woke up", selection: Binding(get: { model.nap(id)?.end ?? model.nap(id)?.start.addingTimeInterval(3600) ?? nap.start },
-                                                                 set: { model.setNapEnd(id, $0) }), displayedComponents: .hourAndMinute)
+                        TimeSelector(label: "Nap ended", date: Binding(get: { model.nap(id)?.end ?? model.nap(id)?.start.addingTimeInterval(3600) ?? nap.start },
+                                                                         set: { model.setNapEnd(id, $0) }),
+                                     now: model.now, earliest: model.nap(id)?.start, id: "napEnd.\(id)")
                     }
                     Toggle("Still asleep", isOn: Binding(get: { model.nap(id)?.stillAsleep ?? nap.stillAsleep }, set: { model.setNapStillAsleep(id, $0) }))
                         .accessibilityIdentifier("stillAsleep.\(id)")

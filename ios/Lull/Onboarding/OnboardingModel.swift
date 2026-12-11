@@ -250,7 +250,7 @@ struct BackfillDraft: Equatable {
 
     func setBedtime(_ d: Date) { backfill.bedtime = d; }
     func setWakeTime(_ d: Date) { backfill.wakeTime = d; }
-    func setNapStart(_ id: UUID, _ d: Date) { editNap(id) { $0.start = d } }
+    func setNapStart(_ id: UUID, _ d: Date) { editNap(id) { $0.start = d; if let e = $0.end, e < d { $0.end = d } } }
     func setNapEnd(_ id: UUID, _ d: Date) { editNap(id) { $0.end = d } }
     func setNapStillAsleep(_ id: UUID, _ on: Bool) {
         editNap(id) { n in n.stillAsleep = on; n.end = on ? nil : n.start.addingTimeInterval(3600) }
