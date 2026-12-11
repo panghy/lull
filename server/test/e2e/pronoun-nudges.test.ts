@@ -80,6 +80,14 @@ describe("the words of a push: the baby's name, or else the pronoun", () => {
 
     // Awake, and past the time he, she or they must be down.
     await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+    // The alert that is waiting is already kept with these words.
+    expect(await ctx.db.select().from(nudge)).toMatchObject([
+      {
+        status: "pending",
+        title: `Put ${object} down now`,
+        text: `${subjectIs} past the ideal window.`,
+      },
+    ]);
     await nudges.advanceTo(t("13:30"));
 
     // Asleep: the two wake alerts of that nap.
@@ -144,6 +152,13 @@ describe("the words of a push: the baby's name, or else the pronoun", () => {
       choice: "ten_more",
       promptId: first!.payload.decisionId,
       category: first!.payload.aps.category,
+    });
+    // The second alert is kept with the same words while it waits.
+    const waiting = (await ctx.db.select().from(nudge)).find((row) => row.origin === "snooze");
+    expect(waiting).toMatchObject({
+      status: "pending",
+      title: "Put her down now",
+      text: "She is past the ideal window.",
     });
     await nudges.advanceTo(t("13:45"));
 
