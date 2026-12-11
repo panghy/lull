@@ -42,7 +42,7 @@ struct HomeView: View {
         VStack(spacing: 6) {
             Text(h.centerLabel).font(Theme.ui(18)).foregroundStyle(Theme.textDim)
                 .accessibilityLabel(h.title).accessibilityIdentifier("stateTitle")
-            Text(h.centerValue(now: now)).font(Theme.display(52, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(h.phase == .feeding && store.feed != nil ? HomeModel.durationText(store.feed!.activeElapsed(now: now)) : h.centerValue(now: now)).font(Theme.display(52, weight: .semibold)).foregroundStyle(Theme.text)
                 .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("stateTimer")
             if let chip = h.chip(now: now, calendar: store.calendar) {
                 Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
