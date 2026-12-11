@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { capitalize, PRONOUNS, pronounForms, type Pronoun } from "./pronoun";
+import { babyWords, capitalize, PRONOUNS, pronounForms, type Pronoun } from "./pronoun";
 
 describe("the baby's pronoun", () => {
   it("knows three pronouns", () => {
@@ -59,5 +59,76 @@ describe("the baby's pronoun", () => {
     expect(capitalize(pronounForms("she").subject)).toBe("She");
     expect(capitalize(pronounForms("they").subjectIsShort)).toBe("They're");
     expect(capitalize("")).toBe("");
+  });
+});
+
+describe("the words for a baby: the name first", () => {
+  it("leads with the name, whatever the pronoun", () => {
+    for (const pronoun of ["he", "she", "they", null] as const) {
+      const baby = babyWords({ name: "Milo", pronoun });
+
+      expect(baby.name).toBe("Milo");
+      expect(baby.nameOrSubject).toBe("Milo");
+      expect(baby.nameOrObject).toBe("Milo");
+      expect(baby.nameOrPossessive).toBe("Milo's");
+    }
+  });
+
+  it("puts the verb after a name in the form for one person, also when the pronoun is they", () => {
+    const baby = babyWords({ name: "Sam", pronoun: "they" });
+
+    expect(baby.nameIs).toBe("is");
+    expect(baby.nameVerb("struggle")).toBe("struggles");
+    // The pronoun itself keeps its own verb, for the place where the name was just said.
+    expect(baby.is).toBe("are");
+    expect(baby.verb("struggle")).toBe("struggle");
+  });
+
+  it("keeps the pronoun's forms for the place where the name was just said", () => {
+    expect(babyWords({ name: "Mila", pronoun: "she" })).toMatchObject({
+      subject: "she",
+      object: "her",
+      possessive: "her",
+    });
+    expect(babyWords({ name: "Mila", pronoun: null })).toMatchObject({
+      subject: "they",
+      object: "them",
+      possessive: "their",
+    });
+  });
+
+  it.each([null, "", "   "])("falls back to the pronoun when there is no name (%j)", (name) => {
+    const she = babyWords({ name, pronoun: "she" });
+    const they = babyWords({ name, pronoun: null });
+
+    expect(she.name).toBeNull();
+    expect([she.nameOrSubject, she.nameOrObject, she.nameOrPossessive]).toEqual([
+      "she",
+      "her",
+      "her",
+    ]);
+    expect(she.nameIs).toBe("is");
+    expect(she.nameVerb("struggle")).toBe("struggles");
+    expect([they.nameOrSubject, they.nameOrObject, they.nameOrPossessive]).toEqual([
+      "they",
+      "them",
+      "their",
+    ]);
+    expect(they.nameIs).toBe("are");
+    expect(they.nameVerb("struggle")).toBe("struggle");
+  });
+
+  it("takes the name without the spaces around it", () => {
+    expect(babyWords({ name: "  Milo ", pronoun: "he" }).nameOrObject).toBe("Milo");
+  });
+
+  it("drops a name that is too long for the place, and says the pronoun", () => {
+    const long = { name: "Maximilian-Alexander Jr", pronoun: "he" } as const;
+
+    expect(babyWords(long).nameOrObject).toBe("Maximilian-Alexander Jr");
+    expect(babyWords(long, { maxNameLength: 20 }).nameOrObject).toBe("him");
+    expect(
+      babyWords({ name: "Maximilian-Alexander", pronoun: "he" }, { maxNameLength: 20 }).name,
+    ).toBe("Maximilian-Alexander");
   });
 });

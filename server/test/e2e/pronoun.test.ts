@@ -1,6 +1,9 @@
 /**
  * The baby's pronoun: "he", "she" or "they", chosen by the parent. Null means not chosen yet,
- * and every text then says "they".
+ * and a text then says "they".
+ *
+ * Texts lead with the baby's name ("Wake Milo by 4:00"). A pronoun is for the place where
+ * the name was just said, and for a baby that has no name yet.
  */
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
@@ -108,22 +111,24 @@ describe("baby.pronoun", () => {
   });
 });
 
-describe("the planner writes about the baby with the pronoun", () => {
+describe("the planner writes about the baby by name, and with the pronoun", () => {
   const ctx = setupApi();
   const morning = () => [event("sleep", at("19:30", -1), {}, at("07:00"))];
   const systemOf = (index: number) =>
     String(ctx.openrouter.chats.at(index)!.body.messages[0]!.content);
 
-  it("tells the model the pronoun in the system prompt and in the context", async () => {
-    const session = await ctx.signInReady({ pronoun: "she" });
+  it("tells the model the name and the pronoun in the system prompt and in the context", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(say("Good morning."));
 
     await push(session.token, morning());
 
     const call = ctx.openrouter.chats.at(-1)!;
-    expect(systemOf(-1)).toContain('The parent calls the baby "she": write "she is asleep"');
-    expect(call.context.baby).toMatchObject({ name: "Milo", pronoun: "she" });
+    expect(systemOf(-1)).toContain("The baby's name is Mila.");
+    expect(systemOf(-1)).toContain('lead with the name: "Wake Mila by 4:00"');
+    expect(systemOf(-1)).toContain('and then only "she" (she, her)');
+    expect(call.context.baby).toMatchObject({ name: "Mila", pronoun: "she" });
     // Nothing the model reads calls her "he": not the prompt, the tools, the context or the
     // trigger.
     expect(JSON.stringify(call.body)).not.toMatch(MALE);
@@ -149,7 +154,7 @@ describe("the planner writes about the baby with the pronoun", () => {
     await push(session.token, morning());
 
     const call = ctx.openrouter.chats.at(-1)!;
-    expect(systemOf(-1)).toContain("The parent has not chosen a pronoun for the baby yet");
+    expect(systemOf(-1)).toContain("because the parent has not chosen a pronoun yet");
     expect(call.context.baby.pronoun).toBe("they");
     expect(JSON.stringify(call.body)).not.toMatch(MALE);
     expect(JSON.stringify(call.body)).not.toMatch(FEMALE);
@@ -160,54 +165,79 @@ describe("the planner writes about the baby with the pronoun", () => {
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(say("Good morning."));
     await push(session.token, morning());
-    expect(systemOf(-1)).not.toContain('calls the baby "he"');
+    expect(systemOf(-1)).not.toContain('then only "he"');
 
     await patch(session.token, { pronoun: "he" });
     ctx.setNow(utc("11:30"));
     ctx.openrouter.script(say("Noted."));
     await push(session.token, [event("diaper", at("11:30"), { kind: "wet" })]);
 
-    expect(systemOf(-1)).toContain('The parent calls the baby "he": write "he is asleep"');
+    expect(systemOf(-1)).toContain('and then only "he" (he, him, his)');
     expect(ctx.openrouter.chats.at(-1)!.context.baby.pronoun).toBe("he");
   });
 
-  it("asks the onboarding questions with the pronoun", async () => {
-    const session = await ctx.signInReady({ pronoun: "she" });
+  it("writes with the pronoun while the baby has no name, and with the name once it has one", async () => {
+    const session = await ctx.signInReady({ name: null, pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("Good morning."));
+    await push(session.token, morning());
+    expect(systemOf(-1)).toContain("The parent has not given the baby's name yet");
+    expect(systemOf(-1)).toContain('("Wake her by 4:00 to protect bedtime.")');
+
+    await patch(session.token, { name: "Mila" });
+    ctx.setNow(utc("11:30"));
+    ctx.openrouter.script(say("Noted."));
+    await push(session.token, [event("diaper", at("11:30"), { kind: "wet" })]);
+
+    expect(systemOf(-1)).toContain("The baby's name is Mila.");
+    expect(systemOf(-1)).toContain('("Wake Mila by 4:00 to protect bedtime.")');
+  });
+
+  it("asks the onboarding questions by name and with the pronoun", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
     const three = ["Wake-up?", "Bedtime?", "Naps?"].map((text) => ({ text, options: ["A", "B"] }));
     ctx.openrouter.script(calls(tool("ask_question", { questions: three })));
 
     await request("POST", "/api/onboarding/questions", { token: session.token, body: {} });
 
     const opening = String(ctx.openrouter.chats.at(-1)!.last.content);
-    expect(opening).toContain("how many naps she takes now");
+    expect(opening).toContain("how many naps Mila takes now");
     expect(opening).toContain("what helps her settle");
     expect(JSON.stringify(ctx.openrouter.chats.at(-1)!.body)).not.toMatch(MALE);
   });
 
   it.each([
-    ["he", "on how he is positioned or bedded for sleep."],
-    ["she", "on how she is positioned or bedded for sleep."],
-    ["they", "on how they are positioned or bedded for sleep."],
-    [null, "on how they are positioned or bedded for sleep."],
-  ] as const)("replaces a refused text with a line for %s", async (pronoun, words) => {
-    const session = await ctx.signInReady({ pronoun });
+    ["Milo", "he", "Milo is"],
+    ["Mila", "she", "Mila is"],
+    ["Sam", "they", "Sam is"],
+    ["Sam", null, "Sam is"],
+    [null, "he", "he is"],
+    [null, "she", "she is"],
+    [null, "they", "they are"],
+    [null, null, "they are"],
+  ] as const)("replaces a refused text with a line for %s, %s", async (name, pronoun, who) => {
+    const session = await ctx.signInReady({ name, pronoun });
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(say("Add a pillow for longer naps."));
 
     const res = await chat(session.token, "no settling today");
 
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      `I can't advise on medicines or ${words} Please ask your doctor or health visitor about that.`,
+      `I can't advise on medicines or on how ${who} positioned or bedded for sleep. ` +
+        "Please ask your doctor or health visitor about that.",
     ]);
   });
 
   it.each([
-    ["he", "if he is hard to wake or struggles to breathe."],
-    ["she", "if she is hard to wake or struggles to breathe."],
-    ["they", "if they are hard to wake or struggle to breathe."],
-    [null, "if they are hard to wake or struggle to breathe."],
-  ] as const)("writes the doctor line for %s", async (pronoun, words) => {
-    const session = await ctx.signInReady({ pronoun });
+    ["Milo", "he", "if Milo is hard to wake or struggles to breathe."],
+    ["Mila", "she", "if Mila is hard to wake or struggles to breathe."],
+    ["Sam", "they", "if Sam is hard to wake or struggles to breathe."],
+    [null, "he", "if he is hard to wake or struggles to breathe."],
+    [null, "she", "if she is hard to wake or struggles to breathe."],
+    [null, "they", "if they are hard to wake or struggle to breathe."],
+    [null, null, "if they are hard to wake or struggle to breathe."],
+  ] as const)("writes the doctor line for %s, %s", async (name, pronoun, words) => {
+    const session = await ctx.signInReady({ name, pronoun });
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(say("I hope it passes soon."));
 
@@ -220,9 +250,9 @@ describe("the planner writes about the baby with the pronoun", () => {
     );
   });
 
-  it("writes the doctor line of a half-answered question set with the pronoun", async () => {
+  it("writes the doctor line of a half-answered question set the same way", async () => {
     // No model call writes this line: the server shows it at once for a danger answer.
-    const session = await ctx.signInReady({ pronoun: "she" });
+    const session = await ctx.signInReady({ name: null, pronoun: "she" });
     ctx.setNow(utc("10:00"));
     const unwell = [
       { text: "Temperature?", options: ["None", "38 °C or higher"] },

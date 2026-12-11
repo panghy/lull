@@ -1,5 +1,6 @@
 /**
- * The words of a push follow the baby's pronoun: "Put her down now", "Wake them by 3:00".
+ * The words of a push lead with the baby's name: "Put Mila down now", "Wake Sam by 3:00".
+ * A baby without a name gets the pronoun: "Put her down now", "Wake them by 3:00".
  * The planner is scripted, as in nudges.test.ts: these tests are about the alert.
  */
 import { randomUUID } from "node:crypto";
@@ -38,18 +39,19 @@ function nap(id: string, likely: string, gradient: Record<string, string>) {
   };
 }
 
-describe("the words of a push follow the baby's pronoun", () => {
+describe("the words of a push: the baby's name, or else the pronoun", () => {
   const ctx = setupApi();
   const nudges = setupNudges(ctx);
 
   beforeEach(() => fakePlanner.reset());
 
-  /** A signed-in parent whose phone takes pushes, and what they chose for the baby. */
-  async function parent(pronoun: "he" | "she" | "they" | null) {
+  /** A signed-in parent whose phone takes pushes, and what they said about the baby. */
+  async function parent(pronoun: "he" | "she" | "they" | null, name: string | null = null) {
     const session = await ctx.signIn("apple-sub-1");
     const token = session.token as string;
     await request("PATCH", "/api/device", { token, body: { apnsToken: APNS_TOKEN } });
-    if (pronoun) await request("PATCH", "/api/baby", { token, body: { pronoun } });
+    const baby = { ...(name ? { name } : {}), ...(pronoun ? { pronoun } : {}) };
+    if (name || pronoun) await request("PATCH", "/api/baby", { token, body: baby });
     return { token, familyId: session.family.id as string };
   }
   async function log(token: string, type: string, startAt: string, payload = {}) {
@@ -65,12 +67,16 @@ describe("the words of a push follow the baby's pronoun", () => {
     nudges.apns.pushes.map((sent) => [sent.payload.aps.alert.title, sent.payload.aps.alert.body]);
 
   it.each([
-    ["he", "him", "He is"],
-    ["she", "her", "She is"],
-    ["they", "them", "They are"],
-    [null, "them", "They are"],
-  ] as const)("pronoun %s: put %s down, wake %s", async (pronoun, object, subjectIs) => {
-    const { token, familyId } = await parent(pronoun);
+    ["Milo", "he", "Milo", "Milo is"],
+    ["Mila", "she", "Mila", "Mila is"],
+    ["Sam", "they", "Sam", "Sam is"],
+    ["Sam", null, "Sam", "Sam is"],
+    [null, "he", "him", "He is"],
+    [null, "she", "her", "She is"],
+    [null, "they", "them", "They are"],
+    [null, null, "them", "They are"],
+  ] as const)("name %s, pronoun %s: put %s down", async (name, pronoun, object, subjectIs) => {
+    const { token, familyId } = await parent(pronoun, name);
 
     // Awake, and past the time he, she or they must be down.
     await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
@@ -102,6 +108,26 @@ describe("the words of a push follow the baby's pronoun", () => {
     // The parent chooses "she" on the Home card while the alert is waiting.
     ctx.setNow(t("13:00"));
     await request("PATCH", "/api/baby", { token, body: { pronoun: "she" } });
+    await nudges.advanceTo(t("13:30"));
+
+    expect(alerts()).toEqual([["Put her down now", "She is past the ideal window."]]);
+  });
+
+  it("uses the name of the moment the push goes, too", async () => {
+    const { token, familyId } = await parent("she");
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+
+    ctx.setNow(t("13:00"));
+    await request("PATCH", "/api/baby", { token, body: { name: "Mila" } });
+    await nudges.advanceTo(t("13:30"));
+
+    expect(alerts()).toEqual([["Put Mila down now", "Mila is past the ideal window."]]);
+  });
+
+  it("says the pronoun for a name too long for an alert", async () => {
+    const { familyId } = await parent("she", "Wilhelmina-Alexandra Rose");
+    await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
+
     await nudges.advanceTo(t("13:30"));
 
     expect(alerts()).toEqual([["Put her down now", "She is past the ideal window."]]);

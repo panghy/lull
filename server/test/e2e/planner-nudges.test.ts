@@ -97,7 +97,7 @@ describe("planner and nudges together", () => {
     // 15:10: the alert goes with the new time, and without another model call.
     await nudges.advanceTo(utc("15:10"));
     expect(modelCalls()).toBe(2);
-    expect(pushes()).toEqual([[utc("15:10"), "Wake him by 3:10", "nap-3:should_wake_by"]]);
+    expect(pushes()).toEqual([[utc("15:10"), "Wake Milo by 3:10", "nap-3:should_wake_by"]]);
     expect(nudges.apns.pushes[0]!.payload.sleepId).toBe(nap.id);
 
     const log = await ctx.db.select().from(llmCall).orderBy(llmCall.createdAt);
@@ -113,7 +113,7 @@ describe("planner and nudges together", () => {
     // 15:00: the model keeps the time, so the alert goes now.
     ctx.openrouter.script(say("Time to wake him."));
     await nudges.advanceTo(utc("15:00"));
-    expect(pushes()).toEqual([[utc("15:00"), "Wake him by 3:00", "nap-3:should_wake_by"]]);
+    expect(pushes()).toEqual([[utc("15:00"), "Wake Milo by 3:00", "nap-3:should_wake_by"]]);
 
     // 15:02: the parent taps "Let him sleep". The planner re-plans around it.
     ctx.setNow(utc("15:02"));
@@ -154,8 +154,8 @@ describe("planner and nudges together", () => {
     ctx.openrouter.script(say("He should get up now."));
     await nudges.advanceTo(utc("15:30"));
     expect(pushes().map(([sentAt, title]) => [sentAt, title])).toEqual([
-      [utc("15:00"), "Wake him by 3:00"],
-      [utc("15:30"), "Wake him now"],
+      [utc("15:00"), "Wake Milo by 3:00"],
+      [utc("15:30"), "Wake Milo now"],
     ]);
 
     // He sleeps on. Nothing more for this sleep, whatever time passes.
@@ -171,7 +171,7 @@ describe("planner and nudges together", () => {
     const [answer] = await nudges.advanceTo(utc("15:00"));
 
     expect(answer!.status).toBe(200);
-    expect(pushes()).toEqual([[utc("15:00"), "Wake him by 3:00", "nap-3:should_wake_by"]]);
+    expect(pushes()).toEqual([[utc("15:00"), "Wake Milo by 3:00", "nap-3:should_wake_by"]]);
     // The plan is marked as not refreshed, and its prompts stay scheduled.
     const plans = await ctx.db.select().from(planTable).orderBy(planTable.seq);
     expect(plans.map((row) => row.status)).toEqual(["fresh", "shifted"]);

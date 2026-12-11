@@ -469,10 +469,11 @@ describe("the live runner", () => {
 
     const summary = await runLive(ctx, prdDay, options({ maxCalls: 2 }));
 
-    expect(json("transcript.json").systemPrompt).toContain('The parent calls the baby "he"');
+    expect(json("transcript.json").systemPrompt).toContain("The baby's name is Milo.");
+    expect(json("transcript.json").systemPrompt).toContain('and then only "he" (he, him, his)');
     expect(summary.safety.textsReplacedByTheSafetyFilter).toBe(1);
     expect(read("timeline.md")).toContain(
-      "- Lull, in chat: I can't advise on medicines or on how he is positioned or bedded for sleep.",
+      "- Lull, in chat: I can't advise on medicines or on how Milo is positioned or bedded for sleep.",
     );
     expect(read("timeline.md")).not.toContain("pillow");
   });

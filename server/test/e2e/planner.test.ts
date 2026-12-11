@@ -652,7 +652,9 @@ describe("the safety filter", () => {
       body: { text: "he won't settle" },
     });
 
-    expect(res.body.messages.map((m: any) => m.text)).toEqual([safeReplacement("he")]);
+    expect(res.body.messages.map((m: any) => m.text)).toEqual([
+      safeReplacement({ name: "Milo", pronoun: "he" }),
+    ]);
     const history = await request("GET", "/api/chat", { token: session.token });
     expect(JSON.stringify(history.body)).not.toContain("tummy");
   });

@@ -754,7 +754,7 @@ describe("3: the put-down prompt of a sleep that has started", () => {
 
     await nudges.advanceTo(utc("13:20"));
     expect(nudges.apns.pushes.map((sent) => sent.payload.aps.alert.title)).not.toContain(
-      "Put him down now",
+      "Put Milo down now",
     );
     expect(nudges.apns.pushes.map((sent) => sent.payload.decisionId)).not.toContain(
       "nap-2:must_down_by",

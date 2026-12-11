@@ -144,24 +144,35 @@ describe("escalation words", () => {
   });
 
   it("says 'now' for a fever under three months only", () => {
-    expect(doctorLine("38.2°C", 60, "he")).toContain("under 3 months always needs a doctor");
-    expect(doctorLine("38.2°C", 120, "he")).toContain("call your doctor or local health line");
-    expect(doctorLine("not feeding", 60, "he")).toContain("call your doctor or local health line");
-    expect(doctorLine("fever", null, "he")).toContain("call your doctor or local health line");
+    const milo = { name: "Milo", pronoun: "he" } as const;
+
+    expect(doctorLine("38.2°C", 60, milo)).toContain("under 3 months always needs a doctor");
+    expect(doctorLine("38.2°C", 120, milo)).toContain("call your doctor or local health line");
+    expect(doctorLine("not feeding", 60, milo)).toContain("call your doctor or local health line");
+    expect(doctorLine("fever", null, milo)).toContain("call your doctor or local health line");
   });
 
-  it("writes the doctor line with the baby's pronoun", () => {
-    const line = (pronoun: "he" | "she" | "they" | null) => doctorLine("not feeding", 120, pronoun);
+  it("writes the doctor line with the baby's name", () => {
+    for (const pronoun of ["he", "she", "they", null] as const) {
+      expect(doctorLine("not feeding", 120, { name: "Milo", pronoun })).toBe(
+        "This can need a doctor's eye. Please call your doctor or local health line, and get " +
+          "urgent help if Milo is hard to wake or struggles to breathe.",
+      );
+    }
+  });
 
-    expect(line("he")).toBe(
-      "This can need a doctor's eye. Please call your doctor or local health line, and get " +
-        "urgent help if he is hard to wake or struggles to breathe.",
-    );
+  it("writes the doctor line with the pronoun for a baby without a name", () => {
+    const line = (pronoun: "he" | "she" | "they" | null) =>
+      doctorLine("not feeding", 120, { name: null, pronoun });
+
+    expect(line("he")).toContain("urgent help if he is hard to wake or struggles to breathe.");
     expect(line("she")).toContain("urgent help if she is hard to wake or struggles to breathe.");
     expect(line("they")).toContain("urgent help if they are hard to wake or struggle to breathe.");
     expect(line(null)).toBe(line("they"));
     // The line for a young baby's fever names no one.
-    expect(doctorLine("38.2°C", 60, "she")).toBe(doctorLine("38.2°C", 60, "he"));
+    expect(doctorLine("38.2°C", 60, { name: "Mila", pronoun: "she" })).toBe(
+      doctorLine("38.2°C", 60, { name: null, pronoun: "he" }),
+    );
   });
 
   it("understands the parent whichever pronoun they use", () => {
@@ -172,27 +183,36 @@ describe("escalation words", () => {
 });
 
 describe("the line in place of a refused text", () => {
-  it("is written with the baby's pronoun", () => {
-    expect(safeReplacement("he")).toBe(
-      "I can't advise on medicines or on how he is positioned or bedded for sleep. " +
+  const unnamed = (pronoun: "he" | "she" | "they" | null) => ({ name: null, pronoun });
+
+  it("is written with the baby's name", () => {
+    expect(safeReplacement({ name: "Milo", pronoun: "they" })).toBe(
+      "I can't advise on medicines or on how Milo is positioned or bedded for sleep. " +
         "Please ask your doctor or health visitor about that.",
     );
-    expect(safeReplacement("she")).toContain("on how she is positioned or bedded for sleep.");
-    expect(safeReplacement("they")).toContain("on how they are positioned or bedded for sleep.");
-    expect(safeReplacement(null)).toBe(safeReplacement("they"));
+  });
+
+  it("is written with the pronoun for a baby without a name", () => {
+    expect(safeReplacement(unnamed("he"))).toContain("on how he is positioned or bedded for");
+    expect(safeReplacement(unnamed("she"))).toContain("on how she is positioned or bedded for");
+    expect(safeReplacement(unnamed("they"))).toContain("on how they are positioned or bedded for");
+    expect(safeReplacement(unnamed(null))).toBe(safeReplacement(unnamed("they")));
   });
 
   it("is recognised in each form, and nothing else is", () => {
     for (const pronoun of ["he", "she", "they", null] as const) {
-      expect(isSafeReplacement(safeReplacement(pronoun))).toBe(true);
+      expect(isSafeReplacement(safeReplacement(unnamed(pronoun)))).toBe(true);
+      expect(isSafeReplacement(safeReplacement({ name: "Mila Rose", pronoun }))).toBe(true);
     }
     expect(isSafeReplacement("Next nap around 12:45.")).toBe(false);
+    expect(isSafeReplacement("I can't advise on medicines. Your doctor can.")).toBe(false);
     expect(isSafeReplacement("")).toBe(false);
   });
 
   it("is itself a text the safety filter lets through", () => {
     for (const pronoun of ["he", "she", "they"] as const) {
-      expect(unsafeAdvice(safeReplacement(pronoun))).toBeUndefined();
+      expect(unsafeAdvice(safeReplacement(unnamed(pronoun)))).toBeUndefined();
+      expect(unsafeAdvice(safeReplacement({ name: "Mila", pronoun }))).toBeUndefined();
     }
   });
 });
