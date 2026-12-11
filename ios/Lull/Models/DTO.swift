@@ -42,6 +42,7 @@ nonisolated enum JSONValue: Codable, Hashable, Sendable {
     var stringValue: String? { if case .string(let s) = self { return s }; return nil }
     var doubleValue: Double? { if case .number(let d) = self { return d }; return nil }
     var arrayValue: [JSONValue]? { if case .array(let a) = self { return a }; return nil }
+    var objectValue: [String: JSONValue]? { if case .object(let o) = self { return o }; return nil }
 }
 
 extension JSONValue: ExpressibleByStringLiteral, ExpressibleByIntegerLiteral, ExpressibleByFloatLiteral,

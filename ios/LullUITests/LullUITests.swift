@@ -20,10 +20,10 @@ final class LullUITests: XCTestCase {
         let app = launch()
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
         // state buttons
-        tap(app, "btn.asleep")
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["btn.stirring"].exists)
-        tap(app, "btn.awake")
+        tap(app, "btn.awake"); tap(app, "confirm.awake")
         XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
         // cue chip: the model's one-line reply shows in the status card
         tap(app, "cue.yawning")
@@ -31,15 +31,15 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         // log a diaper
         tap(app, "logButton")
-        tap(app, "type.diaper")
-        tap(app, "saveEvent")
+        tap(app, "tile.diaper")
+        tap(app, "diaper.wet")
         tap(app, "logListButton")
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testStirShowsCachedLadderStep() {
         let app = launch()
-        tap(app, "btn.asleep")
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "btn.stirring")
         let card = app.staticTexts["stirCard"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
@@ -49,8 +49,8 @@ final class LullUITests: XCTestCase {
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")
-        tap(app, "type.diaper")
-        tap(app, "saveEvent")
+        tap(app, "tile.diaper")
+        tap(app, "diaper.wet")
         tap(app, "logListButton")
         // the new diaper is under Today
         let row = app.buttons["logRow.diaper"]
@@ -87,7 +87,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testDecisionBannerAndSettings() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))
-        tap(app, "btn.asleep")
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         tap(app, "settingsButton")
@@ -239,7 +239,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testHoldingANudgeButtonRepeats() {
         let app = launch()
         tap(app, "logButton")
-        tap(app, "type.diaper")
+        tap(app, "tile.diaper")
         let hint = app.staticTexts["start.hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
         app.descendants(matching: .any)["start.minus1"].firstMatch.press(forDuration: 2.5)
@@ -270,7 +270,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testTimeSelectorNudgesAndStopsAtNow() {
         let app = launch()
         tap(app, "logButton")
-        tap(app, "type.diaper")
+        tap(app, "tile.diaper")
         let hint = app.staticTexts["start.hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
         XCTAssertEqual(hint.label, "now")
@@ -287,7 +287,106 @@ final class LullUITests: XCTestCase {
         tap(app, "start.open")
         XCTAssertTrue(app.pickerWheels.firstMatch.waitForExistence(timeout: 5))
         tap(app, "start.wheelDone")
-        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["diaper.wet"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: The Log sheet and the confirm sheets
+
+    @MainActor func testBottleFromThePlusSheetWithUndo() {
+        let app = launch()
+        tap(app, "logButton")
+        tap(app, "tile.feed")
+        tap(app, "feedKind")  // the switch: Breast | Bottle
+        app.buttons["Bottle"].firstMatch.tap()
+        tap(app, "ml.90")
+        tap(app, "ml.plus")
+        XCTAssertEqual(app.staticTexts["ml.value"].label, "95 ml")
+        tap(app, "bottle.save")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["savedLine"].label, "Bottle saved")
+        tap(app, "undo")
+        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor func testFeedingOpensOnTheKindUsedLast() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "the first time: Breast")
+        tap(app, "logCancel")
+        tap(app, "logButton"); tap(app, "tile.feed")
+        app.buttons["Bottle"].firstMatch.tap()
+        tap(app, "bottle.save")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.staticTexts["ml.value"].waitForExistence(timeout: 5), "Feeding opens on Bottle, as it was used last")
+        app.buttons["Breast"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "and Breast is one tap away")
+    }
+
+    @MainActor func testBreastTimerFromFeedingSwitchPauseAndDone() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        tap(app, "side.left")
+        XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5))
+        tap(app, "side.right")   // switch side
+        tap(app, "side.right")   // the running side: pause
+        XCTAssertTrue(app.staticTexts["feed.paused"].waitForExistence(timeout: 5))
+        tap(app, "side.right")   // go on
+        XCTAssertFalse(app.staticTexts["feed.paused"].waitForExistence(timeout: 2))
+        tap(app, "feed.done")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake")
+    }
+
+    @MainActor func testTheTimerOpensTheSameFromThePlusTile() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        tap(app, "side.left")
+        XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5))
+        tap(app, "logCancel")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Feeding")
+        tap(app, "logButton")
+        XCTAssertTrue(app.staticTexts["Timer running"].waitForExistence(timeout: 5))
+        tap(app, "tile.feed")
+        XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5), "the same timer")
+    }
+
+    @MainActor func testAsleepAndAwakeConfirmSheetsLogNothingUntilConfirmed() {
+        let app = launch()
+        tap(app, "btn.asleep")
+        XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 5))
+        tap(app, "confirm.cancel")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "cancel logs nothing")
+        tap(app, "btn.asleep")
+        tap(app, "start.minus5")
+        tap(app, "confirm.asleep")
+        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
+        tap(app, "btn.awake")
+        tap(app, "confirm.cancel")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "cancel logs nothing")
+        tap(app, "btn.awake")
+        tap(app, "confirm.awake")
+        XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testDiaperIsOneTapWithUndo() {
+        let app = launch()
+        tap(app, "logButton")
+        tap(app, "tile.diaper")
+        tap(app, "diaper.dirty")
+        XCTAssertEqual(app.staticTexts["savedLine"].label, "Diaper saved")
+        tap(app, "undo")
+        tap(app, "logListButton")
+        XCTAssertFalse(app.buttons["logRow.diaper"].waitForExistence(timeout: 2), "undone")
+    }
+
+    @MainActor func testStirringLogsAtOnceWithUndo() {
+        let app = launch()
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        tap(app, "btn.stirring")
+        XCTAssertEqual(app.staticTexts["savedLine"].label, "Stirring saved")
+        tap(app, "undo")
+        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
     }
 
     /// Screenshots for review (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
@@ -299,7 +398,7 @@ final class LullUITests: XCTestCase {
         }
         let app = launch(now: "2026-12-08T14:50")
         tap(app, "logButton")
-        tap(app, "type.sleep")
+        tap(app, "tile.sleep")
         XCTAssertTrue(app.staticTexts["start.hint"].waitForExistence(timeout: 5))
         shot(app, "time-1-default")
         tap(app, "start.minus5"); tap(app, "start.minus5"); tap(app, "start.minus1"); tap(app, "start.minus1")
@@ -315,7 +414,7 @@ final class LullUITests: XCTestCase {
         app.terminate()
         // yesterday, and the onboarding today step (the cases the review asked to see)
         let late = launch(now: "2026-12-08T00:30")
-        tap(late, "logButton"); tap(late, "type.sleep")
+        tap(late, "logButton"); tap(late, "tile.sleep")
         for _ in 0..<12 { tap(late, "start.minus5") }
         shot(late, "time-6-yesterday")
         late.terminate()
@@ -337,6 +436,30 @@ final class LullUITests: XCTestCase {
         }
         _ = onb.descendants(matching: .any)["backfillTitle"].waitForExistence(timeout: 8)
         shot(onb, "time-7-onboarding-today")
+    }
+
+    @MainActor func testScreenshotsOfTheLogSheet() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        let app = launch(now: "2026-12-08T14:50")
+        shot(app, "log-0-home")
+        tap(app, "logButton"); shot(app, "log-1-tiles")
+        tap(app, "tile.feed")
+        shot(app, "log-2-feed-breast")
+        app.buttons["Bottle"].firstMatch.tap(); tap(app, "ml.90"); shot(app, "log-3-feed-bottle")
+        tap(app, "didntFinish"); shot(app, "log-4-bottle-not-finished")
+        app.buttons["Breast"].firstMatch.tap(); tap(app, "feed.past"); shot(app, "log-5-past-feed")
+        tap(app, "feed.timerMode"); tap(app, "side.left"); sleep(2); shot(app, "log-6-breast-running")
+        tap(app, "side.right"); tap(app, "side.right"); shot(app, "log-7-breast-paused")
+        tap(app, "feed.done")
+        tap(app, "logButton"); tap(app, "tile.diaper"); shot(app, "log-8-diaper")
+        tap(app, "logBack"); tap(app, "tile.sleep"); shot(app, "log-9-sleep")
+        tap(app, "stillAsleep"); shot(app, "log-10-sleep-past")
+        tap(app, "logBack"); tap(app, "logCancel")
+        tap(app, "btn.asleep"); shot(app, "log-11-confirm-asleep"); tap(app, "confirm.asleep")
+        tap(app, "btn.awake"); shot(app, "log-12-confirm-awake"); tap(app, "confirm.awake")
+        shot(app, "log-13-home-after")
     }
 
     @MainActor func testOnboardingWithNoPlannerYetStillReachesHome() {

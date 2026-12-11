@@ -71,6 +71,8 @@ final class AppEnvironment {
             connector = .system
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        // The mock build starts with nothing remembered, so each UI test starts from the same Log sheet.
+        if isMock { store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.mock.\(UUID().uuidString)") ?? .standard) }
         let n = nudges, r = registrar
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }

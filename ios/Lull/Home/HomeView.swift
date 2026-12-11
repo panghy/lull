@@ -3,6 +3,9 @@ import SwiftUI
 struct HomeView: View {
     @Bindable var store: AppStore
     var openLog: () -> Void
+    var openFeed: () -> Void
+    var openAsleep: () -> Void
+    var openAwake: () -> Void
     var openChat: () -> Void
     var openSettings: () -> Void
     var openLogList: () -> Void
@@ -38,6 +41,7 @@ struct HomeView: View {
                 bottomRow
             }
             .padding(.horizontal, 20).padding(.bottom, 10)
+            .overlay(alignment: .top) { savedLine(now: now) }
         }
         .sheet(isPresented: $showUpcoming) { UpcomingSheet(rows: store.home.upcoming) .presentationDetents([.medium]) }
     }
@@ -118,19 +122,35 @@ struct HomeView: View {
         HStack(spacing: 12) {
             switch h.phase {
             case .awake:
-                Button("Asleep") { Haptics.tap(); store.log(EventKind.sleep, payload: ["location": "crib"]) }
+                Button("Asleep") { Haptics.tap(); openAsleep() }
                     .buttonStyle(BigButtonStyle()).accessibilityIdentifier("btn.asleep")
-                Button("Feeding") { Haptics.tap(); store.log(EventKind.breast) }
+                Button("Feeding") { Haptics.tap(); openFeed() }
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.feeding")
             case .asleep, .stirring:
-                Button("Stirring") { Haptics.tap(); store.log(EventKind.stir, payload: ["level": "stirring"]) }
+                Button("Stirring") { Haptics.tap(); store.logStir(sleepID: h.openSleep?.id) }
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.stirring")
-                Button("Awake") { Haptics.tap(); if let s = h.openSleep { store.endOpen(s) } }
+                Button("Awake") { Haptics.tap(); openAwake() }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("btn.awake")
             case .feeding:
-                Button("Done") { Haptics.tap(); if let f = h.openFeed { store.endOpen(f) } }
+                Button("Done") { Haptics.tap(); if store.feed != nil { store.finishFeed() } else if let f = h.openFeed { store.endOpen(f) } }
                     .buttonStyle(BigButtonStyle(tint: Theme.sand)).accessibilityIdentifier("btn.done")
             }
+        }
+    }
+
+    /// "Diaper saved · Undo", for a few seconds.
+    @ViewBuilder private func savedLine(now: Date) -> some View {
+        if let saved = store.visibleSaved(now: now) {
+            HStack {
+                Text(saved.text).font(Theme.ui(15, weight: .medium)).accessibilityIdentifier("savedLine")
+                Spacer()
+                if saved.canUndo {
+                    Button("Undo") { store.undoLastSaved() }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
+                }
+            }
+            .padding(.horizontal, 16).frame(minHeight: 48)
+            .background(Capsule().fill(Theme.cardHi)).overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 8).padding(.top, 58)
+            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 

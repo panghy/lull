@@ -1,32 +1,5 @@
 import SwiftUI
 
-struct LogSheet: View {
-    @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: EventDraft
-
-    init(store: AppStore) { self.store = store; _draft = State(initialValue: EventDraft(now: store.now)) }
-
-    var body: some View {
-        NavigationStack {
-            let error = draft.validationError(now: store.now, events: store.events)
-            EventForm(draft: $draft, now: store.now, allowTypeChange: true, error: error)
-                .background(Backdrop())
-                .navigationTitle("Log").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") {
-                            let e = draft.event()
-                            store.log(e.type, start: e.start, end: e.end, payload: e.payload)
-                            Haptics.ok(); dismiss()
-                        }.disabled(error != nil).accessibilityIdentifier("saveEvent")
-                    }
-                }
-        }
-    }
-}
-
 struct EventEditor: View {
     @Bindable var store: AppStore
     let eventID: String
