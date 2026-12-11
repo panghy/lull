@@ -74,9 +74,10 @@ struct ChatView: View {
             .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(Theme.card))
             .accessibilityElement(children: .contain).accessibilityIdentifier("receipt")
         case "question":
+            let answered = store.chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }
             VStack(alignment: .leading, spacing: 8) {
-                if !m.text.isEmpty { Text(m.text).font(Theme.ui(15)) }
-                if let q = m.question { ChatQuestion(question: q, answered: store.chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }) { a in Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
+                if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15)).accessibilityIdentifier("chatQuestionText") }
+                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")
@@ -171,5 +172,15 @@ struct FlowRow: Layout {
             pts.append(CGPoint(x: x, y: y)); x += sz.width + spacing; rowH = max(rowH, sz.height); maxW = max(maxW, x)
         }
         return (CGSize(width: maxW, height: y + rowH), pts)
+    }
+}
+
+enum ChatQuestionLayout {
+    /// The server's question message repeats the first question's text, and the card shows it with its buttons: while the card is
+    /// open that text is left out, so a question is one entry. Once answered or expired the text is the record of what was asked.
+    static func showsLeadText(_ m: ChatMessageDTO, answered: Bool) -> Bool {
+        guard !m.text.isEmpty else { return false }
+        guard let q = m.question, !answered else { return true }
+        return q.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) != m.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
