@@ -15,6 +15,7 @@ import type { ApnsClient } from "../push/apns";
 import type { Db, Tx } from "../db/client";
 import { baby, family, nudge, plan } from "../db/schema";
 import { getDeps, type Deps } from "../deps";
+import type { Pronoun } from "../pronoun";
 import type { QStashClient } from "../qstash";
 
 import { KIND_RULES, nudgeCopy } from "./kinds";
@@ -86,9 +87,9 @@ export async function latestPlan(db: Db | Tx, babyId: string): Promise<PlanRecor
 export async function familyOfBaby(
   db: Db | Tx,
   babyId: string,
-): Promise<{ familyId: string; timeZone: string } | undefined> {
+): Promise<{ familyId: string; timeZone: string; pronoun: Pronoun | null } | undefined> {
   const [row] = await db
-    .select({ familyId: family.id, timeZone: family.timeZone })
+    .select({ familyId: family.id, timeZone: family.timeZone, pronoun: baby.pronoun })
     .from(baby)
     .innerJoin(family, eq(family.id, baby.familyId))
     .where(eq(baby.id, babyId))
@@ -229,7 +230,7 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         }
         continue;
       }
-      const copy = nudgeCopy(point.kind, point.at, home.timeZone);
+      const copy = nudgeCopy(point.kind, point.at, home.timeZone, home.pronoun);
       const [row] = await tx
         .insert(nudge)
         .values({

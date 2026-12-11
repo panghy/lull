@@ -201,7 +201,7 @@ async function fire(
     .where(and(eq(member.familyId, home.familyId), isNotNull(device.apnsToken)));
   if (devices.length === 0) return skip("no device is registered for pushes");
 
-  const copy = nudgeCopy(row.kind, at, home.timeZone);
+  const copy = nudgeCopy(row.kind, at, home.timeZone, home.pronoun);
   const payload = nudgePayload(
     rowId ? promptIdOf(rowId, row.kind) : row.id,
     row.kind,

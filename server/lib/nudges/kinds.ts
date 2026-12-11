@@ -4,6 +4,7 @@
  */
 import type { NudgeKind } from "../db/schema";
 import type { GradientPoint } from "../planner";
+import { capitalize, pronounForms, type Pronoun } from "../pronoun";
 
 export const NUDGE_KINDS = [
   "must_put_down",
@@ -113,22 +114,33 @@ export function clock(at: Date, timeZone: string): string {
   return `${part("hour")}:${part("minute")}`;
 }
 
-/** The alert of a nudge that fires at `at`. */
+/**
+ * The alert of a nudge that fires at `at`, in the words of the baby's pronoun: "Put her down
+ * now", "Wake them by 4:00". Null (not chosen yet) reads as "they".
+ */
 export function nudgeCopy(
   kind: NudgeKind,
   at: Date,
   timeZone: string,
+  pronoun: Pronoun | null,
 ): { title: string; body: string } {
+  const baby = pronounForms(pronoun);
   switch (kind) {
     case "must_put_down":
-      return { title: "Put him down now", body: "He is past the ideal window." };
+      return {
+        title: `Put ${baby.object} down now`,
+        body: `${capitalize(baby.subject)} ${baby.is} past the ideal window.`,
+      };
     case "should_wake":
       return {
-        title: `Wake him by ${clock(at, timeZone)}`,
+        title: `Wake ${baby.object} by ${clock(at, timeZone)}`,
         body: "This protects the next nap and bedtime.",
       };
     case "must_wake":
-      return { title: "Wake him now", body: "Lights up, sleep sack off, diaper, talk." };
+      return {
+        title: `Wake ${baby.object} now`,
+        body: "Lights up, sleep sack off, diaper, talk.",
+      };
     case "dream_feed":
       return { title: "Dream feed window", body: "Time for the dream feed?" };
   }
