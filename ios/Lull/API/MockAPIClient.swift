@@ -422,7 +422,10 @@ final class MockAPIClient: APIClient {
         return nil
     }
 
+    /// How many times the answers route was called.
+    private(set) var answerCalls = 0
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
+        answerCalls += 1
         try gate("answer")
         try missing("questions")
         if let onAnswer { await onAnswer() }

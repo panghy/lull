@@ -310,6 +310,126 @@ import SwiftData
         XCTAssertEqual(m.questionAnswers.map(\.itemId), ["i1", "i2"])
     }
 
+    // MARK: Back and forward over the whole flow
+
+    func testBackFromTodayReopensTheLastQuestionThenStepsBackToTheModel() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        m.step = .backfill
+        m.back()
+        XCTAssertEqual(m.step, .questions)
+        XCTAssertEqual(m.currentQuestion?.id, "i6", "today goes back to the last question, not past the questions")
+        for expected in [5, 4, 3, 2, 1] { m.back(); XCTAssertEqual(m.currentQuestion?.id, "i\(expected)") }
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testBackFromTodayWithNoQuestionsGoesToTheModel() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.questionsSkipped = true
+        m.step = .backfill
+        m.back()
+        XCTAssertEqual(m.step, .model)
+    }
+
+    func testAnswersAlreadySentAreNotSentAgain() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        await m.loadQuestions()
+        for item in m.questionSet!.items { m.answerQuestion(option: item.options.first ?? "x") }
+        let first = await m.submitAnswers()
+        XCTAssertTrue(first)
+        XCTAssertEqual(mock.answerCalls, 1)
+        // back to the last question and forward again
+        m.back(); m.back()
+        m.step = .questions
+        while m.currentQuestion != nil { m.answerQuestion(option: "b") }
+        let again = await m.submitAnswers()
+        XCTAssertTrue(again)
+        XCTAssertEqual(mock.answerCalls, 1, "the set was sent once")
+        XCTAssertNil(m.error)
+        XCTAssertEqual(m.step, .backfill)
+    }
+
+    func testAClosedSetCountsAsSentAndIsNotRetried() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        mock.failOnce["answer"] = .server(409, #"{"error":{"code":"question_closed"}}"#)
+        let ok = await m.submitAnswers()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .backfill)
+        m.back(); m.answerQuestion(option: "b")
+        let again = await m.submitAnswers()
+        XCTAssertTrue(again)
+        XCTAssertEqual(mock.answerCalls, 1, "no second call after question_closed")
+    }
+
+    func testAFailedSendShowsARealMessageNotSending() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .questions
+        sixQuestions(m)
+        for _ in 1...6 { m.answerQuestion(option: "a") }
+        mock.failOnce["answer"] = .server(500, "boom")
+        let ok = await m.submitAnswers()
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(m.error)
+        XCTAssertEqual(m.sendingSubtitle, "Your answers were not sent.", "not 'Sending your answers…' next to the error")
+        m.error = nil; m.busy = true
+        XCTAssertEqual(m.sendingSubtitle, "Sending your answers…")
+    }
+
+    // MARK: The today step
+
+    func testPickingATimeCommitsAtOnce() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.addNap()
+        let id = m.backfill.naps[0].id
+        let t = clockNow.addingTimeInterval(-3 * 3600)
+        m.setNapStart(id, t)
+        XCTAssertEqual(m.backfill.naps[0].start, t)
+        m.setNapEnd(id, t.addingTimeInterval(1800))
+        XCTAssertEqual(m.backfill.naps[0].end, t.addingTimeInterval(1800))
+        m.setBedtime(t); m.setWakeTime(t.addingTimeInterval(7200))
+        XCTAssertEqual(m.backfill.bedtime, t); XCTAssertEqual(m.backfill.wakeTime, t.addingTimeInterval(7200))
+    }
+
+    func testStillAsleepAndRemovingANapNeedNoBindingIntoTheList() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.addNap(); m.addNap()
+        let a = m.backfill.naps[0].id, b = m.backfill.naps[1].id
+        m.setNapStillAsleep(b, true)
+        XCTAssertTrue(m.backfill.naps[1].stillAsleep); XCTAssertNil(m.backfill.naps[1].end)
+        m.setNapStillAsleep(b, false)
+        XCTAssertNotNil(m.backfill.naps[1].end)
+        m.removeNap(a)
+        XCTAssertEqual(m.backfill.naps.map(\.id), [b])
+        m.removeNap(UUID()) // an old tap: nothing happens
+        XCTAssertEqual(m.backfill.naps.count, 1)
+    }
+
+    func testOneLineBoxIsHiddenOnceTimesAreEntered() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        XCTAssertTrue(m.oneLineVisible)
+        m.backfill.freeText = "he napped from 9 to 10"
+        m.setBedtime(clockNow.addingTimeInterval(-14 * 3600))
+        XCTAssertFalse(m.oneLineVisible)
+        XCTAssertEqual(m.backfill.freeText, "", "the two do not conflict: the line is dropped with the box")
+        let m2 = makeModel(store: store, mock: mock)
+        m2.addNap()
+        XCTAssertFalse(m2.oneLineVisible)
+    }
+
     // MARK: Model questions
 
     func testQuestionsAreOneSetOfThreeToSixAnsweredOneByOne() async throws {

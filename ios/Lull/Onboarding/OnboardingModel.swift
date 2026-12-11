@@ -163,6 +163,11 @@ struct BackfillDraft: Equatable {
     var questionIndex = 0
     var questionAnswers: [QuestionAnswer] = []
     var questionsSkipped = false
+    /// The question set was sent (or the server says it is closed): never send it again after Back and forward.
+    var answersSent = false
+
+    /// The line under "Thank you": what is happening, not "Sending…" next to an error.
+    var sendingSubtitle: String { error != nil && !busy ? "Your answers were not sent." : "Sending your answers…" }
 
     var backfill: BackfillDraft
     private var backfillWritten = false
@@ -195,10 +200,39 @@ struct BackfillDraft: Equatable {
                 questionIndex -= 1
                 if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
             } else { step = .model }
-        case .backfill: step = .model
+        case .backfill:
+            // One step at a time: today goes back to the last question (when there were questions), then through them.
+            if let set = questionSet, !questionsSkipped, !set.items.isEmpty {
+                questionIndex = set.items.count - 1
+                if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
+                step = .questions
+            } else { step = .model }
         default: break
         }
         error = nil
+    }
+
+    // The today step changes the draft only through these, one source of truth for the time pickers and the buttons.
+
+    /// Once any time is entered, the one-line box goes (the two could say different things).
+    var oneLineVisible: Bool { !timesEntered }
+    private(set) var timesEntered = false
+    private func timesTouched() { timesEntered = true; backfill.freeText = "" }
+
+    func setBedtime(_ d: Date) { backfill.bedtime = d; timesTouched() }
+    func setWakeTime(_ d: Date) { backfill.wakeTime = d; timesTouched() }
+    func setNapStart(_ id: UUID, _ d: Date) { editNap(id) { $0.start = d } }
+    func setNapEnd(_ id: UUID, _ d: Date) { editNap(id) { $0.end = d } }
+    func setNapStillAsleep(_ id: UUID, _ on: Bool) {
+        editNap(id) { n in n.stillAsleep = on; n.end = on ? nil : n.start.addingTimeInterval(3600) }
+    }
+    func removeNap(_ id: UUID) { backfill.naps.removeAll { $0.id == id } }
+    private func editNap(_ id: UUID, _ change: (inout NapDraft) -> Void) {
+        guard let i = backfill.naps.firstIndex(where: { $0.id == id }) else { return }
+        var n = backfill.naps[i]
+        change(&n)
+        backfill.naps[i] = n
+        timesTouched()
     }
 
     /// A nap to start from: a plausible hour in the past, after he woke up.
@@ -209,6 +243,7 @@ struct BackfillDraft: Equatable {
             start = backfill.wakeTime.addingTimeInterval(30 * 60); end = start.addingTimeInterval(45 * 60)
         }
         backfill.naps.append(NapDraft(start: start, end: end, stillAsleep: false))
+        timesTouched()
     }
 
     func skipForNow() { canSkipForNow = false; error = nil; step = .backfill }
@@ -374,7 +409,7 @@ struct BackfillDraft: Equatable {
             var q = try await api.onboardingQuestions()
             if questionsSkipped { return }
             if q.items.count > 6 { q.items = Array(q.items.prefix(6)) }
-            if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = [] }
+            if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = []; answersSent = false }
         } catch {
             // Not built yet, no key, the model failed, no connection: the questions come later in chat. Not an error.
             if signedOutBy(error, epoch: epoch) { return }
@@ -405,6 +440,8 @@ struct BackfillDraft: Equatable {
     @discardableResult
     func submitAnswers() async -> Bool {
         guard let set = questionSet, questionsAnswered else { return false }
+        // Already sent (the parent went back and forward again): the server has them, and a second send would fail.
+        if answersSent { error = nil; step = .backfill; return true }
         busy = true; error = nil
         defer { busy = false }
         let epoch = store.currentEpoch
@@ -413,13 +450,14 @@ struct BackfillDraft: Equatable {
             // Signed out while it was on the wire: the answer is for the old account.
             guard store.currentEpoch == epoch else { return false }
             store.receive(turn: turn) // a doctor line in the answer reaches the parent
+            answersSent = true
             step = .backfill
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
             // The set expired, was replaced or is done already (409), or the route is missing (404): nothing to send.
-            if let e = error as? APIError, AppStore.isNotFound(e) { step = .backfill; return true }
-            if case .server(409, _)? = error as? APIError { step = .backfill; return true }
+            if let e = error as? APIError, AppStore.isNotFound(e) { answersSent = true; step = .backfill; return true }
+            if case .server(409, _)? = error as? APIError { answersSent = true; step = .backfill; return true }
             self.error = "Your answers were not sent. Check your connection and try again."
             return false
         }
