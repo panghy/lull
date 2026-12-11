@@ -40,4 +40,14 @@ import XCTest
         store.receive(turn: turn); store.receive(turn: turn)
         XCTAssertEqual(store.chat.filter { $0.id == "m" }.count, 1)
     }
+
+    func testAllItemsAnsweredOnThisPhoneCountsAsAnsweredEvenWithTheClockBehind() {
+        // the phone's clock is behind the server's: the parent's own message looks older than the question
+        let m = ChatMessageDTO(id: "m", kind: "question", text: "How many naps did he take?", createdAt: t, question: question())
+        let parent = ChatMessageDTO(id: "p", kind: "parent", text: "ok", createdAt: t.addingTimeInterval(-120))
+        XCTAssertFalse(ChatQuestionLayout.isAnswered(m, chat: [m, parent], answeredHere: []), "by the clock alone it looks unanswered")
+        XCTAssertTrue(ChatQuestionLayout.isAnswered(m, chat: [m, parent], answeredHere: ["q-0"]), "answered here")
+        let later = ChatMessageDTO(id: "p2", kind: "parent", text: "ok", createdAt: t.addingTimeInterval(5))
+        XCTAssertTrue(ChatQuestionLayout.isAnswered(m, chat: [m, later], answeredHere: []))
+    }
 }

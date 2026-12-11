@@ -6,6 +6,8 @@ final class SettingsModel {
     var settings: SettingsDTO?
     var calls: [DebugCall] = []
     var error: String?
+    /// The key card's own error: not the page's, and cleared when the card opens and when a save starts.
+    var keyError: String?
     var saving = false
     /// What the key card's field holds. Cleared once the server has the key: the phone does not keep it.
     var keyText = ""
@@ -74,12 +76,13 @@ final class SettingsModel {
 
     /// "Connect with OpenRouter" replaces the key without copy and paste. The key goes to the server only.
     func connectOpenRouter() async {
+        keyError = nil
         saving = true
         let key: String
         do { key = try await connector.connect() }
         catch {
             saving = false
-            if let c = error as? OpenRouterConnectError, let m = c.message { self.error = m }
+            if let c = error as? OpenRouterConnectError, let m = c.message { self.keyError = m }
             return
         }
         saving = false
@@ -91,19 +94,23 @@ final class SettingsModel {
         await save(key, connected: true)
     }
 
+    /// The card opens clean: no old error, no old text.
+    func beginKeyCard() { keyError = nil; keyText = "" }
+
     private func save(_ key: String, connected: Bool) async {
         saving = true; defer { saving = false }
+        keyError = nil
         pendingConnectedKey = nil
         let e = store.currentEpoch
         do {
             var saved: SettingsDTO?
             do { saved = try await api.setKey(key) }
             catch let u as APIError where u == .undecodable { saved = try? await api.settings() } // stored; the answer was unreadable
-            if store.currentEpoch == e { if let saved { settings = saved }; error = nil; keyText = ""; keySavedCount += 1 }
+            if store.currentEpoch == e { if let saved { settings = saved }; keyError = nil; keyText = ""; keySavedCount += 1 }
         } catch {
             if expired(error, epoch: e) { return }
             if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
-            self.error = KeySaveFailure.message(error, connected: connected)
+            self.keyError = KeySaveFailure.message(error, connected: connected)
         }
     }
     func setKey(_ k: String) async {
@@ -112,13 +119,13 @@ final class SettingsModel {
 }
 
 extension SettingsModel: KeyCardModel {
-    var keyError: String? { error }
     var isBusy: Bool { saving }
     func connectKey() async { await connectOpenRouter() }
     func retryKey() async { await retryConnectedKeySave() }
     func checkKey() async {
         let key = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { error = "Paste your OpenRouter key."; return }
+        keyError = nil
+        guard !key.isEmpty else { keyError = "Paste your OpenRouter key."; return }
         await save(key, connected: false)
     }
 }
@@ -179,10 +186,17 @@ struct SettingsView: View {
                     LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                     // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
-                    Button("Connect with OpenRouter") { showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
+                    Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
                     Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                    if model.hasUnsavedConnectedKey { Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand) }
-                    if !showKeyCard, let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
+                    if model.hasUnsavedConnectedKey {
+                        HStack {
+                            Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
+                            Spacer()
+                            Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
+                                .accessibilityIdentifier("keyWaitingSave")
+                        }
+                    }
+                    if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 }
                 Section("Model") {
                     if let s = model.settings {

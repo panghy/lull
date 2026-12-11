@@ -254,14 +254,14 @@ import SwiftData
         s.connector = connector(web: approving())
         await s.connectOpenRouter()
         XCTAssertEqual(mock.keyReceived, "sk-or-v1-new")
-        XCTAssertNil(s.error)
+        XCTAssertNil(s.keyError)
         s.connector = connector { _, _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
         await s.connectOpenRouter()
-        XCTAssertNil(s.error, "cancelling is quiet")
+        XCTAssertNil(s.keyError, "cancelling is quiet")
         HTTPStub.respond = { _, _ in (403, "{}") }
         s.connector = connector(web: approving())
         await s.connectOpenRouter()
-        XCTAssertNotNil(s.error)
+        XCTAssertNotNil(s.keyError)
     }
 
     // MARK: A save that fails after Connect keeps the key in memory
@@ -319,7 +319,7 @@ import SwiftData
         await s.retryConnectedKeySave()
         XCTAssertEqual(signIns, 1)
         XCTAssertEqual(mock.keyReceived, "sk-or-v1-new")
-        XCTAssertFalse(s.hasUnsavedConnectedKey); XCTAssertNil(s.error)
+        XCTAssertFalse(s.hasUnsavedConnectedKey); XCTAssertNil(s.keyError)
     }
 
     func testSettingsSaysThatTheOldKeyStaysAtOpenRouter() {
@@ -343,7 +343,7 @@ import SwiftData
             let s = SettingsModel(api: mock)
             mock.failOnce["key"] = failure
             await s.setKey("sk-or-v1-abc")
-            let message = try XCTUnwrap(s.error, "\(failure)")
+            let message = try XCTUnwrap(s.keyError, "\(failure)")
             XCTAssertTrue(message.localizedCaseInsensitiveContains(word), "\(failure): \(message)")
             if word != "did not accept that key" { XCTAssertFalse(message.contains("did not accept"), "\(failure): \(message)") }
             seen.insert(message)
@@ -356,7 +356,7 @@ import SwiftData
         mock.missingRoutes = ["settings"]
         let s = SettingsModel(api: mock)
         await s.setKey("sk-or-v1-abc")
-        XCTAssertEqual(s.error, "Settings are not available yet.")
+        XCTAssertEqual(s.keyError, "Settings are not available yet.")
     }
 
     // MARK: The sign-in sheet's one-time resume
@@ -405,11 +405,11 @@ import SwiftData
         s.connector = connector(web: approving())
         mock.undecodableKeyOnce = true
         await s.connectOpenRouter()
-        XCTAssertNil(s.error)
+        XCTAssertNil(s.keyError)
         XCTAssertFalse(s.hasUnsavedConnectedKey)
         XCTAssertNotNil(s.settings, "the settings are read again to show the new key")
         mock.undecodableKeyOnce = true
         await s.setKey("sk-or-v1-pasted")
-        XCTAssertNil(s.error)
+        XCTAssertNil(s.keyError)
     }
 }

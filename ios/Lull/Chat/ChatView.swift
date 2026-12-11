@@ -6,6 +6,8 @@ struct ChatView: View {
     @Environment(\.inTab) private var inTab
     @Environment(\.tabActive) private var tabActive
     @State private var input = ""
+    /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
+    @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
@@ -74,10 +76,10 @@ struct ChatView: View {
             .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(Theme.card))
             .accessibilityElement(children: .contain).accessibilityIdentifier("receipt")
         case "question":
-            let answered = store.chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }
+            let answered = ChatQuestionLayout.isAnswered(m, chat: store.chat, answeredHere: answeredHere, attempt: store.answerAttempt)
             VStack(alignment: .leading, spacing: 8) {
                 if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15)).accessibilityIdentifier("chatQuestionText") }
-                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
+                if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
             .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")
@@ -176,6 +178,12 @@ struct FlowRow: Layout {
 }
 
 enum ChatQuestionLayout {
+    /// Answered by the server's clock (a parent message after the question), or on this phone just now.
+    static func isAnswered(_ m: ChatMessageDTO, chat: [ChatMessageDTO], answeredHere: Set<String>, attempt: Int = 0) -> Bool {
+        if let q = m.question, answeredHere.contains("\(q.id)-\(attempt)") { return true }
+        return chat.contains { $0.kind == "parent" && $0.createdAt > m.createdAt }
+    }
+
     /// The server's question message repeats the first question's text, and the card shows it with its buttons: while the card is
     /// open that text is left out, so a question is one entry. Once answered or expired the text is the record of what was asked.
     static func showsLeadText(_ m: ChatMessageDTO, answered: Bool) -> Bool {

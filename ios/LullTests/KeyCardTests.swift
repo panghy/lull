@@ -37,4 +37,28 @@ import XCTest
         XCTAssertNotNil(m.keyError)
         XCTAssertEqual(m.keySavedCount, 0)
     }
+
+    func testThePagesErrorsDoNotShowInTheCardAndTheCardStartsClean() async {
+        let m = SettingsModel(api: MockAPIClient(clock: { Date() }, seed: false))
+        m.error = "Could not load settings."
+        XCTAssertNil(m.keyError, "a page error is not the card's")
+        m.keyText = "not-a-key"
+        await m.checkKey()
+        XCTAssertNotNil(m.keyError)
+        XCTAssertEqual(m.error, "Could not load settings.", "and the card's error is not the page's")
+        m.beginKeyCard()
+        XCTAssertNil(m.keyError, "the card opens with no old error")
+        XCTAssertEqual(m.keyText, "")
+    }
+
+    func testASaveStartsByClearingTheOldKeyError() async {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let m = SettingsModel(api: mock)
+        m.keyText = "not-a-key"
+        await m.checkKey()
+        XCTAssertNotNil(m.keyError)
+        m.keyText = "sk-or-v1-abcdef123456"
+        await m.checkKey()
+        XCTAssertNil(m.keyError)
+    }
 }
