@@ -3,7 +3,13 @@ import UserNotifications
 
 /// Set by the tab bar's pages: they are not sheets, so they have no Done button.
 private struct InTabKey: EnvironmentKey { static let defaultValue = false }
+private struct TabActiveKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
+    /// False for a tab that is kept alive but not the one shown. A page reloads when it becomes active again.
+    var tabActive: Bool {
+        get { self[TabActiveKey.self] }
+        set { self[TabActiveKey.self] = newValue }
+    }
     var inTab: Bool {
         get { self[InTabKey.self] }
         set { self[InTabKey.self] = newValue }
@@ -15,6 +21,7 @@ struct TabState: Equatable {
     var current: RootView.Tab = .home
     private(set) var alive: Set<RootView.Tab> = [.home]
     mutating func select(_ t: RootView.Tab) { current = t; alive.insert(t) }
+    func isActive(_ t: RootView.Tab) -> Bool { current == t }
     /// A notification tap: the decision it is about is on Home.
     mutating func openHome() { select(.home) }
 }

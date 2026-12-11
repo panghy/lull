@@ -227,6 +227,7 @@ extension AppStore {
         var kept = feedPauses[f.eventID] ?? FeedPause()
         Self.credit(&kept, side: f.currentSide, at: finish)
         kept.currentSide = f.currentSide
+        kept.pausedAt = f.pausedAt   // a feed stopped while paused comes back paused
         if let c = f.currentSide { e.payload["sides"] = .array((f.sides.filter { $0 != c } + [c]).map { .string($0) }) }
         let active = min(f.activeElapsed(now: finish), finish.timeIntervalSince(f.startedAt))
         e.payload["activeSeconds"] = .number(active.rounded())
@@ -326,7 +327,8 @@ extension AppStore {
             e.payload["activeSeconds"] = nil; e.payload["sideSeconds"] = nil
             update(e)
             var p = r.pause
-            p.pausedAt = nil; p.sideSince = now   // it runs again from now; the pause total and the minutes so far are kept
+            // a feed that was running goes on from now; one that was paused comes back paused. The pause total and the minutes are kept.
+            if p.pausedAt == nil { p.sideSince = now }
             feedPauses[r.eventID] = p
             saveBlob("feedPauses", feedPauses)
         }

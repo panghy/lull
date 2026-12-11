@@ -477,9 +477,9 @@ final class LullUITests: XCTestCase {
         app = launch(now: "2026-12-08T14:35", extra: ["LULL_OFFLINE": "1"])
         sleep(2)
         shot(app, "home-8-plan-not-refreshed")
-        tap(app, "tab.history"); shot(app, "home-9-history")
-        tap(app, "tab.settings"); shot(app, "home-11-settings")
-        tap(app, "tab.chat"); shot(app, "home-10-chat")
+        tap(app, "tab.history"); sleep(1); shot(app, "home-9-history")
+        tap(app, "tab.settings"); sleep(1); shot(app, "home-11-settings")
+        tap(app, "tab.chat"); sleep(1); shot(app, "home-10-chat")
         let chatInput = app.textFields["chatInput"]
         _ = chatInput.waitForExistence(timeout: 5); chatInput.tap(); chatInput.typeText("he is a bit grumpy today")
         shot(app, "home-12-chat-keyboard")

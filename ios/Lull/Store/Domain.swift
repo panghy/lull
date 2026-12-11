@@ -95,24 +95,27 @@ struct HomeModel: Equatable {
                          sinceKnown: known, isNight: night)
     }
 
-    /// Night: after the plan's bedtime (or after 19:30 with no plan) and before the morning begins. The morning has begun once he woke
-    /// in the morning hours, even before a new plan arrives. A sleep that began in the evening is a night sleep.
+    /// Whether a sleep is the night's: it began before 6:30 in the morning, or in the evening within 75 minutes of the plan's bedtime of
+    /// that day (or from 6:30 PM with no plan). A nap at 6:05 PM with the bedtime at 8:30 is a nap.
+    static func isNightSleep(_ s: EventDTO, plan: PlanDTO?, calendar: Calendar) -> Bool {
+        let minutes = calendar.component(.hour, from: s.start) * 60 + calendar.component(.minute, from: s.start)
+        if minutes < 6 * 60 + 30 { return true }
+        if let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && calendar.isDate($0.likely, inSameDayAs: s.start) })?.likely {
+            return s.start >= bed.addingTimeInterval(-75 * 60)
+        }
+        return minutes >= 18 * 60 + 30
+    }
+
+    /// Night: he is down for the night (or was tonight), or it is before 6:30 in the morning. The morning has begun once he woke in the
+    /// morning hours, even before a new plan arrives. Awake in the evening with no night sleep yet is still the day.
     static func nightState(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
-        func minutes(_ d: Date) -> Int { calendar.component(.hour, from: d) * 60 + calendar.component(.minute, from: d) }
-        if let s = openSleep {
-            let h = calendar.component(.hour, from: s.start)
-            return h >= 18 || h < 5
-        }
+        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) }
         let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
-        let morningBegun = lastWake.map { w in let h = calendar.component(.hour, from: w); return h >= 5 && h < 12 && now.timeIntervalSince(w) < 12 * 3600 && w > now.addingTimeInterval(-10 * 3600) } ?? false
+        let morningBegun = lastWake.map { w in let h = calendar.component(.hour, from: w); return h >= 5 && h < 12 && now.timeIntervalSince(w) < 12 * 3600 } ?? false
         if morningBegun { return false }
-        if let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.likely {
-            if now >= bed { return true }
-            if let start = plan?.dayStart, now < start, calendar.isDate(start, inSameDayAs: now) { return true }
-            return false
-        }
-        let m = minutes(now)
-        return m >= 19 * 60 + 30 || m < 6 * 60 + 30
+        if sleeps.contains(where: { isNightSleep($0, plan: plan, calendar: calendar) && now.timeIntervalSince($0.end ?? now) < 14 * 3600 && $0.start <= now }) { return true }
+        let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        return m < 6 * 60 + 30
     }
 
     /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by

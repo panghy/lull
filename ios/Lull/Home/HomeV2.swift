@@ -39,6 +39,21 @@ struct ZoneBarModel: Equatable {
         return s[s.count - 1]
     }
 
+    /// Where each label is centred under the bar: at its tick, kept inside the bar and at least a label's width from its neighbour
+    /// (the last labels are pushed left when the ticks are closer than that).
+    func labelCenters(width: Double, labelWidth: Double) -> [Double] {
+        let half = labelWidth / 2
+        var c = slots.map { min(max(width * $0, half), width - half) }
+        guard c.count > 1 else { return c }
+        for i in 1..<c.count where c[i] - c[i - 1] < labelWidth { c[i] = c[i - 1] + labelWidth }
+        // pushed past the right edge: shift the labels back from the right
+        if let last = c.last, last > width - half {
+            c[c.count - 1] = width - half
+            for i in stride(from: c.count - 2, through: 0, by: -1) where c[i + 1] - c[i] < labelWidth { c[i] = c[i + 1] - labelWidth }
+        }
+        return c
+    }
+
     func timeLeft(now: Date) -> String {
         if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }
         let left = end.timeIntervalSince(now)
@@ -59,7 +74,7 @@ extension HomeModel {
         switch phase {
         case .asleep: "Asleep for"
         case .stirring: "Stirring at"
-        case .awake: "Awake for"
+        case .awake: sinceKnown ? "Awake for" : "Awake"
         }
     }
 
@@ -78,7 +93,8 @@ extension HomeModel {
         case .wake: return "wake by \(about)\(Fmt.clock(must, calendar: calendar))"
         case .putDown:
             if let row = sleepRow, let cue = row.gradient?.cueFrom, now < cue {
-                return "next nap about \(Fmt.clock(row.gradient?.idealDown ?? row.likely, calendar: calendar))"
+                let at = Fmt.clock(row.gradient?.idealDown ?? row.likely, calendar: calendar)
+                return row.kind == PlanKind.bedtime ? "bedtime about \(at)" : "next nap about \(at)"
             }
             return "down by \(about)\(Fmt.clock(must, calendar: calendar))"
         }
@@ -128,7 +144,9 @@ extension HomeModel {
                 if let bed, bed.id != next.id { return "Put him down by \(clock(down)) to keep bedtime at \(clock(bed.likely))." }
                 return "Put him down by \(clock(down))."
             }
-            let nap = next.kind == PlanKind.nap ? "Next nap around \(clock(next.likely))." : "Bedtime around \(clock(next.likely))."
+            // the same time the chip says: the ideal put-down time
+            let at = clock(next.gradient?.idealDown ?? next.likely)
+            let nap = next.kind == PlanKind.nap ? "Next nap around \(at)." : "Bedtime around \(at)."
             if next.kind == PlanKind.nap, let bed { return "\(nap) Bedtime around \(clock(bed.likely))." }
             return nap
         }
@@ -160,13 +178,18 @@ struct DayRingGeometry: Equatable {
         let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
         if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
+            // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now })?.likely
+            let nights = sleeps.filter { HomeModel.isNightSleep($0, plan: plan, calendar: calendar) && $0.start <= now && now.timeIntervalSince($0.end ?? now) < 14 * 3600 }
+            let down = nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
-            let start = bed ?? guess
+            // a down time after midnight (a night sleep that began at 2 AM) does not replace last evening's bedtime
+            let evening = [down, bed].compactMap { $0 }.min()
+            let start = evening ?? guess
             let morning = calendar.nextDate(after: start.addingTimeInterval(6 * 3600), matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime)
                 ?? start.addingTimeInterval(11.5 * 3600)
-            return DayRingGeometry(start: start, end: morning, isNight: true, startIsGuess: bed == nil, endIsGuess: true)
+            return DayRingGeometry(start: start, end: morning, isNight: true, startIsGuess: evening == nil, endIsGuess: true)
         }
         let firstWake = sleeps.compactMap(\.end).filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
         let dayStart = plan?.dayStart ?? firstWake

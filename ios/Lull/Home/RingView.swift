@@ -121,13 +121,14 @@ struct ZoneBarView: View {
             }.frame(height: 20)
             // each label is centred under its tick (kept inside the bar at the two ends)
             GeometryReader { g in
+                let centers = bar.labelCenters(width: g.size.width, labelWidth: 72)
                 ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
                     VStack(spacing: 1) {
-                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1)
+                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
                         Text(Fmt.clock(m.time, calendar: calendar)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
                     }
-                    .frame(width: 84)
-                    .position(x: min(max(g.size.width * bar.slots[i], 42), g.size.width - 42), y: 20)
+                    .frame(width: 72)
+                    .position(x: centers[i], y: 20)
                 }
             }.frame(height: 40)
         }

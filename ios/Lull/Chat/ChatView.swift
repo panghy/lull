@@ -4,6 +4,7 @@ struct ChatView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inTab) private var inTab
+    @Environment(\.tabActive) private var tabActive
     @State private var input = ""
     @FocusState private var focused: Bool
 
@@ -46,6 +47,8 @@ struct ChatView: View {
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } } }
         }
         .task { await store.refreshChat() }
+        // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
+        .onChange(of: tabActive) { _, active in if active { Task { await store.refreshChat() } } }
     }
 
     @ViewBuilder private func row(_ m: ChatMessageDTO) -> some View {

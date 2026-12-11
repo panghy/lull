@@ -86,9 +86,9 @@ struct RootView: View {
         switch t {
         case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
                              openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } })
-        case .chat: ChatView(store: store).environment(\.inTab, true)
+        case .chat: ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
         case .history: LogListView(store: store).environment(\.inTab, true)
-        case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true)
+        case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
         }
     }
 

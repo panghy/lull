@@ -322,4 +322,114 @@ import UserNotifications
         XCTAssertTrue(NotificationRouting.opensHome(actionID: "WAKING_NOW"), "an action button")
         XCTAssertFalse(NotificationRouting.opensHome(actionID: UNNotificationDismissActionIdentifier), "swiping it away does not move the app")
     }
+
+    // MARK: Final review
+
+    func ev(_ id: String, _ start: Date, _ end: Date?) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: start, end: end, updatedAt: start) }
+    func planWithBedtime(_ h: Int, _ m: Int) -> PlanDTO {
+        var p = plan()
+        p.rows = p.rows.filter { $0.kind != "bedtime" } + [PlanRow(id: "bed", kind: "bedtime", earliest: t(h, m), likely: t(h, m), latest: t(h, m + 20))]
+        return p
+    }
+
+    func testALateNapIsADayNapWithTheDayRing() {
+        let nap = ev("late", t(18, 5), nil)
+        let p = planWithBedtime(20, 30)
+        let h = HomeModel.make(events: [nap], plan: p, now: t(18, 30), calendar: cal)
+        XCTAssertFalse(h.isNight, "a nap after 6 PM, two hours before the plan's bedtime")
+        let g = DayRingGeometry.make(events: [nap], plan: p, now: t(18, 30), calendar: cal)
+        XCTAssertFalse(g.isNight)
+        XCTAssertEqual(g.end, t(20, 30), "the day ring, with the nap on it")
+        XCTAssertEqual(h.zoneBarTitle(base: "Wake window"), "Wake window", "not Morning window")
+    }
+
+    func testDownForTheNightBeforeThePlannedBedtimeShowsTonightsRing() {
+        let down = ev("night", t(18, 50), nil)
+        let p = planWithBedtime(19, 10)
+        let h = HomeModel.make(events: [down], plan: p, now: t(18, 55), calendar: cal)
+        XCTAssertTrue(h.isNight, "within 75 minutes of the plan's bedtime: he is down for the night")
+        let g = DayRingGeometry.make(events: [down], plan: p, now: t(18, 55), calendar: cal)
+        XCTAssertTrue(g.isNight)
+        XCTAssertEqual(g.start, t(18, 50), "tonight's ring starts when he went down, not last night at 7:30")
+        XCTAssertEqual(g.end, night(7, 0))
+        XCTAssertLessThan(g.degrees(at: t(18, 55)), 140, "now is at the start of the ring, not pinned at its end")
+    }
+
+    func testWithNoPlanAnEveningSleepFromHalfPastSixIsTheNight() {
+        let down = ev("night", t(18, 45), nil)
+        let g = DayRingGeometry.make(events: [down], plan: nil, now: t(19, 0), calendar: cal)
+        XCTAssertTrue(g.isNight)
+        XCTAssertEqual(g.start, t(18, 45))
+        let nap = ev("nap", t(18, 5), nil)
+        XCTAssertFalse(DayRingGeometry.make(events: [nap], plan: nil, now: t(18, 30), calendar: cal).isNight, "6:05 is a late nap")
+    }
+
+    func testBackToSleepAfterANightFeedIsStillTheNight() {
+        let first = ev("a", t(19, 30), night(3, 0))
+        let again = ev("b", night(5, 10), nil)
+        let h = HomeModel.make(events: [first, again], plan: plan(), now: night(5, 30), calendar: cal)
+        XCTAssertTrue(h.isNight, "5:10 AM is not a nap")
+        let g = DayRingGeometry.make(events: [first, again], plan: plan(), now: night(5, 30), calendar: cal)
+        XCTAssertEqual(g.start, t(19, 0), "last evening's bedtime to the morning")
+    }
+
+    func testAwakeAfterTheBedtimeWithNoSleepYetIsStillTheDay() {
+        let h = HomeModel.make(events: [], plan: planWithBedtime(19, 10), now: t(19, 20), calendar: cal)
+        XCTAssertFalse(h.isNight, "7:20 and still up: the day ring, not an empty night")
+        let woke = ev("n", t(19, 30), night(1, 50))
+        XCTAssertTrue(HomeModel.make(events: [woke], plan: plan(), now: night(2, 0), calendar: cal).isNight, "up in the night")
+    }
+
+    func testChipAndHeadlineAgreeOnTheNapTime() {
+        let h = awakeHome(now: t(13, 0))
+        XCTAssertEqual(h.chip(now: t(13, 0), calendar: cal), "next nap about 2:55")
+        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal), "Next nap around 2:55. Bedtime around 7:00.")
+    }
+
+    func testBedtimeIsNotCalledANextNap() {
+        var p = plan()
+        p.rows = p.rows.filter { $0.id != "n2" }
+        p.rows[p.rows.firstIndex { $0.id == "bed" }!].gradient = Gradient(cueFrom: t(18, 30), idealDown: t(18, 55), mustDownBy: t(19, 20))
+        let h = awakeHome(now: t(16, 0))
+        _ = h
+        let home = HomeModel.make(events: [EventDTO(id: "s1", type: EventKind.sleep, start: t(11, 4), end: t(12, 38), updatedAt: t(12, 38))],
+                                  plan: p, now: t(16, 0), calendar: cal)
+        XCTAssertEqual(home.chip(now: t(16, 0), calendar: cal), "bedtime about 6:55")
+    }
+
+    func testNothingLoggedSaysAwakeNotAwakeFor() {
+        let h = HomeModel.make(events: [], plan: nil, now: t(14, 35), calendar: cal)
+        XCTAssertEqual(h.centerLabel, "Awake")
+    }
+
+    func testLabelsUnderTheBarKeepApart() {
+        let bar = ZoneBarModel(title: "x", start: t(11), end: t(13), marks: (0..<4).map { .init(label: "m\($0)", time: t(11, $0 * 30)) })
+        let centers = bar.labelCenters(width: 340, labelWidth: 70)
+        XCTAssertEqual(centers.count, 4)
+        for i in 1..<centers.count { XCTAssertGreaterThanOrEqual(centers[i] - centers[i - 1], 70 - 0.001, "label \(i) clear of label \(i - 1)") }
+        XCTAssertGreaterThanOrEqual(centers.first!, 35); XCTAssertLessThanOrEqual(centers.last!, 340 - 35)
+        let narrow = bar.labelCenters(width: 300, labelWidth: 70)
+        for i in 1..<narrow.count { XCTAssertGreaterThanOrEqual(narrow[i] - narrow[i - 1], 70 - 0.001) }
+    }
+
+    @MainActor func testSettingsLoadsAgainWhenShownAfterAFailedLoad() async throws {
+        let mock = MockAPIClient(clock: { self.t(12) }, seed: false)
+        mock.failOnce["settings"] = .offline
+        let m = SettingsModel(api: mock)
+        await m.load()
+        XCTAssertNil(m.settings)
+        XCTAssertNotNil(m.error)
+        XCTAssertTrue(m.needsReload)
+        await m.reloadIfNeeded()          // the tab is shown again
+        XCTAssertNotNil(m.settings)
+        XCTAssertNil(m.error, "the old failure message goes")
+        XCTAssertFalse(m.needsReload)
+    }
+
+    func testOnlyTheShownTabIsActive() {
+        var tabs = TabState()
+        tabs.select(.chat)
+        XCTAssertTrue(tabs.isActive(.chat))
+        XCTAssertFalse(tabs.isActive(.home), "it stays alive but is not the one shown")
+    }
 }
