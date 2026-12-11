@@ -194,11 +194,11 @@ import AppIntents
         return Dictionary(uniqueKeysWithValues: n.requests(plan: nightPlan(), events: [], now: at(12)).map { ($0.identifier, $0) })
     }
 
-    func testAtNightMustActAlertsAndTheDreamFeedAreTimeSensitiveAndQuiet() {
+    func testAtNightMustActAlertsAndTheDreamFeedAreActiveAndQuiet() {
         let r = requestsByID(night: true)
         for id in ["local.bed.down", "local.bed.must", "local.df.dream"] {
             let c = r[id]?.content
-            XCTAssertEqual(c?.interruptionLevel, .timeSensitive, id)
+            XCTAssertEqual(c?.interruptionLevel, .active, "\(id): active, so it comes through when Lull is allowed in the Focus")
             XCTAssertNil(c?.sound, "\(id): quiet")
         }
         XCTAssertNil(r["local.bed.should"], "an alert that only asks for attention waits at night")
@@ -206,19 +206,25 @@ import AppIntents
 
     func testByDayNothingChanges() {
         let r = requestsByID(night: false)
-        XCTAssertEqual(r["local.nap.down"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertEqual(r["local.nap.down"]?.content.interruptionLevel, .active)
         XCTAssertNotNil(r["local.nap.down"]?.content.sound)
         XCTAssertEqual(r["local.bed.should"]?.content.interruptionLevel, .active)
         XCTAssertEqual(r["local.df.dream"]?.content.interruptionLevel, .active)
         // and a must-act alert in the daytime with night mode on stays loud
         let day = requestsByID(night: true)
-        XCTAssertEqual(day["local.nap.down"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertEqual(day["local.nap.down"]?.content.interruptionLevel, .active)
         XCTAssertNotNil(day["local.nap.down"]?.content.sound)
     }
 
-    func testTheAppIsAllowedToSendTimeSensitiveAlerts() throws {
-        let path = #filePath.replacingOccurrences(of: "LullTests/NightModeTests.swift", with: "Lull/Resources/Lull.entitlements")
-        let plist = try XCTUnwrap(NSDictionary(contentsOfFile: path))
-        XCTAssertEqual(plist["com.apple.developer.usernotifications.time-sensitive"] as? Bool, true)
+    func testTheAppNeverUsesTimeSensitiveAlerts() throws {
+        let root = #filePath.replacingOccurrences(of: "LullTests/NightModeTests.swift", with: "")
+        let plist = try XCTUnwrap(NSDictionary(contentsOfFile: root + "Lull/Resources/Lull.entitlements"))
+        XCTAssertNil(plist["com.apple.developer.usernotifications.time-sensitive"], "parents allow Lull in the Focus themselves")
+        let source = try String(contentsOfFile: root + "Lull/Notifications/Notifications.swift", encoding: .utf8)
+        XCTAssertFalse(source.contains(".timeSensitive"), "no time-sensitive level and no time-sensitive authorization")
+    }
+
+    func testSettingsTellsHowToGetAlertsDuringSleepFocus() {
+        XCTAssertEqual(SettingsModel.focusAlertsNote, "To get Lull's alerts during Sleep Focus, allow Lull in Settings → Focus → Sleep → Apps.")
     }
 }

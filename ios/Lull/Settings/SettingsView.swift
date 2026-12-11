@@ -41,6 +41,7 @@ final class SettingsModel {
         catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
     var connector: OpenRouterConnector = .system
+    static let focusAlertsNote = "To get Lull's alerts during Sleep Focus, allow Lull in Settings → Focus → Sleep → Apps."
     static let connectNote = "Connecting makes a new key at OpenRouter. The old key stays valid there until you delete it at openrouter.ai/keys."
 
     /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
@@ -151,6 +152,7 @@ struct SettingsView: View {
                     LabeledContent("Now", value: nightNow.isOn ? "On" : "Off").accessibilityIdentifier("nightModeNow")
                     Text("To follow the Sleep Focus: open the Settings app, then Focus, Sleep, Focus Filters, Add Filter, Lull night mode, and turn Night mode on. Lull then follows Sleep Focus; opening Lull updates it.")
                         .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    Text(SettingsModel.focusAlertsNote).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                     // The server does not know this setting yet, so it only covers the alerts this phone schedules itself.
                     Text("When the plan could not be refreshed, this phone's backup alerts at night are only the must-act ones and the dream feed, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
