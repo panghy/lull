@@ -182,14 +182,19 @@ struct BackfillDraft: Equatable {
         self.store = store; self.api = api; self.calendar = calendar; self.now = now
         self.requestNotifications = requestNotifications; self.registerDevice = registerDevice; self.signOut = signOut
         baby = BabyDraft(now: now(), calendar: calendar)
-        backfill = BackfillDraft(now: now(), calendar: calendar)
+        let fresh = BackfillDraft(now: now(), calendar: calendar)
+        backfill = fresh
+        defaultBackfill = fresh
     }
 
     // MARK: Navigation
 
-    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) }
+    /// True while the answers are on the wire (up to two minutes): Back is off, so the answer cannot land on another step.
+    private(set) var sendingAnswers = false
+    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) && !sendingAnswers }
 
     func back() {
+        guard !sendingAnswers else { return }
         switch step {
         case .key: step = .baby
         case .model: step = .key
@@ -201,8 +206,9 @@ struct BackfillDraft: Equatable {
                 if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
             } else { step = .model }
         case .backfill:
-            // One step at a time: today goes back to the last question (when there were questions), then through them.
-            if let set = questionSet, !questionsSkipped, !set.items.isEmpty {
+            // One step at a time. Questions that were sent are not asked again: today goes back to the model step.
+            // Unsent ones (the send failed or was skipped) are reopened, last one first.
+            if let set = questionSet, !questionsSkipped, !set.items.isEmpty, !answersSent {
                 questionIndex = set.items.count - 1
                 if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
                 step = .questions
@@ -214,13 +220,26 @@ struct BackfillDraft: Equatable {
 
     // The today step changes the draft only through these, one source of truth for the time pickers and the buttons.
 
-    /// Once any time is entered, the one-line box goes (the two could say different things).
+    /// Times count as entered once a nap is added or the night's times differ from the defaults.
+    var timesEntered: Bool { !backfill.naps.isEmpty || backfill.bedtime != defaultBackfill.bedtime || backfill.wakeTime != defaultBackfill.wakeTime }
+    /// The one-line box shows while no time was entered. With text in it and a time entered, `lineConflict` asks which to keep.
     var oneLineVisible: Bool { !timesEntered }
-    private(set) var timesEntered = false
-    private func timesTouched() { timesEntered = true; backfill.freeText = "" }
+    var lineConflict: Bool { timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private let defaultBackfill: BackfillDraft
 
-    func setBedtime(_ d: Date) { backfill.bedtime = d; timesTouched() }
-    func setWakeTime(_ d: Date) { backfill.wakeTime = d; timesTouched() }
+    /// "Use my times": the line goes.
+    func keepTimes() { backfill.freeText = "" }
+    /// "Use my line": the times go back to what they were, and no night is written next to the line.
+    func keepLine() {
+        let line = backfill.freeText
+        backfill = defaultBackfill
+        backfill.includeNight = false
+        backfill.freeText = line
+    }
+    func nap(_ id: UUID) -> NapDraft? { backfill.naps.first { $0.id == id } }
+
+    func setBedtime(_ d: Date) { backfill.bedtime = d; }
+    func setWakeTime(_ d: Date) { backfill.wakeTime = d; }
     func setNapStart(_ id: UUID, _ d: Date) { editNap(id) { $0.start = d } }
     func setNapEnd(_ id: UUID, _ d: Date) { editNap(id) { $0.end = d } }
     func setNapStillAsleep(_ id: UUID, _ on: Bool) {
@@ -232,7 +251,6 @@ struct BackfillDraft: Equatable {
         var n = backfill.naps[i]
         change(&n)
         backfill.naps[i] = n
-        timesTouched()
     }
 
     /// A nap to start from: a plausible hour in the past, after he woke up.
@@ -243,7 +261,6 @@ struct BackfillDraft: Equatable {
             start = backfill.wakeTime.addingTimeInterval(30 * 60); end = start.addingTimeInterval(45 * 60)
         }
         backfill.naps.append(NapDraft(start: start, end: end, stillAsleep: false))
-        timesTouched()
     }
 
     func skipForNow() { canSkipForNow = false; error = nil; step = .backfill }
@@ -374,6 +391,9 @@ struct BackfillDraft: Equatable {
         }
     }
 
+    /// Questions that were already sent are not asked again.
+    private var stepAfterModel: Step { answersSent ? .backfill : .questions }
+
     @discardableResult
     func saveModel() async -> Bool {
         busy = true; error = nil
@@ -384,11 +404,11 @@ struct BackfillDraft: Equatable {
             settings = s
             // A model that cannot call tools cannot plan: say so once, and let the parent decide.
             if s.toolSupport == false, !toolWarning { toolWarning = true; return false }
-            step = .questions
+            step = stepAfterModel
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
-            if let e = error as? APIError, AppStore.isNotFound(e) { step = .questions; return true }
+            if let e = error as? APIError, AppStore.isNotFound(e) { step = stepAfterModel; return true }
             self.error = friendly(error, what: "save the model")
             return false
         }
@@ -442,7 +462,8 @@ struct BackfillDraft: Equatable {
         guard let set = questionSet, questionsAnswered else { return false }
         // Already sent (the parent went back and forward again): the server has them, and a second send would fail.
         if answersSent { error = nil; step = .backfill; return true }
-        busy = true; error = nil
+        busy = true; error = nil; sendingAnswers = true
+        defer { sendingAnswers = false }
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
@@ -482,14 +503,16 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let crib: [String: JSONValue] = ["location": "crib"]
         let day = backfill.settled(calendar: calendar)
-        if day.includeNight { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
+        let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only the parent's own words, no time entered: the default night is a guess, so it is not written next to them.
+        let lineOnly = !line.isEmpty && !timesEntered
+        if day.includeNight, !lineOnly { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
         for n in day.naps.sorted(by: { $0.start < $1.start }) {
             store.log(EventKind.sleep, start: n.start, end: n.stillAsleep ? nil : n.end, payload: crib)
         }
         backfillWritten = true
         store.markBackfillDone()
         await store.flush()
-        let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !line.isEmpty { await store.send(line) } // a chat route that is not built yet answers calmly
         step = .plan
         return true

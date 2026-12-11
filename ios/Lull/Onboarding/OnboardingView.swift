@@ -37,8 +37,6 @@ struct OnboardingView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         .preferredColorScheme(.dark)
         .task { await model.loadExistingBaby() }
     }
@@ -274,12 +272,15 @@ private struct BackfillStep: View {
                     HStack { Text("Nap").font(Theme.ui(15, weight: .semibold)); Spacer()
                         Button(role: .destructive) { model.removeNap(id) } label: { Image(systemName: "trash") }
                             .accessibilityLabel("Remove nap") }
-                    DatePicker("Fell asleep", selection: Binding(get: { nap.start }, set: { model.setNapStart(id, $0) }), displayedComponents: .hourAndMinute)
-                    if !nap.stillAsleep {
-                        DatePicker("Woke up", selection: Binding(get: { nap.end ?? nap.start.addingTimeInterval(3600) }, set: { model.setNapEnd(id, $0) }),
-                                   displayedComponents: .hourAndMinute)
+                    // Every value is read from the model by id, never from the copy this row was drawn with.
+                    DatePicker("Fell asleep", selection: Binding(get: { model.nap(id)?.start ?? nap.start }, set: { model.setNapStart(id, $0) }),
+                               displayedComponents: .hourAndMinute).accessibilityIdentifier("napStart.\(id)")
+                    if !(model.nap(id)?.stillAsleep ?? nap.stillAsleep) {
+                        DatePicker("Woke up", selection: Binding(get: { model.nap(id)?.end ?? model.nap(id)?.start.addingTimeInterval(3600) ?? nap.start },
+                                                                 set: { model.setNapEnd(id, $0) }), displayedComponents: .hourAndMinute)
                     }
-                    Toggle("Still asleep", isOn: Binding(get: { nap.stillAsleep }, set: { model.setNapStillAsleep(id, $0) }))
+                    Toggle("Still asleep", isOn: Binding(get: { model.nap(id)?.stillAsleep ?? nap.stillAsleep }, set: { model.setNapStillAsleep(id, $0) }))
+                        .accessibilityIdentifier("stillAsleep.\(id)")
                 }
             }
         }
@@ -294,10 +295,14 @@ private struct BackfillStep: View {
             }
             Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
-            Text("You entered times, so the one-line box is off. Lull uses the times.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text("You entered times, so the one-line box is off. Remove them to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue") { Task { await model.writeBackfill() } }
+            .confirmationDialog("Your times and your line say different things", isPresented: Binding(get: { model.lineConflict }, set: { _ in }), titleVisibility: .visible) {
+                Button("Use my times") { model.keepTimes() }
+                Button("Use my line") { model.keepLine() }
+            } message: { Text("Which one should Lull use?") }
         }
     }
 }
