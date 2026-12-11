@@ -74,6 +74,12 @@ import SwiftData
         XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=ST")!, state: "ST"), "abc")
     }
 
+    func testCallbackWithTheSlashAfterTheHostIsAccepted() throws {
+        // Production answers with lull://openrouter/?code=… (Next.js adds the slash).
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter/?code=c&state=s")!, state: "s"), "c")
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=c&state=s")!, state: "s"), "c")
+    }
+
     func testCallbackWithAnotherStateIsRefused() {
         XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=OTHER")!, state: "ST")) {
             XCTAssertEqual($0 as? OpenRouterConnectError, .badState)
