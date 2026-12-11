@@ -14,7 +14,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
-| `PATCH /api/baby` | Sets the baby's name, birth date, due date and feeding types. |
+| `PATCH /api/baby` | Sets the baby's name, pronoun, birth date, due date and feeding types. |
 | `POST /api/events` | Pushes events. Safe to repeat. |
 | `PATCH /api/events/:id` | Edits one event. |
 | `DELETE /api/events/:id` | Deletes one event. |
@@ -87,7 +87,7 @@ Only `identityToken` is required.
   "family": { "id": "…", "timeZone": "Europe/Amsterdam", "model": null, "reasoningLevel": "medium", "hasOpenRouterKey": false },
   "member": { "id": "…", "displayName": "Sam", "role": "caregiver" },
   "device": { "id": "…", "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"], "apnsToken": "…", "apnsEnvironment": "production" },
-  "baby": { "id": "…", "name": null, "birthDate": null, "dueDate": null, "feedingTypes": [] }
+  "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [] }
 }
 ```
 
@@ -117,8 +117,27 @@ device that registers it last keeps it.
 
 ### Baby
 
-`PATCH /api/baby` takes any of `name`, `birthDate` (`YYYY-MM-DD`), `dueDate` (`YYYY-MM-DD` or
-`null`) and `feedingTypes` (`breast`, `formula`, `solids`), and returns `{ "baby": … }`.
+`PATCH /api/baby` takes any of `name`, `pronoun` (`"he"`, `"she"`, `"they"` or `null`),
+`birthDate` (`YYYY-MM-DD`), `dueDate` (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`,
+`formula`, `solids`), and returns `{ "baby": … }`. A field that is not sent stays as it is.
+
+**The pronoun.** `baby.pronoun` is `null` until the parent chooses, and the baby comes back
+with it at sign-in, in the sync answer and from this route. Every text the server writes about
+the baby follows it, and `null` reads as "they":
+
+| Text | he | she | they, or not chosen |
+|---|---|---|---|
+| Push titles | Put him down now · Wake him by 4:00 · Wake him now | Put her down now · Wake her by 4:00 · Wake her now | Put them down now · Wake them by 4:00 · Wake them now |
+| Push body of "put down" | He is past the ideal window. | She is past the ideal window. | They are past the ideal window. |
+| The doctor line | … if he is hard to wake or struggles to breathe. | … if she is hard to wake or struggles to breathe. | … if they are hard to wake or struggle to breathe. |
+| The line in place of a refused text | … on how he is positioned or bedded for sleep. | … on how she is positioned … | … on how they are positioned … |
+
+All of them take their words from one helper, [`lib/pronoun.ts`](lib/pronoun.ts) (subject,
+object, possessive, and the verb that follows). A push is written when it goes, so a pronoun
+chosen while an alert is waiting is used for that alert. The model is told the pronoun too
+(see Planner): the status line, the plan's "why" lines, cards and chat are its words. A text
+the model wrote before the parent chose keeps its words until the model writes it again; a
+change of the pronoun does not start a re-plan.
 
 ### Events
 
@@ -453,7 +472,9 @@ Two turns can run at the same time (an event and a chat message). A plan is save
 the plan it was made from is still the newest. The turn that loses saves no plan, no status
 line and no decision card, and one more call is scheduled (`replanAt`).
 
-**The turn.** The model gets the system prompt ([`lib/planner/prompt.ts`](lib/planner/prompt.ts)),
+**The turn.** The model gets the system prompt ([`lib/planner/prompt.ts`](lib/planner/prompt.ts);
+its rules and examples are written with the baby's pronoun, and it tells the model to use that
+pronoun and no other, and that the name is in the context),
 a rolling summary of old turns, the last 40 turns of the conversation (the three newest
 with their tool calls, the older ones as one short record each), and a context as JSON:
 age first (age in days and weeks, corrected age for a baby born more than three weeks early,
