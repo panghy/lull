@@ -31,6 +31,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/settings` | Changes the model or the reasoning level. |
 | `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
 | `GET /api/debug/calls` | The last 50 model calls. |
+| `GET /openrouter/callback` | Not an API route. Where OpenRouter sends the parent back after "Connect with OpenRouter" (OAuth PKCE): redirects to `lull://openrouter?code=…&state=…`, which the iOS app picks up. Keeps nothing. |
 
 `POST /api/events`, `PATCH` and `DELETE /api/events/:id`, and the last page of `GET /api/sync`
 also return `update`. See [Planner](#planner).

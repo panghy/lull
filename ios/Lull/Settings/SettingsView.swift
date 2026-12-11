@@ -40,6 +40,19 @@ final class SettingsModel {
         do { let s = try await api.updateSettings(model: nil, reasoning: r); if store.currentEpoch == e { settings = s } }
         catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
+    var connector: OpenRouterConnector = .system
+    /// "Connect with OpenRouter" replaces the key without copy and paste. The key goes to the server only.
+    func connectOpenRouter() async {
+        saving = true; defer { saving = false }
+        let e = store.currentEpoch
+        do {
+            let key = try await connector.connect()
+            let s = try await api.setKey(key)
+            if store.currentEpoch == e { settings = s; error = nil }
+        } catch let c as OpenRouterConnectError {
+            if let m = c.message { error = m }
+        } catch { if !expired(error, epoch: e) { self.error = "That key was not accepted." } }
+    }
     func setKey(_ k: String) async {
         saving = true; defer { saving = false }
         let e = store.currentEpoch
@@ -62,7 +75,9 @@ struct SettingsView: View {
     @State private var notificationStatus: UNAuthorizationStatus?
 
     init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
-        _model = State(initialValue: SettingsModel(api: api)); self.onSignOut = onSignOut
+        let m = SettingsModel(api: api)
+        m.connector = AppEnvironment.shared.connector
+        _model = State(initialValue: m); self.onSignOut = onSignOut
     }
 
     var body: some View {
@@ -71,7 +86,9 @@ struct SettingsView: View {
                 Section("OpenRouter key") {
                     LabeledContent("Key", value: model.settings?.keyMasked ?? "Not set").accessibilityIdentifier("keyMasked")
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                    SecureField("Paste a new key", text: $newKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Connect with OpenRouter") { Task { await model.connectOpenRouter() } }
+                        .disabled(model.saving).accessibilityIdentifier("connectOpenRouter")
+                    SecureField("Or paste a new key", text: $newKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Save key") { Task { await model.setKey(newKey); newKey = "" } }.disabled(newKey.isEmpty || model.saving)
                     if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 }

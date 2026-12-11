@@ -6,10 +6,12 @@ struct OnboardingView: View {
 
     init(env: AppEnvironment) {
         let store = env.store, registrar = env.registrar
-        _model = State(initialValue: OnboardingModel(store: store, api: env.api, now: { store.now },
-                                                     requestNotifications: { await env.requestNotificationPermission() },
-                                                     registerDevice: { await registrar.registerManifest() },
-                                                     signOut: { _ = await env.endSession(deleteAccount: false, force: true) }))
+        let m = OnboardingModel(store: store, api: env.api, now: { store.now },
+                                requestNotifications: { await env.requestNotificationPermission() },
+                                registerDevice: { await registrar.registerManifest() },
+                                signOut: { _ = await env.endSession(deleteAccount: false, force: true) })
+        m.connector = env.connector
+        _model = State(initialValue: m)
     }
 
     var body: some View {
@@ -153,6 +155,8 @@ private struct KeyStep: View {
         StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
         Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
             .font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.lavender)
+        PrimaryButton(title: "Connect with OpenRouter", busy: model.busy, id: "connectOpenRouter") { Task { await model.connectOpenRouter() } }
+        Text("or paste a key").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         Field {
             SecureField("Paste the key", text: $model.keyText).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("keyField")
@@ -164,7 +168,7 @@ private struct KeyStep: View {
             // The server already has a key (after Back, or a restart): no need to paste it again.
             PrimaryButton(title: "Use the saved key (\(masked))", id: "keyUseSaved") { model.useSavedKey() }
         }
-        PrimaryButton(title: "Check key", busy: model.busy, id: "keyCheck", filled: model.savedKeyMasked == nil) { Task { await model.saveKey() } }
+        PrimaryButton(title: "Check key", busy: model.busy, id: "keyCheck", filled: false) { Task { await model.saveKey() } }
         if model.canSkipForNow {
             PrimaryButton(title: "Go on without a key", id: "keySkip", filled: false) { model.skipForNow() }
         }

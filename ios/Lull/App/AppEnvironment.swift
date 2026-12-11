@@ -15,6 +15,8 @@ final class AppEnvironment {
     let isMock: Bool
     let nudges = LocalNudges()
     let registrar: DeviceRegistrar
+    /// "Connect with OpenRouter". The mock build answers by itself: there is no OpenRouter to sign in to.
+    let connector: OpenRouterConnector
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -58,6 +60,16 @@ final class AppEnvironment {
             api = HTTPAPIClient(tokenProvider: { s.token })
         }
         registrar = DeviceRegistrar(api: api)
+        if isMock {
+            var c = OpenRouterConnector(webAuth: { url, _ in
+                let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+                return URL(string: "lull://openrouter?code=mock&state=\(state)")!
+            })
+            c.exchangeOverride = { _, _ in "sk-or-mock-connected" }
+            connector = c
+        } else {
+            connector = .system
+        }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
         let n = nudges, r = registrar
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }

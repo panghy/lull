@@ -91,6 +91,8 @@ final class LullUITests: XCTestCase {
         tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         tap(app, "settingsButton")
+        XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 5))
+        app.swipeUp()
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
 
@@ -117,10 +119,9 @@ final class LullUITests: XCTestCase {
         tap(app, "feeding.breast")
         tap(app, "babyContinue")
         // Key
-        let key = app.secureTextFields["keyField"]
-        XCTAssertTrue(key.waitForExistence(timeout: 8))
-        key.tap(); key.typeText("sk-or-v1-abcdef123456")
-        tap(app, "keyCheck")
+        // "Connect with OpenRouter" (the mock build answers the sign-in sheet by itself)
+        XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 8))
+        tap(app, "connectOpenRouter")
         // Model and reasoning (medium is the default)
         XCTAssertTrue(exists(app, "modelStep"))
         tap(app, "modelContinue")

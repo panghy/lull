@@ -295,9 +295,30 @@ struct BackfillDraft: Equatable {
 
     func signOutFromOnboarding() async { await signOut() }
 
+    /// "Connect with OpenRouter": the parent signs in to OpenRouter and the key comes back with no copy and paste.
+    /// The key goes to the server and nowhere else.
+    var connector: OpenRouterConnector = .system
+
+    @discardableResult
+    func connectOpenRouter() async -> Bool {
+        busy = true; error = nil
+        let result: Result<String, OpenRouterConnectError>
+        do { result = .success(try await connector.connect()) } catch { result = .failure(error as? OpenRouterConnectError ?? .denied) }
+        busy = false
+        switch result {
+        case .success(let key): return await saveKey(key, connected: true)
+        case .failure(let e):
+            if let message = e.message { error = message }
+            return false
+        }
+    }
+
     @discardableResult
     func saveKey() async -> Bool {
-        let key = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        await saveKey(keyText.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
+    }
+
+    private func saveKey(_ key: String, connected: Bool) async -> Bool {
         guard !key.isEmpty else { error = "Paste your OpenRouter key."; return false }
         busy = true; error = nil; canSkipForNow = false
         defer { busy = false }
@@ -323,7 +344,8 @@ struct BackfillDraft: Equatable {
                     return false
                 }
                 if case .server(let code, _) = e, code == 400 || code == 422 {
-                    self.error = "OpenRouter did not accept that key. Check it and paste it again."
+                    self.error = connected ? "OpenRouter did not accept the new key. Try again, or paste a key."
+                                           : "OpenRouter did not accept that key. Check it and paste it again."
                     return false
                 }
                 if isModelOrServerDown(e) { self.error = "Lull could not reach OpenRouter. Try again in a moment."; return false }
