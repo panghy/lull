@@ -88,7 +88,7 @@ final class LullUITests: XCTestCase {
         tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         tap(app, "tab.settings")
-        XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
@@ -124,6 +124,28 @@ final class LullUITests: XCTestCase {
         XCTAssertGreaterThan(title.frame.minY, 40, "the Settings bar runs under the Dynamic Island")
         tap(app, "tab.home")
         XCTAssertTrue(app.descendants(matching: .any)["btn.asleep"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Settings has one key card
+
+    @MainActor func testSettingsHasOneKeyCardLikeOnboarding() {
+        let app = launch()
+        tap(app, "tab.settings")
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Save key"].exists, "the old Save key button is gone")
+        XCTAssertFalse(app.secureTextFields["Or paste a new key"].exists, "and the old paste field")
+        app.buttons["keyCardOpen"].tap()
+        XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 5), "Connect with OpenRouter first")
+        let field = app.secureTextFields["keyField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "a pasted key second")
+        field.tap(); field.typeText("nope")
+        tap(app, "keyCheck")
+        XCTAssertTrue(app.staticTexts["OpenRouter did not accept that key. Check it and paste it again."].waitForExistence(timeout: 5)
+                      || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'did not accept'")).firstMatch.waitForExistence(timeout: 5), "the same error as onboarding")
+        field.tap(); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8) + "sk-or-v1-abcd7777")
+        tap(app, "keyCheck")
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8), "the card closes once the key is saved")
+        XCTAssertTrue(app.staticTexts["Connected, ends 7777"].waitForExistence(timeout: 5) || app.descendants(matching: .any)["keyMasked"].firstMatch.label.contains("7777"))
     }
 
     // MARK: Onboarding
@@ -487,7 +509,7 @@ final class LullUITests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["cue.yawning"].exists, "no cue chips")
         XCTAssertFalse(app.buttons["settingsButton"].exists, "Settings moved into the bar")
-        tap(app, "tab.settings"); XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 8))
+        tap(app, "tab.settings"); XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
         tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))

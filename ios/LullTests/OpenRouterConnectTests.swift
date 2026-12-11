@@ -334,7 +334,7 @@ import SwiftData
             (.offline, "reach"),
             (.server(503, #"{"error":{"code":"openrouter_unavailable"}}"#), "OpenRouter"),
             (.server(503, #"{"error":{"code":"encryption_unavailable"}}"#), "setup"),
-            (.server(400, #"{"error":{"code":"invalid_key"}}"#), "not accepted"),
+            (.server(400, #"{"error":{"code":"invalid_key"}}"#), "did not accept that key"),
             (.server(500, "boom"), "try again"),
         ]
         var seen: Set<String> = []
@@ -345,7 +345,7 @@ import SwiftData
             await s.setKey("sk-or-v1-abc")
             let message = try XCTUnwrap(s.error, "\(failure)")
             XCTAssertTrue(message.localizedCaseInsensitiveContains(word), "\(failure): \(message)")
-            if word != "not accepted" { XCTAssertFalse(message.contains("not accepted"), "\(failure): \(message)") }
+            if word != "did not accept that key" { XCTAssertFalse(message.contains("did not accept"), "\(failure): \(message)") }
             seen.insert(message)
         }
         XCTAssertEqual(seen.count, cases.count, "each case has its own message")

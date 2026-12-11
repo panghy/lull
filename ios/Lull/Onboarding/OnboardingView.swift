@@ -67,7 +67,7 @@ struct OnboardingView: View {
 
 // MARK: Pieces
 
-private struct StepTitle: View {
+struct StepTitle: View {
     let title: String
     var subtitle: String?
     var body: some View {
@@ -78,7 +78,7 @@ private struct StepTitle: View {
     }
 }
 
-private struct ErrorLine: View {
+struct ErrorLine: View {
     let text: String?
     var body: some View {
         if let text { Text(text).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("onboardingError") }
@@ -104,7 +104,7 @@ struct PronounChips: View {
     }
 }
 
-private struct Field<Content: View>: View {
+struct Field<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content.font(Theme.ui(17)).foregroundStyle(Theme.text).padding(14)
@@ -112,7 +112,7 @@ private struct Field<Content: View>: View {
     }
 }
 
-private struct PrimaryButton: View {
+struct PrimaryButton: View {
     let title: String
     var busy = false
     var id: String
@@ -183,26 +183,12 @@ private struct KeyStep: View {
     @Bindable var model: OnboardingModel
     var body: some View {
         StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
-        Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
-            .font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.lavender)
-        if model.hasUnsavedConnectedKey {
-            PrimaryButton(title: "Save the key again", busy: model.busy, id: "retryConnectedKey") { Task { await model.retryConnectedKeySave() } }
+        KeyCard(model: model) {
+            if let masked = model.savedKeyMasked {
+                // The server already has a key (after Back, or a restart): no need to paste it again.
+                PrimaryButton(title: "Use the saved key (\(masked))", id: "keyUseSaved") { model.useSavedKey() }
+            }
         }
-        PrimaryButton(title: "Connect with OpenRouter", busy: model.busy, id: "connectOpenRouter") { Task { await model.connectOpenRouter() } }
-        Text("or paste a key").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-        Field {
-            SecureField("Paste the key", text: $model.keyText).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .submitLabel(KeyboardPolicy.submitLabel(for: .key))
-                .accessibilityIdentifier("keyField")
-        }
-        Text("The key is kept on Lull's server, encrypted. It is never stored on this phone.")
-            .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-        ErrorLine(text: model.error)
-        if let masked = model.savedKeyMasked {
-            // The server already has a key (after Back, or a restart): no need to paste it again.
-            PrimaryButton(title: "Use the saved key (\(masked))", id: "keyUseSaved") { model.useSavedKey() }
-        }
-        PrimaryButton(title: "Check key", busy: model.busy, id: "keyCheck", filled: false) { Task { await model.saveKey() } }
         if model.canSkipForNow {
             PrimaryButton(title: "Go on without a key", id: "keySkip", filled: false) { model.skipForNow() }
         }

@@ -7,9 +7,21 @@ final class SettingsModel {
     var calls: [DebugCall] = []
     var error: String?
     var saving = false
+    /// What the key card's field holds. Cleared once the server has the key: the phone does not keep it.
+    var keyText = ""
+    /// Counts saved keys: the card closes when it goes up.
+    private(set) var keySavedCount = 0
     let api: APIClient
     let store: AppStore
     init(api: APIClient, store: AppStore? = nil) { self.api = api; self.store = store ?? AppEnvironment.shared.store }
+
+    /// "Connected, ends 7e2b", "Connected" when the server does not say the end, or "Not set".
+    var keyStatus: String {
+        guard let masked = settings?.keyMasked, !masked.isEmpty else { return "Not set" }
+        // the server masks the middle: "sk-or-…7e2b" or "sk-or-...7e2b"
+        let tail = masked.components(separatedBy: CharacterSet(charactersIn: "…")).last.map { $0.components(separatedBy: "...").last ?? $0 } ?? ""
+        return tail != masked && !tail.isEmpty ? "Connected, ends \(tail)" : "Connected"
+    }
 
     /// True after a failed load (or none yet): the page loads again when it is shown again.
     var needsReload: Bool { settings == nil || error != nil }
@@ -87,15 +99,27 @@ final class SettingsModel {
             var saved: SettingsDTO?
             do { saved = try await api.setKey(key) }
             catch let u as APIError where u == .undecodable { saved = try? await api.settings() } // stored; the answer was unreadable
-            if store.currentEpoch == e { if let saved { settings = saved }; error = nil }
+            if store.currentEpoch == e { if let saved { settings = saved }; error = nil; keyText = ""; keySavedCount += 1 }
         } catch {
             if expired(error, epoch: e) { return }
             if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
-            self.error = KeySaveFailure.message(error)
+            self.error = KeySaveFailure.message(error, connected: connected)
         }
     }
     func setKey(_ k: String) async {
         await save(k.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
+    }
+}
+
+extension SettingsModel: KeyCardModel {
+    var keyError: String? { error }
+    var isBusy: Bool { saving }
+    func connectKey() async { await connectOpenRouter() }
+    func retryKey() async { await retryConnectedKeySave() }
+    func checkKey() async {
+        let key = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { error = "Paste your OpenRouter key."; return }
+        await save(key, connected: false)
     }
 }
 
@@ -108,7 +132,7 @@ struct SettingsView: View {
     @State private var nightOverride = NightMode.override
     @Bindable private var store = AppEnvironment.shared.store
     @State private var nightNow = NightModeState()
-    @State private var newKey = ""
+    @State private var showKeyCard = false
     @State private var customModel = ""
     @State private var confirmDelete = false
     enum Field { case model, key }
@@ -124,6 +148,23 @@ struct SettingsView: View {
         _model = State(initialValue: m); self.onSignOut = onSignOut
     }
 
+    /// The same card as onboarding's key step.
+    private var keySheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    StepTitle(title: "Your OpenRouter key", subtitle: "Lull plans with a model you choose, paid from your own OpenRouter account.")
+                    KeyCard(model: model)
+                }.padding(.horizontal, 24).padding(.bottom, 30)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Backdrop())
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showKeyCard = false }.accessibilityIdentifier("keyCardClose") } }
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.large])
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -135,19 +176,13 @@ struct SettingsView: View {
                     if let e = model.pronounError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("pronounError") }
                 }
                 Section("OpenRouter key") {
-                    LabeledContent("Key", value: model.settings?.keyMasked ?? "Not set").accessibilityIdentifier("keyMasked")
+                    LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                    Button("Connect with OpenRouter") { Task { await model.connectOpenRouter() } }
-                        .disabled(model.saving).accessibilityIdentifier("connectOpenRouter")
+                    // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
+                    Button("Connect with OpenRouter") { showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
                     Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                    if model.hasUnsavedConnectedKey {
-                        Button("Save the new key again") { Task { await model.retryConnectedKeySave() } }
-                            .disabled(model.saving).accessibilityIdentifier("retryConnectedKey")
-                    }
-                    SecureField("Or paste a new key", text: $newKey).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($field, equals: .key).submitLabel(.done).onSubmit { field = nil }.accessibilityIdentifier("newKeyField")
-                    Button("Save key") { Task { await model.setKey(newKey); newKey = "" } }.disabled(newKey.isEmpty || model.saving)
-                    if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
+                    if model.hasUnsavedConnectedKey { Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand) }
+                    if !showKeyCard, let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 }
                 Section("Model") {
                     if let s = model.settings {
@@ -209,6 +244,8 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden).background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { field = nil }.accessibilityIdentifier("keyboardDone") } }
+            .sheet(isPresented: $showKeyCard) { keySheet }
+            .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
