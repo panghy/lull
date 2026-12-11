@@ -26,6 +26,7 @@ import {
 } from "../planner/plans";
 import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
+import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
 import { addDays, clock, clock12, daysBetween, instantOfLocal } from "../time";
@@ -586,6 +587,8 @@ function getProfile(draft: TurnDraft): ToolOutcome {
   const { context } = draft;
   return done({
     name: context.baby.name,
+    // Not chosen yet reads as "they", as in the context.
+    pronoun: pronounForms(context.baby.pronoun).subject,
     birthDate: context.baby.birthDate,
     dueDate: context.baby.dueDate,
     feedingTypes: context.baby.feedingTypes,

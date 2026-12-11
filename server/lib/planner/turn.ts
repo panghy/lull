@@ -396,7 +396,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         };
       }
       if (PARENT_FACING.includes(name)) {
-        const unsafe = unsafeAdviceIn(parsed.args);
+        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
         if (unsafe) {
           return {
             refused:
@@ -506,7 +506,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   let said = draft.reply ?? finalText;
   if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said)) said = safeReplacement(context.baby);
+  if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
 
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
@@ -564,7 +564,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ? `${toFix} Until then there is no plan.`
       : "The plan could not be made: the model could not be reached. Try again in a moment.";
   }
-  if (statusLine && unsafeAdvice(statusLine)) statusLine = undefined;
+  if (statusLine && unsafeAdvice(statusLine, context.baby.name)) statusLine = undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {

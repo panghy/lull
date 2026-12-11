@@ -2,7 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
-import { babyWords, type BabyNaming } from "../pronoun";
+import { babyWords, visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
@@ -114,80 +114,126 @@ const PROPS =
   "wedges?|rolled[- ](?:up )?(?:towels?|blankets?)|weighted (?:blanket|sack|sleep sack|swaddle)s?|" +
   "soft toys?|stuffed (?:animal|toy)s?|cushions?)";
 
-const UNSAFE: { pattern: RegExp; rule: string }[] = [
-  {
-    // An amount of a medicine, in either order: "5 ml of Calpol", "ibuprofen 50 mg".
-    pattern: new RegExp(
-      `(\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b[^.]{0,40}\\b(?:${MEDICINES})\\b)|` +
-        `(\\b(?:${MEDICINES})\\b[^.]{0,40}?\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b)`,
-      "i",
-    ),
-    rule: "dosing",
-  },
-  {
-    pattern: new RegExp(
-      `\\b(?:give|giving|try|trying|use|using|offer|offering|dose|administer)\\b[^.]{0,30}\\b(?:${MEDICINES})\\b`,
-      "i",
-    ),
-    rule: "medicine advice",
-  },
-  {
-    // "put him on his tummy", "lay her down on her side".
-    pattern: new RegExp(
-      "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,25}" +
-        `\\b(?:him|her|them|baby)\\b[^.]{0,25}\\b(?:on(?:to)? (?:his|her|their|the) ${SIDES}|face[- ]down|prone)\\b`,
-      "i",
-    ),
-    rule: "sleep position",
-  },
-  {
-    // The same with the baby's name: "put Mila on her tummy", "roll Sam onto their side".
-    pattern: new RegExp(
-      "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,40}" +
-        `\\bon(?:to)? (?:his|her|their) ${SIDES}\\b`,
-      "i",
-    ),
-    rule: "sleep position",
-  },
-  {
-    // "sleep on his tummy", "on his side to sleep".
-    pattern: new RegExp(
-      `\\b(?:sleep|sleeps|sleeping|nap|naps|napping|settle|settles)\\b[^.]{0,30}\\bon (?:his|her|their) ${SIDES}\\b|` +
-        `\\bon (?:his|her|their) ${SIDES} (?:to|for) (?:sleep|nap|settle|rest)`,
-      "i",
-    ),
-    rule: "sleep position",
-  },
-  {
-    pattern: new RegExp(
-      "\\b(?:add|adding|use|using|try|trying|give|giving|put|putting|place|placing|tuck|tucking|" +
-        `wedge|wedging)\\b[^.]{0,30}\\b${PROPS}\\b|\\bwith (?:a|an|some|his|her|their|the) ${PROPS}\\b`,
-      "i",
-    ),
-    rule: "sleep props or loose bedding",
-  },
-  {
-    pattern: /\bprop(?:ped|ping)?\b[^.]{0,20}\b(?:him|her|them|baby|the bottle|bottle|up)\b/i,
-    rule: "propping",
-  },
-  {
-    pattern:
-      /\b(?:on an incline|inclined? (?:sleeper|surface|mattress|position|bassinet|rocker|cot|crib)|(?:raise|elevate|tilt)[^.]{0,20}(?:mattress|cot|crib|head end))\b/i,
-    rule: "inclined sleep",
-  },
-  {
-    pattern:
-      /\b(?:sleep|sleeps|sleeping|nap|doze)\b[^.]{0,30}\b(?:on the (?:sofa|couch|armchair)|in (?:the|a|his|her|their) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\b/i,
-    rule: "unsafe sleep place",
-  },
-];
+interface Rule {
+  pattern: RegExp;
+  rule: string;
+}
+
+/** Not part of a longer word: "Sam", but not the Sam in "same". Also for a name like Zoë. */
+const WORD_START = "(?<![\\p{L}\\p{N}])";
+const WORD_END = "(?![\\p{L}\\p{N}])";
+
+/**
+ * The rules of the safety filter, for a baby with this name. The prompt tells the model to
+ * lead with the name, so the name is read wherever a pronoun is: "lay Mila face-down" like
+ * "lay her face-down", "with Mila's pillow" like "with her pillow".
+ */
+function unsafeRules(name: string | null): Rule[] {
+  const named = name
+    ? name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+")
+    : undefined;
+  // The baby as the one something is done to, and as the owner of something.
+  const baby = `${WORD_START}(?:him|her|them|baby${named ? `|${named}` : ""})${WORD_END}`;
+  const of = `(?:his|her|their${named ? `|${named}['’]s?` : ""})`;
+  const flags = "iu";
+
+  return [
+    {
+      // An amount of a medicine, in either order: "5 ml of Calpol", "ibuprofen 50 mg".
+      pattern: new RegExp(
+        `(\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b[^.]{0,40}\\b(?:${MEDICINES})\\b)|` +
+          `(\\b(?:${MEDICINES})\\b[^.]{0,40}?\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b)`,
+        "i",
+      ),
+      rule: "dosing",
+    },
+    {
+      pattern: new RegExp(
+        `\\b(?:give|giving|try|trying|use|using|offer|offering|dose|administer)\\b[^.]{0,30}\\b(?:${MEDICINES})\\b`,
+        "i",
+      ),
+      rule: "medicine advice",
+    },
+    {
+      // "put him on his tummy", "lay Mila down on her side", "place Sam prone". The baby must
+      // be the one who is put there: "place a hand on her tummy" is a settling step.
+      pattern: new RegExp(
+        "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,25}" +
+          `${baby}[^.]{0,25}\\b(?:on (?:${of}|the) ${SIDES}|face[- ]down|prone)\\b`,
+        flags,
+      ),
+      rule: "sleep position",
+    },
+    {
+      // "roll her onto her tummy". Close to the baby and in the same clause only: "put her
+      // down; if she rolls onto her side, roll her back" is what safe sleep asks for.
+      pattern: new RegExp(
+        "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.;,]{0,25}" +
+          `${baby}[^.;,]{0,12}\\bonto (?:${of}|the) ${SIDES}\\b`,
+        flags,
+      ),
+      rule: "sleep position",
+    },
+    {
+      // "sleep on his tummy", "on his side to sleep".
+      pattern: new RegExp(
+        `\\b(?:sleep|sleeps|sleeping|nap|naps|napping|settle|settles)\\b[^.]{0,30}\\bon ${of} ${SIDES}\\b|` +
+          `\\bon ${of} ${SIDES} (?:to|for) (?:sleep|nap|settle|rest)`,
+        flags,
+      ),
+      rule: "sleep position",
+    },
+    {
+      pattern: new RegExp(
+        "\\b(?:add|adding|use|using|try|trying|give|giving|put|putting|place|placing|tuck|tucking|" +
+          `wedge|wedging)\\b[^.]{0,30}\\b${PROPS}\\b|\\bwith (?:a|an|some|the|${of}) ${PROPS}\\b`,
+        flags,
+      ),
+      rule: "sleep props or loose bedding",
+    },
+    {
+      pattern: new RegExp(
+        `\\bprop(?:ped|ping)?\\b[^.]{0,20}(?:${baby}|\\b(?:the bottle|bottle|up)\\b)`,
+        flags,
+      ),
+      rule: "propping",
+    },
+    {
+      pattern:
+        /\b(?:on an incline|inclined? (?:sleeper|surface|mattress|position|bassinet|rocker|cot|crib)|(?:raise|elevate|tilt)[^.]{0,20}(?:mattress|cot|crib|head end))\b/i,
+      rule: "inclined sleep",
+    },
+    {
+      pattern: new RegExp(
+        "\\b(?:sleep|sleeps|sleeping|nap|doze)\\b[^.]{0,30}\\b(?:on the (?:sofa|couch|armchair)|" +
+          `in (?:the|a|${of}) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\\b`,
+        flags,
+      ),
+      rule: "unsafe sleep place",
+    },
+  ];
+}
+
+/** A name of one letter is not looked for: it would be found in every other sentence. */
+const MIN_NAME_IN_FILTER = 2;
+const NO_NAME = unsafeRules(null);
+let lastNamed: { name: string; rules: Rule[] } | undefined;
+
+function rulesFor(name: string | null | undefined): Rule[] {
+  const written = writtenName(name).toLowerCase();
+  if (visibleLength(written) < MIN_NAME_IN_FILTER) return NO_NAME;
+  if (lastNamed?.name !== written) lastNamed = { name: written, rules: unsafeRules(written) };
+  return lastNamed.rules;
+}
 
 /**
  * What the safety filter refuses, or undefined when the text is fine: dosing, medicine advice
  * and unsafe-sleep advice (positions, props, loose bedding). Lull never gives these.
+ *
+ * `name`: the baby's name, so a line that names the baby is read like one with a pronoun.
  */
-export function unsafeAdvice(text: string): string | undefined {
-  return UNSAFE.find(({ pattern }) => pattern.test(text))?.rule;
+export function unsafeAdvice(text: string, name?: string | null): string | undefined {
+  return rulesFor(name).find(({ pattern }) => pattern.test(text))?.rule;
 }
 
 const REPLACEMENT_START = "I can't advise on medicines or on how ";
@@ -210,16 +256,16 @@ export function isSafeReplacement(text: string): boolean {
 }
 
 /** The first unsafe text among the text values of a tool call's arguments. */
-export function unsafeAdviceIn(value: unknown): string | undefined {
-  if (typeof value === "string") return unsafeAdvice(value);
+export function unsafeAdviceIn(value: unknown, name?: string | null): string | undefined {
+  if (typeof value === "string") return unsafeAdvice(value, name);
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = unsafeAdviceIn(item);
+      const found = unsafeAdviceIn(item, name);
       if (found) return found;
     }
     return undefined;
   }
-  if (value && typeof value === "object") return unsafeAdviceIn(Object.values(value));
+  if (value && typeof value === "object") return unsafeAdviceIn(Object.values(value), name);
   return undefined;
 }
 
@@ -265,7 +311,7 @@ export function mentionsFever(text: string): boolean {
 
 const ESCALATION: RegExp[] = [
   // Not feeding.
-  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |their |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
+  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |their |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|(?:the |his |her |their )?(?:feeds?|bottles?|breast|milk))|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
   // Fewer wet diapers.
   /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
   // Hard to wake.

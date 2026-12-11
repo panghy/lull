@@ -18,13 +18,11 @@ const ALLOWED_FILES = new Set(["lib/pronoun.ts"]);
 
 const ALLOWED_LINES: { file: string; holds: string; why: string }[] = [
   // The safety filter reads what a parent or the model wrote, with any pronoun.
-  ...["him|her|them", "his|her|their", "his |her |their ", "a|an|some|his|her|their|the"].map(
-    (holds) => ({
-      file: "lib/planner/guards.ts",
-      holds,
-      why: "a pattern that reads every pronoun",
-    }),
-  ),
+  ...["him|her|them", "his|her|their", "his |her |their "].map((holds) => ({
+    file: "lib/planner/guards.ts",
+    holds,
+    why: "a pattern that reads every pronoun",
+  })),
   { file: "lib/db/schema.ts", holds: "baby_pronoun_check", why: "the three allowed values" },
   // Reasons kept in `nudge.detail` and in logs. No parent and no model reads them.
   { file: "lib/nudges/subject.ts", holds: '"he is awake"', why: "an internal reason" },

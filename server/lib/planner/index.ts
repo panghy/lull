@@ -26,7 +26,7 @@ import type { ToolName } from "../tools/schemas";
 import { loadContext } from "./context";
 import { doctorLine, needsDoctor } from "./guards";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
-import { ONBOARDING_ANSWERS_PROMPT, onboardingQuestionsPrompt } from "./prompt";
+import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
 import {
   claimCall,
   clearPending,
@@ -590,7 +590,7 @@ export async function onboardingQuestions(familyId: string, deviceId: string, me
     purpose: "onboarding_questions",
     reason: { kind: "onboarding" },
     opening: { from: "server", text: "Ask your first questions now." },
-    instruction: onboardingQuestionsPrompt(prepared.context.baby),
+    instruction: ONBOARDING_QUESTIONS_PROMPT,
     memberId,
     fallback: false,
   });

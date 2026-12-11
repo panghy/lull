@@ -78,16 +78,34 @@ export interface BabyWords extends PronounForms {
   nameVerb(base: string): string;
 }
 
+/** The name as it is written in a text: one space between its words, none around it. */
+export function writtenName(name: string | null | undefined): string {
+  return name?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * The length of a text in characters as a reader sees them: a letter with its accent, or a
+ * face with its skin tone, is one. The app counts a name the same way.
+ */
+export function visibleLength(text: string): number {
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count += 1;
+  return count;
+}
+
 /**
  * The words for one baby: the name first, and the pronoun's forms for a second mention.
  *
- * `maxNameLength`: a longer name is left out, and the pronoun stands in. For a place with
- * little room, such as the title of an alert.
+ * `maxNameLength`: a name with more characters (as a reader sees them) is left out, and the
+ * pronoun stands in. For a place with little room, such as the title of an alert.
  */
 export function babyWords(baby: BabyNaming, options: { maxNameLength?: number } = {}): BabyWords {
   const forms = pronounForms(baby.pronoun);
-  const written = baby.name?.replace(/\s+/g, " ").trim() ?? "";
-  const fits = options.maxNameLength === undefined || written.length <= options.maxNameLength;
+  const written = writtenName(baby.name);
+  const fits =
+    options.maxNameLength === undefined || visibleLength(written) <= options.maxNameLength;
   const name = written !== "" && fits ? written : null;
   if (name === null) {
     return {
