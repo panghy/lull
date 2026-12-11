@@ -106,10 +106,20 @@ struct HomeModel: Equatable {
         return minutes >= 18 * 60 + 30
     }
 
+    /// A sleep that began earlier in the evening and is still going when the bedtime window opens (75 minutes before the plan's
+    /// bedtime nearest to it, else 8 PM) has become the night: an open sleep at 10:20 PM is not a nap.
+    static func runsIntoTheNight(_ s: EventDTO, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime }.map(\.likely)
+        let nearest = beds.min { abs($0.timeIntervalSince(s.start)) < abs($1.timeIntervalSince(s.start)) }
+        if let bed = nearest, abs(bed.timeIntervalSince(s.start)) < 12 * 3600 { return now >= bed.addingTimeInterval(-75 * 60) }
+        let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+        return m >= 20 * 60 && calendar.isDate(s.start, inSameDayAs: now)
+    }
+
     /// Night: he is down for the night (or was tonight), or it is before 6:30 in the morning. The morning has begun once he woke in the
     /// morning hours, even before a new plan arrives. Awake in the evening with no night sleep yet is still the day.
     static func nightState(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
-        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) }
+        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) || runsIntoTheNight(s, plan: plan, now: now, calendar: calendar) }
         let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
         let morningBegun = lastWake.map { w in let h = calendar.component(.hour, from: w); return h >= 5 && h < 12 && now.timeIntervalSince(w) < 12 * 3600 } ?? false
         if morningBegun { return false }

@@ -184,7 +184,7 @@ struct DayRingGeometry: Equatable {
         if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
             // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now })?.likely
-            let nights = sleeps.filter { HomeModel.isNightSleep($0, plan: plan, calendar: calendar) && $0.start <= now && now.timeIntervalSince($0.end ?? now) < 14 * 3600 }
+            let nights = sleeps.filter { (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || ($0.end == nil && HomeModel.runsIntoTheNight($0, plan: plan, now: now, calendar: calendar))) && $0.start <= now && now.timeIntervalSince($0.end ?? now) < 14 * 3600 }
             let down = nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
