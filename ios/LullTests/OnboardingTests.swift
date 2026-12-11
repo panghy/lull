@@ -457,32 +457,82 @@ import SwiftData
         XCTAssertTrue(m.oneLineVisible, "the time is back to the default")
     }
 
-    func testATimeTouchedWhileTheLineHasTextAsksWhichToKeep() throws {
+    func testTouchingATimeWhileTheLineHasTextAsksNothingYet() throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
         m.backfill.freeText = "he napped from 9 to 10"
-        XCTAssertFalse(m.lineConflict)
         m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
-        XCTAssertTrue(m.lineConflict, "both are there: ask")
-        XCTAssertEqual(m.backfill.freeText, "he napped from 9 to 10", "nothing is erased before the parent answers")
-        m.keepTimes()
-        XCTAssertEqual(m.backfill.freeText, "")
-        XCTAssertFalse(m.lineConflict)
-        XCTAssertFalse(m.oneLineVisible)
+        XCTAssertTrue(m.lineConflict)
+        XCTAssertFalse(m.askWhichToKeep, "nothing opens while a picker is in use")
+        XCTAssertEqual(m.backfill.freeText, "he napped from 9 to 10", "nothing is erased")
     }
 
-    func testKeepingTheLineResetsTheTimes() throws {
+    func conflicted() throws -> (OnboardingModel, AppStore) {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)
-        let fresh = m.backfill
-        m.backfill.freeText = "he napped from 9 to 10"
-        m.addNap(); m.setBedtime(fresh.bedtime.addingTimeInterval(-3600))
-        XCTAssertTrue(m.lineConflict)
-        m.keepLine()
-        XCTAssertEqual(m.backfill.freeText, "he napped from 9 to 10")
-        XCTAssertTrue(m.backfill.naps.isEmpty)
-        XCTAssertEqual(m.backfill.bedtime, fresh.bedtime)
-        XCTAssertFalse(m.lineConflict)
+        m.step = .backfill
+        m.backfill.freeText = "he was a bit grumpy this morning"
+        m.addNap()
+        return (m, store)
+    }
+
+    func testContinueWithALineAndTimesAsksAndWritesNothingYet() async throws {
+        let (m, store) = try conflicted()
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok)
+        XCTAssertTrue(m.askWhichToKeep)
+        XCTAssertEqual(m.step, .backfill)
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testDismissingTheQuestionNeverSendsTheHiddenLine() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        m.askWhichToKeep = false // closed some other way than a choice
+        let ok = await m.writeBackfill()
+        XCTAssertFalse(ok, "Continue asks again: the line is still there")
+        XCTAssertTrue(m.askWhichToKeep)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testChoosingTheTimesWritesThemAndDropsTheLine() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        await m.chooseTimes()
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertFalse(m.askWhichToKeep)
+        XCTAssertFalse(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertFalse(store.chat.contains { $0.text == "he was a bit grumpy this morning" }, "only what was chosen")
+    }
+
+    func testChoosingTheLineSendsItAndWritesNoSleep() async throws {
+        let (m, store) = try conflicted()
+        _ = await m.writeBackfill()
+        await m.chooseLine()
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertTrue(store.events.filter { $0.type == EventKind.sleep }.isEmpty)
+        XCTAssertTrue(store.chat.contains { $0.text == "he was a bit grumpy this morning" })
+    }
+
+    func testALineAloneIsSaidOnScreen() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        XCTAssertFalse(m.lineOnly)
+        m.backfill.freeText = "he had a bottle at 10"
+        XCTAssertTrue(m.lineOnly, "the screen says the night comes from the line")
+        m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
+        XCTAssertFalse(m.lineOnly)
+    }
+
+    func testNightTimesCountOnlyWhileLastNightIsOn() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.backfill.includeNight = true
+        m.setBedtime(m.backfill.bedtime.addingTimeInterval(-3600))
+        XCTAssertTrue(m.timesEntered)
+        m.backfill.includeNight = false
+        XCTAssertFalse(m.timesEntered, "turning the night off leaves no time entered")
         XCTAssertTrue(m.oneLineVisible)
     }
 

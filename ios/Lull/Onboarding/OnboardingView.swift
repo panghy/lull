@@ -256,6 +256,9 @@ private struct BackfillStep: View {
         Field {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Add last night", isOn: $model.backfill.includeNight).accessibilityIdentifier("includeNight")
+                if model.lineOnly && model.backfill.includeNight {
+                    Text("Lull takes the night from your line.").font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("nightFromLine")
+                }
                 if model.backfill.includeNight {
                     DatePicker("Bedtime", selection: Binding(get: { model.backfill.bedtime }, set: { model.setBedtime($0) }),
                                displayedComponents: .hourAndMinute).accessibilityIdentifier("bedtime")
@@ -295,13 +298,14 @@ private struct BackfillStep: View {
             }
             Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
-            Text("You entered times, so the one-line box is off. Remove them to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         }
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "backfillContinue") { Task { await model.writeBackfill() } }
-            .confirmationDialog("Your times and your line say different things", isPresented: Binding(get: { model.lineConflict }, set: { _ in }), titleVisibility: .visible) {
-                Button("Use my times") { model.keepTimes() }
-                Button("Use my line") { model.keepLine() }
+            // Asked at Continue, never while a picker is open. No Cancel: the parent picks one.
+            .alert("Your times and your line say different things", isPresented: $model.askWhichToKeep) {
+                Button("Use my times") { Task { await model.chooseTimes() } }
+                Button("Use my line") { Task { await model.chooseLine() } }
             } message: { Text("Which one should Lull use?") }
         }
     }

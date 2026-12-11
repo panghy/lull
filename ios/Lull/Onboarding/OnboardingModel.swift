@@ -221,7 +221,16 @@ struct BackfillDraft: Equatable {
     // The today step changes the draft only through these, one source of truth for the time pickers and the buttons.
 
     /// Times count as entered once a nap is added or the night's times differ from the defaults.
-    var timesEntered: Bool { !backfill.naps.isEmpty || backfill.bedtime != defaultBackfill.bedtime || backfill.wakeTime != defaultBackfill.wakeTime }
+    var timesEntered: Bool {
+        !backfill.naps.isEmpty
+            || (backfill.includeNight && (backfill.bedtime != defaultBackfill.bedtime || backfill.wakeTime != defaultBackfill.wakeTime))
+    }
+    /// The parent wrote a line and entered no time: the night on screen is only the default, so it is not written.
+    var lineOnly: Bool { !timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Set by Continue when there is both a line and a time: the parent picks one. Nothing asks while a picker is in use.
+    var askWhichToKeep = false
+    func chooseTimes() async { keepTimes(); askWhichToKeep = false; await writeBackfill() }
+    func chooseLine() async { keepLine(); askWhichToKeep = false; await writeBackfill() }
     /// The one-line box shows while no time was entered. With text in it and a time entered, `lineConflict` asks which to keep.
     var oneLineVisible: Bool { !timesEntered }
     var lineConflict: Bool { timesEntered && !backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -498,6 +507,7 @@ struct BackfillDraft: Equatable {
         if backfillWritten || store.onboardingBackfillDone || todayHasASleep() {
             backfillWritten = true; store.markBackfillDone(); step = .plan; return true
         }
+        if lineConflict { askWhichToKeep = true; return false }
         if let problem = backfill.validationError(now: now(), calendar: calendar) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
@@ -505,7 +515,6 @@ struct BackfillDraft: Equatable {
         let day = backfill.settled(calendar: calendar)
         let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         // Only the parent's own words, no time entered: the default night is a guess, so it is not written next to them.
-        let lineOnly = !line.isEmpty && !timesEntered
         if day.includeNight, !lineOnly { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
         for n in day.naps.sorted(by: { $0.start < $1.start }) {
             store.log(EventKind.sleep, start: n.start, end: n.stillAsleep ? nil : n.end, payload: crib)
