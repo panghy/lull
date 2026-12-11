@@ -162,6 +162,7 @@ final class AppStore {
     private func reloadEvents() {
         let live = FetchDescriptor<CachedEvent>(predicate: #Predicate { !$0.tombstone }, sortBy: [SortDescriptor(\.start)])
         events = ((try? context.fetch(live)) ?? []).map(\.dto)
+        prunePauses()
     }
 
     private func blobRow(_ key: String) -> CacheBlob? {

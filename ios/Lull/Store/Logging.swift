@@ -57,6 +57,9 @@ struct FeedPause: Codable, Equatable {
     var pausedTotal: TimeInterval = 0
     /// The side feeding now, when the parent switched back to a side already used.
     var currentSide: String?
+    /// Feeding seconds credited to each side so far, and when the current side's running stretch began (nil while paused).
+    var sideCredited: [String: TimeInterval] = [:]
+    var sideSince: Date?
 }
 
 /// The one running breast feed: the open `feed_breast` event plus the phone's pause state.
@@ -67,20 +70,31 @@ struct FeedSession: Equatable {
     var pausedAt: Date?
     var pausedTotal: TimeInterval
     var current: String?
+    var sideCredited: [String: TimeInterval] = [:]
+    var sideSince: Date?
 
     var currentSide: String? { current ?? sides.last }
     var isPaused: Bool { pausedAt != nil }
 
     /// Time spent feeding: not counting the time it was paused.
     func activeElapsed(now: Date) -> TimeInterval { max(0, (pausedAt ?? now).timeIntervalSince(startedAt) - pausedTotal) }
-    /// When the feed ended, counting only the active time.
-    func end(now: Date) -> Date { startedAt.addingTimeInterval(activeElapsed(now: now)) }
+    /// Feeding seconds on each side. Without the phone's own tracking (a feed from another phone) all of it goes to the current side.
+    func sideSeconds(now: Date) -> [String: TimeInterval] {
+        guard sideSince != nil || !sideCredited.isEmpty else { return currentSide.map { [$0: activeElapsed(now: now)] } ?? [:] }
+        var out = sideCredited
+        if let since = sideSince, let c = currentSide { out[c, default: 0] += max(0, now.timeIntervalSince(since)) }
+        return out
+    }
 }
 
 // MARK: Sleep: overlap and the confirm sheets
 
 enum SleepOverlap {
-    struct Found { var event: EventDTO; var fixedStart: Date?; var fixedEnd: Date? }
+    struct Found {
+        var event: EventDTO; var fixedStart: Date?; var fixedEnd: Date?
+        /// The new sleep lies inside the other one: there is no fix, only "pick other times".
+        var isInside = false
+    }
 
     /// A logged sleep that the new one (start, end or still asleep) runs into, with the one-tap fix.
     static func find(start: Date, end: Date?, among events: [EventDTO], ignoring id: String? = nil) -> Found? {
@@ -89,7 +103,11 @@ enum SleepOverlap {
             let eEnd = e.end ?? far, nEnd = end ?? far
             guard start < eEnd, e.start < nEnd else { continue }
             // the new one starts inside the other: start where it ended; it starts before: end where the other began
-            if start >= e.start { return Found(event: e, fixedStart: e.end, fixedEnd: nil) }
+            if start >= e.start {
+                // inside it (ends before it does): no fix; running past its end: start where it ended
+                if let end, let eEnd = e.end, end <= eEnd { return Found(event: e, fixedStart: nil, fixedEnd: nil, isInside: true) }
+                return Found(event: e, fixedStart: e.end, fixedEnd: nil)
+            }
             return Found(event: e, fixedStart: nil, fixedEnd: e.start)
         }
         return nil
@@ -105,50 +123,73 @@ struct SleepConfirm: Equatable {
     var location: String
     var sleepID: String?
 
-    static func asleep(now: Date, location: String) -> SleepConfirm { SleepConfirm(kind: .asleep, start: now, earliest: nil, location: location, sleepID: nil) }
+    static func asleep(now: Date, location: String, lastWake: Date? = nil) -> SleepConfirm {
+        SleepConfirm(kind: .asleep, start: now, earliest: lastWake, location: location, sleepID: nil)
+    }
     static func awake(sleep: EventDTO, now: Date) -> SleepConfirm? {
         guard sleep.type == EventKind.sleep, sleep.end == nil else { return nil }
-        return SleepConfirm(kind: .awake, start: now, earliest: sleep.start, location: sleep.text("location") ?? "crib", sleepID: sleep.id)
+        return SleepConfirm(kind: .awake, start: now, earliest: sleep.start.addingTimeInterval(60), location: sleep.text("location") ?? "crib", sleepID: sleep.id)
     }
 }
 
 extension AppStore {
     // MARK: Breast feed
 
-    /// The running breast feed, if any.
-    var feed: FeedSession? {
-        guard let e = home.openFeed, e.type == EventKind.breast else { return nil }
-        let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
-        let p = feedPauses[e.id] ?? FeedPause()
-        return FeedSession(eventID: e.id, startedAt: e.start, sides: sides, pausedAt: p.pausedAt, pausedTotal: p.pausedTotal, current: p.currentSide)
+    /// The running breast feed, if any: the latest `feed_breast` with no end. Read from the events, not from Home's phase, so it also
+    /// shows while a sleep is open (a dream feed).
+    var runningFeedEvent: EventDTO? {
+        events.filter { $0.type == EventKind.breast && !$0.deleted && $0.end == nil && $0.start <= now }.max(by: { $0.start < $1.start })
     }
 
+    var feed: FeedSession? {
+        guard let e = runningFeedEvent else { return nil }
+        let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let p = feedPauses[e.id] ?? FeedPause()
+        return FeedSession(eventID: e.id, startedAt: e.start, sides: sides, pausedAt: p.pausedAt, pausedTotal: p.pausedTotal, current: p.currentSide,
+                           sideCredited: p.sideCredited, sideSince: p.sideSince)
+    }
+
+    /// Starts the breast timer. A feed that is already running is returned as it is: a second tap logs nothing.
     @discardableResult
     func startFeed(side: String, at start: Date) -> EventDTO {
+        if let running = runningFeedEvent { return running }
         prefs.feedKind = .breast; prefs.used(.feed)
-        return log(EventKind.breast, start: start, payload: ["sides": [.string(side)]])
+        let e = log(EventKind.breast, start: start, payload: ["sides": [.string(side)]])
+        editPause(e.id) { $0.currentSide = side; $0.sideSince = start }
+        return e
     }
 
     func switchFeedSide(to side: String) {
-        guard let f = feed, var e = event(id: f.eventID) else { return }
-        // switching while paused resumes: he is feeding on the other side now
-        if f.isPaused { resumeFeed() }
+        guard let f = feed, var e = event(id: f.eventID), f.currentSide != side || f.isPaused else { return }
         if !f.sides.contains(side) {
             e.payload["sides"] = .array((f.sides + [side]).map { .string($0) })
             update(e)
         }
-        editPause(f.eventID) { $0.currentSide = side }
+        let at = now
+        editPause(f.eventID) { p in
+            // credit the side that was feeding, then the new side starts (switching while paused resumes: he is feeding again)
+            Self.credit(&p, side: f.currentSide, at: at)
+            if let paused = p.pausedAt { p.pausedTotal += at.timeIntervalSince(paused); p.pausedAt = nil }
+            p.currentSide = side; p.sideSince = at
+        }
     }
 
     func pauseFeed() {
         guard let f = feed, !f.isPaused else { return }
-        editPause(f.eventID) { $0.pausedAt = now }
+        let at = now
+        editPause(f.eventID) { p in Self.credit(&p, side: f.currentSide, at: at); p.pausedAt = at }
     }
 
     func resumeFeed() {
-        guard let f = feed, let at = f.pausedAt else { return }
-        let gap = now.timeIntervalSince(at)
-        editPause(f.eventID) { $0.pausedAt = nil; $0.pausedTotal += gap }
+        guard let f = feed, let paused = f.pausedAt else { return }
+        let at = now
+        editPause(f.eventID) { p in p.pausedTotal += at.timeIntervalSince(paused); p.pausedAt = nil; p.sideSince = at }
+    }
+
+    /// Adds the stretch since `sideSince` to the side that was feeding and stops the stretch.
+    private static func credit(_ p: inout FeedPause, side: String?, at: Date) {
+        if let since = p.sideSince, let side { p.sideCredited[side, default: 0] += max(0, at.timeIntervalSince(since)) }
+        p.sideSince = nil
     }
 
     private func editPause(_ id: String, _ change: (inout FeedPause) -> Void) {
@@ -158,12 +199,24 @@ extension AppStore {
         saveBlob("feedPauses", feedPauses)
     }
 
-    /// Ends the running feed after its active time (or at `end`). The side it ended on goes last in the list.
+    /// Drops the pause state of feeds that are not running any more (the other phone ended them).
+    func prunePauses() {
+        let running = Set(events.filter { $0.type == EventKind.breast && !$0.deleted && $0.end == nil }.map(\.id))
+        let kept = feedPauses.filter { running.contains($0.key) }
+        if kept.count != feedPauses.count { feedPauses = kept; saveBlob("feedPauses", feedPauses) }
+    }
+
+    /// Ends the running feed at its real end (now, or `end` for a timer that was left running). The feeding time, without the pauses,
+    /// and the minutes on each side go into the payload; the side it ended on goes last in the list.
     @discardableResult
     func finishFeed(at end: Date? = nil) -> EventDTO? {
         guard let f = feed, var e = event(id: f.eventID) else { return nil }
-        let finish = end ?? f.end(now: now)
+        let finish = min(max(end ?? now, f.startedAt), now)
         if let c = f.currentSide { e.payload["sides"] = .array((f.sides.filter { $0 != c } + [c]).map { .string($0) }) }
+        let active = min(f.activeElapsed(now: finish), finish.timeIntervalSince(f.startedAt))
+        e.payload["activeSeconds"] = .number(active.rounded())
+        let per = f.sideSeconds(now: finish).mapValues { JSONValue.number(min($0, active).rounded()) }
+        if !per.isEmpty { e.payload["sideSeconds"] = .object(per) }
         e.end = finish
         update(e)
         feedPauses[f.eventID] = nil
@@ -202,6 +255,8 @@ extension AppStore {
     @discardableResult
     func logSleep(start: Date, end: Date?, location: String) -> EventDTO {
         prefs.lastLocation = location; prefs.used(.sleep)
+        // He fell asleep at the breast: the feed was over then (a feed that started after the sleep did is left alone).
+        if end == nil, let f = feed, f.startedAt <= start { finishFeed(at: start) }
         return log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
     }
 
@@ -214,14 +269,23 @@ extension AppStore {
         return e
     }
 
-    /// Confirms an Asleep or Awake sheet. Nothing was logged before this.
+    /// When the last sleep ended: he cannot fall asleep before that.
+    var lastWake: Date? {
+        events.filter { $0.type == EventKind.sleep && !$0.deleted }.compactMap(\.end).filter { $0 <= now }.max()
+    }
+
+    /// Confirms an Asleep or Awake sheet. Nothing was logged before this. Nil when it would be wrong: a sleep is already open (the other
+    /// phone logged it), or the time is inside the last sleep.
     @discardableResult
     func confirm(_ c: SleepConfirm) -> EventDTO? {
         switch c.kind {
-        case .asleep: return logSleep(start: c.start, end: nil, location: c.location)
+        case .asleep:
+            if home.openSleep != nil { return nil }
+            if SleepOverlap.find(start: c.start, end: nil, among: events) != nil { return nil }
+            return logSleep(start: c.start, end: nil, location: c.location)
         case .awake:
             guard let id = c.sleepID, let s = event(id: id), s.end == nil else { return nil }
-            endOpen(s, at: max(c.start, s.start))
+            endOpen(s, at: max(c.start, s.start.addingTimeInterval(60)))
             return event(id: id)
         }
     }

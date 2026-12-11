@@ -239,7 +239,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testHoldingANudgeButtonRepeats() {
         let app = launch()
         tap(app, "logButton")
-        tap(app, "type.diaper")
+        tap(app, "tile.diaper")
         let hint = app.staticTexts["start.hint"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
         app.descendants(matching: .any)["start.minus1"].firstMatch.press(forDuration: 2.5)
@@ -414,7 +414,7 @@ final class LullUITests: XCTestCase {
         app.terminate()
         // yesterday, and the onboarding today step (the cases the review asked to see)
         let late = launch(now: "2026-12-08T00:30")
-        tap(late, "logButton"); tap(late, "type.sleep")
+        tap(late, "logButton"); tap(late, "tile.sleep")
         for _ in 0..<12 { tap(late, "start.minus5") }
         shot(late, "time-6-yesterday")
         late.terminate()

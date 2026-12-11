@@ -79,7 +79,8 @@ import SwiftData
         clockNow = start.addingTimeInterval(minutes(14)); store.resumeFeed()
         clockNow = start.addingTimeInterval(minutes(17))
         let done = try XCTUnwrap(store.finishFeed())
-        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(7)), "4 + 3 min of feeding, not the 10 min pause")
+        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(17)), "the real end: it is when the feed was over, for the planner")
+        XCTAssertEqual(done.payload["activeSeconds"]?.doubleValue, minutes(7), "4 + 3 min of feeding, not the 10 min pause")
         XCTAssertNil(store.feed)
         XCTAssertEqual(store.home.phase, .awake)
     }
@@ -91,7 +92,8 @@ import SwiftData
         clockNow = start.addingTimeInterval(minutes(6)); store.pauseFeed()
         clockNow = start.addingTimeInterval(minutes(30))
         let done = try XCTUnwrap(store.finishFeed())
-        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(6)))
+        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(30)), "the real end")
+        XCTAssertEqual(done.payload["activeSeconds"]?.doubleValue, minutes(6), "paused at 6: the pause is not feeding time")
     }
 
     func testDoneWithoutAPauseEndsNow() throws {
@@ -100,6 +102,122 @@ import SwiftData
         let done = try XCTUnwrap(store.finishFeed())
         XCTAssertEqual(done.end, clockNow)
     }
+
+    // MARK: Review fixes
+
+    func testTheTimerRunsWhileASleepIsOpen() throws {
+        let (store, _, _) = try makeStore()
+        store.logSleep(start: clockNow.addingTimeInterval(-minutes(30)), end: nil, location: "crib")
+        XCTAssertEqual(store.home.phase, .asleep)
+        let f = store.startFeed(side: "left", at: clockNow)   // a dream feed
+        XCTAssertEqual(store.feed?.eventID, f.id, "the timer shows although Home says asleep")
+        let again = store.startFeed(side: "left", at: clockNow)
+        XCTAssertEqual(again.id, f.id, "a second tap does not log a second open feed")
+        XCTAssertEqual(store.events.filter { $0.type == EventKind.breast }.count, 1)
+    }
+
+    func testFallingAsleepAtTheBreastEndsTheFeedAtThatTime() throws {
+        let (store, _, _) = try makeStore()
+        store.startFeed(side: "left", at: clockNow.addingTimeInterval(-minutes(20)))
+        store.logSleep(start: clockNow.addingTimeInterval(-minutes(5)), end: nil, location: "crib")
+        XCTAssertNil(store.feed, "the feed is over when he fell asleep")
+        let feed = try XCTUnwrap(store.events.first { $0.type == EventKind.breast })
+        XCTAssertEqual(feed.end, clockNow.addingTimeInterval(-minutes(5)))
+    }
+
+    func testAFeedStartedAfterTheSleepBeganIsNotEndedByIt() throws {
+        let (store, _, _) = try makeStore()
+        store.logSleep(start: clockNow.addingTimeInterval(-minutes(30)), end: nil, location: "crib")
+        store.startFeed(side: "left", at: clockNow.addingTimeInterval(-minutes(5)))
+        XCTAssertNotNil(store.feed)
+    }
+
+    func testDoneAtAnEarlierTimeKeepsTheActiveTimeInside() throws {
+        let (store, _, _) = try makeStore()
+        let start = clockNow!
+        store.startFeed(side: "left", at: start)
+        clockNow = start.addingTimeInterval(minutes(130))   // forgotten for two hours
+        let done = try XCTUnwrap(store.finishFeed(at: start.addingTimeInterval(minutes(12))))
+        XCTAssertEqual(done.end, start.addingTimeInterval(minutes(12)))
+        XCTAssertEqual(done.payload["activeSeconds"]?.doubleValue, minutes(12))
+    }
+
+    func testEachSideKeepsItsOwnMinutes() throws {
+        let (store, _, _) = try makeStore()
+        let start = clockNow!
+        store.startFeed(side: "left", at: start)
+        clockNow = start.addingTimeInterval(minutes(5)); store.switchFeedSide(to: "right")
+        clockNow = start.addingTimeInterval(minutes(8)); store.pauseFeed()
+        XCTAssertEqual(store.feed?.sideSeconds(now: clockNow)["left"], minutes(5))
+        XCTAssertEqual(store.feed?.sideSeconds(now: clockNow)["right"], minutes(3))
+        clockNow = start.addingTimeInterval(minutes(20)); store.resumeFeed()
+        clockNow = start.addingTimeInterval(minutes(24)); store.switchFeedSide(to: "left")
+        clockNow = start.addingTimeInterval(minutes(26))
+        let done = try XCTUnwrap(store.finishFeed())
+        let sides = try XCTUnwrap(done.payload["sideSeconds"]?.objectValue)
+        XCTAssertEqual(sides["left"]?.doubleValue, minutes(7), "5 min, then 2")
+        XCTAssertEqual(sides["right"]?.doubleValue, minutes(7), "3 min, then 4 after the pause")
+    }
+
+    func testAPauseOfAFinishedFeedIsPrunedWhenTheOtherPhoneEndedIt() async throws {
+        let (store, mock, _) = try makeStore()
+        store.startFeed(side: "left", at: clockNow)
+        store.pauseFeed()
+        await store.flush()
+        let (other, _, _) = try makeStore(mock: mock)
+        await other.refresh()
+        var ended = try XCTUnwrap(other.event(id: store.feed!.eventID))
+        ended.end = clockNow
+        other.update(ended)
+        await other.flush()
+        await store.refresh()
+        XCTAssertNil(store.feed)
+        XCTAssertTrue(store.feedPauses.isEmpty, "no pause kept for a feed that is over")
+    }
+
+    func testAsleepRefusesATimeBeforeTheLastWakeUp() throws {
+        let (store, _, _) = try makeStore()
+        store.logSleep(start: clockNow.addingTimeInterval(-minutes(120)), end: clockNow.addingTimeInterval(-minutes(60)), location: "crib")
+        let confirm = SleepConfirm.asleep(now: clockNow, location: "crib", lastWake: store.lastWake)
+        XCTAssertEqual(confirm.earliest, clockNow.addingTimeInterval(-minutes(60)), "he cannot fall asleep before he woke")
+        var early = confirm; early.start = clockNow.addingTimeInterval(-minutes(90))
+        XCTAssertNil(store.confirm(early), "an overlapping sleep is not saved")
+        XCTAssertEqual(store.events.filter { $0.type == EventKind.sleep }.count, 1)
+    }
+
+    func testAsleepDoesNothingWhenASleepIsAlreadyOpen() throws {
+        let (store, _, _) = try makeStore()
+        store.logSleep(start: clockNow.addingTimeInterval(-minutes(10)), end: nil, location: "crib")
+        XCTAssertNil(store.confirm(.asleep(now: clockNow, location: "crib")), "the other phone already logged it")
+        XCTAssertEqual(store.events.filter { $0.type == EventKind.sleep }.count, 1)
+    }
+
+    func testAwakeNeedsAtLeastAMinuteAfterTheStart() throws {
+        let (store, _, _) = try makeStore()
+        let sleep = store.logSleep(start: clockNow.addingTimeInterval(-minutes(10)), end: nil, location: "crib")
+        var c = try XCTUnwrap(SleepConfirm.awake(sleep: sleep, now: clockNow))
+        XCTAssertEqual(c.earliest, sleep.start.addingTimeInterval(60))
+        c.start = sleep.start
+        let e = store.confirm(c)
+        XCTAssertEqual(e?.end, sleep.start.addingTimeInterval(60), "never a sleep of zero length")
+    }
+
+    func testAwakeForASleepThatIsNotOpenGivesNothing() throws {
+        let (store, _, _) = try makeStore()
+        let sleep = store.logSleep(start: clockNow.addingTimeInterval(-minutes(30)), end: clockNow.addingTimeInterval(-minutes(10)), location: "crib")
+        XCTAssertNil(SleepConfirm.awake(sleep: sleep, now: clockNow), "no sheet, and no way to start a sleep from it")
+    }
+
+    func testASleepInsideAnotherHasNoFixToOffer() {
+        let a = EventDTO(id: "a", type: EventKind.sleep, start: t(12, 5), end: t(13, 25), updatedAt: t(13, 25))
+        let inside = SleepOverlap.find(start: t(12, 20), end: t(12, 50), among: [a])
+        XCTAssertEqual(inside?.isInside, true)
+        XCTAssertNil(inside?.fixedStart, "starting when it ended would end before it starts")
+        XCTAssertNil(inside?.fixedEnd)
+        XCTAssertEqual(SleepOverlap.find(start: t(12, 20), end: t(14, 0), among: [a])?.fixedStart, t(13, 25), "runs past it: start when it ended")
+    }
+
+    func t(_ h: Int, _ m: Int) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
 
     func testTheRunningFeedSurvivesARestart() async throws {
         let (store, mock, c) = try makeStore()
@@ -280,7 +398,7 @@ import SwiftData
         let (store, _, _) = try makeStore()
         let sleep = store.logSleep(start: clockNow.addingTimeInterval(-minutes(46)), end: nil, location: "crib")
         var confirm = try XCTUnwrap(SleepConfirm.awake(sleep: sleep, now: clockNow))
-        XCTAssertEqual(confirm.earliest, sleep.start, "he cannot wake before he fell asleep")
+        XCTAssertEqual(confirm.earliest, sleep.start.addingTimeInterval(60), "he cannot wake before he fell asleep")
         confirm.start = clockNow.addingTimeInterval(-minutes(2))
         let e = store.confirm(confirm)
         XCTAssertEqual(e?.id, sleep.id)

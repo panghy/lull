@@ -161,7 +161,7 @@ struct FeedEntry: View {
                 TimeSelector(label: "Started", date: $start, now: { store.now }, id: "pastStart")
                 TimeSelector(label: "Ended", date: $end, now: { store.now }, earliest: start, id: "pastEnd")
                 SegmentRow(options: [("left", "Left"), ("right", "Right"), ("both", "Both")], selection: $pastSide, idPrefix: "pastSide")
-                BigAction(title: "Save", id: "pastSave", enabled: end >= start) {
+                BigAction(title: "Save", id: "pastSave", enabled: end > start) {
                     let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
                     store.prefs.feedKind = .breast; store.prefs.used(.feed)
                     store.log(EventKind.breast, start: start, end: end, payload: ["sides": .array(sides)])
@@ -242,6 +242,8 @@ struct RunningFeed: View {
     @Bindable var store: AppStore
     let feed: FeedSession
     let close: () -> Void
+    @State private var endedEarlier = false
+    @State private var ended = Date()
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -254,13 +256,20 @@ struct RunningFeed: View {
                 HStack(spacing: 12) { sideButton("left", f); sideButton("right", f) }
                 Text(f.isPaused ? "Tap the side to go on, or the other side to switch" : "Tap the other side to switch, this side to pause")
                     .font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
-                BigAction(title: "Done", tint: Theme.sand, id: "feed.done") { Haptics.ok(); store.finishFeed(); close() }
+                if endedEarlier {
+                    TimeSelector(label: "It ended", date: $ended, now: { store.now }, earliest: f.startedAt, id: "ended")
+                } else {
+                    Button("It ended earlier") { ended = store.now; endedEarlier = true }
+                        .font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.endedEarlier")
+                }
+                BigAction(title: "Done", tint: Theme.sand, id: "feed.done") { Haptics.ok(); store.finishFeed(at: endedEarlier ? ended : nil); close() }
             }
         }
     }
 
     private func sideButton(_ side: String, _ f: FeedSession) -> some View {
         let current = f.currentSide == side
+        let secs = f.sideSeconds(now: store.now)[side] ?? 0
         return Button {
             Haptics.tap()
             if current { f.isPaused ? store.resumeFeed() : store.pauseFeed() } else { store.switchFeedSide(to: side) }
@@ -268,6 +277,7 @@ struct RunningFeed: View {
             VStack(spacing: 2) {
                 Text(side.capitalized)
                 if current { Text(f.isPaused ? "paused" : "feeding").font(Theme.ui(12, weight: .semibold)) }
+                else if secs >= 60 || f.sides.contains(side) { Text("\(Fmt.duration(secs))").font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
             }
         }
         .buttonStyle(BigButtonStyle(filled: current && !f.isPaused)).accessibilityIdentifier("side.\(side)")
@@ -320,7 +330,9 @@ struct SleepEntry: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("This overlaps a sleep you already logged (\(TimeSelection(value: o.event.start, now: store.now).readout)\(o.event.end.map { " to " + TimeSelection(value: $0, now: store.now).readout } ?? ", still asleep")).")
                             .font(Theme.ui(14)).foregroundStyle(Theme.sand)
-                        if let s = o.fixedStart, s <= store.now {
+                        if o.isInside {
+                            Text("It lies inside that sleep. Pick other times.").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                        } else if let s = o.fixedStart, s <= store.now {
                             Button("Start when it ended") { start = s }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("overlapFix")
                         } else if let e = o.fixedEnd {
                             Button("End when it started") { still = false; end = e }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("overlapFix")
@@ -369,16 +381,21 @@ struct AsleepConfirmSheet: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var confirm: SleepConfirm
+    @State private var refused: String?
 
-    init(store: AppStore) { self.store = store; _confirm = State(initialValue: .asleep(now: store.now, location: store.prefs.lastLocation)) }
+    init(store: AppStore) { self.store = store; _confirm = State(initialValue: .asleep(now: store.now, location: store.prefs.lastLocation, lastWake: store.lastWake)) }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, id: "start")
+                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
                 LocationChips(location: $confirm.location)
+                if let refused { Text(refused).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("confirm.refused") }
                 Spacer()
-                BigAction(title: "He's asleep", id: "confirm.asleep") { Haptics.ok(); store.confirm(confirm); dismiss() }
+                BigAction(title: "He's asleep", id: "confirm.asleep") {
+                    if store.confirm(confirm) != nil { Haptics.ok(); dismiss() }
+                    else { refused = store.home.openSleep != nil ? "He is already asleep (another phone logged it)." : "That time is inside a sleep you already logged." }
+                }
             }
             .padding(20).background(Backdrop())
             .navigationTitle("Asleep").navigationBarTitleDisplayMode(.inline)
@@ -388,17 +405,13 @@ struct AsleepConfirmSheet: View {
     }
 }
 
-/// Awake: ends the open sleep. Nothing is logged until the big button.
+/// Awake: ends the open sleep. Nothing is logged until the big button. Built from the sleep as it was when the sheet opened.
 struct AwakeConfirmSheet: View {
     @Bindable var store: AppStore
-    let sleep: EventDTO
     @Environment(\.dismiss) private var dismiss
     @State private var confirm: SleepConfirm
 
-    init(store: AppStore, sleep: EventDTO) {
-        self.store = store; self.sleep = sleep
-        _confirm = State(initialValue: SleepConfirm.awake(sleep: sleep, now: store.now) ?? .asleep(now: store.now, location: "crib"))
-    }
+    init(store: AppStore, confirm: SleepConfirm) { self.store = store; _confirm = State(initialValue: confirm) }
 
     var body: some View {
         NavigationStack {
