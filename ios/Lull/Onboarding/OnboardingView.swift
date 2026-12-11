@@ -35,10 +35,12 @@ struct OnboardingView: View {
                         }
                     }
                     .padding(.horizontal, 24).padding(.bottom, 30)
+                    // A tap on plain page (text, empty space) closes the keyboard. A plain tap gesture, not a simultaneous one:
+                    // a field, picker, toggle, chip or button takes its own tap and this one does not fire.
+                    .contentShape(Rectangle())
+                    .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
                 .scrollDismissesKeyboard(.immediately).scrollBounceBehavior(.always)   // a drag closes the keyboard, even on a short page
-                // A tap on the page closes the keyboard. Simultaneous: pickers, chips and buttons still get their own taps first.
-                .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
             }
         }
         .preferredColorScheme(.dark)

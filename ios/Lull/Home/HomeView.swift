@@ -86,6 +86,7 @@ struct HomeView: View {
                         .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
                 }
                 PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard")
+                    .disabled(store.savingPronoun)
             }
             .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
             .accessibilityElement(children: .contain).accessibilityIdentifier("pronounCard")

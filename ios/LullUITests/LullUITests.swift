@@ -448,14 +448,23 @@ final class LullUITests: XCTestCase {
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap(); name.typeText("Mika")
-        XCTAssertGreaterThan(app.keyboards.count, 0)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard came up")
         app.staticTexts["Tell me about them"].tap()   // a tap outside the field
-        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a tap outside closes it")
         tap(app, "pronoun.she")                        // not blocked
         XCTAssertEqual(app.descendants(matching: .any)["pronoun.she"].firstMatch.isSelected, true)
         name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard came back")
+        name.tap()                                     // a tap inside the focused field moves the cursor
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "a tap inside the field leaves the keyboard up")
+        Thread.sleep(forTimeInterval: 1)
         app.swipeUp()                                  // a scroll closes it too
-        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a scroll closes it")
+        tap(app, "birthDateChoose")                    // the picker still takes its tap
+        XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
+        name.tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        tap(app, "hasDueDate")                         // and the toggle takes its own
+        XCTAssertTrue(app.descendants(matching: .any)["dueDate"].firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor func testHomeAsksForAPronounOnceAndSettingsChangesIt() {
@@ -601,7 +610,7 @@ final class LullUITests: XCTestCase {
         let name = onb.textFields["babyName"]
         _ = name.waitForExistence(timeout: 8)
         name.tap(); name.typeText("Mika")
-        tap(app, "pronoun.she")
+        tap(onb, "pronoun.she")
         tap(onb, "birthDateChoose"); tap(onb, "feeding.breast"); tap(onb, "babyContinue")
         let key = onb.secureTextFields["keyField"]
         _ = key.waitForExistence(timeout: 8)

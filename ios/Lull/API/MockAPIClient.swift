@@ -235,9 +235,10 @@ final class MockAPIClient: APIClient {
         let copy = page.map(\.event)
         let hasMore = newer.count > page.count
         let cursor = String(page.last?.rev ?? after)
+        let babyAtRead = baby   // a page is read before the hook, like the server's: a change made while it is out is not in it
         if let onSnapshot { await onSnapshot() }
         let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : "Mostly on track. Nap near 3:45.") : nil
-        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: baby)
+        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead)
     }
 
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
@@ -481,8 +482,12 @@ final class MockAPIClient: APIClient {
         return baby
     }
 
+    private(set) var patchBabyCalls = 0
+    var onPatchBaby: (() async -> Void)?
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO {
         try gate("baby")
+        patchBabyCalls += 1
+        if let onPatchBaby { await onPatchBaby() }
         baby.pronoun = patch.pronoun.rawValue
         return baby
     }

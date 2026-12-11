@@ -39,11 +39,12 @@ final class SettingsModel {
         do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s } }
         catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
     }
+    var pronounError: String?
     /// Changes the pronoun alone. A failure keeps the old choice.
     func setPronoun(_ p: Pronoun) async {
         let e = store.currentEpoch
-        do { let b = try await api.patchBaby(BabyPatch(pronoun: p)); if store.currentEpoch == e { store.setBaby(b); error = nil } }
-        catch { if !expired(error, epoch: e) { self.error = "Could not save that. Try again." } }
+        do { let b = try await api.patchBaby(BabyPatch(pronoun: p)); if store.currentEpoch == e { store.setBabyFromEdit(b); pronounError = nil } }
+        catch { if !expired(error, epoch: e) { self.pronounError = "Could not save that. Try again." } }
     }
     func setReasoning(_ r: String) async {
         let e = store.currentEpoch
@@ -131,6 +132,7 @@ struct SettingsView: View {
                                  idPrefix: "settings.pronoun")
                         .listRowBackground(Color.clear)
                     Text("Lull says he, she or they about the baby in its lines and alerts.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    if let e = model.pronounError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("pronounError") }
                 }
                 Section("OpenRouter key") {
                     LabeledContent("Key", value: model.settings?.keyMasked ?? "Not set").accessibilityIdentifier("keyMasked")

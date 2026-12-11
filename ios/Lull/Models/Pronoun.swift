@@ -29,8 +29,6 @@ struct BabyRef: Equatable {
     var Is: String { cap(isForm) }
     var contraction: String { pronoun == .they ? "they're" : "\(subject)'s" }
     var Contraction: String { cap(contraction) }
-    var doesnt: String { pronoun == .they ? "don't" : "doesn't" }
-    var has: String { pronoun == .they ? "have" : "has" }
     /// "was" or "were"
     var was: String { pronoun == .they ? "were" : "was" }
 
@@ -94,6 +92,4 @@ enum KeyboardPolicy {
     enum Key: Equatable { case done, send }
     static func key(for f: Field) -> Key { f == .chat ? .send : .done }
     static func submitLabel(for f: Field) -> SubmitLabel { key(for: f) == .send ? .send : .done }
-    /// A tap gesture on a whole screen could block pickers and buttons: the keyboard goes with Return, a scroll, or a Done key.
-    static let usesWholeScreenTap = false
 }

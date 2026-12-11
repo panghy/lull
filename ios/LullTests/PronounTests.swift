@@ -21,8 +21,6 @@ import SwiftData
         XCTAssertEqual([he.Is, she.Is, they.Is], ["He is", "She is", "They are"])
         XCTAssertEqual([he.contraction, she.contraction, they.contraction], ["he's", "she's", "they're"])
         XCTAssertEqual([he.Contraction, she.Contraction, they.Contraction], ["He's", "She's", "They're"])
-        XCTAssertEqual([he.doesnt, she.doesnt, they.doesnt], ["doesn't", "doesn't", "don't"])
-        XCTAssertEqual([he.has, she.has, they.has], ["has", "has", "have"])
     }
 
     func testNoPronounReadsAsThey() {
@@ -121,7 +119,7 @@ import SwiftData
         let s = SettingsModel(api: mock, store: store)
         await s.setPronoun(.she)
         XCTAssertEqual(store.baby?.pronoun, "he")
-        XCTAssertNotNil(s.error)
+        XCTAssertNotNil(s.pronounError)
     }
 
     func testTheBabyIsRememberedAcrossARelaunch() throws {
@@ -136,6 +134,54 @@ import SwiftData
         mock.baby = BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "she")
         await store.refresh()
         XCTAssertEqual(store.baby?.pronoun, "she")
+    }
+
+    func testAPageReadBeforeAChangeDoesNotPutTheOldPronounBack() async throws {
+        let (store, mock) = try makeStore()
+        mock.baby = BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "he")
+        store.setBaby(mock.baby)
+        mock.onSnapshot = { [unowned mock] in mock.onSnapshot = nil; await store.choosePronoun(.she) }   // the change lands while the pull is out
+        await store.refresh()
+        XCTAssertEqual(store.baby?.pronoun, "she", "the page said he, but it was read before the change")
+        await store.refresh()
+        XCTAssertEqual(store.baby?.pronoun, "she", "the next pull agrees")
+    }
+
+    func testSigningOutRegistersTheButtonsAgain() throws {
+        let (store, _) = try makeStore()
+        var calls = 0
+        store.onPronounChanged = { calls += 1 }
+        store.setBaby(BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "she"))
+        XCTAssertEqual(calls, 1)
+        store.wipeLocal()
+        XCTAssertEqual(calls, 2, "after sign-out the buttons go back to they")
+        XCTAssertEqual(store.ref.pronoun, .they)
+        store.wipeLocal()
+        XCTAssertEqual(calls, 2, "nothing to change the second time")
+    }
+
+    func testASecondTapWhileSavingSendsNothing() async throws {
+        let (store, mock) = try makeStore()
+        mock.baby = BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: nil)
+        store.setBaby(mock.baby)
+        mock.onPatchBaby = { [unowned mock] in mock.onPatchBaby = nil; await store.choosePronoun(.he) }   // the second tap, during the first save
+        await store.choosePronoun(.she)
+        XCTAssertEqual(mock.patchBabyCalls, 1)
+        XCTAssertEqual(store.baby?.pronoun, "she")
+    }
+
+    func testAFailedPronounShowsInItsOwnPlaceNotUnderTheKey() async throws {
+        let (store, mock) = try makeStore()
+        store.setBaby(BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "he"))
+        mock.failOnce["baby"] = .offline
+        let s = SettingsModel(api: mock, store: store)
+        s.error = "That key was refused."
+        await s.setPronoun(.she)
+        XCTAssertEqual(s.pronounError, "Could not save that. Try again.")
+        XCTAssertEqual(s.error, "That key was refused.", "the key's message is its own")
+        await s.setPronoun(.she)
+        XCTAssertNil(s.pronounError)
+        XCTAssertEqual(s.error, "That key was refused.", "a good change does not clear the key's message")
     }
 
     // MARK: The card on Home
@@ -234,7 +280,6 @@ import SwiftData
         XCTAssertEqual(KeyboardPolicy.key(for: .babyName), .done)
         XCTAssertEqual(KeyboardPolicy.key(for: .key), .done)
         XCTAssertEqual(KeyboardPolicy.key(for: .chat), .send)
-        XCTAssertFalse(KeyboardPolicy.usesWholeScreenTap, "a tap gesture on a whole screen could block pickers and buttons")
     }
 
     func testAlertsLeadWithTheNameAndLeaveOutALongOne() {
