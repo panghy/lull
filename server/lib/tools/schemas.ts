@@ -100,9 +100,9 @@ const planRow = z.strictObject({
       '"bedtime", "dream-feed"',
   ),
   kind: z.enum(PLAN_ROW_KINDS),
-  earliest: time("The earliest he may fall asleep (or the feed may start)"),
-  likely: time("When he most likely falls asleep (or the feed starts)"),
-  latest: time("The latest he should fall asleep (or the feed should start)"),
+  earliest: time("The earliest the baby may fall asleep (or the feed may start)"),
+  likely: time("When the baby most likely falls asleep (or the feed starts)"),
+  latest: time("The latest the baby should fall asleep (or the feed should start)"),
   hardLimit: time("Only when a real limit exists, such as a wake-by time").optional(),
   volumeMl: z
     .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
@@ -114,8 +114,8 @@ const planRow = z.strictObject({
     .optional()
     .describe(
       "For the sleep that is in progress: the id of its logged sleep event. Its start is no " +
-        "longer a plan: the server keeps the times this row was planned with, or the time he " +
-        "fell asleep. Say when it should end with set_sleep_gradient, not with these times",
+        "longer a plan: the server keeps the times this row was planned with, or the time the " +
+        "sleep started. Say when it should end with set_sleep_gradient, not with these times",
     ),
 });
 
@@ -141,7 +141,7 @@ export const TOOL_ARGS = {
     sleepEventId: eventId().optional(),
     cueFrom: time("Start watching for sleepy cues").optional(),
     idealDown: time("Start the wind-down").optional(),
-    mustDownBy: time("Past this he is likely overtired").optional(),
+    mustDownBy: time("Past this the baby is likely overtired").optional(),
     canWakeFrom: time("The sleep is long enough from here").optional(),
     shouldWakeBy: time("Wake by this time to protect the rest of the day").optional(),
     mustWakeBy: time("Past this the rest of the day changes a lot").optional(),
@@ -150,7 +150,7 @@ export const TOOL_ARGS = {
       .array(ladderStep)
       .max(6)
       .optional()
-      .describe("What to do when he stirs, by minutes asleep"),
+      .describe("What to do when the baby stirs, by minutes asleep"),
   }),
 
   show_decision: z.strictObject({
@@ -158,7 +158,9 @@ export const TOOL_ARGS = {
       .string()
       .min(1)
       .max(200)
-      .describe('The sentence on the card: "Wake him by 4:00 to protect bedtime."'),
+      .describe(
+        "The sentence on the card, with the baby's pronoun: a wake-by time and what it protects",
+      ),
     reason: z.string().min(1).max(200).optional(),
     recommended: z
       .enum(DECISION_CHOICES)
@@ -173,8 +175,8 @@ export const TOOL_ARGS = {
       .enum(GRADIENT_POINTS)
       .optional()
       .describe(
-        "The point of that row this decision is about: must_down_by (put him down now), " +
-          "should_wake_by or must_wake_by (wake him), dream_feed (the dream feed is due). " +
+        "The point of that row this decision is about: must_down_by (time to put the baby down), " +
+          "should_wake_by or must_wake_by (time to wake the baby), dream_feed (the dream feed is due). " +
           `${PLAIN_VALUE}, for example dream_feed`,
       ),
     actions: z
@@ -267,7 +269,7 @@ export const TOOL_ARGS = {
   get_profile: z.strictObject({}),
 
   get_age_reference: z.strictObject({
-    ageDays: z.number().int().min(0).max(730).optional().describe("Default: his age today"),
+    ageDays: z.number().int().min(0).max(730).optional().describe("Default: the baby's age today"),
   }),
 } as const;
 

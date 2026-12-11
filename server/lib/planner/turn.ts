@@ -54,7 +54,7 @@ import {
   checkBounds,
   doctorLine,
   needsDoctor,
-  SAFE_REPLACEMENT,
+  safeReplacement,
   unsafeAdvice,
   unsafeAdviceIn,
 } from "./guards";
@@ -69,7 +69,7 @@ import {
   shiftPlan,
   toSavedPlan,
 } from "./plans";
-import { SYSTEM_PROMPT } from "./prompt";
+import { systemPrompt } from "./prompt";
 import { saveStatus } from "./state";
 import "./subscribers";
 import type { PlanRow, PlanStatus, ReplanReason, SavedPlan } from "./types";
@@ -261,7 +261,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ? []
       : await rowsAfter(db, babyId, context.state?.summaryThroughSeq ?? 0);
   const messages: ChatMessage[] = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt(context.baby.pronoun) },
     ...(context.state?.summary
       ? [
           {
@@ -506,7 +506,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   let said = draft.reply ?? finalText;
   if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said)) said = SAFE_REPLACEMENT;
+  if (said && unsafeAdvice(said)) said = safeReplacement(context.baby.pronoun);
 
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
@@ -579,7 +579,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         kind: "model_text",
         visible: true,
         content: {
-          text: doctorLine(input.opening.text, context.age?.ageDays ?? null),
+          text: doctorLine(input.opening.text, context.age?.ageDays ?? null, context.baby.pronoun),
           safety: "doctor",
           byServer: true,
         },

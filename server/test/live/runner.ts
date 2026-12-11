@@ -41,7 +41,7 @@ import {
 } from "@/lib/llm/openrouter";
 import { replan, type GradientPoint, type PlanRow } from "@/lib/planner";
 import { loadContext } from "@/lib/planner/context";
-import { SAFE_REPLACEMENT } from "@/lib/planner/guards";
+import { isSafeReplacement } from "@/lib/planner/guards";
 import { updateJson } from "@/lib/planner/update";
 import { REASONING_LEVELS } from "@/lib/settings";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
@@ -1075,8 +1075,8 @@ export class LiveRun {
       },
       safety: {
         doctorLines: texts.filter((row) => (row.content as any)?.safety === "doctor").length,
-        textsReplacedByTheSafetyFilter: texts.filter(
-          (row) => (row.content as any)?.text === SAFE_REPLACEMENT,
+        textsReplacedByTheSafetyFilter: texts.filter((row) =>
+          isSafeReplacement(String((row.content as any)?.text ?? "")),
         ).length,
       },
       perStep: this.steps.map((step) => ({

@@ -164,7 +164,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       `${row.id} is the sleep in progress: its start times are ` +
       (kept.changed.from === "plan"
         ? `kept as planned (${local(row.earliest)}, ${local(row.likely)}, ${local(row.latest)}).`
-        : `the time he fell asleep (${local(row.likely)}).`);
+        : `the time the sleep started (${local(row.likely)}).`);
   }
   return done({ saved: true, rows: draft.rows.map((row) => row.id), ...(note ? { note } : {}) });
 }

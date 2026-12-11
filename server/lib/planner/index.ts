@@ -26,7 +26,7 @@ import type { ToolName } from "../tools/schemas";
 import { loadContext } from "./context";
 import { doctorLine, needsDoctor } from "./guards";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
-import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
+import { ONBOARDING_ANSWERS_PROMPT, onboardingQuestionsPrompt } from "./prompt";
 import {
   claimCall,
   clearPending,
@@ -590,7 +590,7 @@ export async function onboardingQuestions(familyId: string, deviceId: string, me
     purpose: "onboarding_questions",
     reason: { kind: "onboarding" },
     opening: { from: "server", text: "Ask your first questions now." },
-    instruction: ONBOARDING_QUESTIONS_PROMPT,
+    instruction: onboardingQuestionsPrompt(prepared.context.baby.pronoun),
     memberId,
     fallback: false,
   });
@@ -657,7 +657,11 @@ export async function answerQuestion(
                 kind: "model_text" as const,
                 visible: true,
                 content: {
-                  text: doctorLine(said, prepared.context.age?.ageDays ?? null),
+                  text: doctorLine(
+                    said,
+                    prepared.context.age?.ageDays ?? null,
+                    prepared.context.baby.pronoun,
+                  ),
                   safety: "doctor",
                   byServer: true,
                 },

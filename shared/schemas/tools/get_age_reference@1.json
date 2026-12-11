@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "ageDays": {
-      "description": "Default: his age today",
+      "description": "Default: the baby's age today",
       "type": "integer",
       "minimum": 0,
       "maximum": 730

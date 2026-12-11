@@ -9,7 +9,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "The sentence on the card: \"Wake him by 4:00 to protect bedtime.\""
+      "description": "The sentence on the card, with the baby's pronoun: a wake-by time and what it protects"
     },
     "reason": {
       "type": "string",
@@ -40,7 +40,7 @@
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
     },
     "point": {
-      "description": "The point of that row this decision is about: must_down_by (put him down now), should_wake_by or must_wake_by (wake him), dream_feed (the dream feed is due). One plain value from the list, without extra quotes, for example dream_feed",
+      "description": "The point of that row this decision is about: must_down_by (time to put the baby down), should_wake_by or must_wake_by (time to wake the baby), dream_feed (the dream feed is due). One plain value from the list, without extra quotes, for example dream_feed",
       "type": "string",
       "enum": [
         "must_down_by",

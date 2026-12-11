@@ -2,6 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
+import { PRONOUNS, pronounForms, type Pronoun } from "../pronoun";
 import { duration, minutesBetween } from "../time";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
@@ -134,7 +135,16 @@ const UNSAFE: { pattern: RegExp; rule: string }[] = [
     // "put him on his tummy", "lay her down on her side".
     pattern: new RegExp(
       "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,25}" +
-        `\\b(?:him|her|them|baby)\\b[^.]{0,25}\\b(?:on (?:his|her|their|the) ${SIDES}|face[- ]down|prone)\\b`,
+        `\\b(?:him|her|them|baby)\\b[^.]{0,25}\\b(?:on(?:to)? (?:his|her|their|the) ${SIDES}|face[- ]down|prone)\\b`,
+      "i",
+    ),
+    rule: "sleep position",
+  },
+  {
+    // The same with the baby's name: "put Mila on her tummy", "roll Sam onto their side".
+    pattern: new RegExp(
+      "\\b(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning)\\b[^.]{0,40}" +
+        `\\bon(?:to)? (?:his|her|their) ${SIDES}\\b`,
       "i",
     ),
     rule: "sleep position",
@@ -151,7 +161,7 @@ const UNSAFE: { pattern: RegExp; rule: string }[] = [
   {
     pattern: new RegExp(
       "\\b(?:add|adding|use|using|try|trying|give|giving|put|putting|place|placing|tuck|tucking|" +
-        `wedge|wedging)\\b[^.]{0,30}\\b${PROPS}\\b|\\bwith (?:a|an|some|his|her|the) ${PROPS}\\b`,
+        `wedge|wedging)\\b[^.]{0,30}\\b${PROPS}\\b|\\bwith (?:a|an|some|his|her|their|the) ${PROPS}\\b`,
       "i",
     ),
     rule: "sleep props or loose bedding",
@@ -167,7 +177,7 @@ const UNSAFE: { pattern: RegExp; rule: string }[] = [
   },
   {
     pattern:
-      /\b(?:sleep|sleeps|sleeping|nap|doze)\b[^.]{0,30}\b(?:on the (?:sofa|couch|armchair)|in (?:the|a|his|her) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\b/i,
+      /\b(?:sleep|sleeps|sleeping|nap|doze)\b[^.]{0,30}\b(?:on the (?:sofa|couch|armchair)|in (?:the|a|his|her|their) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\b/i,
     rule: "unsafe sleep place",
   },
 ];
@@ -181,9 +191,18 @@ export function unsafeAdvice(text: string): string | undefined {
 }
 
 /** What the parent sees in place of a model text the safety filter refused. */
-export const SAFE_REPLACEMENT =
-  "I can't advise on medicines or on how he is positioned or bedded for sleep. " +
-  "Please ask your doctor or health visitor about that.";
+export function safeReplacement(pronoun: Pronoun | null): string {
+  const baby = pronounForms(pronoun);
+  return (
+    `I can't advise on medicines or on how ${baby.subject} ${baby.is} positioned or bedded ` +
+    "for sleep. Please ask your doctor or health visitor about that."
+  );
+}
+
+/** True for that line, whichever pronoun it was written with. */
+export function isSafeReplacement(text: string): boolean {
+  return PRONOUNS.some((pronoun) => text === safeReplacement(pronoun));
+}
 
 /** The first unsafe text among the text values of a tool call's arguments. */
 export function unsafeAdviceIn(value: unknown): string | undefined {
@@ -241,7 +260,7 @@ export function mentionsFever(text: string): boolean {
 
 const ESCALATION: RegExp[] = [
   // Not feeding.
-  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
+  /\b(?:not (?:feeding|eating|drinking|nursing)|(?:isn'?t|is not) (?:feeding|eating|drinking|nursing)|won'?t (?:feed|eat|drink|nurse)|won'?t take (?:the |his |her |their |a |any )?(?:bottles?|breast|feeds?|milk)|refus(?:es|ing|ed) (?:to (?:feed|eat|drink|nurse)|feeds?|the (?:bottle|breast)|bottles?|milk)|much less|barely (?:feeding|drinking|eating)|hardly (?:feeding|drinking|eating))\b/i,
   // Fewer wet diapers.
   /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
   // Hard to wake.
@@ -262,12 +281,14 @@ export function needsDoctor(text: string): boolean {
   });
 }
 
-export function doctorLine(text: string, ageDays: number | null): string {
+export function doctorLine(text: string, ageDays: number | null, pronoun: Pronoun | null): string {
+  const baby = pronounForms(pronoun);
   const fever = text.split("\n").some((line) => {
     const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
     return mentionsFever(said);
   });
   return ageDays !== null && ageDays < 90 && fever
     ? "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now."
-    : "This can need a doctor's eye. Please call your doctor or local health line, and get urgent help if he is hard to wake or struggles to breathe.";
+    : "This can need a doctor's eye. Please call your doctor or local health line, and get " +
+        `urgent help if ${baby.subject} ${baby.is} hard to wake or ${baby.verb("struggle")} to breathe.`;
 }
