@@ -57,7 +57,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["day.Today"].exists)
         row.tap()
-        tap(app, "start.minus1h")
+        for _ in 0..<12 { tap(app, "start.minus5") } // an hour back
         tap(app, "saveEvent")
         // it now sits under Yesterday, 11:30 pm
         let yesterday = app.staticTexts["day.Yesterday"]
@@ -226,16 +226,61 @@ final class LullUITests: XCTestCase {
         XCTAssertNotEqual(still.value as? String, stillBefore)
         app.buttons["Remove nap"].firstMatch.tap()
         XCTAssertTrue(exists(app, "backfillText"), "no time left: the box is back")
-        // a time picker: the first pick sticks
-        let bedtime = app.descendants(matching: .any)["bedtime"].firstMatch
-        XCTAssertTrue(bedtime.waitForExistence(timeout: 5))
-        bedtime.tap()
-        let wheel = app.pickerWheels.firstMatch
-        if wheel.waitForExistence(timeout: 5) {
-            wheel.adjust(toPickerWheelValue: wheel.value as? String == "9" ? "8" : "9")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() // tap outside: close the picker
-            XCTAssertFalse(app.descendants(matching: .any)["backfillText"].waitForExistence(timeout: 2), "the picked time was kept at once")
+        // the time selector: a nudge sticks the first time, and the one-line box goes
+        XCTAssertTrue(exists(app, "bedtime.readout"))
+        let hint = app.staticTexts["bedtime.hint"]
+        let hintBefore = hint.label
+        tap(app, "bedtime.minus5")
+        XCTAssertNotEqual(hint.label, hintBefore, "the first nudge was kept")
+        XCTAssertFalse(app.descendants(matching: .any)["backfillText"].waitForExistence(timeout: 2), "a time was entered: the box is gone")
+    }
+
+    /// The selector in the Log sheet: nudges, the wheel, the cap at now.
+    @MainActor func testTimeSelectorNudgesAndStopsAtNow() {
+        let app = launch()
+        tap(app, "logButton")
+        tap(app, "type.diaper")
+        let hint = app.staticTexts["start.hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertEqual(hint.label, "now")
+        tap(app, "start.minus5"); tap(app, "start.minus5")
+        XCTAssertEqual(hint.label, "10 min ago")
+        tap(app, "start.minus1")
+        XCTAssertEqual(hint.label, "11 min ago")
+        tap(app, "start.plus5"); tap(app, "start.plus5"); tap(app, "start.plus5") // 11 -> 6 -> 1 -> the cap
+        XCTAssertTrue(hint.label.contains("can't be later"), hint.label)
+        tap(app, "start.minus5")
+        tap(app, "start.now")
+        XCTAssertEqual(hint.label, "now")
+        // the wheel
+        tap(app, "start.open")
+        XCTAssertTrue(app.pickerWheels.firstMatch.waitForExistence(timeout: 5))
+        tap(app, "start.wheelDone")
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5))
+    }
+
+    /// Screenshots for review (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
+    @MainActor func testScreenshotsOfTheTimeSelector() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) {
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
         }
+        let app = launch(now: "2026-12-08T14:50")
+        tap(app, "logButton")
+        tap(app, "type.sleep")
+        XCTAssertTrue(app.staticTexts["start.hint"].waitForExistence(timeout: 5))
+        shot(app, "time-1-default")
+        tap(app, "start.minus5"); tap(app, "start.minus5"); tap(app, "start.minus1"); tap(app, "start.minus1")
+        shot(app, "time-2-nudged")
+        tap(app, "start.now"); tap(app, "start.minus1"); tap(app, "start.plus5") // would pass now: stops there
+        shot(app, "time-3-now-limit")
+        tap(app, "start.open")
+        _ = app.pickerWheels.firstMatch.waitForExistence(timeout: 5)
+        shot(app, "time-4-wheel")
+        tap(app, "start.wheelDone")
+        for _ in 0..<36 { tap(app, "start.minus5") }
+        shot(app, "time-5-three-hours-back")
     }
 
     @MainActor func testOnboardingWithNoPlannerYetStillReachesHome() {
