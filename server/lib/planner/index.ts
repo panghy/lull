@@ -590,7 +590,7 @@ export async function onboardingQuestions(familyId: string, deviceId: string, me
     purpose: "onboarding_questions",
     reason: { kind: "onboarding" },
     opening: { from: "server", text: "Ask your first questions now." },
-    instruction: onboardingQuestionsPrompt(prepared.context.baby.pronoun),
+    instruction: onboardingQuestionsPrompt(prepared.context.baby),
     memberId,
     fallback: false,
   });
@@ -660,7 +660,7 @@ export async function answerQuestion(
                   text: doctorLine(
                     said,
                     prepared.context.age?.ageDays ?? null,
-                    prepared.context.baby.pronoun,
+                    prepared.context.baby,
                   ),
                   safety: "doctor",
                   byServer: true,

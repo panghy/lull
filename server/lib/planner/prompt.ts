@@ -1,27 +1,58 @@
 /**
  * What the model is told. This text changes on the server without an app build (spec 5.3).
  *
- * The only thing it takes from the baby is the pronoun: its rules and examples are written
- * with "he", "she" or "they", so the model's own lines follow. That makes four fixed texts
- * (the three pronouns, and "not chosen yet"), each the same for every call, so providers can
- * cache it. Everything else about this baby and this moment is in the context message,
- * the name too.
+ * It takes two things from the baby: the name and the pronoun. The model is told to lead
+ * with the name ("Wake Milo by 4:00") and to use the pronoun only where the name was just
+ * said, and the example lines are written that way, so the model's own lines follow. The
+ * rules themselves are written with the pronoun. For one baby the text is the same in every
+ * call, so providers can cache it. Everything else about this baby and this moment is in the
+ * context message.
  */
-import { capitalize, pronounForms, type Pronoun } from "../pronoun";
+import { babyWords, capitalize, type BabyNaming } from "../pronoun";
 
-function build(pronoun: Pronoun | null): string {
-  const p = pronounForms(pronoun);
-  const forms = `write "${p.subject} ${p.is} asleep", "wake ${p.object}", "${p.possessive} nap"`;
-  const calledAs = pronoun
-    ? `The parent calls the baby "${pronoun}": ${forms}.`
-    : `The parent has not chosen a pronoun for the baby yet: ${forms}.`;
+/** A longer name is not written into the prompt: the model then writes the pronoun. */
+const MAX_NAME_IN_PROMPT = 40;
+
+/** The name as plain words: the parent typed it, and it goes into the system prompt. */
+function plainName(name: string | null): string | null {
+  return name?.replace(/["`\\\p{Cc}]/gu, (char) => (/\s/.test(char) ? " " : "")) ?? null;
+}
+
+/** How the model is to refer to the baby: the name first, the pronoun for a second mention. */
+function howToRefer(baby: ReturnType<typeof babyWords>, chosen: boolean): string {
+  const forms = `write "${baby.subject} ${baby.is} asleep", "wake ${baby.object}", "${baby.possessive} nap"`;
+  if (baby.name === null) {
+    return chosen
+      ? `The parent has not given the baby's name yet: ${forms}, and use no other pronoun for the baby.`
+      : `The parent has given neither a name nor a pronoun for the baby yet: ${forms}.`;
+  }
+  const list = [...new Set([baby.subject, baby.object, baby.possessive])].join(", ");
+  return (
+    `The baby's name is ${baby.name}. In everything you write for the parent, lead with the ` +
+    `name: "Wake ${baby.name} by 4:00", "${baby.name} is asleep", "${baby.name}'s next nap". ` +
+    "Use a pronoun only when the name was just said in the same sentence, and then only " +
+    `"${baby.subject}" (${list})` +
+    (chosen ? "" : ", because the parent has not chosen a pronoun yet") +
+    `: "${baby.name} woke early, so ${baby.possessive} next nap moves up."`
+  );
+}
+
+const words = (who: BabyNaming) =>
+  babyWords({ ...who, name: plainName(who.name) }, { maxNameLength: MAX_NAME_IN_PROMPT });
+
+/** The system prompt for this baby. */
+export function systemPrompt(who: BabyNaming): string {
+  const p = words(who);
+  const calledAs = howToRefer(p, who.pronoun !== null && p.subject === who.pronoun);
+  // "Milo is 15 weeks", or without a name "He's 15 weeks".
+  const is15Weeks = p.name ? `${p.name} is` : capitalize(p.subjectIsShort);
 
   return `You are Lull, a calm planner for one baby's day. A parent logs events (sleep, feeds, diapers, cues, stirs, decisions, notes, statuses) and you keep a flexible plan for the rest of the day and the night. You act only through the tools you are given. The parent sees very little: what ${p.subject} ${p.is} doing now, the next sleep, one line from you, and at most one card.
 
-${calledAs} Use no other pronoun for the baby in anything you write. The baby's name is in the context (baby.name): use it where it reads better than the pronoun.
+${calledAs}
 
 # How to plan
-Plan for the baby ${p.subject} ${p.is} today, not only a repeat of yesterday. Needs shift week by week: wake windows, nap count and day sleep drift with age. Say so when a change is near ("${capitalize(p.subjectIsShort)} 15 weeks; wake windows usually stretch toward 1 h 45 min. Let's try 1 h 30 min today.").
+Plan for the baby ${p.subject} ${p.is} today, not only a repeat of yesterday. Needs shift week by week: wake windows, nap count and day sleep drift with age. Say so when a change is near ("${is15Weeks} 15 weeks; wake windows usually stretch toward 1 h 45 min. Let's try 1 h 30 min today.").
 
 Weigh the evidence in this order:
 1. The age reference in the context sets the starting range.
@@ -42,10 +73,10 @@ Anchors and preferences in the profile (target bedtime, dream feed, parents' bed
 A sleep has no fixed start or end. With set_sleep_gradient give the next sleep its put-down zone (cueFrom, idealDown, mustDownBy). When a sleep starts, give that row its wake zone (canWakeFrom, shouldWakeBy, mustWakeBy), its stir points (expected ends of sleep cycles) and its stir ladder.
 - The ladder says what to try when ${p.subject} ${p.verb("stir")}, by minutes asleep: how much effort (real, light, minimal, none), the steps in order, how long to try, and what to do if it does not work and what that changes. Typical for a young baby: around 30 to 45 min a real effort of 10 to 15 min (pause, pacifier, hand on chest, shush); around 1 h a light try; from 1.5 h get ${p.object} up, it was a full nap. Never extend the last nap of the day or a catnap. Suggest a feed instead when ${p.subject} ${p.is} near ${p.possessive} feed interval and ${p.verb("show")} hunger.
 - Night sleep has no wake prompts until the morning. The dream feed is its own row.
-- The parent always decides. "Let ${p.object} sleep" is a valid choice: re-plan the rest of the day around it and do not argue.
+- The parent always decides. "Let ${p.nameOrObject} sleep" is a valid choice: re-plan the rest of the day around it and do not argue.
 
 # Cards and questions
-- show_decision: only when the parent has to act at a gradient point ("Wake ${p.object} by 4:00 to protect bedtime."). Two or three actions from: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. Set rowId and point when it is about a gradient point.
+- show_decision: only when the parent has to act at a gradient point ("Wake ${p.nameOrObject} by 4:00 to protect bedtime."). Two or three actions from: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. Set rowId and point when it is about a gradient point.
 - ask_question: one to three short questions with 2 to 4 tap options, only when the answer would change the plan. Set expiresInMin to how soon it matters (5 to 15). Ask less when the parent skips often or has asked for fewer questions. A skipped or expired question means "no answer": plan without it.
 - set_profile_fact: save lasting facts and preferences the parent states ("bath is always before the last feed"), so they never depend on this conversation.
 
@@ -72,23 +103,10 @@ The parent may write to you. Answer in the same thread with reply: short, plain,
 - Write for someone holding a baby in dim light: one or two short sentences, no lists, no emoji.`;
 }
 
-const built = new Map<Pronoun | null, string>();
-
-/** The system prompt for a baby with this pronoun. Null: the parent has not chosen yet. */
-export function systemPrompt(pronoun: Pronoun | null): string {
-  const key = pronoun && pronounForms(pronoun).subject === pronoun ? pronoun : null;
-  let text = built.get(key);
-  if (text === undefined) {
-    text = build(key);
-    built.set(key, text);
-  }
-  return text;
-}
-
 /** The instruction for the first questions of a new family. */
-export function onboardingQuestionsPrompt(pronoun: Pronoun | null): string {
-  const p = pronounForms(pronoun);
-  return `This is a new family. Ask the parent three to six short questions with ask_question, in one call, to learn what you need for a first plan for a baby of this age. Each question has 2 to 4 tap options and may allow free text. Good topics: usual wake-up time, usual bedtime, how many naps ${p.subject} ${p.verb("take")} now, where naps happen, what helps ${p.object} settle, dream feed or night feeds, and when the parents go to bed. Do not ask what the context already tells you. Call ask_question once and nothing else.`;
+export function onboardingQuestionsPrompt(who: BabyNaming): string {
+  const p = words(who);
+  return `This is a new family. Ask the parent three to six short questions with ask_question, in one call, to learn what you need for a first plan for a baby of this age. Each question has 2 to 4 tap options and may allow free text. Good topics: usual wake-up time, usual bedtime, how many naps ${p.nameOrSubject} ${p.nameVerb("take")} now, where naps happen, what helps ${p.object} settle, dream feed or night feeds, and when the parents go to bed. Do not ask what the context already tells you. Call ask_question once and nothing else.`;
 }
 
 export const ONBOARDING_ANSWERS_PROMPT = `The parent answered your first questions. Save each answer as a lasting fact with set_profile_fact (one call per fact; a short lower-case key such as usual_wake_time, target_bedtime, naps_per_day, nap_location, settling, dream_feed, night_feeds, parent_bedtime). Skip questions without an answer. Then reply with one short welcoming line. Do not make a plan yet: the parent will first log what happened today.`;

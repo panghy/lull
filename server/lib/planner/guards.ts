@@ -2,7 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
-import { PRONOUNS, pronounForms, type Pronoun } from "../pronoun";
+import { babyWords, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
@@ -190,18 +190,23 @@ export function unsafeAdvice(text: string): string | undefined {
   return UNSAFE.find(({ pattern }) => pattern.test(text))?.rule;
 }
 
+const REPLACEMENT_START = "I can't advise on medicines or on how ";
+const REPLACEMENT_END =
+  " positioned or bedded for sleep. Please ask your doctor or health visitor about that.";
+
 /** What the parent sees in place of a model text the safety filter refused. */
-export function safeReplacement(pronoun: Pronoun | null): string {
-  const baby = pronounForms(pronoun);
-  return (
-    `I can't advise on medicines or on how ${baby.subject} ${baby.is} positioned or bedded ` +
-    "for sleep. Please ask your doctor or health visitor about that."
-  );
+export function safeReplacement(who: BabyNaming): string {
+  const baby = babyWords(who);
+  return `${REPLACEMENT_START}${baby.nameOrSubject} ${baby.nameIs}${REPLACEMENT_END}`;
 }
 
-/** True for that line, whichever pronoun it was written with. */
+/** True for that line, whichever baby it was written for. */
 export function isSafeReplacement(text: string): boolean {
-  return PRONOUNS.some((pronoun) => text === safeReplacement(pronoun));
+  return (
+    text.length > REPLACEMENT_START.length + REPLACEMENT_END.length &&
+    text.startsWith(REPLACEMENT_START) &&
+    text.endsWith(REPLACEMENT_END)
+  );
 }
 
 /** The first unsafe text among the text values of a tool call's arguments. */
@@ -281,8 +286,8 @@ export function needsDoctor(text: string): boolean {
   });
 }
 
-export function doctorLine(text: string, ageDays: number | null, pronoun: Pronoun | null): string {
-  const baby = pronounForms(pronoun);
+export function doctorLine(text: string, ageDays: number | null, who: BabyNaming): string {
+  const baby = babyWords(who);
   const fever = text.split("\n").some((line) => {
     const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
     return mentionsFever(said);
@@ -290,5 +295,5 @@ export function doctorLine(text: string, ageDays: number | null, pronoun: Pronou
   return ageDays !== null && ageDays < 90 && fever
     ? "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now."
     : "This can need a doctor's eye. Please call your doctor or local health line, and get " +
-        `urgent help if ${baby.subject} ${baby.is} hard to wake or ${baby.verb("struggle")} to breathe.`;
+        `urgent help if ${baby.nameOrSubject} ${baby.nameIs} hard to wake or ${baby.nameVerb("struggle")} to breathe.`;
 }

@@ -1,7 +1,9 @@
 /**
- * The baby's pronoun, and the words that follow from it. Every text the server writes about
- * the baby (a push, a safety line, the planner's prompt) takes its words from here, so no
- * text assumes "he".
+ * The words for the baby. Every text the server writes about the baby (a push, a safety line,
+ * the planner's prompt) takes them from here, so no text assumes "he".
+ *
+ * The style: lead with the baby's name ("Wake Milo by 4:00"). A pronoun is for the place
+ * where the name was just said in the same sentence, and for a baby that has no name yet.
  */
 
 export const PRONOUNS = ["he", "she", "they"] as const;
@@ -53,6 +55,61 @@ const FORMS: Record<Pronoun, PronounForms> = {
  */
 export function pronounForms(pronoun: Pronoun | null | undefined): PronounForms {
   return (pronoun && Object.hasOwn(FORMS, pronoun) ? FORMS[pronoun] : undefined) ?? FORMS.they;
+}
+
+/** What a text needs to know about the baby. */
+export interface BabyNaming {
+  name: string | null;
+  pronoun: Pronoun | null;
+}
+
+export interface BabyWords extends PronounForms {
+  /** The name as it is written, or null when there is none (or it is too long for the place). */
+  name: string | null;
+  /** "Milo", or else the subject pronoun: "Milo is asleep", "she is asleep". */
+  nameOrSubject: string;
+  /** "Milo", or else the object pronoun: "wake Milo", "wake them". */
+  nameOrObject: string;
+  /** "Milo's", or else the possessive: "Milo's nap", "their nap". */
+  nameOrPossessive: string;
+  /** "is" after the name. After the pronoun in its place: "is" or, for they, "are". */
+  nameIs: "is" | "are";
+  /** A verb in the form that follows `nameOrSubject`: "Milo struggles", "they struggle". */
+  nameVerb(base: string): string;
+}
+
+/**
+ * The words for one baby: the name first, and the pronoun's forms for a second mention.
+ *
+ * `maxNameLength`: a longer name is left out, and the pronoun stands in. For a place with
+ * little room, such as the title of an alert.
+ */
+export function babyWords(baby: BabyNaming, options: { maxNameLength?: number } = {}): BabyWords {
+  const forms = pronounForms(baby.pronoun);
+  const written = baby.name?.replace(/\s+/g, " ").trim() ?? "";
+  const fits = options.maxNameLength === undefined || written.length <= options.maxNameLength;
+  const name = written !== "" && fits ? written : null;
+  if (name === null) {
+    return {
+      ...forms,
+      name,
+      nameOrSubject: forms.subject,
+      nameOrObject: forms.object,
+      nameOrPossessive: forms.possessive,
+      nameIs: forms.is,
+      nameVerb: forms.verb,
+    };
+  }
+  return {
+    ...forms,
+    name,
+    nameOrSubject: name,
+    nameOrObject: name,
+    nameOrPossessive: `${name}'s`,
+    // One baby: "Sam is", "Sam struggles", also when Sam's pronoun is they.
+    nameIs: "is",
+    nameVerb: thirdPerson,
+  };
 }
 
 /** The text with a capital first letter, for the start of a sentence. */

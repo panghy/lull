@@ -159,7 +159,7 @@ export const TOOL_ARGS = {
       .min(1)
       .max(200)
       .describe(
-        "The sentence on the card, with the baby's pronoun: a wake-by time and what it protects",
+        "The sentence on the card, with the baby's name: a wake-by time and what it protects",
       ),
     reason: z.string().min(1).max(200).optional(),
     recommended: z

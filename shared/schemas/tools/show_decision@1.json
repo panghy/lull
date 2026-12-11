@@ -9,7 +9,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "The sentence on the card, with the baby's pronoun: a wake-by time and what it protects"
+      "description": "The sentence on the card, with the baby's name: a wake-by time and what it protects"
     },
     "reason": {
       "type": "string",
