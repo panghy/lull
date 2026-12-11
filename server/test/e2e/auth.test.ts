@@ -43,6 +43,7 @@ describe("POST /api/auth/apple", () => {
       baby: {
         id: expect.stringMatching(UUID),
         name: null,
+        pronoun: null,
         birthDate: null,
         dueDate: null,
         feedingTypes: [],

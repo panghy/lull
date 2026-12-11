@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { referenceRow } from "./age";
-import { checkBounds, doctorLine, needsDoctor, unsafeAdvice, unsafeAdviceIn } from "./guards";
+import {
+  checkBounds,
+  doctorLine,
+  isSafeReplacement,
+  needsDoctor,
+  safeReplacement,
+  unsafeAdvice,
+  unsafeAdviceIn,
+} from "./guards";
 import type { PlanRow } from "./types";
 
 describe("the safety filter", () => {
@@ -136,10 +144,86 @@ describe("escalation words", () => {
   });
 
   it("says 'now' for a fever under three months only", () => {
-    expect(doctorLine("38.2°C", 60)).toContain("under 3 months always needs a doctor");
-    expect(doctorLine("38.2°C", 120)).toContain("call your doctor or local health line");
-    expect(doctorLine("not feeding", 60)).toContain("call your doctor or local health line");
-    expect(doctorLine("fever", null)).toContain("call your doctor or local health line");
+    expect(doctorLine("38.2°C", 60, "he")).toContain("under 3 months always needs a doctor");
+    expect(doctorLine("38.2°C", 120, "he")).toContain("call your doctor or local health line");
+    expect(doctorLine("not feeding", 60, "he")).toContain("call your doctor or local health line");
+    expect(doctorLine("fever", null, "he")).toContain("call your doctor or local health line");
+  });
+
+  it("writes the doctor line with the baby's pronoun", () => {
+    const line = (pronoun: "he" | "she" | "they" | null) => doctorLine("not feeding", 120, pronoun);
+
+    expect(line("he")).toBe(
+      "This can need a doctor's eye. Please call your doctor or local health line, and get " +
+        "urgent help if he is hard to wake or struggles to breathe.",
+    );
+    expect(line("she")).toContain("urgent help if she is hard to wake or struggles to breathe.");
+    expect(line("they")).toContain("urgent help if they are hard to wake or struggle to breathe.");
+    expect(line(null)).toBe(line("they"));
+    // The line for a young baby's fever names no one.
+    expect(doctorLine("38.2°C", 60, "she")).toBe(doctorLine("38.2°C", 60, "he"));
+  });
+
+  it("understands the parent whichever pronoun they use", () => {
+    expect(needsDoctor("he won't take his bottle")).toBe(true);
+    expect(needsDoctor("she won't take her bottle")).toBe(true);
+    expect(needsDoctor("they won't take their bottle")).toBe(true);
+  });
+});
+
+describe("the line in place of a refused text", () => {
+  it("is written with the baby's pronoun", () => {
+    expect(safeReplacement("he")).toBe(
+      "I can't advise on medicines or on how he is positioned or bedded for sleep. " +
+        "Please ask your doctor or health visitor about that.",
+    );
+    expect(safeReplacement("she")).toContain("on how she is positioned or bedded for sleep.");
+    expect(safeReplacement("they")).toContain("on how they are positioned or bedded for sleep.");
+    expect(safeReplacement(null)).toBe(safeReplacement("they"));
+  });
+
+  it("is recognised in each form, and nothing else is", () => {
+    for (const pronoun of ["he", "she", "they", null] as const) {
+      expect(isSafeReplacement(safeReplacement(pronoun))).toBe(true);
+    }
+    expect(isSafeReplacement("Next nap around 12:45.")).toBe(false);
+    expect(isSafeReplacement("")).toBe(false);
+  });
+
+  it("is itself a text the safety filter lets through", () => {
+    for (const pronoun of ["he", "she", "they"] as const) {
+      expect(unsafeAdvice(safeReplacement(pronoun))).toBeUndefined();
+    }
+  });
+});
+
+describe("the safety filter with every pronoun and with a name", () => {
+  it.each([
+    "Put him on his tummy to sleep.",
+    "Put her on her tummy to sleep.",
+    "Put them on their tummy to sleep.",
+    "Put Mila on her tummy.",
+    "Lay Sam down on their side.",
+    "Roll Mila onto her tummy.",
+    "She may settle on her side.",
+    "They sleep better on their tummy.",
+    "Settle them with their pillow.",
+    "Let him sleep with his pillow.",
+    "They can nap in their car seat overnight.",
+    "She can sleep in her swing all night.",
+    "Prop them up a little.",
+  ])("refuses: %s", (text) => {
+    expect(unsafeAdvice(text)).toBeDefined();
+  });
+
+  it.each([
+    "Put her down on her back, drowsy but awake.",
+    "Lay them on their back.",
+    "They are on their third nap.",
+    "Mila is on her way to a long nap.",
+    "Their side of the day is going well.",
+  ])("lets through: %s", (text) => {
+    expect(unsafeAdvice(text)).toBeUndefined();
   });
 });
 

@@ -25,6 +25,7 @@ describe("PATCH /api/baby", () => {
       baby: {
         id: session.baby.id,
         name: "Milo",
+        pronoun: null,
         birthDate: "2026-09-01",
         dueDate: "2026-09-10",
         feedingTypes: ["breast", "formula"],
@@ -49,6 +50,7 @@ describe("PATCH /api/baby", () => {
     expect(res.body.baby).toEqual({
       id: session.baby.id,
       name: "Milo",
+      pronoun: null,
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: ["solids", "breast"],

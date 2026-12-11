@@ -237,21 +237,50 @@ describe("the words of a nudge", () => {
   });
 
   it("uses the app's own words for each kind", () => {
-    expect(nudgeCopy("must_put_down", at("15:10"), "UTC")).toEqual({
+    expect(nudgeCopy("must_put_down", at("15:10"), "UTC", "he")).toEqual({
       title: "Put him down now",
       body: "He is past the ideal window.",
     });
-    expect(nudgeCopy("should_wake", at("16:15"), "UTC")).toEqual({
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", "he")).toEqual({
       title: "Wake him by 4:15",
       body: "This protects the next nap and bedtime.",
     });
-    expect(nudgeCopy("must_wake", at("16:30"), "UTC")).toEqual({
+    expect(nudgeCopy("must_wake", at("16:30"), "UTC", "he")).toEqual({
       title: "Wake him now",
       body: "Lights up, sleep sack off, diaper, talk.",
     });
-    expect(nudgeCopy("dream_feed", at("22:30"), "UTC")).toEqual({
+    expect(nudgeCopy("dream_feed", at("22:30"), "UTC", "he")).toEqual({
       title: "Dream feed window",
       body: "Time for the dream feed?",
     });
+  });
+
+  it("says her for a girl", () => {
+    expect(nudgeCopy("must_put_down", at("15:10"), "UTC", "she")).toEqual({
+      title: "Put her down now",
+      body: "She is past the ideal window.",
+    });
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", "she").title).toBe("Wake her by 4:15");
+    expect(nudgeCopy("must_wake", at("16:30"), "UTC", "she").title).toBe("Wake her now");
+  });
+
+  it("says them, with the verb to match, for they and for a pronoun not chosen yet", () => {
+    for (const pronoun of ["they", null] as const) {
+      expect(nudgeCopy("must_put_down", at("15:10"), "UTC", pronoun)).toEqual({
+        title: "Put them down now",
+        body: "They are past the ideal window.",
+      });
+      expect(nudgeCopy("should_wake", at("16:15"), "UTC", pronoun).title).toBe("Wake them by 4:15");
+      expect(nudgeCopy("must_wake", at("16:30"), "UTC", pronoun).title).toBe("Wake them now");
+    }
+  });
+
+  it("never says he, him or his unless the pronoun is he", () => {
+    for (const pronoun of ["she", "they", null] as const) {
+      for (const kind of ["must_put_down", "should_wake", "must_wake", "dream_feed"] as const) {
+        const copy = nudgeCopy(kind, at("15:10"), "UTC", pronoun);
+        expect(`${copy.title} ${copy.body}`).not.toMatch(/\b(?:he|him|his)\b/i);
+      }
+    }
   });
 });

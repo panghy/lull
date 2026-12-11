@@ -231,9 +231,9 @@ describe("tool arguments", () => {
   it("says that the three times of a plan row are when the sleep starts", () => {
     const row = (jsonSchemaOf("update_plan") as any).properties.rows.items.properties;
 
-    expect(row.earliest.description).toContain("The earliest he may fall asleep");
-    expect(row.likely.description).toContain("When he most likely falls asleep");
-    expect(row.latest.description).toContain("The latest he should fall asleep");
+    expect(row.earliest.description).toContain("The earliest the baby may fall asleep");
+    expect(row.likely.description).toContain("When the baby most likely falls asleep");
+    expect(row.latest.description).toContain("The latest the baby should fall asleep");
     expect(row.sleepEventId.description).toContain(
       "the server keeps the times this row was planned with",
     );

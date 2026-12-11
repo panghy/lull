@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { event as eventTable, llmCall, plan as planTable } from "@/lib/db/schema";
-import { SAFE_REPLACEMENT } from "@/lib/planner/guards";
+import { safeReplacement } from "@/lib/planner/guards";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
 import { request, setupApi } from "../harness";
@@ -652,7 +652,7 @@ describe("the safety filter", () => {
       body: { text: "he won't settle" },
     });
 
-    expect(res.body.messages.map((m: any) => m.text)).toEqual([SAFE_REPLACEMENT]);
+    expect(res.body.messages.map((m: any) => m.text)).toEqual([safeReplacement("he")]);
     const history = await request("GET", "/api/chat", { token: session.token });
     expect(JSON.stringify(history.body)).not.toContain("tummy");
   });
