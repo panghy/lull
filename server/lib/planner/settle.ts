@@ -63,9 +63,6 @@ export async function settleNight(
     ...context,
     plan: { ...inForce, night: settled.night, nightRuledOut: settled.ruledOut },
   });
-  const leaseUntil = context.state?.leaseUntil;
-  if (leaseUntil && leaseUntil.getTime() > now.getTime()) return answer();
-
   const saved = await db.transaction(async (tx) => {
     // One step per baby with the save of a turn (see turn.ts).
     await tx
