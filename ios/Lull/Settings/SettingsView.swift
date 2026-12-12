@@ -47,15 +47,29 @@ final class SettingsModel {
         let e = store.currentEpoch
         do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }
     }
-    func setModel(_ id: String) async {
-        let id = id.trimmingCharacters(in: .whitespaces); guard !id.isEmpty else { return }
+    /// The error under Model: a refusal in the server's words, or that the save failed. Not the key's, not the page's.
+    var modelError: String?
+    /// Names of models chosen from the full list (the settings answer carries only the id), so the row can show the name.
+    var chosenNames: [String: String] = [:]
+
+    /// Saves the model. Returns what to tell the parent when it could not be saved (the picker stays open), else nil.
+    @discardableResult
+    func setModel(_ id: String, name: String? = nil) async -> String? {
+        let id = id.trimmingCharacters(in: .whitespaces); guard !id.isEmpty else { return nil }
         let e = store.currentEpoch
-        do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s; error = nil } }
-        catch {
-            if expired(error, epoch: e) { return }
-            if Self.notBuilt(error) { self.error = "Settings are not available yet." }
+        do {
+            let s = try await api.updateSettings(model: id, reasoning: nil)
+            if store.currentEpoch == e { settings = s; modelError = nil; if let name { chosenNames[id] = name } }
+            return nil
+        } catch {
+            if expired(error, epoch: e) { return nil }
+            let message: String
+            if Self.notBuilt(error) { message = "Settings are not available yet." }
             // a refusal says why in the server's words ("This model cannot call tools, so Lull cannot plan with it.")
-            else if case .server(let code, let body)? = error as? APIError, code == 400 || code == 422 { self.error = OnboardingModel.serverMessage(body) ?? "That model was not accepted." }
+            else if case .server(let code, let body)? = error as? APIError, code == 400 || code == 422 { message = OnboardingModel.serverMessage(body) ?? "That model was not accepted." }
+            else { message = "Could not save that. Try again." }
+            modelError = message
+            return message
         }
     }
     var pronounError: String?
@@ -147,8 +161,6 @@ struct SettingsView: View {
     @State private var showKeyCard = false
     @State private var showModelPicker = false
     @State private var confirmDelete = false
-    enum Field { case model, key }
-    @FocusState private var field: Field?
     @State private var unsynced: Int?
     @State private var endError: String?
     @State private var ending = false
@@ -210,10 +222,11 @@ struct SettingsView: View {
                             HStack {
                                 Text("Model").foregroundStyle(Theme.text)
                                 Spacer()
-                                Text(s.shortlist.first(where: { $0.id == s.model })?.name ?? s.model).foregroundStyle(Theme.textDim).lineLimit(1)
+                                Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).lineLimit(1)
                                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                             }
                         }.accessibilityIdentifier("modelPicker")
+                        if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
                         if let note = s.modelNote {
                             Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
                         }
@@ -262,11 +275,10 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
-            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { field = nil }.accessibilityIdentifier("keyboardDone") } }
             .sheet(isPresented: $showKeyCard) { keySheet }
             .sheet(isPresented: $showModelPicker) {
-                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { id in
-                    Task { await model.setModel(id) }
+                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { row in
+                    await model.setModel(row.id, name: row.name)
                 }
             }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }

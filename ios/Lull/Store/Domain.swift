@@ -198,8 +198,17 @@ struct HomeModel: Equatable {
                 var napDecided = Set(p.rows.filter { $0.kind == PlanKind.nap && ($0.gradient?.shouldWakeBy ?? $0.gradient?.mustWakeBy ?? $0.likely.addingTimeInterval(65 * 60)) > now }
                                         .compactMap(\.sleepEventId))
                 if let id = p.night?.sleepEventId { napDecided.insert(id) }
+                // A sleep the model tied to a nap row that has run its course is still the model's: it becomes the night when the bedtime
+                // comes, not when the nap row's wake time passes (the whole clock rule would call a sleep from 75 minutes before bedtime
+                // the night).
+                let napTied = Set(p.rows.filter { $0.kind == PlanKind.nap }.compactMap(\.sleepEventId))
+                if let s = sleeps.last(where: { napTied.contains($0.id) && !napDecided.contains($0.id) && $0.end == nil && $0.start <= now }),
+                   let begins = nightBegins(forSleepStarting: s.start, plan: plan, calendar: calendar), p.createdAt < begins, now >= begins,
+                   runsIntoTheNight(s, plan: plan, now: now, calendar: calendar) {
+                    return (true, morningStarts(forStart: s.start, plan: plan, calendar: calendar))
+                }
                 let fresh = sleeps.filter { s in
-                    if napDecided.contains(s.id) { return false }
+                    if napDecided.contains(s.id) || napTied.contains(s.id) { return false }
                     if max(s.start, s.updatedAt) > p.createdAt { return true }
                     guard s.end == nil, let begins = nightBegins(forSleepStarting: s.start, plan: plan, calendar: calendar) else { return false }
                     return p.createdAt < begins

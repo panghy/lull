@@ -155,6 +155,8 @@ struct BackfillDraft: Equatable {
 
     var keyText = ""
     var settings: SettingsDTO?
+    /// Names of models chosen from the full list, so the row shows the name and not the id.
+    var chosenNames: [String: String] = [:]
     var chosenModel: String? { didSet { if oldValue != chosenModel { toolWarning = false } } }
     var reasoning = "medium"
     /// Onboarding offers three levels; "off" is shown too when the server already has it (the parent chose it before).
@@ -467,6 +469,8 @@ struct BackfillDraft: Equatable {
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
             if let e = error as? APIError, AppStore.isNotFound(e) { step = stepAfterModel; return true }
+            // a refusal says why in the server's words
+            if case .server(let code, let body)? = error as? APIError, code == 400 || code == 422, let m = Self.serverMessage(body) { self.error = m; return false }
             self.error = friendly(error, what: "save the model")
             return false
         }

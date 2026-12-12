@@ -126,8 +126,10 @@ import XCTest
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         let s = SettingsModel(api: mock, store: store)
         mock.failOnce["settings"] = .server(400, #"{"error":{"code":"model_without_tools","message":"This model cannot call tools, so Lull cannot plan with it. Choose another one."}}"#)
-        await s.setModel("x/no-tools")
-        XCTAssertEqual(s.error, "This model cannot call tools, so Lull cannot plan with it. Choose another one.")
+        let message = await s.setModel("x/no-tools")
+        XCTAssertEqual(message, "This model cannot call tools, so Lull cannot plan with it. Choose another one.")
+        XCTAssertEqual(s.modelError, message, "under Model")
+        XCTAssertNil(s.error, "not under the OpenRouter key")
     }
 
     // MARK: A model OpenRouter dropped
@@ -152,5 +154,49 @@ import XCTest
         XCTAssertEqual(s.shortlist.count, 1, "the server leaves out a recommended model that was dropped")
         let rows = ModelPicker.sections(all: nil, shortlist: s.shortlist, query: "")
         XCTAssertEqual(rows.recommended.map(\.id), ["a/b"])
+    }
+
+    // MARK: Review of the picker
+
+    func testAFailedSaveSaysSoAndNamesNothingUnderTheKey() async throws {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let c = try LullSchema.container(inMemory: true)
+        let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
+        let s = SettingsModel(api: mock, store: store)
+        mock.failOnce["settings"] = .offline
+        let message = await s.setModel("meta-llama/llama-4-70b")
+        XCTAssertEqual(message, "Could not save that. Try again.")
+        XCTAssertEqual(s.modelError, "Could not save that. Try again.")
+        XCTAssertNil(s.error)
+        let ok = await s.setModel("meta-llama/llama-4-70b")
+        XCTAssertNil(ok); XCTAssertNil(s.modelError, "a good save clears it")
+    }
+
+    func testOnboardingShowsTheServersWordsForARefusedModel() async throws {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let c = try LullSchema.container(inMemory: true)
+        let session = SessionStore(useKeychain: false); session.token = "t"
+        let store = AppStore(api: mock, context: c.mainContext, session: session)
+        let m = OnboardingModel(store: store, api: mock, calendar: Calendar(identifier: .gregorian), now: { Date() }, requestNotifications: { true }, registerDevice: {})
+        m.chosenModel = "x/no-tools"
+        mock.failOnce["settings"] = .server(400, #"{"error":{"code":"model_without_tools","message":"This model cannot call tools, so Lull cannot plan with it. Choose another one."}}"#)
+        _ = await m.saveModel()
+        XCTAssertEqual(m.error, "This model cannot call tools, so Lull cannot plan with it. Choose another one.")
+    }
+
+    func testTheRowShowsTheChosenModelsNameNotItsId() throws {
+        let rows = ModelPicker.sections(all: all, shortlist: shortlist, query: "mistral").others
+        XCTAssertEqual(rows.first?.name, "Mistral Large")
+        // the name of a chosen model that is outside the shortlist is kept, and the id is the last resort
+        XCTAssertEqual(ModelPicker.displayName(for: "mistralai/mistral-large", shortlist: shortlist, chosen: ["mistralai/mistral-large": "Mistral Large"]), "Mistral Large")
+        XCTAssertEqual(ModelPicker.displayName(for: "anthropic/claude-sonnet-5.5", shortlist: shortlist, chosen: [:]), "Claude Sonnet 5.5")
+        XCTAssertEqual(ModelPicker.displayName(for: "vendor/unknown", shortlist: shortlist, chosen: [:]), "vendor/unknown")
+    }
+
+    func testAPriceUnderHalfACentIsNotWrittenAsZero() {
+        XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0.004, 0.03)), "<$0.01 / $0.03 per 1M")
+        XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0.004, 0.004)), "<$0.01 / <$0.01 per 1M")
+        XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0.01, 0.1)), "$0.01 / $0.10 per 1M")
+        XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0, 0)), "Free")
     }
 }

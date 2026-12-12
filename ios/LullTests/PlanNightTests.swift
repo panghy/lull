@@ -221,6 +221,19 @@ import XCTest
         XCTAssertEqual(g.start, d(11, 19, 10), "from the sleep's own start, not the 7:30 PM guess")
     }
 
+    func testASleepTheModelTiedToANapBecomesTheNightAtBedtimeNotWhenTheNapRowsWakeTimePasses() {
+        // 6:40 PM sleep tied to a nap row (wake by 7:10 PM), bedtime 7:45 PM, a plan from 6:41 PM, night null
+        var p = plan(created: d(11, 18, 41), night: nil, bed: bedtime(11, 19, 45))
+        p.rows.append(PlanRow(id: "n3", kind: PlanKind.nap, earliest: d(11, 18, 40), likely: d(11, 18, 40), latest: d(11, 19, 0),
+                              gradient: Gradient(shouldWakeBy: d(11, 19, 10)), sleepEventId: "s"))
+        let asleep = ev("s", d(11, 18, 40), nil)
+        XCTAssertFalse(isNight([asleep], p, d(11, 19, 5)), "a nap")
+        XCTAssertFalse(isNight([asleep], p, d(11, 19, 11)), "the nap row's wake time passed: still not the night, bedtime has not come")
+        XCTAssertFalse(isNight([asleep], p, d(11, 19, 44)))
+        XCTAssertTrue(isNight([asleep], p, d(11, 19, 45)), "bedtime came")
+        XCTAssertTrue(isNight([asleep], p, d(11, 22, 20)))
+    }
+
     func testTheEightPMClockOnlyAppliesWhenNoBedtimeIsStillAhead() {
         // bedtime 21:00, a catnap from 19:20: not the night at 20:05, the night once bedtime comes
         let p = PlanDTO(rows: [bedtime(11, 21, 0)], createdAt: d(11, 14, 0))

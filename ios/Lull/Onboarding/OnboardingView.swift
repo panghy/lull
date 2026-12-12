@@ -210,13 +210,16 @@ private struct ModelStep: View {
                     HStack {
                         Text("Model").foregroundStyle(Theme.text)
                         Spacer()
-                        Text(model.settings?.shortlist.first(where: { $0.id == model.chosenModel })?.name ?? model.chosenModel ?? "Choose").foregroundStyle(Theme.textDim).lineLimit(1)
+                        Text(model.chosenModel.map { ModelPicker.displayName(for: $0, shortlist: model.settings?.shortlist ?? [], chosen: model.chosenNames) } ?? "Choose").foregroundStyle(Theme.textDim).lineLimit(1)
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                     }
                 }
             }.buttonStyle(.plain).accessibilityIdentifier("modelPicker")
             .sheet(isPresented: $showPicker) {
-                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.chosenModel)) { id in model.chosenModel = id; model.toolWarning = false }
+                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.chosenModel)) { row in
+                    model.chosenNames[row.id] = row.name; model.chosenModel = row.id; model.toolWarning = false
+                    return nil
+                }
             }
             Text("How hard should it think?").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
             Picker("Reasoning", selection: $model.reasoning) {
@@ -224,7 +227,7 @@ private struct ModelStep: View {
             }.pickerStyle(.segmented).accessibilityIdentifier("reasoningPicker")
             Text("More thinking costs more and takes longer. Medium is a good start.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
             if model.toolWarning {
-                Label("This model may not support tool calls, so plans can fail. Pick another, or use it anyway.", systemImage: "exclamationmark.triangle")
+                Label(model.settings?.modelListed == false ? "This model is no longer offered. Pick another one." : "This model may not support tool calls, so plans can fail. Pick another, or use it anyway.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.sand).font(Theme.ui(14)).accessibilityIdentifier("toolWarning")
             }
             ErrorLine(text: model.error)
