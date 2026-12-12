@@ -180,13 +180,22 @@ describe("a sleep that is still going when bedtime has come", () => {
     expect(runsIntoTheNight(start, edge("07:39"), at("20:00"), ZONE)).toBe(false);
   });
 
-  it("goes by the clock when the plan has no bedtime after the sleep began: from 8 PM until 5:00", () => {
-    // Review of #29, N1: until 5:00 in the morning, as the night closes and as the app has it.
+  it("takes 8 PM for the bedtime when the plan has none after the sleep began", () => {
     expect(runsIntoTheNight(start, null, at("19:59"), ZONE)).toBe(false);
     expect(runsIntoTheNight(start, null, at("20:00"), ZONE)).toBe(true);
-    expect(runsIntoTheNight(start, null, at("04:59", 9), ZONE)).toBe(true);
-    expect(runsIntoTheNight(start, null, at("05:00", 9), ZONE)).toBe(false);
     expect(runsIntoTheNight(start, [], at("20:00"), ZONE)).toBe(true);
+    // It is the 8 PM of the day the sleep began.
+    expect(runsIntoTheNight(at("12:10"), null, at("19:59"), ZONE)).toBe(false);
+    expect(runsIntoTheNight(at("12:10"), null, at("20:00"), ZONE)).toBe(true);
+  });
+
+  it("does not ask the clock again while the sleep goes on: no flip to the day at 5:30", () => {
+    // Review of #29, N1 and the app's rule: only a wake-up ends the night, not the hour.
+    for (const rows of [null, EVENING]) {
+      expect(runsIntoTheNight(start, rows, at("04:59", 9), ZONE)).toBe(true);
+      expect(runsIntoTheNight(start, rows, at("05:30", 9), ZONE)).toBe(true);
+      expect(runsIntoTheNight(start, rows, at("09:00", 9), ZONE)).toBe(true);
+    }
   });
 
   it("waits for a bedtime that is still ahead, however late: 8 PM says nothing then", () => {
@@ -202,11 +211,13 @@ describe("a sleep that is still going when bedtime has come", () => {
     expect(runsIntoTheNight(catnap, veryLate, at("00:30", 9), ZONE)).toBe(true);
   });
 
-  it("is only for a sleep that began from noon on, and for 14 hours", () => {
+  it("is only for a sleep that began from noon on, and for 24 hours", () => {
     expect(runsIntoTheNight(at("11:59"), EVENING, at("20:30"), ZONE)).toBe(false);
     expect(runsIntoTheNight(at("12:00"), EVENING, at("20:30"), ZONE)).toBe(true);
-    expect(runsIntoTheNight(start, EVENING, at("07:39", 9), ZONE)).toBe(true);
-    expect(runsIntoTheNight(start, EVENING, at("07:40", 9), ZONE)).toBe(false);
+    // A sleep nobody ended in the log is not the night for ever.
+    expect(runsIntoTheNight(start, EVENING, at("17:39", 9), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, EVENING, at("17:40", 9), ZONE)).toBe(false);
+    expect(runsIntoTheNight(start, EVENING, at("17:39"), ZONE)).toBe(false);
   });
 
   it("reads the clock in the family's time zone", () => {
@@ -368,6 +379,20 @@ describe("the night, decided at the end of a turn", () => {
     });
 
     expect(state).toBe(open);
+  });
+
+  it("stays open in the morning while the sleep goes on, whatever row the model sends", () => {
+    // 5:30 and 8:00 the next morning, still asleep: the hour does not end the night.
+    const open = { night: { sleepEventId: "s1", startedAt: t("17:40") }, ruledOut: [] };
+    const sleeps = [sleep("s1", t("17:40"))];
+    const tied = new Map<string, PlanRow["kind"]>([["s1", "nap"]]);
+
+    for (const now of [t("05:30", 9), t("08:00", 9)]) {
+      expect(decide({ before: open, sleeps, modelTies: tied, now })).toBe(open);
+      expect(decide({ before: open, sleeps, modelTies: tied, rows: [], rowsBefore: [], now })).toBe(
+        open,
+      );
+    }
   });
 
   it("is still a nap when the model keeps the nap row and moves the bedtime later", () => {
