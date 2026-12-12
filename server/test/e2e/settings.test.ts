@@ -306,6 +306,8 @@ describe("settings", () => {
       ctx.openrouter.models = [
         ...without(...RECOMMENDED),
         { id: "anthropic/claude-opus-5", name: "Anthropic: Claude Opus 5" },
+        // Later in the alphabet, but less like "claude-sonnet-5.5".
+        { id: "anthropic/claude-tiny-1", name: "Anthropic: Claude Tiny 1" },
         { id: "anthropic/claude-sonnet-5.4", name: "Anthropic: Claude Sonnet 5.4" },
         { id: "anthropic/claude-sonnet-5.6", name: "Anthropic: Claude Sonnet 5.6" },
         { id: "anthropic/claude-sonnet-5.7", name: "Anthropic: Claude Sonnet 5.7", tools: false },
@@ -375,11 +377,12 @@ describe("settings", () => {
       ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
       expect((await get(session.token)).body.model).toBe("google/gemini-3.8-flash");
 
-      const same = await patch(session.token, { model: "google/gemini-3.8-flash" });
-      expect(same.status).toBe(200);
+      // The dropped model is not "the model it already has": it is checked, and refused.
       const gone = await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
       expect(gone.status).toBe(400);
       expect(gone.body.error.code).toBe("unknown_model");
+      const same = await patch(session.token, { model: "google/gemini-3.8-flash" });
+      expect(same.status).toBe(200);
     });
   });
 
