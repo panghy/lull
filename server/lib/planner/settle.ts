@@ -8,7 +8,7 @@
 import { eq } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { baby } from "../db/schema";
+import { baby, plannerState } from "../db/schema";
 
 import { loadContext, type PlanningContext } from "./context";
 import { emitPlanSaved } from "./hooks";
@@ -63,9 +63,6 @@ export async function settleNight(
     ...context,
     plan: { ...inForce, night: settled.night, nightRuledOut: settled.ruledOut },
   });
-  const leaseUntil = context.state?.leaseUntil;
-  if (leaseUntil && leaseUntil.getTime() > now.getTime()) return answer();
-
   const saved = await db.transaction(async (tx) => {
     // One step per baby with the save of a turn (see turn.ts).
     await tx
@@ -75,6 +72,13 @@ export async function settleNight(
       .for("no key update");
     const latest = await latestPlanRow(tx, inForce.babyId);
     if (latest?.id !== inForce.id) return undefined;
+    // A turn may have begun since this read loaded its data. A turn takes the lease before
+    // it reads the plan, so a turn that has read this plan shows here.
+    const [state] = await tx
+      .select({ leaseUntil: plannerState.leaseUntil })
+      .from(plannerState)
+      .where(eq(plannerState.babyId, inForce.babyId));
+    if (state?.leaseUntil && state.leaseUntil.getTime() > now.getTime()) return "busy" as const;
     return insertPlan(tx, {
       babyId: inForce.babyId,
       rows: inForce.rows as PlanRow[],
@@ -91,6 +95,7 @@ export async function settleNight(
   });
   // Another plan was saved in between: it has decided the night for itself.
   if (!saved) return loadContext(db, familyId, now);
+  if (saved === "busy") return answer();
 
   await emitPlanSaved({
     plan: await toSavedPlan(db, saved, familyId, now),
