@@ -313,6 +313,38 @@ describe("the words of a nudge", () => {
     );
   });
 
+  it("prefixes titles with the baby label when alertPrefix is set for multi-baby families", () => {
+    const mia = { name: "Mia", pronoun: "she" } as const;
+    expect(nudgeCopy("must_put_down", at("15:10"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
+      title: "Mia: Put her down now",
+      body: "Mia is past the ideal window.",
+    });
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
+      title: "Mia: Wake her by 4:15",
+      body: "This protects the next nap and bedtime.",
+    });
+    expect(nudgeCopy("must_wake", at("16:30"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
+      title: "Mia: Wake her now",
+      body: "Lights up, sleep sack off, diaper, talk.",
+    });
+    expect(nudgeCopy("dream_feed", at("22:30"), "UTC", mia, { alertPrefix: "Mia" })).toEqual({
+      title: "Mia: Dream feed",
+      body: "Time for the dream feed?",
+    });
+
+    const unnamed = { name: null, pronoun: null } as const;
+    expect(nudgeCopy("should_wake", at("16:15"), "UTC", unnamed, { alertPrefix: "Baby 2" })).toEqual(
+      {
+        title: "Baby 2: Wake them by 4:15",
+        body: "This protects the next nap and bedtime.",
+      },
+    );
+    expect(nudgeCopy("dream_feed", at("22:30"), "UTC", unnamed, { alertPrefix: "Baby" })).toEqual({
+      title: "Baby: Dream feed",
+      body: "Time for the dream feed?",
+    });
+  });
+
   it("counts the 20 characters as a reader sees them, like the app", () => {
     const faces = "👶🏽".repeat(6);
 

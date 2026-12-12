@@ -69,6 +69,7 @@ describe("silent background sync pushes", () => {
     expect(sent.payload).toEqual({
       aps: { "content-available": 1 },
       kind: "sync",
+      babyIds: [phoneA.baby.id],
     });
     expect(sent.payload.aps.alert).toBeUndefined();
     expect(sent.payload.aps.sound).toBeUndefined();
