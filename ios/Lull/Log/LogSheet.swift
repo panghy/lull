@@ -8,11 +8,14 @@ struct LogSheet: View {
     let startRoute: Route
     @Environment(\.dismiss) private var dismiss
     @State private var route: Route
+    /// The tiles sit in a half sheet (glass, inset); an entry (feed, sleep, diaper) opens at the large height.
+    @State private var detent: PresentationDetent
     /// The first open of the Feed entry from the + tile: on the kind used last. From Feeding: on Breast.
 
     init(store: AppStore, startRoute: Route = .tiles) {
         self.store = store; self.startRoute = startRoute
         _route = State(initialValue: startRoute)
+        _detent = State(initialValue: startRoute == .tiles ? .medium : .large)
     }
 
     var body: some View {
@@ -25,8 +28,8 @@ struct LogSheet: View {
                 case .diaper: DiaperEntry(store: store, close: { dismiss() })
                 }
             }
-            .background(Backdrop())
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .onChange(of: route) { _, r in detent = r == .tiles ? .medium : .large }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if route != .tiles && startRoute == .tiles {
@@ -37,6 +40,7 @@ struct LogSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 
     private var title: String {
@@ -397,7 +401,7 @@ struct AsleepConfirmSheet: View {
                     else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
                 }
             }
-            .padding(20).background(Backdrop())
+            .padding(20)
             .navigationTitle("Asleep").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("confirm.cancel") } }
         }
@@ -420,7 +424,7 @@ struct AwakeConfirmSheet: View {
                 Spacer()
                 BigAction(title: LogText.awakeButton(store.ref), tint: Theme.sun, id: "confirm.awake") { Haptics.ok(); store.confirm(confirm); dismiss() }
             }
-            .padding(20).background(Backdrop())
+            .padding(20)
             .navigationTitle("Awake").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("confirm.cancel") } }
         }

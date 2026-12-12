@@ -210,18 +210,16 @@ struct HomeView: View {
 
     @ViewBuilder private func buttons(_ h: HomeModel) -> some View {
         let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
-        HStack(spacing: 12) {
-            switch h.phase {
-            case .awake:
-                Button("Asleep") { Haptics.tap(); openAsleep() }
-                    .buttonStyle(BigButtonStyle()).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.asleep")
-                Button("Feeding") { Haptics.tap(); openFeed() }
-                    .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.feeding")
-            case .asleep, .stirring:
-                Button("Stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
-                    .buttonStyle(BigButtonStyle(filled: false)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.stirring")
-                Button("Awake") { Haptics.tap(); openAwake() }
-                    .buttonStyle(BigButtonStyle(tint: Theme.sun)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.awake")
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                switch h.phase {
+                case .awake:
+                    GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: sleepLocked, id: "btn.asleep") { Haptics.tap(); openAsleep() }
+                    GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
+                case .asleep, .stirring:
+                    GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
+                    GlassActionButton(title: "Awake", action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") { Haptics.tap(); openAwake() }
+                }
             }
         }
     }
@@ -324,18 +322,20 @@ struct DecisionBanner: View {
     var onChoose: (DecisionAction) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.bg)
+            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(.primary)
             HStack(spacing: 8) {
                 ForEach(decision.actions) { a in
                     Button { Haptics.ok(); onChoose(a) } label: {
-                        Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
+                        // the choices are fills on the glass, not glass on glass
+                        Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bg.opacity(0.85)))
-                    }.disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.14)))
+                    }.buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
                 }
             }
         }
-        .padding(14).background(RoundedRectangle(cornerRadius: 18).fill(Theme.sand))
+        .padding(14)
+        .glassEffect(.regular.tint(GlassStyle.bannerTint), in: .rect(cornerRadius: GlassStyle.bannerCornerRadius))
         .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner")
     }
 }

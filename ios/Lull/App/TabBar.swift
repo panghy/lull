@@ -37,23 +37,26 @@ struct TabBarView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
 
+    @Namespace private var glass
+
+    /// Two glass pills (Home, Chat | History, Settings) and a tinted + between them, in one container so they blend and morph together.
     var body: some View {
-        HStack(spacing: 0) {
-            item(.home, "house", "Home")
-            item(.chat, "bubble.left", "Chat")
-            Button { Haptics.tap(); openLog() } label: {
-                Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.onAccent)
-                    .frame(width: 58, height: 58).background(Circle().fill(Theme.accent))
-                    .shadow(color: Theme.accent.opacity(0.42), radius: 11)
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) { item(.home, "house", "Home"); item(.chat, "bubble.left", "Chat") }
+                    .padding(.horizontal, 6).frame(height: 56)
+                    .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("left", in: glass)
+                Button { Haptics.tap(); openLog() } label: {
+                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(Theme.accent).foregroundStyle(Theme.onAccent)
+                .glassEffectID("plus", in: glass)
+                .accessibilityLabel("Log").accessibilityIdentifier("logButton")
+                HStack(spacing: 0) { item(.history, "clock.arrow.circlepath", "History"); item(.settings, "gearshape", "Settings") }
+                    .padding(.horizontal, 6).frame(height: 56)
+                    .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("right", in: glass)
             }
-            .frame(maxWidth: .infinity).offset(y: -8)
-            .accessibilityLabel("Log").accessibilityIdentifier("logButton")
-            item(.history, "clock.arrow.circlepath", "History")
-            item(.settings, "gearshape", "Settings")
         }
-        .padding(.horizontal, 8).frame(height: 62)
-        .background(Capsule().fill(Theme.card.opacity(0.92)))
-        .overlay(Capsule().stroke(Theme.line))
         .padding(.horizontal, 16).padding(.bottom, 4)
     }
 
@@ -71,7 +74,7 @@ struct TabBarView: View {
     private func item(_ t: RootView.Tab, _ icon: String, _ label: String) -> some View {
         Button { selection = t } label: {
             Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
-                .foregroundStyle(selection == t ? Theme.accent : Theme.textDim).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(selection == t ? Theme.accent : Color.secondary).frame(maxWidth: .infinity, minHeight: 50)
         }
         .accessibilityLabel(label).accessibilityAddTraits(selection == t ? .isSelected : [])
         .accessibilityIdentifier("tab.\(t.rawValue)")
