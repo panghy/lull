@@ -637,6 +637,20 @@ describe("the night, decided at the end of a turn", () => {
     });
   });
 
+  it("takes the bedtime of the plan before when the plan this turn saves has none", () => {
+    // The model's new plan has no bedtime row at all. Bedtime was planned for 19:15.
+    const sleeps = [sleep("s1", t("17:40"))];
+    const withoutBedtime = [planRow("nap-4", "nap", t("17:00"))];
+
+    const state = decide({ sleeps, rows: withoutBedtime, rowsBefore: EVENING, now: t("19:30") });
+
+    expect(state.night).toEqual({ sleepEventId: "s1", startedAt: t("17:40") });
+    // With no bedtime row in either plan, 8 PM stands in.
+    expect(
+      decide({ sleeps, rows: withoutBedtime, rowsBefore: withoutBedtime, now: t("19:30") }).night,
+    ).toBeNull();
+  });
+
   it("waits for a late bedtime that is still ahead", () => {
     // Review of #29, S3: bedtime planned for 21:00, a catnap from 19:20.
     const late = [planRow("bedtime", "bedtime", t("21:00"))];
