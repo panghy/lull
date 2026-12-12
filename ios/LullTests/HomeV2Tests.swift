@@ -426,7 +426,7 @@ import UserNotifications
         XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
     }
 
-    func testTheBedtimeIsNamedWhenItIsTheNextSleepEvenInItsWindow() {
+    func testBedtimeIsNamedBeforeItsWindowAndThePutDownTimeInIt() {
         var p = plan()
         let g = Gradient(cueFrom: t(18, 35), idealDown: t(18, 55), mustDownBy: t(19, 10))
         p.rows = p.rows.map { var r = $0; if r.kind == PlanKind.bedtime { r.gradient = g }; return r }
