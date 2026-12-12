@@ -60,6 +60,15 @@ import SwiftUI
         XCTAssertEqual(m[0].degrees, 229, accuracy: 1e-9)
     }
 
+    func testALongChainIsSplitSoNoMarkerSpansMoreThanTheCap() {
+        // feeds every 6 degrees with an 18 degree cap: a new marker starts once the group would reach past 18 degrees from its first feed
+        let feeds = stride(from: 200.0, through: 236, by: 6).enumerated().map { p("f\($0.offset)", $0.element) }
+        let m = l.feedMarkers(feeds, maxSpanDegrees: 18)
+        XCTAssertEqual(m.map(\.ids), [["f0", "f1", "f2", "f3"], ["f4", "f5", "f6"]])
+        XCTAssertEqual(m.map(\.degrees), [209, 230])
+        XCTAssertEqual(l.feedMarkers(feeds).count, 1, "with no cap the chain is one marker")
+    }
+
     func testNearTheRingsEndsAMarkerIsKeptClearOfTheAnchor() {
         let dotClear = Double((l.anchorRadius + l.feedDotRadius + l.u) / l.radius) * 180 / .pi
         let clusterClear = Double((l.anchorRadius + l.feedClusterRadius + l.u) / l.radius) * 180 / .pi
@@ -116,6 +125,21 @@ import SwiftUI
         let m = ring([bottle("a", t(10, 5)), breast("b", t(10, 15), t(10, 30)), bottle("c", t(12, 0))], now: t(13))
         XCTAssertEqual(m.feedMarkers(layout: l).map(\.ids), [["a", "b"], ["c"]])
         XCTAssertEqual(m.feeds[1].end, t(10, 30)); XCTAssertFalse(m.feeds[1].isBottle); XCTAssertEqual(m.feeds[0].ml, 120)
+    }
+
+    func testClusterFeedingForTwoHoursIsSeveralMarkersEachAtMost45Minutes() {
+        // a feed every 15 minutes from 4:00 to 6:00 PM: one far-off marker in the middle of two hours would be misleading
+        let ev = stride(from: 0, through: 120, by: 15).map { bottle("cf\($0)", t(16).addingTimeInterval(Double($0) * 60)) }
+        let m = ring(ev, now: t(18, 30))
+        let markers = m.feedMarkers(layout: l)
+        XCTAssertGreaterThan(markers.count, 1)
+        XCTAssertEqual(markers.flatMap(\.ids), ev.map(\.id), "every feed in exactly one marker, in order")
+        let at = Dictionary(uniqueKeysWithValues: ev.map { ($0.id, $0.start) })
+        for mk in markers {
+            let span = at[mk.ids.last!]!.timeIntervalSince(at[mk.ids.first!]!)
+            XCTAssertLessThanOrEqual(span, DayRingModel.maxFeedClusterMinutes * 60, mk.ids.joined(separator: ","))
+        }
+        XCTAssertEqual(DayRingModel.maxFeedClusterMinutes, 45)
     }
 
     func testTheNightRingHasFeedMarkersToo() {

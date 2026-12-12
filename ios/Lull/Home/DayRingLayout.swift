@@ -104,8 +104,9 @@ struct DayRingLayout: Equatable {
     func feedEndClearance(cluster: Bool) -> Double { degrees(anchorRadius + (cluster ? feedClusterRadius : feedDotRadius) + u) }
 
     /// The feed markers: each feed is first kept clear of the anchors, then feeds within `feedMergeDegrees` of the previous one join its
-    /// group (so a chain of close feeds is one group). A group of two or more is one "…" marker at the middle of its span.
-    func feedMarkers(_ feeds: [FeedPoint]) -> [FeedMarker] {
+    /// group (so a chain of close feeds is one group), until the group would reach more than `maxSpanDegrees` past its first feed: a long
+    /// run of cluster feeds is then several markers, each near its own feeds. A group of two or more is one "…" marker at the middle of its span.
+    func feedMarkers(_ feeds: [FeedPoint], maxSpanDegrees: Double = .infinity) -> [FeedMarker] {
         let lo = DayRingGeometry.startDegrees, hi = lo + DayRingGeometry.sweep
         func clamp(_ d: Double, cluster: Bool) -> Double {
             let c = feedEndClearance(cluster: cluster)
@@ -113,7 +114,9 @@ struct DayRingLayout: Equatable {
         }
         var groups: [[FeedPoint]] = []
         for f in feeds.map({ FeedPoint(id: $0.id, degrees: clamp($0.degrees, cluster: false)) }).sorted(by: { $0.degrees < $1.degrees }) {
-            if let last = groups.last?.last, f.degrees - last.degrees < feedMergeDegrees { groups[groups.count - 1].append(f) } else { groups.append([f]) }
+            if let g = groups.last, let first = g.first, let last = g.last, f.degrees - last.degrees < feedMergeDegrees, f.degrees - first.degrees <= maxSpanDegrees {
+                groups[groups.count - 1].append(f)
+            } else { groups.append([f]) }
         }
         return groups.map { g in
             let mid = (g[0].degrees + g[g.count - 1].degrees) / 2

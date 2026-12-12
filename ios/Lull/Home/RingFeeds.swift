@@ -12,9 +12,13 @@ extension DayRingModel.Feed {
 }
 
 extension DayRingModel {
-    /// The feed marks for one size: a dot per feed, close ones merged (see `DayRingLayout.feedMarkers`).
+    /// The longest run of feeds one "…" marker stands for, first to last.
+    static let maxFeedClusterMinutes = 45.0
+
+    /// The feed marks for one size: a dot per feed, close ones merged, no marker over more than 45 minutes (see `DayRingLayout.feedMarkers`).
     func feedMarkers(layout l: DayRingLayout) -> [DayRingLayout.FeedMarker] {
-        l.feedMarkers(feeds.map { DayRingLayout.FeedPoint(id: $0.id, degrees: degrees(at: $0.at)) })
+        let cap = DayRingGeometry.sweep * Self.maxFeedClusterMinutes * 60 / max(1, end.timeIntervalSince(start))
+        return l.feedMarkers(feeds.map { DayRingLayout.FeedPoint(id: $0.id, degrees: degrees(at: $0.at)) }, maxSpanDegrees: cap)
     }
 }
 
