@@ -183,10 +183,44 @@ final class AppStore {
         if let current = currentBabyID, !list.isEmpty, !list.contains(where: { $0.id == current }) { forgetBaby(current, name: baby?.name) }
     }
 
+    /// The babies shown on this phone, the most recent first: Settings lists the others in this order.
+    private(set) var recentBabies: [String] = []
+
+    /// A baby changed in its card (`PATCH /babies/:id`). The baby on screen also changes how the app says it.
+    func babyEdited(_ b: BabyDTO) {
+        var b = b; b.id = b.id.lowercased()
+        if let i = babies.firstIndex(where: { $0.id == b.id }) { babies[i] = b } else { babies.append(b) }
+        saveBlob("babies", babies)
+        if b.id == currentBabyID { setBabyFromEdit(b) }
+    }
+
+    /// A baby added on this phone (`POST /babies`). It is not shown until the parent says so.
+    func babyAdded(_ b: BabyDTO) { babyEdited(b) }
+
+    /// Logs an event for baby `id`, shown or not (the add flow writes the new baby's day). It goes out with that baby's header.
+    @discardableResult
+    func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], forBaby id: String) -> EventDTO {
+        if id.lowercased() == currentBabyID { return log(type, start: start, end: end, payload: payload) }
+        let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: "tap", updatedAt: now)
+        context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
+        enqueue("put", e.id)
+        flushSoon()
+        return e
+    }
+
+    /// A plan for a baby that is not on screen (the add flow's first plan): kept in its cache, shown when it is.
+    func savePlan(_ u: PlanUpdate, forBaby id: String) {
+        let id = id.lowercased()
+        if id == currentBabyID { applyPlanUpdate(u); return }
+        if let p = u.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
+    }
+
     /// Shows another baby on this phone. Its cache shows at once; a pull follows.
     func switchBaby(to id: String) {
         let id = id.lowercased()
         guard id != currentBabyID else { return }
+        recentBabies = ([id] + [currentBabyID].compactMap { $0 } + recentBabies.filter { $0 != id && $0 != currentBabyID })
+        saveBlob("recentBabies", recentBabies)
         epoch += 1
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
@@ -300,6 +334,7 @@ final class AppStore {
         onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
         notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
         babies = blob("babies", [BabyDTO].self) ?? []
+        recentBabies = blob("recentBabies", [String].self) ?? []
         currentBabyID = blob("currentBaby", String.self)
         // A cache from before there were several babies: it is its baby's.
         if currentBabyID == nil, let legacy = blob("baby", BabyDTO.self) { adopt(legacy.id) }
@@ -1292,7 +1327,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
-        currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil
+        currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast
         try? context.delete(model: CachedEvent.self)

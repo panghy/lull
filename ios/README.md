@@ -27,6 +27,7 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `OnboardingTests` holds the first-run flow (baby, key, model, questions, back-fill, first plan, notifications); the UI tests
 `testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.
 `MultiBabyStoreTests` holds several babies (`X-Lull-Baby` on scoped requests, each baby's cache and cursor, the queue sending each write with its own baby, the switch, `baby_not_found`).
+`BabiesSettingsTests` holds Settings → Babies (the rows, the card: edit, make current, remove; adding a baby scoped to the new baby).
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
 sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
 
