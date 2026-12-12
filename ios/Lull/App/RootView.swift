@@ -38,31 +38,27 @@ struct RootView: View {
         #endif
     }
 
-    /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone).
-    @State private var windowSize: CGSize = UIScreen.main.bounds.size
+    /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
+    /// the first frame is shown, so a window never draws once in the wrong layout.
+    @State private var windowSize: CGSize = .zero
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
     private var selection: Binding<Tab> { Binding(get: { tabs.current }, set: { tabs.select($0) }) }
 
     var body: some View {
-        Group {
-            if layoutMode.usesRail {
-                // wide: the rail on the left, the page beside it
-                HStack(spacing: 0) {
-                    NavRailView(selection: selection, openLog: { sheet = .log })
-                    ZStack { Backdrop(); page }
-                }
-            } else {
-                VStack(spacing: 0) {
-                    ZStack {
-                        Backdrop()
-                        page
-                    }
-                    // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
-                    if !keyboardUp { TabBarView(selection: selection, openLog: { sheet = .log }).frame(maxWidth: layoutMode.barWidth.map { CGFloat($0) }) }
+        // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
+        // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
+        ZStack { Backdrop(); page }
+            .safeAreaInset(edge: .leading, spacing: 0) {
+                if layoutMode.usesRail { NavRailView(selection: selection, openLog: { sheet = .log }) }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
+                if !layoutMode.usesRail && !keyboardUp {
+                    TabBarView(selection: selection, openLog: { sheet = .log }).frame(maxWidth: layoutMode.barWidth.map { CGFloat($0) })
                 }
             }
-        }
+            .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.layoutMode, layoutMode)
         .background(Backdrop())
@@ -75,10 +71,10 @@ struct RootView: View {
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {
-            case .log: LogSheet(store: store)
-            case .feed: LogSheet(store: store, startRoute: .feed)
-            case .asleep: AsleepConfirmSheet(store: store)
-            case .awake(let c): AwakeConfirmSheet(store: store, confirm: c)
+            case .log: LogSheet(store: store).formSheet()
+            case .feed: LogSheet(store: store, startRoute: .feed).formSheet()
+            case .asleep: AsleepConfirmSheet(store: store).formSheet()
+            case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
             }
         }
         .task {

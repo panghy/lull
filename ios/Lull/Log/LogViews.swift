@@ -6,11 +6,15 @@ struct EventEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: EventDraft
     @State private var confirmDelete = false
+    /// In the Log's detail pane there is no sheet to dismiss: this clears the selection instead.
+    var onClose: (() -> Void)?
 
-    init(store: AppStore, event: EventDTO) {
-        self.store = store; eventID = event.id
+    init(store: AppStore, event: EventDTO, onClose: (() -> Void)? = nil) {
+        self.store = store; eventID = event.id; self.onClose = onClose
         _draft = State(initialValue: EventDraft(event: event))
     }
+
+    private func close() { if let onClose { onClose() } else { dismiss() } }
 
     var body: some View {
         NavigationStack {
@@ -23,14 +27,14 @@ struct EventEditor: View {
                 }
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); dismiss() }
+                        Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); close() }
                             .disabled(error != nil).accessibilityIdentifier("saveEvent")
                     }
                 }
                 .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) { store.delete(id: eventID); dismiss() }.accessibilityIdentifier("confirmDelete")
+                    Button("Delete", role: .destructive) { store.delete(id: eventID); close() }.accessibilityIdentifier("confirmDelete")
                 }
         }
     }
@@ -43,6 +47,9 @@ struct LogListView: View {
     @Environment(\.inTab) private var inTab
     @State private var editing: EventDTO?
     @State private var viewingDecision: EventDTO?
+    /// In wide landscape the Log is a list and a detail pane: the entry shown there.
+    @State private var selected: EventDTO?
+    @Environment(\.layoutMode) private var mode
 
     struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
 
@@ -58,13 +65,42 @@ struct LogListView: View {
     }
 
     var body: some View {
+        if LogDetail.usesSplit(mode) {
+            HStack(spacing: 0) {
+                listPane.frame(width: 430)
+                Rectangle().fill(Theme.line).frame(width: 1)
+                detailPane.frame(maxWidth: .infinity).background(Backdrop())
+            }
+        } else {
+            listPane
+        }
+    }
+
+    @ViewBuilder private var detailPane: some View {
+        if let e = selected {
+            switch LogDetail.kind(for: e) {
+            case .editor: EventEditor(store: store, event: e, onClose: { selected = nil }).id(e.id)
+            case .decision: DecisionDetailView(store: store, event: e, onClose: { selected = nil }).id(e.id)
+            }
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "list.bullet.rectangle").font(.system(size: 34)).foregroundStyle(Theme.textDim)
+                Text("Pick an entry").font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.textDim)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityIdentifier("logDetailEmpty")
+        }
+    }
+
+    private var listPane: some View {
         NavigationStack {
             List {
                 ForEach(sections) { s in
                     SwiftUI.Section {
                         if s.events.isEmpty { Text("Nothing logged").foregroundStyle(Theme.textDim).listRowBackground(Theme.card) }
                         ForEach(s.events) { e in
-                            Button { if e.type == EventKind.decision { viewingDecision = e } else { editing = e } } label: {
+                            Button {
+                                if LogDetail.usesSplit(mode) { selected = e }
+                                else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
+                            } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: EventText.icon(e)).frame(width: 28).foregroundStyle(Theme.lavender)
                                     VStack(alignment: .leading, spacing: 2) {
@@ -86,8 +122,8 @@ struct LogListView: View {
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } } }
-            .sheet(item: $editing) { e in EventEditor(store: store, event: e) }
-            .sheet(item: $viewingDecision) { e in DecisionDetailView(store: store, event: e) }
+            .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }
+            .sheet(item: $viewingDecision) { e in DecisionDetailView(store: store, event: e).formSheet() }
         }
         .accessibilityIdentifier("logList")
     }
@@ -99,6 +135,8 @@ struct DecisionDetailView: View {
     let event: EventDTO
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
+    var onClose: (() -> Void)?
+    private func close() { if let onClose { onClose() } else { dismiss() } }
 
     var body: some View {
         NavigationStack {
@@ -117,9 +155,9 @@ struct DecisionDetailView: View {
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
             }
             .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeDecision") } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() }.accessibilityIdentifier("closeDecision") } }
             .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { store.delete(id: event.id); dismiss() }.accessibilityIdentifier("confirmDelete")
+                Button("Delete", role: .destructive) { store.delete(id: event.id); close() }.accessibilityIdentifier("confirmDelete")
             }
         }
         .accessibilityIdentifier("decisionDetail")
