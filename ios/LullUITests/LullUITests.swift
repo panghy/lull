@@ -591,15 +591,78 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["dueDate"].firstMatch.waitForExistence(timeout: 5))
     }
 
-    @MainActor func testHomeAsksForAPronounOnceAndSettingsChangesIt() {
+    @MainActor func testHomeAsksForAPronounOnceAndTheBabysCardChangesIt() {
         let app = launch(extra: ["LULL_BABY": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 10))
         tap(app, "pronounCard.she")
         XCTAssertFalse(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 3), "the card goes once chosen")
+        // the pronoun is in the baby's card now: Settings → Babies → Mika
         tap(app, "tab.settings")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.pronoun.she"].firstMatch.waitForExistence(timeout: 8))
-        tap(app, "settings.pronoun.he")
-        XCTAssertEqual(app.descendants(matching: .any)["settings.pronoun.he"].firstMatch.isSelected, true)
+        tap(app, "babyRow.Mika")
+        XCTAssertTrue(app.descendants(matching: .any)["pronoun.she"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.descendants(matching: .any)["pronoun.she"].firstMatch.isSelected, true)
+        tap(app, "pronoun.he")
+        tap(app, "babySave")
+        XCTAssertTrue(app.staticTexts["Mika"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mika"].firstMatch.label.contains("he/him"))
+    }
+
+    // MARK: Babies
+
+    @MainActor func testSettingsListsTheBabiesAndACardMakesCurrentAndRemoves() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.settings")
+        let theo = app.descendants(matching: .any)["babyRow.Theo"].firstMatch
+        XCTAssertTrue(theo.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["currentPill"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["pronoun.he"].firstMatch.exists, "no pronoun control in Settings")
+        // the current baby's card: no Remove, a note says why
+        theo.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["babyCurrentNote"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["babyRemove"].exists)
+        XCTAssertFalse(app.buttons["babySave"].isEnabled, "Save is off until something changes")
+        tap(app, "babyCancel")
+        // another baby: Make current
+        tap(app, "babyRow.Mia")
+        tap(app, "babyMakeCurrent")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'babyRow.'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.firstMatch.identifier, "babyRow.Mia", "the current baby is first")
+        // and Remove the other one, with a confirm
+        tap(app, "babyRow.Theo")
+        tap(app, "babyRemove")
+        let confirm = app.buttons["Remove Theo"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
+    }
+
+    @MainActor func testAddBabyAsksForTheFactsThenQuestionsTodayAndWhetherToShowIt() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.settings")
+        tap(app, "addBaby")
+        XCTAssertTrue(app.descendants(matching: .any)["addBabyProgress"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["addBabyNext"].isEnabled, "Next is off until the card is filled")
+        let name = app.textFields["babyName"]
+        name.tap(); name.typeText("Ava\n")
+        tap(app, "pronoun.she"); tap(app, "birthDateChoose"); tap(app, "feeding.breast")
+        tap(app, "addBabyNext")
+        // the questions for Ava, then today so far
+        let skip = app.buttons["q.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 10))
+        while app.buttons["q.skip"].waitForExistence(timeout: 3) { app.buttons["q.skip"].tap() }
+        tap(app, "backfillContinue")
+        tap(app, "planContinue")
+        let show = app.buttons["Show Ava"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Stay with Theo"].exists)
+        show.tap()
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'babyRow.'"))
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Ava"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.firstMatch.identifier, "babyRow.Ava", "Ava is current now")
+        XCTAssertEqual(rows.count, 3)
     }
 
     // MARK: Home v2

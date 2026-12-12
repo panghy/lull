@@ -82,13 +82,6 @@ final class SettingsModel {
             return message
         }
     }
-    var pronounError: String?
-    /// Changes the pronoun alone. A failure keeps the old choice.
-    func setPronoun(_ p: Pronoun) async {
-        let e = store.currentEpoch
-        do { let b = try await api.patchBaby(BabyPatch(pronoun: p)); if store.currentEpoch == e { store.setBabyFromEdit(b); pronounError = nil } }
-        catch { if !expired(error, epoch: e) { self.pronounError = "Could not save that. Try again." } }
-    }
     func setReasoning(_ r: String) async {
         let e = store.currentEpoch
         do { let s = try await api.updateSettings(model: nil, reasoning: r); if store.currentEpoch == e { settings = s } }
@@ -170,6 +163,8 @@ struct SettingsView: View {
     @State private var nightNow = NightModeState()
     @State private var showKeyCard = false
     @State private var showModelPicker = false
+    @State private var babyCard: BabyDTO?
+    @State private var addingBaby = false
     @State private var confirmDelete = false
     @State private var unsynced: Int?
     @State private var endError: String?
@@ -202,13 +197,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Baby") {
-                    PronounChips(selection: Binding(get: { Pronoun(raw: store.baby?.pronoun) }, set: { if let p = $0 { Task { await model.setPronoun(p) } } }),
-                                 idPrefix: "settings.pronoun")
-                        .listRowBackground(Color.clear)
-                    Text("Lull says he, she or they about the baby in its lines and alerts.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                    if let e = model.pronounError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("pronounError") }
-                }
+                // Each baby's he, she or they is in its card.
+                BabiesSection(store: store, card: $babyCard, adding: $addingBaby)
                 Section("OpenRouter key") {
                     LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
@@ -286,6 +276,8 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden).background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
             .sheet(isPresented: $showKeyCard) { keySheet }
+            .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)) }
+            .sheet(isPresented: $addingBaby) { AddBabySheet(store: store) }
             .sheet(isPresented: $showModelPicker) {
                 ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { row in
                     await model.setModel(row.id, name: row.name)
@@ -302,7 +294,7 @@ struct SettingsView: View {
                 Button("Sign out and lose them", role: .destructive) { end(deleteAccount: false, force: true) }.accessibilityIdentifier("confirmSignOutUnsynced")
             }
         }
-        .task { await model.load(); await loadNotificationStatus() }
+        .task { await model.load(); await loadNotificationStatus(); await store.refreshBabies() }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again

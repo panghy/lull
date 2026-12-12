@@ -100,28 +100,6 @@ import SwiftData
 
     // MARK: Settings
 
-    func testSettingsChangesThePronounWithAPartialPatch() async throws {
-        let (store, mock) = try makeStore()
-        mock.baby = BabyDTO(id: "b", name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"], pronoun: nil)
-        store.setBaby(mock.baby)
-        let s = SettingsModel(api: mock, store: store)
-        await s.setPronoun(.she)
-        XCTAssertEqual(mock.baby.pronoun, "she")
-        XCTAssertEqual(mock.baby.name, "Mika", "nothing else changed")
-        XCTAssertEqual(store.baby?.pronoun, "she")
-        XCTAssertNil(s.error)
-    }
-
-    func testAFailedChangeKeepsTheOldChoiceAndSaysSo() async throws {
-        let (store, mock) = try makeStore()
-        store.setBaby(BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "he"))
-        mock.failOnce["baby"] = .offline
-        let s = SettingsModel(api: mock, store: store)
-        await s.setPronoun(.she)
-        XCTAssertEqual(store.baby?.pronoun, "he")
-        XCTAssertNotNil(s.pronounError)
-    }
-
     func testTheBabyIsRememberedAcrossARelaunch() throws {
         let (store, mock) = try makeStore()
         store.setBaby(BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "she"))
@@ -169,22 +147,6 @@ import SwiftData
         XCTAssertEqual(mock.patchBabyCalls, 1)
         XCTAssertEqual(store.baby?.pronoun, "she")
     }
-
-    func testAFailedPronounShowsInItsOwnPlaceNotUnderTheKey() async throws {
-        let (store, mock) = try makeStore()
-        store.setBaby(BabyDTO(id: "b", name: "Mika", birthDate: nil, dueDate: nil, feedingTypes: [], pronoun: "he"))
-        mock.failOnce["baby"] = .offline
-        let s = SettingsModel(api: mock, store: store)
-        s.error = "That key was refused."
-        await s.setPronoun(.she)
-        XCTAssertEqual(s.pronounError, "Could not save that. Try again.")
-        XCTAssertEqual(s.error, "That key was refused.", "the key's message is its own")
-        await s.setPronoun(.she)
-        XCTAssertNil(s.pronounError)
-        XCTAssertEqual(s.error, "That key was refused.", "a good change does not clear the key's message")
-    }
-
-    // MARK: The card on Home
 
     func testTheCardShowsOnceForAnAccountWithoutAPronoun() throws {
         let (store, _) = try makeStore()

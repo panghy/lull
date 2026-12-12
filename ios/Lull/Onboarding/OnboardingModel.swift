@@ -181,10 +181,63 @@ struct BackfillDraft: Equatable {
     var planState: PlanState = .idle
     var planSummary: String?
 
+    // MARK: Adding another baby
+
+    /// Settings → Add baby: the same card and the question and today steps, for a new baby. The key, the model and the
+    /// notifications belong to the account and are skipped. Every request is about the new baby, not the one on screen.
+    let adding: Bool
+    /// The new baby, once the server has it.
+    private(set) var addedBaby: BabyDTO?
+    /// Made on the phone, so a retry of `POST /babies` returns the same baby instead of a second one. Kept on the phone until the
+    /// server's answer arrives, so closing the sheet after a lost answer and adding again does not make a second baby.
+    private let newBabyID: String
+    static let pendingAddKey = "addingBabyID"
+    /// The steps of the add flow, as its bar shows them: 1 About the baby, 2 Questions, 3 Today so far.
+    let addSteps: [Step] = [.baby, .questions, .backfill]
+    var addStepNumber: Int { (addSteps.firstIndex(of: step) ?? addSteps.count - 1) + 1 }
+    var canContinueBaby: Bool { baby.validationError(now: now(), calendar: calendar) == nil }
+    /// Set when the new baby's first plan is ready (or could not be made): the parent says whether to show it now.
+    var askShowNewBaby = false
+    private(set) var addFinished = false
+
+    private var addedName: String { addedBaby?.name ?? baby.name }
+    var showNewBabyTitle: String { planState == .ready ? "\(addedName)’s first plan is ready" : "\(addedName) is added" }
+    var showNewBabyMessage: String {
+        let cur = store.ref
+        let who = cur.name ?? "The other baby"
+        return "Show \(addedName) on Home now? \(who)’s plan keeps running, and \(cur.possessive) alerts still come."
+    }
+    var stayTitle: String { "Stay with \(store.ref.name ?? "this baby")" }
+
+    /// Show the new baby on Home now, or stay with the one on screen.
+    func finishAdding(show: Bool) {
+        if show, let id = addedBaby?.id { store.switchBaby(to: id) }
+        askShowNewBaby = false
+        addFinished = true
+    }
+
+    /// After the plan step: the notifications (first run), or the question whether to show the new baby.
+    func afterPlan() { if adding { askShowNewBaby = true } else { step = .notifications } }
+
+    /// How the steps say the baby: the new one while adding, else the one on screen.
+    var babyRef: BabyRef { adding ? BabyRef(name: baby.name.isEmpty ? nil : baby.name, pronoun: baby.pronoun ?? .they) : store.ref }
+
+    /// The baby the requests are about: the new one while adding, else the one on screen.
+    private var scopeID: String? { adding ? addedBaby?.id : store.currentBabyID }
+    private func scoped<T>(_ op: () async throws -> T) async rethrows -> T {
+        try await BabyScope.$current.withValue(scopeID) { try await op() }
+    }
+
     init(store: AppStore, api: APIClient, calendar: Calendar = .current, now: @escaping () -> Date = { Date() },
          requestNotifications: @escaping () async -> Bool, registerDevice: @escaping () async -> Void = {},
-         signOut: @escaping () async -> Void = {}) {
+         signOut: @escaping () async -> Void = {}, adding: Bool = false) {
         let calendar = BabyDraft.gregorian(like: calendar)
+        self.adding = adding
+        if adding {
+            let pending = store.blob(Self.pendingAddKey, String.self)
+            newBabyID = pending ?? UUID().uuidString.lowercased()
+            if pending == nil { store.saveBlob(Self.pendingAddKey, newBabyID) }
+        } else { newBabyID = "" }
         self.store = store; self.api = api; self.calendar = calendar; self.now = now
         self.requestNotifications = requestNotifications; self.registerDevice = registerDevice; self.signOut = signOut
         baby = BabyDraft(now: now(), calendar: calendar)
@@ -197,7 +250,12 @@ struct BackfillDraft: Equatable {
 
     /// True while the answers are on the wire (up to two minutes): Back is off, so the answer cannot land on another step.
     private(set) var sendingAnswers = false
-    var canGoBack: Bool { [.key, .model, .questions, .backfill].contains(step) && !sendingAnswers }
+    var canGoBack: Bool {
+        guard !sendingAnswers else { return false }
+        // Adding: the new baby exists from the first step on, so Back stays inside the questions.
+        if adding { return step == .questions && questionSet != nil && !questionsSkipped && questionIndex > 0 && !busy }
+        return [.key, .model, .questions, .backfill].contains(step)
+    }
 
     func back() {
         guard !sendingAnswers else { return }
@@ -304,7 +362,8 @@ struct BackfillDraft: Equatable {
 
     /// A returning install (killed mid-flow) starts again here, with what the server already has.
     func loadExistingBaby() async {
-        guard let page = try? await api.sync(since: nil, limit: 1), let b = page.baby else { return }
+        guard !adding else { return }
+        guard let page = try? await scoped({ try await api.sync(since: nil, limit: 1) }), let b = page.baby else { return }
         // The answer can arrive after the parent has started typing: only empty fields are filled.
         if baby.name.isEmpty, let n = b.name { baby.name = n }
         if !baby.birthDateChosen, let d = b.birthDate, let date = Self.date(d, calendar: calendar) { baby.birthDate = date }
@@ -326,13 +385,24 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
-            let saved = try await api.updateBaby(baby.fields(calendar: calendar))
+            if adding {
+                let f = baby.fields(calendar: calendar)
+                let saved = try await api.createBaby(NewBaby(id: newBabyID, name: f.name, pronoun: baby.pronoun ?? .they, birthDate: f.birthDate,
+                                                             dueDate: f.dueDate, feedingTypes: f.feedingTypes))
+                addedBaby = saved
+                store.saveBlob(Self.pendingAddKey, String?.none)   // the server has it: the next Add baby is a new baby
+                store.babyAdded(saved)
+                step = .questions
+                return true
+            }
+            let saved = try await scoped { try await api.updateBaby(baby.fields(calendar: calendar)) }
             if epoch == store.currentEpoch { store.setBaby(saved) }
             await registerDevice()
             step = .key
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
+            if let e = error as? APIError, e.code == "baby_limit" { self.error = BabiesModel.limitMessage; await store.refreshBabies(); return false }
             if let e = error as? APIError, AppStore.isRefusal(e), case .server(_, let body) = e, let m = Self.serverMessage(body) {
                 self.error = "The server did not accept that: \(m)"
             } else {
@@ -488,7 +558,7 @@ struct BackfillDraft: Equatable {
         let epoch = store.currentEpoch
         await registerDevice()
         do {
-            var q = try await api.onboardingQuestions()
+            var q = try await scoped { try await api.onboardingQuestions() }
             if questionsSkipped { return }
             if q.items.count > 6 { q.items = Array(q.items.prefix(6)) }
             if q.items.isEmpty { questionsSkipped = true } else { questionSet = q; questionIndex = 0; questionAnswers = []; answersSent = false }
@@ -529,10 +599,12 @@ struct BackfillDraft: Equatable {
         defer { busy = false }
         let epoch = store.currentEpoch
         do {
-            let turn = try await api.answerQuestion(id: set.id, answers: questionAnswers)
+            let answers = questionAnswers
+            let turn = try await scoped { try await api.answerQuestion(id: set.id, answers: answers) }
             // Signed out while it was on the wire: the answer is for the old account.
-            guard store.currentEpoch == epoch else { return false }
-            store.receive(turn: turn) // a doctor line in the answer reaches the parent
+            guard adding || store.currentEpoch == epoch else { return false }
+            // a doctor line in the answer reaches the parent (the new baby's is in its chat when it is shown)
+            if !adding { store.receive(turn: turn) }
             answersSent = true
             step = .backfill
             return true
@@ -557,25 +629,30 @@ struct BackfillDraft: Equatable {
     @discardableResult
     func writeBackfill() async -> Bool {
         // Never twice: after a restart the flag is saved, and an account that already has a sleep today is not filled.
-        if backfillWritten || store.onboardingBackfillDone || todayHasASleep() {
-            backfillWritten = true; store.markBackfillDone(); step = .plan; return true
+        if backfillWritten || (!adding && (store.onboardingBackfillDone || todayHasASleep())) {
+            backfillWritten = true; if !adding { store.markBackfillDone() }; step = .plan; return true
         }
         if lineConflict { askWhichToKeep = true; return false }
-        if let problem = backfill.validationError(now: now(), calendar: calendar, baby: store.ref) { error = problem; return false }
+        if let problem = backfill.validationError(now: now(), calendar: calendar, baby: babyRef) { error = problem; return false }
         busy = true; error = nil
         defer { busy = false }
         let crib: [String: JSONValue] = ["location": "crib"]
         let day = backfill.settled(calendar: calendar)
         let line = backfill.freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         // Only the parent's own words, no time entered: the default night is a guess, so it is not written next to them.
-        if day.includeNight, !lineOnly { store.log(EventKind.sleep, start: day.bedtime, end: day.wakeTime, payload: crib) }
-        for n in day.naps.sorted(by: { $0.start < $1.start }) {
-            store.log(EventKind.sleep, start: n.start, end: n.stillAsleep ? nil : n.end, payload: crib)
+        func write(_ start: Date, _ end: Date?) {
+            if adding, let id = addedBaby?.id { store.log(EventKind.sleep, start: start, end: end, payload: crib, forBaby: id) }
+            else { store.log(EventKind.sleep, start: start, end: end, payload: crib) }
         }
+        if day.includeNight, !lineOnly { write(day.bedtime, day.wakeTime) }
+        for n in day.naps.sorted(by: { $0.start < $1.start }) { write(n.start, n.stillAsleep ? nil : n.end) }
         backfillWritten = true
-        store.markBackfillDone()
+        if !adding { store.markBackfillDone() }
         await store.flush()
-        if !line.isEmpty { await store.send(line) } // a chat route that is not built yet answers calmly
+        if !line.isEmpty {
+            // a chat route that is not built yet answers calmly
+            if adding { _ = try? await scoped { try await api.sendChat(line) } } else { await store.send(line) }
+        }
         step = .plan
         return true
     }
@@ -602,11 +679,17 @@ struct BackfillDraft: Equatable {
         let epoch = store.currentEpoch
         await registerDevice()
         do {
-            let u = try await api.requestPlan(reason: "onboarding")
+            let u = try await scoped { try await api.requestPlan(reason: "onboarding") }
+            if adding, let id = addedBaby?.id {
+                store.savePlan(u, forBaby: id)
+                if planSkipped { return }
+                if u.plan?.rows.isEmpty == false { planSummary = summary(u.plan); planState = .ready } else { planState = .notReady }
+                return
+            }
             guard store.currentEpoch == epoch else { planState = .notReady; return } // signed out meanwhile
             store.applyPlanUpdate(u)
             if planSkipped { return }
-            if store.plan?.rows.isEmpty == false { planSummary = summary(); planState = .ready } else { planState = .notReady }
+            if store.plan?.rows.isEmpty == false { planSummary = summary(store.plan); planState = .ready } else { planState = .notReady }
         } catch {
             // Not built yet, no key, the model failed, no connection: Home shows the events and the plan comes later.
             if signedOutBy(error, epoch: epoch) { return }
@@ -615,8 +698,8 @@ struct BackfillDraft: Equatable {
     }
 
     /// "Next nap about 3:45 pm · Bedtime about 7:10 pm"
-    private func summary() -> String? {
-        guard let rows = store.plan?.rows.sorted(by: { $0.likely < $1.likely }) else { return nil }
+    private func summary(_ plan: PlanDTO?) -> String? {
+        guard let rows = plan?.rows.sorted(by: { $0.likely < $1.likely }) else { return nil }
         let t = now()
         var parts: [String] = []
         if let nap = rows.first(where: { $0.kind == PlanKind.nap && $0.likely > t }) { parts.append("Next nap about \(Fmt.clockAmPm(nap.likely, calendar: calendar))") }

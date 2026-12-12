@@ -1,0 +1,173 @@
+import SwiftUI
+
+/// How a baby reads in a row, a chip or a card: the initial, the colour, the age and the pronoun.
+enum BabyLook {
+    /// One per possible baby (a family has up to 8), the same on every phone: picked by the baby's place in the family's
+    /// list, oldest first.
+    static let colours: [Color] = [
+        Color(red: 0.71, green: 0.67, blue: 0.97),   // lavender
+        Color(red: 0.58, green: 0.86, blue: 0.77),   // mint
+        Color(red: 0.99, green: 0.83, blue: 0.40),   // sun
+        Color(red: 0.98, green: 0.58, blue: 0.33),   // sunset
+        Color(red: 0.90, green: 0.82, blue: 0.66),   // sand
+        Color(red: 1.00, green: 0.55, blue: 0.53),   // coral
+        Color(red: 0.66, green: 0.67, blue: 0.84),   // slate
+        Color(red: 0.93, green: 0.66, blue: 0.86),   // rose
+    ]
+
+    static func colourIndex(of id: String, in babies: [BabyDTO]) -> Int {
+        (babies.firstIndex { $0.id == id } ?? 0) % colours.count
+    }
+    static func colour(of id: String, in babies: [BabyDTO]) -> Color { colours[colourIndex(of: id, in: babies)] }
+
+    static func initial(_ name: String?) -> String {
+        guard let c = name?.trimmingCharacters(in: .whitespaces).first else { return "?" }
+        return String(c).uppercased()
+    }
+
+    /// "3 days", "3 weeks", "6 months", "1 year", "16 months": how parents say a baby's age.
+    static func age(birthDate: String?, now: Date, calendar: Calendar) -> String? {
+        guard let birthDate, let born = OnboardingModel.date(birthDate, calendar: calendar) else { return nil }
+        let g = BabyDraft.gregorian(like: calendar)
+        let start = g.startOfDay(for: born), today = g.startOfDay(for: now)
+        let months = g.dateComponents([.month], from: start, to: today).month ?? 0
+        if months >= 1 {
+            if months == 12 { return "1 year" }
+            if months >= 24 { return "\(months / 12) years" }
+            return months == 1 ? "1 month" : "\(months) months"
+        }
+        let days = max(0, g.dateComponents([.day], from: start, to: today).day ?? 0)
+        if days < 14 { return days == 1 ? "1 day" : "\(days) days" }
+        return "\(days / 7) weeks"
+    }
+
+    static func pronouns(_ raw: String?) -> String {
+        switch Pronoun(raw: raw) ?? .they { case .he: "he/him"; case .she: "she/her"; case .they: "they/them" }
+    }
+}
+
+/// The Babies section of Settings: who is listed, in which order, and whether another can be added.
+enum BabiesModel {
+    static let maxBabies = 8
+
+    /// The baby on screen first, then the others, the most recently shown first (never shown: oldest first).
+    static func rows(_ store: AppStore) -> [BabyDTO] {
+        let current = store.babies.filter { $0.id == store.currentBabyID }
+        let recent = store.recentBabies
+        let others = store.babies.enumerated().filter { $0.element.id != store.currentBabyID }.sorted { a, b in
+            switch (recent.firstIndex(of: a.element.id), recent.firstIndex(of: b.element.id)) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+        return current + others
+    }
+
+    static func canAdd(_ store: AppStore) -> Bool { store.babies.count < maxBabies }
+
+    static let limitMessage = "You have \(maxBabies) babies, the most Lull allows. Remove one to add another."
+    static func footnote(_ store: AppStore) -> String {
+        canAdd(store) ? "Each baby has a separate plan, log and chat. Up to \(maxBabies) babies." : limitMessage
+    }
+
+    /// "6 months · he/him"
+    static func subtitle(_ b: BabyDTO, now: Date, calendar: Calendar) -> String {
+        [BabyLook.age(birthDate: b.birthDate, now: now, calendar: calendar), BabyLook.pronouns(b.pronoun)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+extension BabyDraft {
+    /// The card of a baby the server has: its facts, with the dates chosen.
+    init(baby b: BabyDTO, now: Date, calendar: Calendar) {
+        self.init(now: now, calendar: calendar)
+        name = b.name ?? ""
+        pronoun = Pronoun(raw: b.pronoun)
+        if let d = b.birthDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { birthDate = d; birthDateChosen = true }
+        if let d = b.dueDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { hasDueDate = true; dueDate = d }
+        feeding = Set(b.feedingTypes)
+    }
+}
+
+/// A baby's card, opened from Settings: change the facts, make the baby current, or remove it for good.
+@MainActor @Observable final class BabyCardModel {
+    let baby: BabyDTO
+    let store: AppStore
+    let api: APIClient
+    let calendar: Calendar
+    var draft: BabyDraft
+    private let original: BabyDraft
+    var busy = false
+    var error: String?
+
+    init(baby: BabyDTO, store: AppStore, api: APIClient, calendar: Calendar = .current) {
+        self.baby = baby; self.store = store; self.api = api; self.calendar = BabyDraft.gregorian(like: calendar)
+        let d = BabyDraft(baby: baby, now: store.now, calendar: self.calendar)
+        draft = d; original = d
+    }
+
+    var isCurrent: Bool { baby.id == store.currentBabyID }
+    /// The baby on screen is never removed: the app always has one, and the last one can never go.
+    var canRemove: Bool { !isCurrent && store.babies.count > 1 }
+    /// Save is off until something changed.
+    var changed: Bool { draft.fields(calendar: calendar) != original.fields(calendar: calendar) }
+
+    private var ref: BabyRef { BabyRef(name: draft.name.isEmpty ? baby.name : draft.name, pronoun: draft.pronoun ?? Pronoun(raw: baby.pronoun) ?? .they) }
+    var name: String { baby.name ?? "this baby" }
+    var removeTitle: String { "Remove \(name)?" }
+    var removeMessage: String { "\(ref.Possessive) plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone." }
+    var currentNote: String { "Lull says \(ref.subject) about \(name) in its lines and alerts. To remove \(name), make another baby current first." }
+
+    /// "6 months · current baby"
+    var subtitle: String {
+        [BabyLook.age(birthDate: baby.birthDate, now: store.now, calendar: calendar), isCurrent ? "current baby" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @discardableResult
+    func save() async -> Bool {
+        if let problem = draft.validationError(now: store.now, calendar: calendar) { error = problem; return false }
+        busy = true; error = nil
+        defer { busy = false }
+        let epoch = store.currentEpoch
+        do {
+            let saved = try await api.updateBaby(id: baby.id, draft.fields(calendar: calendar))
+            guard store.currentEpoch == epoch || store.babies.contains(where: { $0.id == baby.id }) else { return false }
+            store.babyEdited(saved)
+            return true
+        } catch {
+            if (error as? APIError) == .unauthorized { store.handleUnauthorized(epoch: epoch); return false }
+            if let e = error as? APIError, e.isBabyNotFound { store.forgetBaby(baby.id, name: baby.name); self.error = "\(name) is no longer in your family."; return false }
+            self.error = Self.message(error, what: "save that")
+            return false
+        }
+    }
+
+    func makeCurrent() { store.switchBaby(to: baby.id) }
+
+    @discardableResult
+    func remove() async -> Bool {
+        guard canRemove else { return false }
+        busy = true; error = nil
+        defer { busy = false }
+        let epoch = store.currentEpoch
+        do {
+            try await api.deleteBaby(id: baby.id)
+            store.forgetBaby(baby.id, name: baby.name)
+            return true
+        } catch {
+            if (error as? APIError) == .unauthorized { store.handleUnauthorized(epoch: epoch); return false }
+            if let e = error as? APIError, e.code == "last_baby" { self.error = "\(name) is the only baby, so it cannot be removed."; return false }
+            if let e = error as? APIError, e.isBabyNotFound { store.forgetBaby(baby.id, name: baby.name); return true }
+            self.error = Self.message(error, what: "remove \(name)")
+            return false
+        }
+    }
+
+    static func message(_ error: Error, what: String) -> String {
+        if let e = error as? APIError, e == .offline { return "No connection. Check it and try again." }
+        return "Lull could not \(what). Try again in a moment."
+    }
+}
+
+extension BabyDTO: Identifiable {}

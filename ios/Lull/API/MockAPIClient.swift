@@ -668,6 +668,8 @@ final class MockAPIClient: APIClient {
     /// The ids of every push with the header it carried.
     private(set) var pushHeaders: [(ids: [String], baby: String?)] = []
     private(set) var deletedBabies: [String] = []
+    /// The next POST /babies is stored, then the answer is lost with this error.
+    var createStoredThenFail: APIError?
 
     /// Puts the data of baby `id` in the fields.
     private func activate(_ id: String) {
@@ -746,6 +748,7 @@ final class MockAPIClient: APIClient {
         guard allBabies.count < 8 else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most 8 babies."}}"#) }
         let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue)
         otherBabies.append(b)
+        if let e = createStoredThenFail { createStoredThenFail = nil; throw e }
         return b
     }
 
