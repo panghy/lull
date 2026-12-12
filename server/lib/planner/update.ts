@@ -13,6 +13,8 @@ export function planJson(row: NonNullable<PlanningContext["plan"]>) {
     id: row.id,
     rows: row.rows as PlanRow[],
     ...(row.dayStart ? { dayStart: row.dayStart.toISOString() } : {}),
+    // Always there: the app shows its night view while `night` has no `endedAt`.
+    night: row.night ?? null,
     status: row.status,
     ...(row.note ? { note: row.note } : {}),
     createdAt: row.createdAt.toISOString(),

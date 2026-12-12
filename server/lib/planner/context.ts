@@ -14,6 +14,7 @@ import { pronounForms } from "../pronoun";
 import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
+import type { Night } from "./night";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -158,6 +159,16 @@ export function rowsForModel(rows: PlanRow[], timeZone: string) {
   }));
 }
 
+function nightForModel(night: Night | null, timeZone: string) {
+  if (!night) return null;
+  return {
+    open: night.endedAt === undefined,
+    sleepEventId: night.sleepEventId,
+    startedAt: toLocalIso(new Date(night.startedAt), timeZone),
+    ...(night.endedAt ? { endedAt: toLocalIso(new Date(night.endedAt), timeZone) } : {}),
+  };
+}
+
 /**
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
@@ -225,6 +236,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
               }
             : {}),
         },
+    // What the app shows as the night: see "The night" in the prompt.
+    night: nightForModel(context.plan?.night ?? null, timeZone),
     today: {
       ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
       napsSoFar: day.napsToday.length,

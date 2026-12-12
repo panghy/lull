@@ -46,7 +46,7 @@ import type { EventRow } from "../serialize";
 import { babyWords } from "../pronoun";
 import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
-import { dayOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
+import { dayOf, eventsOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
 import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
 import { READ_TOOLS, TOOL_NAMES, type ToolName } from "../tools/schemas";
 
@@ -62,6 +62,7 @@ import {
   unsafeAdviceIn,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
+import { decideNight, type NightState } from "./night";
 import {
   endPutDownOfStarted,
   freeFailedStarts,
@@ -292,6 +293,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     events: new Map(),
     factsSaved: [],
     planMayChange: false,
+    modelTies: new Map(),
+    modelCanWake: [],
   };
 
   const hidden: NewChatRow[] = [];
@@ -399,9 +402,6 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         };
       }
       if (PARENT_FACING.includes(name)) {
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
-        if (unsafe) {
-          return {
         // The prompt writes its examples with <name>. A text for the parent must not.
         if (holdsNamePlaceholder(parsed.args)) {
           return {
@@ -411,6 +411,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
+        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
+        if (unsafe) {
+          return {
             refused:
               `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
               "medicines, no sleep positions, props or loose bedding.",
@@ -517,14 +520,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
   let said = draft.reply ?? finalText;
-  if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
-
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
   // writes the name in.
   if (said?.includes(NAME_PLACEHOLDER)) {
     said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
   }
+  if (said) said = storable(said).slice(0, 4_000);
+  if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
+
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
@@ -564,6 +567,31 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   // Whichever way the rows were made: a sleep that has started has no put-down zone.
   if (planRows) planRows = endPutDownOfStarted(planRows);
+
+  // The night: the model's word (a sleep it tied to the bedtime row, or to a nap row), or
+  // else the clock rule. It is part of the plan, so a change of the night alone saves a plan.
+  const nightBefore: NightState = {
+    night: context.plan?.night ?? null,
+    ruledOut: context.plan?.nightRuledOut ?? null,
+  };
+  const night =
+    planRows || inForce
+      ? decideNight({
+          before: nightBefore,
+          sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+          rowsBefore: inForce,
+          rows: planRows ?? inForce,
+          modelTies: draft.modelTies,
+          modelCanWake: draft.modelCanWake,
+          now,
+          timeZone: context.timeZone,
+        })
+      : nightBefore;
+  if (night !== nightBefore && !planRows && inForce && context.plan) {
+    planRows = inForce;
+    planStatus = context.plan.status;
+    note = context.plan.note;
+  }
 
   const isPlanTurn = input.purpose === "plan";
   const toFix = problemToFix(failure, model);
@@ -636,6 +664,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             model,
             reasoning,
             dayStart: context.day.dayStart,
+            night: night.night,
+            nightRuledOut: night.ruledOut,
             createdAt: now,
           })
         : undefined;
