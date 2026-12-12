@@ -230,6 +230,10 @@ export function createOpenRouterMock(): OpenRouterMock {
       }
 
       if (step.during) await step.during();
+      if (init.signal?.aborted) {
+        mock.chats.push({ ...call, response: "aborted" });
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
       generation += 1;
       const toolCalls = (step.calls ?? []).map((item, index) => ({
         id: `call_${generation}_${index}`,

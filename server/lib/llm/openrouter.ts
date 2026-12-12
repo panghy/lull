@@ -87,7 +87,9 @@ export type OpenRouterErrorKind =
   /** The network failed, OpenRouter answered 5xx or 429, or the answer could not be read. */
   | "unavailable"
   /** OpenRouter refused the request itself (another 4xx), for example an unknown model. */
-  | "rejected";
+  | "rejected"
+  /** Cancelled by the caller before a response arrived (for example, parent tapped Undo). */
+  | "cancelled";
 
 /** A failed OpenRouter call. The message never holds the key. */
 export class OpenRouterError extends Error {
@@ -103,7 +105,11 @@ export class OpenRouterError extends Error {
 
 export interface OpenRouterClient {
   /** One chat completion. Throws `OpenRouterError`. */
-  chat(key: string, request: ChatRequest, options?: { timeoutMs?: number }): Promise<ChatResult>;
+  chat(
+    key: string,
+    request: ChatRequest,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<ChatResult>;
   /** Checks a key. Throws `OpenRouterError` with kind `invalid_key` when OpenRouter refuses it. */
   keyInfo(key: string): Promise<KeyInfo>;
   /** USD left on the account: credits bought minus credits used. Null when OpenRouter will not say. */
@@ -154,14 +160,24 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
   /** Sends one request and returns the parsed JSON body. */
   async function call(
     path: string,
-    init: { method: "GET" | "POST"; key?: string; body?: unknown; timeoutMs: number },
+    init: {
+      method: "GET" | "POST";
+      key?: string;
+      body?: unknown;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
   ): Promise<Record<string, unknown>> {
+    if (init.signal?.aborted) {
+      throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+    }
     const headers: Record<string, string> = { "http-referer": appUrl, "x-title": appTitle };
     if (init.key !== undefined) headers.authorization = `Bearer ${init.key}`;
     if (init.body !== undefined) headers["content-type"] = "application/json";
 
     // The time-out must be a whole number of milliseconds.
-    const signal = AbortSignal.timeout(Math.max(1, Math.round(init.timeoutMs)));
+    const timeout = AbortSignal.timeout(Math.max(1, Math.round(init.timeoutMs)));
+    const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
     let response: Response;
     try {
       response = await doFetch(`${baseUrl}${path}`, {
@@ -171,6 +187,9 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         signal,
       });
     } catch (error) {
+      if (init.signal?.aborted) {
+        throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+      }
       if (isTimeout(error)) {
         throw new OpenRouterError("timeout", `OpenRouter did not answer in ${init.timeoutMs} ms`);
       }
@@ -181,6 +200,9 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     try {
       body = await response.json();
     } catch {
+      if (init.signal?.aborted) {
+        throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+      }
       body = undefined;
     }
     const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
@@ -213,6 +235,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         key,
         body: request,
         timeoutMs: callOptions.timeoutMs ?? CHAT_TIMEOUT_MS,
+        signal: callOptions.signal,
       });
       const choice = (
         body.choices as { message?: unknown; finish_reason?: unknown }[] | undefined

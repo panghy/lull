@@ -10,7 +10,7 @@
  * Whatever happened is saved in one transaction at the end, so the conversation never holds
  * half a turn.
  */
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { findBaby, findFamily } from "../account";
 import {
@@ -194,12 +194,21 @@ export interface TurnInput {
   shiftBy?: EventRow | null;
   /** Save a time-shifted plan when the model fails or its plan is dropped. */
   fallback: boolean;
+  /** Optional abort signal to cancel an in-flight event turn (for example, parent tapped Undo). */
+  signal?: AbortSignal;
+  /**
+   * Live event ids this event turn is based on. If any is deleted before commit, the turn's
+   * result is discarded (no plan, status, decision, question, or chat rows are saved).
+   */
+  cancelIfDeleted?: string[];
 }
 
 export interface TurnResult {
   /** The model answered. False: OpenRouter failed or timed out before the turn was done. */
   reached: boolean;
   failure?: OpenRouterErrorKind;
+  /** True when the turn was cancelled because a trigger event was deleted before commit. */
+  cancelled?: boolean;
   /** The plan saved in this turn, if any. */
   plan: SavedPlan | null;
   planOutcome: PlanStatus | "unchanged";
@@ -307,11 +316,26 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // twice and is dropped. Other calls of the same tool are not touched.
   let owed = new Map<ToolName, number>();
   let failure: OpenRouterError | undefined;
+  let cancelled = false;
   let finalText: string | undefined;
   let boundsRetried = false;
   let leakRetried = false;
   let boundsProblems: string[] = [];
   const startedAt = performance.now();
+
+  const cancelledResult = (reached = false): TurnResult => ({
+    reached,
+    ...(failure ? { failure: failure.kind } : {}),
+    cancelled: true,
+    plan: null,
+    planOutcome: "unchanged",
+    superseded: false,
+    planMayChange: false,
+    planAttempted: false,
+    rows: [],
+    events: [],
+    question: null,
+  });
 
   // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
   const outOfBounds = (): string[] => {
@@ -356,6 +380,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   };
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
+    if (input.signal?.aborted) {
+      cancelled = true;
+      break;
+    }
     const remaining = CHAT_TIMEOUT_MS - (performance.now() - startedAt);
     if (remaining < 500) {
       failure = new OpenRouterError("timeout", "the turn ran out of time");
@@ -372,10 +400,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     };
     let result;
     try {
-      result = await openrouter.chat(key, { ...request, messages }, { timeoutMs: remaining });
+      result = await openrouter.chat(
+        key,
+        { ...request, messages },
+        { timeoutMs: remaining, signal: input.signal },
+      );
     } catch (error) {
       if (!(error instanceof OpenRouterError)) throw error;
-      failure = error;
       await logCall(db, {
         ...record,
         usage: null,
@@ -385,10 +416,28 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         toolCalls: [],
         validation: null,
       });
+      if (error.kind === "cancelled") {
+        cancelled = true;
+        break;
+      }
+      failure = error;
       break;
     }
     const latencyMs = performance.now() - callStarted;
     const calls = result.message.tool_calls ?? [];
+    if (input.signal?.aborted) {
+      await logCall(db, {
+        ...record,
+        usage: result.usage,
+        latencyMs,
+        outcome: "ok",
+        generationId: result.id,
+        toolCalls: calls.map((call) => call.function.name.slice(0, 40)),
+        validation: "cancelled",
+      });
+      cancelled = true;
+      break;
+    }
     const validation: string[] = [];
     const repaired = new Map<ToolName, number>();
     let wantsRepair = false;
@@ -554,6 +603,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       break;
     }
   }
+  if (cancelled) return cancelledResult();
   // Whatever ended the loop (the step limit, a time-out after a corrected plan), the plan
   // that is saved is judged as it is now.
   boundsProblems = outOfBounds();
@@ -692,11 +742,39 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // A plan is made from the plan before it. If another turn saved a plan while this one
     // ran, this plan is built on a state that is gone: it is not saved, and the caller
     // schedules one more call. The lock makes the check and the insert one step per baby.
+    const checkDeleted = (input.cancelIfDeleted?.length ?? 0) > 0;
+    if (planRows || checkDeleted) {
+      await tx.select({ id: baby.id }).from(baby).where(eq(baby.id, babyId)).for("no key update");
+    }
     let superseded = false;
     if (planRows) {
-      await tx.select({ id: baby.id }).from(baby).where(eq(baby.id, babyId)).for("no key update");
       const latest = await latestPlanRow(tx, babyId);
       superseded = (latest?.id ?? null) !== (context.plan?.id ?? null);
+    }
+    if (checkDeleted && !superseded) {
+      if (input.signal?.aborted) {
+        return {
+          planRow: undefined,
+          set: undefined,
+          rows: [],
+          superseded: false,
+          cancelled: true,
+        };
+      }
+      const deleted = await tx
+        .select({ id: event.id })
+        .from(event)
+        .where(and(inArray(event.id, input.cancelIfDeleted!), isNotNull(event.deletedAt)))
+        .limit(1);
+      if (deleted.length > 0) {
+        return {
+          planRow: undefined,
+          set: undefined,
+          rows: [],
+          superseded: false,
+          cancelled: true,
+        };
+      }
     }
     const planRow =
       planRows && !superseded
@@ -759,7 +837,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       });
     }
     const rows = await insertChatRows(tx, babyId, toAdd, now);
-    return { planRow, set, rows, superseded };
+    return { planRow, set, rows, superseded, cancelled: false };
   };
 
   let saved: Awaited<ReturnType<typeof save>>;
@@ -775,6 +853,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     throw error;
   }
+
+  if (saved.cancelled) return cancelledResult(failure === undefined);
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {

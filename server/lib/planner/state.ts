@@ -99,6 +99,40 @@ export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
     .where(eq(plannerState.babyId, babyId));
 }
 
+/**
+ * Drops `eventIds` from `planner_state.pending_event_ids`. When nothing remains pending,
+ * clears `pending_since` and `pending_failures` as well. Returns the ids that were actually
+ * removed.
+ */
+export async function removePending(
+  db: Db,
+  babyId: string,
+  eventIds: string[],
+): Promise<string[]> {
+  if (eventIds.length === 0) return [];
+  const drop = new Set(eventIds);
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId))
+      .for("no key update");
+    if (!row || row.pendingEventIds.length === 0) return [];
+    const removed = row.pendingEventIds.filter((id) => drop.has(id));
+    if (removed.length === 0) return [];
+    const remaining = row.pendingEventIds.filter((id) => !drop.has(id));
+    await tx
+      .update(plannerState)
+      .set(
+        remaining.length === 0
+          ? { pendingSince: null, pendingEventIds: [], pendingFailures: 0 }
+          : { pendingEventIds: remaining },
+      )
+      .where(eq(plannerState.babyId, babyId));
+    return [...new Set(removed)];
+  });
+}
+
 export async function resetPendingFailures(db: Db | Tx, babyId: string): Promise<void> {
   await db
     .update(plannerState)
