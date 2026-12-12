@@ -258,9 +258,6 @@ export function decideNight(input: NightInput): NightState {
   const ruledOut = new Set(before.ruledOut.filter((id) => recent.has(id)));
   for (const [sleepId, kind] of modelTies) {
     if (kind !== "nap") continue;
-    // The row of a sleep that has run into the night says nothing: the model keeps the row
-    // of a sleep in progress. To keep such a sleep a nap it moves the bedtime row later.
-    if (ranInto && open.id === sleepId) continue;
     if (recent.has(sleepId)) ruledOut.add(sleepId);
     if (night && !night.endedAt && night.sleepEventId === sleepId) night = null;
   }
@@ -299,7 +296,10 @@ export function decideNight(input: NightInput): NightState {
     const local = localParts(open.startAt, timeZone);
     const evening = local.hour >= EVENING_FROM_HOUR || local.hour < NIGHT_CLOSES_AT_HOUR;
     // The model's tie to the bedtime row, the clock rule, or a sleep that has run into the
-    // night: any of the three opens it.
+    // night: any of the three opens it. The last one also brings back a night that the
+    // model's nap row has just dropped above: past bedtime the row of a sleep in progress
+    // says nothing (the model keeps that row), and to keep such a sleep a nap the model
+    // moves the bedtime row later.
     const isNight =
       (modelTies.get(open.id) === "bedtime" && evening) ||
       (!ruledOut.has(open.id) && opensNightByClock(open.startAt, startPlan(open), timeZone)) ||
