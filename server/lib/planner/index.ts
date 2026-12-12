@@ -129,7 +129,9 @@ async function afterTurn(
   }
   // Whatever is waiting now (marked here, or an event that was waiting before a chat turn
   // moved the window) gets its call when the window ends.
-  const dueAt = replanDueAt(await readState(db, babyId), at);
+  const state = await readState(db, babyId);
+  if (state?.pendingFailures) await resetPendingFailures(db, babyId);
+  const dueAt = replanDueAt(state, at);
   if (dueAt) defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
 }
 
