@@ -555,5 +555,94 @@ describe("a planner turn takes the lease before it reads the plan", () => {
         errorSpy.mockRestore();
       }
     });
+
+    it("resets pendingFailures after a successful manual replan (POST /api/plan)", async () => {
+      // Review of #44, nice-to-have 1.
+      const { token } = await withPlan();
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        ctx.useDeps({
+          db: recording(ctx.db, [], {
+            failTableReadAfterClaim: {
+              table: "model_price",
+              error: new Error("model_price blip 1"),
+              once: true,
+            },
+          }),
+        });
+        ctx.setNow(utc("11:01"));
+        await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(1);
+
+        // A manual re-plan succeeds and must reset pendingFailures to 0.
+        ctx.useDeps({ db: ctx.db });
+        ctx.setNow(new Date(Date.parse(utc("11:01")) + 5_000).toISOString());
+        ctx.openrouter.script(calls(plan(NAP), reply("Fresh plan.")));
+        const manual = await request("POST", "/api/plan", {
+          token,
+          body: { reason: "manual" },
+        });
+        expect(manual.status).toBe(200);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(0);
+
+        // A new event 9 minutes later with one transient failure must still get its retry.
+        ctx.useDeps({
+          db: recording(ctx.db, [], {
+            failTableReadAfterClaim: {
+              table: "model_price",
+              error: new Error("model_price blip 2"),
+              once: true,
+            },
+          }),
+        });
+        ctx.setNow(utc("11:10"));
+        const calledBefore = ctx.openrouter.chats.length;
+        const cue2 = event("cue", at("11:10"), { kind: "eye_rubbing" });
+        await push(token, [cue2]);
+        const [afterSecondFail] = await ctx.db.select().from(plannerState);
+        expect(afterSecondFail!.pendingSince).not.toBeNull();
+        expect(afterSecondFail!.pendingEventIds).toContain(cue2.id);
+        expect(afterSecondFail!.pendingFailures).toBe(1);
+
+        ctx.useDeps({ db: ctx.db });
+        ctx.openrouter.script(say("Retried after manual replan."));
+        await ctx.advance(20_000);
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore + 1);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("resets pendingFailures after a successful chat turn (POST /api/chat)", async () => {
+      // Review of #44, nice-to-have 1.
+      const { token } = await withPlan();
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        ctx.useDeps({
+          db: recording(ctx.db, [], {
+            failTableReadAfterClaim: {
+              table: "model_price",
+              error: new Error("model_price blip 1"),
+              once: true,
+            },
+          }),
+        });
+        ctx.setNow(utc("11:01"));
+        await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(1);
+
+        // A chat turn succeeds and must reset pendingFailures to 0.
+        ctx.useDeps({ db: ctx.db });
+        ctx.openrouter.script(say("He looks good for a nap soon."));
+        const chatted = await request("POST", "/api/chat", {
+          token,
+          body: { text: "How is he doing?" },
+        });
+        expect(chatted.status).toBe(200);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(0);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
   });
 });
