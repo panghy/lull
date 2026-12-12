@@ -127,6 +127,11 @@ describe("GET /api/models", () => {
     // Nothing typed yet: everything. A model without tools is never found.
     expect(await found("")).toHaveLength(7);
     expect(await found("llama")).toEqual([]);
+    // A word that is only in the name, and one that is only in the provider.
+    expect(await found("one")).toEqual(["zeta/alpha-1"]);
+    ctx.openrouter.models.push({ id: "x-ai/grok-5", name: "xAI: Grok 5" });
+    await ctx.advance(25 * 3_600_000);
+    expect(await found("xai")).toEqual(["x-ai/grok-5"]);
     // Signs that mean something in a pattern are plain text here.
     expect(await found("3.8")).toEqual(["google/gemini-3.8-flash"]);
     expect(await found(".*")).toEqual([]);
@@ -168,6 +173,53 @@ describe("GET /api/models", () => {
 
     expect(ids(await models(session.token))).not.toContain("mistral/mistral-large");
     expect(ids(await models(session.token))).toContain("anthropic/claude-opus-5");
+  });
+
+  it("follows a change of a model's context length and price with the next day's copy", async () => {
+    const session = await ctx.signIn();
+    moreModels();
+    await models(session.token);
+
+    const opus = ctx.openrouter.models.find((m) => m.id === "anthropic/claude-opus-5")!;
+    opus.contextLength = 800_000;
+    opus.prompt = "0.00001";
+    await ctx.advance(25 * 3_600_000);
+
+    const res = await models(session.token, "?q=opus");
+    expect(res.body.models[0]).toMatchObject({ contextLength: 800_000, promptUsdPerMillion: 10 });
+  });
+
+  it("keeps the short name of a recommended model, whatever OpenRouter calls it", async () => {
+    const session = await ctx.signIn();
+    ctx.openrouter.models[0]!.name = "Anthropic: Claude Sonnet 5.5 (2026-11-20)";
+
+    const res = await models(session.token);
+
+    // The same name as in the shortlist of the settings.
+    expect(res.body.models[0]).toMatchObject({
+      id: "anthropic/claude-sonnet-5.5",
+      name: "Claude Sonnet 5.5",
+      provider: "Anthropic",
+    });
+  });
+
+  it("shows the ids when its copy has no names and OpenRouter is down", async () => {
+    // A copy from before names were kept, and no way to fetch a new one.
+    const session = await ctx.signIn();
+    await ctx.db
+      .insert(modelPrice)
+      .values([{ modelId: "anthropic/claude-opus-5", supportsTools: true, fetchedAt: ctx.now() }]);
+    ctx.openrouter.lookupsFail = 503;
+
+    const res = await models(session.token, "?q=opus");
+
+    expect(res.body.models).toEqual([
+      expect.objectContaining({
+        id: "anthropic/claude-opus-5",
+        name: "anthropic/claude-opus-5",
+        provider: "anthropic",
+      }),
+    ]);
   });
 
   it("still answers with yesterday's copy when OpenRouter is down", async () => {

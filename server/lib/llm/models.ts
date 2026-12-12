@@ -168,8 +168,7 @@ export async function pickerModels(db: Db, query: string): Promise<PickerModel[]
 
   const models: PickerModel[] = [];
   for (const row of rows) {
-    // Null: a row from before tool support was kept. It is offered; the planner checks again.
-    if (row.supportsTools === false) continue;
+    if (row.supportsTools !== true) continue;
     const listed = SHORTLIST.find((model) => model.id === row.modelId);
     const parts = nameParts(row.modelId, row.name);
     models.push({
