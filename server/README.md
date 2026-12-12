@@ -47,7 +47,8 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 404 | `not_found` | No such event in this family. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
 | 400 | `invalid_key` | OpenRouter does not accept the key, or it is not a key at all. Nothing is stored. |
-| 400 | `unknown_model` | OpenRouter has no model with that id. |
+| 400 | `unknown_model` | OpenRouter has no model with that id, or no longer lists it. |
+| 400 | `model_without_tools` | The model cannot call tools, so the planner cannot use it. Nothing is saved. |
 | 409 | `no_key` | The family has no OpenRouter key yet. |
 | 409 | `no_birth_date` | The baby has no birth date yet. The planner needs the age. |
 | 409 | `tools_missing` | The device's tool manifest does not list the tool this route needs. |
@@ -670,8 +671,10 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    it is the first of `shortlist`: the three recommended models
    ([`lib/llm/models.ts`](lib/llm/models.ts)), chosen from live runs of a full day with a
    real model on 10 December 2026. `PATCH /api/settings` answers `400 unknown_model` for an
-   id OpenRouter does not have and `400 model_without_tools` for a model that cannot call
-   tools; while the server has no copy of OpenRouter's list it accepts any id.
+   id OpenRouter does not have, or no longer lists, and `400 model_without_tools` for a model
+   that cannot call tools; while the server has no copy of OpenRouter's list it accepts any
+   id. The model the family already has is never refused, so it can be sent again together
+   with a reasoning level.
    `toolSupport` comes from OpenRouter's model list, cached for a day; `false` (a choice made
    before the check, or a model that lost its tools) means the planner cannot work with this
    model.
@@ -711,9 +714,13 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 4. The list is sent whole, without paging: OpenRouter has about 410 models with tools
    (12 December 2026), which is about 75 kB of JSON before compression.
 5. It comes from the server's copy of OpenRouter's list (`model_price`), refreshed once a
-   day. A model OpenRouter no longer lists is dropped with the next copy. When OpenRouter
-   cannot be reached the last copy is used, and without any copy the three recommended
-   models are listed with `null` prices.
+   day. A model OpenRouter no longer lists is dropped with the next copy, a recommended one
+   too. When OpenRouter cannot be reached the last copy is used, and without any copy the
+   three recommended models are listed with `null` prices.
+6. A copy is written whole or not at all: in one transaction, by one request at a time. Two
+   requests that refresh together, or a refresh that fails half-way, never leave part of a
+   list.
+7. Query values other than `q` are ignored.
 
 ### For other server code
 
