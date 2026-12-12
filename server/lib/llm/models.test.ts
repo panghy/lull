@@ -208,6 +208,73 @@ describe("the copy of OpenRouter's model list", () => {
     warn.mockRestore();
   });
 
+  describe("a recommended model that OpenRouter no longer offers", () => {
+    // Review of #26, N8: said in the log, so the shortlist in the code is renewed before a
+    // parent runs into it.
+    const recommended = (ids: string[], tools = true): ModelInfo[] =>
+      ids.map((id) => ({ ...list(1)[0]!, id, name: id, supportsTools: tools }));
+    const ALL = ["anthropic/claude-sonnet-5.5", "google/gemini-3.8-flash", "openai/gpt-6.1-sol"];
+    const logs = (warn: { mock: { calls: unknown[][] } }) =>
+      warn.mock.calls.map((call) => call.map(String).join(" "));
+
+    it("is named in one warning per refresh", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      // Gemini is gone, and GPT is listed without tools.
+      const models = [
+        ...list(5),
+        ...recommended(["anthropic/claude-sonnet-5.5"]),
+        ...recommended(["openai/gpt-6.1-sol"], false),
+      ];
+
+      await refreshModelsIfStale(db, openrouter(models), T0);
+
+      expect(logs(warn)).toEqual([
+        "recommended models are no longer offered by OpenRouter with tools: " +
+          "google/gemini-3.8-flash, openai/gpt-6.1-sol",
+      ]);
+
+      // Not again while the copy is fresh; once more with the next copy.
+      await refreshModelsIfStale(db, openrouter(models), later(60_000));
+      expect(warn).toHaveBeenCalledTimes(1);
+      await refreshModelsIfStale(db, openrouter(models), later(DAY));
+      expect(warn).toHaveBeenCalledTimes(2);
+      warn.mockRestore();
+    });
+
+    it("is named once when two requests refresh at the same moment", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const models = list(5);
+
+      await Promise.all([
+        refreshModelsIfStale(db, openrouter(models), T0),
+        refreshModelsIfStale(db, openrouter(models), later(700)),
+      ]);
+
+      expect(logs(warn)).toHaveLength(1);
+      expect(logs(warn)[0]).toContain(ALL.join(", "));
+      warn.mockRestore();
+    });
+
+    it("says nothing while all three are offered", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      await refreshModelsIfStale(db, openrouter([...list(5), ...recommended(ALL)]), T0);
+
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it("says nothing when the copy could not be written", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      await refreshModelsIfStale(db, openrouter([...list(40), ...list(1)]), T0);
+
+      expect(logs(warn)).toHaveLength(1);
+      expect(logs(warn)[0]).toContain("could not be written");
+      warn.mockRestore();
+    });
+  });
+
   it("does not fetch or write again while the copy is fresh", async () => {
     await refreshModelsIfStale(db, openrouter(list()), T0);
     const asked = vi.fn(async () => list(3));

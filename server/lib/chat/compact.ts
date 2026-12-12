@@ -5,7 +5,7 @@
 import { findBaby, findFamily } from "../account";
 import { getDeps } from "../deps";
 import { logCall } from "../llm/calls";
-import { DEFAULT_MODEL } from "../llm/models";
+import { defaultModel } from "../llm/models";
 import { OpenRouterError } from "../llm/openrouter";
 import { COMPACT_PROMPT } from "../planner/prompt";
 import { readState, saveSummary } from "../planner/state";
@@ -37,7 +37,7 @@ export async function compactIfNeeded(familyId: string): Promise<boolean> {
     .filter(Boolean)
     .join("\n\n")
     .slice(-MAX_INPUT_CHARS);
-  const model = family.model ?? DEFAULT_MODEL;
+  const model = family.model ?? (await defaultModel(db));
   const record = {
     familyId,
     memberId: null,

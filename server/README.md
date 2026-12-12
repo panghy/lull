@@ -685,7 +685,12 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 3. `model` is the id of any OpenRouter model that can call tools. Until the family picks one
    it is the first of `shortlist`: the three recommended models
    ([`lib/llm/models.ts`](lib/llm/models.ts)), chosen from live runs of a full day with a
-   real model on 10 December 2026. `PATCH /api/settings` answers `400 unknown_model` for an
+   real model on 10 December 2026. A recommended model that OpenRouter no longer lists with
+   tools is skipped. If all three are gone such a family still gets a listed model with
+   tools: the one whose id is most like a recommended one's, from the same provider, or
+   else the first of the model picker. The server logs "recommended models are no longer
+   offered by OpenRouter with tools" once with each daily copy of the list, so the shortlist
+   in the code can be renewed. `PATCH /api/settings` answers `400 unknown_model` for an
    id OpenRouter does not have, or no longer lists, and `400 model_without_tools` for a model
    that cannot call tools; while the server has no copy of OpenRouter's list it accepts any
    id. The model the family already has is never refused, so it can be sent again together

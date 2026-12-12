@@ -13,7 +13,7 @@ import { getDeps } from "./deps";
 import { HttpError } from "./http";
 import { todayCostUsd } from "./llm/calls";
 import {
-  DEFAULT_MODEL,
+  defaultModel,
   droppedModels,
   listedModel,
   modelListKnown,
@@ -86,8 +86,8 @@ export async function settingsJson(
 ) {
   const row = await findFamily(db, familyId);
   const key = openFamilyKey(row);
-  const model = row.model ?? DEFAULT_MODEL;
   await refreshModelsIfStale(db, getDeps().openrouter, now);
+  const model = row.model ?? (await defaultModel(db));
   // The model as OpenRouter lists it now. Without any copy of the list nothing is known.
   const hasCopy = await modelListKnown(db);
   const listed = hasCopy ? await listedModel(db, model) : undefined;
@@ -128,7 +128,7 @@ export async function patchSettings(
 ) {
   // The model the family already has may be sent again (onboarding sends the model and the
   // reasoning level together), also when OpenRouter has dropped it or it has no tools.
-  const current = (await findFamily(db, familyId)).model ?? DEFAULT_MODEL;
+  const current = (await findFamily(db, familyId)).model ?? (await defaultModel(db));
   if (patch.model !== undefined && patch.model !== current) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
     // Any model OpenRouter lists now that can call tools is allowed (spec 5.2). A typo is not
