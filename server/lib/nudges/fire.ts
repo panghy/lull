@@ -145,12 +145,16 @@ async function fire(
       // Stored before the re-plan: a second delivery of this message must not pay for another.
       await db.update(nudge).set({ replanned: true }).where(eq(nudge.id, row.id));
       try {
-        const result = await replan(home.familyId, {
-          kind: "hard_limit",
-          rowId: row.rowId ?? "",
-          point: KIND_RULES[row.kind].point,
-          at: row.fireAt.toISOString(),
-        });
+        const result = await replan(
+          home.familyId,
+          {
+            kind: "hard_limit",
+            rowId: row.rowId ?? "",
+            point: KIND_RULES[row.kind].point,
+            at: row.fireAt.toISOString(),
+          },
+          row.babyId,
+        );
         current = result.plan ?? undefined;
       } catch (error) {
         // The alert matters more than the fresh plan: it goes with the stored times.

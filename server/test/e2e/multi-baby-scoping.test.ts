@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { event, plan as planTable, plannerState } from "@/lib/db/schema";
-import { runPendingReplan } from "@/lib/planner";
+import { replan, runPendingReplan } from "@/lib/planner";
 import { claimCall, markPending } from "@/lib/planner/state";
 
 import { request, setupApi } from "../harness";
@@ -313,6 +313,11 @@ describe("multi-baby scoping across events, sync, planner, chat, and questions",
 
     const ran = await runPendingReplan(familyId, miaId);
     expect(ran).toBe(false);
+
+    const chatsBeforeReplan = ctx.openrouter.chats.length;
+    const replanned = await replan(familyId, { kind: "manual" }, miaId);
+    expect(replanned).toEqual({ plan: null, outcome: "unchanged" });
+    expect(ctx.openrouter.chats.length).toBe(chatsBeforeReplan);
 
     expect(
       await ctx.db.select().from(plannerState).where(eq(plannerState.babyId, miaId)),
