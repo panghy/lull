@@ -1,12 +1,17 @@
-import { and, asc, eq, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { newDeviceToken, type Session } from "./auth/session";
 import type { Db, Tx } from "./db/client";
-import { baby, device, family, member, type FeedingType } from "./db/schema";
-import { badRequest, unauthorized } from "./http";
+import { baby, device, family, member, nudge, type FeedingType } from "./db/schema";
+import { parseEventId } from "./events/validation";
+import { badRequest, HttpError, unauthorized } from "./http";
 import { PRONOUNS } from "./pronoun";
+import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
+
+/** Maximum number of babies allowed in a single family. */
+export const MAX_BABIES_PER_FAMILY = 8;
 
 /** Text that goes into a Postgres column. */
 const storable = (schema: z.ZodString) => schema.refine(isStorableText, UNSTORABLE_TEXT);
@@ -82,20 +87,37 @@ const calendarDate = z
   }, "must be a real calendar date")
   .refine((value) => value >= "2000-01-01", "must be in the year 2000 or later");
 
+const babyUuid = z
+  .string()
+  .regex(
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    "must be a UUID",
+  )
+  .transform((value) => value.toLowerCase());
+
+const babyProfileFields = {
+  name: storable(z.string().trim().min(1).max(100)).optional(),
+  /** Null clears it: "not chosen yet", and the texts say "they". */
+  pronoun: z.enum(PRONOUNS).nullable().optional(),
+  birthDate: calendarDate.optional(),
+  /** For corrected age. Null clears it. */
+  dueDate: calendarDate.nullable().optional(),
+  feedingTypes: z
+    .array(z.enum(FEEDING_TYPES))
+    .max(10)
+    .transform((types) => [...new Set(types)])
+    .optional(),
+};
+
+export const babyCreateSchema = z.strictObject({
+  /** Optional client-generated UUID so retries return the same baby without duplicating. */
+  id: babyUuid.optional(),
+  ...babyProfileFields,
+});
+export type BabyCreate = z.output<typeof babyCreateSchema>;
+
 export const babyPatchSchema = z
-  .strictObject({
-    name: storable(z.string().trim().min(1).max(100)).optional(),
-    /** Null clears it: "not chosen yet", and the texts say "they". */
-    pronoun: z.enum(PRONOUNS).nullable().optional(),
-    birthDate: calendarDate.optional(),
-    /** For corrected age. Null clears it. */
-    dueDate: calendarDate.nullable().optional(),
-    feedingTypes: z
-      .array(z.enum(FEEDING_TYPES))
-      .max(10)
-      .transform((types) => [...new Set(types)])
-      .optional(),
-  })
+  .strictObject(babyProfileFields)
   .refine((fields) => Object.values(fields).some((value) => value !== undefined), {
     message: "send at least one field",
   });
@@ -250,7 +272,7 @@ async function releaseApnsToken(tx: Tx, apnsToken: string, exceptDeviceId: strin
     );
 }
 
-/** The family's baby. The MVP has exactly one per family, created at sign-in. */
+/** The family's oldest baby (`createdAt`, then `id`). */
 export async function findBaby(db: Db | Tx, familyId: string): Promise<typeof baby.$inferSelect> {
   const [row] = await db
     .select()
@@ -261,6 +283,61 @@ export async function findBaby(db: Db | Tx, familyId: string): Promise<typeof ba
   // No baby means the family was deleted after this request was authenticated.
   if (!row) throw unauthorized();
   return row;
+}
+
+/** Lists every baby of the family, oldest first (`createdAt`, then `id`). */
+export async function listBabies(
+  db: Db | Tx,
+  familyId: string,
+): Promise<(typeof baby.$inferSelect)[]> {
+  return db
+    .select()
+    .from(baby)
+    .where(eq(baby.familyId, familyId))
+    .orderBy(asc(baby.createdAt), asc(baby.id));
+}
+
+function babyNotFound(): HttpError {
+  return new HttpError(404, "baby_not_found", "There is no such baby.");
+}
+
+/**
+ * Resolves the target baby for a baby-scoped request:
+ * - When `babyHeader` (`X-Lull-Baby`) is given, verifies it is a UUID in this family (`404 baby_not_found` otherwise).
+ * - When omitted: reads fall back to the family's oldest baby; writes also fall back while the
+ *   family has 1 baby, and answer `409 app_update_required` once the family has 2+ babies.
+ */
+export async function resolveBaby(
+  db: Db | Tx,
+  familyId: string,
+  options: { babyHeader?: string; write?: boolean } = {},
+): Promise<typeof baby.$inferSelect> {
+  if (options.babyHeader !== undefined) {
+    const id = parseEventId(options.babyHeader);
+    if (!id) throw babyNotFound();
+    const [row] = await db
+      .select()
+      .from(baby)
+      .where(and(eq(baby.id, id), eq(baby.familyId, familyId)))
+      .limit(1);
+    if (!row) throw babyNotFound();
+    return row;
+  }
+  const rows = await db
+    .select()
+    .from(baby)
+    .where(eq(baby.familyId, familyId))
+    .orderBy(asc(baby.createdAt), asc(baby.id))
+    .limit(2);
+  if (rows.length === 0) throw unauthorized();
+  if (options.write && rows.length > 1) {
+    throw new HttpError(
+      409,
+      "app_update_required",
+      "Update Lull to use more than one baby.",
+    );
+  }
+  return rows[0]!;
 }
 
 export async function findFamily(
@@ -310,22 +387,98 @@ export async function updateDevice(
   });
 }
 
-/** Changes the baby's profile. Dates are checked against `now`. */
-export async function updateBaby(
+function validateBabyDates(
+  fields: Pick<BabyPatch, "birthDate" | "dueDate">,
+  now: Date,
+): void {
+  // One day of slack: the family's "today" can be ahead of the server's UTC date.
+  if (fields.birthDate !== undefined && fields.birthDate > addDays(now, 1)) {
+    throw badRequest("birthDate: must not be after today");
+  }
+  if (fields.dueDate != null && fields.dueDate > addDays(now, 366)) {
+    throw badRequest("dueDate: must be within a year from today");
+  }
+}
+
+/**
+ * Adds a baby to the family (up to `MAX_BABIES_PER_FAMILY`, enforced atomically under a family
+ * row lock). When `fields.id` is provided, retrying with the same id inside the same family
+ * returns the existing baby (`created: false`); an id owned by another family answers `409 id_in_use`.
+ */
+export async function createBaby(
   db: Db,
   session: Session,
+  fields: BabyCreate,
+  now: Date,
+): Promise<{ baby: typeof baby.$inferSelect; created: boolean }> {
+  validateBabyDates(fields, now);
+  return db.transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ id: family.id })
+      .from(family)
+      .where(eq(family.id, session.familyId))
+      .for("no key update");
+    if (!owner) throw unauthorized();
+
+    if (fields.id) {
+      const [existingById] = await tx
+        .select()
+        .from(baby)
+        .where(eq(baby.id, fields.id))
+        .limit(1);
+      if (existingById) {
+        if (existingById.familyId === session.familyId) {
+          return { baby: existingById, created: false };
+        }
+        throw new HttpError(409, "id_in_use", "That baby id is already in use.");
+      }
+    }
+
+    const existing = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.familyId, session.familyId));
+    if (existing.length >= MAX_BABIES_PER_FAMILY) {
+      throw new HttpError(
+        409,
+        "baby_limit",
+        `A family can have at most ${MAX_BABIES_PER_FAMILY} babies.`,
+      );
+    }
+
+    const [created] = await tx
+      .insert(baby)
+      .values({
+        ...(fields.id ? { id: fields.id } : {}),
+        familyId: session.familyId,
+        name: fields.name ?? null,
+        pronoun: fields.pronoun ?? null,
+        birthDate: fields.birthDate ?? null,
+        dueDate: fields.dueDate ?? null,
+        feedingTypes: fields.feedingTypes ?? [],
+        createdAt: now,
+      })
+      .onConflictDoNothing({ target: baby.id })
+      .returning();
+    if (!created) {
+      throw new HttpError(409, "id_in_use", "That baby id is already in use.");
+    }
+    return { baby: created, created: true };
+  });
+}
+
+/** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or in another family. */
+export async function updateBabyById(
+  db: Db,
+  session: Session,
+  babyId: string,
   patch: BabyPatch,
   now: Date,
 ): Promise<typeof baby.$inferSelect> {
-  // One day of slack: the family's "today" can be ahead of the server's UTC date.
-  if (patch.birthDate !== undefined && patch.birthDate > addDays(now, 1)) {
-    throw badRequest("birthDate: must not be after today");
-  }
-  if (patch.dueDate != null && patch.dueDate > addDays(now, 366)) {
-    throw badRequest("dueDate: must be within a year from today");
-  }
+  validateBabyDates(patch, now);
+  const id = parseEventId(babyId);
+  if (!id) throw babyNotFound();
 
-  const current = await findBaby(db, session.familyId);
   const [row] = await db
     .update(baby)
     .set({
@@ -335,10 +488,87 @@ export async function updateBaby(
       ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
       ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
     })
-    .where(eq(baby.id, current.id))
+    .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
     .returning();
-  if (!row) throw unauthorized();
+  if (!row) throw babyNotFound();
   return row;
+}
+
+/** Changes the baby selected by `X-Lull-Baby` (or the sole baby). Backwards-compatible alias. */
+export async function updateBaby(
+  db: Db,
+  session: Session,
+  patch: BabyPatch,
+  now: Date,
+): Promise<typeof baby.$inferSelect> {
+  validateBabyDates(patch, now);
+  const current = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
+  return updateBabyById(db, session, current.id, patch, now);
+}
+
+/**
+ * Hard-deletes a baby and cascades their data (events, profile facts, plans, planner state,
+ * questions, chat, nudges), while keeping family-wide `llm_call` rows. Refuses deleting the
+ * family's last remaining baby (`409 last_baby`). Idempotent: deleting an already-deleted or
+ * unknown UUID returns without error.
+ */
+export async function deleteBabyById(
+  db: Db,
+  session: Session,
+  babyId: string,
+  qstash?: QStashClient,
+): Promise<{ deleted: boolean }> {
+  const id = parseEventId(babyId);
+  if (!id) throw badRequest("The baby id must be a UUID.");
+
+  const { deleted, qstashIds } = await db.transaction(async (tx) => {
+    const [owner] = await tx
+      .select({ id: family.id })
+      .from(family)
+      .where(eq(family.id, session.familyId))
+      .for("no key update");
+    if (!owner) throw unauthorized();
+
+    const babies = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.familyId, session.familyId));
+    if (!babies.some((row) => row.id === id)) {
+      const [foreign] = await tx
+        .select({ id: baby.id })
+        .from(baby)
+        .where(eq(baby.id, id))
+        .limit(1);
+      if (foreign) throw babyNotFound();
+      return { deleted: false, qstashIds: [] as string[] };
+    }
+    if (babies.length <= 1) {
+      throw new HttpError(409, "last_baby", "You cannot remove the only baby in the family.");
+    }
+
+    const pendingNudges = await tx
+      .select({ qstashId: nudge.qstashId })
+      .from(nudge)
+      .where(and(eq(nudge.babyId, id), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)));
+    const ids = pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : []));
+
+    await tx.delete(baby).where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)));
+    return { deleted: true, qstashIds: ids };
+  });
+
+  if (deleted && qstash && qstashIds.length > 0) {
+    await Promise.all(
+      qstashIds.map((messageId) =>
+        qstash.cancel(messageId).catch((error) => {
+          console.error("could not cancel QStash nudge for deleted baby", { babyId: id }, error);
+        }),
+      ),
+    );
+  }
+  return { deleted };
 }
 
 /** Signs one device out. */

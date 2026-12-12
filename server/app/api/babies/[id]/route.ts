@@ -1,0 +1,23 @@
+import { babyPatchSchema, deleteBabyById, updateBabyById } from "@/lib/account";
+import { authedRoute } from "@/lib/auth/session";
+import { getDeps } from "@/lib/deps";
+import { json, parse, readJson } from "@/lib/http";
+import { babyJson } from "@/lib/serialize";
+
+type Params = { id: string };
+
+/** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or foreign. */
+export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
+  const patch = parse(babyPatchSchema, await readJson(request));
+  return json({ baby: babyJson(await updateBabyById(db, session, params.id, patch, now)) });
+});
+
+/**
+ * Hard-deletes a baby and cascades their data (keeping family-wide `llm_call` rows). Refuses
+ * deleting the family's last baby (`409 last_baby`). Idempotent: deleting an already-deleted
+ * baby returns `204`.
+ */
+export const DELETE = authedRoute<Params>(async (_request, { db, session }, params) => {
+  await deleteBabyById(db, session, params.id, getDeps().qstash);
+  return new Response(null, { status: 204 });
+});
