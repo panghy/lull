@@ -228,6 +228,7 @@ struct HomeModel: Equatable {
     static func clockNightStatus(sleeps: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> (night: Bool, closeAt: Date?) {
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
         let openers = sleeps.filter { s in
+            // display rule: how long a night stays on screen (an ended sleep for 14 h from its start); not the server's 24 h night rule
             guard s.start <= now, now.timeIntervalSince(s.start) < (s.end == nil ? 24 : 14) * 3600 else { return false }
             if let e = s.end, e.timeIntervalSince(s.start) < 20 * 60 { return false }   // a false start
             if isNightSleep(s, plan: plan, calendar: calendar) { return true }

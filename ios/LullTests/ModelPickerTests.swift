@@ -234,4 +234,22 @@ import XCTest
         await s.resolveModelName()
         XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "Llama 4 70B")
     }
+
+    func testAModelChosenWhileALookupRunsIsStillLookedUp() async throws {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let c = try LullSchema.container(inMemory: true)
+        let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
+        _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)
+        let s = SettingsModel(api: mock, store: store)
+        await s.load()
+        mock.modelsDelay = .milliseconds(300)
+        let first = Task { await s.resolveModelName() }
+        try await Task.sleep(for: .milliseconds(80))   // the first lookup is in flight
+        _ = try await mock.updateSettings(model: "mistralai/mistral-large", reasoning: nil)   // another phone chose another model
+        await s.load()
+        await s.resolveModelName()
+        XCTAssertEqual(s.chosenNames["mistralai/mistral-large"], "Mistral Large", "not skipped because a lookup for the old id was running")
+        await first.value
+        XCTAssertEqual(s.chosenNames["meta-llama/llama-4-70b"], "Llama 4 70B")
+    }
 }
