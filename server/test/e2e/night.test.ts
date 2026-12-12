@@ -659,17 +659,26 @@ describe("plan.night", () => {
       });
     });
 
-    it("tells the model that such a night is still open at a wake-up before its end", async () => {
-      const { token, sleep, night } = await asleepEarly();
+    it("leaves it to the model when such a sleep ends before the morning", async () => {
+      // Asleep from 17:40 to 3:00, and nobody looked: it was a late nap by its start, and a
+      // wake-up at 3:00 is not the morning. The next sleep, before 5:00, opens the night.
+      const { token, sleep } = await asleepEarly();
 
       ctx.setNow(utc("03:00", 1));
       ctx.openrouter.script(say("A night feed."));
       const res = await push(token, [ended(sleep, at("03:00", 1))]);
 
-      const trigger = String(ctx.openrouter.chats.at(-1)!.last.content);
-      expect(trigger).toContain("The night is still open: it ends with a wake-up from 5:00.");
-      expect(trigger).not.toContain("This is the morning wake-up");
-      expect(res.body.update.plan.night).toEqual(night);
+      expect(String(ctx.openrouter.chats.at(-1)!.last.content)).not.toContain("morning wake-up");
+      expect(res.body.update.plan.night).toBeNull();
+
+      ctx.setNow(utc("03:20", 1));
+      const again = event("sleep", at("03:20", 1), {});
+      ctx.openrouter.script(say("Asleep again."));
+      const down = await push(token, [again]);
+      expect(down.body.update.plan.night).toEqual({
+        sleepEventId: again.id,
+        startedAt: utc("03:20", 1),
+      });
     });
 
     it("keeps a nap a nap when the model moves the bedtime later, until that bedtime comes", async () => {
