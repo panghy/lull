@@ -179,4 +179,21 @@ final class IPadUITests: XCTestCase {
         XCTAssertGreaterThan(asleep.frame.minX, headline.frame.minX + 100, "the buttons are to the right of the status")
         _ = status
     }
+
+    /// The glance panel has Home's pair while asleep (Stirring and Awake) and Stirring opens the stir card.
+    @MainActor func testTheGlanceHasStirringAndAwakeWhileAsleep() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["btn.asleep"].tap(); app.buttons["confirm.asleep"].tap()
+        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 8))
+        app.buttons["tab.chat"].tap()
+        let stirring = app.buttons["glance.stirring"]
+        XCTAssertTrue(stirring.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["glance.awake"].exists)
+        // wait out the 15 s lock after the sleep change, like the Home buttons
+        let deadline = Date().addingTimeInterval(16)
+        while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
+        stirring.tap()
+        XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5), "the stirring card opens from the glance")
+    }
 }

@@ -7,6 +7,7 @@ struct PadChatPage<Chat: View>: View {
     var openAsleep: () -> Void
     var openAwake: () -> Void
     var openFeed: () -> Void
+    var openStir: () -> Void
     @ViewBuilder var chat: () -> Chat
     @Environment(\.layoutMode) private var mode
 
@@ -17,7 +18,7 @@ struct PadChatPage<Chat: View>: View {
             chat().frame(maxWidth: layout == .plain ? .infinity : PadChat.columnWidth).frame(maxWidth: .infinity)
             if layout == .columnWithGlance {
                 Rectangle().fill(Theme.line).frame(width: 1)
-                TodayGlance(store: store, openAsleep: openAsleep, openAwake: openAwake, openFeed: openFeed)
+                TodayGlance(store: store, openAsleep: openAsleep, openAwake: openAwake, openFeed: openFeed, openStir: openStir)
                     .frame(width: PadChat.glanceWidth)
             }
         }
@@ -30,6 +31,7 @@ struct TodayGlance: View {
     var openAsleep: () -> Void
     var openAwake: () -> Void
     var openFeed: () -> Void
+    var openStir: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { _ in
@@ -53,14 +55,17 @@ struct TodayGlance: View {
                             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.statusCard))
                             .accessibilityLabel(HomeModel.spoken(headline))
                     }
+                    // the same buttons as Home, locked the same way while the plan for a sleep change is on its way
+                    let locked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)
                     GlassEffectContainer(spacing: 12) {
                         HStack(spacing: 12) {
                             switch h.phase {
                             case .awake:
-                                GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, id: "glance.asleep") { Haptics.tap(); openAsleep() }
+                                GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: locked, id: "glance.asleep") { Haptics.tap(); openAsleep() }
                                 GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "glance.feeding") { Haptics.tap(); openFeed() }
                             case .asleep, .stirring:
-                                GlassActionButton(title: "Awake", action: .awake, phase: h.phase, id: "glance.awake") { Haptics.tap(); openAwake() }
+                                GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: locked, id: "glance.stirring") { Haptics.tap(); openStir() }
+                                GlassActionButton(title: "Awake", action: .awake, phase: h.phase, locked: locked, id: "glance.awake") { Haptics.tap(); openAwake() }
                             }
                         }
                     }
