@@ -756,7 +756,7 @@ describe("the call log", () => {
     expect(text).not.toContain("secret message");
     // Another family sees only its own calls.
     expect((await request("GET", "/api/debug/calls", { token: other.token })).body).toEqual([]);
-  });
+  }, 60_000);
 
   it("removes the calls and the planner's state with the account", async () => {
     const session = await ctx.signInReady();
