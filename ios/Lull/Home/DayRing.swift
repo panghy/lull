@@ -67,11 +67,12 @@ struct DayRingModel: Equatable {
             if let gr = h.sleepRow?.gradient, let o = gr.canWakeFrom, let c = gr.mustWakeBy ?? gr.shouldWakeBy {
                 windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
             }
-            if g.isNight, let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }), let gr = bed.gradient, let o = gr.canWakeFrom, o > g.start,
-               let c = gr.mustWakeBy ?? gr.shouldWakeBy, windows.isEmpty {
-                windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))   // the morning window
-            }
             if !g.isNight, let next = h.upcoming.first(where: { $0.isSleep && $0.id != h.sleepRow?.id }), let w = putDown(next.gradient) { windows.append(w) }
+        }
+        // by night the morning window is shown whatever the baby is doing (awake at 3 AM too)
+        if g.isNight, !windows.contains(where: { $0.kind == .wake }), let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }),
+           let gr = bed.gradient, let o = gr.canWakeFrom, o > g.start, let c = gr.mustWakeBy ?? gr.shouldWakeBy {
+            windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
         }
 
         // one mark for every feed except the one running: that one is the mint arc and the ring around the now marker
@@ -82,8 +83,11 @@ struct DayRingModel: Equatable {
         var labels: [Label] = []
         for p in planned { labels.append(Label(time: p.start, text: "~" + Fmt.clock(p.start, calendar: calendar), style: .planned)) }
         for e in sleepEvents {
-            if e.end == nil { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open)) }
-            else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
+            if e.end == nil {
+                // by night an open sleep that began just after the ring's start would sit on the start anchor's time
+                if g.isNight && DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { continue }
+                labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open))
+            } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
         }
         let shown = Set(RingLabels.visible(labels.map(\.time)))
         labels = labels.filter { shown.contains($0.time) }.sorted { $0.time < $1.time }
@@ -127,6 +131,7 @@ struct DayRing: View {
             [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius), (l.point(nowA, radius: l.radius), l.nowHaloRadius)]
             + m.feeds.map { (l.point(ang($0.at), radius: l.radius), l.feedBadgeRadius) }
 
+        let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
             // 1, 2: the track and the part already passed
             L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
@@ -164,22 +169,22 @@ struct DayRing: View {
                              style: StrokeStyle(lineWidth: l.pillWidth, lineCap: .round))
                 }
             }
+            // the running feed's arc, far cap centred on now: in the layer so the halo cut-out leaves a clean dark ring around the marker
+            if let rf = m.runningFeed, rf.start <= m.now {
+                L.stroke(l.cappedArc(from: ang(rf.start), to: .degrees(nowA.degrees + capD(l.runningFeedWidth).degrees), width: l.runningFeedWidth),
+                         with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
+            }
             // the badges and the now halo are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
             for (c, r) in badgePoints { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
         }
 
-        // 10: one mark for every feed; the running feed's arc above them, its far cap centred on now
+        // 10: one mark for every feed
         for f in m.feeds {
             let c = l.point(ang(f.at), radius: l.radius)
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - l.feedBadgeRadius, y: c.y - l.feedBadgeRadius, width: 2 * l.feedBadgeRadius, height: 2 * l.feedBadgeRadius)),
                        with: .color(p.mint), lineWidth: 1.3 * u)
             ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(p.mint), style: StrokeStyle(lineWidth: 1.3 * u, lineCap: .round, lineJoin: .round))
-        }
-        let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
-        if let rf = m.runningFeed, rf.start <= m.now {
-            ctx.stroke(l.cappedArc(from: ang(rf.start), to: .degrees(nowA.degrees + capD(l.runningFeedWidth).degrees), width: l.runningFeedWidth),
-                       with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
         }
 
         // labels follow the ring: turned to the tangent, flipped on the lower half
@@ -252,6 +257,7 @@ struct PlanningLightView: View {
         case .none: EmptyView()
         case .label:
             Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(palette.dim)
+                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: l.boxSize.width * 0.5)
                 .position(l.point(.degrees(90), radius: l.radius - 4 * l.u))
                 .frame(width: l.boxSize.width, height: l.boxSize.height)
                 .accessibilityIdentifier("updating")

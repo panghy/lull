@@ -5,6 +5,8 @@ struct ZoneBarView: View {
     let bar: ZoneBarModel
     let now: Date
     var calendar: Calendar = .current
+    /// By night the bar wears the night palette (darker, less saturated) instead of being dimmed after the fact.
+    var night = false
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
@@ -19,7 +21,7 @@ struct ZoneBarView: View {
             GeometryReader { g in
                 let w = g.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(LinearGradient(colors: [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
+                    Capsule().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
                     // ticks and labels share the same fixed places; the knob moves between them by time
                     ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in
