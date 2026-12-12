@@ -222,6 +222,33 @@ describe("GET /api/models", () => {
     ]);
   });
 
+  it("does not offer a recommended model that OpenRouter no longer lists", async () => {
+    // Review of #26, N1.
+    const session = await ctx.signIn();
+    await models(session.token);
+    ctx.openrouter.models = ctx.openrouter.models.filter((m) => m.id !== "openai/gpt-6.1-sol");
+    await ctx.advance(25 * 3_600_000);
+
+    const res = await models(session.token);
+
+    expect(ids(res)).toEqual([
+      "anthropic/claude-sonnet-5.5",
+      "google/gemini-3.8-flash",
+      "test/must-reason",
+    ]);
+  });
+
+  it("ignores a query value it does not know", async () => {
+    // Review of #26, N3: the app may add one later.
+    const session = await ctx.signIn();
+    moreModels();
+
+    const res = await models(session.token, "?q=opus&limit=20&v=3");
+
+    expect(res.status).toBe(200);
+    expect(ids(res)).toEqual(["anthropic/claude-opus-5"]);
+  });
+
   it("still answers with yesterday's copy when OpenRouter is down", async () => {
     const session = await ctx.signIn();
     moreModels();

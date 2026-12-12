@@ -203,6 +203,61 @@ describe("settings", () => {
     expect((await get(session.token)).body.reasoning).toBe("medium");
   });
 
+  it("lets a family send the model it already has again, with a reasoning level", async () => {
+    // Review of #26, N2: onboarding sends both. The family's model has no tools.
+    const session = await ctx.signIn();
+    await get(session.token);
+    await ctx.db
+      .update(family)
+      .set({ model: "test/no-tools" })
+      .where(eq(family.id, session.family.id));
+
+    const res = await patch(session.token, { model: "test/no-tools", reasoning: "high" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      model: "test/no-tools",
+      reasoning: "high",
+      toolSupport: false,
+    });
+    // Another model without tools is still refused.
+    ctx.openrouter.models.push({ id: "test/no-tools-2", tools: false });
+    await ctx.advance(25 * 3_600_000);
+    expect((await patch(session.token, { model: "test/no-tools-2" })).status).toBe(400);
+  });
+
+  it("refuses a model that OpenRouter no longer lists, recommended or not", async () => {
+    // Review of #26, N1: its old row is still in the table.
+    const session = await ctx.signIn();
+    ctx.openrouter.models.push({ id: "mistral/mistral-large", name: "Mistral: Mistral Large" });
+    await get(session.token);
+    ctx.openrouter.models = ctx.openrouter.models.filter(
+      (m) => m.id !== "openai/gpt-6.1-sol" && m.id !== "mistral/mistral-large",
+    );
+    await ctx.advance(25 * 3_600_000);
+
+    for (const model of ["openai/gpt-6.1-sol", "mistral/mistral-large"]) {
+      const res = await patch(session.token, { model });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("unknown_model");
+    }
+    expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.5");
+  });
+
+  it("keeps a family's saved choice working after OpenRouter drops that model", async () => {
+    const session = await ctx.signIn();
+    await patch(session.token, { model: "openai/gpt-6.1-sol" });
+    ctx.openrouter.models = ctx.openrouter.models.filter((m) => m.id !== "openai/gpt-6.1-sol");
+    await ctx.advance(25 * 3_600_000);
+
+    // Settings still open, the reasoning level can change, and the same model can be sent again.
+    expect((await get(session.token)).body.model).toBe("openai/gpt-6.1-sol");
+    expect((await patch(session.token, { reasoning: "low" })).status).toBe(200);
+    const again = await patch(session.token, { model: "openai/gpt-6.1-sol", reasoning: "high" });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ model: "openai/gpt-6.1-sol", reasoning: "high" });
+  });
+
   it("still shows the warning for a family that chose such a model before", async () => {
     const session = await ctx.signIn();
     await get(session.token);
