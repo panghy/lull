@@ -13,6 +13,12 @@ enum Fmt {
         let h12 = h % 12 == 0 ? 12 : h % 12
         return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
     }
+    /// A time in a sentence (the Home headline): "5:25pm" on a 12-hour phone, "17:25" on a 24-hour one.
+    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String {
+        if phoneUses24h { return clock(d, calendar: calendar) }
+        let h = calendar.component(.hour, from: d)
+        return clock(d, calendar: calendar) + (h < 12 ? "am" : "pm")
+    }
     /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
     struct ZoneClock: Equatable {
         var main: String
