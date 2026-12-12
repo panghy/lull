@@ -328,6 +328,7 @@ describe("the safety filter with the baby's name", () => {
     ["Will", "Lay the blanket aside and it will be fine on the side."],
     ["May", "Put the monitor on; you may see a roll, face-down for a moment."],
     ["Art", "Place the art prone on the shelf."],
+    ["WILL", "Put the toys away; she will sleep better, prone to waking as she is."],
   ])("for %s does not take the everyday word for the name: %s", (name, text) => {
     expect(unsafeAdvice(text, name)).toBeUndefined();
   });
@@ -338,6 +339,11 @@ describe("the safety filter with the baby's name", () => {
     // A name the parent typed without a capital is found as typed, and with its capital.
     ["mila", "Lay mila face-down."],
     ["mila", "Lay Mila face-down."],
+    // A name typed in capitals is also found the way it is usually written (review of #25, O4).
+    ["MILA", "Lay MILA face-down."],
+    ["MILA", "Lay Mila face-down."],
+    ["MARY JANE", "Place Mary Jane prone."],
+    ["İPEK", "Lay İpek face-down."],
     // Names whose capital is not a plain letter away.
     ["İpek", "Lay İpek face-down."],
     ["İpek", "İpek can sleep with İpek's pillow."],

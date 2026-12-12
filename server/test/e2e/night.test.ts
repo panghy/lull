@@ -49,12 +49,10 @@ describe("plan.night", () => {
         reply("Bedtime around 7:15."),
       ),
     );
-    const first = await push(token, [
-      event("sleep", at("19:30", -1), {}, at("07:00")),
-      event("sleep", at("15:10"), {}, at("16:30")),
-    ]);
+    const nap = event("sleep", at("15:10"), {}, at("16:30"));
+    const first = await push(token, [event("sleep", at("19:30", -1), {}, at("07:00")), nap]);
     expect(first.body.update.plan.status).toBe("fresh");
-    return { token, first };
+    return { token, first, nap };
   }
   /** The parent logs "asleep" at a time of the evening; the model says nothing about the plan. */
   async function asleepAt(token: string, time: string) {
@@ -133,6 +131,36 @@ describe("plan.night", () => {
       ctx.setNow(utc("18:55"));
       ctx.openrouter.script(say("Give it a few minutes."));
       const stir = await push(token, [event("stir", at("18:55"), { level: "stirring" })]);
+      expect(stir.body.update.plan.night).toBeNull();
+    });
+
+    it("keeps the day for a false start, whatever the order of the rows the model sends", async () => {
+      // Review of #25, S2. The row of the afternoon nap is listed after the row of the
+      // 18:50 sleep, and both are tied to a nap row.
+      const { token, nap } = await afternoon();
+      ctx.setNow(utc("18:50"));
+      const sleep = event("sleep", at("18:50"), {});
+      ctx.openrouter.script(
+        calls(
+          plan([
+            row("nap-5", "nap", at("18:50"), at("18:50"), at("18:50"), "A false start.", {
+              sleepEventId: sleep.id,
+            }),
+            row("nap-3", "nap", at("15:00"), at("15:10"), at("15:20"), "The afternoon nap.", {
+              sleepEventId: nap.id,
+            }),
+            row("bedtime", "bedtime", at("19:30"), at("19:40"), at("20:00"), "A little later."),
+          ]),
+          reply("A false start. Bedtime around 7:40."),
+        ),
+      );
+
+      const res = await push(token, [sleep]);
+      expect(res.body.update.plan.night).toBeNull();
+
+      ctx.setNow(utc("19:00"));
+      ctx.openrouter.script(say("Still settling."));
+      const stir = await push(token, [event("stir", at("19:00"), { level: "stirring" })]);
       expect(stir.body.update.plan.night).toBeNull();
     });
 
@@ -231,6 +259,57 @@ describe("plan.night", () => {
 
       const res = await push(token, [sleep]);
 
+      expect(res.body.update.plan.night).toEqual({
+        sleepEventId: sleep.id,
+        startedAt: utc("20:45"),
+      });
+    });
+
+    it.each([
+      ["the model is down", () => (ctx.openrouter.respond = () => ({ fail: 503 }))],
+      ["the model answers in text only", () => ctx.openrouter.script(say("Asleep since 8:45."))],
+    ])("opens the night under a plan of the day before when %s", async (_what, model) => {
+      // Review of #25, S1: the last plan is from yesterday afternoon, and nothing was logged
+      // since. Its bedtime row is not for this evening, so the 6:30 PM rule decides.
+      const { token } = await afternoon();
+      ctx.setNow(utc("22:20", 1));
+      const sleep = event("sleep", at("20:45", 1), {});
+      model();
+
+      const res = await push(token, [sleep]);
+
+      expect(res.body.update.plan.night).toEqual({
+        sleepEventId: sleep.id,
+        startedAt: utc("20:45", 1),
+      });
+    });
+
+    it("opens the night under a first plan that holds tomorrow's bedtime only", async () => {
+      // Review of #25, S1: the first plan of an account, made at 22:20 with the baby asleep.
+      const session = await ctx.signInReady();
+      const token = session.token as string;
+      ctx.setNow(utc("22:20"));
+      const sleep = event("sleep", at("20:45"), {});
+      ctx.openrouter.script(
+        calls(
+          plan([
+            row("nap-1", "nap", at("08:00", 1), at("08:15", 1), at("08:30", 1), "First nap."),
+            row("nap-2", "nap", at("10:45", 1), at("11:00", 1), at("11:15", 1), "Second nap."),
+            row("nap-3", "nap", at("13:45", 1), at("14:00", 1), at("14:15", 1), "Third nap."),
+            row("nap-4", "nap", at("16:30", 1), at("16:45", 1), at("17:00", 1), "A catnap."),
+            row("bedtime", "bedtime", at("19:00", 1), at("19:15", 1), at("19:40", 1), "Bedtime."),
+          ]),
+          reply("Sleep well. Tomorrow starts around 7:00."),
+        ),
+      );
+
+      const res = await push(token, [
+        event("sleep", at("19:30", -1), {}, at("07:00")),
+        event("sleep", at("15:10"), {}, at("16:30")),
+        sleep,
+      ]);
+
+      expect(res.body.update.plan.status).toBe("fresh");
       expect(res.body.update.plan.night).toEqual({
         sleepEventId: sleep.id,
         startedAt: utc("20:45"),
@@ -528,6 +607,48 @@ describe("plan.night", () => {
       const up = await push(token, [ended(sleep, at("06:20", 1))]);
 
       expect(up.body.update.plan.night).toEqual({ ...night, endedAt: utc("06:20", 1) });
+    });
+  });
+
+  describe("a wake-up that is corrected", () => {
+    const DAY = [
+      row("nap-1", "nap", at("07:00", 1), at("07:15", 1), at("07:30", 1), "First nap."),
+      row("nap-2", "nap", at("09:45", 1), at("10:00", 1), at("10:15", 1), "Second nap."),
+      row("nap-3", "nap", at("12:45", 1), at("13:00", 1), at("13:15", 1), "Third nap."),
+      row("nap-4", "nap", at("15:45", 1), at("16:00", 1), at("16:15", 1), "A catnap."),
+      row("bedtime", "bedtime", at("18:45", 1), at("19:00", 1), at("19:20", 1), "Bedtime."),
+    ];
+
+    it("brings the night back when the wake-up is undone, though the day is planned", async () => {
+      // Review of #25, O1.
+      const { token } = await afternoon();
+      const { sleep, night } = await asleepAt(token, "19:05");
+      ctx.setNow(utc("05:30", 1));
+      ctx.openrouter.script(calls(plan(DAY), reply("Good morning.")));
+      const up = await push(token, [ended(sleep, at("05:30", 1))]);
+      expect(up.body.update.plan.night).toMatchObject({ endedAt: utc("05:30", 1) });
+
+      // 5:33: that was a mistake; the sleep goes on.
+      ctx.setNow(utc("05:33", 1));
+      ctx.openrouter.script(say("Still asleep."));
+      const undone = await push(token, [{ ...sleep, endAt: null }]);
+
+      expect(undone.body.update.plan.night).toEqual(night);
+    });
+
+    it("corrects the end of the night when the parent edits the wake-up", async () => {
+      // Review of #25, O3.
+      const { token } = await afternoon();
+      const { sleep, night } = await asleepAt(token, "19:05");
+      ctx.setNow(utc("06:40", 1));
+      ctx.openrouter.script(calls(plan(DAY), reply("Good morning.")));
+      await push(token, [ended(sleep, at("06:40", 1))]);
+
+      ctx.setNow(utc("06:50", 1));
+      ctx.openrouter.script(say("Noted: awake at 6:10."));
+      const edited = await push(token, [ended(sleep, at("06:10", 1))]);
+
+      expect(edited.body.update.plan.night).toEqual({ ...night, endedAt: utc("06:10", 1) });
     });
   });
 
