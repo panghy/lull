@@ -190,6 +190,24 @@ describe("the copy of OpenRouter's model list", () => {
     expect(await times()).toEqual([later(DAY + 60_000).toISOString()]);
   });
 
+  it("logs why a copy could not be written in a few words, not the whole statement", async () => {
+    // Review of #26, N7. The same id twice: Postgres refuses the write.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const twice = [...list(40), ...list(1)];
+
+    await expect(refreshModelsIfStale(db, openrouter(twice), T0)).resolves.toBeUndefined();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = warn.mock.calls[0]!.map(String).join(" ");
+    expect(logged).toContain("the copy of the OpenRouter model list could not be written");
+    expect(logged).not.toMatch(/insert into/i);
+    expect(logged).not.toContain("p/m-000");
+    expect(logged.length).toBeLessThan(300);
+    // The cause is there.
+    expect(logged).toMatch(/a second time|duplicate|ON CONFLICT/i);
+    warn.mockRestore();
+  });
+
   it("does not fetch or write again while the copy is fresh", async () => {
     await refreshModelsIfStale(db, openrouter(list()), T0);
     const asked = vi.fn(async () => list(3));

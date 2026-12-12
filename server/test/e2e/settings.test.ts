@@ -36,6 +36,7 @@ describe("settings", () => {
       reasoning: "medium",
       todayCostUsd: 0,
       toolSupport: true,
+      modelListed: true,
       shortlist: SHORTLIST,
     });
     // No key: nothing to ask OpenRouter about.
@@ -251,11 +252,43 @@ describe("settings", () => {
     await ctx.advance(25 * 3_600_000);
 
     // Settings still open, the reasoning level can change, and the same model can be sent again.
-    expect((await get(session.token)).body.model).toBe("openai/gpt-6.1-sol");
+    const settings = (await get(session.token)).body;
+    expect(settings.model).toBe("openai/gpt-6.1-sol");
+    // Review of #26, N5: the app is told at once, not by the next failed plan. The old row
+    // said the model has tools; a model that is gone cannot plan.
+    expect(settings).toMatchObject({ modelListed: false, toolSupport: false });
+    // N6: the dropped model is not among the recommended ones any more.
+    expect(settings.shortlist).toEqual(SHORTLIST.filter((m) => m.id !== "openai/gpt-6.1-sol"));
     expect((await patch(session.token, { reasoning: "low" })).status).toBe(200);
     const again = await patch(session.token, { model: "openai/gpt-6.1-sol", reasoning: "high" });
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ model: "openai/gpt-6.1-sol", reasoning: "high" });
+  });
+
+  it("says whether OpenRouter lists the family's model", async () => {
+    const session = await ctx.signIn();
+
+    expect((await get(session.token)).body).toMatchObject({ modelListed: true, toolSupport: true });
+    await ctx.db
+      .update(family)
+      .set({ model: "test/no-tools" })
+      .where(eq(family.id, session.family.id));
+    // Listed, but without tools.
+    expect((await get(session.token)).body).toMatchObject({
+      modelListed: true,
+      toolSupport: false,
+    });
+  });
+
+  it("leaves both out, and keeps the three recommended models, while it has no copy of the list", async () => {
+    const session = await ctx.signIn();
+    ctx.openrouter.lookupsFail = "network";
+
+    const res = await get(session.token);
+
+    expect(res.body.modelListed).toBeUndefined();
+    expect(res.body.toolSupport).toBeUndefined();
+    expect(res.body.shortlist).toEqual(SHORTLIST);
   });
 
   it("still shows the warning for a family that chose such a model before", async () => {
