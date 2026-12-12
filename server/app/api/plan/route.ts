@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { json, parse, readJson } from "@/lib/http";
 import { currentUpdate, replanNow } from "@/lib/planner";
@@ -10,17 +11,23 @@ export const maxDuration = 60;
 const bodySchema = z.strictObject({ reason: z.enum(["onboarding", "manual"]).optional() });
 
 /** The current plan, status line, decision and question. */
-export const GET = authedRoute(async (_request, { session }) => {
-  return json(await currentUpdate(session.familyId, session.deviceId, session.deviceHeader));
+export const GET = authedRoute(async (_request, { db, session }) => {
+  const babyRow = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
+  return json(await currentUpdate(session.familyId, babyRow.id, session.deviceId, session.deviceHeader));
 });
 
 /** Makes a plan now, without the debounce: the first plan of onboarding, or on request. */
-export const POST = authedRoute(async (request, { session }) => {
+export const POST = authedRoute(async (request, { db, session }) => {
   const text = await request.clone().text();
   const body = parse(bodySchema, text.trim() === "" ? {} : await readJson(request));
+  const babyRow = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
   return json(
     await replanNow(
       session.familyId,
+      babyRow.id,
       session.deviceId,
       session.memberId,
       body.reason ?? "manual",

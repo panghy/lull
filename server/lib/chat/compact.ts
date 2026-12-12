@@ -2,7 +2,10 @@
  * Keeps the conversation small (spec 5.7 "Context size"): the model sees the last 40 turns
  * word for word, and older turns as a rolling summary made by one extra model call.
  */
-import { findBaby, findFamily } from "../account";
+import { eq } from "drizzle-orm";
+
+import { findBabyById } from "../account";
+import { family as familyTable } from "../db/schema";
 import { getDeps } from "../deps";
 import { logCall } from "../llm/calls";
 import { defaultModel } from "../llm/models";
@@ -20,10 +23,16 @@ const MAX_INPUT_CHARS = 60_000;
  * Folds the oldest turns into the summary once more than 50 turns are waiting. Returns true
  * when a summary was saved. A failed call changes nothing; the next turn tries again.
  */
-export async function compactIfNeeded(familyId: string): Promise<boolean> {
+export async function compactIfNeeded(familyId: string, babyId: string): Promise<boolean> {
   const { db, openrouter, now } = getDeps();
-  const family = await findFamily(db, familyId);
-  const baby = await findBaby(db, familyId);
+  const [family] = await db
+    .select()
+    .from(familyTable)
+    .where(eq(familyTable.id, familyId))
+    .limit(1);
+  if (!family) return false;
+  const baby = await findBabyById(db, familyId, babyId);
+  if (!baby) return false;
   const state = await readState(db, baby.id);
   const turns = splitTurns(await rowsAfter(db, baby.id, state?.summaryThroughSeq ?? 0));
   if (turns.length <= VERBATIM_TURNS + COMPACT_SLACK_TURNS) return false;

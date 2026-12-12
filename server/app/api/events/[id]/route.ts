@@ -1,5 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
+import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
 import { event } from "@/lib/db/schema";
@@ -27,6 +28,7 @@ function eventId(params: Params): string {
 /** The answer to an edit or a delete: the event, and the plan after the change. */
 async function answer(
   session: { familyId: string; deviceId: string; memberId: string; deviceHeader?: string },
+  babyId: string,
   beforeRev: number | null,
   row: EventRow,
   change: "updated" | "deleted",
@@ -45,6 +47,7 @@ async function answer(
   }
   const update = await planAfterEventsSafely(
     session.familyId,
+    babyId,
     session.deviceId,
     session.memberId,
     changed ? [{ event: row, change }] : [],
@@ -54,11 +57,11 @@ async function answer(
 }
 
 /** The stored event's revision before the change, or null when there is no such event. */
-async function currentRev(db: Db, id: string): Promise<number | null> {
+async function currentRev(db: Db, babyId: string, id: string): Promise<number | null> {
   const [row] = await db
     .select({ rev: event.rev })
     .from(event)
-    .where(eq(event.id, id))
+    .where(and(eq(event.id, id), eq(event.babyId, babyId)))
     .limit(1);
   return row?.rev ?? null;
 }
@@ -68,8 +71,18 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
   const id = eventId(params);
   const patch = parseEventPatch(await readJson(request));
   if (!patch.ok) throw badRequest(patch.message);
-  const before = await currentRev(db, id);
-  return answer(session, before, await patchEvent(db, session, id, patch.value, now), "updated");
+  const babyRow = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
+  const before = await currentRev(db, babyRow.id, id);
+  return answer(
+    session,
+    babyRow.id,
+    before,
+    await patchEvent(db, { ...session, babyId: babyRow.id }, id, patch.value, now),
+    "updated",
+  );
 });
 
 /**
@@ -84,6 +97,16 @@ export const DELETE = authedRoute<Params>(async (request, { db, session, now }, 
   if (raw !== undefined && !clientTime) {
     throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
   }
-  const before = await currentRev(db, id);
-  return answer(session, before, await deleteEvent(db, session, id, clientTime, now), "deleted");
+  const babyRow = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
+  const before = await currentRev(db, babyRow.id, id);
+  return answer(
+    session,
+    babyRow.id,
+    before,
+    await deleteEvent(db, { ...session, babyId: babyRow.id }, id, clientTime, now),
+    "deleted",
+  );
 });

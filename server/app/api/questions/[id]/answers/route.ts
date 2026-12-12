@@ -1,3 +1,4 @@
+import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { parseEventId } from "@/lib/events/validation";
 import { json, notFound, parse, readJson } from "@/lib/http";
@@ -9,13 +10,18 @@ export const maxDuration = 60;
 type Params = { id: string };
 
 /** Answers or skips items of a question set. Items left out stay open. */
-export const POST = authedRoute<Params>(async (request, { session }, params) => {
+export const POST = authedRoute<Params>(async (request, { db, session }, params) => {
   const id = parseEventId(params.id);
   if (!id) throw notFound("There is no such question.");
   const { answers } = parse(answersBodySchema, await readJson(request));
+  const baby = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
   return json(
     await answerQuestion(
       session.familyId,
+      baby.id,
       session.deviceId,
       session.memberId,
       id,
