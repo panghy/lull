@@ -485,10 +485,12 @@ plans of the day, until the next night opens.
 2. It ties a sleep to a nap row: that sleep is a nap or a false start. The night does not
    open, an open night that began with this sleep is dropped (`null`), and the clock rule
    does not make it the night later. Every sleep it tied to a nap row is remembered for a
-   day, so the order of the rows in a plan does not matter. One exception: a sleep that has
-   run into the night (see the table) is the night whatever row it is tied to, because the
-   model keeps the row of a sleep in progress. To keep such a sleep a nap the model moves the
-   bedtime row later.
+   day, so the order of the rows in a plan does not matter. A sleep the plan ties to a nap
+   row is that nap until the row's wake time: `shouldWakeBy`, else `mustWakeBy`, else 65
+   minutes after its `likely`. After that, a sleep that has run into the night (see the
+   table) is the night whatever row it is tied to, because the model keeps the row of a
+   sleep in progress. To keep such a sleep a nap the model gives the nap row a later wake
+   time, or moves the bedtime row later.
 3. It sets `canWakeFrom` on the bedtime row: the time from which a wake-up is the morning.
 
 The trigger of an evening sleep asks the model which it is, and the prompt has the rule,
@@ -500,13 +502,14 @@ outage. The app uses the same rule as its own fallback while it has no plan.
 | | Rule |
 |---|---|
 | Opens the night | A sleep that starts before 5:00 in the morning, or at 20:00 or later, whatever the plan holds. Or, with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before that row's `likely` or later (there is no upper limit in the evening). Or, without one, a sleep that starts at 18:30 or later. A bedtime row is for this evening when its `likely` lies between noon of the day the sleep starts and 5:00 the next morning; a plan of the day before, or one that holds tomorrow's bedtime only, has none. The plan is the one that was in force when the sleep began, and the sleep is judged by this line once: a "no" is remembered for a day, like the model's "this is a nap". A bedtime row that is tied to the sleep itself and does not lie after its start is not counted (the model's tie can move a row onto the sleep). |
-| Runs into the night | A sleep that began from noon on and has been going for 20 minutes or more is the night once bedtime has come, whatever the model called it and whatever row it is tied to. Bedtime is the `likely` of the first bedtime row that lies at or after the start of the sleep and less than 14 hours after it: the bedtime itself, not 75 minutes before it. While that row is still ahead a sleep that began before 20:00 is not the night, however late the row is. A plan without such a row takes 20:00 of the day the sleep began. From then on the sleep is the night for as long as it goes on: the hour is not asked again (no flip to the day at 5:30), and only a wake-up ends a night. A sleep that has been going for 24 hours no longer counts. The plan is the one in force now, so a bedtime the model moves later keeps a nap a nap; when that plan has no such row, the plan before it counts. The night began with that sleep: `startedAt` is its start. |
-| A sleep nobody looked at | The last sleep has ended, and no read and no event came while it was going (or it was logged after the fact). It is judged then, if it lasted 20 minutes or more and began less than 24 hours ago. It opens the night when "Opens the night" holds for its start and was not answered before. It also opens the night when it began from noon on and ended at or after the close time (it was going when bedtime came, and lasted until the morning), whatever it was called when it began. The lines below then apply at once: a wake-up in the morning closes that night, and the trigger calls it the morning wake-up. |
+| Runs into the night | A sleep that began from noon on and has been going for 20 minutes or more is the night once bedtime has come, whatever the model called it and whatever row it is tied to (but see the nap row's wake time above). Bedtime is the `likely` of the first bedtime row that lies at or after the start of the sleep and less than 14 hours after it: the bedtime itself, not 75 minutes before it. While that row is still ahead a sleep that began before 20:00 is not the night, however late the row is. A plan without such a row takes 20:00 of the day the sleep began. From then on the sleep is the night for as long as it goes on: the hour is not asked again (no flip to the day at 5:30), and only a wake-up ends a night. A sleep that has been going for 24 hours no longer counts. The plan is the one in force now, so a bedtime the model moves later keeps a nap a nap; when that plan has no such row, the plan before it counts. The night began with that sleep: `startedAt` is its start. A bedtime row keeps its planned time when the model ties a sleep to it that began up to 14 hours earlier, so an afternoon sleep tied to the bedtime row becomes the night at the planned bedtime. |
+| A sleep nobody looked at | The last sleep has ended, and no read and no event came while it was going (or it was logged after the fact). It is judged then, if it lasted 20 minutes or more and began less than 24 hours ago. It opens the night when "Opens the night" holds for its start and was not answered before. It also opens the night when it was going at bedtime: "Runs into the night" with the end of the sleep for the time, and no limit of 24 hours. A sleep the plan ties to a nap row is left a nap when it ended at or before that row's wake time. So asleep 17:40 and up at 3:00 with nobody looking is a night that is still open at 3:00. The lines below then apply at once: a wake-up in the morning closes that night, and the trigger calls it the morning wake-up. |
 | Close time | `canWakeFrom` of the bedtime row, when it lies within 18 hours after the start of the night. Else 5:00 in the morning after the night began. |
 | Does not close | A sleep of the night that ends before the close time. The night stays open while the baby is awake, and the next sleep is the same night. |
 | Closes | A sleep of the night that ends at or after the close time: `endedAt` is that end. Also: the baby woke before the close time and is still up when it comes; `endedAt` is then the earlier wake-up. |
 | No night after all | The first sleep ended in under 20 minutes, or was deleted: `night` goes back to `null`. |
-| A corrected wake-up | The wake-up that closed the night is undone (the sleep goes on): the night is open again, with the `sleepEventId` and `startedAt` it had. The wake-up is edited: `endedAt` follows it. |
+| A wake-up that is never logged | 18 hours after the night began it is closed (the app stops showing a night then): `endedAt` is the close time. The sleep that was left open in the log does not open a night again. When the parent logs the wake-up later, `endedAt` follows it. |
+| A corrected wake-up | The wake-up that closed the night is undone (the sleep goes on) within 18 hours of the start of the night: the night is open again, with the `sleepEventId` and `startedAt` it had. The wake-up is edited: `endedAt` follows it. |
 
 All times are local to the family's time zone. Three things for the app:
 
@@ -515,7 +518,8 @@ All times are local to the family's time zone. Three things for the app:
    reads the app applies those two lines to its own clock.
 2. A change of the night alone saves a new plan (the same rows, a new `id`), also on a read.
    While a planner call is running a read saves nothing: its answer has the night as it is
-   now under the `id` of the plan in force, and that call or the next read saves it.
+   now under the `id` of the plan in force, and that call or the next read saves it. This
+   holds also for a call that began after the read loaded its data.
 3. An early wake-up before the close time keeps the night view. The model can end the night
    by moving `canWakeFrom` to the wake-up; the trigger tells it so when the wake-up is within
    three hours of the close time.
