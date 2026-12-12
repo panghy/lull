@@ -182,7 +182,7 @@ extension HomeModel {
 
     /// A specific status line from the plan, for example "Wake by 1:10."
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
-        func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
+        func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
         if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
         // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
@@ -199,7 +199,13 @@ extension HomeModel {
             }
             // the same time the chip says: the ideal put-down time
             let at = clock(next.gradient?.idealDown ?? next.likely)
-            return next.kind == PlanKind.nap ? "Next nap around \(at)." : "Bedtime around \(at)."
+            guard next.kind == PlanKind.nap else { return "Bedtime around \(at)." }
+            // how long the nap should be: ideal wake minus ideal down, to 5 minutes; left out when the plan does not say
+            if let g, let down = g.idealDown, let wake = g.shouldWakeBy, wake > down {
+                let minutes = Int((wake.timeIntervalSince(down) / 60 / 5).rounded()) * 5
+                if minutes > 0 { return "Next nap around \(at) for ~\(Self.durationText(TimeInterval(minutes * 60)).replacingOccurrences(of: "min", with: minutes < 60 ? "minutes" : "min"))." }
+            }
+            return "Next nap around \(at)."
         }
     }
 }

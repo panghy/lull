@@ -103,15 +103,15 @@ import UserNotifications
     // MARK: The status line
 
     func testAsleepInANapHeadlineIsJustTheWakeTime() {
-        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
     }
 
     func testAwakeHeadlineInTheWindowSaysWhenToPutHimDown() {
-        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .he)), "Put him down by 3:10.")
+        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .he)), "Put him down by 3:10pm.")
     }
 
     func testAwakeHeadlineFarFromTheNapSaysWhenItIs() {
-        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
+        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55pm for ~1 h 5 min.")
     }
 
     func testNoPlanNoHeadline() {
@@ -262,9 +262,9 @@ import UserNotifications
         p.rows.append(PlanRow(id: "m", kind: "nap", earliest: night(6, 30), likely: night(6, 45), latest: night(7, 0),
                               gradient: Gradient(canWakeFrom: night(6, 30), shouldWakeBy: night(6, 50), mustWakeBy: night(7, 10)), sleepEventId: "n"))
         let home = HomeModel.make(events: [nightSleep()], plan: p, now: night(2, 14), calendar: cal)
-        XCTAssertEqual(home.headline(now: night(2, 14), calendar: cal), "Before 5:00 it's still night.")
+        XCTAssertEqual(home.headline(now: night(2, 14), calendar: cal), "Before 5:00am it's still night.")
         XCTAssertEqual(home.zoneBarTitle(base: "Wake window"), "Morning window")
-        XCTAssertEqual(home.headline(now: night(6, 40), calendar: cal)?.hasPrefix("Before 6:30"), false)
+        XCTAssertEqual(home.headline(now: night(6, 40), calendar: cal)?.hasPrefix("Before 6:30am"), false)
     }
 
     func testADayWithAWakeUpIsNotNightAnyMore() {
@@ -412,11 +412,11 @@ import UserNotifications
 
     func testNapStatusLinesDoNotMentionBedtime() {
         // awake, a nap next
-        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
+        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55pm for ~1 h 5 min.")
         // awake, in the nap's window
-        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 3:10.")
+        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 3:10pm.")
         // asleep in a nap
-        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
     }
 
     func testStirringInANapSaysJustTheWakeTime() {
@@ -424,7 +424,7 @@ import UserNotifications
         let stir = EventDTO(id: "st", type: EventKind.stir, start: t(11, 45), end: nil, updatedAt: t(11, 45))
         let h = HomeModel.make(events: [sleep, stir], plan: plan(), now: t(11, 50), calendar: cal)
         XCTAssertEqual(h.phase, .stirring)
-        XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
+        XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
     }
 
     func testBedtimeIsNamedBeforeItsWindowAndThePutDownTimeInIt() {
@@ -433,9 +433,9 @@ import UserNotifications
         p.rows = p.rows.map { var r = $0; if r.kind == PlanKind.bedtime { r.gradient = g }; return r }
         let nap = EventDTO(id: "n2", type: EventKind.sleep, start: t(14, 55), end: t(15, 45), updatedAt: t(15, 45))
         let before = HomeModel.make(events: [nap], plan: p, now: t(17, 0), calendar: cal)
-        XCTAssertEqual(before.headline(now: t(17, 0), calendar: cal), "Bedtime around 6:55.", "the same time the chip says: the ideal put-down")
+        XCTAssertEqual(before.headline(now: t(17, 0), calendar: cal), "Bedtime around 6:55pm.", "the same time the chip says: the ideal put-down")
         let inWindow = HomeModel.make(events: [nap], plan: p, now: t(18, 40), calendar: cal)
-        XCTAssertEqual(inWindow.headline(now: t(18, 40), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 7:10.")
+        XCTAssertEqual(inWindow.headline(now: t(18, 40), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 7:10pm.")
     }
 
     func testAnUnknownWakeTimeHasNoHeadline() {
@@ -451,7 +451,7 @@ import UserNotifications
         let nap = ev("n2", t(14, 55), t(15, 45))
         let p = plan()
         let before = HomeModel.make(events: [nap], plan: p, now: t(17, 0), calendar: cal)
-        XCTAssertEqual(before.headline(now: t(17, 0), calendar: cal), "Bedtime around 7:00.")
+        XCTAssertEqual(before.headline(now: t(17, 0), calendar: cal), "Bedtime around 7:00pm.")
     }
 
     // MARK: With last night in the log (review of the follow-ups)
@@ -577,7 +577,7 @@ import UserNotifications
     func testChipAndHeadlineAgreeOnTheNapTime() {
         let h = awakeHome(now: t(13, 0))
         XCTAssertEqual(h.chip(now: t(13, 0), calendar: cal), "next nap about 2:55")
-        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
+        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal), "Next nap around 2:55pm for ~1 h 5 min.")
     }
 
     func testBedtimeIsNotCalledANextNap() {
@@ -701,5 +701,30 @@ import UserNotifications
         XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal))
         XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
         XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+    }
+
+    // MARK: Headline times: lower-case am/pm; a nap's length
+
+    func testHeadlineTimesAreLowerCaseAmPmOnA12HourPhoneAndPlainOnA24HourPhone() {
+        XCTAssertEqual(Fmt.headlineClock(t(17, 25), calendar: cal), "5:25pm")
+        XCTAssertEqual(Fmt.headlineClock(t(0, 5), calendar: cal), "12:05am")
+        XCTAssertEqual(Fmt.headlineClock(t(12, 0), calendar: cal), "12:00pm")
+        Fmt.use24hOverride = true
+        XCTAssertEqual(Fmt.headlineClock(t(17, 25), calendar: cal), "17:25")
+    }
+
+    func testTheNextNapHeadlineSaysHowLongTheNapShouldBe() {
+        func home(_ g: Gradient?, kind: String = PlanKind.nap) -> HomeModel {
+            let row = PlanRow(id: "r", kind: kind, earliest: t(17, 20), likely: t(17, 25), latest: t(17, 40), gradient: g)
+            return HomeModel.make(events: [], plan: PlanDTO(rows: [row], dayStart: t(7), createdAt: t(7)), now: t(16, 0), calendar: cal)
+        }
+        let ideal = Gradient(cueFrom: t(17, 5), idealDown: t(17, 25), mustDownBy: t(17, 40), canWakeFrom: t(17, 45), shouldWakeBy: t(17, 50), mustWakeBy: t(18, 5))
+        XCTAssertEqual(home(ideal).headline(now: t(16, 0), calendar: cal), "Next nap around 5:25pm for ~25 minutes.")
+        // rounded to 5 minutes, and an hour or more in the app's duration style
+        let long = Gradient(cueFrom: t(17, 5), idealDown: t(17, 25), mustDownBy: t(17, 40), canWakeFrom: t(18, 0), shouldWakeBy: t(18, 36), mustWakeBy: t(19, 0))
+        XCTAssertEqual(home(long).headline(now: t(16, 0), calendar: cal), "Next nap around 5:25pm for ~1 h 10 min.")
+        // unknown: left out; bedtime has no length
+        XCTAssertEqual(home(Gradient(cueFrom: t(17, 5), idealDown: t(17, 25), mustDownBy: t(17, 40))).headline(now: t(16, 0), calendar: cal), "Next nap around 5:25pm.")
+        XCTAssertEqual(home(ideal, kind: PlanKind.bedtime).headline(now: t(16, 0), calendar: cal), "Bedtime around 5:25pm.")
     }
 }
