@@ -479,6 +479,7 @@ describe("a planner turn takes the lease before it reads the plan", () => {
         expect(afterPull!.leaseUntil).toBeNull();
         expect(afterPull!.pendingSince).toBeNull();
         expect(afterPull!.pendingEventIds).toEqual([]);
+        expect(afterPull!.pendingFailures).toBe(0);
 
         // Further pulls every 20 s answer 200 with zero extra planner_state writes or claims.
         const writesAfterCap = log.filter((entry) => entry === "write planner_state").length;
@@ -514,6 +515,7 @@ describe("a planner turn takes the lease before it reads the plan", () => {
         const calledBefore = ctx.openrouter.chats.length;
         const cue1 = event("cue", at("11:01"), { kind: "yawning" });
         await push(token, [cue1]);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(1);
 
         ctx.useDeps({ db: ctx.db });
         ctx.openrouter.script(say("First retry ok."));
@@ -521,6 +523,7 @@ describe("a planner turn takes the lease before it reads the plan", () => {
         const pull1 = await request("GET", "/api/plan", { token });
         expect(pull1.status).toBe(200);
         expect(ctx.openrouter.chats).toHaveLength(calledBefore + 1);
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingFailures).toBe(0);
 
         // Second transient failure later: must still get its one retry (counter was reset).
         ctx.useDeps({
