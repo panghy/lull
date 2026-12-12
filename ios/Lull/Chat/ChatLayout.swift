@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// When the page scrolls to the newest row: the key changes with every new last row (also a work row that replaces the one before,
 /// so the count stays) and with the typing indicator.
@@ -20,4 +20,17 @@ enum ChatHeader {
         guard home.phase != .stirring, let value = home.centerValue(now: now) else { return home.title }
         return "\(home.title) \(value)"
     }
+}
+
+/// The Ask page's colours: they follow the state tint (awake amber, asleep lavender, stirring, night) like the + button.
+enum ChatColors {
+    static var sent: Color { Theme.accent }
+    static var onSent: Color { Theme.onAccent }
+    static var send: Color { Theme.accent }
+    static var onSend: Color { Theme.onAccent }
+    /// Done, Undo, the cursor.
+    static var action: Color { Theme.accent }
+    static var pillDot: Color { Theme.accent }
+    /// The state pill and the suggestions, on the state's soft tint.
+    static var pill: Color { Theme.statusCard }
 }

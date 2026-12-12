@@ -49,4 +49,21 @@ import SwiftData
         XCTAssertEqual(h.phase, .stirring)
         XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Stirring")
     }
+
+    // MARK: Colours follow the state tint
+
+    func testTheAskPagesColoursFollowTheStateTint() {
+        defer { TintState.shared.set(.asleep, animated: false) }
+        for tint in [StateTint.awake, .asleep, .stirring, .night] {
+            TintState.shared.set(tint, animated: false)
+            let p = tint.palette
+            XCTAssertEqual(ChatColors.sent, p.accent, "\(tint): sent bubble")
+            XCTAssertEqual(ChatColors.onSent, p.onAccent, "\(tint): text on it")
+            XCTAssertEqual(ChatColors.send, p.accent, "\(tint): Send button")
+            XCTAssertEqual(ChatColors.onSend, p.onAccent)
+            XCTAssertEqual(ChatColors.action, p.accent, "\(tint): Done and Undo")
+            XCTAssertEqual(ChatColors.pillDot, p.accent, "\(tint): the state pill")
+            XCTAssertEqual(ChatColors.pill, p.status)
+        }
+    }
 }
