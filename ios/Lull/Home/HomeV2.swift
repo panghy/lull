@@ -62,9 +62,45 @@ struct ZoneBarModel: Equatable {
     }
 }
 
+/// "A plan is being made": a soft light that travels along the ring, or (Reduce Motion) a still label.
+enum PlanningIndicator {
+    enum Mode: Equatable { case none, shimmer, label }
+    static func mode(planning: Bool, reduceMotion: Bool) -> Mode { planning ? (reduceMotion ? .label : .shimmer) : .none }
+    static let labelText = "Updating plan…"
+    /// Seconds for one trip around the ring.
+    static let period = 3.2
+    /// 0...1 along the ring.
+    static func progress(at now: Date, since start: Date) -> Double {
+        let t = now.timeIntervalSince(start).truncatingRemainder(dividingBy: period)
+        return (t < 0 ? t + period : t) / period
+    }
+}
+
+/// The ring is the same size in every state: it comes from the screen width, never from what is shown under it.
+struct RingMetrics: Equatable {
+    /// On a short screen (iPhone SE, mini) the full zone bar is below the fold with a decision and the buttons showing: a compact one
+    /// (title, time left, the bar) is pinned with the status. The height is the Home area's (the screen less the tab bar).
+    static func pinsZoneBar(height: Double) -> Bool { height < 760 }
+    /// Below 390 points the feed bar's switch button shows only its arrows.
+    static func isNarrow(width: Double) -> Bool { width < 390 }
+    var width: Double
+    var side: Double { min(width - 40, 380) }
+    /// The track's radius (the ring is drawn 34 points in from the edge), and the width left inside it for the centre text:
+    /// inside the 14-wide track with 10 clear on each side.
+    var radius: Double { side / 2 - 34 }
+    var innerWidth: Double { 2 * (radius - 7 - 10) }
+}
+
 extension HomeModel {
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
+
+    /// "46m", "2h 12m", "3h": the same duration, shorter, for a centre that is too narrow for "2 h 12 min".
+    static func durationCompact(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return "\(m)m" }
+        return m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
+    }
 
     /// "46 min", "2 h 12 min", "3 h". No seconds.
     static func durationText(_ s: TimeInterval) -> String {
@@ -82,10 +118,11 @@ extension HomeModel {
     }
 
     /// Nil when nothing says when the day began (no plan, nothing logged).
-    func centerValue(now: Date) -> String? {
+    func centerValue(now: Date) -> String? { centerSeconds(now: now).map(Self.durationText) }
+    func centerSeconds(now: Date) -> TimeInterval? {
         guard sinceKnown else { return nil }
-        if phase == .stirring, let stirAt { return Self.durationText(stirAt.timeIntervalSince(since)) }
-        return Self.durationText(now.timeIntervalSince(since))
+        if phase == .stirring, let stirAt { return stirAt.timeIntervalSince(since) }
+        return now.timeIntervalSince(since)
     }
 
     /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.
@@ -184,7 +221,10 @@ struct DayRingGeometry: Equatable {
         if HomeModel.nightState(sleeps: sleeps, openSleep: open, plan: plan, now: now, calendar: calendar) {
             // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now })?.likely
-            let nights = sleeps.filter { HomeModel.isNightSleep($0, plan: plan, calendar: calendar) && $0.start <= now && now.timeIntervalSince($0.end ?? now) < 14 * 3600 }
+            let nights = sleeps.filter {
+                $0.start <= now && now.timeIntervalSince($0.start) < 14 * 3600
+                    && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
+            }
             let down = nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }

@@ -127,8 +127,9 @@ final class MockAPIClient: APIClient {
     }
 
     init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false,
-         hasKey: Bool = true) {
+         hasKey: Bool = true, lastNight: Bool = false) {
         self.clock = clock
+        seedsLastNight = lastNight
         self.offline = offline
         if !hasKey { key = nil }
         self.plan = PlanDTO(rows: [])
@@ -157,6 +158,9 @@ final class MockAPIClient: APIClient {
                                           shouldWakeBy: m(95), mustWakeBy: m(110), ladder: Self.ladder))
     }
 
+    /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.
+    private var seedsLastNight = false
+
     private func seedDay() {
         let now = clock()
         if calendar.component(.hour, from: now) < 6 {
@@ -166,6 +170,9 @@ final class MockAPIClient: APIClient {
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
             return
+        }
+        if seedsLastNight {
+            put(EventDTO(id: "seed-last-night", type: EventKind.sleep, start: at(19, 30, dayOffset: -1), end: at(6, 50), payload: ["location": "crib"], source: "tap", updatedAt: now))
         }
         for (i, (a, b)) in [((9, 10), (10, 20)), ((12, 5), (13, 25))].enumerated() {
             let e = EventDTO(id: "seed-nap\(i)", type: EventKind.sleep, start: at(a.0, a.1), end: at(b.0, b.1), payload: ["location": "crib"], updatedAt: now)

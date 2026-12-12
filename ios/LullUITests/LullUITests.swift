@@ -493,6 +493,32 @@ final class LullUITests: XCTestCase {
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
     }
 
+    @MainActor func testWithLastNightInTheLogTheAfternoonIsTheDayRing() {
+        for now in ["2026-12-08T14:35", "2026-12-08T19:20"] {
+            let app = launch(now: now, extra: ["LULL_LAST_NIGHT": "1"])
+            let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+            XCTAssertTrue(ring.waitForExistence(timeout: 8))
+            XCTAssertEqual(ring.value as? String, "day", "\(now): last night's ring does not show")
+            app.terminate()
+        }
+    }
+
+    @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() {
+        let app = launch(extra: ["LULL_DECISION": "1"])
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 8))
+        let withDecision = ring.frame
+        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")   // a running feed adds its bar
+        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(ring.frame.size.width, withDecision.size.width, accuracy: 0.5, "the ring does not shrink")
+        XCTAssertEqual(ring.frame.size.height, withDecision.size.height, accuracy: 0.5)
+        XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the actions are pinned above the tab bar")
+        XCTAssertTrue(app.buttons["feedBar.stop"].isHittable)
+        app.scrollViews["homeScroll"].swipeUp()
+        XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
+        XCTAssertGreaterThanOrEqual(ring.frame.size.width, 280)
+    }
+
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")

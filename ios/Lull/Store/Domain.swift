@@ -1,14 +1,36 @@
 import Foundation
 
 enum Fmt {
+    /// Tests set this; nil means the phone's own setting.
+    nonisolated(unsafe) static var use24hOverride: Bool?
+    static var phoneUses24h: Bool { use24hOverride ?? uses24Hour() }
+
+    /// "1:10" (no suffix: the reader knows the day part), or "13:10" when the phone is set to 24-hour time.
     static func clock(_ d: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.hour, .minute], from: d)
         let h = c.hour ?? 0, m = c.minute ?? 0
+        if phoneUses24h { return String(format: "%02d:%02d", h, m) }
         let h12 = h % 12 == 0 ? 12 : h % 12
         return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
     }
+    /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
+    struct ZoneClock: Equatable {
+        var main: String
+        var suffix: String?
+        var text: String { suffix.map { main + " " + $0 } ?? main }
+    }
+    static func zoneClock(_ d: Date, calendar: Calendar = .current, use24h: Bool = phoneUses24h) -> ZoneClock {
+        let h = calendar.component(.hour, from: d), m = calendar.component(.minute, from: d)
+        if use24h { return ZoneClock(main: String(format: "%02d:%02d", h, m), suffix: nil) }
+        return ZoneClock(main: String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), suffix: h < 12 ? "AM" : "PM")
+    }
+    /// Whether the phone shows 24-hour time (Settings, General, Date & Time, or the region's style).
+    static func uses24Hour(locale: Locale = .autoupdatingCurrent) -> Bool {
+        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a").contains("a")
+    }
     static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
         let h = calendar.component(.hour, from: d)
+        if phoneUses24h { return clock(d, calendar: calendar) }
         return clock(d, calendar: calendar) + (h < 12 ? " am" : " pm")
     }
     static func duration(_ s: TimeInterval) -> String {
@@ -106,16 +128,49 @@ struct HomeModel: Equatable {
         return minutes >= 18 * 60 + 30
     }
 
-    /// Night: he is down for the night (or was tonight), or it is before 6:30 in the morning. The morning has begun once he woke in the
-    /// morning hours, even before a new plan arrives. Awake in the evening with no night sleep yet is still the day.
+    /// A sleep that began in the afternoon or evening and is still going when the bedtime has come has become the night: an open sleep
+    /// at 10:20 PM is not a nap. "Has come" is the first bedtime row after the sleep began (the bedtime itself, so a late nap at
+    /// 5:56 PM is not turned into a night), else 8 PM. A bedtime before the sleep began (yesterday's plan) counts for nothing.
+    static func runsIntoTheNight(_ s: EventDTO, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        guard now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
+        let startHour = calendar.component(.hour, from: s.start)
+        guard startHour >= 12 else { return false }
+        if let bed = (plan?.rows ?? []).filter({ $0.kind == PlanKind.bedtime && $0.likely >= s.start && $0.likely.timeIntervalSince(s.start) < 14 * 3600 })
+            .map(\.likely).min(), now >= bed { return true }
+        return eveningClock(now, calendar: calendar)
+    }
+    /// From 8 PM until 6:30 in the morning.
+    static func eveningClock(_ t: Date, calendar: Calendar) -> Bool {
+        let m = calendar.component(.hour, from: t) * 60 + calendar.component(.minute, from: t)
+        return m >= 20 * 60 || m < 6 * 60 + 30
+    }
+
+    /// When a wake-up ends the night: the can-wake-from time of the bedtime row the night began at, else 5:00 AM. A wake before it is
+    /// a stir in the night; from it to noon is the morning.
+    static func morningStarts(for night: EventDTO, plan: PlanDTO?, calendar: Calendar) -> Date {
+        let bed = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= night.start.addingTimeInterval(-75 * 60) }.min { $0.likely < $1.likely }
+        if let can = bed?.gradient?.canWakeFrom, can > night.start { return can }
+        let day = calendar.startOfDay(for: night.start)
+        let fivePlus = calendar.date(byAdding: .day, value: calendar.component(.hour, from: night.start) < 5 ? 0 : 1, to: day) ?? day
+        return calendar.date(bySettingHour: 5, minute: 0, second: 0, of: fivePlus) ?? fivePlus
+    }
+
+    /// Night: he is down for the night, or was tonight and has not had his morning wake-up. A night sleep counts for 14 hours from when
+    /// it BEGAN (last night's does not show in the afternoon); the morning has begun once he woke at or after the morning time.
     static func nightState(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
-        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) }
-        let lastWake = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
-        let morningBegun = lastWake.map { w in let h = calendar.component(.hour, from: w); return h >= 5 && h < 12 && now.timeIntervalSince(w) < 12 * 3600 } ?? false
-        if morningBegun { return false }
-        if sleeps.contains(where: { isNightSleep($0, plan: plan, calendar: calendar) && now.timeIntervalSince($0.end ?? now) < 14 * 3600 && $0.start <= now }) { return true }
-        let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
-        return m < 6 * 60 + 30
+        if let s = openSleep { return isNightSleep(s, plan: plan, calendar: calendar) || runsIntoTheNight(s, plan: plan, now: now, calendar: calendar) }
+        let nights = sleeps.filter { s in
+            guard s.start <= now, now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
+            if isNightSleep(s, plan: plan, calendar: calendar) { return true }
+            // a sleep that was going when the bedtime came, and has ended since
+            return runsIntoTheNight(s, plan: plan, now: s.end ?? now, calendar: calendar)
+        }
+        guard let first = nights.min(by: { $0.start < $1.start }) else {
+            return calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now) < 6 * 60 + 30
+        }
+        let morning = morningStarts(for: first, plan: plan, calendar: calendar)
+        let woke = sleeps.compactMap { $0.end }.contains { $0 > first.start && $0 <= now && $0 >= morning && calendar.component(.hour, from: $0) < 12 }
+        return !woke
     }
 
     /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by

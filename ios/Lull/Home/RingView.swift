@@ -97,6 +97,11 @@ struct ZoneBarView: View {
     let bar: ZoneBarModel
     let now: Date
     var calendar: Calendar = .current
+    /// Title, time left and the bar only: pinned on short screens, where the full bar is below the fold.
+    var compact = false
+
+    /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
+    static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -119,19 +124,63 @@ struct ZoneBarView: View {
                 }
                 .frame(height: 20)
             }.frame(height: 20)
+            if !compact {
             // each label is centred under its tick (kept inside the bar at the two ends)
-            GeometryReader { g in
-                let centers = bar.labelCenters(width: g.size.width, labelWidth: 72)
-                ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
-                    VStack(spacing: 1) {
-                        Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(Fmt.clock(m.time, calendar: calendar)).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                GeometryReader { g in
+                    let lw = Self.labelWidth(barWidth: g.size.width, count: bar.marks.count)
+                    let centers = bar.labelCenters(width: g.size.width, labelWidth: lw)
+                    ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
+                        VStack(spacing: 1) {
+                            Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+                            let z = Fmt.zoneClock(m.time, calendar: calendar)
+                            // "1:10" with a smaller "PM": the suffix is a different size, so one Text of two runs
+                            (Text(z.main).font(Theme.ui(16, weight: .semibold)) + Text(z.suffix.map { " " + $0 } ?? "").font(Theme.ui(10, weight: .semibold)))
+                                .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
+                                .accessibilityLabel(z.text)
+                        }
+                        .frame(width: lw)
+                        .position(x: centers[i], y: 20)
                     }
-                    .frame(width: 72)
-                    .position(x: centers[i], y: 20)
-                }
-            }.frame(height: 40)
+                }.frame(height: 40)
+            }
         }
-        .accessibilityElement(children: .combine).accessibilityIdentifier("zoneBar")
+        .accessibilityElement(children: .combine).accessibilityIdentifier(compact ? "zoneBarCompact" : "zoneBar")
+    }
+}
+
+/// While a plan is being made: a soft light travels along the ring track (never a spinner); under Reduce Motion, a still label in
+/// the gap at the bottom of the ring instead. Both say "Updating plan" to VoiceOver.
+struct PlanningShimmer: View {
+    let metrics: RingMetrics
+    let mode: PlanningIndicator.Mode
+    @State private var began = Date()
+
+    var body: some View {
+        switch mode {
+        case .none: EmptyView()
+        case .label:
+            Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.textDim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 8)
+                .accessibilityIdentifier("updating")
+        case .shimmer:
+            TimelineView(.animation) { tl in
+                Canvas { ctx, size in
+                    let c = CGPoint(x: size.width / 2, y: size.height / 2 - 6)
+                    let p = PlanningIndicator.progress(at: tl.date, since: began)
+                    let mid = DayRingGeometry.startDegrees + DayRingGeometry.sweep * p
+                    // a soft head: seven short arcs, brightest in the middle
+                    for i in -3...3 {
+                        var path = Path()
+                        let a0 = mid + Double(i) * 4
+                        let lo = max(DayRingGeometry.startDegrees, a0), hi = min(DayRingGeometry.startDegrees + DayRingGeometry.sweep, a0 + 4.5)
+                        guard hi > lo else { continue }
+                        path.addArc(center: c, radius: metrics.radius, startAngle: .degrees(lo), endAngle: .degrees(hi), clockwise: false)
+                        ctx.stroke(path, with: .color(Theme.lavender.opacity(0.32 * (1 - abs(Double(i)) / 4))), style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityElement().accessibilityLabel(PlanningIndicator.labelText).accessibilityIdentifier("updating")
+        }
     }
 }
