@@ -62,6 +62,12 @@ const HOUR = 60 * MINUTE;
 export const NIGHT_OPENS_BEFORE_BEDTIME_MIN = 75;
 /** Without a planned bedtime: an evening sleep from this local time on is the night. */
 export const NIGHT_OPENS_AT = { hour: 18, minute: 30 };
+/**
+ * From this local hour on it is night whatever the plan holds: a sleep that starts then is
+ * the night, and a sleep still going then has reached bedtime when the plan has no bedtime
+ * row for it.
+ */
+const NIGHT_BY_THE_HOUR_FROM = 20;
 /** Without a can-wake time in the plan: the night ends with a wake-up from this hour on. */
 export const NIGHT_CLOSES_AT_HOUR = 5;
 /** The model's "this is the night" is taken for a sleep that starts from this local hour on. */
@@ -85,7 +91,8 @@ function nextMorning(after: Date, timeZone: string): number {
 /**
  * The clock rule for the start of the night:
  *
- * 1. a sleep that starts before 5:00 in the morning is the night;
+ * 1. a sleep that starts before 5:00 in the morning, or at 8 PM or later, is the night,
+ *    whatever the plan holds (a plan made late may put bedtime at 11:30 PM);
  * 2. with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before
  *    that bedtime or later (there is no upper limit: a late bedtime is still the night);
  * 3. without one, a sleep that starts at 6:30 in the evening or later.
@@ -96,7 +103,7 @@ function nextMorning(after: Date, timeZone: string): number {
  */
 export function opensNightByClock(start: Date, rows: PlanRow[] | null, timeZone: string): boolean {
   const local = localParts(start, timeZone);
-  if (local.hour < NIGHT_CLOSES_AT_HOUR) return true;
+  if (local.hour < NIGHT_CLOSES_AT_HOUR || local.hour >= NIGHT_BY_THE_HOUR_FROM) return true;
   const noon = instantOfLocal(local.date, 12, 0, timeZone).getTime();
   const morning = nextMorning(new Date(noon), timeZone);
   const tonight = bedtimes(rows)
@@ -114,8 +121,6 @@ export function opensNightByClock(start: Date, rows: PlanRow[] | null, timeZone:
 const RUNS_INTO_FROM_HOUR = 12;
 /** A bedtime row is the bedtime of a sleep when it lies less than this long after its start. */
 const BEDTIME_WITHIN_MS = 14 * HOUR;
-/** Without such a row, bedtime is this local hour of the day the sleep began. */
-const BEDTIME_WITHOUT_ROW_HOUR = 20;
 /** A sleep that is still going counts this long: after that the wake-up was not logged. */
 const RUNS_INTO_FOR_MS = 24 * HOUR;
 
@@ -127,7 +132,8 @@ const RUNS_INTO_FOR_MS = 24 * HOUR;
  * "Bedtime has come": `now` is at or after the first bedtime row that lies at or after the
  * start of the sleep, and less than 14 hours after it. The bedtime itself, not 75 minutes
  * before it, so a late nap is not turned into the night while bedtime is still ahead, however
- * late that bedtime is. A plan without such a row takes 8 PM of that day for it.
+ * late that bedtime is (a sleep that starts at 8 PM or later is the night by its start). A
+ * plan without such a row takes 8 PM of that day for it.
  *
  * From then on the sleep is the night for as long as it goes on. The hour is not asked again,
  * so there is no flip to the day at 5:30 while the baby sleeps: only a wake-up ends a night.
@@ -144,7 +150,7 @@ export function runsIntoTheNight(
   if (local.hour < RUNS_INTO_FROM_HOUR) return false;
   const bedtime =
     bedtimeAfter(start, rows) ??
-    instantOfLocal(local.date, BEDTIME_WITHOUT_ROW_HOUR, 0, timeZone).getTime() - start.getTime();
+    instantOfLocal(local.date, NIGHT_BY_THE_HOUR_FROM, 0, timeZone).getTime() - start.getTime();
   return since >= bedtime;
 }
 
