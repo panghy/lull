@@ -135,6 +135,16 @@ describe("the system prompt", () => {
     );
   });
 
+  it("tells the model to write a short plain-language sentence for each row's why", () => {
+    for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
+      const prompt = systemPrompt(baby);
+      expect(prompt).toContain(
+        '"why" is shown on the future nap or bedtime card: write one short, plain-language ' +
+          "sentence explaining why this sleep is placed here",
+      );
+    }
+  });
+
   it("keeps the rules that do not depend on the baby", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);

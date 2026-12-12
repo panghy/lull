@@ -138,6 +138,51 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     expect(res.body.update.plan.rows[0].sleepEventId).toBe(sleep.id);
   });
 
+  it("exposes leak-checked plan row why on GET /api/plan and GET /api/sync even when statusLine is clean", async () => {
+    const { token } = await ctx.signInReady();
+    ctx.setNow(utc("12:00"));
+
+    // First attempt leaks an internal key ONLY inside a future nap row's `why` (statusLine is clean).
+    // Second attempt rewrites `why` cleanly in plain language.
+    ctx.openrouter.script(
+      calls(
+        plan(
+          NAP(`Placed 2 h after wake following let_sleep (${SAMPLE_UUID}).`),
+          "Next nap around 12:45.",
+        ),
+      ),
+      calls(
+        plan(
+          NAP("About 2 hours after a shorter morning nap."),
+          "Next nap around 12:45.",
+        ),
+        reply("Next nap around 12:45."),
+      ),
+    );
+
+    const created = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
+    expect(created.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(created.body.plan.rows[0]).toMatchObject({
+      id: "nap-2",
+      why: "About 2 hours after a shorter morning nap.",
+    });
+    expect(created.body.plan.rows.at(-1)).toMatchObject({
+      id: "bedtime",
+      why: "Target bedtime.",
+    });
+
+    const pulledPlan = await request("GET", "/api/plan", { token });
+    expect(pulledPlan.status).toBe(200);
+    expect(pulledPlan.body.plan.rows[0].why).toBe("About 2 hours after a shorter morning nap.");
+
+    const pulledSync = await request("GET", "/api/sync", { token });
+    expect(pulledSync.status).toBe(200);
+    expect(pulledSync.body.update.plan.rows[0].why).toBe(
+      "About 2 hours after a shorter morning nap.",
+    );
+  });
+
   it("checks show_decision text/reason/labels (not enum choice/point), rewrites once else strips", async () => {
     const { token } = await ctx.signInReady();
     ctx.setNow(utc("15:50"));
