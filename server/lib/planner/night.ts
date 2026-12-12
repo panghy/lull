@@ -10,7 +10,7 @@
  *    night, one at or after it is the morning.
  *
  * Where the model says nothing, or cannot be reached, the clock rule decides (see
- * `opensNightByClock` and `nightCloseTime`). The app has the same rule as its own fallback
+ * `opensNightByClock`, `runsIntoTheNight` and `nightCloseTime`). The app has the same rule as its own fallback
  * while it has no plan, so the two never disagree; it is written out in server/README.md.
  */
 import type { EventRow } from "../serialize";
@@ -103,6 +103,42 @@ export function opensNightByClock(start: Date, rows: PlanRow[] | null, timeZone:
   return tonight.some(
     (bedtime) => start.getTime() >= bedtime - NIGHT_OPENS_BEFORE_BEDTIME_MIN * MINUTE,
   );
+}
+
+/** A sleep that began from this local hour on can run into the night. */
+const RUNS_INTO_FROM_HOUR = 12;
+/** A sleep counts for the night for this long after it began. */
+const RUNS_INTO_FOR_MS = 14 * HOUR;
+/** Without a bedtime that has come: the night is from this local time until 6:30 in the morning. */
+const EVENING_CLOCK = { from: 20 * 60, until: 6 * 60 + 30 };
+
+/**
+ * A sleep that began in the afternoon or evening and is still going when bedtime has come has
+ * become the night: an open sleep at 10:20 PM is not a nap, though it began at 5:40 PM, long
+ * before the clock rule's 75 minutes. The app has the same rule (`runsIntoTheNight`).
+ *
+ * "Bedtime has come": `now` is at or after the first bedtime row that lies after the start of
+ * the sleep (and within 14 hours of it). The bedtime itself, not 75 minutes before it, so a
+ * late nap is not turned into the night while bedtime is still ahead. Without such a row, or
+ * before it, the clock decides: from 8 PM until 6:30 in the morning.
+ */
+export function runsIntoTheNight(
+  start: Date,
+  rows: PlanRow[] | null,
+  now: Date,
+  timeZone: string,
+): boolean {
+  const since = now.getTime() - start.getTime();
+  if (since < 0 || since >= RUNS_INTO_FOR_MS) return false;
+  if (localParts(start, timeZone).hour < RUNS_INTO_FROM_HOUR) return false;
+  const bedtime = bedtimes(rows)
+    .map((row) => Date.parse(row.likely))
+    .filter((time) => time >= start.getTime() && time - start.getTime() < RUNS_INTO_FOR_MS)
+    .sort((a, b) => a - b)[0];
+  if (bedtime !== undefined && now.getTime() >= bedtime) return true;
+  const local = localParts(now, timeZone);
+  const minutes = local.hour * 60 + local.minute;
+  return minutes >= EVENING_CLOCK.from || minutes < EVENING_CLOCK.until;
 }
 
 /**
@@ -203,12 +239,18 @@ export function decideNight(input: NightInput): NightState {
     const local = localParts(open.startAt, timeZone);
     const evening = local.hour >= EVENING_FROM_HOUR || local.hour < NIGHT_CLOSES_AT_HOUR;
     const tied = modelTies.get(open.id);
+    // The bedtime that was planned when the sleep began: this turn may have moved it.
+    const planned = input.rowsBefore ?? input.rows;
     const isNight =
       tied === "bedtime"
         ? evening
-        : !ruledOut.has(open.id) &&
-          // The bedtime that was planned when the sleep began: this turn may have moved it.
-          opensNightByClock(open.startAt, input.rowsBefore ?? input.rows, timeZone);
+        : (!ruledOut.has(open.id) && opensNightByClock(open.startAt, planned, timeZone)) ||
+          // Still asleep when bedtime has come: the night, also when the model called the
+          // sleep a nap as it began. Its word in this very turn stands; and a sleep of a few
+          // minutes may still be a false start.
+          (tied !== "nap" &&
+            now.getTime() - open.startAt.getTime() >= MIN_SLEEP_MS &&
+            runsIntoTheNight(open.startAt, planned, now, timeZone));
     if (isNight) {
       night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
       ruledOut.delete(open.id);
