@@ -221,6 +221,20 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     expect(finalReply).toContain("Got it");
   });
 
+  it("does not trigger a rewrite or strip URLs, e-mail addresses, or ordinary underscore words", async () => {
+    const { token } = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    const replyText =
+      "Read https://example.org/guide?utm_source=lull&utm_medium=app, " +
+      "email care_team@clinic.org, or ask about covid_19.";
+    ctx.openrouter.script(calls(reply(replyText)));
+
+    const res = await chat(token, "Where can I read more?");
+    expect(res.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.messages.at(-1).text).toBe(replyText);
+  });
+
   it("keeps nudge push copy free of ids, UUIDs, field names, and snake_case keys", () => {
     const atTime = new Date("2026-12-08T16:15:00Z");
     for (const kind of ["must_put_down", "should_wake", "must_wake", "dream_feed"] as const) {
