@@ -17,18 +17,61 @@ import { setupApi } from "../harness";
 import { calls, say } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
-/** The database, with a note of every table that is read from or written to, in order. */
-function recording(db: Db, log: string[]): Db {
+/**
+ * The database, with a note of every table that is read from or written to, in order.
+ * Optional hooks run once right after the first `planner_state` write (the claim) or fail
+ * the first `plan` read after that write.
+ */
+function recording(
+  db: Db,
+  log: string[],
+  hooks: { afterClaim?: () => Promise<void>; failPlanReadAfterClaim?: Error } = {},
+): Db {
+  let claimed = false;
+  let hookRan = false;
+  let failedRead = false;
   const bound = (target: object, key: string | symbol) => {
     const value = Reflect.get(target, key) as unknown;
     return typeof value === "function" ? value.bind(target) : value;
   };
+  const wrapInsertChain = (chain: object): object =>
+    new Proxy(chain, {
+      get(inner, innerKey) {
+        if (innerKey === "then") {
+          const then = Reflect.get(inner, innerKey) as (...args: unknown[]) => unknown;
+          return (onFulfilled?: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) =>
+            then.call(
+              inner,
+              async (value: unknown) => {
+                if (!hookRan && hooks.afterClaim) {
+                  hookRan = true;
+                  await hooks.afterClaim();
+                }
+                return onFulfilled ? onFulfilled(value) : value;
+              },
+              onRejected,
+            );
+        }
+        const value = bound(inner, innerKey);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          const next = (value as (...a: unknown[]) => unknown)(...args);
+          return next && typeof next === "object" ? wrapInsertChain(next) : next;
+        };
+      },
+    });
   return new Proxy(db, {
     get(target, key) {
       if (key === "insert") {
         return (table: Table) => {
-          log.push(`write ${getTableName(table)}`);
-          return target.insert(table as never);
+          const name = getTableName(table);
+          log.push(`write ${name}`);
+          const builder = target.insert(table as never);
+          if (name === "planner_state" && !claimed) {
+            claimed = true;
+            if (hooks.afterClaim) return wrapInsertChain(builder);
+          }
+          return builder;
         };
       }
       if (key === "select") {
@@ -38,7 +81,12 @@ function recording(db: Db, log: string[]): Db {
             get(inner, innerKey) {
               if (innerKey !== "from") return bound(inner, innerKey);
               return (table: Table) => {
-                log.push(`read ${getTableName(table)}`);
+                const name = getTableName(table);
+                log.push(`read ${name}`);
+                if (name === "plan" && claimed && !failedRead && hooks.failPlanReadAfterClaim) {
+                  failedRead = true;
+                  throw hooks.failPlanReadAfterClaim;
+                }
                 return (inner as { from: (source: Table) => unknown }).from(table);
               };
             },
@@ -148,5 +196,120 @@ describe("a planner turn takes the lease before it reads the plan", () => {
     const [state] = await ctx.db.select().from(plannerState);
     expect(state!.pendingSince).toBeNull();
     expect(state!.pendingEventIds).toEqual([]);
+  });
+
+  describe("re-marks pending events when prepare fails or the key disappears after the claim", () => {
+    // Review of #40, nice-to-have 1.
+    it("re-marks an event turn when prepare throws after the claim, and runs on retry", async () => {
+      const { token } = await withPlan();
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, { failPlanReadAfterClaim: new Error("transient db error") }),
+      });
+
+      ctx.setNow(utc("11:01"));
+      const calledBefore = ctx.openrouter.chats.length;
+      const cue = event("cue", at("11:01"), { kind: "yawning" });
+      const res = await push(token, [cue]);
+
+      expect(res.status).toBe(200);
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      const [afterFail] = await ctx.db.select().from(plannerState);
+      expect(afterFail!.leaseUntil).toBeNull();
+      expect(afterFail!.pendingSince).not.toBeNull();
+      expect(afterFail!.pendingEventIds).toContain(cue.id);
+      expect(res.body.update.replanAt).toBeDefined();
+
+      // When the 20 s retry fires, the event is planned for.
+      ctx.useDeps({ db: ctx.db });
+      ctx.openrouter.script(say("Noted on retry."));
+      await ctx.advance(20_000);
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore + 1);
+      expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Cue at 11:01: yawning");
+      const [afterRetry] = await ctx.db.select().from(plannerState);
+      expect(afterRetry!.pendingSince).toBeNull();
+    });
+
+    it("re-marks an event turn when the key is removed between readiness and prepare", async () => {
+      const { token, familyId } = await withPlan();
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          afterClaim: async () => {
+            await ctx.db
+              .update(family)
+              .set({ openrouterKeyEncrypted: null })
+              .where(eq(family.id, familyId));
+          },
+        }),
+      });
+
+      ctx.setNow(utc("11:01"));
+      const calledBefore = ctx.openrouter.chats.length;
+      const cue = event("cue", at("11:01"), { kind: "yawning" });
+      await push(token, [cue]);
+
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      const [state] = await ctx.db.select().from(plannerState);
+      expect(state!.leaseUntil).toBeNull();
+      expect(state!.pendingSince).not.toBeNull();
+      expect(state!.pendingEventIds).toContain(cue.id);
+    });
+
+    it("re-marks a pending replan when prepare throws after the claim, and runs on retry", async () => {
+      const { token } = await withPlan();
+      ctx.setNow(new Date(Date.parse(utc("11:00")) + 10_000).toISOString());
+      const calledBefore = ctx.openrouter.chats.length;
+      const cue = event("cue", at("11:00"), { kind: "yawning" });
+      await push(token, [cue]);
+
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, { failPlanReadAfterClaim: new Error("transient db error") }),
+      });
+
+      await expect(ctx.advance(20_000)).rejects.toThrow("transient db error");
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      const [afterFail] = await ctx.db.select().from(plannerState);
+      expect(afterFail!.leaseUntil).toBeNull();
+      expect(afterFail!.pendingSince).not.toBeNull();
+      expect(afterFail!.pendingEventIds).toContain(cue.id);
+
+      // The re-scheduled retry runs after the debounce window and sees the event.
+      ctx.useDeps({ db: ctx.db });
+      ctx.openrouter.script(say("Noted on retry."));
+      await ctx.advance(20_000);
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore + 1);
+      expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Cue at 11:00: yawning");
+      const [afterRetry] = await ctx.db.select().from(plannerState);
+      expect(afterRetry!.pendingSince).toBeNull();
+    });
+
+    it("re-marks a pending replan when the key is removed between readiness and prepare", async () => {
+      const { token, familyId } = await withPlan();
+      ctx.setNow(new Date(Date.parse(utc("11:00")) + 10_000).toISOString());
+      const calledBefore = ctx.openrouter.chats.length;
+      const cue = event("cue", at("11:00"), { kind: "yawning" });
+      await push(token, [cue]);
+
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          afterClaim: async () => {
+            await ctx.db
+              .update(family)
+              .set({ openrouterKeyEncrypted: null })
+              .where(eq(family.id, familyId));
+          },
+        }),
+      });
+
+      await ctx.advance(20_000);
+      expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      const [state] = await ctx.db.select().from(plannerState);
+      expect(state!.leaseUntil).toBeNull();
+      expect(state!.pendingSince).not.toBeNull();
+      expect(state!.pendingEventIds).toContain(cue.id);
+    });
   });
 });
