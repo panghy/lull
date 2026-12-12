@@ -5,6 +5,7 @@
 import { questionJson } from "../questions";
 
 import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
+import { canonicalizeDecisionActions } from "./guards";
 import { nextPlanAt } from "./state";
 import type { PlanRow } from "./types";
 
@@ -34,7 +35,7 @@ export function updateJson(context: PlanningContext) {
           decision: {
             id: decision.id,
             text: decision.text,
-            actions: decision.actions,
+            actions: canonicalizeDecisionActions(decision.actions, context.baby.pronoun),
             ...(decision.deadline ? { deadline: decision.deadline } : {}),
           },
         }

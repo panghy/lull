@@ -15,6 +15,7 @@ import { referenceRow } from "./age";
 import { eventForModel } from "./context";
 import {
   checkBounds,
+  decisionActionLabel,
   decisionPhrase,
   doctorLine,
   findInternalLeak,
@@ -582,5 +583,30 @@ describe("internal identifiers in parent-facing text", () => {
       level: "fussing",
       details: ["eyes open", "rolling", "d1", "d2", "d3", "d4", "d5", "d6"],
     });
+  });
+});
+
+describe("canonical decision button labels", () => {
+  it("maps every decision choice to its canonical label and uses the object pronoun for let_sleep", () => {
+    const fixedChoices: [Exclude<(typeof DECISION_CHOICES)[number], "let_sleep">, string][] = [
+      ["waking_now", "Wake now"],
+      ["ten_more", "10 more minutes"],
+      ["putting_down", "Putting down"],
+      ["not_tired", "Not tired"],
+      ["feeding", "Feeding"],
+      ["skip", "Skip"],
+    ];
+
+    for (const pronoun of ["he", "she", "they", null, undefined] as const) {
+      for (const [choice, expected] of fixedChoices) {
+        expect(decisionActionLabel(choice, pronoun)).toBe(expected);
+      }
+    }
+
+    expect(decisionActionLabel("let_sleep", "he")).toBe("Let him sleep");
+    expect(decisionActionLabel("let_sleep", "she")).toBe("Let her sleep");
+    expect(decisionActionLabel("let_sleep", "they")).toBe("Let them sleep");
+    expect(decisionActionLabel("let_sleep", null)).toBe("Let them sleep");
+    expect(decisionActionLabel("let_sleep", undefined)).toBe("Let them sleep");
   });
 });

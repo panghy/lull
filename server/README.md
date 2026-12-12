@@ -506,7 +506,7 @@ and inside a chat turn.
   },
   "statusLine": "Asleep at 3:10. Wake him by 4:00 to protect bedtime.",
   "decision": { "id": "nap-3:should_wake_by", "text": "Wake him by 4:00 to protect bedtime.",
-                "deadline": "…", "actions": [{ "id": "WAKING_NOW", "label": "Waking now", "choice": "waking_now" }] },
+                "deadline": "…", "actions": [{ "id": "WAKING_NOW", "label": "Wake now", "choice": "waking_now" }] },
   "question": { "id": "…", "askedAt": "…", "expiresAt": "…",
                 "items": [{ "id": "…", "text": "Is he still hungry?", "options": ["Yes", "No"], "allowText": false }] },
   "activeStatuses": ["teething"],

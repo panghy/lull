@@ -48,10 +48,11 @@ import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
 import { dayOf, eventsOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
 import { toolDefinitions, toolsForTurn, type TurnPurpose } from "../tools/registry";
-import { READ_TOOLS, TOOL_NAMES, type ToolName } from "../tools/schemas";
+import { READ_TOOLS, TOOL_NAMES, type ToolArgs, type ToolName } from "../tools/schemas";
 
 import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
+  canonicalizeDecisionActions,
   checkBounds,
   doctorLine,
   findInternalLeak,
@@ -480,6 +481,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         return {
           refused: `The arguments hold a character that cannot be stored: ${UNSTORABLE_TEXT}.`,
           name,
+        };
+      }
+      if (name === "show_decision") {
+        const decisionArgs = parsed.args as ToolArgs<"show_decision">;
+        parsed.args = {
+          ...decisionArgs,
+          actions: canonicalizeDecisionActions(decisionArgs.actions, context.baby.pronoun),
         };
       }
       if (PARENT_FACING.includes(name)) {

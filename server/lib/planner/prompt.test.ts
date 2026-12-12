@@ -142,6 +142,7 @@ describe("the system prompt", () => {
         '"why" is shown on the future nap or bedtime card: write one short, plain-language ' +
           "sentence explaining why this sleep is placed here",
       );
+      expect(prompt).toContain("never put the baby's name in a button");
     }
   });
 
