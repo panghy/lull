@@ -1,19 +1,83 @@
 import SwiftUI
 
+/// What the baby is doing, as the app's colour: awake is warm amber, asleep deep indigo with stars, stirring plum dusk, night near-black.
+enum StateTint: Equatable {
+    case awake, asleep, stirring, night
+
+    /// By night every state keeps the night tint (a night feed does too). By day it follows the phase.
+    init(home: HomeModel) {
+        if home.isNight { self = .night; return }
+        switch home.phase { case .awake: self = .awake; case .asleep: self = .asleep; case .stirring: self = .stirring }
+    }
+
+    var palette: TintPalette {
+        switch self {
+        case .awake: .awake
+        case .asleep: .asleep
+        case .stirring: .stirring
+        case .night: .night
+        }
+    }
+}
+
+/// One state's colours (dark; the light theme has not shipped).
+struct TintPalette {
+    var bgTop: Color, bg: Color, card: Color, cardHi: Color, status: Color
+    var accent: Color, onAccent: Color, text: Color, dim: Color, faint: Color, line: Color
+    /// 0 to 1: how many of the stars show.
+    var stars: Double
+
+    private static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
+        Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
+    }
+    static let awake = TintPalette(bgTop: hex(0x5A3B1E), bg: hex(0x1C1510), card: hex(0x30251B), cardHi: hex(0x3C2F23), status: hex(0xFCD466, 0.13),
+                                   accent: hex(0xFCD466), onAccent: hex(0x2A1D08), text: hex(0xFBF4EA), dim: hex(0xD4C3AC), faint: hex(0xAE9B84),
+                                   line: hex(0xFFECD2, 0.11), stars: 0)
+    static let asleep = TintPalette(bgTop: hex(0x22205F), bg: hex(0x0A0B2C), card: hex(0x1D1F55), cardHi: hex(0x292C6A), status: hex(0xB5ABF7, 0.15),
+                                    accent: hex(0xB5ABF7), onAccent: hex(0x0E1030), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0),
+                                    line: hex(0xFFFFFF, 0.10), stars: 1)
+    static let stirring = TintPalette(bgTop: hex(0x4B2A55), bg: hex(0x150F27), card: hex(0x2B2040), cardHi: hex(0x362A4E), status: hex(0xE6D1A8, 0.14),
+                                      accent: hex(0xE6D1A8), onAccent: hex(0x1E1426), text: hex(0xF6EEF4), dim: hex(0xCDB9D2), faint: hex(0xA592AC),
+                                      line: hex(0xFFE6F0, 0.10), stars: 0.5)
+    static let night = TintPalette(bgTop: hex(0x0A0A18), bg: hex(0x05060E), card: hex(0x11111F), cardHi: hex(0x191930), status: hex(0x7A70B8, 0.09),
+                                   accent: hex(0x7A70B8), onAccent: hex(0x05060E), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B),
+                                   line: hex(0xFFFFFF, 0.06), stars: 0.35)
+}
+
+/// The tint on screen. It changes only when the state does (never with the clock alone), as a cross-fade of every colour at once.
+@MainActor @Observable final class TintState {
+    static let shared = TintState()
+    private(set) var current: StateTint = .asleep
+    var palette: TintPalette { current.palette }
+
+    static func fadeDuration(reduceMotion: Bool) -> Double { reduceMotion ? 0.3 : 1.2 }
+
+    func set(_ tint: StateTint, animated: Bool) {
+        guard tint != current else { return }
+        if animated { withAnimation(.easeInOut(duration: Self.fadeDuration(reduceMotion: UIAccessibility.isReduceMotionEnabled))) { current = tint } }
+        else { current = tint }
+    }
+}
+
 enum Theme {
-    static let bg = Color(red: 0.055, green: 0.063, blue: 0.188)
-    static let bgTop = Color(red: 0.11, green: 0.10, blue: 0.29)
-    static let card = Color(red: 0.12, green: 0.13, blue: 0.31)
-    static let cardHi = Color(red: 0.17, green: 0.18, blue: 0.40)
+    // The surfaces and text follow the state tint; the colours of meaning (sun, coral, lavender) do not.
+    static var bg: Color { TintState.shared.palette.bg }
+    static var bgTop: Color { TintState.shared.palette.bgTop }
+    static var card: Color { TintState.shared.palette.card }
+    static var cardHi: Color { TintState.shared.palette.cardHi }
+    static var text: Color { TintState.shared.palette.text }
+    static var textDim: Color { TintState.shared.palette.dim }
+    static var line: Color { TintState.shared.palette.line }
+    /// The status card's tint, the accent (the + button, the active tab, sent bubbles) and the colour of what sits on it.
+    static var statusCard: Color { TintState.shared.palette.status }
+    static var accent: Color { TintState.shared.palette.accent }
+    static var onAccent: Color { TintState.shared.palette.onAccent }
     static let lavender = Color(red: 0.71, green: 0.67, blue: 0.97)
     static let lavenderSolid = Color(red: 0.43, green: 0.38, blue: 0.80)
     static let sun = Color(red: 0.99, green: 0.83, blue: 0.40)
     static let sunset = Color(red: 0.98, green: 0.58, blue: 0.33)
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.40)
     static let sand = Color(red: 0.90, green: 0.82, blue: 0.66)
-    static let text = Color(red: 0.94, green: 0.94, blue: 0.99)
-    static let textDim = Color(red: 0.66, green: 0.67, blue: 0.84)
-    static let line = Color.white.opacity(0.10)
 
     static func display(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Fraunces", size, weight) }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
@@ -35,33 +99,33 @@ enum Theme {
 
 struct Backdrop: View {
     var body: some View {
-        LinearGradient(colors: [Theme.bgTop, Theme.bg], startPoint: .top, endPoint: .bottom)
-            .overlay(StarField().opacity(0.5))
+        let p = TintState.shared.palette
+        // top colour to bottom colour, reached at 62% of the height, like the mock
+        LinearGradient(stops: [.init(color: p.bgTop, location: 0), .init(color: p.bg, location: 0.62), .init(color: p.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+            .overlay(StarField().opacity(p.stars))
             .ignoresSafeArea()
     }
 }
 
+/// The mock's sky: 46 stars in the top 62%, radius 0.5 to 1.3 pt, 15 to 60% bright, the same every time. How many show is the tint's.
 struct StarField: View {
+    struct Star: Equatable { var x: Double, y: Double, radius: Double, opacity: Double }
+
+    static func stars() -> [Star] {
+        var seed: UInt64 = 7
+        func rnd() -> Double { seed = (seed * 1664525 + 1013904223) % 4294967296; return Double(seed) / 4294967296 }
+        return (0..<46).map { _ in Star(x: rnd(), y: rnd() * 0.62, radius: 0.5 + rnd() * 0.8, opacity: 0.15 + rnd() * 0.45) }
+    }
+    private static let sky = stars()
+
     var body: some View {
         Canvas { ctx, size in
-            var g = SeededGenerator(seed: 7)
-            for _ in 0..<46 {
-                let x = Double.random(in: 0...size.width, using: &g)
-                let y = Double.random(in: 0...size.height * 0.6, using: &g)
-                let r = Double.random(in: 0.5...1.4, using: &g)
-                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)), with: .color(.white.opacity(Double.random(in: 0.2...0.7, using: &g))))
+            for s in Self.sky {
+                let c = CGPoint(x: s.x * size.width, y: s.y * size.height)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - s.radius, y: c.y - s.radius, width: 2 * s.radius, height: 2 * s.radius)), with: .color(.white.opacity(s.opacity)))
             }
         }
         .allowsHitTesting(false)
-    }
-}
-
-struct SeededGenerator: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64) { state = seed &* 6364136223846793005 &+ 1442695040888963407 }
-    mutating func next() -> UInt64 {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return state
     }
 }
 

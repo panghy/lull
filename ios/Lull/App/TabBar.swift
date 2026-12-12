@@ -42,9 +42,9 @@ struct TabBarView: View {
             item(.home, "house", "Home")
             item(.chat, "bubble.left", "Chat")
             Button { Haptics.tap(); openLog() } label: {
-                Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.bg)
-                    .frame(width: 58, height: 58).background(Circle().fill(Theme.lavender))
-                    .shadow(color: Theme.lavender.opacity(0.35), radius: 10)
+                Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.onAccent)
+                    .frame(width: 58, height: 58).background(Circle().fill(Theme.accent))
+                    .shadow(color: Theme.accent.opacity(0.42), radius: 11)
             }
             .frame(maxWidth: .infinity).offset(y: -8)
             .accessibilityLabel("Log").accessibilityIdentifier("logButton")
@@ -52,7 +52,7 @@ struct TabBarView: View {
             item(.settings, "gearshape", "Settings")
         }
         .padding(.horizontal, 8).frame(height: 62)
-        .background(Capsule().fill(Theme.card.opacity(0.95)))
+        .background(Capsule().fill(Theme.card.opacity(0.92)))
         .overlay(Capsule().stroke(Theme.line))
         .padding(.horizontal, 16).padding(.bottom, 4)
     }
@@ -71,7 +71,7 @@ struct TabBarView: View {
     private func item(_ t: RootView.Tab, _ icon: String, _ label: String) -> some View {
         Button { selection = t } label: {
             Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
-                .foregroundStyle(selection == t ? Theme.lavender : Theme.textDim).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(selection == t ? Theme.accent : Theme.textDim).frame(maxWidth: .infinity, minHeight: 50)
         }
         .accessibilityLabel(label).accessibilityAddTraits(selection == t ? .isSelected : [])
         .accessibilityIdentifier("tab.\(t.rawValue)")

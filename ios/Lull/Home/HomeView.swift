@@ -203,7 +203,7 @@ struct HomeView: View {
                 }
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         }
     }
