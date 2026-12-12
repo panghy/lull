@@ -2,8 +2,8 @@
  * Apple Push Notification service, with token authentication (a .p8 key).
  *
  * One request per device: `POST https://api.push.apple.com/3/device/<device token>` over
- * HTTP/2, with a short-lived ES256 JWT as the bearer token. The MVP sends the `alert` push
- * type only.
+ * HTTP/2, with a short-lived ES256 JWT as the bearer token. Supports `alert` and silent
+ * `background` push types.
  */
 import { connect, constants } from "node:http2";
 
@@ -23,12 +23,18 @@ const REQUEST_TIMEOUT_MS = 10_000;
  */
 const PROVIDER_TOKEN_MS = 40 * 60_000;
 
+export type ApnsPushType = "alert" | "background";
+
 export interface ApnsNotification {
   /** Hex, as the app registered it. */
   deviceToken: string;
   environment: ApnsEnvironment;
   /** The JSON Apple delivers: `aps` and the app's own keys. */
   payload: Record<string, unknown>;
+  /** Apple's `apns-push-type` header. Defaults to `"alert"`. */
+  pushType?: ApnsPushType;
+  /** Apple's `apns-priority` header. Defaults to `5` for `"background"`, `10` for `"alert"`. */
+  priority?: 5 | 10;
   /** A later push with the same id replaces this one on the device. At most 64 bytes. */
   collapseId?: string;
   /** Apple stops trying to deliver after this time. */
@@ -50,7 +56,7 @@ export type ApnsResult =
     };
 
 export interface ApnsClient {
-  /** Sends one alert push. Never throws: a failure is in the result. */
+  /** Sends one push. Never throws: a failure is in the result. */
   send(notification: ApnsNotification): Promise<ApnsResult>;
 }
 
@@ -116,11 +122,13 @@ export function createApnsClient(config: ApnsConfig): ApnsClient {
         return failure(0, "APNS_PRIVATE_KEY cannot sign", false);
       }
 
+      const pushType = notification.pushType ?? "alert";
+      const priority = notification.priority ?? (pushType === "background" ? 5 : 10);
       const headers: Record<string, string> = {
         authorization: `bearer ${token}`,
         "apns-topic": config.topic,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
+        "apns-push-type": pushType,
+        "apns-priority": String(priority),
         "content-type": "application/json",
       };
       if (notification.collapseId) headers["apns-collapse-id"] = notification.collapseId;

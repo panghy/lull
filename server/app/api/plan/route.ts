@@ -11,7 +11,7 @@ const bodySchema = z.strictObject({ reason: z.enum(["onboarding", "manual"]).opt
 
 /** The current plan, status line, decision and question. */
 export const GET = authedRoute(async (_request, { session }) => {
-  return json(await currentUpdate(session.familyId));
+  return json(await currentUpdate(session.familyId, session.deviceId));
 });
 
 /** Makes a plan now, without the debounce: the first plan of onboarding, or on request. */

@@ -13,6 +13,7 @@ import { event } from "../db/schema";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";
 import { HttpError } from "../http";
+import { notifyOtherDevices } from "../push/sync";
 import {
   answeredLines,
   applyAnswers,
@@ -227,6 +228,7 @@ async function forcedReplan(
       memberId: options.memberId ?? null,
       shiftBy: options.shiftBy ?? null,
       fallback: true,
+      sourceDeviceId: deviceId,
     });
   });
   if (turn) await afterTurn(familyId, babyRow.id, turn);
@@ -263,10 +265,10 @@ export async function replanNow(
       (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
       at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
       latest.createdAt.getTime() >= state.lastCallAt.getTime();
-    if (justMade) return currentUpdate(familyId);
+    if (justMade) return currentUpdate(familyId, deviceId);
   }
   await forcedReplan(familyId, { kind }, deviceId, { strict: true, memberId });
-  return currentUpdate(familyId);
+  return currentUpdate(familyId, deviceId);
 }
 
 /* ---- Events ------------------------------------------------------------------------------- */
@@ -520,7 +522,7 @@ async function eventTurn(
   prepared: Prepared,
   changes: ChangedEvent[],
   memberId: string | null,
-  options: { signal?: AbortSignal; cancelIfDeleted?: string[] } = {},
+  options: { signal?: AbortSignal; cancelIfDeleted?: string[]; sourceDeviceId?: string } = {},
 ): Promise<TurnResult> {
   const { context } = prepared;
   const sleeps = context.events.filter((row) => row.type === "sleep");
@@ -538,6 +540,7 @@ async function eventTurn(
     memberId,
     shiftBy: sleepChange && sleepChange.change !== "deleted" ? sleepChange.event : null,
     fallback: true,
+    sourceDeviceId: options.sourceDeviceId,
     signal: options.signal,
     cancelIfDeleted: options.cancelIfDeleted,
   });
@@ -688,6 +691,7 @@ export async function planAfterEvents(
       return eventTurn(prepared, effective, memberId, {
         signal,
         cancelIfDeleted: liveTriggerIds,
+        sourceDeviceId: deviceId,
       });
     }),
   );
@@ -845,7 +849,7 @@ export async function planAfterEventsSafely(
     console.error("the planner failed after an event write", error);
   }
   try {
-    return await currentUpdate(familyId);
+    return await currentUpdate(familyId, deviceId);
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
     console.error("the plan could not be read after an event write", error);
@@ -859,7 +863,7 @@ export async function planAfterEventsSafely(
  * The current `update`. A pull at or after the end of a debounce window runs the waiting
  * call first, so the app can simply pull at `replanAt`.
  */
-export async function currentUpdate(familyId: string) {
+export async function currentUpdate(familyId: string, deviceId?: string) {
   const { db, now } = getDeps();
   let context = await loadContext(db, familyId, now());
   const dueAt = replanDueAt(context.state, context.now);
@@ -881,7 +885,7 @@ export async function currentUpdate(familyId: string) {
     }
   }
   // The night does not wait for a turn: it opens and closes by the clock on a read too.
-  return updateJson(await settleNight(db, familyId, context));
+  return updateJson(await settleNight(db, familyId, context, deviceId));
 }
 
 /* ---- Chat --------------------------------------------------------------------------------- */
@@ -929,11 +933,15 @@ async function parentTurn(
       opening: { from: "parent", text: input.text },
       instruction: input.instruction,
       memberId: input.memberId,
+      sourceDeviceId: deviceId,
       fallback: false,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
   await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
+  if (turn.rows.length > 0) {
+    await notifyOtherDevices(familyId, { excludeDeviceId: deviceId });
+  }
   return turn;
 }
 
@@ -1052,6 +1060,9 @@ export async function answerQuestion(
       ],
       now(),
     );
+    if (rows.length > 0) {
+      await notifyOtherDevices(familyId, { excludeDeviceId: deviceId });
+    }
     return chatTurnJson(familyId, { rows, events: [] });
   }
 

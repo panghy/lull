@@ -196,3 +196,23 @@ The server does not quiet pushes at night; night mode is the app's. The server a
 writes: `ten_more` re-fires the prompt once, 10 minutes after the event's `startAt`; `let_sleep` stops the should-wake
 prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one more "put him down". Send `promptId`
 (the push's `decisionId`), `sleepId` and `category` as the app does now: the server uses them to find the prompt.
+
+### Silent sync push
+
+To keep a family's other phones up to date while open or in the background, the server also sends a silent background
+push (`apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: sync`) after an event is created, edited,
+or deleted (`POST /events`, `PATCH /events/{id}`, `DELETE /events/{id}`), after a new plan is saved, or after a chat
+turn or question answer saves:
+
+```json
+{
+  "aps": { "content-available": 1 },
+  "kind": "sync"
+}
+```
+
+There is no `alert` or `sound`. When a request identifies the writing device, the server pushes only to the family's
+other devices with an APNs token (and sends nothing when the family has only one device); background re-plans with no
+originating device notify all of the family's devices. Pushes are coalesced to at most one per family per 5 seconds,
+and invalid tokens are dropped just like alert nudges. On arrival, the app pulls state (`GET /sync` and chat as
+needed).

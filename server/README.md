@@ -338,6 +338,14 @@ from what was really pushed and from the `decision` events:
 Two alerts of one kind are at least 5 minutes apart. A job that runs more than 20 minutes
 late sends nothing.
 
+**Silent sync pushes** ([`lib/push/sync.ts`](lib/push/sync.ts)). To keep a family's other
+phones in sync after an event write, saved plan, or saved chat turn, the server sends a
+silent background push (`apns-push-type: background`, `apns-priority: 5`,
+`apns-collapse-id: sync`, payload `{ "aps": { "content-available": 1 }, "kind": "sync" }`)
+to the family's other devices with an APNs token (or all devices for a background re-plan;
+none when the family has only one device). Coalesced to at most one per family per 5 seconds;
+invalid tokens are dropped as for nudges.
+
 **The push.** One APNs request per device, `apns-push-type: alert`, `apns-priority: 10`,
 expiring after 30 minutes:
 

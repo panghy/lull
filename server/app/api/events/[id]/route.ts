@@ -27,15 +27,21 @@ function eventId(params: Params): string {
 /** The answer to an edit or a delete: the event, and the plan after the change. */
 async function answer(
   session: { familyId: string; deviceId: string; memberId: string },
-  before: Date | null,
+  beforeRev: number | null,
   row: EventRow,
   change: "updated" | "deleted",
 ) {
+  // An edit or delete that changed nothing did not bump `rev`, and needs no new plan or push.
+  const changed = beforeRev === null || row.rev !== beforeRev;
   // The nudges hear about the write first, so a decision cancels its prompts before the
   // re-plan saves a plan.
-  await emitEventsWritten({ familyId: session.familyId, events: [row] });
-  // An edit that changed nothing wrote nothing, and needs no new plan.
-  const changed = before === null || row.updatedAt.getTime() !== before.getTime();
+  if (changed) {
+    await emitEventsWritten({
+      familyId: session.familyId,
+      events: [row],
+      sourceDeviceId: session.deviceId,
+    });
+  }
   const update = await planAfterEventsSafely(
     session.familyId,
     session.deviceId,
@@ -45,14 +51,14 @@ async function answer(
   return json({ event: eventJson(row), ...(update ? { update } : {}) });
 }
 
-/** When the stored event last changed, or null when there is no such event. */
-async function lastChange(db: Db, id: string): Promise<Date | null> {
+/** The stored event's revision before the change, or null when there is no such event. */
+async function currentRev(db: Db, id: string): Promise<number | null> {
   const [row] = await db
-    .select({ updatedAt: event.updatedAt })
+    .select({ rev: event.rev })
     .from(event)
     .where(eq(event.id, id))
     .limit(1);
-  return row?.updatedAt ?? null;
+  return row?.rev ?? null;
 }
 
 /** Edits an event: any of type, startAt, endAt, payload. */
@@ -60,7 +66,7 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
   const id = eventId(params);
   const patch = parseEventPatch(await readJson(request));
   if (!patch.ok) throw badRequest(patch.message);
-  const before = await lastChange(db, id);
+  const before = await currentRev(db, id);
   return answer(session, before, await patchEvent(db, session, id, patch.value, now), "updated");
 });
 
@@ -76,6 +82,6 @@ export const DELETE = authedRoute<Params>(async (request, { db, session, now }, 
   if (raw !== undefined && !clientTime) {
     throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
   }
-  const before = await lastChange(db, id);
+  const before = await currentRev(db, id);
   return answer(session, before, await deleteEvent(db, session, id, clientTime, now), "deleted");
 });

@@ -8,6 +8,8 @@ export interface EventsWritten {
   familyId: string;
   /** The stored rows that this request created or changed, deleted ones included. */
   events: EventRow[];
+  /** The device that sent the write, when known (so silent sync pushes skip it). */
+  sourceDeviceId?: string;
 }
 
 export type EventsWrittenListener = (written: EventsWritten) => Promise<void>;
