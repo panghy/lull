@@ -64,7 +64,7 @@ final class LullUITests: XCTestCase {
         tap(app, "tab.history")
         let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("crying, eyes open"), row.label)
+        XCTAssertTrue(row.label.contains("Crying · eyes open"), row.label)   // Crying is the level
         XCTAssertFalse(row.label.contains("_"), row.label)
     }
 

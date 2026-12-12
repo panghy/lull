@@ -42,7 +42,7 @@ import SwiftData
         let (store, mock) = try makeStore()
         let sleep = store.logSleep(start: clockNow.addingTimeInterval(-30 * 60), end: nil, location: "crib")
         let e = store.logStir(sleepID: sleep.id, details: [.crying, .eyesOpen])
-        XCTAssertEqual(e.payload["level"]?.stringValue, "stirring")
+        XCTAssertEqual(e.payload["level"]?.stringValue, "crying", "Crying sets the level")
         XCTAssertEqual(e.payload["details"]?.arrayValue?.compactMap(\.stringValue), ["crying", "eyes_open"])
         XCTAssertEqual(e.payload["sleepId"]?.stringValue, sleep.id)
         XCTAssertEqual(store.lastSaved?.text, "Stirring saved")
@@ -51,6 +51,34 @@ import SwiftData
         let sent = try XCTUnwrap(mock.pushedEvents.first { $0.id == e.id })
         XCTAssertEqual(sent.payload["details"]?.arrayValue?.compactMap(\.stringValue), ["crying", "eyes_open"])
         XCTAssertEqual(mock.lastPushStatuses.last, .created, "the server's rules accept it")
+    }
+
+    func testTheLevelFollowsThePicks() {
+        XCTAssertEqual(StirDetail.level(for: [.crying, .fussing, .rolling]), "crying", "crying wins")
+        XCTAssertEqual(StirDetail.level(for: [.eyesOpen, .fussing]), "fussing")
+        XCTAssertEqual(StirDetail.level(for: [.eyesOpen, .babbling]), "stirring")
+        XCTAssertEqual(StirDetail.level(for: []), "stirring")
+        let (store, _) = try! makeStore()
+        XCTAssertEqual(store.logStir(sleepID: nil, details: [.fussing]).payload["level"]?.stringValue, "fussing")
+        XCTAssertNil(MockAPIClient.validate(EventDTO(type: EventKind.stir, start: clockNow, payload: ["level": "fussing", "details": ["fussing"]])),
+                     "a level the server takes")
+    }
+
+    func testTheStirIsLoggedAtTheTimeTheCardShowed() {
+        let (store, _) = try! makeStore()
+        let opened = clockNow.addingTimeInterval(-70)   // the parent soothed first, then tapped Log
+        let e = store.logStir(sleepID: nil, details: [.crying], at: opened)
+        XCTAssertEqual(e.start, opened)
+        XCTAssertEqual(store.logStir(sleepID: nil).start, clockNow, "without a time: now, as before")
+    }
+
+    func testTheLogRowDoesNotSayTheLevelTwice() {
+        let e = EventDTO(type: EventKind.stir, start: clockNow, payload: ["level": "crying", "details": ["crying", "eyes_open"]])
+        XCTAssertEqual(EventText.detail(e), "Crying · eyes open")
+        XCTAssertEqual(EventText.plainLines(e).map(\.value), ["Crying", "Eyes open"])
+        let only = EventDTO(type: EventKind.stir, start: clockNow, payload: ["level": "crying", "details": ["crying"]])
+        XCTAssertEqual(EventText.detail(only), "Crying")
+        XCTAssertEqual(EventText.plainLines(only).map(\.label), ["Stir"])
     }
 
     func testLoggingWithNoDetailsLeavesThemOut() {
