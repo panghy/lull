@@ -70,4 +70,66 @@ final class IPadUITests: XCTestCase {
         }
         XCUIDevice.shared.orientation = .portrait
     }
+
+    @MainActor func testLandscapeShowsTheTodayTimelineInTheRightColumn() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        let tl = app.descendants(matching: .any)["todayTimeline"].firstMatch
+        XCTAssertTrue(tl.waitForExistence(timeout: 8))
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertGreaterThan(tl.frame.minX, ring.frame.maxX - 40, "the timeline is in the column to the right of the ring")
+        XCTAssertTrue(app.staticTexts["Now"].exists || app.descendants(matching: .any)["timeline.now"].exists)
+    }
+
+    @MainActor func testTappingANapOnTheRingOpensAPopoverNotASheet() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        let planned = app.descendants(matching: .any)["ring.planned"].firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout: 8))
+        planned.tap()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "the plan card is a popover on the iPad")
+        XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testTheLogSheetIsACentredFormSheet() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["logButton"].tap()
+        let tile = app.buttons["tile.sleep"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 8))
+        XCTAssertLessThan(tile.frame.width, 640, "a form sheet, not a sheet across the whole width")
+        XCTAssertGreaterThan(tile.frame.minX, 200)
+    }
+
+    @MainActor func testTheLogIsAListWithADetailPaneInLandscape() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.history"].tap()
+        let row = app.buttons["logRow.sleep"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["logDetailEmpty"].exists, "nothing picked yet")
+        row.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the editor opens beside the list")
+        XCTAssertTrue(app.buttons["logRow.sleep"].firstMatch.exists, "and the list is still there")
+        XCTAssertGreaterThan(app.buttons["saveEvent"].frame.minX, row.frame.maxX - 40)
+    }
+
+    /// Crossing the 1000 pt threshold swaps the navigation (rail or bar), not the page: what was typed in Ask is still there.
+    @MainActor func testTheAskDraftSurvivesRotatingAcrossTheWideThreshold() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.chat"].tap()
+        let input = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap(); input.typeText("is he teething")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(3)
+        let again = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
+        XCTAssertTrue(again.waitForExistence(timeout: 8))
+        XCTAssertEqual(again.value as? String, "is he teething", "the draft was not reset by the layout change")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(3)
+        let back = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
+        XCTAssertEqual(back.value as? String, "is he teething")
+    }
 }

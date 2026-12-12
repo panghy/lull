@@ -275,13 +275,14 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
-            .sheet(isPresented: $showKeyCard) { keySheet }
-            .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)) }
-            .sheet(isPresented: $addingBaby) { AddBabySheet(store: store) }
+            .sheet(isPresented: $showKeyCard) { keySheet.formSheet() }
+            .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)).formSheet() }
+            .sheet(isPresented: $addingBaby) { AddBabySheet(store: store).formSheet() }
             .sheet(isPresented: $showModelPicker) {
                 ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { row in
                     await model.setModel(row.id, name: row.name)
                 }
+                .formSheet()
             }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)

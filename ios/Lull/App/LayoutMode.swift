@@ -41,35 +41,61 @@ enum NavRail {
 struct NavRailView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
+    @Namespace private var glass
 
+    /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach(NavRail.items, id: \.tab) { item in
-                let on = selection == item.tab
-                Button { selection = item.tab } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
-                        Text(item.title).font(Theme.ui(11.5, weight: .medium))
+        GlassEffectContainer(spacing: 14) {
+            VStack(spacing: 14) {
+                VStack(spacing: 4) {
+                    ForEach(NavRail.items, id: \.tab) { item in
+                        let on = selection == item.tab
+                        Button { selection = item.tab } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 24))
+                                Text(item.title).font(Theme.ui(11.5, weight: .medium))
+                            }
+                            .foregroundStyle(on ? Theme.accent : Color.secondary)
+                            .frame(width: 64, height: 62)
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
+                        }
+                        .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                     }
-                    .foregroundStyle(on ? Theme.accent : Theme.textDim)
-                    .frame(width: 72, height: 64)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.14) : .clear))
                 }
-                .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("tab.\(item.tab.rawValue)")
+                .padding(6)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 30)).glassEffectID("items", in: glass)
+                Spacer(minLength: 0)
+                Button { Haptics.tap(); openLog() } label: {
+                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(Theme.accent).foregroundStyle(Theme.onAccent)
+                .glassEffectID("plus", in: glass)
+                .accessibilityLabel("Log").accessibilityIdentifier("logButton")
             }
-            Spacer(minLength: 0)
-            Button { Haptics.tap(); openLog() } label: {
-                Image(systemName: "plus").font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.onAccent)
-                    .frame(width: 58, height: 58).background(Circle().fill(Theme.accent))
-                    .shadow(color: Theme.accent.opacity(0.42), radius: 11)
-            }
-            .accessibilityLabel("Log").accessibilityIdentifier("logButton")
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 16).padding(.horizontal, 10)
         .frame(width: LayoutMode.railWidth)
         .frame(maxHeight: .infinity)
-        .background(Theme.card.opacity(0.92))
-        .overlay(alignment: .trailing) { Rectangle().fill(Theme.line).frame(width: 1) }
     }
+}
+
+/// Cards that open from a tapped point on the ring (a nap, the feeds' "…") or from the Stirring button are popovers on the iPad and the
+/// sheets they are today on the iPhone.
+enum RingPopover {
+    static func usesPopover(_ mode: LayoutMode) -> Bool { mode != .compact }
+    /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
+    static func anchor(center: CGPoint) -> CGRect { CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44) }
+}
+
+/// The Log on the iPad in wide landscape: the list and the entry's detail side by side.
+enum LogDetail {
+    enum Kind: Equatable { case editor, decision }
+    static func kind(for e: EventDTO) -> Kind { e.type == EventKind.decision ? .decision : .editor }
+    static func usesSplit(_ mode: LayoutMode) -> Bool { mode == .wide }
+}
+
+extension View {
+    /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone.
+    func formSheet() -> some View { presentationSizing(.form) }
 }

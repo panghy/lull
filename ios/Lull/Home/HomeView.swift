@@ -19,6 +19,10 @@ struct HomeView: View {
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
     /// A sheet opened from the ring: an entry's editor, the list behind a "…" marker, or a sleep's card.
     @State private var ringSheet: RingSheet?
+    /// Where the popover's arrow points (the tapped target, in the ring box's coordinates).
+    @State private var ringAnchor: CGRect = .zero
+    /// An entry of the Today timeline opened (a form sheet).
+    @State private var timelineSheet: RingSheet?
     /// What to do once the ring's sheet has gone (another sheet, or Chat, cannot open over it).
     @State private var afterRingSheet: (() -> Void)?
     enum RingSheet: Identifiable {
@@ -26,12 +30,14 @@ struct HomeView: View {
         case feeds([String])
         case current(CurrentSleepCard)
         case planned(PlannedSleepCard)
+        case decision(EventDTO)
         var id: String {
             switch self {
             case .edit(let e): "edit-\(e.id)"
             case .feeds(let ids): "feeds-\(ids.joined(separator: ","))"
             case .current(let c): "current-\(c.sleepID)"
             case .planned(let c): "planned-\(c.rowID)"
+            case .decision(let e): "decision-\(e.id)"
             }
         }
     }
@@ -53,23 +59,43 @@ struct HomeView: View {
                 }
             }
         }
-        .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID) }
+        // on the iPhone the Stirring card and the ring's cards are sheets; on the iPad they are popovers (see `popover`)
+        .sheet(item: Binding(get: { RingPopover.usesPopover(mode) ? nil : stirCard }, set: { stirCard = $0 })) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
-        .sheet(item: $ringSheet, onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in
-            switch s {
-            case .edit(let e): EventEditor(store: store, event: e)
-            case .feeds(let ids): RingFeedsSheet(store: store, ids: ids)
-            case .current(let c):
-                RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
-                                   onWakeUp: { closeRingSheet(then: openAwake) },
-                                   onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
-                                   onAsk: { text in closeRingSheet { openChat(text) } })
-            case .planned(let c):
-                RingSleepCardSheet(content: .planned(c), onAsk: { text in closeRingSheet { openChat(text) } })
-            }
+        .sheet(item: Binding(get: { RingPopover.usesPopover(mode) ? nil : ringSheet }, set: { ringSheet = $0 }),
+               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
+        .sheet(item: $timelineSheet) { s in ringSheetContent(s).formSheet() }
+        // a popover has no onDismiss: what was to follow it runs when it is gone
+        .onChange(of: ringSheet?.id) { _, new in
+            guard RingPopover.usesPopover(mode), new == nil, let next = afterRingSheet else { return }
+            afterRingSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { next() }
         }
+    }
+
+    @ViewBuilder private func ringSheetContent(_ s: RingSheet) -> some View {
+        switch s {
+        case .edit(let e): EventEditor(store: store, event: e)
+        case .feeds(let ids): RingFeedsSheet(store: store, ids: ids)
+        case .decision(let e): DecisionDetailView(store: store, event: e)
+        case .current(let c):
+            RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
+                               onWakeUp: { closeRingSheet(then: openAwake) },
+                               onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
+                               onAsk: { text in closeRingSheet { openChat(text) } })
+        case .planned(let c):
+            RingSleepCardSheet(content: .planned(c), onAsk: { text in closeRingSheet { openChat(text) } })
+        }
+    }
+
+    /// A tap on a timeline entry: its editor (or the decision) or the feeds' list, in a form sheet.
+    private func openTimeline(_ e: TodayTimeline.Entry) {
+        guard let first = e.eventIDs.first, let ev = store.events.first(where: { $0.id == first }) else { return }
+        if e.kind == .feed && e.eventIDs.count > 1 { timelineSheet = .feeds(e.eventIDs) }
+        else if ev.type == EventKind.decision { timelineSheet = .decision(ev) }
+        else { timelineSheet = .edit(ev) }
     }
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
@@ -107,9 +133,12 @@ struct HomeView: View {
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
                 .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
-            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { openRing($0.action) }
+            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+        .popover(item: Binding(get: { RingPopover.usesPopover(mode) ? ringSheet : nil }, set: { ringSheet = $0 }), attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
+            ringSheetContent(s).frame(minWidth: 380, idealWidth: 420, minHeight: 320).presentationCompactAdaptation(.sheet)
+        }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
 
@@ -139,6 +168,7 @@ struct HomeView: View {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     scrollingCards(h, now: now, stale: stale)
+                    if !pinned { TodayTimelineView(store: store, open: openTimeline) }
                 }
                 .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
             }
@@ -194,6 +224,7 @@ struct HomeView: View {
                 ScrollView {
                     VStack(spacing: 12) {
                         scrollingCards(h, now: now, stale: stale)
+                        TodayTimelineView(store: store, open: openTimeline)
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -309,6 +340,9 @@ struct HomeView: View {
                     GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
                 case .asleep, .stirring:
                     GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
+                        .popover(item: Binding(get: { RingPopover.usesPopover(mode) ? stirCard : nil }, set: { stirCard = $0 }), arrowEdge: .bottom) { c in
+                            StirDetailsSheet(store: store, sleepID: c.sleepID).frame(minWidth: 380, idealWidth: 420, minHeight: 360).presentationCompactAdaptation(.sheet)
+                        }
                     GlassActionButton(title: "Awake", action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") { Haptics.tap(); openAwake() }
                 }
             }

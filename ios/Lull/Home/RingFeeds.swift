@@ -203,7 +203,7 @@ struct RingFeedsSheet: View {
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("Feeds").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("ringFeeds.done") } }
-            .sheet(item: $editing) { e in EventEditor(store: store, event: e) }
+            .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }
             // every feed here was deleted: nothing left to list
             .onChange(of: events.isEmpty) { _, empty in if empty { dismiss() } }
         }
