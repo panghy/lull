@@ -38,7 +38,7 @@ struct RootView: View {
                 Backdrop()
                 page
             }
-            // While a field has focus (Chat), the bar goes, so it does not ride up between the keyboard and the input.
+            // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
             if !keyboardUp { TabBarView(selection: Binding(get: { tabs.current }, set: { tabs.select($0) }), openLog: { sheet = .log }) }
         }
         .background(Backdrop())

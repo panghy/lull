@@ -93,6 +93,39 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
 
+    // MARK: Settings is never a dead end
+
+    /// Focus a Settings field, dismiss the keyboard each way, go Home.
+    @MainActor func testSettingsFieldKeyboardAndTabBar() {
+        let app = launch()
+        tap(app, "tab.settings")
+        let field = app.textFields["customModelField"]
+        for _ in 0..<4 where !field.exists { app.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap(); field.typeText("abc")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // The Done button above the keyboard dismisses, and the bar comes back.
+        tap(app, "keyboardDone")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Done did not dismiss")
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 5) && app.buttons["tab.home"].isHittable, "tab bar did not come back")
+        // Return dismisses.
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.keyboards.buttons["Done"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Return did not dismiss")
+        // A scroll dismisses.
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.swipeDown()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "scroll did not dismiss")
+        // The title stays below the status bar, and the bar takes us Home.
+        let title = app.navigationBars["Settings"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(title.frame.minY, 40, "the Settings bar runs under the Dynamic Island")
+        tap(app, "tab.home")
+        XCTAssertTrue(app.descendants(matching: .any)["btn.asleep"].waitForExistence(timeout: 5))
+    }
+
     // MARK: Onboarding
 
     @MainActor func launchOnboarding(extra: [String: String] = [:]) -> XCUIApplication {

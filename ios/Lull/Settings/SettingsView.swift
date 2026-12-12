@@ -103,6 +103,8 @@ struct SettingsView: View {
     @State private var newKey = ""
     @State private var customModel = ""
     @State private var confirmDelete = false
+    enum Field { case model, key }
+    @FocusState private var field: Field?
     @State private var unsynced: Int?
     @State private var endError: String?
     @State private var ending = false
@@ -128,6 +130,7 @@ struct SettingsView: View {
                             .disabled(model.saving).accessibilityIdentifier("retryConnectedKey")
                     }
                     SecureField("Or paste a new key", text: $newKey).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($field, equals: .key).submitLabel(.done).onSubmit { field = nil }.accessibilityIdentifier("newKeyField")
                     Button("Save key") { Task { await model.setKey(newKey); newKey = "" } }.disabled(newKey.isEmpty || model.saving)
                     if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 }
@@ -139,6 +142,7 @@ struct SettingsView: View {
                         }.accessibilityIdentifier("modelPicker")
                         HStack {
                             TextField("Any model id", text: $customModel).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($field, equals: .model).submitLabel(.done).onSubmit { field = nil }.accessibilityIdentifier("customModelField")
                             Button("Use") { Task { await model.setModel(customModel); customModel = "" } }.disabled(customModel.isEmpty)
                         }
                         if s.toolSupport == false {
@@ -188,6 +192,8 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden).background(Backdrop())
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { field = nil }.accessibilityIdentifier("keyboardDone") } }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
