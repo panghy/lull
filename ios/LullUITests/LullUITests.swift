@@ -685,6 +685,36 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "undo puts the feed back to running")
     }
 
+    /// The Ask page always shows the newest message: on open, after a send, and when the keyboard comes up.
+    @MainActor func testChatAlwaysShowsTheNewestMessage() {
+        let app = launch(extra: ["LULL_SEED_CHAT": "long"])
+        tap(app, "tab.chat")
+        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answer 12:'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitHittable(newest), "the page opens on the newest message")
+        let oldest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Question 1:'")).firstMatch
+        XCTAssertFalse(oldest.exists && oldest.isHittable, "the oldest is scrolled away")
+        let input = app.textFields["chatInput"]
+        input.tap()
+        XCTAssertTrue(waitHittable(newest), "the keyboard does not cover the newest message")
+        input.typeText("he fell asleep at 2:10")
+        tap(app, "chatSend")
+        let receipt = app.staticTexts["Logged sleep from 2:10"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitHittable(receipt), "a new message scrolls into view")
+        // away and back: still at the newest
+        receipt.tap()   // a tap on the messages puts the keyboard away
+        tap(app, "tab.home"); tap(app, "tab.chat")
+        XCTAssertTrue(waitHittable(app.staticTexts["Logged sleep from 2:10"]))
+        XCTAssertTrue(app.descendants(matching: .any)["chatStatePill"].firstMatch.label.hasPrefix("Asleep"), "the pill follows the logged sleep")
+    }
+
+    @MainActor func waitHittable(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if el.exists && el.isHittable { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        return false
+    }
+
     @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() {
         let app = launch()
         tap(app, "tab.chat")
