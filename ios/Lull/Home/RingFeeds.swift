@@ -24,8 +24,7 @@ extension DayRingModel {
 
 /// What VoiceOver and the feeds sheet say about the feeds on the ring.
 enum RingFeedText {
-    /// "2:15 PM", or "14:15" in 24-hour time.
-    static func time(_ d: Date, calendar: Calendar) -> String { Fmt.zoneClock(d, calendar: calendar).text }
+    static func time(_ d: Date, calendar: Calendar) -> String { RingText.time(d, calendar: calendar) }
 
     static func title(_ f: DayRingModel.Feed) -> String { f.isBottle ? "Bottle" : "Breast feed" }
 
@@ -45,9 +44,7 @@ enum RingFeedText {
     static func clusterLabel(_ fs: [DayRingModel.Feed], calendar: Calendar) -> String {
         let times = fs.map(\.at).sorted()
         guard let a = times.first, let b = times.last else { return "No feeds" }
-        let za = Fmt.zoneClock(a, calendar: calendar), zb = Fmt.zoneClock(b, calendar: calendar)
-        let first = za.suffix == zb.suffix ? za.main : za.text
-        return "\(fs.count) feeds, \(first)–\(zb.text)"
+        return "\(fs.count) feeds, \(RingText.range(a, b, calendar: calendar))"
     }
 
     struct Row: Equatable { var time: String; var title: String; var detail: String }
@@ -56,15 +53,34 @@ enum RingFeedText {
 
 // MARK: Tapping the ring
 
-/// Something on the ring that can be tapped: a feed's dot or a "…" marker. Each has a 44 pt area around its place on the ring.
+/// Times as the ring's words say them.
+enum RingText {
+    /// "2:15 PM", or "14:15" in 24-hour time.
+    static func time(_ d: Date, calendar: Calendar) -> String { Fmt.zoneClock(d, calendar: calendar).text }
+    /// "2:05–2:40 PM", "11:50 AM–12:10 PM": the day part is said once when both ends share it.
+    static func range(_ a: Date, _ b: Date, calendar: Calendar) -> String {
+        let za = Fmt.zoneClock(a, calendar: calendar), zb = Fmt.zoneClock(b, calendar: calendar)
+        return "\(za.suffix == zb.suffix ? za.main : za.text)–\(zb.text)"
+    }
+}
+
+/// Something on the ring that can be tapped: a feed's dot, a "…" marker, a badge (a point with a 44 pt area around it), or a sleep's pill
+/// (an arc of the track, with 22 pt around it on every side).
 struct RingTarget: Identifiable, Equatable {
     enum Action: Equatable {
         case feed(id: String)
         case feeds(ids: [String])
+        /// A logged sleep: ended (its editor) or the one in progress (the "now" card).
+        case sleep(id: String, isOpen: Bool)
+        /// A planned nap or bedtime: a read-only card from its plan row.
+        case planned(rowID: String)
     }
     var id: String
     var action: Action
+    /// A point target's place, or the middle of an arc (where VoiceOver puts it).
     var center: CGPoint
+    /// An arc target's angles; nil for a point.
+    var arc: ClosedRange<Double>? = nil
     /// What VoiceOver reads: "Bottle 120 ml at 2:15 PM".
     var label: String
     var hint: String
@@ -75,8 +91,10 @@ struct RingTarget: Identifiable, Equatable {
 }
 
 extension DayRingModel {
-    /// The tap targets for one size, in drawing order.
-    func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+    /// The tap targets for one size: the sleeps, then what sits on top of them.
+    func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] { sleepTargets(layout: l, calendar: calendar) + feedTargets(layout: l, calendar: calendar) }
+
+    func feedTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
         let byID = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return feedMarkers(layout: l).enumerated().compactMap { i, m in
             let fs = m.ids.compactMap { byID[$0] }
@@ -91,10 +109,22 @@ extension DayRingModel {
         }
     }
 
-    /// The target a tap at `p` is for: the nearest one whose 44 pt area holds the point, or nil.
-    static func target(at p: CGPoint, in ts: [RingTarget]) -> RingTarget? {
-        func dist(_ t: RingTarget) -> CGFloat { hypot(t.center.x - p.x, t.center.y - p.y) }
-        return ts.filter { dist($0) <= RingTarget.hitSize / 2 }.min { dist($0) < dist($1) }
+    /// The target a tap at `p` is for, or nil: a point target (a feed, a badge) whose 44 pt area holds it, the nearest first; else the
+    /// nearest arc within 22 pt.
+    static func target(at p: CGPoint, in ts: [RingTarget], layout l: DayRingLayout) -> RingTarget? {
+        let reach = RingTarget.hitSize / 2
+        func dist(_ t: RingTarget) -> CGFloat {
+            guard let arc = t.arc else { return hypot(t.center.x - p.x, t.center.y - p.y) }
+            // the nearest point of the arc: the tap's angle, held to the arc's ends (angles taken on the ring's 125...485 turn)
+            var a = atan2(Double(p.y - l.center.y), Double(p.x - l.center.x)) * 180 / .pi
+            while a < DayRingGeometry.startDegrees - 35 { a += 360 }
+            while a >= DayRingGeometry.startDegrees + 325 { a -= 360 }
+            let q = l.point(.degrees(min(max(a, arc.lowerBound), arc.upperBound)), radius: l.radius)
+            return hypot(q.x - p.x, q.y - p.y)
+        }
+        let points = ts.filter { $0.arc == nil && dist($0) <= reach }
+        if let best = points.min(by: { dist($0) < dist($1) }) { return best }
+        return ts.filter { $0.arc != nil && dist($0) <= reach }.min { dist($0) < dist($1) }
     }
 }
 
@@ -102,19 +132,24 @@ extension DayRingModel {
 /// it are untouched); where two areas overlap the tap goes to the nearer target. Each target is also its own VoiceOver button.
 struct DayRingHitLayer: View {
     let targets: [RingTarget]
-    let size: CGSize
+    let layout: DayRingLayout
     var onTap: (RingTarget) -> Void
 
     var body: some View {
+        let r = RingTarget.hitSize / 2
         let area = targets.reduce(into: Path()) { p, t in
-            let r = RingTarget.hitSize / 2
-            p.addEllipse(in: CGRect(x: t.center.x - r, y: t.center.y - r, width: 2 * r, height: 2 * r))
+            if let arc = t.arc {
+                p.addPath(layout.arc(from: .degrees(arc.lowerBound), to: .degrees(arc.upperBound), radius: layout.radius)
+                    .strokedPath(StrokeStyle(lineWidth: RingTarget.hitSize, lineCap: .round)))
+            } else {
+                p.addEllipse(in: CGRect(x: t.center.x - r, y: t.center.y - r, width: 2 * r, height: 2 * r))
+            }
         }
         ZStack(alignment: .topLeading) {
             Color.clear
                 .contentShape(area)
                 .onTapGesture(coordinateSpace: .local) { p in
-                    if let t = DayRingModel.target(at: p, in: targets) { Haptics.tap(); onTap(t) }
+                    if let t = DayRingModel.target(at: p, in: targets, layout: layout) { Haptics.tap(); onTap(t) }
                 }
                 .accessibilityHidden(true)
             ForEach(targets) { t in
@@ -129,7 +164,7 @@ struct DayRingHitLayer: View {
                     .position(t.center)
             }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: layout.boxSize.width, height: layout.boxSize.height)
     }
 }
 

@@ -915,6 +915,43 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedKind"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testTappingSleepsOnTheRingOpensTheEditorOrACard() {
+        let app = launch()
+        // a logged nap: its editor
+        tap(app, "ring.sleep")
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5))
+        app.buttons["Cancel"].firstMatch.tap()
+        // the planned nap: a read-only card with the plan's reason, and a message to edit in Chat
+        let planned = app.descendants(matching: .any)["ring.planned"].firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout: 5))
+        XCTAssertEqual(planned.label, "Planned nap about 3:45 PM")
+        planned.tap()
+        XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["ringCard.wakeUp"].exists, "a plan has no sleep actions")
+        tap(app, "ringCard.ask")
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let text = (input.value as? String) ?? ""
+        XCTAssertTrue(text.hasPrefix("About the nap at about 3:35 PM (put down 3:20–4:00 PM"), text)
+        XCTAssertFalse(app.descendants(matching: .any)["ringCard"].exists)
+    }
+
+    @MainActor func testTheCurrentSleepsCardWakesUpAndEditsTheStart() {
+        let app = launch()
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        tap(app, "ring.sleepNow")
+        XCTAssertTrue(app.descendants(matching: .any)["ringCard.lines"].waitForExistence(timeout: 5))
+        tap(app, "ringCard.editStart")
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the sleep's editor, where the start can change")
+        app.buttons["Cancel"].firstMatch.tap()
+        tap(app, "ring.sleepNow")
+        let wake = app.buttons["ringCard.wakeUp"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 5))
+        XCTAssertTrue(NSPredicate(format: "isEnabled == true").evaluate(with: wake) || wake.waitForEnabled(timeout: 20))
+        wake.tap()
+        XCTAssertTrue(app.buttons["confirm.awake"].waitForExistence(timeout: 5), "the normal Awake sheet")
+    }
+
     /// Screenshots of what a tap on the ring opens (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
     @MainActor func testScreenshotsOfTheRingTaps() throws {
         guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
@@ -928,5 +965,24 @@ final class LullUITests: XCTestCase {
         tap(app, "ringFeeds.done"); sleep(1)
         tap(app, "ring.feed"); sleep(1)
         shot(app, "ring-3-feed-editor")
+        app.buttons["Cancel"].firstMatch.tap(); sleep(1)
+        tap(app, "ring.planned"); sleep(1)
+        shot(app, "ring-4-planned-nap-card")
+        tap(app, "ringCard.done"); sleep(1)
+        tap(app, "ring.bedtime"); sleep(1)
+        shot(app, "ring-5-bedtime-card")
+        tap(app, "ringCard.done"); sleep(1)
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(2)
+        tap(app, "ring.sleepNow"); sleep(1)
+        shot(app, "ring-6-current-nap-card")
+        tap(app, "ringCard.ask"); sleep(2)
+        shot(app, "ring-7-ask-prefilled")
+    }
+}
+
+extension XCUIElement {
+    func waitForEnabled(timeout: TimeInterval) -> Bool {
+        let e = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: self)
+        return XCTWaiter().wait(for: [e], timeout: timeout) == .completed
     }
 }
