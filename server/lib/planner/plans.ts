@@ -108,6 +108,8 @@ export function linkOpenSleep(rows: PlanRow[], openSleep: EventRow | null): Plan
 
 /** A row that moved further than this between two plans is not the same sleep any more. */
 const SAME_SLEEP_MS = 3 * 60 * MINUTE;
+/** A bedtime row is the bedtime of a sleep that began less than this long before it. */
+const BEDTIME_AHEAD_MS = 14 * 60 * MINUTE;
 
 /**
  * Carries the gradient of the previous plan over to new rows with the same id that got none.
@@ -258,11 +260,18 @@ export function keepPlannedStart(
   if (!row || !openSleep) return { rows };
   const start = openSleep.startAt.getTime();
   const old = previous?.find((candidate) => candidate.id === row.id && candidate.kind === row.kind);
+  // A bedtime row keeps its planned time also for a sleep that began long before it (the
+  // model ties an afternoon sleep to it): the night's rules ask when bedtime was planned.
+  const bedtimeAhead = (planned: PlanRow) =>
+    planned.kind === "bedtime" &&
+    Date.parse(planned.likely) >= start &&
+    Date.parse(planned.likely) - start < BEDTIME_AHEAD_MS;
   const planned =
     old &&
     (old.sleepEventId === openSleep.id ||
       (old.sleepEventId === undefined &&
-        Math.abs(Date.parse(old.gradient?.idealDown ?? old.likely) - start) <= SAME_SLEEP_MS))
+        (Math.abs(Date.parse(old.gradient?.idealDown ?? old.likely) - start) <= SAME_SLEEP_MS ||
+          bedtimeAhead(old))))
       ? old
       : undefined;
   const at = openSleep.startAt.toISOString();
