@@ -78,9 +78,6 @@ enum PlanningIndicator {
 
 /// The ring is the same size in every state: it comes from the screen width, never from what is shown under it.
 struct RingMetrics: Equatable {
-    /// On a short screen (iPhone SE, mini) the full zone bar is below the fold with a decision and the buttons showing: a compact one
-    /// (title, time left, the bar) is pinned with the status. The height is the Home area's (the screen less the tab bar).
-    static func pinsZoneBar(height: Double) -> Bool { height < 760 }
     /// Below 390 points the feed bar's switch button shows only its arrows.
     static func isNarrow(width: Double) -> Bool { width < 390 }
     var width: Double

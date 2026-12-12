@@ -32,9 +32,6 @@ struct HomeView: View {
                             .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
                             .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
 
-                            if let bar = h.zoneBar(now: now, approximate: stale) {
-                                ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
-                            }
                             scrollingCards(h, now: now, stale: stale)
                         }
                         .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
@@ -44,8 +41,9 @@ struct HomeView: View {
                     .accessibilityIdentifier("homeScroll")
                     // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
                     VStack(spacing: 12) {
-                        if RingMetrics.pinsZoneBar(height: geo.size.height), let bar = h.zoneBar(now: now, approximate: stale) {
-                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, compact: true).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                        // The timeline, once, with its times: pinned with the status above the buttons (dimmed at night like the ring).
+                        if let bar = h.zoneBar(now: now, approximate: stale) {
+                            ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
                         }
                         pinnedStatus(h, now: now)
                         buttons(h)
