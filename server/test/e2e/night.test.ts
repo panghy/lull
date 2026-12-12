@@ -540,8 +540,11 @@ describe("plan.night", () => {
     });
 
     it("is still the day on a pull before bedtime has come, and saves nothing then", async () => {
-      const { token, night } = await asleepEarly();
+      const { token, sleep, night } = await asleepEarly();
       const before = await plans();
+      // The server has tied the sleep to the bedtime row by itself (it began within an hour
+      // and a half of the put-down time). That is not the model's word: the rule still holds.
+      expect(before.at(-1)!.rows).toMatchObject([{ id: "bedtime", sleepEventId: sleep.id }]);
 
       ctx.setNow(utc("19:14"));
       expect((await pulled(token)).plan.night).toBeNull();

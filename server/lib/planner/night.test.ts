@@ -93,6 +93,18 @@ describe("the clock rule for the start of the night", () => {
     expect(opensNightByClock(new Date(t("05:00", 9)), EVENING, ZONE)).toBe(false);
   });
 
+  it("counts a sleep that starts at 8 PM or later, however late the bedtime row is", () => {
+    // The TestFlight 3 report: asleep since 20:00, and a plan made late has bedtime at 23:30.
+    const late = [planRow("bedtime", "bedtime", t("23:30"))];
+    expect(opensNightByClock(new Date(t("19:59")), late, ZONE)).toBe(false);
+    expect(opensNightByClock(new Date(t("20:00")), late, ZONE)).toBe(true);
+    expect(opensNightByClock(new Date(t("21:10")), late, ZONE)).toBe(true);
+    // 20:00 in New York is 01:00 UTC.
+    const lateThere = [planRow("bedtime", "bedtime", t("04:30", 9))];
+    expect(opensNightByClock(new Date(t("00:59", 9)), lateThere, "America/New_York")).toBe(false);
+    expect(opensNightByClock(new Date(t("01:00", 9)), lateThere, "America/New_York")).toBe(true);
+  });
+
   it("does not count a nap of the next day against last night's bedtime row", () => {
     expect(opensNightByClock(new Date(t("09:30", 9)), EVENING, ZONE)).toBe(false);
     expect(opensNightByClock(new Date(t("13:00", 9)), EVENING, ZONE)).toBe(false);
@@ -120,7 +132,8 @@ describe("the clock rule for the start of the night", () => {
     expect(opensNightByClock(new Date(t("19:15")), late, ZONE)).toBe(true);
     // A bedtime planned for after midnight is still this evening's.
     const afterMidnight = [planRow("bedtime", "bedtime", t("00:30", 9))];
-    expect(opensNightByClock(new Date(t("22:00")), afterMidnight, ZONE)).toBe(false);
+    // So 19:00 is a late nap, not a sleep after 6:30 with no bedtime planned.
+    expect(opensNightByClock(new Date(t("19:00")), afterMidnight, ZONE)).toBe(false);
     expect(opensNightByClock(new Date(t("23:20")), afterMidnight, ZONE)).toBe(true);
   });
 
@@ -457,6 +470,19 @@ describe("the night, decided at the end of a turn", () => {
     expect(decide({ before, sleeps, now: t("19:25") }).night).toEqual({
       sleepEventId: "s1",
       startedAt: t("19:05"),
+    });
+  });
+
+  it("opens with a sleep from 8 PM though the bedtime row is still ahead, unless it is tied to a nap row", () => {
+    // Asleep since 20:00, bedtime row at 23:30, and it is 22:20.
+    const late = [planRow("bedtime", "bedtime", t("23:30"))];
+    const sleeps = [sleep("s1", t("20:00"))];
+    const quiet = { rows: late, rowsBefore: late, sleeps, now: t("22:20") };
+
+    expect(decide(quiet).night).toEqual({ sleepEventId: "s1", startedAt: t("20:00") });
+    expect(decide({ ...quiet, modelTies: new Map([["s1", "nap"]]) })).toEqual({
+      night: null,
+      ruledOut: ["s1"],
     });
   });
 
