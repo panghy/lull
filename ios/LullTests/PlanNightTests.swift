@@ -115,6 +115,23 @@ import XCTest
         XCTAssertFalse(isNight([ev("e", d(11, 19, 0), d(11, 19, 15))], nil, d(11, 19, 40)))
     }
 
+    func testOnlyABedtimeRowForThisEveningCounts() {
+        // yesterday's plan (bedtime 7:10 PM on the 10th), a sleep at 10 PM on the 11th: no row for this evening, so 18:30 decides
+        let yesterdays = PlanDTO(rows: [bedtime(10, 19, 10)], createdAt: d(10, 14, 0))
+        XCTAssertTrue(isNight([ev("a", d(11, 22, 0), nil)], yesterdays, d(11, 22, 20)))
+        XCTAssertTrue(isNight([ev("b", d(11, 18, 30), nil)], yesterdays, d(11, 18, 45)))
+        XCTAssertFalse(isNight([ev("c", d(11, 18, 0), nil)], yesterdays, d(11, 18, 20)), "before 18:30 with no row for this evening: a nap")
+        // a plan that holds tomorrow's bedtime only
+        let tomorrows = PlanDTO(rows: [bedtime(12, 19, 10)], createdAt: d(11, 21, 0))
+        XCTAssertTrue(isNight([ev("d", d(11, 21, 30), nil)], tomorrows, d(11, 21, 40)))
+        XCTAssertFalse(isNight([ev("e", d(11, 18, 0), nil)], tomorrows, d(11, 18, 20)))
+        // a row for this evening, 7:10 PM: from 75 minutes before, no upper limit
+        let today = PlanDTO(rows: [bedtime(11, 19, 10)], createdAt: d(11, 14, 0))
+        XCTAssertTrue(isNight([ev("f", d(11, 17, 55), nil)], today, d(11, 18, 5)))
+        XCTAssertFalse(isNight([ev("g", d(11, 17, 40), nil)], today, d(11, 17, 44)))
+        XCTAssertTrue(isNight([ev("h", d(11, 23, 55), nil)], today, d(12, 0, 5)))
+    }
+
     func testTheNightContinuesThroughAFeedAndTheNextSleep() {
         let first = ev("a", d(11, 19, 30), d(12, 2, 0)), again = ev("b", d(12, 2, 40), nil)
         XCTAssertTrue(isNight([first, again], nil, d(12, 4, 0)))

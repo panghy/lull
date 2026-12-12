@@ -117,15 +117,21 @@ struct HomeModel: Equatable {
                          sinceKnown: known, isNight: night)
     }
 
-    /// Whether a sleep is the night's: it began before 6:30 in the morning, or in the evening within 75 minutes of the plan's bedtime of
-    /// that day (or from 6:30 PM with no plan). A nap at 6:05 PM with the bedtime at 8:30 is a nap.
+    /// Whether a sleep is the night's: it began before 5:00 in the morning, or from 75 minutes before the plan's bedtime row for
+    /// this evening (or from 6:30 PM when the plan has none). A nap at 6:05 PM with the bedtime at 8:30 is a nap.
     static func isNightSleep(_ s: EventDTO, plan: PlanDTO?, calendar: Calendar) -> Bool {
         let minutes = calendar.component(.hour, from: s.start) * 60 + calendar.component(.minute, from: s.start)
         if minutes < 5 * 60 { return true }
-        if let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && calendar.isDate($0.likely, inSameDayAs: s.start) })?.likely {
-            return s.start >= bed.addingTimeInterval(-75 * 60)
-        }
+        if let bed = eveningBedtime(for: s.start, plan: plan, calendar: calendar) { return s.start >= bed.addingTimeInterval(-75 * 60) }
         return minutes >= 18 * 60 + 30
+    }
+
+    /// The plan's bedtime row for the evening of a sleep that starts at `t`: its `likely` lies between noon of that day and 5:00 the next
+    /// morning. A plan of the day before, or one that holds tomorrow's bedtime only, has none, and the 18:30 rule decides.
+    static func eveningBedtime(for t: Date, plan: PlanDTO?, calendar: Calendar) -> Date? {
+        let noon = calendar.startOfDay(for: t).addingTimeInterval(12 * 3600)
+        let end = noon.addingTimeInterval(17 * 3600)
+        return (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= noon && $0.likely <= end }.map(\.likely).max()
     }
 
     /// A sleep that began in the afternoon or evening and is still going when the bedtime has come has become the night: an open sleep
