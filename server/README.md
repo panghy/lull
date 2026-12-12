@@ -186,7 +186,7 @@ The server adds `babyId`, `memberId` and `createdAt` in its answers.
 | `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. All optional. |
 | `diaper` | `kind`: `wet`, `dirty`, `both`. Required. |
 | `cue` | `kind`: a lower-case name such as `yawning`, `rubbing_eyes`, `grumpy`, `hungry`, `happy_alert`. Required. `note` optional. |
-| `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `sleepId`: the sleep it belongs to. |
+| `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `details`: optional list of lower-case strings owned by the app (for example `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), shown to the model in plain words. `sleepId`: the sleep it belongs to. |
 | `decision` | `choice`: a lower-case name. The app's list is `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`. Required. `promptId` optional: the `decisionId` of the push or card that was answered. `sleepId` and `category` are kept when the app sends them. |
 | `note` | `text`. Required. |
 | `status` | `kind`: `teething`, `sick`, `travel`, `regression`. Required. `details`: an object. |

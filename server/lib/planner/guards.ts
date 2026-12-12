@@ -289,6 +289,32 @@ export function decisionPhrase(choice: string): string {
   return DECISION_PHRASES[choice] ?? choice.replaceAll("_", " ");
 }
 
+/**
+ * Plain-words phrasing of a stir event's optional `details: string[]` payload field (the app
+ * owns the list, e.g. `["crying", "rolling", "eyes_open", "hungry_cues"]`). Underscores become
+ * spaces so the model sees plain words instead of raw keys.
+ */
+export function stirDetails(payload: Record<string, unknown>): string[] {
+  if (!Array.isArray(payload.details)) return [];
+  return payload.details
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim().replaceAll("_", " "))
+    .filter((item) => item.length > 0);
+}
+
+/**
+ * One-phrase summary of a stir event's level and any distinct details in plain words, for
+ * example `"crying (rolling, eyes open, hungry cues)"` or `"fussing"`.
+ */
+export function stirSummary(payload: Record<string, unknown>): string {
+  const level = String(payload.level);
+  const levelKey = level.trim().toLowerCase();
+  const extras = [...new Set(stirDetails(payload))].filter(
+    (detail) => detail.toLowerCase() !== levelKey,
+  );
+  return extras.length > 0 ? `${level} (${extras.join(", ")})` : level;
+}
+
 const UUID_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const UUID_TEST = new RegExp(`\\b${UUID_SOURCE}\\b`, "i");
 const UUID_WITH_LABEL = new RegExp(
@@ -343,6 +369,8 @@ const KNOWN_SNAKE_KEYS = [
       "rubbing_eyes",
       "eye_rubbing",
       "happy_alert",
+      "eyes_open",
+      "hungry_cues",
       "target_bedtime",
       "usual_wake_time",
       "question_preference",
@@ -434,17 +462,21 @@ function maskTokens(
 const isUrlOrEmailCore = (core: string) =>
   core.includes("://") || core.includes("@") || core.includes("?");
 
+/** Query-like `=` tokens (with `&`, `?`, or `/`); bare `choice=let_sleep` is still checked. */
+const isQueryParamCore = (core: string) =>
+  core.includes("=") && (core.includes("&") || core.includes("?") || core.includes("/"));
+
 /**
  * The first internal identifier in a parent-facing text (a UUID, an internal camelCase field
  * name such as `sleepId`, or a known `snake_case` key such as `putting_down`), or undefined
  * when the text is clean. Skips URLs, e-mail addresses, and query-param tokens (`://`, `@`,
- * `?`, `=`).
+ * interior `?`, or `=` in query-like tokens).
  */
 export function findInternalLeak(text: string): string | undefined {
   const { masked: withoutUrls } = maskTokens(text, isUrlOrEmailCore);
   const idOrField = UUID_TEST.exec(withoutUrls)?.[0] ?? INTERNAL_FIELD_TEST.exec(withoutUrls)?.[0];
   if (idOrField) return idOrField;
-  const { masked: withoutQuery } = maskTokens(withoutUrls, (core) => core.includes("="));
+  const { masked: withoutQuery } = maskTokens(withoutUrls, isQueryParamCore);
   return SNAKE_KEY_TEST.exec(withoutQuery)?.[0];
 }
 
@@ -461,7 +493,7 @@ export function stripInternalLeaks(text: string): string {
   cleaned = cleaned.replace(UUID_WITH_LABEL, "");
   cleaned = cleaned.replace(INTERNAL_FIELD_VALUE, "");
   cleaned = cleaned.replace(INTERNAL_FIELD_GLOBAL, "");
-  const eq = maskTokens(cleaned, (core) => core.includes("="));
+  const eq = maskTokens(cleaned, isQueryParamCore);
   cleaned = eq.restore(
     eq.masked.replace(SNAKE_KEY_GLOBAL, (match) => match.replaceAll("_", " ")),
   );
