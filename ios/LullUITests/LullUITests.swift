@@ -81,12 +81,38 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Awake"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testPuttingDownOpensTheSleepSheetFirstAndCancelKeepsTheBanner() {
+        let app = launch(extra: ["LULL_DECISION": "putdown"])
+        XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))
+        tap(app, "decision.putting_down")
+        XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 5), "the normal sleep sheet opens, nothing is logged yet")
+        XCTAssertTrue(app.staticTexts["Awake"].exists || app.buttons["btn.asleep"].exists, "still awake behind the sheet")
+        tap(app, "confirm.cancel")
+        XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 5), "cancel leaves the banner")
+        tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
+        XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2), "answered once the sleep is confirmed")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5)); XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
+        // the History shows the question and the answer, opens a read-only detail with one action
+        tap(app, "tab.history")
+        let row = app.buttons["logRow.decision"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Arden is overdue") && row.label.contains("Putting down"), row.label)
+        XCTAssertFalse(row.label.contains("putting_down") || row.label.contains("promptId") || row.label.contains("must_down_by"), row.label)
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["decisionDetail"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.datePickers.firstMatch.exists, "no time to change")
+        XCTAssertFalse(app.buttons["saveEvent"].exists)
+        tap(app, "deleteEvent"); tap(app, "confirmDelete")
+        XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
+    }
+
     @MainActor func testDecisionBannerAndSettings() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
-        tap(app, "decision.let_sleep")
+        // a sleep change answers a sleep decision: the banner and its choices are gone, not waiting for the new plan
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.buttons["decision.let_sleep"].exists)
         tap(app, "tab.settings")
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5))
         app.swipeUp()

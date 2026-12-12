@@ -43,6 +43,7 @@ struct LogListView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inTab) private var inTab
     @State private var editing: EventDTO?
+    @State private var viewingDecision: EventDTO?
 
     struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
 
@@ -64,11 +65,11 @@ struct LogListView: View {
                     SwiftUI.Section {
                         if s.events.isEmpty { Text("Nothing logged").foregroundStyle(Theme.textDim).listRowBackground(Theme.card) }
                         ForEach(s.events) { e in
-                            Button { editing = e } label: {
+                            Button { if e.type == EventKind.decision { viewingDecision = e } else { editing = e } } label: {
                                 HStack(spacing: 12) {
                                     Image(systemName: EventText.icon(e)).frame(width: 28).foregroundStyle(Theme.lavender)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(EventText.title(e)).font(Theme.ui(16, weight: .medium))
+                                        Text(EventText.title(e, baby: store.ref)).font(Theme.ui(16, weight: .medium))
                                         let d = EventText.detail(e)
                                         if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
                                     }
@@ -87,7 +88,41 @@ struct LogListView: View {
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } } }
             .sheet(item: $editing) { e in EventEditor(store: store, event: e) }
+            .sheet(item: $viewingDecision) { e in DecisionDetailView(store: store, event: e) }
         }
         .accessibilityIdentifier("logList")
+    }
+}
+
+/// A decision, read only: the question, the answer, when. No fields to change; the one action is Delete.
+struct DecisionDetailView: View {
+    @Bindable var store: AppStore
+    let event: EventDTO
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(DecisionDetail.lines(for: event, baby: store.ref, now: store.now), id: \.label) { l in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l.label).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                        Text(l.value).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text)
+                    }
+                    .accessibilityElement(children: .combine).listRowBackground(Theme.card)
+                }
+            }
+            .scrollContentBackground(.hidden).background(Backdrop())
+            .safeAreaInset(edge: .bottom) {
+                Button("Delete", role: .destructive) { confirmDelete = true }
+                    .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
+            }
+            .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeDecision") } }
+            .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { store.delete(id: event.id); dismiss() }.accessibilityIdentifier("confirmDelete")
+            }
+        }
+        .accessibilityIdentifier("decisionDetail")
     }
 }
