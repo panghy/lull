@@ -388,6 +388,10 @@ describe("internal identifiers in parent-facing text", () => {
     ["Parent chose putting_down.", "putting_down"],
     ["Still let_sleep for now.", "let_sleep"],
     ["Set update_plan now.", "update_plan"],
+    ["Past should_wake_by already.", "should_wake_by"],
+    ["Logged a feed_bottle at 3:00.", "feed_bottle"],
+    ["Should we try putting_down?", "putting_down"],
+    ["Check sleepId=nap-2.", "sleepId"],
   ])("detects %s -> %s", (text, expected) => {
     expect(findInternalLeak(text)).toBe(expected);
   });
@@ -398,8 +402,18 @@ describe("internal identifiers in parent-facing text", () => {
     "Solid nap of 1 h 30 min; rapid wind-down worked well.",
     "Midday nap moved to 1:15 after a humid morning walk.",
     "Try _gentle_ shushing if he stirs.",
+    // Review of #46: URLs, query strings, e-mail addresses, and ordinary underscore words.
+    "Read https://www.nhs.uk/conditions/baby/helping_your_baby_to_sleep/ for safe sleep.",
+    "See https://example.org/guide?utm_source=lull&utm_medium=app for more.",
+    `See https://example.org/update_plan/${UUID}?dream_feed=1&sleepId=abc for details.`,
+    "See …/guide?utm_source=lull&utm_medium=app for more.",
+    "See …/guide?dream_feed=1 for more.",
+    "Drop utm_source=lull or dream_feed=1 from the link.",
+    "Email care_team@clinic.org or dream_feed@clinic.org if worried.",
+    "Watch for covid_19 or check with your mother_in_law.",
   ])("allows clean parent text: %s", (text) => {
     expect(findInternalLeak(text)).toBeUndefined();
+    expect(stripInternalLeaks(text)).toBe(text);
   });
 
   it("strips UUIDs, field names, parenthetical id groups, and snake_case keys cleanly", () => {
@@ -412,6 +426,15 @@ describe("internal identifiers in parent-facing text", () => {
     );
     expect(stripInternalLeaks("You chose putting_down after let_sleep.")).toBe(
       "You chose putting down after let sleep.",
+    );
+    expect(stripInternalLeaks("Should we try putting_down?")).toBe("Should we try putting down?");
+    expect(
+      stripInternalLeaks(
+        `See https://example.org/guide?utm_source=lull&utm_medium=app (sleepId: ${UUID}).`,
+      ),
+    ).toBe("See https://example.org/guide?utm_source=lull&utm_medium=app.");
+    expect(stripInternalLeaks("Email care_team@clinic.org after putting_down.")).toBe(
+      "Email care_team@clinic.org after putting down.",
     );
     for (const sample of [
       `Plan updated (sleepId: ${UUID}).`,
