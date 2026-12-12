@@ -351,6 +351,51 @@ describe("settings", () => {
       expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.5:thinking");
     });
 
+    it("ranks dash suffixes (-mini, -lite, -beta, dates) after the plain model", async () => {
+      // Review of #39, nice-to-have 1.
+      const session = await ctx.signIn();
+      const others = without(...RECOMMENDED);
+
+      // Anthropic: -beta and dated snapshots lose to a plain Sonnet.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "anthropic/claude-sonnet-5.5-beta", name: "Anthropic: Claude Sonnet 5.5 Beta" },
+        { id: "anthropic/claude-sonnet-5.5-20261201", name: "Anthropic: Claude Sonnet 5.5 (Dec)" },
+        {
+          id: "anthropic/claude-sonnet-5.6-2026-12-01",
+          name: "Anthropic: Claude Sonnet 5.6 (Dec)",
+        },
+        { id: "anthropic/claude-sonnet-5.4", name: "Anthropic: Claude Sonnet 5.4" },
+      ];
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.4");
+
+      // Google: -lite loses to a plain Flash.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "google/gemini-3.8-flash-lite", name: "Google: Gemini 3.8 Flash Lite" },
+        { id: "google/gemini-3.9-flash", name: "Google: Gemini 3.9 Flash" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("google/gemini-3.9-flash");
+
+      // OpenAI: -mini loses to a plain Sol, even when -mini shares the dropped version number.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "openai/gpt-6.1-mini", name: "OpenAI: GPT-6.1 Mini" },
+        { id: "openai/gpt-6.2-sol", name: "OpenAI: GPT-6.2 Sol" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("openai/gpt-6.2-sol");
+
+      // A dash-suffix model is still taken when no plain model from that provider is listed.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "openai/gpt-6.1-mini", name: "OpenAI: GPT-6.1 Mini" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("openai/gpt-6.1-mini");
+    });
+
     it("is the listed model most like a recommended one when all three are gone", async () => {
       const session = await ctx.signIn();
       ctx.openrouter.models = [
