@@ -14,7 +14,11 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
-| `PATCH /api/baby` | Sets the baby's name, pronoun, birth date, due date and feeding types. |
+| `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`). |
+| `POST /api/babies` | Adds a baby to the family (up to 8; `409 baby_limit` at the limit). `201`. |
+| `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date and feeding types. |
+| `DELETE /api/babies/:id` | Hard-deletes a baby and cascades all of their data (refuses the last baby with `409 last_baby`). `204`. |
+| `PATCH /api/baby` | Alias for `PATCH /api/babies/:id` targeting `X-Lull-Baby` (or the family's oldest baby). |
 | `POST /api/events` | Pushes events. Safe to repeat. |
 | `PATCH /api/events/:id` | Edits one event. |
 | `DELETE /api/events/:id` | Deletes one event. |
@@ -44,7 +48,9 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 400 | `invalid_request` | The body, a field or a query value is wrong. The message names the field. |
 | 401 | `unauthorized` | No device token, or one that is unknown or signed out. |
 | 401 | `invalid_token` | The Apple identity token was refused. |
-| 404 | `not_found` | No such event in this family. |
+| 404 | `not_found` | No such baby, event or question in this family (or for the selected baby). |
+| 409 | `baby_limit` | `POST /api/babies` when the family already has 8 babies. |
+| 409 | `last_baby` | `DELETE /api/babies/:id` on the family's only remaining baby. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
 | 400 | `invalid_key` | OpenRouter does not accept the key, or it is not a key at all. Nothing is stored. |
 | 400 | `unknown_model` | OpenRouter has no model with that id, or no longer lists it. |
@@ -117,14 +123,40 @@ Only `identityToken` is required.
 returns `{ "device": … }`. `null` clears a token. An APNs token belongs to one device: the
 device that registers it last keeps it.
 
-### Baby
+### Babies
 
-`PATCH /api/baby` takes any of `name`, `pronoun` (`"he"`, `"she"`, `"they"` or `null`),
-`birthDate` (`YYYY-MM-DD`), `dueDate` (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`,
-`formula`, `solids`), and returns `{ "baby": … }`. A field that is not sent stays as it is.
+A family has **1 to 8 babies**, each with its own event log, profile facts, plan, planner state,
+questions, chat thread and nudges.
+
+- `GET /api/babies` returns `{ "babies": [ … ] }` ordered by `createdAt ASC, id ASC`.
+- `POST /api/babies` accepts any of `name`, `pronoun` (`"he"`, `"she"`, `"they"` or `null`),
+  `birthDate` (`YYYY-MM-DD`), `dueDate` (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`,
+  `formula`, `solids`), and returns `201 { "baby": … }`. Once the family has 8 babies, it answers
+  `409 baby_limit`.
+- `PATCH /api/babies/:id` takes at least one of the same fields and returns `{ "baby": … }`.
+  A field that is not sent stays as it is. `PATCH /api/baby` does the same for the baby named
+  by `X-Lull-Baby` (or the family's oldest baby when omitted).
+- `DELETE /api/babies/:id` answers `204` and cannot be undone: it cancels any pending QStash
+  nudges for that baby and deletes the baby row, cascading its `event`, `profile_fact`, `plan`,
+  `planner_state`, `question`, `chat_message`, `nudge` and baby-scoped `llm_call` rows. Deleting
+  the family's last remaining baby is refused with `409 last_baby`.
+
+**Selecting a baby (`X-Lull-Baby`).** Every baby-scoped route (`POST /api/events`,
+`PATCH`/`DELETE /api/events/:id`, `GET /api/sync`, `GET`/`POST /api/plan`, `GET`/`POST /api/chat`,
+`POST /api/onboarding/questions`, `POST /api/questions/:id/answers`, `PATCH /api/baby`) reads the
+optional `X-Lull-Baby: <baby UUID>` header:
+
+1. Without `X-Lull-Baby`, the server picks the family's oldest baby (`createdAt ASC, id ASC`),
+   so older app builds keep working unchanged.
+2. With `X-Lull-Baby`, the server checks that the id is a UUID belonging to the caller's family
+   (`404 not_found` otherwise). For `PATCH`/`DELETE /api/events/:id` and
+   `POST /api/questions/:id/answers`, the target row must also belong to that baby.
+3. Auth, device registration, account deletion, model/key settings (`GET`/`PATCH /api/settings`,
+   `PUT /api/settings/key`, `GET /api/models`) and `GET /api/debug/calls` stay family-scoped
+   (there is no per-baby cost breakdown).
 
 **The pronoun.** `baby.pronoun` is `null` until the parent chooses, and the baby comes back
-with it at sign-in, in the sync answer and from this route.
+with it at sign-in, in the baby list, in the sync answer and from these routes.
 
 **How the server writes about the baby.** A text leads with the baby's name. A pronoun is for
 the place where the name was just said in the same sentence, and for a baby that has no name
@@ -245,15 +277,16 @@ The server reads that space as `+`, but a client library may not send it as you 
 
 ### Sync
 
-`GET /api/sync?since=<cursor>&limit=<n>`
+`GET /api/sync?since=<cursor>&limit=<n>` (scoped to `X-Lull-Baby`, or the family's oldest baby)
 
 ```json
 { "family": { … }, "baby": { … }, "events": [ … ], "cursor": "42", "hasMore": false,
   "update": { … }, "serverTime": "2026-12-08T15:10:00.000Z" }
 ```
 
-1. Without `since` the answer starts from the first event. With `since` it has only the
-   events written after that cursor, oldest write first.
+1. Without `since` the answer starts from the first event of that baby. With `since` it has only
+   that baby's events written after that cursor, oldest write first. The client keeps one cursor
+   per baby, and fetches the baby list from `GET /api/babies`.
 2. Deleted events are included, with `deletedAt` set.
 3. Save `cursor` and send it as `since` next time. It is opaque text.
 4. `limit` is 1 to 1000 (default 500). While `hasMore` is true, pull again at once.
@@ -351,20 +384,26 @@ expiring after 30 minutes:
     "thread-id": "lull",
     "content-available": 1
   },
+  "babyId": "3f9a71c0-6e2d-4c8a-9c5d-41a01b78e210",
   "decisionId": "nap-2:should_wake_by",
   "sleepId": "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11",
   "kind": "should_wake"
 }
 ```
 
-1. `decisionId` is `<plan row id>:<point>`, with the planner's names for the points
+1. `babyId` is the baby this alert belongs to, so tapping the alert switches the app to that baby.
+   When a family has 2 or more babies, the alert title leads with the baby's name
+   (`"Mia: Wake her by 4:00"`, `"Mia: Put her down now"`, `"Mia: Dream feed"` — using the name
+   when set and within 20 characters); single-baby families keep the existing titles.
+2. `decisionId` is `<plan row id>:<point>`, with the planner's names for the points
    (`must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the
    same point has the same id. The app writes it back as `promptId` on the `decision` event.
-2. `sleepId` is in wake alerts only: the sleep event that was in progress when the alert went.
-3. `content-available: 1` lets the app pull state when the push arrives.
-4. `apns-collapse-id` is `wake.<sleep event id>`, `down.<id of the last sleep that ended>` or
-   `dream.<id of the night's sleep>`. A newer alert about the same sleep replaces the older
-   one on the phone. Times in the title are in the family's time zone.
+3. `sleepId` is in wake alerts only: the sleep event that was in progress when the alert went.
+4. `content-available: 1` lets the app pull state when the push arrives. Silent sync pushes
+   (`kind: "sync"`) also carry `babyId` for baby-scoped changes (omitted for baby list changes).
+5. `apns-collapse-id` is scoped per baby (within APNs's 64-byte limit) so one baby's alert does
+   not replace another baby's alert on the same phone. Times in the title are in the family's
+   time zone.
 
 **Without the variables** (QStash token and signing key, an APNs key, a public URL; see
 [Environment](#environment)) nothing is scheduled or sent, `POST /api/jobs/nudge` answers 503

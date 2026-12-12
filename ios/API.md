@@ -110,6 +110,10 @@ app out and nothing is retried in a loop.
 
 | Call | Request | Response |
 |---|---|---|
+| `GET /babies` | – | `{ babies: Baby[] }`: every baby in the family, oldest first (`createdAt`, then `id`). |
+| `POST /babies` | `{ name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `201 { baby }`. Same field rules as `PATCH /baby`. Max 8 babies per family (`409 baby_limit`). |
+| `PATCH /babies/:id` | `{ name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `{ baby }`; `404 not_found` if unknown or in another family. |
+| `DELETE /babies/:id` | – | `204`. Hard-deletes the baby and cascades their events, profile facts, plans, planner state, questions, chat, nudges (cancelling pending QStash jobs), and baby-scoped `llm_call` rows. Refuses deleting the family's last baby (`409 last_baby`); `404 not_found` if unknown or in another family. |
 | `GET /sync`, `POST /events` and `DELETE /events/:id` | as above | add `update` (and `serverTime` on sync) to the answer |
 | `GET /chat` | – | `ChatMessage[]` |
 | `POST /chat` | `{ text }` | `ChatTurn` |
@@ -132,6 +136,17 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 - `ChatMessage`: `id, kind (parent|model|work|receipt|question), text, createdAt, undo?, question?, safety?`. `safety: "doctor"` marks the "call your doctor" line: the chat shows it as a plain warning card, and Home shows the latest one (from the chat history, so also after a relaunch or from another phone) in a banner for a day or until it is dismissed (per message id). It also comes in the answer to a question set (also a partial one) and in onboarding. `undo` is `{ op: "delete", eventId }` or `{ op: "restore", event }`; the app applies it through the events API.
 - `ChatTurn`: `{ messages[], update?, events? }`. `events` carries events the model wrote, in the server's event shape, so the cache matches at once.
 - `Settings`: `keyMasked, creditLeftUsd, model, reasoning, todayCostUsd, toolSupport, shortlist[{ id, name }]`.
+
+### Multiple babies (`X-Lull-Baby`)
+
+A family may have **1 to 8 babies**, each with an independent event log, profile facts, plan, planner state, questions, chat thread, and nudges. Which baby is shown on Home is chosen per phone.
+
+- **Selecting the baby:** send `X-Lull-Baby: <baby UUID>` on every baby-scoped request (`POST /events`, `PATCH /events/:id`, `DELETE /events/:id`, `GET /sync`, `GET /plan`, `POST /plan`, `GET /chat`, `POST /chat`, `POST /onboarding/questions`, `POST /questions/:id/answers`, `PATCH /baby`).
+  - When `X-Lull-Baby` is **omitted**, the server defaults to the family's oldest baby (`createdAt`, then `id`), keeping older app builds working.
+  - When `X-Lull-Baby` is **present** and is not a valid UUID or does not belong to the caller's family, the server answers `404 not_found`. On `PATCH/DELETE /events/:id` and `POST /questions/:id/answers`, the target row must also belong to that baby (`404 not_found` otherwise).
+- **Sync:** `GET /sync` keeps returning `{ family, baby, events, cursor, hasMore, update?, serverTime }` scoped to the selected baby; the app keeps a separate sync cursor per baby and reads the baby list from `GET /babies`.
+- **Family-scoped routes (no `X-Lull-Baby`):** `POST /auth/apple` (still returns the oldest baby as `baby`), `POST /auth/signout`, `PATCH /device`, `DELETE /account`, `GET/PATCH /settings`, `PUT /settings/key`, `GET /models`, `GET /debug/calls` (cost stays family-wide; no per-baby cost).
+- **Limits & deletion:** `POST /babies` answers `409 baby_limit` once the family has 8 babies. `DELETE /babies/:id` answers `409 last_baby` if it is the family's only baby. Deleting a baby cannot be undone.
 
 ### Onboarding
 
@@ -184,10 +199,11 @@ The server's nudges are built ([`server/README.md`](../server/README.md), "Nudge
 
 | Key | Value |
 |---|---|
-| `aps.alert` | `title` and `body`, the same words as the app's local backup nudges. |
+| `aps.alert` | `title` and `body`, the same words as the app's local backup nudges. When a family has 2 or more babies, `title` leads with the baby's name (`"Mia: Wake her by 1:40"`, `"Mia: Put her down now"`, `"Mia: Dream feed"`); single-baby families keep today's wording. |
 | `aps.category` | `WAKE` (should wake, must wake), `PUT_DOWN` (must put down) or `DREAM_FEED`. |
 | `aps.interruption-level` | `time-sensitive` for must put down and must wake, `active` for should wake and the dream feed. The app needs the Time Sensitive Notifications capability for the first. |
 | `aps.sound`, `aps.thread-id`, `aps.content-available` | `default`, `lull`, `1`. |
+| `babyId` | UUID of the baby this alert is about, so tapping the alert switches the app to that baby. Silent sync pushes (`kind: "sync"`) also carry `babyId` for baby-scoped changes (omitted for family-level baby list changes). |
 | `decisionId` | `<plan row id>:<point>`, for example `nap-2:should_wake_by` (points: `must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the same point has the same id. The re-fire after "10 more min" carries the same id again. |
 | `sleepId` | Only in `WAKE` pushes: the sleep event in progress. |
 | `kind` | `must_put_down`, `should_wake`, `must_wake` or `dream_feed`. For logs; the app can ignore it. |
