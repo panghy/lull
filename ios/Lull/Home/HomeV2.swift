@@ -85,9 +85,19 @@ enum PlanningIndicator {
 struct RingMetrics: Equatable {
     /// Below 390 points the feed bar's switch button shows only its arrows.
     static func isNarrow(width: Double) -> Bool { width < 390 }
-    var width: Double
-    /// The ring's box is as wide as the screen less 20 points each side (at most 380), and 340/360 of that tall.
-    var side: Double { min(width - 40, 380) }
+    /// The ring box's width. The box is 340/360 of that tall, and everything inside scales by side / 360.
+    var side: Double
+    init(side: Double) { self.side = side }
+    /// The iPhone: the screen's width less 20 points each side, at most 380.
+    init(width: Double) { self.init(side: Self.side(mode: .compact, columnWidth: width, availableHeight: .infinity)) }
+
+    /// On the iPhone the screen less 20 points each side (at most 380). On the iPad as large as the column and the height allow:
+    /// S = min(column, height x 360 / 340, 620).
+    static func side(mode: LayoutMode, columnWidth: Double, availableHeight: Double) -> Double {
+        if mode == .compact { return min(columnWidth - 40, 380) }
+        return min(columnWidth, availableHeight * 360 / 340, 620)
+    }
+
     var layout: DayRingLayout { DayRingLayout(boxWidth: CGFloat(side)) }
     var boxHeight: Double { Double(layout.boxSize.height) }
     /// The track's radius, and the width of the centre text block: 62% of the box, inside the 28-wide track.

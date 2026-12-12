@@ -38,15 +38,33 @@ struct RootView: View {
         #endif
     }
 
+    /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone).
+    @State private var windowSize: CGSize = UIScreen.main.bounds.size
+    private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
+
+    private var selection: Binding<Tab> { Binding(get: { tabs.current }, set: { tabs.select($0) }) }
+
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Backdrop()
-                page
+        Group {
+            if layoutMode.usesRail {
+                // wide: the rail on the left, the page beside it
+                HStack(spacing: 0) {
+                    NavRailView(selection: selection, openLog: { sheet = .log })
+                    ZStack { Backdrop(); page }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    ZStack {
+                        Backdrop()
+                        page
+                    }
+                    // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
+                    if !keyboardUp { TabBarView(selection: selection, openLog: { sheet = .log }).frame(maxWidth: layoutMode.barWidth.map { CGFloat($0) }) }
+                }
             }
-            // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
-            if !keyboardUp { TabBarView(selection: Binding(get: { tabs.current }, set: { tabs.select($0) }), openLog: { sheet = .log }) }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
+        .environment(\.layoutMode, layoutMode)
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)

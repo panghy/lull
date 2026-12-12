@@ -27,7 +27,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Lull
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Lull/Resources/Info.plist
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Lull/Resources/Lull.entitlements
     postBuildScripts:
@@ -49,6 +49,8 @@ targets:
           UIColorName: ""
         UIAppFonts: [Fraunces.ttf, Inter.ttf]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIRequiresFullScreen: false
         UIUserInterfaceStyle: Dark
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
