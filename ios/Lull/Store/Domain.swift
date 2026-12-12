@@ -147,13 +147,15 @@ struct HomeModel: Equatable {
         return now >= begins && (s.end == nil ? now.timeIntervalSince(s.start) < 24 * 3600 : now.timeIntervalSince(s.start) < 14 * 3600)
     }
 
-    /// When a sleep that began in the afternoon or evening becomes the night: the first bedtime row after it began, else 8 PM. The 8 PM
-    /// clock is only for a plan with no bedtime row still ahead (bedtime 9 PM: a catnap from 7:20 is not the night at 8:05).
+    /// When a sleep that began in the afternoon or evening becomes the night: at its start when that is 8 PM or later; else the first bedtime
+    /// row after it began; else 8 PM. A catnap from before 8 PM waits for the bedtime row (bedtime 9 PM: a catnap from 7:20 is not the night
+    /// at 8:05).
     static func nightBegins(forSleepStarting start: Date, plan: PlanDTO?, calendar: Calendar) -> Date? {
-        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= start && $0.likely.timeIntervalSince(start) < 14 * 3600 }.map(\.likely)
-        if let bed = beds.min() { return bed }
         let eight = calendar.startOfDay(for: start).addingTimeInterval(20 * 3600)
-        return max(eight, start)
+        // a sleep that STARTS at 8 PM or later is the night, whatever bedtime row is ahead
+        if start >= eight { return start }
+        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= start && $0.likely.timeIntervalSince(start) < 14 * 3600 }.map(\.likely)
+        return beds.min() ?? eight
     }
 
     /// When a wake-up ends the night: the can-wake-from time of the bedtime row the night began at, when it lies within 18 hours of the
@@ -190,10 +192,18 @@ struct HomeModel: Equatable {
             if p.night == nil || p.night?.endedAt != nil {
                 // closed, or no night: the day, unless a sleep the plan has not heard of says otherwise. A sleep a row of the plan
                 // names, or the night's own, is known to the plan even when it changes.
-                var known = Set(p.rows.compactMap(\.sleepEventId))
-                if let id = p.night?.sleepEventId { known.insert(id) }
-                // plus a sleep still going that began before the plan: the plan cannot have decided about the bedtime that came after it
-                let fresh = sleeps.filter { !known.contains($0.id) && (max($0.start, $0.updatedAt) > p.createdAt || $0.end == nil) }
+                // Only a sleep the plan names as a NAP row whose end is still ahead is the model's call (the server also links the open sleep
+                // to the nearest row itself, which can be the bedtime row, so a name on another row says nothing). A sleep that began
+                // before the plan and is still going is judged by time: the night when the bedtime came after the plan was saved.
+                var napDecided = Set(p.rows.filter { $0.kind == PlanKind.nap && ($0.gradient?.shouldWakeBy ?? $0.gradient?.mustWakeBy ?? $0.likely.addingTimeInterval(65 * 60)) > now }
+                                        .compactMap(\.sleepEventId))
+                if let id = p.night?.sleepEventId { napDecided.insert(id) }
+                let fresh = sleeps.filter { s in
+                    if napDecided.contains(s.id) { return false }
+                    if max(s.start, s.updatedAt) > p.createdAt { return true }
+                    guard s.end == nil, let begins = nightBegins(forSleepStarting: s.start, plan: plan, calendar: calendar) else { return false }
+                    return p.createdAt < begins
+                }
                 if fresh.isEmpty { return (false, nil) }
                 return clockNightStatus(sleeps: fresh, plan: plan, now: now, calendar: calendar)
             }

@@ -177,10 +177,48 @@ import XCTest
         XCTAssertTrue(isNight([asleep], p, d(11, 19, 15)), "the bedtime itself")
         XCTAssertTrue(isNight([asleep], p, d(11, 22, 20)), "10:20 PM: the night, with no plan newer than the sleep")
         XCTAssertEqual(DayRingGeometry.make(events: [asleep], plan: p, now: d(11, 22, 20), calendar: cal).start, d(11, 17, 40), "the ring starts when the sleep began")
-        // the model named the sleep with a nap row: that is its decision, and the phone leaves it
+        // a nap row names the sleep and its end is still ahead: the model's decision, the phone leaves it
         var named = p
-        named.rows.append(PlanRow(id: "n", kind: PlanKind.nap, earliest: d(11, 17, 40), likely: d(11, 17, 40), latest: d(11, 18, 0), sleepEventId: "s"))
-        XCTAssertFalse(isNight([asleep], named, d(11, 22, 20)))
+        named.rows.append(PlanRow(id: "n", kind: PlanKind.nap, earliest: d(11, 17, 40), likely: d(11, 17, 40), latest: d(11, 18, 0),
+                                  gradient: Gradient(shouldWakeBy: d(11, 20, 0)), sleepEventId: "s"))
+        XCTAssertFalse(isNight([asleep], named, d(11, 19, 30)), "the nap row's end (8 PM) is ahead at 7:30 PM")
+        XCTAssertTrue(isNight([asleep], named, d(11, 22, 20)), "its end has long passed: bedtime came, the night")
+    }
+
+    func testASleepTheServerLinkedToTheBedtimeRowIsStillTheNight() {
+        // 5:40 PM asleep, named on the bedtime row (7:00 PM) by the server's own linking; night null; plan from 5:41 PM
+        var p = plan(created: d(11, 17, 41), night: nil, bed: bedtime(11, 19, 0))
+        p.rows[0].sleepEventId = "s"
+        let asleep = ev("s", d(11, 17, 40), nil)
+        XCTAssertFalse(isNight([asleep], p, d(11, 18, 30)))
+        XCTAssertTrue(isNight([asleep], p, d(11, 22, 20)), "by time, not by name")
+    }
+
+    func testAPlanSavedAfterTheBedtimeIsLeftAlone() {
+        // asleep since 5:40 PM, bedtime 7:00 PM; a plan saved at 8:00 PM says night null: the decision came after the bedtime
+        let p = plan(created: d(11, 20, 0), night: nil, bed: bedtime(11, 19, 0))
+        XCTAssertFalse(isNight([ev("s", d(11, 17, 40), nil)], p, d(11, 22, 20)))
+    }
+
+    func testASleepThatStartsAtEightOrLaterIsTheNightEvenWithALaterBedtimeRow() {
+        // TestFlight 3: asleep since 8:00 PM, the plan's bedtime row is at 11:30 PM, 10:20 PM
+        let p = plan(created: d(11, 20, 5), night: nil, known: false, bed: bedtime(11, 23, 30))
+        XCTAssertTrue(isNight([ev("s", d(11, 20, 0), nil)], p, d(11, 22, 20)))
+        XCTAssertTrue(isNight([ev("t", d(11, 20, 30), nil)], p, d(11, 20, 40)))
+        // a catnap from before 8 PM still waits for the bedtime row
+        XCTAssertFalse(isNight([ev("c", d(11, 19, 20), nil)], PlanDTO(rows: [bedtime(11, 21, 0)], createdAt: d(11, 14, 0)), d(11, 20, 5)))
+        // unless a nap row names it and its end is ahead
+        var named = plan(created: d(11, 20, 5), night: nil, bed: bedtime(11, 23, 30))
+        named.rows.append(PlanRow(id: "n", kind: PlanKind.nap, earliest: d(11, 20, 0), likely: d(11, 20, 0), latest: d(11, 20, 20), sleepEventId: "s"))
+        XCTAssertFalse(isNight([ev("s", d(11, 20, 0), nil)], named, d(11, 20, 30)))
+    }
+
+    func testTheRingUsesTheSameTwentyFourHoursForAStillOpenNightSleep() {
+        // a night sleep never ended in the log: at 2 PM the next day (18.5 hours) it is still the night, ring from its start
+        let asleep = ev("s", d(11, 19, 10), nil)
+        let g = DayRingGeometry.make(events: [asleep], plan: nil, now: d(12, 14, 0), calendar: cal)
+        XCTAssertEqual(g.isNight, HomeModel.make(events: [asleep], plan: nil, now: d(12, 14, 0), calendar: cal).isNight)
+        XCTAssertEqual(g.start, d(11, 19, 10), "from the sleep's own start, not the 7:30 PM guess")
     }
 
     func testTheEightPMClockOnlyAppliesWhenNoBedtimeIsStillAhead() {
