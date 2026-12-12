@@ -606,6 +606,12 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["stateTimer"].label.hasSuffix("min") || app.staticTexts["stateTimer"].label == "0 min", app.staticTexts["stateTimer"].label)
         XCTAssertFalse(app.staticTexts["stateTimer"].label.contains(":"), "no seconds")
         XCTAssertTrue(exists(app, "headline"))
+        let zoneLabel = app.descendants(matching: .any).matching(identifier: "zoneBar").firstMatch.label
+        XCTAssertTrue(zoneLabel.contains("window"), "VoiceOver names the window: \(zoneLabel)")
+        XCTAssertTrue(zoneLabel.contains("can wake ") && zoneLabel.contains("must wake "), "and still reads the marks: \(zoneLabel)")
+        XCTAssertNotNil(zoneLabel.range(of: #"must wake \d{1,2}:\d{2}"#, options: .regularExpression), "with their times: \(zoneLabel)")
+        let shown = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'window' AND identifier != 'zoneBar'")).allElementsBoundByIndex.map { "\($0.identifier): \($0.label)" }
+        XCTAssertTrue(shown.isEmpty, "the bar shows no title text: \(shown)")
     }
 
     @MainActor func testTheRunningFeedBarSwitchPauseStopAndUndo() {
