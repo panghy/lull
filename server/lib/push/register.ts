@@ -13,11 +13,17 @@ export function registerSyncPush(): void {
   if (globalForSyncPush.__lullSyncPushRegistered) return;
   globalForSyncPush.__lullSyncPushRegistered = true;
 
-  onEventsWritten(async ({ familyId, sourceDeviceId }) => {
-    await notifyOtherDevices(familyId, { excludeDeviceId: sourceDeviceId });
+  onEventsWritten(async ({ familyId, sourceDevice, sourceDeviceId }) => {
+    await notifyOtherDevices(familyId, {
+      excludeDevice: sourceDevice,
+      excludeDeviceId: sourceDeviceId,
+    });
   });
 
-  onPlanSaved(async ({ plan, sourceDeviceId }) => {
-    await notifyOtherDevices(plan.familyId, { excludeDeviceId: sourceDeviceId });
+  onPlanSaved(async ({ plan, sourceDevice, sourceDeviceId }) => {
+    await notifyOtherDevices(plan.familyId, {
+      excludeDevice: sourceDevice,
+      excludeDeviceId: sourceDeviceId,
+    });
   });
 }

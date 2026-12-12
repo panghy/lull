@@ -41,6 +41,7 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     events: results.flatMap((result) =>
       result.status === "created" || result.status === "updated" ? [result.event] : [],
     ),
+    sourceDevice: session.deviceHeader,
     sourceDeviceId: session.deviceId,
   });
   const update = await planAfterEventsSafely(
@@ -48,6 +49,7 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     session.deviceId,
     session.memberId,
     changedEvents(results),
+    session.deviceHeader,
   );
   return json({ results: results.map(resultJson), ...(update ? { update } : {}) });
 });

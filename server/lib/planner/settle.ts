@@ -55,6 +55,7 @@ export async function settleNight(
   familyId: string,
   context: PlanningContext,
   sourceDeviceId?: string,
+  sourceDevice?: string,
 ): Promise<PlanningContext> {
   const settled = nightByTheClock(context);
   const inForce = context.plan;
@@ -102,6 +103,7 @@ export async function settleNight(
     plan: await toSavedPlan(db, saved, familyId, now),
     previousPlanId: inForce.id,
     reason: { kind: "night" },
+    ...(sourceDevice ? { sourceDevice } : {}),
     ...(sourceDeviceId ? { sourceDeviceId } : {}),
   });
   return { ...context, plan: saved };

@@ -72,6 +72,62 @@ describe("silent background sync pushes", () => {
     expect(sent.payload.aps["interruption-level"]).toBeUndefined();
   });
 
+  it("skips the device named by the X-Lull-Device header (push token or device id)", async () => {
+    const { phoneA, phoneB } = await twoPhones({ ready: true });
+    ctx.setNow(utc("12:00"));
+
+    // 1) X-Lull-Device with phone B's APNs push token (uppercase) skips phone B and pushes to A.
+    ctx.openrouter.script(calls(samplePlan(), reply("Logged.")));
+    const byToken = await request("POST", "/api/events", {
+      token: phoneA.token,
+      headers: { "X-Lull-Device": TOKEN_B.toUpperCase() },
+      body: {
+        events: [event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 100 })],
+      },
+    });
+    expect(byToken.status).toBe(200);
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(nudges.apns.pushes[0]!.deviceToken).toBe(TOKEN_A);
+
+    // 2) X-Lull-Device with phone B's registered device id skips phone B on chat too.
+    await ctx.advance(10_000);
+    ctx.openrouter.script(calls(reply("Noted.")));
+    const byId = await request("POST", "/api/chat", {
+      token: phoneA.token,
+      headers: { "X-Lull-Device": phoneB.device.id },
+      body: { text: "Quick note." },
+    });
+    expect(byId.status).toBe(200);
+    expect(nudges.apns.pushes).toHaveLength(2);
+    expect(nudges.apns.pushes[1]!.deviceToken).toBe(TOKEN_A);
+
+    // 3) X-Lull-Device with phone B's push token skips phone B on POST /api/plan too.
+    await ctx.advance(10_000);
+    ctx.openrouter.script(calls(samplePlan(), reply("Plan updated.")));
+    const byPlan = await request("POST", "/api/plan", {
+      token: phoneA.token,
+      headers: { "X-Lull-Device": TOKEN_B },
+      body: { reason: "manual" },
+    });
+    expect(byPlan.status).toBe(200);
+    expect(nudges.apns.pushes).toHaveLength(3);
+    expect(nudges.apns.pushes[2]!.deviceToken).toBe(TOKEN_A);
+
+    // 4) An unrecognized X-Lull-Device (e.g. a newly rotated token) falls back to session.deviceId.
+    await ctx.advance(10_000);
+    ctx.openrouter.script(calls(samplePlan(), reply("Diaper logged.")));
+    const unknownHeader = await request("POST", "/api/events", {
+      token: phoneA.token,
+      headers: { "X-Lull-Device": "ff".repeat(32) },
+      body: {
+        events: [event("diaper", at("12:01"), { kind: "wet" })],
+      },
+    });
+    expect(unknownHeader.status).toBe(200);
+    expect(nudges.apns.pushes).toHaveLength(4);
+    expect(nudges.apns.pushes[3]!.deviceToken).toBe(TOKEN_B);
+  });
+
   it("pushes to all other devices on create, edit, and delete, and skips no-op writes", async () => {
     const { phoneA, phoneB } = await twoPhones();
     await ctx.signIn("apple-sub-1", {

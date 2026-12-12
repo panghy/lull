@@ -26,7 +26,7 @@ function eventId(params: Params): string {
 
 /** The answer to an edit or a delete: the event, and the plan after the change. */
 async function answer(
-  session: { familyId: string; deviceId: string; memberId: string },
+  session: { familyId: string; deviceId: string; memberId: string; deviceHeader?: string },
   beforeRev: number | null,
   row: EventRow,
   change: "updated" | "deleted",
@@ -39,6 +39,7 @@ async function answer(
     await emitEventsWritten({
       familyId: session.familyId,
       events: [row],
+      sourceDevice: session.deviceHeader,
       sourceDeviceId: session.deviceId,
     });
   }
@@ -47,6 +48,7 @@ async function answer(
     session.deviceId,
     session.memberId,
     changed ? [{ event: row, change }] : [],
+    session.deviceHeader,
   );
   return json({ event: eventJson(row), ...(update ? { update } : {}) });
 }

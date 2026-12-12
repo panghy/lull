@@ -47,17 +47,33 @@ function describeFailures(results: ApnsResult[]): string {
   return `APNs: ${[...new Set(reasons)].join(", ")}`;
 }
 
+function excludedDeviceIds(
+  familyDevices: { id: string; apnsToken: string | null }[],
+  options: { excludeDevice?: string; excludeDeviceId?: string },
+): Set<string> {
+  const header = options.excludeDevice?.trim().toLowerCase();
+  if (header) {
+    const matched = familyDevices.filter(
+      (row) => row.id.toLowerCase() === header || row.apnsToken?.toLowerCase() === header,
+    );
+    if (matched.length > 0) return new Set(matched.map((row) => row.id));
+  }
+  if (options.excludeDeviceId) return new Set([options.excludeDeviceId]);
+  return new Set();
+}
+
 /**
- * Sends a silent background sync push to the family's other devices (excluding `excludeDeviceId`
- * when given, or all devices when omitted). No-op when APNs is unconfigured, the family has only
- * one device, no target has an APNs token, or another sync push was sent inside the coalesce
- * window.
+ * Sends a silent background sync push to the family's other devices (excluding `excludeDevice`
+ * from `X-Lull-Device` — matched by registered device id or APNs push token — or falling back to
+ * `excludeDeviceId`; or all devices when neither is given). No-op when APNs is unconfigured, the
+ * family has only one device, no target has an APNs token, or another sync push was sent inside
+ * the coalesce window.
  *
  * Never throws: failures are logged and invalid tokens are dropped.
  */
 export async function notifyOtherDevices(
   familyId: string,
-  options: { excludeDeviceId?: string } = {},
+  options: { excludeDevice?: string; excludeDeviceId?: string } = {},
 ): Promise<void> {
   try {
     const { db, apns, now } = getDeps();
@@ -82,9 +98,10 @@ export async function notifyOtherDevices(
     // A single-device family has no other phone to keep in sync.
     if (familyDevices.length <= 1) return;
 
+    const excluded = excludedDeviceIds(familyDevices, options);
     const targets = familyDevices.filter(
       (row): row is typeof row & { apnsToken: string } =>
-        row.apnsToken !== null && row.id !== options.excludeDeviceId,
+        row.apnsToken !== null && !excluded.has(row.id),
     );
     if (targets.length === 0) return;
 

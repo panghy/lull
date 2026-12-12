@@ -211,8 +211,9 @@ turn or question answer saves:
 }
 ```
 
-There is no `alert` or `sound`. When a request identifies the writing device, the server pushes only to the family's
-other devices with an APNs token (and sends nothing when the family has only one device); background re-plans with no
-originating device notify all of the family's devices. Pushes are coalesced to at most one per family per 5 seconds,
-and invalid tokens are dropped just like alert nudges. On arrival, the app pulls state (`GET /sync` and chat as
-needed).
+There is no `alert` or `sound`. The app sends an `X-Lull-Device` request header containing either its registered
+device id or its APNs push token; the server skips that device (falling back to the authenticated session's device if
+the header is absent or does not match a device in the family) and pushes only to the family's other devices with an
+APNs token, sending nothing when the family has only one device. Background re-plans with no originating device notify
+all of the family's devices. Pushes are coalesced to at most one per family per 5 seconds, and invalid tokens are
+dropped just like alert nudges. On arrival, the app pulls state (`GET /sync` and chat as needed).

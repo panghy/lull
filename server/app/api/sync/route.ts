@@ -48,7 +48,9 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
     cursor: String(page.cursor),
     hasMore: page.hasMore,
     // The plan belongs to the whole log, so it comes with the last page only.
-    ...(page.hasMore ? {} : { update: await currentUpdate(session.familyId, session.deviceId) }),
+    ...(page.hasMore
+      ? {}
+      : { update: await currentUpdate(session.familyId, session.deviceId, session.deviceHeader) }),
     serverTime: now.toISOString(),
   });
 });
