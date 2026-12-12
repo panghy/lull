@@ -394,6 +394,10 @@ export const llmCall = pgTable(
 /** Cache of OpenRouter `/models` prices. Holds no family data. */
 export const modelPrice = pgTable("model_price", {
   modelId: text("model_id").primaryKey(),
+  /** OpenRouter's name, "Anthropic: Claude Sonnet 5.5". Null in rows older than this column. */
+  name: text("name"),
+  /** The context window in tokens. Null when OpenRouter gives none. */
+  contextLength: integer("context_length"),
   promptPrice: numeric("prompt_price", { precision: 18, scale: 12 }),
   completionPrice: numeric("completion_price", { precision: 18, scale: 12 }),
   reasoningPrice: numeric("reasoning_price", { precision: 18, scale: 12 }),

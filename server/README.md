@@ -27,8 +27,9 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/chat` | A parent message. The model answers and may use tools. |
 | `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
 | `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
-| `GET /api/settings` | Key (masked), credit left, model, reasoning level, tool support, today's cost, shortlist. |
+| `GET /api/settings` | Key (masked), credit left, model (and whether OpenRouter still lists it), reasoning level, tool support, today's cost, shortlist. |
 | `PATCH /api/settings` | Changes the model or the reasoning level. |
+| `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
 | `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
 | `GET /api/debug/calls` | The last 50 model calls. |
 | `GET /openrouter/callback` | Not an API route. Where OpenRouter sends the parent back after "Connect with OpenRouter" (OAuth PKCE): redirects to `lull://openrouter?code=…&state=…`, which the iOS app picks up. Keeps nothing. |
@@ -46,7 +47,8 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 404 | `not_found` | No such event in this family. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
 | 400 | `invalid_key` | OpenRouter does not accept the key, or it is not a key at all. Nothing is stored. |
-| 400 | `unknown_model` | OpenRouter has no model with that id. |
+| 400 | `unknown_model` | OpenRouter has no model with that id, or no longer lists it. |
+| 400 | `model_without_tools` | The model cannot call tools, so the planner cannot use it. Nothing is saved. |
 | 409 | `no_key` | The family has no OpenRouter key yet. |
 | 409 | `no_birth_date` | The baby has no birth date yet. The planner needs the age. |
 | 409 | `tools_missing` | The device's tool manifest does not list the tool this route needs. |
@@ -657,7 +659,7 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 
 ```json
 { "keyMasked": "sk-or-…abcd", "creditLeftUsd": 4.37, "model": "anthropic/claude-sonnet-5.5",
-  "reasoning": "medium", "todayCostUsd": 0.083, "toolSupport": true,
+  "reasoning": "medium", "todayCostUsd": 0.083, "toolSupport": true, "modelListed": true,
   "shortlist": [{ "id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5" }] }
 ```
 
@@ -665,16 +667,63 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    with AES-256-GCM for this family and never sent back.
 2. `creditLeftUsd` is what is left under the key's own limit, or else the account's credit.
    It is absent when OpenRouter does not say.
-3. `model` is any OpenRouter model id. Until the family picks one it is the first of
-   `shortlist` ([`lib/llm/models.ts`](lib/llm/models.ts); the three entries are provisional).
-   `toolSupport` comes from OpenRouter's model list, cached for a day; `false` means the
-   planner cannot work with this model.
+3. `model` is the id of any OpenRouter model that can call tools. Until the family picks one
+   it is the first of `shortlist`: the three recommended models
+   ([`lib/llm/models.ts`](lib/llm/models.ts)), chosen from live runs of a full day with a
+   real model on 10 December 2026. `PATCH /api/settings` answers `400 unknown_model` for an
+   id OpenRouter does not have, or no longer lists, and `400 model_without_tools` for a model
+   that cannot call tools; while the server has no copy of OpenRouter's list it accepts any
+   id. The model the family already has is never refused, so it can be sent again together
+   with a reasoning level.
+   `toolSupport` comes from OpenRouter's model list, cached for a day; `false` (a choice made
+   before the check, a model that lost its tools, or one OpenRouter has dropped) means the
+   planner cannot work with this model. `modelListed` says whether OpenRouter lists the
+   family's model now: `false` for a saved choice that was dropped since. Both are absent
+   while the server has no copy of the list. `shortlist` leaves out a recommended model that
+   OpenRouter has dropped.
 4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
    `reasoning.effort` (`off` as `none`).
 5. Every model call is stored in `llm_call` without the key and without the messages: model,
    tokens, cost from OpenRouter (or an estimate from the cached prices, marked `estimated`),
    latency, the tools called and what the checks said. `todayCostUsd` is the sum for today
    in the family's time zone. `GET /api/debug/calls` lists the last 50.
+
+### The model picker
+
+`GET /api/models?q=` lists the models the parent can choose.
+
+```json
+{ "models": [
+  { "id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5", "provider": "Anthropic",
+    "contextLength": 1000000, "promptUsdPerMillion": 2, "completionUsdPerMillion": 10,
+    "recommended": true }
+] }
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The OpenRouter model id: what `PATCH /api/settings` takes as `model`. |
+| `name`, `provider` | OpenRouter writes "Anthropic: Claude Sonnet 5.5": `provider` is the part before the colon and `name` the part after it. Without a colon `name` is the whole name (or the id), and `provider` is the first part of the id. |
+| `contextLength` | The context window in tokens, or `null`. |
+| `promptUsdPerMillion`, `completionUsdPerMillion` | USD per million tokens in and out. `0` for a free model, `null` when OpenRouter gives no price. |
+| `recommended` | One of the three models of `shortlist`. |
+
+1. Only models that can call tools are listed: the planner cannot use the others.
+2. The order is: the recommended models in the order of `shortlist`, then all others by
+   `name`, without regard to case.
+3. `q` is what the parent typed, at most 100 characters. Every word of it must be in the
+   `id`, the `name` or the `provider`, in any case and in any order. Without `q` the list is
+   whole.
+4. The list is sent whole, without paging: OpenRouter has about 410 models with tools
+   (12 December 2026), which is about 75 kB of JSON before compression.
+5. It comes from the server's copy of OpenRouter's list (`model_price`), refreshed once a
+   day. A model OpenRouter no longer lists is dropped with the next copy, a recommended one
+   too. When OpenRouter cannot be reached the last copy is used, and without any copy the
+   three recommended models are listed with `null` prices.
+6. A copy is written whole or not at all: in one transaction, by one request at a time. Two
+   requests that refresh together, or a refresh that fails half-way, never leave part of a
+   list.
+7. Query values other than `q` are ignored.
 
 ### For other server code
 

@@ -1,14 +1,14 @@
 /**
- * The model shortlist, and the cache of OpenRouter's model list (tool support and prices) in
- * the `model_price` table. The cache is refreshed at most once a day, when someone opens
- * Settings or the planner needs a price.
+ * The recommended models, and the server's copy of OpenRouter's model list (names, tool
+ * support, prices) in the `model_price` table. The copy is refreshed at most once a day, when
+ * someone opens Settings or the model picker, or the planner needs a price.
  */
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
-import type { Db } from "../db/client";
+import type { Db, Tx } from "../db/client";
 import { modelPrice } from "../db/schema";
 
-import type { OpenRouterClient } from "./openrouter";
+import type { ModelInfo, OpenRouterClient } from "./openrouter";
 
 /**
  * The models the picker offers, chosen from live runs of the PRD day at medium reasoning
@@ -20,29 +20,72 @@ import type { OpenRouterClient } from "./openrouter";
  * - GPT-6.1 Sol: a cheaper middle option (about $0.20 a day, median 7 s).
  * All three made valid tool calls on the first try in those runs.
  */
-export const SHORTLIST: { id: string; name: string }[] = [
-  { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5" },
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-  { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+export const SHORTLIST: { id: string; name: string; provider: string }[] = [
+  { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5", provider: "Anthropic" },
+  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google" },
+  { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "OpenAI" },
 ];
 export const DEFAULT_MODEL = SHORTLIST[0]!.id;
 
 const REFRESH_AFTER_MS = 24 * 3_600_000;
 
-/** Fetches OpenRouter's model list into the cache when the cache is empty or a day old. */
-export async function refreshModelsIfStale(
-  db: Db,
-  openrouter: OpenRouterClient,
-  now: Date,
-): Promise<void> {
+/** The time of the newest copy of the list, or undefined when there is none. */
+async function newestCopy(db: Db | Tx): Promise<Date | undefined> {
   const [newest] = await db
     .select({ fetchedAt: modelPrice.fetchedAt })
     .from(modelPrice)
     .orderBy(desc(modelPrice.fetchedAt))
     .limit(1);
-  if (newest && now.getTime() - newest.fetchedAt.getTime() < REFRESH_AFTER_MS) return;
+  return newest?.fetchedAt;
+}
 
-  let models;
+/** True when there is no copy, the copy is a day old, or it was made before names were kept. */
+async function copyIsStale(db: Db | Tx, now: Date): Promise<boolean> {
+  const newest = await newestCopy(db);
+  if (!newest || now.getTime() - newest.getTime() >= REFRESH_AFTER_MS) return true;
+  const [unnamed] = await db
+    .select({ id: modelPrice.modelId })
+    .from(modelPrice)
+    .where(and(isNull(modelPrice.name), eq(modelPrice.fetchedAt, newest)))
+    .limit(1);
+  return unnamed !== undefined;
+}
+
+/**
+ * Why a write failed, in a few words. The error of the database layer holds the whole
+ * statement with its hundreds of values; the cause under it says what went wrong.
+ */
+function causeOf(error: unknown): string {
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  const message = String(
+    (cause as Error | undefined)?.message ?? (error as Error)?.message ?? error,
+  );
+  const firstLine = message.split("\n")[0]!;
+  return /^failed query:/i.test(firstLine)
+    ? "the database refused the write"
+    : firstLine.slice(0, 200);
+}
+
+/** The name of the lock of the one refresh that may write at a time (an advisory lock). */
+const REFRESH_LOCK = "model_price:refresh";
+
+/**
+ * Fetches OpenRouter's model list into the cache when the cache is empty or a day old, or
+ * was made before names were kept (the picker needs them).
+ *
+ * The picker offers the rows of the newest copy only, so a copy is written whole or not at
+ * all: in one transaction, with one time for every row, and by one request at a time. A
+ * second request that wants to refresh waits for the first, and then finds the copy fresh.
+ * A refresh that fails leaves the copy that was there.
+ */
+export async function refreshModelsIfStale(
+  db: Db,
+  openrouter: OpenRouterClient,
+  now: Date,
+): Promise<void> {
+  if (!(await copyIsStale(db, now))) return;
+
+  let models: ModelInfo[];
   try {
     models = await openrouter.models();
   } catch (error) {
@@ -50,31 +93,45 @@ export async function refreshModelsIfStale(
     console.warn("the OpenRouter model list could not be refreshed", (error as Error).message);
     return;
   }
-  for (let start = 0; start < models.length; start += 200) {
-    await db
-      .insert(modelPrice)
-      .values(
-        models.slice(start, start + 200).map((model) => ({
-          modelId: model.id,
-          promptPrice: model.promptPrice,
-          completionPrice: model.completionPrice,
-          reasoningPrice: model.reasoningPrice,
-          supportsTools: model.supportsTools,
-          reasoningMandatory: model.reasoningMandatory,
-          fetchedAt: now,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: modelPrice.modelId,
-        set: {
-          promptPrice: sql.raw("excluded.prompt_price"),
-          completionPrice: sql.raw("excluded.completion_price"),
-          reasoningPrice: sql.raw("excluded.reasoning_price"),
-          supportsTools: sql.raw("excluded.supports_tools"),
-          reasoningMandatory: sql.raw("excluded.reasoning_mandatory"),
-          fetchedAt: sql.raw("excluded.fetched_at"),
-        },
-      });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${REFRESH_LOCK}, 0))`);
+      // Another request may have written the copy while this one fetched or waited.
+      if (!(await copyIsStale(tx, now))) return;
+      for (let start = 0; start < models.length; start += 200) {
+        await tx
+          .insert(modelPrice)
+          .values(
+            models.slice(start, start + 200).map((model) => ({
+              modelId: model.id,
+              name: model.name,
+              contextLength: model.contextLength,
+              promptPrice: model.promptPrice,
+              completionPrice: model.completionPrice,
+              reasoningPrice: model.reasoningPrice,
+              supportsTools: model.supportsTools,
+              reasoningMandatory: model.reasoningMandatory,
+              fetchedAt: now,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: modelPrice.modelId,
+            set: {
+              name: sql.raw("excluded.name"),
+              contextLength: sql.raw("excluded.context_length"),
+              promptPrice: sql.raw("excluded.prompt_price"),
+              completionPrice: sql.raw("excluded.completion_price"),
+              reasoningPrice: sql.raw("excluded.reasoning_price"),
+              supportsTools: sql.raw("excluded.supports_tools"),
+              reasoningMandatory: sql.raw("excluded.reasoning_mandatory"),
+              fetchedAt: sql.raw("excluded.fetched_at"),
+            },
+          });
+      }
+    });
+  } catch (error) {
+    // The copy that was there stays as it was, and the next call tries again.
+    console.warn("the copy of the OpenRouter model list could not be written", causeOf(error));
   }
 }
 
@@ -83,6 +140,32 @@ export type CachedModel = typeof modelPrice.$inferSelect;
 export async function cachedModel(db: Db, modelId: string): Promise<CachedModel | undefined> {
   const [row] = await db.select().from(modelPrice).where(eq(modelPrice.modelId, modelId)).limit(1);
   return row;
+}
+
+/**
+ * A model as OpenRouter lists it now: its row in the newest copy. A model that OpenRouter
+ * has dropped keeps its old row (for the prices of the call log) but is not listed.
+ */
+export async function listedModel(db: Db, modelId: string): Promise<CachedModel | undefined> {
+  const newest = await newestCopy(db);
+  if (!newest) return undefined;
+  const [row] = await db
+    .select()
+    .from(modelPrice)
+    .where(and(eq(modelPrice.modelId, modelId), eq(modelPrice.fetchedAt, newest)))
+    .limit(1);
+  return row;
+}
+
+/** Of these model ids, the ones that are not in the newest copy of OpenRouter's list. */
+export async function droppedModels(db: Db, modelIds: string[]): Promise<string[]> {
+  const newest = await newestCopy(db);
+  if (!newest) return [];
+  const rows = await db
+    .select({ id: modelPrice.modelId })
+    .from(modelPrice)
+    .where(and(inArray(modelPrice.modelId, modelIds), eq(modelPrice.fetchedAt, newest)));
+  return modelIds.filter((id) => !rows.some((row) => row.id === id));
 }
 
 /** True when the cache holds OpenRouter's list, so a missing id means "no such model". */
@@ -103,4 +186,97 @@ export function estimateCostUsd(
     (promptTokens ?? 0) * Number(model.promptPrice) +
     (completionTokens ?? 0) * Number(model.completionPrice)
   );
+}
+
+/** One row of the model picker (`GET /api/models`). */
+export interface PickerModel {
+  id: string;
+  /** "Claude Sonnet 5.5": OpenRouter's name without the provider in front. */
+  name: string;
+  /** "Anthropic": from OpenRouter's name, or else the first part of the id. */
+  provider: string;
+  contextLength: number | null;
+  /** USD per million tokens. Null when OpenRouter gives no price. */
+  promptUsdPerMillion: number | null;
+  completionUsdPerMillion: number | null;
+  /** One of the three models Lull was tried with. */
+  recommended: boolean;
+}
+
+/** "0.000002" per token is 2 per million. Rounded, so 0.000000825 is 0.825 and not 0.8250000001. */
+function perMillion(price: string | null): number | null {
+  if (price === null) return null;
+  const value = Number(price) * 1_000_000;
+  return Number.isFinite(value) ? Math.round(value * 10_000) / 10_000 : null;
+}
+
+/** OpenRouter writes "Provider: Model". */
+function nameParts(id: string, name: string | null): { name: string; provider: string } {
+  const full = name?.trim() || id;
+  const colon = full.indexOf(": ");
+  if (colon > 0 && colon < full.length - 2) {
+    return { provider: full.slice(0, colon), name: full.slice(colon + 2) };
+  }
+  return { provider: id.includes("/") ? id.slice(0, id.indexOf("/")) : id, name: full };
+}
+
+/**
+ * The models the parent can choose: every model of the cache that can call tools, the
+ * recommended ones first (in the shortlist's order), then by name. `query` filters by what
+ * the parent typed: every word must be in the id, the name or the provider, in any case.
+ *
+ * Without a copy of OpenRouter's list the recommended models are still offered.
+ */
+export async function pickerModels(db: Db, query: string): Promise<PickerModel[]> {
+  const all = await db.select().from(modelPrice);
+  // The newest copy only: a model OpenRouter no longer lists stays in the table (the call
+  // log's prices), but it is not offered.
+  const newest = Math.max(...all.map((row) => row.fetchedAt.getTime()));
+  const rows = all.filter((row) => row.fetchedAt.getTime() === newest);
+
+  const models: PickerModel[] = [];
+  for (const row of rows) {
+    if (row.supportsTools !== true) continue;
+    const listed = SHORTLIST.find((model) => model.id === row.modelId);
+    const parts = nameParts(row.modelId, row.name);
+    models.push({
+      id: row.modelId,
+      name: listed?.name ?? parts.name,
+      provider: parts.provider,
+      contextLength: row.contextLength,
+      promptUsdPerMillion: perMillion(row.promptPrice),
+      completionUsdPerMillion: perMillion(row.completionPrice),
+      recommended: listed !== undefined,
+    });
+  }
+  // Without any copy the recommended models are offered as they are. With a copy, one that
+  // is missing from it is a model OpenRouter no longer lists.
+  for (const listed of all.length === 0 ? SHORTLIST : []) {
+    models.push({
+      id: listed.id,
+      name: listed.name,
+      provider: listed.provider,
+      contextLength: null,
+      promptUsdPerMillion: null,
+      completionUsdPerMillion: null,
+      recommended: true,
+    });
+  }
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = (model: PickerModel) => {
+    const index = SHORTLIST.findIndex((listed) => listed.id === model.id);
+    return index === -1 ? SHORTLIST.length : index;
+  };
+  return models
+    .filter((model) => {
+      const text = `${model.id} ${model.name} ${model.provider}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        a.name.localeCompare(b.name, "en", { sensitivity: "base" }) ||
+        a.id.localeCompare(b.id),
+    );
 }

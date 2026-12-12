@@ -67,6 +67,8 @@ export interface KeyInfo {
 export interface ModelInfo {
   id: string;
   name: string;
+  /** The model's context window in tokens. Null when OpenRouter gives none. */
+  contextLength: number | null;
   supportsTools: boolean;
   reasoningMandatory: boolean;
   /** USD per token, as OpenRouter lists them. */
@@ -136,6 +138,10 @@ function isTimeout(error: unknown): boolean {
 const numberOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const wholeOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 2_000_000_000
+    ? value
+    : null;
 const priceOrNull = (value: unknown): string | null =>
   typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? value : null;
 
@@ -274,6 +280,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
           return {
             id: model.id as string,
             name: textOrNull(model.name) ?? (model.id as string),
+            contextLength: wholeOrNull(model.context_length),
             supportsTools: parameters.includes("tools"),
             reasoningMandatory: reasoning.mandatory === true,
             promptPrice: priceOrNull(pricing.prompt),

@@ -13,8 +13,9 @@ import { getDeps } from "./deps";
 import { HttpError } from "./http";
 import { todayCostUsd } from "./llm/calls";
 import {
-  cachedModel,
   DEFAULT_MODEL,
+  droppedModels,
+  listedModel,
   modelListKnown,
   refreshModelsIfStale,
   SHORTLIST,
@@ -87,7 +88,13 @@ export async function settingsJson(
   const key = openFamilyKey(row);
   const model = row.model ?? DEFAULT_MODEL;
   await refreshModelsIfStale(db, getDeps().openrouter, now);
-  const cached = await cachedModel(db, model);
+  // The model as OpenRouter lists it now. Without any copy of the list nothing is known.
+  const hasCopy = await modelListKnown(db);
+  const listed = hasCopy ? await listedModel(db, model) : undefined;
+  const dropped = await droppedModels(
+    db,
+    SHORTLIST.map((entry) => entry.id),
+  );
   const credit = known ? known.creditLeftUsd : key ? await creditLeft(key) : undefined;
   return {
     ...(key ? { keyMasked: maskKey(key) } : {}),
@@ -95,10 +102,21 @@ export async function settingsJson(
     model,
     reasoning: row.reasoningLevel,
     todayCostUsd: await todayCostUsd(db, familyId, row.timeZone, now),
-    ...(cached?.supportsTools === null || cached?.supportsTools === undefined
+    // A model OpenRouter no longer lists cannot plan, whatever its old row says about tools.
+    ...(!hasCopy
       ? {}
-      : { toolSupport: cached.supportsTools }),
-    shortlist: SHORTLIST,
+      : listed
+        ? {
+            ...(listed.supportsTools === null ? {} : { toolSupport: listed.supportsTools }),
+            modelListed: true,
+          }
+        : { toolSupport: false, modelListed: false }),
+    // The id and the name only, as before; `GET /api/models` has the full rows. A recommended
+    // model that OpenRouter has dropped is left out: choosing it would be refused.
+    shortlist: SHORTLIST.filter((entry) => !dropped.includes(entry.id)).map(({ id, name }) => ({
+      id,
+      name,
+    })),
   };
 }
 
@@ -108,11 +126,23 @@ export async function patchSettings(
   patch: z.output<typeof settingsPatchSchema>,
   now: Date,
 ) {
-  if (patch.model !== undefined) {
+  // The model the family already has may be sent again (onboarding sends the model and the
+  // reasoning level together), also when OpenRouter has dropped it or it has no tools.
+  const current = (await findFamily(db, familyId)).model ?? DEFAULT_MODEL;
+  if (patch.model !== undefined && patch.model !== current) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
-    // Any OpenRouter model id is allowed (spec 5.2). A typo is not a model.
-    if ((await modelListKnown(db)) && !(await cachedModel(db, patch.model))) {
+    // Any model OpenRouter lists now that can call tools is allowed (spec 5.2). A typo is not
+    // a model, and the planner cannot work with a model that has no tools.
+    const listed = await listedModel(db, patch.model);
+    if ((await modelListKnown(db)) && !listed) {
       throw new HttpError(400, "unknown_model", "OpenRouter has no model with that id.");
+    }
+    if (listed?.supportsTools === false) {
+      throw new HttpError(
+        400,
+        "model_without_tools",
+        "This model cannot call tools, so Lull cannot plan with it. Choose another one.",
+      );
     }
   }
   await db
