@@ -150,22 +150,9 @@ export function runsIntoTheNight(
   timeZone: string,
 ): boolean {
   const since = now.getTime() - start.getTime();
-  return since < RUNS_INTO_FOR_MS && wasGoingAtBedtime(start, rows, now, timeZone);
-}
-
-/**
- * True when a sleep that began from noon on was going when its bedtime came: `until` (now, or
- * the end of the sleep) is at or after that bedtime. See `runsIntoTheNight`.
- */
-function wasGoingAtBedtime(
-  start: Date,
-  rows: PlanRow[] | null,
-  until: Date,
-  timeZone: string,
-): boolean {
-  const since = until.getTime() - start.getTime();
+  if (since < 0 || since >= RUNS_INTO_FOR_MS) return false;
   const local = localParts(start, timeZone);
-  if (since < 0 || local.hour < RUNS_INTO_FROM_HOUR) return false;
+  if (local.hour < RUNS_INTO_FROM_HOUR) return false;
   const bedtime =
     bedtimeAfter(start, rows) ??
     instantOfLocal(local.date, NIGHT_BY_THE_HOUR_FROM, 0, timeZone).getTime() - start.getTime();
@@ -281,9 +268,7 @@ export function decideNight(input: NightInput): NightState {
       [input.rows, input.rowsBefore]
         .map((plan) => plannedFor(sleep, plan))
         .find((plan) => bedtimeAfter(sleep.startAt, plan) !== undefined) ?? null;
-    return sleep.endAt
-      ? wasGoingAtBedtime(sleep.startAt, rows, until, timeZone)
-      : runsIntoTheNight(sleep.startAt, rows, until, timeZone);
+    return runsIntoTheNight(sleep.startAt, rows, until, timeZone);
   };
   const ranInto = open !== undefined && wentPastBedtime(open, now);
 
