@@ -396,6 +396,99 @@ describe("settings", () => {
       expect((await get(session.token)).body.model).toBe("openai/gpt-6.1-mini");
     });
 
+    it("keeps a dated or preview model of the same family ahead of another family", async () => {
+      // Review of #41, nice-to-have 2.
+      const session = await ctx.signIn();
+      const others = without(...RECOMMENDED);
+
+      ctx.openrouter.models = [
+        ...others,
+        {
+          id: "anthropic/claude-3-5-sonnet-20241022",
+          name: "Anthropic: Claude 3.5 Sonnet (2024-10-22)",
+        },
+        { id: "anthropic/claude-3.5-haiku", name: "Anthropic: Claude 3.5 Haiku" },
+      ];
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-3-5-sonnet-20241022");
+
+      ctx.openrouter.models = [
+        ...others,
+        { id: "google/gemini-3-flash-preview", name: "Google: Gemini 3 Flash Preview" },
+        { id: "google/gemini-2.5-pro", name: "Google: Gemini 2.5 Pro" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("google/gemini-3-flash-preview");
+
+      ctx.openrouter.models = [
+        ...others,
+        { id: "google/gemini-4-pro-preview", name: "Google: Gemini 4 Pro Preview" },
+        { id: "google/gemma-3-27b-it", name: "Google: Gemma 3 27B" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("google/gemini-4-pro-preview");
+    });
+
+    it("picks sensible fallbacks from real Anthropic, Google, and OpenAI model ids", async () => {
+      // Review of #41, nice-to-haves 1 and 4.
+      const session = await ctx.signIn();
+      const others = without(...RECOMMENDED);
+
+      // Anthropic: latest plain Sonnet beats older Sonnet, :thinking, dated snapshots, Opus, Haiku.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "anthropic/claude-sonnet-4.5", name: "Anthropic: Claude Sonnet 4.5" },
+        { id: "anthropic/claude-opus-4.1", name: "Anthropic: Claude Opus 4.1" },
+        { id: "anthropic/claude-haiku-4.5", name: "Anthropic: Claude Haiku 4.5" },
+        { id: "anthropic/claude-3.7-sonnet", name: "Anthropic: Claude 3.7 Sonnet" },
+        {
+          id: "anthropic/claude-3.7-sonnet:thinking",
+          name: "Anthropic: Claude 3.7 Sonnet (thinking)",
+        },
+        {
+          id: "anthropic/claude-3-5-sonnet-20241022",
+          name: "Anthropic: Claude 3.5 Sonnet (2024-10-22)",
+        },
+      ];
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-4.5");
+
+      // Google: latest plain Flash beats Flash Lite, Flash Preview, Flash Image, -001, Pro, Gemma.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "google/gemini-2.5-flash", name: "Google: Gemini 2.5 Flash" },
+        { id: "google/gemini-2.5-flash-lite", name: "Google: Gemini 2.5 Flash Lite" },
+        { id: "google/gemini-2.5-pro", name: "Google: Gemini 2.5 Pro" },
+        { id: "google/gemini-2.0-flash-001", name: "Google: Gemini 2.0 Flash 001" },
+        {
+          id: "google/gemini-2.5-flash-preview-09-2025",
+          name: "Google: Gemini 2.5 Flash Preview",
+        },
+        { id: "google/gemini-2.5-flash-image", name: "Google: Gemini 2.5 Flash Image" },
+        { id: "google/gemma-3-27b-it", name: "Google: Gemma 3 27B" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("google/gemini-2.5-flash");
+
+      // OpenAI: plain gpt-5 beats gpt-5-pro / gpt-5-codex / gpt-5-chat (fewer extra words),
+      // gpt-5-mini, older gpt-4.1 / gpt-4o, and o-series models.
+      ctx.openrouter.models = [
+        ...others,
+        { id: "openai/gpt-5", name: "OpenAI: GPT-5" },
+        { id: "openai/gpt-5-chat", name: "OpenAI: GPT-5 Chat" },
+        { id: "openai/gpt-5-codex", name: "OpenAI: GPT-5 Codex" },
+        { id: "openai/gpt-5-pro", name: "OpenAI: GPT-5 Pro" },
+        { id: "openai/gpt-5-mini", name: "OpenAI: GPT-5 Mini" },
+        { id: "openai/gpt-oss-120b", name: "OpenAI: GPT-OSS 120B" },
+        { id: "openai/gpt-4.1", name: "OpenAI: GPT-4.1" },
+        { id: "openai/gpt-4o", name: "OpenAI: GPT-4o" },
+        { id: "openai/gpt-4o-2024-11-20", name: "OpenAI: GPT-4o (2024-11-20)" },
+        { id: "openai/gpt-4o-mini", name: "OpenAI: GPT-4o Mini" },
+        { id: "openai/o3", name: "OpenAI: o3" },
+        { id: "openai/o4-mini-high", name: "OpenAI: o4-mini High" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("openai/gpt-5");
+    });
+
     it("is the listed model most like a recommended one when all three are gone", async () => {
       const session = await ctx.signIn();
       ctx.openrouter.models = [
