@@ -62,7 +62,7 @@ import {
   unsafeAdviceIn,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
-import { decideNight, type NightState } from "./night";
+import { decideNight, sameNight, type NightState } from "./night";
 import {
   endPutDownOfStarted,
   freeFailedStarts,
@@ -587,7 +587,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           timeZone: context.timeZone,
         })
       : nightBefore;
-  if (night !== nightBefore && !planRows && inForce && context.plan) {
+  // What is remembered about sleeps that are not the night goes along with the next plan.
+  if (!sameNight(night.night, nightBefore.night) && !planRows && inForce && context.plan) {
     planRows = inForce;
     planStatus = context.plan.status;
     note = context.plan.note;

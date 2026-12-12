@@ -96,7 +96,11 @@ export interface ReplanResult {
 export interface PlanSavedEvent {
   plan: SavedPlan;
   previousPlanId: string | null;
-  reason: ReplanReason;
+  /**
+   * `night`: no call of the model. The server saved the plan in force again, with the same
+   * rows, because the night opened or closed by the clock when the app read the plan.
+   */
+  reason: ReplanReason | { kind: "night" };
 }
 
 export interface DecisionAction {

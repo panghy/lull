@@ -122,6 +122,30 @@ export function eventsOf(draft: TurnDraft): EventRow[] {
   ];
 }
 
+/**
+ * The app's headline shows the next sleep at its put-down time: idealDown, or likely when the
+ * row has none ("Next nap around 10:35"). When the two differ for the next sleep, the model
+ * is told which one the parent sees, so its own words say the same time.
+ */
+function shownTimeNote(draft: TurnDraft, onlyFor?: string): string | undefined {
+  const now = draft.context.now.getTime();
+  // The next sleep as the app picks it: the first sleep row that is not over, which is one
+  // whose mustDownBy (or latest) is still ahead, or whose likely is.
+  const ahead = (row: PlanRow) =>
+    Date.parse(row.gradient?.mustDownBy ?? row.latest) > now || Date.parse(row.likely) > now;
+  const next = (draft.rows ?? [])
+    .filter((row) => row.kind !== "dream_feed" && !row.sleepEventId && ahead(row))
+    .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely))[0];
+  const ideal = next?.gradient?.idealDown;
+  if (!next || !ideal || (onlyFor !== undefined && next.id !== onlyFor)) return undefined;
+  const local = (time: string) => clock(new Date(time), draft.context.timeZone);
+  if (local(ideal) === local(next.likely)) return undefined;
+  return (
+    `The app shows ${next.id} around ${local(ideal)} (its idealDown), not ${local(next.likely)}. ` +
+    `Say ${local(ideal)} when you tell the parent when it is.`
+  );
+}
+
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
   draft.planAttempted = true;
   const now = draft.context.now.getTime();
@@ -183,7 +207,12 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
         ? `kept as planned (${local(row.earliest)}, ${local(row.likely)}, ${local(row.latest)}).`
         : `the time the sleep started (${local(row.likely)}).`);
   }
-  return done({ saved: true, rows: draft.rows.map((row) => row.id), ...(note ? { note } : {}) });
+  const notes = [note, shownTimeNote(draft)].filter(Boolean).join(" ");
+  return done({
+    saved: true,
+    rows: draft.rows.map((row) => row.id),
+    ...(notes ? { note: notes } : {}),
+  });
 }
 
 const GRADIENT_ORDER = [
@@ -271,14 +300,15 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
       : candidate,
   );
   draft.planChanged = true;
-  return done({
-    saved: true,
-    ...(notTaken.length > 0
-      ? {
-          note: `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`,
-        }
-      : {}),
-  });
+  const notes = [
+    notTaken.length > 0
+      ? `${row.id} has started: its put-down zone is over (${notTaken.join(", ")} not saved).`
+      : undefined,
+    shownTimeNote(draft, row.id),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return done({ saved: true, ...(notes ? { note: notes } : {}) });
 }
 
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
