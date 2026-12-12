@@ -235,6 +235,50 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     expect(res.body.messages.at(-1).text).toBe(replyText);
   });
 
+  it("passes stir details to the model in plain words in context, trigger, and delete description", async () => {
+    const { token } = await ctx.signInReady();
+    ctx.setNow(utc("14:00"));
+    const sleep = event("sleep", at("14:00"), {});
+    ctx.openrouter.script(calls(plan(NAP()), reply("Nap started.")));
+    await push(token, [sleep]);
+
+    ctx.setNow(utc("14:35"));
+    const stir = event("stir", at("14:35"), {
+      level: "crying",
+      details: ["crying", "rolling", "eyes_open", "hungry_cues"],
+      sleepId: sleep.id,
+    });
+    ctx.openrouter.script(say("Give him a couple of minutes to settle."));
+    const pushed = await push(token, [stir]);
+    expect(pushed.status).toBe(200);
+
+    const call = ctx.openrouter.chats.at(-1)!;
+    const trigger = String(call.last.content).split("\nTrigger: ")[1] ?? String(call.last.content);
+    expect(trigger).toContain("Stir at 14:35: crying (rolling, eyes open, hungry cues).");
+    expect(trigger).not.toContain("eyes_open");
+    expect(trigger).not.toContain("hungry_cues");
+
+    const stirInContext = (call.context.eventsLast24h as Record<string, unknown>[]).find(
+      (item) => item.type === "stir",
+    );
+    expect(stirInContext?.payload).toMatchObject({
+      level: "crying",
+      details: ["crying", "rolling", "eyes open", "hungry cues"],
+    });
+    expect(JSON.stringify(stirInContext?.payload)).not.toContain("eyes_open");
+    expect(JSON.stringify(stirInContext?.payload)).not.toContain("hungry_cues");
+
+    // Deleting the stir event also describes it with plain-word details.
+    ctx.setNow(utc("14:40"));
+    ctx.openrouter.script(say("Removed the stir."));
+    const del = await request("DELETE", `/api/events/${stir.id}`, { token });
+    expect(del.status).toBe(200);
+    const deleteTrigger = String(ctx.openrouter.chats.at(-1)!.last.content);
+    expect(deleteTrigger).toContain(
+      "Removed from the log: crying (rolling, eyes open, hungry cues) at 2:35.",
+    );
+  });
+
   it("keeps nudge push copy free of ids, UUIDs, field names, and snake_case keys", () => {
     const atTime = new Date("2026-12-08T16:15:00Z");
     for (const kind of ["must_put_down", "should_wake", "must_wake", "dream_feed"] as const) {
