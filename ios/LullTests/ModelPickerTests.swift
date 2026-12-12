@@ -209,12 +209,14 @@ import XCTest
         _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)   // chosen earlier, on this or another phone
         let s = SettingsModel(api: mock, store: store)   // a fresh model: no names kept in memory
         await s.load()
+        XCTAssertEqual(mock.modelRequests, 0, "loading Settings does not wait for the lookup")
+        await s.resolveModelName()
         XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "Llama 4 70B")
         XCTAssertEqual(mock.modelRequests, 1, "one lookup")
         // the shortlist's own models need none
         _ = try await mock.updateSettings(model: "openai/gpt-5-mini", reasoning: nil)
         let t = SettingsModel(api: mock, store: store)
-        await t.load()
+        await t.load(); await t.resolveModelName()
         XCTAssertEqual(mock.modelRequests, 1)
     }
 
@@ -225,8 +227,11 @@ import XCTest
         _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)
         mock.failOnce["models"] = .offline
         let s = SettingsModel(api: mock, store: store)
-        await s.load()
+        await s.load(); await s.resolveModelName()
         XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "meta-llama/llama-4-70b")
         XCTAssertNil(s.error, "a missing name is not an error")
+        // the next time the page is shown the lookup is tried again
+        await s.resolveModelName()
+        XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "Llama 4 70B")
     }
 }

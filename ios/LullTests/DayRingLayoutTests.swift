@@ -122,4 +122,15 @@ import SwiftUI
         XCTAssertGreaterThanOrEqual(PlanningLight.span(progress: 0.5).lowerBound, 125)
         XCTAssertLessThanOrEqual(PlanningLight.span(progress: 0.5).upperBound, 415)
     }
+
+    func testByNightAnOpenSleepLabelIsMovedOffTheAnchorNotDropped() {
+        let st = DayRingGeometry.startDegrees
+        XCTAssertNil(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 2, night: true), "within a few minutes of the start: dropped")
+        // 7:30 with the ring from 7:00 is 10 degrees on: shown, pushed clear of the anchor
+        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 10, night: true)), st + 14 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+        // far enough on: where it belongs
+        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 40, night: true)), st + 40 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+        // by day nothing moves
+        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 2, night: false)), st + 2 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+    }
 }

@@ -75,6 +75,8 @@ struct DayRingModel: Equatable {
             windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
         }
 
+        windows = windows.filter { $0.opens < g.end }   // one that opens after the ring's end would clamp to a dot
+
         // one mark for every feed except the one running: that one is the mint arc and the ring around the now marker
         let feeds = DayRingGeometry.feedMarks(events: events, now: now).filter { $0.at >= g.start && $0.at <= g.end && $0.id != h.openFeed?.id }.map { Feed(id: $0.id, at: $0.at) }
         let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
@@ -84,8 +86,8 @@ struct DayRingModel: Equatable {
         for p in planned { labels.append(Label(time: p.start, text: "~" + Fmt.clock(p.start, calendar: calendar), style: .planned)) }
         for e in sleepEvents {
             if e.end == nil {
-                // by night an open sleep that began just after the ring's start would sit on the start anchor's time
-                if g.isNight && DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { continue }
+                // by night an open sleep that began within minutes of the ring's start has the anchor's time already
+                if DayRingLayout.openLabelDegrees(timeAtDegrees: g.degrees(at: e.start), night: g.isNight) == nil { continue }
                 labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open))
             } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
         }
@@ -190,7 +192,9 @@ struct DayRing: View {
         // labels follow the ring: turned to the tangent, flipped on the lower half
         for lab in m.labels {
             let kind: DayRingLayout.LabelKind = lab.style == .past ? .past : (lab.style == .open ? .open : .planned)
-            let place = l.labelPlacement(at: .degrees(m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind)))
+            let deg = lab.style == .open ? (DayRingLayout.openLabelDegrees(timeAtDegrees: m.degrees(at: lab.time), night: m.isNight) ?? m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind))
+                                         : m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind)
+            let place = l.labelPlacement(at: .degrees(deg))
             var c2 = ctx
             if lab.style == .planned { c2.opacity = plannedOpacity }
             c2.translateBy(x: place.point.x, y: place.point.y)

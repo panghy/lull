@@ -71,6 +71,14 @@ struct DayRingLayout: Equatable {
     static func labelOffset(_ k: LabelKind) -> Double { k == .planned ? 6 : 5 }
     /// A past sleep's label is left out when it starts within 14 degrees of the ring's start, where it would run into the anchor.
     static func omitsPastLabel(atDegrees d: Double) -> Bool { d - DayRingGeometry.startDegrees < 14 }
+    /// Where an open sleep's label sits, or nil when it is dropped. By night a sleep that began within 4 degrees (a few minutes) of the
+    /// ring's start is dropped (the anchor says that time); one that began up to 14 degrees on keeps its label, pushed clear of the anchor.
+    static func openLabelDegrees(timeAtDegrees d: Double, night: Bool) -> Double? {
+        let from = d - DayRingGeometry.startDegrees
+        guard night else { return d + labelOffset(.open) }
+        if from < 4 { return nil }
+        return DayRingGeometry.startDegrees + max(from, 14) + labelOffset(.open)
+    }
 }
 
 /// The planning light: a soft light moving along the track from the start to the end, 32 degrees long, brightest (30%) in the middle and

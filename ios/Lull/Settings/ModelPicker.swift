@@ -128,6 +128,7 @@ struct ModelPickerView: View {
             .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("modelPickerCancel") } }
             .accessibilityIdentifier("modelList")
+            .onChange(of: saveError) { _, e in if let e { AccessibilityNotification.Announcement(e).post() } }
         }
         .task { await model.load() }
         .preferredColorScheme(.dark)
