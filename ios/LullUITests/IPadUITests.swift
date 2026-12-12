@@ -2,10 +2,10 @@ import XCTest
 
 /// Run on an iPad simulator (skipped on iPhone): the layout follows the window.
 final class IPadUITests: XCTestCase {
-    @MainActor func launch() throws -> XCUIApplication {
+    @MainActor func launch(_ extra: [String: String] = [:]) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
         app.launch()
         return app
     }
@@ -41,5 +41,33 @@ final class IPadUITests: XCTestCase {
         XCTAssertLessThan(bar.frame.minY, app.frame.maxY)
         XCTAssertGreaterThan(bar.frame.minY, app.frame.height * 0.7, "the bar floats at the bottom, no rail")
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable || app.buttons["btn.asleep"].exists)
+    }
+
+    /// The baby's name chip is at the top left of the Home column in both orientations, and switching shows the toast with Undo.
+    @MainActor func testTheBabyChipSwitchesInLandscapeAndPortrait() throws {
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            let app = try launch(["LULL_BABIES": "2"])
+            let chip = app.buttons["babyChip"]
+            XCTAssertTrue(chip.waitForExistence(timeout: 10), "\(orientation.rawValue)")
+            XCTAssertEqual(chip.label, "Theo")
+            let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+            XCTAssertTrue(ring.waitForExistence(timeout: 5))
+            XCTAssertLessThan(chip.frame.maxY, ring.frame.minY + 40, "the chip is above the ring")
+            XCTAssertLessThan(chip.frame.minX, ring.frame.midX, "on the left of the Home column")
+            if orientation == .landscapeLeft {
+                XCTAssertGreaterThan(chip.frame.minX, app.buttons["tab.home"].frame.maxX - 1, "beside the rail, not under it")
+            }
+            chip.tap()
+            let mia = app.buttons["switchTo.Mia"]
+            XCTAssertTrue(mia.waitForExistence(timeout: 5))
+            mia.tap()
+            XCTAssertTrue(app.staticTexts["babyToast"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["babyToastUndo"].isHittable)
+            app.buttons["babyToastUndo"].tap()
+            XCTAssertEqual(app.buttons["babyChip"].label, "Theo")
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
     }
 }

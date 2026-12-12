@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// Switching babies outside Settings: the state each baby is in, and "Now showing Mia" with Undo.
+enum BabySwitcher {
+    /// "Asleep · 46 min", "Awake · 42 min", "Stirring", or the state alone when the start is not known. Nil for a baby
+    /// this phone has never pulled.
+    static func stateText(_ h: HomeModel?, now: Date) -> String? {
+        guard let h else { return nil }
+        guard h.phase != .stirring, let value = h.centerValue(now: now) else { return h.title }
+        return "\(h.title) · \(value)"
+    }
+
+    struct Toast: Equatable {
+        var from: String
+        var to: String
+        var text: String
+        var at: Date
+        static let seconds: TimeInterval = 5
+        func visible(at now: Date) -> Bool { now.timeIntervalSince(at) < Self.seconds }
+        func undo(_ store: AppStore) { store.switchBaby(to: from) }
+    }
+
+    /// Shows baby `id` and returns the toast that says so, or nil when it is already on screen.
+    @discardableResult
+    static func switchTo(_ id: String, store: AppStore) -> Toast? {
+        let id = id.lowercased()
+        guard let from = store.currentBabyID, from != id, let b = store.babies.first(where: { $0.id == id }) else { return nil }
+        store.switchBaby(to: id)
+        return Toast(from: from, to: id, text: "Now showing \(b.name ?? "your other baby")", at: store.now)
+    }
+}
+
+/// Home's name chip, top left: the baby's initial and name with a ▾. It opens the switcher.
+struct BabyChip: View {
+    @Bindable var store: AppStore
+    var onSwitch: (BabySwitcher.Toast) -> Void
+    var openSettings: () -> Void
+    @State private var open = false
+
+    var body: some View {
+        if let b = store.babies.first(where: { $0.id == store.currentBabyID }) {
+            Button { open = true } label: {
+                HStack(spacing: 6) {
+                    BabyAvatar(baby: b, babies: store.babies, size: 24)
+                    Text(b.name ?? "Baby").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
+                }
+                .padding(.leading, 4).padding(.trailing, 10).frame(height: 32)
+                .background(Capsule().fill(Theme.card.opacity(0.85))).overlay(Capsule().stroke(Theme.line))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(b.name ?? "Baby").accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
+            .popover(isPresented: $open, arrowEdge: .top) {
+                BabyMenu(store: store, onPick: { id in
+                    open = false
+                    if let t = BabySwitcher.switchTo(id, store: store) { onSwitch(t) }
+                }, onManage: { open = false; openSettings() })
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+}
+
+/// The switcher: each baby with its state (asleep or awake, and how long), a check on the one shown, and Manage babies.
+struct BabyMenu: View {
+    @Bindable var store: AppStore
+    var onPick: (String) -> Void
+    var onManage: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(store.babies) { b in
+                Button { onPick(b.id) } label: { row(b) }
+                    .buttonStyle(.plain).accessibilityIdentifier("switchTo.\(b.name ?? "")")
+                Divider().overlay(Theme.line)
+            }
+            Button(action: onManage) {
+                Label("Manage babies", systemImage: "gearshape").font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("manageBabies")
+        }
+        .frame(width: 290)
+        .background(Theme.card)
+        // the other babies' states come from their caches: pull them when the menu opens
+        .task { for b in store.babies where b.id != store.currentBabyID { await store.pullOther(b.id) } }
+    }
+
+    private func row(_ b: BabyDTO) -> some View {
+        let h = store.homeModel(forBaby: b.id)
+        let state = BabySwitcher.stateText(h, now: store.now)
+        return HStack(spacing: 12) {
+            BabyAvatar(baby: b, babies: store.babies, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(b.name ?? "Baby").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                if let state {
+                    HStack(spacing: 5) {
+                        Circle().fill(h?.phase == .awake ? Theme.sun : Theme.lavender).frame(width: 6, height: 6)
+                        Text(state).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            if b.id == store.currentBabyID {
+                Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(.horizontal, 16).frame(minHeight: 58).contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(b.id == store.currentBabyID ? .isSelected : [])
+    }
+}
+
+/// "Now showing Mia · Undo", for 5 seconds after a switch.
+struct BabyToastView: View {
+    let toast: BabySwitcher.Toast
+    @Bindable var store: AppStore
+    var onUndo: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            if let b = store.babies.first(where: { $0.id == toast.to }) { BabyAvatar(baby: b, babies: store.babies, size: 24) }
+            Text(toast.text).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text).accessibilityIdentifier("babyToast")
+            Spacer()
+            Button("Undo", action: onUndo).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.accent)
+                .frame(minHeight: 44).accessibilityIdentifier("babyToastUndo")
+        }
+        .padding(.horizontal, 14).frame(minHeight: 50)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.cardHi)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}

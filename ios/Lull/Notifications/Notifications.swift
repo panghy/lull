@@ -59,6 +59,10 @@ final class LocalNudges {
     var calendar = Calendar.current
     /// How the alerts refer to the baby: him, her or them.
     var baby: () -> BabyRef = { .they }
+    /// The baby the alerts are about: its id goes in each alert, so a tap or a button acts for it.
+    var babyID: () -> String? = { nil }
+    /// With 2 or more babies the title leads with the name, as the server's alerts do ("Mia: Wake her by 1:40").
+    var severalBabies: () -> Bool = { false }
     /// Ids this object added and has not removed since. Removed by id, so nothing depends on the async read.
     private var scheduledIDs: Set<String> = []
     /// Bumped by every schedule and clear. A slower callback from an older call does nothing.
@@ -91,17 +95,20 @@ final class LocalNudges {
             slept[r.id] = s
         }
         var out: [Point] = []
+        let b = baby(), several = severalBabies()
+        let who = several ? b.object : b.alertWho, whoIs = several ? b.Is : b.alertIs
+        func title(_ t: String) -> String { several ? "\(b.alertName ?? "Baby"): \(t)" : t }
         for row in rows {
             let g = row.gradient
             switch row.kind {
             case PlanKind.dreamFeed:
-                out.append(Point(id: "\(row.id).dream", date: row.likely, title: "Dream feed window", body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
+                out.append(Point(id: "\(row.id).dream", date: row.likely, title: title("Dream feed window"), body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
             default:
                 let sleep = slept[row.id]
-                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: "Put \(baby().alertWho) down now", body: "\(baby().alertIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
+                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: title("Put \(who) down now"), body: "\(whoIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
                 if sleep?.end != nil { continue }
-                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: "Wake \(baby().alertWho) by \(Fmt.clock(d))", body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
-                if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: "Wake \(baby().alertWho) now", body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
+                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: title("Wake \(who) by \(Fmt.clock(d))"), body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
+                if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: title("Wake \(who) now"), body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
             }
         }
         return out.filter { $0.date > now }.sorted { $0.date < $1.date }
@@ -121,6 +128,7 @@ final class LocalNudges {
             let c = UNMutableNotificationContent()
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
+            if let id = babyID() { c.userInfo = ["babyId": id] }
             // Always .active, never time-sensitive. At night the alerts that remain (must act, dream feed) are active, not passive,
             // so they come through when the parent has allowed Lull in the Sleep Focus; a passive one would wait in Notification Center.
             c.interruptionLevel = .active
@@ -242,13 +250,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()
         guard env.session.token != nil else { return .noData }
-        return await env.store.handleSyncPush() ? .newData : .failed
+        // a silent sync push names the babies that changed (and whether the list did); any other push pulls the baby on screen
+        return await env.store.handleSyncPush(userInfo) ? .newData : .failed
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = response.actionIdentifier
         // The decision a nudge is about is on Home: a tap on the banner or a button opens Home, whatever tab was showing.
         if NotificationRouting.opensHome(actionID: id) { await MainActor.run { NotificationCenter.default.post(name: NotificationRouting.openHome, object: nil) } }
+        // A tap on the banner shows the baby the alert is about (`babyId`); a button acts for it (`handleNotificationAction`).
+        if id == UNNotificationDefaultActionIdentifier {
+            AppEnvironment.shared.session.reloadIfNeeded()
+            await AppEnvironment.shared.store.openBaby(fromAlert: response.notification.request.content.userInfo)
+        }
         guard id != UNNotificationDefaultActionIdentifier, id != UNNotificationDismissActionIdentifier else { return }
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()

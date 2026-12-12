@@ -9,6 +9,10 @@ struct HomeView: View {
     var openDecision: (DecisionFollowUp) -> Void = { _ in }
     /// Opens Chat with a message to edit and send ("Ask about this nap").
     var openChat: (String) -> Void = { _ in }
+    /// Manage babies, from the switcher: the Babies section of Settings.
+    var openSettings: () -> Void = {}
+    /// "Now showing Mia" with Undo, after a switch.
+    @State private var babyToast: BabySwitcher.Toast?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
@@ -147,9 +151,23 @@ struct HomeView: View {
                     statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width))
                 }
                 .padding(.horizontal, 20).padding(.bottom, 6)
+                // the toast sits above the buttons, so they do not move under the thumb
+                .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }
             }
         }
         .frame(width: pinned ? nil : width)
+        // iPad portrait: the buttons scroll with the ring, so the toast floats at the foot of the column
+        .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16) } }
+    }
+
+    /// "Now showing Mia" with Undo, for 5 seconds after a switch.
+    private var babyToastLayer: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let t = babyToast, t.visible(at: store.now) {
+                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
+                    .padding(.horizontal, 20)
+            }
+        }
     }
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
@@ -160,6 +178,8 @@ struct HomeView: View {
         let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 190))
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
+                // the baby's name chip, top left of the Home column, as on the iPhone
+                topBar
                 Spacer(minLength: 0)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
                 if let bar = h.zoneBar(now: now, approximate: stale) {
@@ -181,18 +201,21 @@ struct HomeView: View {
             }
             .frame(width: side)
             .padding(.vertical, 14)
+            // the toast at the foot of the status column, clear of the ring and the zone bar
+            .overlay(alignment: .bottom) { babyToastLayer.padding(.horizontal, -20).padding(.bottom, 14) }
         }
         .padding(.horizontal, 28).padding(.top, 14)
     }
 
     private var topBar: some View {
-        HStack {
-            Color.clear.frame(width: 44, height: 28)
-            Spacer()
+        ZStack {
             Text("Today").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.textDim).accessibilityIdentifier("todayTitle")
-            Spacer()
-            Color.clear.frame(width: 44, height: 28)
+            HStack {
+                BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
+                Spacer()
+            }
         }
+        .frame(minHeight: 44)
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
@@ -238,6 +261,13 @@ struct HomeView: View {
         if let note = store.planNote {
             Label(note, systemImage: "flag.fill").font(Theme.ui(14)).foregroundStyle(Theme.sand)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("planNote")
+        }
+        if let notice = store.babyNotice {
+            // the baby on screen was removed on another phone
+            Button { store.babyNotice = nil } label: {
+                Label(notice, systemImage: "info.circle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.buttonStyle(.plain).accessibilityIdentifier("babyNotice").accessibilityHint("Dismiss")
         }
         if let err = store.lastError {
             Button { store.lastError = nil } label: {

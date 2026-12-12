@@ -722,6 +722,12 @@ final class MockAPIClient: APIClient {
         activate(back)
     }
 
+    /// The other phone writes an event for baby `id`.
+    func serverUpsert(_ e: EventDTO, baby id: String) {
+        let back = activeID ?? baby.id
+        activate(id); put(e); activate(back)
+    }
+
     /// The events of baby `id` on the server.
     func events(of id: String) -> [EventDTO] {
         let back = activeID ?? baby.id
