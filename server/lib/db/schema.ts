@@ -423,6 +423,8 @@ export const plannerState = pgTable("planner_state", {
   /** Set when events arrived that no call has seen yet. */
   pendingSince: timestamptz("pending_since"),
   pendingEventIds: jsonb("pending_event_ids").$type<string[]>().notNull().default([]),
+  /** Consecutive post-claim prepare failures for the current pending batch; reset on success. */
+  pendingFailures: integer("pending_failures").notNull().default(0),
   statusLine: text("status_line"),
   /** The open decision card: id, text, actions, deadline, shownAt. */
   decision: jsonb("decision"),

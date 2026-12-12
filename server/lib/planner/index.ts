@@ -33,8 +33,10 @@ import {
   DEBOUNCE_MS,
   markPending,
   readState,
+  recordPendingFailure,
   releaseCall,
   replanDueAt,
+  resetPendingFailures,
   saveStatus,
 } from "./state";
 import { nightCloseTime, type Night } from "./night";
@@ -414,11 +416,15 @@ async function eventTurn(
   });
 }
 
+/** How many times a post-claim prepare failure re-marks pending events before giving up. */
+const MAX_PREPARE_RETRIES = 1;
+
 /**
- * Loads the context after a lease has been claimed. On the first attempt (`allowRetry`), if
- * `prepare` throws or the family can no longer plan, `eventIds` are re-marked as pending and
- * one retry is scheduled so a transient error never drops them. On that retry
- * (`!allowRetry`), a second failure gives up and logs instead of looping every 20 s.
+ * Loads the context after a lease has been claimed. If `prepare` throws or the family can no
+ * longer plan, re-marks `eventIds` as pending up to `MAX_PREPARE_RETRIES` times (tracked in
+ * `planner_state.pending_failures` so the cap holds across timers and app pulls) and
+ * schedules the retry. Once the cap is reached, gives up and logs. A successful `prepare`
+ * resets `pendingFailures` to 0.
  */
 async function prepareClaimed(
   familyId: string,
@@ -426,32 +432,33 @@ async function prepareClaimed(
   deviceId: string | undefined,
   eventIds: string[],
   at: Date,
-  allowRetry: boolean,
 ): Promise<Prepared | null> {
   const { db, defer } = getDeps();
-  const restore = async () => {
-    const dueAt = await markPending(db, babyId, eventIds, at);
-    defer(
-      () => runPendingReplan(familyId, { retry: true }),
-      Math.max(0, dueAt.getTime() - at.getTime()),
-    );
+  const restore = async (): Promise<boolean> => {
+    const dueAt = await recordPendingFailure(db, babyId, eventIds, at, MAX_PREPARE_RETRIES);
+    if (!dueAt) return false;
+    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    return true;
   };
   let prepared: Prepared;
   try {
     prepared = await prepare(familyId, deviceId);
   } catch (error) {
-    if (allowRetry) {
-      await restore().catch((restoreError) => {
-        console.error("failed to re-mark pending events after prepare failure", restoreError);
-      });
-    } else {
-      console.error("giving up on pending replan after retry failed to prepare", error);
+    try {
+      if (!(await restore())) {
+        console.error("giving up on pending replan after retry failed to prepare", error);
+      }
+    } catch (restoreError) {
+      console.error("failed to re-mark pending events after prepare failure", restoreError);
     }
     throw error;
   }
   if (blocker(prepared, "update_plan")) {
-    if (allowRetry) await restore();
+    await restore();
     return null;
+  }
+  if (prepared.context.state?.pendingFailures) {
+    await resetPendingFailures(db, babyId);
   }
   return prepared;
 }
@@ -489,7 +496,7 @@ export async function planAfterEvents(
     return;
   }
   const turn = await withLease(babyId, true, async () => {
-    const prepared = await prepareClaimed(familyId, babyId, deviceId, eventIds, at, true);
+    const prepared = await prepareClaimed(familyId, babyId, deviceId, eventIds, at);
     if (!prepared) return null;
     return eventTurn(prepared, changes, memberId);
   });
@@ -504,11 +511,7 @@ export async function planAfterEvents(
  * The one call at the end of a debounce window, for the events that arrived inside it. Does
  * nothing when the window is still open, a call is running, or nothing is waiting.
  */
-export async function runPendingReplan(
-  familyId: string,
-  options: { retry?: boolean } = {},
-): Promise<boolean> {
-  const retry = options.retry === true;
+export async function runPendingReplan(familyId: string): Promise<boolean> {
   const { db, now, defer } = getDeps();
   const ready = await readiness(familyId);
   const babyId = ready.babyId;
@@ -532,12 +535,12 @@ export async function runPendingReplan(
       current.leaseUntil &&
       current.leaseUntil.getTime() > at.getTime()
     ) {
-      defer(() => runPendingReplan(familyId, { retry }), DEBOUNCE_MS);
+      defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
     }
     return false;
   }
   const turn = await withLease(babyId, true, async () => {
-    const prepared = await prepareClaimed(familyId, babyId, undefined, [...pendingIds], at, !retry);
+    const prepared = await prepareClaimed(familyId, babyId, undefined, [...pendingIds], at);
     if (!prepared) return null;
     const changes: ChangedEvent[] = prepared.context.events
       .filter((row) => pendingIds.has(row.id))
@@ -596,7 +599,21 @@ export async function currentUpdate(familyId: string) {
   let context = await loadContext(db, familyId, now());
   const dueAt = replanDueAt(context.state, context.now);
   if (dueAt && dueAt.getTime() <= context.now.getTime()) {
-    if (await runPendingReplan(familyId)) context = await loadContext(db, familyId, now());
+    let reload = false;
+    try {
+      reload = await runPendingReplan(familyId);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) throw error;
+      console.error("the pending replan failed during a plan read", error);
+      reload = true;
+    }
+    if (reload) {
+      try {
+        context = await loadContext(db, familyId, now());
+      } catch (reloadError) {
+        console.error("could not reload plan context after pending replan", reloadError);
+      }
+    }
   }
   // The night does not wait for a turn: it opens and closes by the clock on a read too.
   return updateJson(await settleNight(db, familyId, context));

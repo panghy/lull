@@ -1,0 +1,1 @@
+ALTER TABLE "planner_state" ADD COLUMN "pending_failures" integer DEFAULT 0 NOT NULL;

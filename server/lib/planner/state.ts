@@ -95,8 +95,53 @@ export async function markPending(
 export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
   await db
     .update(plannerState)
-    .set({ pendingSince: null, pendingEventIds: [] })
+    .set({ pendingSince: null, pendingEventIds: [], pendingFailures: 0 })
     .where(eq(plannerState.babyId, babyId));
+}
+
+export async function resetPendingFailures(db: Db | Tx, babyId: string): Promise<void> {
+  await db
+    .update(plannerState)
+    .set({ pendingFailures: 0 })
+    .where(eq(plannerState.babyId, babyId));
+}
+
+/**
+ * Records a post-claim prepare failure for `babyId`. While fewer than `maxRetries` failures
+ * have been recorded for the current batch, re-marks `eventIds` as pending, increments
+ * `pendingFailures`, and returns when the retry may start. Once the cap is reached, resets
+ * `pendingFailures` to 0 without re-marking and returns undefined.
+ */
+export async function recordPendingFailure(
+  db: Db,
+  babyId: string,
+  eventIds: string[],
+  now: Date,
+  maxRetries: number,
+): Promise<Date | undefined> {
+  const failures = (await readState(db, babyId))?.pendingFailures ?? 0;
+  if (failures >= maxRetries) {
+    await resetPendingFailures(db, babyId);
+    return undefined;
+  }
+  const [row] = await db
+    .insert(plannerState)
+    .values({
+      babyId,
+      pendingSince: now,
+      pendingEventIds: eventIds,
+      pendingFailures: failures + 1,
+    })
+    .onConflictDoUpdate({
+      target: plannerState.babyId,
+      set: {
+        pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
+        pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+        pendingFailures: sql`${plannerState.pendingFailures} + 1`,
+      },
+    })
+    .returning();
+  return replanDueAt(row!, now) ?? now;
 }
 
 /** When the pending call may start, or undefined when nothing is pending. */

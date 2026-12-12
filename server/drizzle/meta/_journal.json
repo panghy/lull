@@ -57,6 +57,13 @@
       "when": 1797039693211,
       "tag": "0007_model_names",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797059362426,
+      "tag": "0008_planner_pending_failures",
+      "breakpoints": true
     }
   ]
 }
