@@ -102,6 +102,89 @@ import XCTest
         XCTAssertEqual(g.start, d(11, 19, 55))
     }
 
+    // MARK: Review of the first version
+
+    func testTheCloseTimeIsTheServersWhateverTheTimeTheNightBegan() {
+        // bedtime row 7:10 PM, can wake from 6:00 AM; he went down at 8:30 PM (more than 75 minutes after the row)
+        let p = plan(created: d(11, 20, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 20, 30)), bed: bedtime(11, 19, 10, canWake: d(12, 6, 0)))
+        let up = ev("s", d(11, 20, 30), d(12, 4, 50))
+        XCTAssertTrue(isNight([up], p, d(12, 5, 20)), "awake since 4:50, but the close time is 6:00, not 5:00")
+        XCTAssertFalse(isNight([up], p, d(12, 6, 5)))
+        // first asleep after midnight, the row is from the evening before
+        let late = plan(created: d(12, 0, 40), night: NightDTO(sleepEventId: "s", startedAt: d(12, 0, 30)), bed: bedtime(11, 19, 10, canWake: d(12, 6, 0)))
+        XCTAssertTrue(isNight([ev("s", d(12, 0, 30), d(12, 4, 0))], late, d(12, 5, 20)))
+        XCTAssertFalse(isNight([ev("s", d(12, 0, 30), d(12, 4, 0))], late, d(12, 6, 10)))
+        // a can-wake time more than 18 hours after the start is not used: 5:00
+        let far = plan(created: d(11, 20, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 20, 30)), bed: bedtime(11, 19, 10, canWake: d(12, 15, 0)))
+        XCTAssertFalse(isNight([ev("s", d(11, 20, 30), d(12, 4, 0))], far, d(12, 5, 10)))
+    }
+
+    func testAWakeAtOrAfterTheCloseTimeEndsThatNightForGood() {
+        // an old plan, still carrying the open night; woke at 6:40, a nap at 9:00
+        let p = plan(created: d(11, 19, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 19, 30)), bed: bedtime(11, 19, 10, canWake: d(12, 6, 0)))
+        let night = ev("s", d(11, 19, 30), d(12, 6, 40))
+        let nap = ev("nap", d(12, 9, 0), nil)
+        XCTAssertFalse(isNight([night], p, d(12, 7, 30)))
+        XCTAssertFalse(isNight([night, nap], p, d(12, 9, 30)), "a morning nap does not bring back last night")
+        let g = DayRingGeometry.make(events: [night, nap], plan: p, now: d(12, 9, 30), calendar: cal)
+        XCTAssertFalse(g.isNight)
+        // a stir before the close time does not end it
+        let stir = ev("s", d(11, 19, 30), d(12, 3, 0)), back = ev("b", d(12, 3, 40), nil)
+        XCTAssertTrue(isNight([stir, back], p, d(12, 4, 0)))
+    }
+
+    func testASleepThatAPlanRowNamesIsKnownToThePlanEvenWhenItChanges() {
+        // the model tied the 6:00 PM sleep to a nap row (night: null); the parent taps Awake at 6:40
+        var p = plan(created: d(11, 18, 5), night: nil, bed: bedtime(11, 19, 10))
+        p.rows.append(PlanRow(id: "n3", kind: PlanKind.nap, earliest: d(11, 18, 0), likely: d(11, 18, 0), latest: d(11, 18, 20), sleepEventId: "nap"))
+        var nap = ev("nap", d(11, 18, 0), d(11, 18, 40)); nap.updatedAt = d(11, 18, 41)
+        XCTAssertFalse(isNight([nap], p, d(11, 18, 45)), "no flash of the night view until the next plan")
+        // an unnamed sleep that changed after the plan still follows the clock
+        var other = ev("other", d(11, 18, 50), nil); other.updatedAt = d(11, 18, 50)
+        XCTAssertTrue(isNight([nap, other], p, d(11, 19, 0)))
+    }
+
+    func testTheServersTimesWithMillisecondsDecodeWithTheAppsOwnDecoder() throws {
+        let json = #"{"rows":[],"createdAt":"2026-12-11T20:00:00.123Z","night":{"sleepEventId":"s1","startedAt":"2026-12-11T19:30:00.456Z","endedAt":"2026-12-12T06:50:00.789Z"}}"#
+        let p = try LullJSON.decoder.decode(PlanDTO.self, from: Data(json.utf8))
+        XCTAssertTrue(p.nightKnown)
+        XCTAssertEqual(p.night?.sleepEventId, "s1")
+        XCTAssertEqual(try XCTUnwrap(p.night?.startedAt).timeIntervalSince1970, d(11, 19, 30).timeIntervalSince1970 + 0.456, accuracy: 0.01)
+        XCTAssertEqual(p.night?.isOpen, false)
+        let open = try LullJSON.decoder.decode(PlanDTO.self, from: Data(#"{"rows":[],"createdAt":"2026-12-11T20:00:00.123Z","night":{"sleepEventId":"s1","startedAt":"2026-12-11T19:30:00.456Z"}}"#.utf8))
+        XCTAssertEqual(open.night?.isOpen, true)
+        let null = try LullJSON.decoder.decode(PlanDTO.self, from: Data(#"{"rows":[],"createdAt":"2026-12-11T20:00:00.123Z","night":null}"#.utf8))
+        XCTAssertTrue(null.nightKnown); XCTAssertNil(null.night)
+    }
+
+    func testTheRingAlsoDoesNotTrustAnOpenNightOlderThanEighteenHours() {
+        // a plan a day old with its night still open; tonight's sleep began at 7:05 PM
+        let p = plan(created: d(10, 20, 0), night: NightDTO(sleepEventId: "old", startedAt: d(10, 19, 10)))
+        let g = DayRingGeometry.make(events: [ev("old", d(10, 19, 10), d(11, 6, 40)), ev("tonight", d(11, 19, 5), nil)], plan: p, now: d(11, 21, 0), calendar: cal)
+        XCTAssertTrue(g.isNight)
+        XCTAssertEqual(g.start, d(11, 19, 5), "tonight's sleep, not last night's open night")
+    }
+
+    // MARK: The status line names the real close time
+
+    func testTheNightStatusLineNamesTheCloseTime() {
+        let p = plan(created: d(11, 19, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 19, 30)), bed: bedtime(11, 19, 10, canWake: d(12, 6, 0)))
+        let up = ev("s", d(11, 19, 30), d(12, 2, 0))
+        for now in [d(12, 3, 0), d(12, 5, 20)] {
+            let h = HomeModel.make(events: [up], plan: p, now: now, calendar: cal)
+            XCTAssertEqual(h.headline(now: now, calendar: cal), "Before 6:00 it's still night.", "\(now)")
+        }
+        // no can-wake time: 5:00
+        let q = plan(created: d(11, 19, 40), night: NightDTO(sleepEventId: "s", startedAt: d(11, 19, 30)))
+        XCTAssertEqual(HomeModel.make(events: [up], plan: q, now: d(12, 3, 0), calendar: cal).headline(now: d(12, 3, 0), calendar: cal), "Before 5:00 it's still night.")
+    }
+
+    func testStillAsleepWhenTheBedtimeCameStaysInTheFallback() {
+        // the server's clock rule gets this case too: asleep since 5:40 PM, bedtime row 7:10 PM, at 10:20 PM, no plan.night
+        let p = PlanDTO(rows: [bedtime(11, 19, 10)], createdAt: d(11, 14, 0))
+        XCTAssertTrue(isNight([ev("s", d(11, 17, 40), nil)], p, d(11, 22, 20)))
+    }
+
     // MARK: The clock rule without a plan (the server's)
 
     func testWithoutAPlanTheServersClockRuleApplies() {

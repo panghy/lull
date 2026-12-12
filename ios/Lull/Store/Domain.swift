@@ -78,6 +78,8 @@ struct HomeModel: Equatable {
     var stirAt: Date?
     /// Between bedtime and the morning: the ring shows the night and the bar the morning window.
     var isNight = false
+    /// When the night closes (the bedtime row's can-wake-from, else 5:00 AM), while it is night.
+    var nightCloseAt: Date?
 
     var title: String {
         switch phase {
@@ -95,7 +97,8 @@ struct HomeModel: Equatable {
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
 
-        let night = nightState(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
+        let nightInfo = nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
+        let night = nightInfo.night
         if let s = openSleep {
             let stirEvent = live.filter { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }.max(by: { $0.start < $1.start })
             let row = row(for: s, rows: rows)
@@ -103,7 +106,7 @@ struct HomeModel: Equatable {
             return HomeModel(phase: stirEvent != nil ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
                              upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
-                             stirAt: stirEvent?.start, isNight: night)
+                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil)
         }
         // A running feed adds its own bar: Home stays Awake, with its window.
         let lastWakeEvent = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
@@ -114,7 +117,7 @@ struct HomeModel: Equatable {
         return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: openFeed,
                          zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
-                         sinceKnown: known, isNight: night)
+                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil)
     }
 
     /// Whether a sleep is the night's: it began before 5:00 in the morning, or from 75 minutes before the plan's bedtime row for
@@ -154,8 +157,10 @@ struct HomeModel: Equatable {
     /// When a wake-up ends the night: the can-wake-from time of the bedtime row the night began at, when it lies within 18 hours of the
     /// start, else 5:00 AM after it began. A wake before it is a stir in the night.
     static func morningStarts(forStart start: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
-        let bed = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= start.addingTimeInterval(-75 * 60) }.min { $0.likely < $1.likely }
-        if let can = bed?.gradient?.canWakeFrom, can > start, can.timeIntervalSince(start) <= 18 * 3600 { return can }
+        // the server takes it from any bedtime row: it must lie after the start of the night and within 18 hours of it
+        let can = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime }.compactMap { $0.gradient?.canWakeFrom }
+            .filter { $0 > start && $0.timeIntervalSince(start) <= 18 * 3600 }.min()
+        if let can { return can }
         let day = calendar.startOfDay(for: start)
         let fivePlus = calendar.date(byAdding: .day, value: calendar.component(.hour, from: start) < 5 ? 0 : 1, to: day) ?? day
         return calendar.date(bySettingHour: 5, minute: 0, second: 0, of: fivePlus) ?? fivePlus
@@ -166,22 +171,39 @@ struct HomeModel: Equatable {
     /// the baby up when the close time comes is over (the server only says so with its next plan). Without the field (an older server,
     /// or no plan yet) the clock rule alone decides, the same as the server's.
     static func nightState(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar).night
+    }
+
+    /// The same, with the time the night closes (for the status line).
+    static func nightStatus(sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> (night: Bool, closeAt: Date?) {
         if let p = plan, p.nightKnown {
             if let n = p.night, n.endedAt == nil, now.timeIntervalSince(n.startedAt) < 18 * 3600 {
-                return !(openSleep == nil && now >= morningStarts(forStart: n.startedAt, plan: p, calendar: calendar))
+                let close = morningStarts(forStart: n.startedAt, plan: p, calendar: calendar)
+                // a wake-up at or after the close time ends that night for good (a morning nap does not bring it back); so does being up
+                // when the close time comes
+                let woke = sleeps.compactMap(\.end).contains { $0 > n.startedAt && $0 >= close && $0 <= now }
+                if woke || (openSleep == nil && now >= close) { return (false, close) }
+                return (true, close)
             }
             if p.night == nil || p.night?.endedAt != nil {
-                // closed, or no night: the day, unless a sleep the plan has not heard of says otherwise
-                let fresh = sleeps.filter { max($0.start, $0.updatedAt) > p.createdAt }
-                return !fresh.isEmpty && clockNight(sleeps: fresh, plan: plan, now: now, calendar: calendar)
+                // closed, or no night: the day, unless a sleep the plan has not heard of says otherwise. A sleep a row of the plan
+                // names, or the night's own, is known to the plan even when it changes.
+                var known = Set(p.rows.compactMap(\.sleepEventId))
+                if let id = p.night?.sleepEventId { known.insert(id) }
+                let fresh = sleeps.filter { !known.contains($0.id) && max($0.start, $0.updatedAt) > p.createdAt }
+                if fresh.isEmpty { return (false, nil) }
+                return clockNightStatus(sleeps: fresh, plan: plan, now: now, calendar: calendar)
             }
         }
-        return clockNight(sleeps: sleeps, plan: plan, now: now, calendar: calendar)
+        return clockNightStatus(sleeps: sleeps, plan: plan, now: now, calendar: calendar)
     }
 
     /// The clock rule: a night sleep counts for 14 hours from when it BEGAN (last night's does not show in the afternoon); the morning
     /// has begun once he woke at or after the close time, or is up when it comes.
     static func clockNight(sleeps: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        clockNightStatus(sleeps: sleeps, plan: plan, now: now, calendar: calendar).night
+    }
+    static func clockNightStatus(sleeps: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> (night: Bool, closeAt: Date?) {
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
         let openers = sleeps.filter { s in
             guard s.start <= now, now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
@@ -191,12 +213,13 @@ struct HomeModel: Equatable {
             return runsIntoTheNight(s, plan: plan, now: s.end ?? now, calendar: calendar)
         }
         guard let first = openers.min(by: { $0.start < $1.start }) else {
-            return calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now) < 5 * 60
+            let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+            return m < 5 * 60 ? (true, calendar.date(bySettingHour: 5, minute: 0, second: 0, of: now)) : (false, nil)
         }
         let morning = morningStarts(forStart: first.start, plan: plan, calendar: calendar)
-        if open == nil && now >= morning { return false }
+        if open == nil && now >= morning { return (false, morning) }
         let woke = sleeps.compactMap { $0.end }.contains { $0 > first.start && $0 <= now && $0 >= morning && calendar.component(.hour, from: $0) < 12 }
-        return !woke
+        return (!woke, morning)
     }
 
     /// The plan row a sleep that started at `t` belongs to: a sleep row whose window, widened by

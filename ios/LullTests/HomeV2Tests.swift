@@ -260,7 +260,7 @@ import UserNotifications
         p.rows.append(PlanRow(id: "m", kind: "nap", earliest: night(6, 30), likely: night(6, 45), latest: night(7, 0),
                               gradient: Gradient(canWakeFrom: night(6, 30), shouldWakeBy: night(6, 50), mustWakeBy: night(7, 10)), sleepEventId: "n"))
         let home = HomeModel.make(events: [nightSleep()], plan: p, now: night(2, 14), calendar: cal)
-        XCTAssertEqual(home.headline(now: night(2, 14), calendar: cal), "Before 6:30 it's still night.")
+        XCTAssertEqual(home.headline(now: night(2, 14), calendar: cal), "Before 5:00 it's still night.")
         XCTAssertEqual(home.zoneBarTitle(base: "Wake window"), "Morning window")
         XCTAssertEqual(home.headline(now: night(6, 40), calendar: cal)?.hasPrefix("Before 6:30"), false)
     }

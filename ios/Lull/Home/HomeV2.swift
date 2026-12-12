@@ -166,10 +166,7 @@ extension HomeModel {
     /// A specific status line from the plan, for example "Wake by 1:10 to protect a 7:00 bedtime."
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
         func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
-        if isNight {
-            let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
-            if m < 6 * 60 + 30 { return "Before 6:30 it's still night." }
-        }
+        if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
         let bed = upcoming.first(where: { $0.kind == PlanKind.bedtime })
         switch phase {
         case .asleep, .stirring:
@@ -225,7 +222,7 @@ struct DayRingGeometry: Equatable {
                 $0.start <= now && now.timeIntervalSince($0.start) < 14 * 3600
                     && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
             }
-            let planNight = plan.flatMap { $0.nightKnown ? $0.night : nil }.flatMap { $0.endedAt == nil ? $0 : nil }
+            let planNight = plan.flatMap { $0.nightKnown ? $0.night : nil }.flatMap { $0.endedAt == nil && now.timeIntervalSince($0.startedAt) < 18 * 3600 ? $0 : nil }
             let down = planNight?.startedAt ?? nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
