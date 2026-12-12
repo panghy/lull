@@ -21,7 +21,6 @@ struct EventEditor: View {
                         .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding()
                         .accessibilityIdentifier("deleteEvent")
                 }
-                .background(Backdrop())
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -112,7 +111,7 @@ struct DecisionDetailView: View {
                     .accessibilityElement(children: .combine).listRowBackground(Theme.card)
                 }
             }
-            .scrollContentBackground(.hidden).background(Backdrop())
+            .scrollContentBackground(.hidden)
             .safeAreaInset(edge: .bottom) {
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")

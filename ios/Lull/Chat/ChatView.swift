@@ -156,22 +156,25 @@ struct ChatView: View {
 
     private var canSend: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty && !store.chatBusy }
 
+    /// The input is glass: the field in a glass capsule, Send tinted (the accent), in one container.
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(Theme.textDim.opacity(0.75)), axis: .vertical)
-                .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(Theme.text).tint(Theme.lavender)
-                .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.bg)
-                    .frame(width: 40, height: 40).background(Circle().fill(Theme.lavender))
+        GlassEffectContainer(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
+                        .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(Theme.accent)
+                        .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
+                }
+                .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: 52)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+                Button(action: send) {
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 40, height: 40)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(Theme.accent).foregroundStyle(Theme.onAccent)
+                .opacity(canSend ? 1 : 0.45).disabled(!canSend).padding(.bottom, 6)
+                .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
             }
-            .opacity(canSend ? 1 : 0.45).disabled(!canSend).padding(.bottom, 6)
-            .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
         }
-        .padding(.leading, 18).padding(.trailing, 6)
-        .frame(minHeight: 52)
-        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.line))
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
 

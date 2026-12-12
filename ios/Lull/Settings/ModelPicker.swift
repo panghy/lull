@@ -113,7 +113,7 @@ struct ModelPickerView: View {
                     Text("No model matches \"\(model.query)\".").foregroundStyle(Theme.textDim).listRowBackground(Color.clear).accessibilityIdentifier("modelNoMatch")
                 }
             }
-            .scrollContentBackground(.hidden).background(Backdrop())
+            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             // The failure shows pinned above the list, so it is in view after a tap far down a list of 400 models.
             .safeAreaInset(edge: .top) {

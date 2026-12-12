@@ -57,8 +57,8 @@ struct RootView: View {
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {
-            case .log: LogSheet(store: store).presentationDetents([.large])
-            case .feed: LogSheet(store: store, startRoute: .feed).presentationDetents([.large])
+            case .log: LogSheet(store: store)
+            case .feed: LogSheet(store: store, startRoute: .feed)
             case .asleep: AsleepConfirmSheet(store: store)
             case .awake(let c): AwakeConfirmSheet(store: store, confirm: c)
             }

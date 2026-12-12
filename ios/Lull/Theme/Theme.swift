@@ -157,3 +157,59 @@ enum Haptics {
     static func tap() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
     static func ok() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
 }
+
+// MARK: Liquid Glass
+
+/// Glass is for the layer that floats over the content: the bottom bar and the +, the big action buttons, the decision banner, the Ask input.
+/// The ring, the zone bar, the status card, the timeline and the message bubbles stay opaque. Regular glass, never glass on glass.
+enum GlassStyle {
+    static var bannerTint: Color { Theme.sand.opacity(0.4) }
+    /// The choices on the banner: a dark fill (not glass), with the label in the tint's text colour.
+    static let choiceFill = Color.black
+    static let choiceFillOpacity = 0.45
+    static let bannerCornerRadius: CGFloat = 24
+    static let actionCornerRadius: CGFloat = 22
+}
+
+/// The four big buttons of Home.
+enum HomeAction: Equatable {
+    case asleep, feeding, stirring, awake
+
+    /// The action that changes the state: the one that is tinted.
+    static func main(for phase: HomeModel.Phase) -> HomeAction { phase == .awake ? .asleep : .awake }
+    static func buttons(for phase: HomeModel.Phase) -> [HomeAction] { phase == .awake ? [.asleep, .feeding] : [.stirring, .awake] }
+    func isProminent(in phase: HomeModel.Phase) -> Bool { self == Self.main(for: phase) }
+    /// The colours of meaning: Asleep lavender, Awake sun yellow.
+    var tint: Color { self == .awake ? Theme.sun : Theme.lavender }
+}
+
+/// A big Home button as glass: the main action tinted (`.glassProminent`), the other plain (`.glass`).
+struct GlassActionButton: View {
+    let title: String
+    let action: HomeAction
+    let phase: HomeModel.Phase
+    var locked = false
+    let id: String
+    let tap: () -> Void
+
+    var body: some View {
+        let label = Button(action: tap) {
+            Text(title).font(Theme.ui(19, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 56)
+        }
+        Group {
+            if action.isProminent(in: phase) {
+                label.buttonStyle(.glassProminent).tint(action.tint).foregroundStyle(Theme.onAccentFor(action))
+            } else {
+                label.buttonStyle(.glass).foregroundStyle(.primary)
+            }
+        }
+        .buttonBorderShape(.roundedRectangle(radius: GlassStyle.actionCornerRadius))
+        .disabled(locked).opacity(locked ? 0.5 : 1)
+        .accessibilityIdentifier(id)
+    }
+}
+
+extension Theme {
+    /// Dark text on the tinted main buttons (lavender and sun are light colours).
+    static func onAccentFor(_ a: HomeAction) -> Color { Color(red: 0.055, green: 0.063, blue: 0.188) }
+}
