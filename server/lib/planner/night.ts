@@ -112,10 +112,12 @@ export function opensNightByClock(start: Date, rows: PlanRow[] | null, timeZone:
 
 /** A sleep that began from this local hour on can run into the night. */
 const RUNS_INTO_FROM_HOUR = 12;
-/** A sleep counts for the night for this long after it began. */
-const RUNS_INTO_FOR_MS = 14 * HOUR;
-/** Without a bedtime row for the sleep: it is in the night from this local hour until 5:00. */
-const EVENING_CLOCK_FROM_HOUR = 20;
+/** A bedtime row is the bedtime of a sleep when it lies less than this long after its start. */
+const BEDTIME_WITHIN_MS = 14 * HOUR;
+/** Without such a row, bedtime is this local hour of the day the sleep began. */
+const BEDTIME_WITHOUT_ROW_HOUR = 20;
+/** A sleep that is still going counts this long: after that the wake-up was not logged. */
+const RUNS_INTO_FOR_MS = 24 * HOUR;
 
 /**
  * A sleep that began in the afternoon or evening and is still going when bedtime has come has
@@ -125,8 +127,10 @@ const EVENING_CLOCK_FROM_HOUR = 20;
  * "Bedtime has come": `now` is at or after the first bedtime row that lies at or after the
  * start of the sleep, and less than 14 hours after it. The bedtime itself, not 75 minutes
  * before it, so a late nap is not turned into the night while bedtime is still ahead, however
- * late that bedtime is. Only when the plan has no such row does the clock decide: from 8 PM
- * until 5:00 in the morning.
+ * late that bedtime is. A plan without such a row takes 8 PM of that day for it.
+ *
+ * From then on the sleep is the night for as long as it goes on. The hour is not asked again,
+ * so there is no flip to the day at 5:30 while the baby sleeps: only a wake-up ends a night.
  */
 export function runsIntoTheNight(
   start: Date,
@@ -136,18 +140,19 @@ export function runsIntoTheNight(
 ): boolean {
   const since = now.getTime() - start.getTime();
   if (since < 0 || since >= RUNS_INTO_FOR_MS) return false;
-  if (localParts(start, timeZone).hour < RUNS_INTO_FROM_HOUR) return false;
-  const bedtime = bedtimeAfter(start, rows);
-  if (bedtime !== undefined) return since >= bedtime;
-  const { hour } = localParts(now, timeZone);
-  return hour >= EVENING_CLOCK_FROM_HOUR || hour < NIGHT_CLOSES_AT_HOUR;
+  const local = localParts(start, timeZone);
+  if (local.hour < RUNS_INTO_FROM_HOUR) return false;
+  const bedtime =
+    bedtimeAfter(start, rows) ??
+    instantOfLocal(local.date, BEDTIME_WITHOUT_ROW_HOUR, 0, timeZone).getTime() - start.getTime();
+  return since >= bedtime;
 }
 
-/** How long after the start of a sleep its bedtime is planned, when the plan has one. */
+/** How long after the start of a sleep its bedtime is planned, when the plan has a row for it. */
 function bedtimeAfter(start: Date, rows: PlanRow[] | null): number | undefined {
   return bedtimes(rows)
     .map((row) => Date.parse(row.likely) - start.getTime())
-    .filter((after) => after >= 0 && after < RUNS_INTO_FOR_MS)
+    .filter((after) => after >= 0 && after < BEDTIME_WITHIN_MS)
     .sort((a, b) => a - b)[0];
 }
 
