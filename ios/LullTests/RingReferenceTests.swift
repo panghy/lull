@@ -58,6 +58,11 @@ import SwiftUI
                          plan: PlanDTO(rows: [lateBed], dayStart: t(7, 5), createdAt: t(19, 0))))
         out.append(Scene(name: "night-start", now: t(21, 0), events: [sleep("es1", t(19, 5), nil)], plan: early))
         out.append(Scene(name: "night-awake", now: t(27, 0), events: [sleep("ns1", t(19, 10), t(26, 0)), bottle("nf", t(23, 52))], plan: np))
+        // feeds: three within 20 minutes merge into one "…" marker (one on the nap), a lone one is a dot, and two bottles logged in chat
+        // (no end, as the server stores them) are dots, not a running feed
+        let chatBottle = { (id: String, at: Date) in EventDTO(id: id, type: EventKind.bottle, start: at, end: nil, payload: ["takenMl": 90], updatedAt: at) }
+        out.append(Scene(name: "feeds-cluster", now: t(14, 50), events: [s1, s2done, f1, bottle("c1", t(11, 50)), bottle("c2", t(12, 0)), bottle("c3", t(12, 8)),
+                                                                          chatBottle("cb1", t(13, 30)), chatBottle("cb2", t(14, 10))], plan: plan))
         return out
     }
 

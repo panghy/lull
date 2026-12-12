@@ -185,6 +185,12 @@ final class MockAPIClient: APIClient {
         }
         put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
                      payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: now))
+        // LULL_RING_FEEDS=1: three feeds within 20 minutes (one "…" marker on the ring); the first is a bottle as chat logs it, with no end
+        if ProcessInfo.processInfo.environment["LULL_RING_FEEDS"] == "1" {
+            put(EventDTO(id: "seed-feed-a", type: EventKind.bottle, start: at(10, 40), end: nil, payload: ["milk": "formula", "takenMl": 90], source: "chat", updatedAt: now))
+            put(EventDTO(id: "seed-feed-b", type: EventKind.breast, start: at(10, 48), end: at(11, 3), payload: ["sides": ["left"]], updatedAt: now))
+            put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: now))
+        }
         plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                        dayStart: at(6, 50), createdAt: now)
     }

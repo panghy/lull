@@ -886,4 +886,47 @@ final class LullUITests: XCTestCase {
         let app = launch(extra: ["LULL_PLAN_NOTE": "Wake windows look long for his age."])
         XCTAssertTrue(exists(app, "planNote", timeout: 8))
     }
+
+    @MainActor func testTappingAFeedDotEditsItAndTheClusterListsItsFeeds() {
+        let app = launch(extra: ["LULL_RING_FEEDS": "1"])
+        let dot = app.descendants(matching: .any)["ring.feed"].firstMatch
+        XCTAssertTrue(dot.waitForExistence(timeout: 8))
+        XCTAssertEqual(dot.label, "Bottle 120 ml at 1:40 PM")
+        dot.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the feed's own editor")
+        app.buttons["Cancel"].firstMatch.tap()
+
+        let cluster = app.descendants(matching: .any)["ring.feeds"].firstMatch
+        XCTAssertTrue(cluster.waitForExistence(timeout: 5))
+        XCTAssertEqual(cluster.label, "3 feeds, 10:40–10:58 AM")
+        cluster.tap()
+        let rows = app.descendants(matching: .any).matching(identifier: "ringFeeds.row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("Bottle"), rows.element(boundBy: 0).label)
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("90 ml"))
+        XCTAssertTrue(rows.element(boundBy: 1).label.contains("15 min"), "a breast feed shows its length")
+        rows.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "a row opens that feed's editor")
+        app.buttons["Cancel"].firstMatch.tap()
+        tap(app, "ringFeeds.done")
+        // the buttons under the ring still work: the tap areas take only their own spots
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.descendants(matching: .any)["feedKind"].waitForExistence(timeout: 5))
+    }
+
+    /// Screenshots of what a tap on the ring opens (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
+    @MainActor func testScreenshotsOfTheRingTaps() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        let app = launch(extra: ["LULL_RING_FEEDS": "1"])
+        _ = app.descendants(matching: .any)["ring.feeds"].firstMatch.waitForExistence(timeout: 8)
+        shot(app, "ring-1-feeds")
+        tap(app, "ring.feeds"); sleep(1)
+        shot(app, "ring-2-feeds-sheet")
+        tap(app, "ringFeeds.done"); sleep(1)
+        tap(app, "ring.feed"); sleep(1)
+        shot(app, "ring-3-feed-editor")
+    }
 }

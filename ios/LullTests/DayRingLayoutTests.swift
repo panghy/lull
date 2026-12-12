@@ -17,7 +17,7 @@ import SwiftUI
         XCTAssertEqual(l.center.x, 180, accuracy: 0.001); XCTAssertEqual(l.center.y, 180, accuracy: 0.001, "180 from the top, 160 from the bottom")
         XCTAssertEqual(l.radius, 146); XCTAssertEqual(l.trackWidth, 28); XCTAssertEqual(l.pillWidth, 20)
         XCTAssertEqual(l.windowRadius, 126); XCTAssertEqual(l.labelRadius, 171)
-        XCTAssertEqual(l.anchorRadius, 15); XCTAssertEqual(l.feedBadgeRadius, 9.5); XCTAssertEqual(l.nowHaloRadius, 10.5); XCTAssertEqual(l.knobRadius, 6.5)
+        XCTAssertEqual(l.anchorRadius, 15); XCTAssertEqual(l.feedDotRadius, 5); XCTAssertEqual(l.nowHaloRadius, 10.5); XCTAssertEqual(l.knobRadius, 6.5)
         let wide = DayRingLayout(boxWidth: 362)   // iPhone 17 Pro: 402 less 40
         XCTAssertEqual(wide.u, 362.0 / 360.0, accuracy: 1e-9)
         XCTAssertEqual(wide.radius, 146 * 362.0 / 360.0, accuracy: 1e-9)
@@ -125,12 +125,18 @@ import SwiftUI
 
     func testByNightAnOpenSleepLabelIsMovedOffTheAnchorNotDropped() {
         let st = DayRingGeometry.startDegrees
-        XCTAssertNil(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 2, night: true), "within a few minutes of the start: dropped")
         // 7:30 with the ring from 7:00 is 10 degrees on: shown, pushed clear of the anchor
-        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 10, night: true)), st + 14 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+        XCTAssertEqual(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 10, night: true), st + 14 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
         // far enough on: where it belongs
-        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 40, night: true)), st + 40 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+        XCTAssertEqual(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 40, night: true), st + 40 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
         // by day nothing moves
-        XCTAssertEqual(try XCTUnwrap(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 2, night: false)), st + 2 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+        XCTAssertEqual(DayRingLayout.openLabelDegrees(timeAtDegrees: st + 2, night: false), st + 2 + DayRingLayout.labelOffset(.open), accuracy: 0.001)
+    }
+
+    func testByNightAnOpenSleepLabelIsDroppedOnlyWithinTenMinutesOfTheStart() {
+        XCTAssertTrue(DayRingLayout.dropsOpenLabel(minutesAfterStart: 0, night: true), "the anchor already says that time")
+        XCTAssertTrue(DayRingLayout.dropsOpenLabel(minutesAfterStart: 9, night: true))
+        XCTAssertFalse(DayRingLayout.dropsOpenLabel(minutesAfterStart: 11, night: true))
+        XCTAssertFalse(DayRingLayout.dropsOpenLabel(minutesAfterStart: 2, night: false), "by day the anchor is the wake-up, not the sleep")
     }
 }

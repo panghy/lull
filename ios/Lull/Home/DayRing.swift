@@ -11,7 +11,15 @@ struct DayRingModel: Equatable {
         var turns: Date?
         var closes: Date
     }
-    struct Feed: Equatable { var id: String; var at: Date }
+    /// A finished feed (or one logged with no end): its time, and what VoiceOver and the feeds sheet say about it.
+    struct Feed: Equatable {
+        var id: String
+        var at: Date
+        var end: Date? = nil
+        var isBottle = true
+        /// A bottle's amount taken (else offered), when logged.
+        var ml: Double? = nil
+    }
     struct RunningFeed: Equatable { var start: Date; var isPaused: Bool }
     struct Label: Equatable {
         enum Style: Equatable { case past, open, planned }
@@ -78,7 +86,8 @@ struct DayRingModel: Equatable {
         windows = windows.filter { $0.opens < g.end }   // one that opens after the ring's end would clamp to a dot
 
         // one mark for every feed except the one running: that one is the mint arc and the ring around the now marker
-        let feeds = DayRingGeometry.feedMarks(events: events, now: now).filter { $0.at >= g.start && $0.at <= g.end && $0.id != h.openFeed?.id }.map { Feed(id: $0.id, at: $0.at) }
+        let feeds = events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted && $0.id != h.openFeed?.id && $0.start >= g.start && $0.start <= g.end }
+            .sorted { $0.start < $1.start }.map(Feed.init(event:))
         let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
@@ -87,7 +96,7 @@ struct DayRingModel: Equatable {
         for e in sleepEvents {
             if e.end == nil {
                 // by night an open sleep that began within minutes of the ring's start has the anchor's time already
-                if DayRingLayout.openLabelDegrees(timeAtDegrees: g.degrees(at: e.start), night: g.isNight) == nil { continue }
+                if DayRingLayout.dropsOpenLabel(minutesAfterStart: e.start.timeIntervalSince(g.start) / 60, night: g.isNight) { continue }
                 labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open))
             } else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
         }
@@ -129,9 +138,12 @@ struct DayRing: View {
         let capD = { (w: CGFloat) in Angle.degrees(Double((w / 2) / l.radius) * 180 / .pi) }
         let plannedOpacity = m.planIsStale ? 0.45 : 1.0
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
+        let feedMarkers = m.feedMarkers(layout: l)
         let badgePoints: [(CGPoint, CGFloat)] =
             [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius), (l.point(nowA, radius: l.radius), l.nowHaloRadius)]
-            + m.feeds.map { (l.point(ang($0.at), radius: l.radius), l.feedBadgeRadius) }
+        let feedHoles: [(CGPoint, CGFloat)] = feedMarkers.map {
+            (l.point(.degrees($0.degrees), radius: l.radius), ($0.isCluster ? l.feedClusterRadius : l.feedDotRadius) + l.feedHaloWidth)
+        }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
@@ -178,21 +190,27 @@ struct DayRing: View {
             }
             // the badges and the now halo are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
-            for (c, r) in badgePoints { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+            for (c, r) in badgePoints + feedHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
         }
 
-        // 10: one mark for every feed
-        for f in m.feeds {
-            let c = l.point(ang(f.at), radius: l.radius)
-            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - l.feedBadgeRadius, y: c.y - l.feedBadgeRadius, width: 2 * l.feedBadgeRadius, height: 2 * l.feedBadgeRadius)),
-                       with: .color(p.mint), lineWidth: 1.3 * u)
-            ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(p.mint), style: StrokeStyle(lineWidth: 1.3 * u, lineCap: .round, lineJoin: .round))
+        // 10: a mint dot for every feed, on top of the sleeps; feeds too close to tell apart are one "…" marker
+        for f in feedMarkers {
+            let c = l.point(.degrees(f.degrees), radius: l.radius)
+            let r = f.isCluster ? l.feedClusterRadius : l.feedDotRadius
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(p.mint))
+            if f.isCluster {
+                // three dots across the marker, level whatever its angle on the ring
+                for dx in [-3.2, 0, 3.2] {
+                    let d = CGFloat(dx) * u, dr = 1.15 * u
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x + d - dr, y: c.y - dr, width: 2 * dr, height: 2 * dr)), with: .color(p.bg))
+                }
+            }
         }
 
         // labels follow the ring: turned to the tangent, flipped on the lower half
         for lab in m.labels {
             let kind: DayRingLayout.LabelKind = lab.style == .past ? .past : (lab.style == .open ? .open : .planned)
-            let deg = lab.style == .open ? (DayRingLayout.openLabelDegrees(timeAtDegrees: m.degrees(at: lab.time), night: m.isNight) ?? m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind))
+            let deg = lab.style == .open ? DayRingLayout.openLabelDegrees(timeAtDegrees: m.degrees(at: lab.time), night: m.isNight)
                                          : m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind)
             let place = l.labelPlacement(at: .degrees(deg))
             var c2 = ctx
