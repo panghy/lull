@@ -11,6 +11,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { chatMessage, event as eventTable, llmCall, plan as planTable, plannerState } from "@/lib/db/schema";
+import { onPlanSaved } from "@/lib/planner";
 
 import { request, setupApi } from "../harness";
 import { calls, say } from "../openrouter-mock";
@@ -214,5 +215,133 @@ describe("undo cancels pending and in-flight planner turns", () => {
     ctx.openrouter.script(say("Re-planned after deleting older cue."));
     await ctx.advance(25_000);
     expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Removed from the log:");
+  });
+
+  it("re-plans when Undo arrives after commit but before the in-flight turn unwinds (Race A)", async () => {
+    const { token } = await withPlan();
+    const callsBefore = ctx.openrouter.chats.length;
+
+    ctx.setNow(utc("11:10"));
+    const accidental = event("sleep", at("11:10"), {});
+    let undoStatus = 0;
+
+    // Fire DELETE right after save(tx) commits (inside emitPlanSaved), while the turn is still
+    // registered in activeEventTurns.
+    const unsub = onPlanSaved(async () => {
+      unsub();
+      ctx.setNow(new Date(Date.parse(utc("11:10")) + 1_000).toISOString());
+      const del = await request("DELETE", `/api/events/${accidental.id}`, { token });
+      undoStatus = del.status;
+    });
+
+    try {
+      ctx.openrouter.script(
+        calls(plan(DAY("Planned WITH accidental sleep."), "Asleep status."), reply("Asleep.")),
+      );
+      const pushed = await push(token, [accidental]);
+      expect(pushed.status).toBe(200);
+      expect(undoStatus).toBe(200);
+    } finally {
+      unsub();
+    }
+
+    // Because the first turn already committed before Undo arrived, a follow-up re-plan must
+    // be pending to undo the stale plan.
+    const [state] = await ctx.db.select().from(plannerState);
+    expect(state!.pendingSince).not.toBeNull();
+    expect(state!.pendingEventIds).toContain(accidental.id);
+
+    ctx.openrouter.script(
+      calls(plan(DAY("Re-planned without accidental sleep."), "Awake status."), reply("Fixed.")),
+    );
+    await ctx.advance(25_000);
+    expect(ctx.openrouter.chats).toHaveLength(callsBefore + 2);
+    expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Removed from the log:");
+    expect((await ctx.db.select().from(plannerState))[0]!.statusLine).toBe("Awake status.");
+  });
+
+  it("restores earlier pending events and pending_since when a later event turn is cancelled (Race B)", async () => {
+    const { token } = await withPlan();
+    const callsBefore = ctx.openrouter.chats.length;
+
+    // +5 s: cue C arrives inside the debounce window and becomes pending.
+    const cueAt = new Date(Date.parse(utc("11:00")) + 5_000);
+    ctx.setNow(cueAt.toISOString());
+    const cueC = event("cue", at("11:00"), { kind: "yawning" });
+    await push(token, [cueC]);
+    expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toContain(cueC.id);
+
+    // +25 s: outside the debounce window (before the deferred timer fires), accidental sleep A
+    // arrives and claims the lease (clearing cue C from pending_event_ids). Then A is undone
+    // mid-call.
+    ctx.setNow(new Date(Date.parse(utc("11:00")) + 25_000).toISOString());
+    const sleepA = event("sleep", at("11:00"), {});
+    ctx.openrouter.script({
+      ...calls(plan(DAY("Should be discarded."), "Discarded."), reply("Discarded.")),
+      during: async () => {
+        ctx.setNow(new Date(Date.parse(utc("11:00")) + 27_000).toISOString());
+        await request("DELETE", `/api/events/${sleepA.id}`, { token });
+      },
+    });
+    const pushed = await push(token, [sleepA]);
+    expect(pushed.status).toBe(200);
+
+    // Cue C and its original pending_since must be restored (and sleep A must NOT be pending).
+    const [afterCancel] = await ctx.db.select().from(plannerState);
+    expect(afterCancel!.pendingSince?.getTime()).toBe(cueAt.getTime());
+    expect(afterCancel!.pendingEventIds).toEqual([cueC.id]);
+
+    // Advancing past the debounce window must plan for cue C.
+    ctx.openrouter.script(calls(plan(DAY("Planned for cue C."), "Nap soon."), reply("Noted.")));
+    await ctx.advance(25_000);
+    expect(ctx.openrouter.chats).toHaveLength(callsBefore + 2);
+    const trigger = String(ctx.openrouter.chats.at(-1)!.last.content);
+    expect(trigger).toContain("yawning");
+    expect((await ctx.db.select().from(plannerState))[0]!.statusLine).toBe("Nap soon.");
+  });
+
+  it("logs cost and generationId when a response arrives just as the abort signal fires", async () => {
+    const { token } = await withPlan();
+    const plansBefore = (await ctx.db.select().from(planTable)).length;
+    const chatBefore = (await ctx.db.select().from(chatMessage)).length;
+
+    ctx.setNow(utc("11:10"));
+    const accidental = event("sleep", at("11:10"), {});
+
+    // Wrap openrouter.chat so the response resolves with real usage & generationId, and the
+    // Undo aborts the signal right as the response arrives (before runTurn applies tool calls).
+    const realClient = ctx.openrouter;
+    const baseOpenRouter = (await import("@/lib/deps")).getDeps().openrouter;
+    ctx.useDeps({
+      openrouter: {
+        ...baseOpenRouter,
+        async chat(key, req, opts) {
+          const result = await baseOpenRouter.chat(key, req, opts);
+          ctx.setNow(new Date(Date.parse(utc("11:10")) + 2_000).toISOString());
+          await request("DELETE", `/api/events/${accidental.id}`, { token });
+          return result;
+        },
+      },
+    });
+
+    try {
+      realClient.script({
+        ...calls(plan(DAY("Should be discarded."), "Discarded."), reply("Discarded.")),
+        usage: { cost: 0.0051 },
+      });
+      const pushed = await push(token, [accidental]);
+      expect(pushed.status).toBe(200);
+    } finally {
+      ctx.useDeps({ openrouter: baseOpenRouter });
+    }
+
+    const logged = await ctx.db.select().from(llmCall);
+    const lastCall = logged.at(-1)!;
+    expect(Number(lastCall.costUsd)).toBeCloseTo(0.0051, 6);
+    expect(lastCall.generationId).toMatch(/^gen-/);
+    expect(lastCall.validation).toBe("cancelled");
+
+    expect((await ctx.db.select().from(planTable)).length).toBe(plansBefore);
+    expect((await ctx.db.select().from(chatMessage)).length).toBe(chatBefore);
   });
 });
