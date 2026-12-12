@@ -27,7 +27,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/chat` | A parent message. The model answers and may use tools. |
 | `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
 | `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
-| `GET /api/settings` | Key (masked), credit left, model, reasoning level, tool support, today's cost, shortlist. |
+| `GET /api/settings` | Key (masked), credit left, model (and whether OpenRouter still lists it), reasoning level, tool support, today's cost, shortlist. |
 | `PATCH /api/settings` | Changes the model or the reasoning level. |
 | `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
 | `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
@@ -659,7 +659,7 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 
 ```json
 { "keyMasked": "sk-or-…abcd", "creditLeftUsd": 4.37, "model": "anthropic/claude-sonnet-5.5",
-  "reasoning": "medium", "todayCostUsd": 0.083, "toolSupport": true,
+  "reasoning": "medium", "todayCostUsd": 0.083, "toolSupport": true, "modelListed": true,
   "shortlist": [{ "id": "anthropic/claude-sonnet-5.5", "name": "Claude Sonnet 5.5" }] }
 ```
 
@@ -676,8 +676,11 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    id. The model the family already has is never refused, so it can be sent again together
    with a reasoning level.
    `toolSupport` comes from OpenRouter's model list, cached for a day; `false` (a choice made
-   before the check, or a model that lost its tools) means the planner cannot work with this
-   model.
+   before the check, a model that lost its tools, or one OpenRouter has dropped) means the
+   planner cannot work with this model. `modelListed` says whether OpenRouter lists the
+   family's model now: `false` for a saved choice that was dropped since. Both are absent
+   while the server has no copy of the list. `shortlist` leaves out a recommended model that
+   OpenRouter has dropped.
 4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
    `reasoning.effort` (`off` as `none`).
 5. Every model call is stored in `llm_call` without the key and without the messages: model,
