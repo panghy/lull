@@ -58,8 +58,10 @@ final class AppStore {
     private var basePlan: PlanDTO?
     /// Decisions answered on this phone. A response that still carries one of them does not bring the banner back.
     private var answered: [String] = []
-    /// Bumped by `wipeLocal()`. A request that started under an older epoch drops its result.
+    /// Bumped by `wipeLocal()` and by a switch to another baby. A request that started under an older epoch drops its result.
     private var epoch = 0
+    /// Bumped by `wipeLocal()` only: the queue keeps sending across a baby switch (each write with its own baby).
+    private var sessionEpoch = 0
     /// For callers outside the store: pass it back to `handleUnauthorized(epoch:)`.
     var currentEpoch: Int { epoch }
     /// Bumped on every local write and every accepted write, so a slower snapshot does not put an older plan back.
@@ -109,8 +111,127 @@ final class AppStore {
 
     // MARK: The baby and the pronoun
 
-    /// The baby's profile as the server last said (sign-in, sync, a change here). Kept on the phone.
+    /// The profile of the baby on screen as the server last said (sign-in, sync, a change here). Kept on the phone.
     private(set) var baby: BabyDTO?
+
+    // MARK: Several babies
+
+    /// The baby shown on this phone (chosen per phone). Nil until the app knows a baby's id: then nothing is scoped
+    /// and requests carry no `X-Lull-Baby`, as before there were several babies.
+    private(set) var currentBabyID: String?
+    /// Every baby in the family, oldest first, as `GET /api/babies` last said.
+    private(set) var babies: [BabyDTO] = []
+    /// A short notice after the baby on screen was removed on another phone. Cleared by the view.
+    var babyNotice: String?
+    /// Called when the baby on screen changes (a switch, a removal): alerts and buttons follow.
+    var onBabyChanged: (() -> Void)?
+
+    /// The blobs that belong to one baby: kept under `key@babyId`. The others (the current baby, the list, onboarding
+    /// and notification flags) belong to the phone and the account.
+    static let perBabyKeys: Set<String> = ["cursor", "plan", "basePlan", "extra", "chat", "answered", "doctorDismissed", "stale",
+                                           "feedPauses", "baby", "pronounCardDone"]
+
+    private func scopedKey(_ key: String, baby id: String?) -> String {
+        guard let id, Self.perBabyKeys.contains(key) else { return key }
+        return "\(key)@\(id)"
+    }
+
+    /// Runs a baby-scoped request for the baby on screen: it carries `X-Lull-Baby`.
+    func scoped<T>(_ op: () async throws -> T) async rethrows -> T {
+        try await BabyScope.$current.withValue(currentBabyID) { try await op() }
+    }
+
+    /// The first time the app learns a baby's id (an account from before there were several babies, a sign-in, the first
+    /// pull), the cache it already has is that baby's: its blobs and rows are given the id.
+    private func adopt(_ id: String) {
+        guard currentBabyID == nil else { return }
+        let id = id.lowercased()
+        for key in Self.perBabyKeys {
+            guard let row = blobRow(key) else { continue }
+            if let target = blobRow("\(key)@\(id)") { context.delete(target) }
+            row.key = "\(key)@\(id)"
+        }
+        for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { c.babyId = id }
+        for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { o.babyId = id }
+        try? context.save()
+        currentBabyID = id
+        saveBlob("currentBaby", id)
+    }
+
+    /// When the list was last read. A pull reads it again after `babiesMaxAge`; a push that says the babies changed reads it at once.
+    private var babiesFetchedAt: Date?
+    static let babiesMaxAge: TimeInterval = 600
+
+    /// The baby list from the server. A list without the baby on screen means it was removed elsewhere.
+    func refreshBabies(force: Bool = true) async {
+        if !force, let t = babiesFetchedAt, now.timeIntervalSince(t) < Self.babiesMaxAge { return }
+        let myEpoch = sessionEpoch
+        guard signedIn, let list = try? await api.babies(), sessionEpoch == myEpoch else { return }
+        babiesFetchedAt = now
+        applyBabies(list)
+    }
+
+    func applyBabies(_ list: [BabyDTO]) {
+        let list = list.map { var b = $0; b.id = b.id.lowercased(); return b }
+        if currentBabyID == nil, let first = list.first { adopt(first.id) }
+        let gone = babies.filter { b in !list.contains { $0.id == b.id } }
+        babies = list
+        saveBlob("babies", list)
+        if let current = currentBabyID, let mine = list.first(where: { $0.id == current }) { setBaby(mine) }
+        for b in gone { forgetBaby(b.id, name: b.name) }
+        // The baby on screen is not in the list (removed on another phone, or a phone that missed it).
+        if let current = currentBabyID, !list.isEmpty, !list.contains(where: { $0.id == current }) { forgetBaby(current, name: baby?.name) }
+    }
+
+    /// Shows another baby on this phone. Its cache shows at once; a pull follows.
+    func switchBaby(to id: String) {
+        let id = id.lowercased()
+        guard id != currentBabyID else { return }
+        epoch += 1
+        refreshTask = nil; refreshToken = nil
+        replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
+        updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false
+        currentBabyID = id
+        saveBlob("currentBaby", id)
+        loadBabyState()
+        if let b = babies.first(where: { $0.id == id }) { setBaby(b) }
+        onBabyChanged?()
+        Task { [weak self] in await self?.refresh() }
+    }
+
+    /// A baby that no longer exists (removed here or on another phone, or `404 baby_not_found`): its cache, queued
+    /// writes and sync cursor go. If it was on screen, the first remaining baby shows, with a short notice.
+    func forgetBaby(_ id: String, name: String?) {
+        let id = id.lowercased()
+        for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(c) }
+        for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }
+        let suffix = "@\(id)"
+        for row in (try? context.fetch(FetchDescriptor<CacheBlob>())) ?? [] where row.key.hasSuffix(suffix) { context.delete(row) }
+        try? context.save()
+        refreshPendingCount()
+        if babies.contains(where: { $0.id == id }) { babies.removeAll { $0.id == id }; saveBlob("babies", babies) }
+        guard id == currentBabyID else { return }
+        guard let next = babies.first else {
+            // nothing left to show: the next list decides
+            currentBabyID = nil; saveBlob("currentBaby", String?.none); return
+        }
+        let who = name.flatMap { $0.isEmpty ? nil : $0 } ?? "That baby"
+        babyNotice = "\(who) was removed on another phone. Now showing \(next.name ?? "your other baby")."
+        currentBabyID = nil
+        switchBaby(to: next.id)
+    }
+
+    /// `404 baby_not_found` for the baby `id`: fetch the list again and drop that baby.
+    private func babyNotFound(_ id: String?) async {
+        let gone = id ?? currentBabyID
+        let name = babies.first { $0.id == gone }?.name ?? (gone == currentBabyID ? baby?.name : nil)
+        if let list = try? await api.babies() { applyBabies(list) }
+        if let gone, babies.contains(where: { $0.id == gone }) == false { forgetBaby(gone, name: name) }
+    }
+
+    /// The baby an op or a cached row belongs to, as the header value: nil for a row from before the baby was known.
+    private static func header(_ babyId: String) -> String? { babyId.isEmpty ? nil : babyId }
+    private var currentKey: String { currentBabyID ?? "" }
     private var pronounCardDone = false
     /// How text refers to the baby: the pronoun (they, until chosen) and the name.
     var ref: BabyRef { BabyRef(baby: baby) }
@@ -120,6 +241,8 @@ final class AppStore {
     /// A change made on this phone: counted, so a pull already on its way cannot undo it.
     func setBabyFromEdit(_ b: BabyDTO) { babyEdits += 1; setBaby(b) }
     func setBaby(_ b: BabyDTO) {
+        if currentBabyID == nil { adopt(b.id) }
+        if let i = babies.firstIndex(where: { $0.id == b.id.lowercased() }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
         guard b != baby else { return }
         let pronounChanged = b.pronoun != baby?.pronoun
         baby = b
@@ -140,7 +263,7 @@ final class AppStore {
         savingPronoun = true; defer { savingPronoun = false }
         let epoch = self.epoch
         do {
-            let b = try await api.patchBaby(BabyPatch(pronoun: p))
+            let b = try await scoped { try await api.patchBaby(BabyPatch(pronoun: p)) }
             guard epoch == self.epoch else { return }
             setBabyFromEdit(b)
             dismissPronounCard()
@@ -173,13 +296,23 @@ final class AppStore {
 
     private func loadCache() {
         migrateLegacyCache()
-        reloadEvents()
-        cursor = blob("cursor", String.self)
         onboardingPending = blob("onboardingPending", Bool.self) ?? false
         onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
         notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
+        babies = blob("babies", [BabyDTO].self) ?? []
+        currentBabyID = blob("currentBaby", String.self)
+        // A cache from before there were several babies: it is its baby's.
+        if currentBabyID == nil, let legacy = blob("baby", BabyDTO.self) { adopt(legacy.id) }
+        loadBabyState()
+        refreshPendingCount()
+    }
+
+    /// The state of the baby on screen, from its cache.
+    private func loadBabyState() {
+        reloadEvents()
+        cursor = blob("cursor", String.self)
         feedPauses = blob("feedPauses", [String: FeedPause].self) ?? [:]
-        baby = blob("baby", BabyDTO.self)
+        baby = blob("baby", BabyDTO.self) ?? babies.first { $0.id == currentBabyID }
         pronounCardDone = blob("pronounCardDone", Bool.self) ?? false
         plan = blob("plan", PlanDTO.self)
         basePlan = blob("basePlan", PlanDTO.self) ?? plan
@@ -190,7 +323,6 @@ final class AppStore {
         chat = blob("chat", [ChatMessageDTO].self) ?? []
         dismissedDoctorIDs = blob("doctorDismissed", [String].self) ?? []
         planNotRefreshed = blob("stale", Bool.self) ?? false
-        refreshPendingCount()
     }
 
     /// Events cached by an older build have upper-case ids, `breast`/`bottle` types and string-only payloads.
@@ -215,7 +347,8 @@ final class AppStore {
     }
 
     private func reloadEvents() {
-        let live = FetchDescriptor<CachedEvent>(predicate: #Predicate { !$0.tombstone }, sortBy: [SortDescriptor(\.start)])
+        let b = currentKey
+        let live = FetchDescriptor<CachedEvent>(predicate: #Predicate { !$0.tombstone && $0.babyId == b }, sortBy: [SortDescriptor(\.start)])
         events = ((try? context.fetch(live)) ?? []).map(\.dto)
         prunePauses()
     }
@@ -225,11 +358,13 @@ final class AppStore {
         return (try? context.fetch(d))?.first
     }
 
-    func blob<T: Decodable>(_ key: String, _ type: T.Type) -> T? {
-        blobRow(key).flatMap { try? LullJSON.decoder.decode(T.self, from: $0.data) }
+    /// A blob of the baby on screen (for a per-baby key), or of baby `id`.
+    func blob<T: Decodable>(_ key: String, _ type: T.Type, baby id: String? = nil) -> T? {
+        blobRow(scopedKey(key, baby: id ?? currentBabyID)).flatMap { try? LullJSON.decoder.decode(T.self, from: $0.data) }
     }
 
-    func saveBlob<T: Encodable>(_ key: String, _ value: T?) {
+    func saveBlob<T: Encodable>(_ key: String, _ value: T?, baby id: String? = nil) {
+        let key = scopedKey(key, baby: id ?? currentBabyID)
         let existing = blobRow(key)
         guard let value, let data = try? LullJSON.encoder.encode(value) else {
             if let existing { context.delete(existing) }
@@ -342,7 +477,7 @@ final class AppStore {
         pullInFlight = true
         defer { pullInFlight = false }
         do {
-            let u = try await api.fetchPlan()
+            let u = try await scoped { try await api.fetchPlan() }
             // Checked again after the wait: a write queued or accepted meanwhile, or a newer plan, make this one old.
             guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else { return }
             pullInFlight = false
@@ -389,7 +524,7 @@ final class AppStore {
     @discardableResult
     func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], source: String = "tap") -> EventDTO {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
-        context.insert(CachedEvent(e, localOnly: true))
+        context.insert(CachedEvent(e, localOnly: true, babyId: currentKey))
         enqueue("put", e.id)
         localShift(for: e)
         reloadEvents()
@@ -406,7 +541,7 @@ final class AppStore {
         if let c = cached(e.id) {
             if !c.localOnly && !c.tombstone { kind = "patch" }
             c.apply(e)
-        } else { context.insert(CachedEvent(e, localOnly: true)) }
+        } else { context.insert(CachedEvent(e, localOnly: true, babyId: currentKey)) }
         enqueue(kind, e.id)
         updating = true
         reloadEvents(); flushSoon()
@@ -430,7 +565,7 @@ final class AppStore {
             c.tombstone = true; c.updatedAt = stamp(after: c.updatedAt)
         } else {
             // On the server but not in this cache (for example a chat turn whose answer never arrived).
-            context.insert(CachedEvent(EventDTO(id: id, type: "unknown", start: now, updatedAt: Self.unknownClock, deleted: true)))
+            context.insert(CachedEvent(EventDTO(id: id, type: "unknown", start: now, updatedAt: Self.unknownClock, deleted: true), babyId: currentKey))
         }
         // The delete keeps its own clock: an edit or a restore queued after it gets a later one.
         let clock = cached(id).flatMap { $0.updatedAt == Self.unknownClock ? nil : $0.updatedAt }
@@ -480,7 +615,7 @@ final class AppStore {
         let waiting = ops(for: id).contains { $0.kind == kind && !inFlightOpIDs.contains($0.id) }
         if !waiting {
             lastOpAt = max(now, lastOpAt.addingTimeInterval(0.001))
-            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt, clock: clock))
+            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt, clock: clock, babyId: cached(id)?.babyId ?? currentKey))
         }
         try? context.save()
         refreshPendingCount()
@@ -521,7 +656,7 @@ final class AppStore {
     }
 
     private func runFlush() async {
-        let myEpoch = epoch
+        let myEpoch = sessionEpoch
         // Events whose write failed with a 5xx (or similar) in this pass: later writes go on without them.
         // Every new flush tries them again, and nothing retries in a loop, so no clock-based backoff is needed.
         var skipped: Set<String> = []
@@ -532,21 +667,28 @@ final class AppStore {
         // A 5xx for a whole push says nothing about which event is the culprit: try them one at a time, and
         // give up for this flush after three failures in a row (an outage), so a bad event is skipped, not retried.
         var transientFailures = 0
-        while signedIn, epoch == myEpoch {
+        while signedIn, sessionEpoch == myEpoch {
             let queue = allOps().filter { !skipped.contains($0.eventID) }
             guard let first = queue.first else { break }
+            // Each write goes out with its own baby's header, whichever baby is on screen; an answer's plan is shown only for that baby.
+            let opBaby = first.babyId
+            let onScreen = opBaby == currentKey
             if first.kind == "delete" || first.kind == "patch" {
-                switch await (first.kind == "delete" ? sendDelete(first, epoch: myEpoch) : sendPatch(first, epoch: myEpoch)) {
+                let outcome = await BabyScope.$current.withValue(Self.header(opBaby)) {
+                    await (first.kind == "delete" ? sendDelete(first, epoch: myEpoch) : sendPatch(first, epoch: myEpoch))
+                }
+                switch outcome {
                 case .stop: return
                 case .skip: skipped.insert(first.eventID); failure = lastFailure
-                case .done(let planGone): if planGone { needsPlan = true }
-                case .update(let u): apply(u); needsPlan = false
+                case .done(let planGone): if planGone && onScreen { needsPlan = true }
+                case .update(let u): if onScreen { apply(u); needsPlan = false } else { keepPlan(u, forBaby: opBaby) }
+                case .babyGone: await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                 }
                 continue
             }
-            // The puts at the head of the queue go out together, up to the batch limit, in order.
+            // The puts of one baby at the head of the queue go out together, up to the batch limit, in order.
             var batch: [(opID: UUID, event: EventDTO)] = []
-            for op in queue.prefix(while: { $0.kind == "put" }) {
+            for op in queue.prefix(while: { $0.kind == "put" && $0.babyId == opBaby }) {
                 guard batch.count < batchLimit else { break }
                 if let c = cached(op.eventID), !c.tombstone { batch.append((op.id, c.dto)) }
                 else { context.delete(op) } // deleted since: the delete op that follows does the work
@@ -560,12 +702,18 @@ final class AppStore {
             }
             try? context.save()
             let response: PushResponse?
-            do { response = try await api.pushEvents(batch.map(\.event)) }
+            let events = batch.map(\.event)
+            do { response = try await BabyScope.$current.withValue(Self.header(opBaby)) { try await api.pushEvents(events) } }
             catch let e as APIError where e == .undecodable { response = nil } // 2xx: the server has them
             catch {
                 inFlightOpIDs = []; inFlightEventIDs = []
-                guard epoch == myEpoch else { return }
+                guard sessionEpoch == myEpoch else { return }
                 if let e = error as? APIError, e == .offline || e == .unauthorized { handleFailure(error); return }
+                if let e = error as? APIError, e.isBabyNotFound {
+                    // That baby was removed: its writes can never land.
+                    await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
+                    continue
+                }
                 if let e = error as? APIError, Self.isRefusal(e) {
                     // The server refused the whole push (400 or 413): send them one by one to find the culprit.
                     if batch.count > 1 { batchLimit = 1; continue }
@@ -587,7 +735,7 @@ final class AppStore {
                 continue
             }
             inFlightOpIDs = []; inFlightEventIDs = []
-            guard epoch == myEpoch else { return }
+            guard sessionEpoch == myEpoch else { return }
             transientFailures = 0
             let results = Dictionary((response?.results ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for b in batch {
@@ -615,10 +763,11 @@ final class AppStore {
             try? context.save()
             refreshPendingCount()
             writeSeq += 1
-            if let u = response?.update { apply(u); needsPlan = false } else if response == nil { needsPlan = true }
+            if onScreen { if let u = response?.update { apply(u); needsPlan = false } else if response == nil { needsPlan = true } }
+            else if let u = response?.update { keepPlan(u, forBaby: opBaby) }
             markSynced()
         }
-        guard epoch == myEpoch else { return }
+        guard sessionEpoch == myEpoch else { return }
         reloadEvents()
         if let failure { handleFailure(failure) }
         else if pendingCount == 0 {
@@ -632,7 +781,19 @@ final class AppStore {
         if let o = op(withID: opID) { context.delete(o) }
     }
 
-    private enum DeleteOutcome { case stop, skip, done(needsPlan: Bool), update(PlanUpdate) }
+    /// The plan in the answer to another baby's write: kept in that baby's cache, for the switcher and for when it is shown.
+    private func keepPlan(_ u: PlanUpdate, forBaby id: String) {
+        guard let p = u.plan, let b = Self.header(id) else { return }
+        saveBlob("plan", p, baby: b); saveBlob("basePlan", p, baby: b)
+    }
+
+    private enum DeleteOutcome { case stop, skip, done(needsPlan: Bool), update(PlanUpdate), babyGone }
+
+    /// The queued writes of a baby that is gone, and their cached rows.
+    private func dropOps(ofBaby id: String) {
+        for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }
+        try? context.save(); refreshPendingCount()
+    }
     private var lastFailure: Error?
 
     /// Sends one queued delete: `DELETE /api/events/:id?updatedAt=` with the clock of the local tombstone.
@@ -649,12 +810,12 @@ final class AppStore {
         }
         do {
             let r = try await api.deleteEvent(id: eventID, updatedAt: at)
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             remove(); writeSeq += 1; markSynced()
             if let u = r.update { return .update(u) }
             return .done(needsPlan: false)
         } catch let e as APIError {
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             switch e {
             case .undecodable: remove(); markSynced(); return .done(needsPlan: true) // 2xx: deleted
             case .stale(let stored):
@@ -665,6 +826,7 @@ final class AppStore {
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
             default:
+                if e.isBabyNotFound { return .babyGone }
                 if Self.isEventNotFound(e) { remove(); return .done(needsPlan: true) } // already gone on the server
                 if Self.isRefusal(e) {
                     dropRejected(opID: opID, eventID: eventID, kind: "delete")
@@ -674,7 +836,7 @@ final class AppStore {
                 lastFailure = e; return .skip
             }
         } catch {
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             lastFailure = error; return .skip
         }
     }
@@ -692,13 +854,13 @@ final class AppStore {
         defer { inFlightOpIDs = []; inFlightEventIDs = [] }
         do {
             let r = try await api.patchEvent(event)
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             cached(eventID)?.localOnly = false
             removeOp(); writeSeq += 1; markSynced()
             if let u = r.update { return .update(u) }
             return .done(needsPlan: false)
         } catch let e as APIError {
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             switch e {
             case .undecodable: removeOp(); markSynced(); return .done(needsPlan: true) // 2xx: stored
             case .stale(let stored):
@@ -709,6 +871,7 @@ final class AppStore {
                 return .done(needsPlan: false)
             case .offline, .unauthorized: handleFailure(e); return .stop
             default:
+                if e.isBabyNotFound { return .babyGone }
                 if Self.isEventNotFound(e) {
                     // The event is gone on the server (another phone deleted it): remove it here too, and do not
                     // bring it back. The next pull shows the delete.
@@ -725,7 +888,7 @@ final class AppStore {
                 lastFailure = e; return .skip
             }
         } catch {
-            guard epoch == myEpoch else { return .stop }
+            guard sessionEpoch == myEpoch else { return .stop }
             lastFailure = error; return .skip
         }
     }
@@ -737,10 +900,11 @@ final class AppStore {
             // The server never had it: drop the local copy too, so the cache matches the server.
             for o in ops(for: eventID) { context.delete(o) }
             context.delete(c)
-        } else if cached(eventID) != nil {
+        } else if let c = cached(eventID) {
             // The server has this event, and the phone's copy is not what it holds. The next pull must bring the
             // server's copy back, so start it from the beginning (a pull only returns what changed after the cursor).
-            cursor = nil; saveBlob("cursor", String?.none)
+            if c.babyId == currentKey { cursor = nil }
+            saveBlob("cursor", String?.none, baby: Self.header(c.babyId))
         }
         try? context.save()
         refreshPendingCount(); reloadEvents()
@@ -773,6 +937,7 @@ final class AppStore {
     }
 
     static func blockedMessage(_ e: APIError) -> String {
+        if e.isAppUpdateRequired { return "Update Lull to use more than one baby. Your changes are saved on this phone." }
         if case .server(let code, _) = e { return "Lull could not reach its server (error \(code)). Your changes are saved on this phone and will be sent later." }
         return "Lull could not reach its server. Your changes are saved on this phone and will be sent later."
     }
@@ -829,6 +994,9 @@ final class AppStore {
         await flush()
         // A write that keeps failing does not stop the pull: events with a queued write keep their local copy.
         guard signedIn, epoch == myEpoch else { return }
+        // The list first: a baby removed on another phone is dropped before its pull answers 404.
+        await refreshBabies(force: false)
+        guard signedIn, epoch == myEpoch else { return }
         let seq = writeSeq
         let editsAtStart = babyEdits
         do {
@@ -837,8 +1005,10 @@ final class AppStore {
             // Pull until the server says there is no more: 500 events a page.
             while true {
                 let since = cursor
-                let page = try await api.sync(since: since, limit: Self.maxBatch)
+                let page = try await scoped { try await api.sync(since: since, limit: Self.maxBatch) }
                 guard epoch == myEpoch else { return }
+                // A pull without a header is about the oldest baby: from here on this cache is that baby's.
+                if currentBabyID == nil, let b = page.baby { adopt(b.id) }
                 // Re-read the queue: the parent may have changed something while the request was out.
                 pending = Set(allOps().map(\.eventID))
                 // An event written on this phone after the pull began is newer than this page, accepted or not.
@@ -846,7 +1016,7 @@ final class AppStore {
                     if let c = cached(e.id) {
                         if c.dto != e { c.apply(e) }
                         c.localOnly = false
-                    } else { context.insert(CachedEvent(e)) }
+                    } else { context.insert(CachedEvent(e, babyId: currentKey)) }
                 }
                 try? context.save()
                 cursor = page.cursor; saveBlob("cursor", page.cursor)
@@ -865,6 +1035,7 @@ final class AppStore {
             await refreshChat()
         } catch {
             guard epoch == myEpoch else { return }
+            if let e = error as? APIError, e.isBabyNotFound { await babyNotFound(currentBabyID); return }
             handleFailure(error)
         }
     }
@@ -888,7 +1059,7 @@ final class AppStore {
     func refreshChat() async {
         let myEpoch = epoch
         var h: [ChatMessageDTO]
-        do { h = try await api.chatHistory() }
+        do { h = try await scoped { try await api.chatHistory() } }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch); return }
         catch { return }
         guard epoch == myEpoch else { return }
@@ -1024,7 +1195,7 @@ final class AppStore {
         defer { chatBusy = false }
         let myEpoch = epoch
         do {
-            let turn = try await api.sendChat(t)
+            let turn = try await scoped { try await api.sendChat(t) }
             guard epoch == myEpoch else { return } // signed out meanwhile: this reply is for the old account
             apply(turn: turn)
         }
@@ -1050,7 +1221,7 @@ final class AppStore {
         defer { chatBusy = false }
         let myEpoch = epoch
         do {
-            let turn = try await api.answerQuestion(id: q.id, answers: answers)
+            let turn = try await scoped { try await api.answerQuestion(id: q.id, answers: answers) }
             guard epoch == myEpoch else { return }
             apply(turn: turn); saveExtra()
         }
@@ -1071,7 +1242,7 @@ final class AppStore {
 
     private func apply(turn: ChatTurn) {
         for e in turn.events ?? [] {
-            if let c = cached(e.id) { c.apply(e); c.localOnly = false } else { context.insert(CachedEvent(e)) }
+            if let c = cached(e.id) { c.apply(e); c.localOnly = false } else { context.insert(CachedEvent(e, babyId: currentKey)) }
         }
         try? context.save()
         reloadEvents()
@@ -1120,7 +1291,8 @@ final class AppStore {
     }
 
     func wipeLocal() {
-        epoch += 1
+        epoch += 1; sessionEpoch += 1
+        currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast
         try? context.delete(model: CachedEvent.self)

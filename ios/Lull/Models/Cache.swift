@@ -17,8 +17,12 @@ final class CachedEvent {
     /// A PUT for this event was put on the wire. Once true, the server may have it (a timeout or a 5xx proves
     /// nothing), so a delete must be sent. Defaults to false for rows cached before this field existed.
     var maybeOnServer: Bool = false
+    /// The baby this event belongs to. "" for a row cached before there were several babies (or before the baby is
+    /// known): it is given the account's first baby as soon as the app knows it.
+    var babyId: String = ""
 
-    init(_ e: EventDTO, localOnly: Bool = false) {
+    init(_ e: EventDTO, localOnly: Bool = false, babyId: String = "") {
+        self.babyId = babyId
         id = e.id; type = e.type; start = e.start; end = e.end
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
@@ -51,9 +55,11 @@ final class PendingOp {
     /// For a delete: the clock of the delete itself, kept when it is queued. An edit or a restore that follows
     /// gets a later clock, and the DELETE still goes out with this one.
     var clock: Date?
+    /// The baby of the event: the write goes out with this baby's `X-Lull-Baby`, whichever baby is on screen. "" as for `CachedEvent`.
+    var babyId: String = ""
 
-    init(kind: String, eventID: String, createdAt: Date, clock: Date? = nil) {
-        id = UUID(); self.kind = kind; self.eventID = eventID; self.createdAt = createdAt; self.clock = clock
+    init(kind: String, eventID: String, createdAt: Date, clock: Date? = nil, babyId: String = "") {
+        id = UUID(); self.kind = kind; self.eventID = eventID; self.createdAt = createdAt; self.clock = clock; self.babyId = babyId
     }
 }
 

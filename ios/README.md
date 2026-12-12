@@ -26,6 +26,7 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `OpenRouterConnectTests` holds "Connect with OpenRouter" (PKCE, the callback, the exchange, errors, the key is not kept on the phone).
 `OnboardingTests` holds the first-run flow (baby, key, model, questions, back-fill, first plan, notifications); the UI tests
 `testOnboardingFromSignInToHomeWithAPlan` and `testOnboardingWithNoPlannerYetStillReachesHome` run it against the mock server.
+`MultiBabyStoreTests` holds several babies (`X-Lull-Baby` on scoped requests, each baby's cache and cursor, the queue sending each write with its own baby, the switch, `baby_not_found`).
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
 sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
 
@@ -59,7 +60,7 @@ It follows the real server's events, sync, push, delete and device routes (revis
 one clock per event, the server's payload rules) and also answers the proposed routes in `API.md`.
 Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `LULL_QUESTION=1`,
 `LULL_OFFLINE=1`, `LULL_ONBOARDING=1` (signed out, a new account with no key, events or plan: the first-run flow),
-`LULL_PLAN_NOTE=text` (the plan is flagged with that note), `LULL_MISSING_ROUTES=settings,onboarding,plan,chat` (those proposed routes answer 404, as the server does today), `LULL_SEED_CHAT=1` (`long`: a thread taller than the screen), `LULL_RING_FEEDS=1` (three close feeds: one "…" marker on the ring), `LULL_FAIL_MODEL_SAVE=1` (the first model save fails, to see the banner in the picker), `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
+`LULL_PLAN_NOTE=text` (the plan is flagged with that note), `LULL_MISSING_ROUTES=settings,onboarding,plan,chat` (those proposed routes answer 404, as the server does today), `LULL_SEED_CHAT=1` (`long`: a thread taller than the screen), `LULL_BABIES=2` (a family with two babies, Theo and Mia, each with their own day), `LULL_RING_FEEDS=1` (three close feeds: one "…" marker on the ring), `LULL_FAIL_MODEL_SAVE=1` (the first model save fails, to see the banner in the picker), `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
 
 ## Layout
 
