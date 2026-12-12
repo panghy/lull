@@ -27,7 +27,7 @@ import { baby, device, event, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventWriter } from "../events/store";
 import { logCall, type CallPurpose } from "../llm/calls";
-import { cachedModel, DEFAULT_MODEL } from "../llm/models";
+import { cachedModel, defaultModel } from "../llm/models";
 import {
   CHAT_TIMEOUT_MS,
   OpenRouterError,
@@ -172,7 +172,7 @@ export async function prepare(familyId: string, deviceId?: string): Promise<Prep
   return {
     context,
     key: openFamilyKey(context.family),
-    model: context.family.model ?? DEFAULT_MODEL,
+    model: context.family.model ?? (await defaultModel(db)),
     reasoning: context.family.reasoningLevel,
     manifest: await manifestOf(db, familyId, deviceId),
   };

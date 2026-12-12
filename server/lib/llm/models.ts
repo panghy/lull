@@ -25,6 +25,7 @@ export const SHORTLIST: { id: string; name: string; provider: string }[] = [
   { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google" },
   { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "OpenAI" },
 ];
+/** The default while nothing is known of OpenRouter's list. See `defaultModel`. */
 export const DEFAULT_MODEL = SHORTLIST[0]!.id;
 
 const REFRESH_AFTER_MS = 24 * 3_600_000;
@@ -94,10 +95,10 @@ export async function refreshModelsIfStale(
     return;
   }
   try {
-    await db.transaction(async (tx) => {
+    const written = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${REFRESH_LOCK}, 0))`);
       // Another request may have written the copy while this one fetched or waited.
-      if (!(await copyIsStale(tx, now))) return;
+      if (!(await copyIsStale(tx, now))) return false;
       for (let start = 0; start < models.length; start += 200) {
         await tx
           .insert(modelPrice)
@@ -128,7 +129,16 @@ export async function refreshModelsIfStale(
             },
           });
       }
+      return true;
     });
+    // Once per copy: the shortlist in the code needs a new entry.
+    const offered = new Set(models.filter((model) => model.supportsTools).map((model) => model.id));
+    const gone = SHORTLIST.filter((entry) => !offered.has(entry.id)).map((entry) => entry.id);
+    if (written && gone.length > 0) {
+      console.warn(
+        `recommended models are no longer offered by OpenRouter with tools: ${gone.join(", ")}`,
+      );
+    }
   } catch (error) {
     // The copy that was there stays as it was, and the next call tries again.
     console.warn("the copy of the OpenRouter model list could not be written", causeOf(error));
@@ -155,6 +165,53 @@ export async function listedModel(db: Db, modelId: string): Promise<CachedModel 
     .where(and(eq(modelPrice.modelId, modelId), eq(modelPrice.fetchedAt, newest)))
     .limit(1);
   return row;
+}
+
+/** How many characters two model ids share from their start. */
+function sharedStart(a: string, b: string): number {
+  let length = 0;
+  while (length < a.length && length < b.length && a[length] === b[length]) length += 1;
+  return length;
+}
+
+/**
+ * The model of a family that has not chosen one: the first recommended model that OpenRouter
+ * lists with tools.
+ *
+ * When OpenRouter has dropped all three, the family still gets a model that can plan, until
+ * the shortlist in the code is renewed: of the provider of a recommended model (in the
+ * shortlist's order), the listed model with tools whose id is most like the recommended one,
+ * and of two that are as like, the later id ("claude-sonnet-5.6" for "claude-sonnet-5.5").
+ * With no such provider left, the first model of the picker. While nothing is known of
+ * OpenRouter's list, or it has no model with tools, the first recommended model.
+ */
+export async function defaultModel(db: Db): Promise<string> {
+  const newest = await newestCopy(db);
+  if (!newest) return DEFAULT_MODEL;
+  const offered = (ids?: string[]) =>
+    db
+      .select({ id: modelPrice.modelId })
+      .from(modelPrice)
+      .where(
+        and(
+          eq(modelPrice.fetchedAt, newest),
+          eq(modelPrice.supportsTools, true),
+          ...(ids ? [inArray(modelPrice.modelId, ids)] : []),
+        ),
+      );
+  const recommended = (await offered(SHORTLIST.map((entry) => entry.id))).map((row) => row.id);
+  const first = SHORTLIST.find((entry) => recommended.includes(entry.id));
+  if (first) return first.id;
+
+  const all = (await offered()).map((row) => row.id);
+  for (const entry of SHORTLIST) {
+    const provider = entry.id.slice(0, entry.id.indexOf("/") + 1);
+    const [nearest] = all
+      .filter((id) => id.startsWith(provider))
+      .sort((a, b) => sharedStart(b, entry.id) - sharedStart(a, entry.id) || (a < b ? 1 : -1));
+    if (nearest) return nearest;
+  }
+  return (await pickerModels(db, ""))[0]?.id ?? DEFAULT_MODEL;
 }
 
 /** Of these model ids, the ones that are not in the newest copy of OpenRouter's list. */
