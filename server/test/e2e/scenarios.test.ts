@@ -224,8 +224,8 @@ describe("scenario replay", () => {
       text: "Wake him by 4:00 to protect bedtime.",
       deadline: utc("16:20"),
       actions: [
-        { id: "WAKING_NOW", label: "Waking now", choice: "waking_now" },
-        { id: "TEN_MORE", label: "10 more min", choice: "ten_more" },
+        { id: "WAKING_NOW", label: "Wake now", choice: "waking_now" },
+        { id: "TEN_MORE", label: "10 more minutes", choice: "ten_more" },
         { id: "LET_SLEEP", label: "Let him sleep", choice: "let_sleep" },
       ],
     });
