@@ -32,53 +32,20 @@ struct HomeView: View {
         }
     }
 
+    @Environment(\.layoutMode) private var mode
+
     var body: some View {
         GeometryReader { geo in
             // Home shows no seconds: it is built once a minute, with its model built once per tick. Only the Undo line has a short timer.
             TimelineView(.periodic(from: .now, by: 60)) { _ in
                 let now = store.now
                 let h = store.home
-                let feed = store.feed
                 let stale = store.planStaleShown
-                let metrics = RingMetrics(width: geo.size.width)
-                VStack(spacing: 0) {
-                    // The page scrolls: the ring keeps one size whatever shows under it.
-                    ScrollView {
-                        VStack(spacing: 12) {
-                            topBar
-                            let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
-                            let palette: RingPalette = h.isNight ? .night : .day
-                            ZStack {
-                                DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                                PlanningLightView(boxWidth: CGFloat(metrics.side), mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion), palette: palette)
-                                // the centre block is centred on the ring's centre, 10 u below the box's middle
-                                DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
-                                    .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
-                                // on top: the feeds' (and later the sleeps') tap areas, only where they are
-                                DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { openRing($0.action) }
-                            }
-                            .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-                            .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
-
-                            scrollingCards(h, now: now, stale: stale)
-                        }
-                        .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
-                    }
-                    .scrollIndicators(.hidden)
-                    .mask(fadeMask)
-                    .accessibilityIdentifier("homeScroll")
-                    // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
-                    VStack(spacing: 12) {
-                        // The timeline, once, with its times: pinned with the status above the buttons (dimmed at night like the ring).
-                        if let bar = h.zoneBar(now: now, approximate: stale) {
-                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
-                        }
-                        pinnedStatus(h, now: now)
-                        buttons(h)
-                        if let f = feed { RunningFeedBar(store: store, feed: f, narrow: RingMetrics.isNarrow(width: geo.size.width), open: openFeed) }
-                    }
-                    .padding(.horizontal, 20).padding(.bottom, 6)
+                switch mode {
+                case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
+                case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height)
+                        .frame(maxWidth: .infinity)
+                case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
                 }
             }
         }
@@ -122,6 +89,100 @@ struct HomeView: View {
             Color.black
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
         }
+    }
+
+    /// The ring with its centre and its tap areas.
+    @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
+        let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
+        let palette: RingPalette = h.isNight ? .night : .day
+        ZStack {
+            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+            PlanningLightView(boxWidth: CGFloat(metrics.side), mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion), palette: palette)
+            // the centre block is centred on the ring's centre, 10 u below the box's middle
+            DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
+                .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+            // on top: the feeds' (and later the sleeps') tap areas, only where they are
+            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { openRing($0.action) }
+        }
+        .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
+    }
+
+    /// The zone bar, the one thing to read or answer, the buttons and the running feed.
+    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true) -> some View {
+        if withZoneBar, let bar = h.zoneBar(now: now, approximate: stale) {
+            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
+        }
+        pinnedStatus(h, now: now)
+        buttons(h)
+        if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
+    }
+
+    /// The iPhone structure (also the iPad's portrait, in a column at most 680 points wide): the ring scrolls with its cards, the status and
+    /// the buttons are pinned under it.
+    private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double) -> some View {
+        // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
+        let pinned = mode == .compact
+        // the part under the ring is about 330 points; the top bar and the fade take another 60
+        let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
+        let metrics = pinned ? RingMetrics(width: width) : RingMetrics(side: side)
+        return VStack(spacing: 0) {
+            // The page scrolls: the ring keeps one size whatever shows under it.
+            ScrollView {
+                VStack(spacing: 12) {
+                    topBar
+                    ringBlock(h, now: now, stale: stale, metrics: metrics)
+                    if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
+                    scrollingCards(h, now: now, stale: stale)
+                }
+                .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
+            }
+            .scrollIndicators(.hidden)
+            .mask(fadeMask)
+            .accessibilityIdentifier("homeScroll")
+            // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
+            if pinned {
+                VStack(spacing: 12) {
+                    statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width))
+                }
+                .padding(.horizontal, 20).padding(.bottom, 6)
+            }
+        }
+        .frame(width: pinned ? nil : width)
+    }
+
+    /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
+    /// column, the status, the buttons and the cards.
+    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
+        let side = LayoutMode.sideColumnWidth
+        let leftWidth = size.width - side - 3 * 28
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 190))
+        return HStack(alignment: .top, spacing: 28) {
+            VStack(spacing: 14) {
+                Spacer(minLength: 0)
+                ringBlock(h, now: now, stale: stale, metrics: metrics)
+                if let bar = h.zoneBar(now: now, approximate: stale) {
+                    ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            VStack(spacing: 12) {
+                // the status and the buttons at the top, the cards (and later the day's timeline) under them
+                statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                ScrollView {
+                    VStack(spacing: 12) {
+                        scrollingCards(h, now: now, stale: stale)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .accessibilityIdentifier("homeScroll")
+            }
+            .frame(width: side)
+            .padding(.vertical, 14)
+        }
+        .padding(.horizontal, 28).padding(.top, 14)
     }
 
     private var topBar: some View {
