@@ -163,15 +163,14 @@ extension HomeModel {
         }
     }
 
-    /// A specific status line from the plan, for example "Wake by 1:10 to protect a 7:00 bedtime."
+    /// A specific status line from the plan, for example "Wake by 1:10."
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
         func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
         if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
-        let bed = upcoming.first(where: { $0.kind == PlanKind.bedtime })
+        // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
         case .asleep, .stirring:
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
-            if let bed, bed.id != sleepRow?.id { return "Wake by \(clock(by)) to protect a \(clock(bed.likely)) bedtime." }
             return "Wake by \(clock(by))."
         case .awake:
             guard sinceKnown, let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
@@ -179,14 +178,11 @@ extension HomeModel {
             let inWindow = g?.cueFrom.map { now >= $0 } ?? false
             if inWindow, let down = g?.mustDownBy {
                 let who = baby.nameOr(baby.object)
-                if let bed, bed.id != next.id { return "Put \(who) down by \(clock(down)) to keep bedtime at \(clock(bed.likely))." }
                 return "Put \(who) down by \(clock(down))."
             }
             // the same time the chip says: the ideal put-down time
             let at = clock(next.gradient?.idealDown ?? next.likely)
-            let nap = next.kind == PlanKind.nap ? "Next nap around \(at)." : "Bedtime around \(at)."
-            if next.kind == PlanKind.nap, let bed { return "\(nap) Bedtime around \(clock(bed.likely))." }
-            return nap
+            return next.kind == PlanKind.nap ? "Next nap around \(at)." : "Bedtime around \(at)."
         }
     }
 }
