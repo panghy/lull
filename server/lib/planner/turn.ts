@@ -43,6 +43,7 @@ import {
   type QuestionRow,
 } from "../questions";
 import type { EventRow } from "../serialize";
+import { babyWords } from "../pronoun";
 import { openFamilyKey } from "../settings";
 import { findUnstorableText, UNSTORABLE_TEXT } from "../text";
 import { dayOf, parseArguments, runTool, type TurnDraft } from "../tools/handlers";
@@ -53,6 +54,8 @@ import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
   checkBounds,
   doctorLine,
+  holdsNamePlaceholder,
+  NAME_PLACEHOLDER,
   needsDoctor,
   safeReplacement,
   unsafeAdvice,
@@ -399,6 +402,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
         if (unsafe) {
           return {
+        // The prompt writes its examples with <name>. A text for the parent must not.
+        if (holdsNamePlaceholder(parsed.args)) {
+          return {
+            refused:
+              `The text holds "${NAME_PLACEHOLDER}". Write the baby's name itself (it is in ` +
+              "the Baby field), or the pronoun.",
+            name,
+          };
+        }
             refused:
               `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
               "medicines, no sleep positions, props or loose bedding.",
@@ -508,6 +520,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (said) said = storable(said).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
 
+  // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
+  // writes the name in.
+  if (said?.includes(NAME_PLACEHOLDER)) {
+    said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
+  }
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;

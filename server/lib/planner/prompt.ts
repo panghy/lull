@@ -11,6 +11,7 @@
  * pronoun. For one baby the text is the same in every call, so providers can cache it.
  * Everything else about this baby and this moment is in the context message.
  */
+import { NAME_PLACEHOLDER } from "./guards";
 import {
   capitalize,
   pronounForms,
@@ -23,7 +24,7 @@ import {
 /** A longer name is not written into the prompt. */
 const MAX_NAME_IN_PROMPT = 40;
 /** How the rules and the examples of the prompt say "the baby's name". */
-const NAME = "<name>";
+const NAME = NAME_PLACEHOLDER;
 
 /**
  * The name as it may stand in the prompt, or null when it may not.

@@ -2,7 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
-import { babyWords, visibleLength, writtenName, type BabyNaming } from "../pronoun";
+import { babyWords, capitalize, visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
@@ -129,9 +129,15 @@ const WORD_END = "(?![\\p{L}\\p{N}])";
  * "lay her face-down", "with Mila's pillow" like "with her pillow".
  */
 function unsafeRules(name: string | null): Rule[] {
-  const named = name
-    ? name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+")
-    : undefined;
+  // The name is read as a name: as the parent wrote it, or with its capital. The rest of a
+  // pattern does not mind the case, but "will" and "may" are not a baby called Will or May.
+  const forms = name ? [...new Set([name, capitalize(name)])] : [];
+  const named =
+    forms.length > 0
+      ? `(?-i:${forms
+          .map((form) => form.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+"))
+          .join("|")})`
+      : undefined;
   // The baby as the one something is done to, and as the owner of something.
   const baby = `${WORD_START}(?:him|her|them|baby${named ? `|${named}` : ""})${WORD_END}`;
   const of = `(?:his|her|their${named ? `|${named}['’]s?` : ""})`;
@@ -220,7 +226,8 @@ const NO_NAME = unsafeRules(null);
 let lastNamed: { name: string; rules: Rule[] } | undefined;
 
 function rulesFor(name: string | null | undefined): Rule[] {
-  const written = writtenName(name).toLowerCase();
+  // As written, not in lower case: "İpek" in lower case is no longer found in "İpek".
+  const written = writtenName(name).normalize("NFC");
   if (visibleLength(written) < MIN_NAME_IN_FILTER) return NO_NAME;
   if (lastNamed?.name !== written) lastNamed = { name: written, rules: unsafeRules(written) };
   return lastNamed.rules;
@@ -233,7 +240,20 @@ function rulesFor(name: string | null | undefined): Rule[] {
  * `name`: the baby's name, so a line that names the baby is read like one with a pronoun.
  */
 export function unsafeAdvice(text: string, name?: string | null): string | undefined {
-  return rulesFor(name).find(({ pattern }) => pattern.test(text))?.rule;
+  // One way of writing a letter with its accent, in the name and in the text.
+  const composed = text.normalize("NFC");
+  return rulesFor(name).find(({ pattern }) => pattern.test(composed))?.rule;
+}
+
+/** How the prompt writes "the baby's name" in its rules and examples. */
+export const NAME_PLACEHOLDER = "<name>";
+
+/** True when a text of a tool call's arguments still holds the prompt's `<name>`. */
+export function holdsNamePlaceholder(value: unknown): boolean {
+  if (typeof value === "string") return value.includes(NAME_PLACEHOLDER);
+  if (Array.isArray(value)) return value.some(holdsNamePlaceholder);
+  if (value && typeof value === "object") return holdsNamePlaceholder(Object.values(value));
+  return false;
 }
 
 const REPLACEMENT_START = "I can't advise on medicines or on how ";
