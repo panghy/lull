@@ -81,11 +81,13 @@ struct RingMetrics: Equatable {
     /// Below 390 points the feed bar's switch button shows only its arrows.
     static func isNarrow(width: Double) -> Bool { width < 390 }
     var width: Double
+    /// The ring's box is as wide as the screen less 20 points each side (at most 380), and 340/360 of that tall.
     var side: Double { min(width - 40, 380) }
-    /// The track's radius (the ring is drawn 34 points in from the edge), and the width left inside it for the centre text:
-    /// inside the 14-wide track with 10 clear on each side.
-    var radius: Double { side / 2 - 34 }
-    var innerWidth: Double { 2 * (radius - 7 - 10) }
+    var layout: DayRingLayout { DayRingLayout(boxWidth: CGFloat(side)) }
+    var boxHeight: Double { Double(layout.boxSize.height) }
+    /// The track's radius, and the width of the centre text block: 62% of the box, inside the 28-wide track.
+    var radius: Double { Double(layout.radius) }
+    var innerWidth: Double { Double(layout.centerBlockWidth) }
 }
 
 extension HomeModel {
@@ -97,6 +99,17 @@ extension HomeModel {
         let m = max(0, Int(s / 60))
         if m < 60 { return "\(m)m" }
         return m % 60 == 0 ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
+    }
+
+    /// The parts of a duration for the centre: ("46", "min"), or ("2", "h") and ("12", "min"), or ("3", "h"). No seconds.
+    static func durationParts(_ s: TimeInterval) -> [(number: String, unit: String)] {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return [("\(m)", "min")] }
+        return m % 60 == 0 ? [("\(m / 60)", "h")] : [("\(m / 60)", "h"), ("\(m % 60)", "min")]
+    }
+    /// The short form: ("2", "h") ("12", "m").
+    static func durationCompactParts(_ s: TimeInterval) -> [(number: String, unit: String)] {
+        durationParts(s).map { ($0.number, $0.unit == "min" ? "m" : $0.unit) }
     }
 
     /// "46 min", "2 h 12 min", "3 h". No seconds.
@@ -124,6 +137,8 @@ extension HomeModel {
 
     /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.
     func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false) -> String? {
+        // at night, until the morning window opens: "morning from 6:30" (the close time of the night)
+        if isNight, phase != .awake, let close = nightCloseAt, now < close { return "morning from \(approximate ? "about " : "")\(Fmt.clock(close, calendar: calendar))" }
         guard sinceKnown, let z = zone, let must = z.mustPoint else { return nil }
         let about = approximate ? "about " : ""
         switch z.kind {
@@ -186,7 +201,7 @@ extension HomeModel {
 
 // MARK: The ring
 
-/// The day ring: the day from wake-up to bedtime on 270 degrees, open at the bottom. At night it is the night: bedtime to the morning.
+/// The day ring: the day from wake-up to bedtime on 290 degrees, open at the bottom. At night it is the night: bedtime to the morning.
 struct DayRingGeometry: Equatable {
     var start: Date
     var end: Date
@@ -195,9 +210,9 @@ struct DayRingGeometry: Equatable {
     var endIsGuess = false
     /// An anchor that is a guess, not the plan's: shown with a "~".
     var isGuess: Bool { startIsGuess || endIsGuess }
-    static let startDegrees = 135.0, sweep = 270.0
+    static let startDegrees = 125.0, sweep = 290.0
 
-    /// 135 at the start (bottom left), 270 at the top, 405 at the end (bottom right). Outside the ring: the nearest end.
+    /// 125 at the start (bottom left), 270 at the top, 415 at the end (bottom right): a 70 degree gap at the bottom. Outside the ring: the nearest end.
     func degrees(at t: Date) -> Double {
         let f = min(1, max(0, t.timeIntervalSince(start) / max(1, end.timeIntervalSince(start))))
         return Self.startDegrees + Self.sweep * f

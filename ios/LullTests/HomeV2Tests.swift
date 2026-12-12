@@ -121,11 +121,11 @@ import UserNotifications
 
     func testTheRingMapsTheDayOntoTwoHundredSeventyDegrees() {
         let g = DayRingGeometry(start: t(7), end: t(19))
-        XCTAssertEqual(g.degrees(at: t(7)), 135, accuracy: 0.01, "the wake-up anchor: bottom left")
-        XCTAssertEqual(g.degrees(at: t(19)), 405, accuracy: 0.01, "bedtime: bottom right")
+        XCTAssertEqual(g.degrees(at: t(7)), 125, accuracy: 0.01, "the wake-up anchor: bottom left")
+        XCTAssertEqual(g.degrees(at: t(19)), 415, accuracy: 0.01, "bedtime: bottom right")
         XCTAssertEqual(g.degrees(at: t(13)), 270, accuracy: 0.01, "midday: top")
-        XCTAssertEqual(g.degrees(at: t(3)), 135, "before the day starts: the start")
-        XCTAssertEqual(g.degrees(at: t(23)), 405, "after: the end")
+        XCTAssertEqual(g.degrees(at: t(3)), 125, "before the day starts: the start")
+        XCTAssertEqual(g.degrees(at: t(23)), 415, "after: the end")
     }
 
     func testTheRingSpanComesFromThePlanOrTheFirstWake() {
@@ -243,8 +243,8 @@ import UserNotifications
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(19, 0), "from the plan's bedtime")
         XCTAssertEqual(g.end, night(7, 0), "to the morning")
-        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 135)
-        XCTAssertLessThan(g.degrees(at: night(2, 14)), 405, "now is inside the ring, not pinned at its end")
+        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 125)
+        XCTAssertLessThan(g.degrees(at: night(2, 14)), 415, "now is inside the ring, not pinned at its end")
     }
 
     func testAtNightWithNoPlanTheRingStartsAtTheBedtimeGuess() {
@@ -391,8 +391,11 @@ import UserNotifications
     func testTheCentreIsInsideTheRingsInnerCircleWithAMargin() {
         for w in [320.0, 375, 390, 430] {
             let m = RingMetrics(width: w)
-            XCTAssertLessThanOrEqual(m.innerWidth, 2 * (m.radius - 7) - 16, "\(w): the track is 14 wide, keep 8 clear each side")
+            let u = m.side / 360
+            XCTAssertLessThanOrEqual(m.innerWidth, 2 * (m.radius - 14 * u) - 16, "\(w): the track is 28 wide, keep clear of it")
             XCTAssertGreaterThan(m.innerWidth, 150, "\(w): still room for the value")
+            XCTAssertEqual(m.innerWidth, 0.62 * m.side, accuracy: 0.001)
+            XCTAssertEqual(m.boxHeight, m.side * 340 / 360, accuracy: 0.001)
         }
     }
 
