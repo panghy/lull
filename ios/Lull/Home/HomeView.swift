@@ -15,7 +15,6 @@ struct HomeView: View {
                 let h = store.home
                 let feed = store.feed
                 let stale = store.planNotRefreshed
-                let dim = h.isNight
                 let metrics = RingMetrics(width: geo.size.width)
                 VStack(spacing: 0) {
                     // The page scrolls: the ring keeps one size whatever shows under it.
@@ -46,7 +45,7 @@ struct HomeView: View {
                     VStack(spacing: 12) {
                         // The timeline, once, with its times: pinned with the status above the buttons (dimmed at night like the ring).
                         if let bar = h.zoneBar(now: now, approximate: stale) {
-                            ZoneBarView(bar: bar, now: now, calendar: store.calendar).saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
+                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
                         }
                         pinnedStatus(h, now: now)
                         buttons(h)

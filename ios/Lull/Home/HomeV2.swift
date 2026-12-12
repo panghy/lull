@@ -138,7 +138,7 @@ extension HomeModel {
     /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.
     func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false) -> String? {
         // at night, until the morning window opens: "morning from 6:30" (the close time of the night)
-        if isNight, phase != .awake, let close = nightCloseAt, now < close { return "morning from \(approximate ? "about " : "")\(Fmt.clock(close, calendar: calendar))" }
+        if isNight, let close = nightCloseAt, now < close { return "morning from \(approximate ? "about " : "")\(Fmt.clock(close, calendar: calendar))" }
         guard sinceKnown, let z = zone, let must = z.mustPoint else { return nil }
         let about = approximate ? "about " : ""
         switch z.kind {

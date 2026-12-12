@@ -93,6 +93,9 @@ struct RingPalette: Equatable {
     var bg: Color, track: Color, trackDone: Color, nap: Color, napNow: Color, lavender: Color, zone: Color, mint: Color
     var sunInk: Color, sunset: Color, knob: Color, text: Color, dim: Color, faint: Color, sand: Color, chipBg: Color
 
+    /// The zone bar's gradient: lavender to rose, in this palette's own tones.
+    var zoneBarColors: [Color] { [lavender.opacity(0.55), lavender.opacity(0.9), sunset.opacity(0.9)] }
+
     private static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
     }

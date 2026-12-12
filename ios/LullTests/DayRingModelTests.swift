@@ -116,4 +116,33 @@ import XCTest
         XCTAssertEqual(h.chip(now: now, calendar: cal), "morning from 6:30")
         XCTAssertEqual(h.chip(now: now, calendar: cal, approximate: true), "morning from about 6:30")
     }
+
+    func nightPlan() -> PlanDTO {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 0), latest: t(19, 20),
+                          gradient: Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "n1")
+        return PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(19, 0))
+    }
+
+    func testAwakeInTheNightStillShowsTheMorningWindowAndTheChip() {
+        let ev = [sleep("n1", t(19, 10), t(26, 0)), feed("nf", t(23, 52))]
+        let now = t(27, 0)   // awake at 3:00 AM
+        let h = HomeModel.make(events: ev, plan: nightPlan(), now: now, calendar: cal)
+        XCTAssertEqual(h.phase, .awake)
+        let m = DayRingModel.make(events: ev, plan: nightPlan(), now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(m.isNight)
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .wake, opens: t(30, 30), turns: t(30, 50), closes: t(31, 0))])
+        XCTAssertEqual(h.chip(now: now, calendar: cal), "morning from 6:30")
+    }
+
+    func testByNightAnOpenSleepJustAfterTheStartHasNoLabelButALaterOneDoes() {
+        let early = [sleep("n1", t(19, 5), nil)]
+        let m1 = DayRingModel.make(events: early, plan: nightPlan(), now: t(21, 0), calendar: cal,
+                                   home: HomeModel.make(events: early, plan: nightPlan(), now: t(21, 0), calendar: cal), feedPaused: false, planIsStale: false)
+        XCTAssertTrue(m1.isNight)
+        XCTAssertFalse(m1.labels.contains { $0.style == .open }, "it would touch the start anchor's time")
+        let later = [sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)]
+        let m2 = DayRingModel.make(events: later, plan: nightPlan(), now: t(26, 0), calendar: cal,
+                                   home: HomeModel.make(events: later, plan: nightPlan(), now: t(26, 0), calendar: cal), feedPaused: false, planIsStale: false)
+        XCTAssertTrue(m2.labels.contains { $0.style == .open })
+    }
 }

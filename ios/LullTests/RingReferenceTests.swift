@@ -48,6 +48,12 @@ import SwiftUI
                                gradient: Lull.Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "ns1")
         let np = PlanDTO(rows: [nightBed], dayStart: t(7, 5), createdAt: t(19, 0))
         out.append(Scene(name: "night", now: t(26, 14), events: [sleep("ns1", t(19, 10), t(23, 40)), sleep("ns2", t(24, 5), nil), bottle("nf", t(23, 52))], plan: np))
+        // two night cases the mock does not have: asleep from 7:05 PM with the ring starting at 7:00 PM, and awake at 3:00 AM
+        let early = PlanDTO(rows: [PlanRow(id: "nb2", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 0), latest: t(19, 20),
+                                           gradient: Lull.Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "es1")],
+                            dayStart: t(7, 5), createdAt: t(19, 0))
+        out.append(Scene(name: "night-start", now: t(21, 0), events: [sleep("es1", t(19, 5), nil)], plan: early))
+        out.append(Scene(name: "night-awake", now: t(27, 0), events: [sleep("ns1", t(19, 10), t(26, 0)), bottle("nf", t(23, 52))], plan: np))
         return out
     }
 
