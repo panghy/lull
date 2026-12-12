@@ -126,6 +126,11 @@ async function flushTrailing(familyId: string): Promise<void> {
   const entry = trailingPending.get(familyId);
   if (!entry) return;
   trailingPending.delete(familyId);
+  // Reserve the next coalesce window before awaiting the device query so a change arriving right
+  // at the window boundary queues behind this flush instead of sending a simultaneous push.
+  const atMs = getDeps().now().getTime();
+  pruneCoalesceMaps(atMs);
+  lastSentAt.set(familyId, atMs);
   await sendSyncPushNow(
     familyId,
     entry.allDevices

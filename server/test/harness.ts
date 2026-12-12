@@ -210,6 +210,12 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
   },
   { pattern: /^\/api\/device$/, params: [], load: () => import("@/app/api/device/route") },
   { pattern: /^\/api\/baby$/, params: [], load: () => import("@/app/api/baby/route") },
+  { pattern: /^\/api\/babies$/, params: [], load: () => import("@/app/api/babies/route") },
+  {
+    pattern: /^\/api\/babies\/([^/]+)$/,
+    params: ["id"],
+    load: () => import("@/app/api/babies/[id]/route"),
+  },
   { pattern: /^\/api\/events$/, params: [], load: () => import("@/app/api/events/route") },
   {
     pattern: /^\/api\/events\/([^/]+)$/,

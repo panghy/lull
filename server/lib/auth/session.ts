@@ -15,6 +15,8 @@ import { route, unauthorized } from "../http";
 export const DEVICE_TOKEN_PREFIX = "lull_dt_";
 /** Optional header naming the sending device (registered device id or APNs push token). */
 export const LULL_DEVICE_HEADER = "x-lull-device";
+/** Optional header selecting which baby a baby-scoped request targets. */
+export const LULL_BABY_HEADER = "x-lull-baby";
 const DEVICE_TOKEN_PATTERN = /^lull_dt_[A-Za-z0-9_-]{43}$/;
 const LAST_SEEN_STEP_MS = 3_600_000;
 
@@ -24,6 +26,8 @@ export interface Session {
   familyId: string;
   /** Value of `X-Lull-Device`, when present (registered device id or APNs push token). */
   deviceHeader?: string;
+  /** Value of `X-Lull-Baby`, when present (target baby UUID). */
+  babyHeader?: string;
 }
 
 export function newDeviceToken(): { token: string; tokenHash: string } {
@@ -66,11 +70,14 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
 
   const rawDeviceHeader = request.headers.get(LULL_DEVICE_HEADER)?.trim();
   const deviceHeader = rawDeviceHeader ? rawDeviceHeader.slice(0, 256) : undefined;
+  const rawBabyHeader = request.headers.get(LULL_BABY_HEADER)?.trim();
+  const babyHeader = rawBabyHeader ? rawBabyHeader.slice(0, 128) : undefined;
   return {
     deviceId: row.deviceId,
     memberId: row.memberId,
     familyId: row.familyId,
     ...(deviceHeader ? { deviceHeader } : {}),
+    ...(babyHeader ? { babyHeader } : {}),
   };
 }
 
