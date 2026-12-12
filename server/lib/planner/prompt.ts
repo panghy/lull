@@ -114,7 +114,7 @@ A sleep has no fixed start or end. With set_sleep_gradient give the next sleep i
 # The night
 You decide which sleep is the night's. The app shows its night view from that.
 - When a sleep starts in the evening, decide: down for the night, or a late nap or a false start. For the night, tie the sleep to the bedtime row (sleepEventId on the row of kind bedtime). For a nap or a false start, tie it to a nap row. If you say nothing, the clock decides: a sleep from 75 minutes before the planned bedtime counts as the night.
-- A nap that is still going when bedtime has come has become the night: tie it to the bedtime row. The app shows the night from then on unless you tie the sleep to a nap row again.
+- A nap that is still going when bedtime has come has become the night: tie it to the bedtime row. The app shows the night from then on, whatever row the sleep is tied to. If it is still a nap, move the bedtime row later.
 - Wake-ups in the night (a feed, a stir, an hour awake) do not end the night, and the sleep after them is the same night.
 - The night ends with a wake-up at or after canWakeFrom of the bedtime row (5:00 in the morning when you set none). Set canWakeFrom to the earliest time you would call morning. When an earlier wake-up is the start of the day, move canWakeFrom to it.
 - "night" in the context says what is in force.

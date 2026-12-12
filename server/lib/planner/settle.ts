@@ -1,0 +1,101 @@
+/**
+ * The night between turns. The model's turns decide the night when they save a plan, but in
+ * an evening nothing may run for hours: the baby fell asleep at 5:40 PM, bedtime came at
+ * 7:15 PM, and the parent only opens the app at 10:20 PM. So the night is also decided when
+ * the app reads the plan, by the same rules and without a model call, and saved, so the
+ * turn of the morning's wake-up finds it.
+ */
+import { eq } from "drizzle-orm";
+
+import type { Db } from "../db/client";
+import { baby } from "../db/schema";
+
+import { loadContext, type PlanningContext } from "./context";
+import { emitPlanSaved } from "./hooks";
+import { decideNight, sameNight, type NightState } from "./night";
+import { insertPlan, latestPlanRow, toSavedPlan } from "./plans";
+import type { PlanRow } from "./types";
+
+/** The night as the stored plan has it. */
+function storedNight(plan: NonNullable<PlanningContext["plan"]>): NightState {
+  return { night: plan.night ?? null, ruledOut: plan.nightRuledOut ?? [] };
+}
+
+/**
+ * The night of the plan in force, brought up to the log and the clock, with no word of the
+ * model. Returns undefined when there is no plan, or the night has not changed.
+ */
+export function nightByTheClock(context: PlanningContext): NightState | undefined {
+  if (!context.plan) return undefined;
+  const before = storedNight(context.plan);
+  const rows = context.plan.rows as PlanRow[];
+  const after = decideNight({
+    before,
+    sleeps: context.events.filter((row) => row.type === "sleep"),
+    rowsBefore: rows,
+    rows,
+    modelTies: new Map(),
+    now: context.now,
+    timeZone: context.timeZone,
+  });
+  return sameNight(after.night, before.night) ? undefined : after;
+}
+
+/**
+ * For a read of the plan: the context with the night as it is now. When the night has
+ * changed, the plan in force is saved again with it (the same rows under a new id, as a turn
+ * does when only the night changes).
+ *
+ * Nothing is saved while a planner call is running: that call decides the night itself, and
+ * a plan saved under it would make its plan lose and cost one more call. The answer has the
+ * night all the same.
+ */
+export async function settleNight(
+  db: Db,
+  familyId: string,
+  context: PlanningContext,
+): Promise<PlanningContext> {
+  const settled = nightByTheClock(context);
+  const inForce = context.plan;
+  if (!settled || !inForce) return context;
+  const { now } = context;
+  const answer = (): PlanningContext => ({
+    ...context,
+    plan: { ...inForce, night: settled.night, nightRuledOut: settled.ruledOut },
+  });
+  const leaseUntil = context.state?.leaseUntil;
+  if (leaseUntil && leaseUntil.getTime() > now.getTime()) return answer();
+
+  const saved = await db.transaction(async (tx) => {
+    // One step per baby with the save of a turn (see turn.ts).
+    await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, inForce.babyId))
+      .for("no key update");
+    const latest = await latestPlanRow(tx, inForce.babyId);
+    if (latest?.id !== inForce.id) return undefined;
+    return insertPlan(tx, {
+      babyId: inForce.babyId,
+      rows: inForce.rows as PlanRow[],
+      status: inForce.status,
+      note: inForce.note,
+      trigger: "night",
+      model: inForce.model,
+      reasoning: inForce.reasoning,
+      dayStart: inForce.dayStart,
+      night: settled.night,
+      nightRuledOut: settled.ruledOut,
+      createdAt: now,
+    });
+  });
+  // Another plan was saved in between: it has decided the night for itself.
+  if (!saved) return loadContext(db, familyId, now);
+
+  await emitPlanSaved({
+    plan: await toSavedPlan(db, saved, familyId, now),
+    previousPlanId: inForce.id,
+    reason: { kind: "night" },
+  });
+  return { ...context, plan: saved };
+}

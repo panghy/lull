@@ -129,10 +129,12 @@ export function eventsOf(draft: TurnDraft): EventRow[] {
  */
 function shownTimeNote(draft: TurnDraft, onlyFor?: string): string | undefined {
   const now = draft.context.now.getTime();
+  // The next sleep as the app picks it: the first sleep row that is not over, which is one
+  // whose mustDownBy (or latest) is still ahead, or whose likely is.
+  const ahead = (row: PlanRow) =>
+    Date.parse(row.gradient?.mustDownBy ?? row.latest) > now || Date.parse(row.likely) > now;
   const next = (draft.rows ?? [])
-    .filter(
-      (row) => row.kind !== "dream_feed" && !row.sleepEventId && Date.parse(row.latest) >= now,
-    )
+    .filter((row) => row.kind !== "dream_feed" && !row.sleepEventId && ahead(row))
     .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely))[0];
   const ideal = next?.gradient?.idealDown;
   if (!next || !ideal || (onlyFor !== undefined && next.id !== onlyFor)) return undefined;

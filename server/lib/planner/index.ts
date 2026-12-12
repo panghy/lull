@@ -38,6 +38,7 @@ import {
   saveStatus,
 } from "./state";
 import { nightCloseTime, type Night } from "./night";
+import { nightByTheClock, settleNight } from "./settle";
 import { isNightSleep } from "./summaries";
 import {
   prepare,
@@ -285,7 +286,11 @@ const RECENT_MS = 20 * 60_000;
 /** A wake-up this close before the end of the night may be the start of the day. */
 const EARLY_WAKE_HINT_MS = 3 * 3_600_000;
 
-/** One changed event in words for the model. */
+/**
+ * One changed event in words for the model. `night` is the night of the plan in force;
+ * `byTheClock` is that night brought up to the log as this event has left it, for a night
+ * nobody looked at while it went on.
+ */
 function triggerLine(
   change: ChangedEvent,
   rows: PlanRow[] | null,
@@ -293,6 +298,7 @@ function triggerLine(
   timeZone: string,
   now: Date,
   night: Night | null,
+  byTheClock: Night | null = night,
 ): string {
   const { event: row } = change;
   const at = (time: Date) => clock(time, timeZone);
@@ -319,14 +325,18 @@ function triggerLine(
       }
       const length = minutesBetween(row.startAt, row.endAt);
       // A sleep of the open night: the wake-up is the morning's from the night's close time.
-      const ofTheNight =
-        night !== null &&
-        night.endedAt === undefined &&
-        row.startAt.getTime() >= Date.parse(night.startedAt);
-      const closeAt = ofTheNight ? nightCloseTime(night, rows, null, timeZone) : null;
+      // The night may be open by the clock only: nobody looked since this sleep began.
+      const start = row.startAt.getTime();
+      const openNight = [night, byTheClock].find(
+        (known) => known && known.endedAt === undefined && start >= Date.parse(known.startedAt),
+      );
+      const closeAt = openNight ? nightCloseTime(openNight, rows, null, timeZone) : null;
+      // Or this very wake-up has ended such a night.
+      const endedTheNight = byTheClock?.endedAt === row.endAt.toISOString();
       const morning = closeAt
         ? row.endAt.getTime() >= closeAt.getTime()
-        : isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone);
+        : endedTheNight ||
+          (isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone));
       const early =
         closeAt !== null &&
         !morning &&
@@ -388,8 +398,10 @@ async function eventTurn(
   const { context } = prepared;
   const sleeps = context.events.filter((row) => row.type === "sleep");
   const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
+  const night = context.plan?.night ?? null;
+  const byTheClock = nightByTheClock(context)?.night ?? night;
   const lines = changes.map((change) =>
-    triggerLine(change, rows, sleeps, context.timeZone, context.now, context.plan?.night ?? null),
+    triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
   );
   const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");
   return runTurn(prepared, {
@@ -531,7 +543,8 @@ export async function currentUpdate(familyId: string) {
   if (dueAt && dueAt.getTime() <= context.now.getTime()) {
     if (await runPendingReplan(familyId)) context = await loadContext(db, familyId, now());
   }
-  return updateJson(context);
+  // The night does not wait for a turn: it opens and closes by the clock on a read too.
+  return updateJson(await settleNight(db, familyId, context));
 }
 
 /* ---- Chat --------------------------------------------------------------------------------- */
