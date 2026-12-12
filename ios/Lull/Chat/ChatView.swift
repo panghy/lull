@@ -62,12 +62,7 @@ struct ChatView: View {
             input = d; store.chatDraft = nil; focused = true
         }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
-        .onChange(of: tabActive) { _, active in
-            ChatModel.shared.setShowing(active)
-            if active { Task { await store.refreshChat() } }
-        }
-        .onAppear { ChatModel.shared.setShowing(tabActive) }
-        .onDisappear { ChatModel.shared.setShowing(false) }
+        .onChange(of: tabActive) { _, active in if active { Task { await store.refreshChat() } } }
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
