@@ -93,31 +93,53 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
 
+    // MARK: The model picker
+
+    @MainActor func testTheModelPickerSearchesChoosesAndSaves() {
+        let app = launch()
+        tap(app, "tab.settings")
+        app.buttons["modelPicker"].tap()
+        XCTAssertTrue(app.buttons["model.anthropic/claude-sonnet-5.5"].waitForExistence(timeout: 8), "Recommended on top")
+        XCTAssertTrue(app.staticTexts["Recommended"].exists && app.staticTexts["All models"].exists)
+        let search = app.searchFields.firstMatch
+        search.tap(); search.typeText("llama")
+        XCTAssertTrue(app.buttons["model.meta-llama/llama-4-70b"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["model.anthropic/claude-sonnet-5.5"].exists, "filtered as you type")
+        XCTAssertTrue(app.staticTexts["Meta · $0.60 / $0.60 per 1M"].exists, "name, provider and a rough cost")
+        app.buttons["model.meta-llama/llama-4-70b"].tap()
+        XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Llama 4 70B"].exists || app.buttons["modelPicker"].label.contains("meta-llama/llama-4-70b") || app.buttons["modelPicker"].label.contains("Llama"), "the row shows the choice")
+    }
+
+    @MainActor func testOfflineThePickerShowsOnlyTheRecommendedModels() {
+        let app = launch(extra: ["LULL_MISSING_ROUTES": "models"])
+        tap(app, "tab.settings")
+        app.buttons["modelPicker"].tap()
+        XCTAssertTrue(app.buttons["model.google/gemini-3-flash"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["All models"].exists, "no full list without the route")
+    }
+
     // MARK: Settings is never a dead end
 
-    /// Focus a Settings field, dismiss the keyboard each way, go Home.
+    /// Settings has no inline text field now (the model search and the key card are sheets), but the page must never be a dead end:
+    /// type in the model search, close it, check the title and the bar, go Home.
     @MainActor func testSettingsFieldKeyboardAndTabBar() {
         let app = launch()
         tap(app, "tab.settings")
-        let field = app.textFields["customModelField"]
-        for _ in 0..<4 where !field.exists { app.swipeUp() }
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        field.tap(); field.typeText("abc")
+        app.buttons["modelPicker"].tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap(); search.typeText("abc")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        // The Done button above the keyboard dismisses, and the bar comes back.
-        tap(app, "keyboardDone")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Done did not dismiss")
-        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 5) && app.buttons["tab.home"].isHittable, "tab bar did not come back")
-        // Return dismisses.
-        field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        app.keyboards.buttons["Done"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "Return did not dismiss")
-        // A scroll dismisses.
-        field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        app.swipeDown()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "scroll did not dismiss")
+        app.keyboards.buttons["Search"].tap()   // the keyboard's own key closes it
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard goes")
+        app.buttons["Close"].firstMatch.tap()     // the search field's own close button, then the sheet's Cancel
+        tap(app, "modelPickerCancel")
+        XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5), "back on Settings")
+        let homeTab = app.buttons["tab.home"]
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
+        let hittable = NSPredicate(format: "isHittable == true")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: homeTab)], timeout: 8), .completed, "tab bar is back")
         // The title stays below the status bar, and the bar takes us Home.
         let title = app.navigationBars["Settings"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))

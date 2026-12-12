@@ -116,6 +116,7 @@ app out and nothing is retried in a loop.
 | `POST /questions/{id}/answers` | `{ answers: [{ itemId, option?, text?, skipped }] }` | `ChatTurn` |
 | `GET /settings` | – | `Settings` |
 | `PATCH /settings` | `{ model?, reasoning? }` | `Settings` |
+| `GET /models` | `?q=` (optional) | `{ models: [{ id, name, provider, contextLength?, promptUsdPerMillion?, completionUsdPerMillion?, recommended }] }`: every model that can call tools, the recommended three first. The app fetches the whole list once when the picker opens and filters it on the phone (every word of the search in the id, name or provider); a 404 (older server) or no connection shows only `settings.shortlist`. `PATCH /settings` accepts any id of that list; `400 model_without_tools` and `400 unknown_model` show the server's words. `Settings.modelListed` false means OpenRouter dropped the model in use ("no longer offered"); absent means unknown. |
 | `PUT /settings/key` | `{ key }` | `Settings` |
 | `GET /debug/calls` | – | `DebugCall[]` (last 50) |
 | `POST /onboarding/questions` | `{}` | `{ question: Question }`: one set of 3 to 6 items (`id`, `text`, `options[]`, `allowText`) the model writes for this baby, `expiresAt` = `askedAt` + 24 h. A second call while the set is open returns the same set. 409 `no_key`, `tools_missing` (no `ask_question@1` in the manifest) or `no_birth_date`; 503 `model_unavailable`. |

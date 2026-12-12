@@ -558,6 +558,24 @@ final class MockAPIClient: APIClient {
                                 ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
     }
     func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
+    private(set) var modelRequests = 0
+    func models(query: String?) async throws -> [ModelInfo] {
+        try check(); try gate("models"); try missing("models")
+        modelRequests += 1
+        func m(_ id: String, _ name: String, _ p: String, _ a: Double?, _ b: Double?, rec: Bool = false) -> ModelInfo {
+            ModelInfo(id: id, name: name, provider: p, contextLength: 200_000, promptUsdPerMillion: a, completionUsdPerMillion: b, recommended: rec)
+        }
+        let all = [m("anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5", "Anthropic", 3, 15, rec: true),
+                   m("google/gemini-3-flash", "Gemini 3 Flash", "Google", 0.15, 0.6, rec: true),
+                   m("openai/gpt-5-mini", "GPT-5 mini", "OpenAI", 0.25, 2, rec: true),
+                   m("anthropic/claude-haiku-5", "Claude Haiku 5", "Anthropic", 0.8, 4),
+                   m("meta-llama/llama-4-70b", "Llama 4 70B", "Meta", 0.6, 0.6),
+                   m("mistralai/mistral-large", "Mistral Large", "Mistral", 2, 6),
+                   m("deepseek/deepseek-v4", "DeepSeek V4", "DeepSeek", 0.3, 1.1),
+                   m("x/free-model", "Free Model", "X", 0, 0)]
+        let words = (query ?? "").lowercased().split(separator: " ").map(String.init)
+        return all.filter { i in words.allSatisfy { (i.id + " " + i.name + " " + i.provider).lowercased().contains($0) } }
+    }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         if let onSettings { await onSettings() }
         try gate("settings"); try missing("settings")

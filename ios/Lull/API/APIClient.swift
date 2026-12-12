@@ -73,6 +73,8 @@ protocol APIClient: AnyObject {
     func sendChat(_ text: String) async throws -> ChatTurn
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn
     func settings() async throws -> SettingsDTO
+    /// Every model that can call tools, the recommended ones first. `query` narrows it on the server (the app filters on the phone).
+    func models(query: String?) async throws -> [ModelInfo]
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO
     func setKey(_ key: String) async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
@@ -191,6 +193,11 @@ final class HTTPAPIClient: APIClient {
         try await send("POST", "questions/\(id)/answers", ["answers": answers], timeout: Self.modelCallTimeout)
     }
     func settings() async throws -> SettingsDTO { try await get("settings") }
+    func models(query: String?) async throws -> [ModelInfo] {
+        let q = (query ?? "").trimmingCharacters(in: .whitespaces)
+        let r: ModelsResponse = try await get("models", query: q.isEmpty ? [] : [URLQueryItem(name: "q", value: q)])
+        return r.models
+    }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         var body: [String: String] = [:]
         if let model { body["model"] = model }
