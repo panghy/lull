@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { baby, event, family, profileFact } from "../db/schema";
 import { openQuestion, questionJson, type QuestionRow } from "../questions";
 import type { EventRow } from "../serialize";
+import { pronounForms } from "../pronoun";
 import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
@@ -159,7 +160,7 @@ export function rowsForModel(rows: PlanRow[], timeZone: string) {
 
 /**
  * What the model reads about this baby and this moment, as one JSON document. Age comes
- * first on purpose: the prompt tells the model to plan for the baby he is today.
+ * first on purpose: the prompt tells the model to plan for the baby of today.
  */
 export function contextForModel(context: PlanningContext): Record<string, unknown> {
   const { timeZone, now, day } = context;
@@ -177,6 +178,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     timeZone,
     baby: {
       name: context.baby.name,
+      // Not chosen yet reads as "they", as in the system prompt.
+      pronoun: pronounForms(context.baby.pronoun).subject,
       birthDate: context.baby.birthDate,
       ...(context.baby.dueDate ? { dueDate: context.baby.dueDate } : {}),
       ...(context.age

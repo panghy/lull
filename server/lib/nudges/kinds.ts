@@ -4,6 +4,7 @@
  */
 import type { NudgeKind } from "../db/schema";
 import type { GradientPoint } from "../planner";
+import { babyWords, capitalize, type BabyNaming } from "../pronoun";
 
 export const NUDGE_KINDS = [
   "must_put_down",
@@ -113,22 +114,37 @@ export function clock(at: Date, timeZone: string): string {
   return `${part("hour")}:${part("minute")}`;
 }
 
-/** The alert of a nudge that fires at `at`. */
+/** A longer name would push the time out of an alert's title: the pronoun stands in. */
+const MAX_NAME_IN_ALERT = 20;
+
+/**
+ * The alert of a nudge that fires at `at`. It leads with the baby's name: "Put Milo down
+ * now", "Wake Milo by 4:00". A baby without a name gets the pronoun ("Wake her by 4:00"),
+ * and a pronoun that is not chosen reads as "they".
+ */
 export function nudgeCopy(
   kind: NudgeKind,
   at: Date,
   timeZone: string,
+  who: BabyNaming,
 ): { title: string; body: string } {
+  const baby = babyWords(who, { maxNameLength: MAX_NAME_IN_ALERT });
   switch (kind) {
     case "must_put_down":
-      return { title: "Put him down now", body: "He is past the ideal window." };
+      return {
+        title: `Put ${baby.nameOrObject} down now`,
+        body: `${capitalize(baby.nameOrSubject)} ${baby.nameIs} past the ideal window.`,
+      };
     case "should_wake":
       return {
-        title: `Wake him by ${clock(at, timeZone)}`,
+        title: `Wake ${baby.nameOrObject} by ${clock(at, timeZone)}`,
         body: "This protects the next nap and bedtime.",
       };
     case "must_wake":
-      return { title: "Wake him now", body: "Lights up, sleep sack off, diaper, talk." };
+      return {
+        title: `Wake ${baby.nameOrObject} now`,
+        body: "Lights up, sleep sack off, diaper, talk.",
+      };
     case "dream_feed":
       return { title: "Dream feed window", body: "Time for the dream feed?" };
   }

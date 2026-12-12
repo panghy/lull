@@ -6,12 +6,16 @@
  *    foreign keys, so deleting the family row deletes the account. `test/schema.test.ts`
  *    fails for a table that does not.
  * 2. Small closed sets (status, kind, source) are `text` columns typed with a union here and
- *    checked at the API boundary, so a new value needs no migration.
+ *    checked at the API boundary, so a new value needs no migration. One exception:
+ *    `baby.pronoun` also has a CHECK in the database, because every text about the baby is
+ *    written from it.
  * 3. After a change run `pnpm db:generate` and commit the new file in `drizzle/`.
  */
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   date,
   index,
   integer,
@@ -24,6 +28,8 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+
+import type { Pronoun } from "../pronoun";
 
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
 export type DevicePlatform = "iphone" | "watch";
@@ -123,12 +129,17 @@ export const baby = pgTable(
       .references(() => family.id, { onDelete: "cascade" }),
     /** Null until onboarding fills the profile in. */
     name: text("name"),
+    /** "he", "she" or "they". Null: the parent has not chosen yet, and texts say "they". */
+    pronoun: text("pronoun").$type<Pronoun>(),
     birthDate: date("birth_date", { mode: "string" }),
     dueDate: date("due_date", { mode: "string" }),
     feedingTypes: jsonb("feeding_types").$type<FeedingType[]>().notNull().default([]),
     createdAt: createdAt(),
   },
-  (t) => [index("baby_family_idx").on(t.familyId)],
+  (t) => [
+    index("baby_family_idx").on(t.familyId),
+    check("baby_pronoun_check", sql`${t.pronoun} IN ('he', 'she', 'they')`),
+  ],
 );
 
 export const importJob = pgTable(

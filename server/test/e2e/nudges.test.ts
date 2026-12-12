@@ -66,13 +66,14 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     fakePlanner.onReplan = () => nudges.note("planner: replan called");
   });
 
-  /** A signed-in parent whose phone is registered for pushes. */
+  /** A signed-in parent whose phone is registered for pushes, and who calls the baby "he". */
   async function parent(body: Record<string, unknown> = {}) {
     const session = await ctx.signIn("apple-sub-1", body);
     await request("PATCH", "/api/device", {
       token: session.token,
       body: { apnsToken: APNS_TOKEN },
     });
+    await request("PATCH", "/api/baby", { token: session.token, body: { pronoun: "he" } });
     return {
       token: session.token as string,
       familyId: session.family.id as string,

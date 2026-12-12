@@ -19,7 +19,12 @@ export const prdDay: LiveScenario = {
   name: "prd-day",
   plannedSteps: 14,
   timeZone: TIME_ZONE,
-  baby: { name: "Milo", birthDate: "2026-09-01", feedingTypes: ["breast", "formula"] },
+  baby: {
+    name: "Milo",
+    pronoun: "he",
+    birthDate: "2026-09-01",
+    feedingTypes: ["breast", "formula"],
+  },
   facts: {
     usual_wake_time: "6:30 to 7:00",
     target_bedtime: "19:15",

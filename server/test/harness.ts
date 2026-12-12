@@ -360,6 +360,10 @@ export interface ReadyOptions {
   toolManifest?: string[];
   /** Default: a key is saved. */
   key?: boolean;
+  /** Default: "Milo". Null: the baby has no name yet. */
+  name?: string | null;
+  /** What the parent chose in onboarding. Default: "he". Null: not chosen yet. */
+  pronoun?: "he" | "she" | "they" | null;
 }
 
 export interface ApiTestContext {
@@ -444,7 +448,8 @@ export function setupApi(): ApiTestContext {
       const baby = await request("PATCH", "/api/baby", {
         token: session.token,
         body: {
-          name: "Milo",
+          ...(options.name === null ? {} : { name: options.name ?? "Milo" }),
+          ...(options.pronoun === null ? {} : { pronoun: options.pronoun ?? "he" }),
           birthDate: options.birthDate ?? "2026-09-01",
           ...(options.dueDate ? { dueDate: options.dueDate } : {}),
           feedingTypes: ["breast", "formula"],

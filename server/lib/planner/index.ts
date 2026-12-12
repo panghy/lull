@@ -657,7 +657,11 @@ export async function answerQuestion(
                 kind: "model_text" as const,
                 visible: true,
                 content: {
-                  text: doctorLine(said, prepared.context.age?.ageDays ?? null),
+                  text: doctorLine(
+                    said,
+                    prepared.context.age?.ageDays ?? null,
+                    prepared.context.baby,
+                  ),
                   safety: "doctor",
                   byServer: true,
                 },
