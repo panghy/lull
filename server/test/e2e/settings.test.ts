@@ -298,7 +298,57 @@ describe("settings", () => {
         model.id === "anthropic/claude-sonnet-5.5" ? { ...model, tools: false } : model,
       );
 
-      expect((await get(session.token)).body.model).toBe("google/gemini-3.8-flash");
+      const settings = (await get(session.token)).body;
+
+      expect(settings.model).toBe("google/gemini-3.8-flash");
+      // Review of #33, F2: nor is it among the recommended ones, where choosing it would be
+      // refused.
+      expect(settings.shortlist).toEqual(SHORTLIST.slice(1));
+      const chosen = await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
+      expect(chosen.status).toBe(400);
+      expect(chosen.body.error.code).toBe("model_without_tools");
+    });
+
+    it("takes the later version by its numbers: 5.10 comes after 5.6", async () => {
+      // Review of #33, F3.
+      const session = await ctx.signIn();
+      ctx.openrouter.models = [
+        ...without(...RECOMMENDED),
+        { id: "anthropic/claude-sonnet-5.6", name: "Anthropic: Claude Sonnet 5.6" },
+        { id: "anthropic/claude-sonnet-5.10", name: "Anthropic: Claude Sonnet 5.10" },
+        { id: "anthropic/claude-sonnet-5.4", name: "Anthropic: Claude Sonnet 5.4" },
+        // The same family counts before a higher number elsewhere.
+        { id: "anthropic/claude-opus-9", name: "Anthropic: Claude Opus 9" },
+      ];
+
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.10");
+    });
+
+    it("does not take a variant of the dropped model for the nearest one", async () => {
+      // "anthropic/claude-sonnet-5.5:thinking" only adds to the dropped id.
+      const session = await ctx.signIn();
+      const variant = {
+        id: "anthropic/claude-sonnet-5.5:thinking",
+        name: "Anthropic: Claude Sonnet 5.5 (thinking)",
+      };
+      const others = without(...RECOMMENDED);
+      ctx.openrouter.models = [
+        ...others,
+        variant,
+        { id: "anthropic/claude-sonnet-5.4", name: "Anthropic: Claude Sonnet 5.4" },
+        { id: "anthropic/claude-sonnet-5.6:beta", name: "Anthropic: Claude Sonnet 5.6 (beta)" },
+      ];
+
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.4");
+
+      // A variant is still better than another provider's model.
+      ctx.openrouter.models = [
+        ...others,
+        variant,
+        { id: "google/gemini-4-flash", name: "Google: Gemini 4 Flash" },
+      ];
+      await ctx.advance(25 * 3_600_000);
+      expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.5:thinking");
     });
 
     it("is the listed model most like a recommended one when all three are gone", async () => {
@@ -362,13 +412,75 @@ describe("settings", () => {
 
     it("does not touch the choice of a family that made one", async () => {
       const session = await ctx.signIn();
-      await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
-      ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+      await patch(session.token, { model: "google/gemini-3.8-flash" });
+      ctx.openrouter.models = without("google/gemini-3.8-flash");
       await ctx.advance(25 * 3_600_000);
 
       expect((await get(session.token)).body).toMatchObject({
-        model: "anthropic/claude-sonnet-5.5",
+        model: "google/gemini-3.8-flash",
         modelListed: false,
+      });
+    });
+
+    describe("sending the default back, as onboarding does", () => {
+      // Review of #33, F1. Onboarding sends settings.model together with the reasoning
+      // level. That is not a choice: the family must go on following the default.
+      const stored = async (familyId: string) =>
+        (await ctx.db.select().from(family).where(eq(family.id, familyId)))[0]!;
+
+      it("saves no model, so the family moves on when that model is dropped", async () => {
+        const session = await ctx.signIn();
+        const sent = await patch(session.token, {
+          model: "anthropic/claude-sonnet-5.5",
+          reasoning: "low",
+        });
+
+        expect(sent.status).toBe(200);
+        expect(sent.body).toMatchObject({ model: "anthropic/claude-sonnet-5.5", reasoning: "low" });
+        expect(await stored(session.family.id)).toMatchObject({
+          model: null,
+          reasoningLevel: "low",
+        });
+
+        ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+        await ctx.advance(25 * 3_600_000);
+        expect((await get(session.token)).body).toMatchObject({
+          model: "google/gemini-3.8-flash",
+          modelListed: true,
+          toolSupport: true,
+        });
+      });
+
+      it("saves nothing at all when only the default is sent", async () => {
+        const session = await ctx.signIn();
+
+        const sent = await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
+
+        expect(sent.status).toBe(200);
+        expect(sent.body.model).toBe("anthropic/claude-sonnet-5.5");
+        expect((await stored(session.family.id)).model).toBeNull();
+      });
+
+      it("holds for the default of the day, not for the first recommended model", async () => {
+        const session = await ctx.signIn();
+        ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+        expect((await get(session.token)).body.model).toBe("google/gemini-3.8-flash");
+
+        await patch(session.token, { model: "google/gemini-3.8-flash", reasoning: "high" });
+
+        expect((await stored(session.family.id)).model).toBeNull();
+      });
+
+      it("still saves another model, and the same model for a family that chose it", async () => {
+        const session = await ctx.signIn();
+        await patch(session.token, { model: "openai/gpt-6.1-sol" });
+        expect((await stored(session.family.id)).model).toBe("openai/gpt-6.1-sol");
+
+        // Now the default is sent: for this family it is a choice, a change of model.
+        await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
+        expect((await stored(session.family.id)).model).toBe("anthropic/claude-sonnet-5.5");
+        await patch(session.token, { model: "anthropic/claude-sonnet-5.5", reasoning: "low" });
+        expect((await stored(session.family.id)).model).toBe("anthropic/claude-sonnet-5.5");
       });
     });
 
