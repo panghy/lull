@@ -71,6 +71,7 @@ import UserNotifications
         XCTAssertEqual(bar.marks.map(\.label), ["asleep", "can wake", "should wake", "must wake"])
         XCTAssertEqual(bar.marks.map { Fmt.clock($0.time, calendar: cal) }, ["11:04", "12:05", "12:35", "1:10"])
         XCTAssertEqual(bar.timeLeft(now: t(11, 50)), "1 h 20 min left")
+        XCTAssertEqual(bar.accessibilityLabel(now: t(11, 50)), "Wake window, 1 h 20 min left", "the title is not shown, but VoiceOver names the window")
         XCTAssertEqual(bar.fraction(of: t(11, 50)), (46.0 * 60) / (126.0 * 60), accuracy: 0.001)
     }
 

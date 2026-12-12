@@ -14,14 +14,13 @@ struct ZoneBarView: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack {
-                Text(bar.title).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.textDim)
                 Spacer()
                 Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("zoneLeft")
             }
             GeometryReader { g in
                 let w = g.size.width
                 ZStack(alignment: .leading) {
-                    Capsule().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
+                    Rectangle().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
                     // ticks and labels share the same fixed places; the knob moves between them by time
                     ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in
@@ -50,6 +49,6 @@ struct ZoneBarView: View {
                 }
             }.frame(height: 40)
         }
-        .accessibilityElement(children: .combine).accessibilityIdentifier("zoneBar")
+        .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now)).accessibilityIdentifier("zoneBar")
     }
 }
