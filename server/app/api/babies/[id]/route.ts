@@ -2,6 +2,7 @@ import { babyPatchSchema, deleteBabyById, updateBabyById } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, parse, readJson } from "@/lib/http";
+import { scheduleSyncPush } from "@/lib/push/sync";
 import { babyJson } from "@/lib/serialize";
 
 type Params = { id: string };
@@ -9,7 +10,14 @@ type Params = { id: string };
 /** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or foreign. */
 export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
   const patch = parse(babyPatchSchema, await readJson(request));
-  return json({ baby: babyJson(await updateBabyById(db, session, params.id, patch, now)) });
+  const updated = await updateBabyById(db, session, params.id, patch, now);
+  scheduleSyncPush(session.familyId, {
+    excludeDevice: session.deviceHeader,
+    excludeDeviceId: session.deviceId,
+    babyIds: [updated.id],
+    babiesChanged: true,
+  });
+  return json({ baby: babyJson(updated) });
 });
 
 /**
@@ -18,6 +26,14 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
  * baby returns `204`.
  */
 export const DELETE = authedRoute<Params>(async (_request, { db, session }, params) => {
-  await deleteBabyById(db, session, params.id, getDeps().qstash);
+  const { deleted, id } = await deleteBabyById(db, session, params.id, getDeps().qstash);
+  if (deleted) {
+    scheduleSyncPush(session.familyId, {
+      excludeDevice: session.deviceHeader,
+      excludeDeviceId: session.deviceId,
+      babyIds: [id],
+      babiesChanged: true,
+    });
+  }
   return new Response(null, { status: 204 });
 });

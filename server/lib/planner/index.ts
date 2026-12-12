@@ -6,7 +6,7 @@
  */
 import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 
-import { babyNotFound, findBaby } from "../account";
+import { babyNotFound } from "../account";
 import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
 import { compactIfNeeded } from "../chat/compact";
 import { event } from "../db/schema";
@@ -182,10 +182,9 @@ const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">
 export async function replan(
   familyId: string,
   reason: ReplanReason,
-  babyId?: string,
+  babyId: string,
 ): Promise<ReplanResult> {
-  const targetBabyId = babyId ?? (await findBaby(getDeps().db, familyId)).id;
-  const result = await forcedReplan(familyId, targetBabyId, reason, undefined, { strict: false });
+  const result = await forcedReplan(familyId, babyId, reason, undefined, { strict: false });
   return { plan: result.plan, outcome: result.outcome };
 }
 
@@ -753,10 +752,9 @@ export async function planAfterEvents(
  * nothing when the baby is gone, the window is still open, a call is running, or nothing is
  * waiting.
  */
-export async function runPendingReplan(familyId: string, babyId?: string): Promise<boolean> {
+export async function runPendingReplan(familyId: string, babyId: string): Promise<boolean> {
   const { db, now, defer } = getDeps();
-  const targetBabyId = babyId ?? (await findBaby(db, familyId)).id;
-  const ready = await readiness(familyId, targetBabyId);
+  const ready = await readiness(familyId, babyId);
   if (!ready) return false;
   const resolvedBabyId = ready.babyId;
   const state = await readState(db, resolvedBabyId);
@@ -998,6 +996,7 @@ async function parentTurn(
       scheduleSyncPush(familyId, {
         excludeDevice: input.sourceDevice,
         excludeDeviceId: deviceId,
+        babyIds: [babyRow.id],
       });
     }
   }
@@ -1132,6 +1131,7 @@ export async function answerQuestion(
       scheduleSyncPush(familyId, {
         excludeDevice: sourceDevice,
         excludeDeviceId: deviceId,
+        babyIds: [babyId],
       });
     }
     return chatTurnJson(familyId, babyId, { rows, events: [] });

@@ -370,7 +370,7 @@ night: night mode is the app's own.
    2. It reads the log. A wake alert needs a sleep in progress; "put him down" needs none.
    3. It applies the no-nag rules below.
    4. For the three sleep points it **re-makes the plan first** (`replan(familyId, { kind:
-      "hard_limit", … })`), so the alert is right after hours without the app. If the new plan
+      "hard_limit", … }, babyId)`), so the alert is right after hours without the app. If the new plan
       keeps the time, the alert goes now. If it moves the point more than a minute later, no
       alert goes now: the nudge of the new time sends it, without another re-plan. If the
       point is gone, nothing is sent. If the planner fails, the alert goes with the stored
@@ -613,7 +613,7 @@ The code is [`lib/planner/night.ts`](lib/planner/night.ts) (the rules) and
 | More events within 20 s of that call | No call. They share one call when the 20 s are over. The answer carries the plan in force and `replanAt`. |
 | `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
 | `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it logged or deleted an event, moved one in time, changed its type, changed a status, or saved a fact about the day with a new value, and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A turn that only corrected the details of another event ("130 ml, not 120"), saved a fact with the value it had, or saved `question_preference`, gets none: it has answered already. A re-plan that was already waiting for an event stays scheduled. |
-| A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
+| A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … }, babyId)` before it sends the alert. |
 | The app reads the plan | No call. The night is brought up to the clock ("The night" above); when it changed, the plan in force is saved again with it, and the listeners of `onPlanSaved` hear it with the reason `night`. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
@@ -838,7 +838,7 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 ```ts
 import { replan, onPlanSaved } from "@/lib/planner";
 
-const { plan, outcome } = await replan(familyId, { kind: "hard_limit", rowId, point, at });
+const { plan, outcome } = await replan(familyId, { kind: "hard_limit", rowId, point, at }, babyId);
 onPlanSaved(({ plan, previousPlanId, reason }) => { … });
 ```
 

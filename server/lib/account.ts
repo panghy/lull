@@ -534,7 +534,7 @@ export async function deleteBabyById(
   session: Session,
   babyId: string,
   qstash?: QStashClient,
-): Promise<{ deleted: boolean }> {
+): Promise<{ deleted: boolean; id: string }> {
   const id = parseEventId(babyId);
   if (!id) throw badRequest("The baby id must be a UUID.");
 
@@ -582,7 +582,7 @@ export async function deleteBabyById(
       ),
     );
   }
-  return { deleted };
+  return { deleted, id };
 }
 
 /** Signs one device out. */

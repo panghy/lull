@@ -729,12 +729,16 @@ export class LiveRun {
     await this.goTo(at.toISOString());
     const row = input.row;
     await this.server(`${what} (${row.id}) at ${this.hhmm(at)}`, () =>
-      replan(this.familyId, {
-        kind: "hard_limit",
-        rowId: row.id,
-        point: input.point,
-        at: at.toISOString(),
-      }),
+      replan(
+        this.familyId,
+        {
+          kind: "hard_limit",
+          rowId: row.id,
+          point: input.point,
+          at: at.toISOString(),
+        },
+        this.babyId,
+      ),
     );
     return true;
   }
@@ -855,7 +859,7 @@ export class LiveRun {
     this.lastPlanSeq = plans.at(-1)?.seq ?? this.lastPlanSeq;
     const saved = plans.at(-1);
 
-    const context = await loadContext(db, this.familyId, this.ctx.now());
+    const context = await loadContext(db, this.familyId, this.ctx.now(), this.babyId);
     this.lastUpdate = updateJson(context);
     const open = context.day.openSleep;
     this.openSleep = open ? { id: open.id, startAt: open.startAt.toISOString() } : null;

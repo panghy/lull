@@ -51,19 +51,23 @@ describe("1: show_decision with values in an extra pair of quotes", () => {
     reason: "Last logged feed was 1:05 pm, so he is likely ready for a bottle.",
     deadline: at("22:50"),
   };
-  const hardLimit = (familyId: string) =>
-    replan(familyId, {
-      kind: "hard_limit",
-      rowId: "dream-feed",
-      point: "dream_feed",
-      at: utc("22:30"),
-    });
+  const hardLimit = (familyId: string, babyId: string) =>
+    replan(
+      familyId,
+      {
+        kind: "hard_limit",
+        rowId: "dream-feed",
+        point: "dream_feed",
+        at: utc("22:30"),
+      },
+      babyId,
+    );
 
   it("accepts the call the first time, without a repair turn", async () => {
     const session = await night();
     ctx.openrouter.script(calls(tool("show_decision", quoted)), say("The dream feed card is up."));
 
-    await hardLimit(session.family.id);
+    await hardLimit(session.family.id, session.baby.id);
 
     // After the plan of the evening: the card, then the model's closing words. No call to repair.
     expect(ctx.openrouter.chats).toHaveLength(3);
@@ -89,7 +93,7 @@ describe("1: show_decision with values in an extra pair of quotes", () => {
       say("The dream feed card is up."),
     );
 
-    await hardLimit(session.family.id);
+    await hardLimit(session.family.id, session.baby.id);
 
     expect(JSON.parse(ctx.openrouter.chats[2]!.last.content!)).toMatchObject({
       error: expect.stringContaining("recommended: Invalid option"),
@@ -111,7 +115,7 @@ describe("1: show_decision with values in an extra pair of quotes", () => {
       say("Up."),
     );
 
-    await hardLimit(session.family.id);
+    await hardLimit(session.family.id, session.baby.id);
 
     const [state] = await ctx.db.select().from(plannerState);
     expect((state!.decision as any).text).toBe('"Dream feed?"');

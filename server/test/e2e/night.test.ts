@@ -12,7 +12,7 @@
 import { asc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { family as familyTable, plannerState, plan as planTable } from "@/lib/db/schema";
+import { baby as babyTable, family as familyTable, plannerState, plan as planTable } from "@/lib/db/schema";
 import { onPlanSaved } from "@/lib/planner";
 import { loadContext } from "@/lib/planner/context";
 import { settleNight } from "@/lib/planner/settle";
@@ -554,8 +554,9 @@ describe("plan.night", () => {
     it("does not save over a plan that another request saved in between", async () => {
       const { token, night } = await asleepEarly();
       const [home] = await ctx.db.select().from(familyTable);
+      const [babyRow] = await ctx.db.select().from(babyTable);
       // This read has loaded the plan, and then a turn saves a newer one.
-      const read = await loadContext(ctx.db, home!.id, new Date(utc("22:20")));
+      const read = await loadContext(ctx.db, home!.id, new Date(utc("22:20")), babyRow!.id);
       ctx.setNow(utc("22:20"));
       ctx.openrouter.script(say("Still asleep."));
       const turn = await push(token, [event("stir", at("22:20"), { level: "stirring" })]);
@@ -801,7 +802,8 @@ describe("plan.night", () => {
       // A plan saved by the read now would make the turn's plan lose.
       const { token, night } = await asleepEarly();
       const [home] = await ctx.db.select().from(familyTable);
-      const read = await loadContext(ctx.db, home!.id, new Date(utc("22:20")));
+      const [babyRow] = await ctx.db.select().from(babyTable);
+      const read = await loadContext(ctx.db, home!.id, new Date(utc("22:20")), babyRow!.id);
       expect(read.state?.leaseUntil ?? null).toBeNull();
       await ctx.db.update(plannerState).set({ leaseUntil: new Date(utc("22:21")) });
       const before = await plans();

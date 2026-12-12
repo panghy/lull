@@ -9,16 +9,16 @@
  * QStash is not the source of truth. The `nudge` row is: a message that arrives for a row
  * that is no longer `pending` does nothing, so a cancel that fails is harmless.
  */
-import { and, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 
 import type { ApnsClient } from "../push/apns";
 import type { Db, Tx } from "../db/client";
 import { baby, family, nudge, plan } from "../db/schema";
 import { getDeps, type Deps } from "../deps";
-import type { BabyNaming } from "../pronoun";
+import { visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import type { QStashClient } from "../qstash";
 
-import { KIND_RULES, nudgeCopy } from "./kinds";
+import { KIND_RULES, MAX_NAME_IN_ALERT, nudgeCopy } from "./kinds";
 import {
   matchingPoint,
   planPoints,
@@ -84,10 +84,15 @@ export async function latestPlan(db: Db | Tx, babyId: string): Promise<PlanRecor
   return row;
 }
 
+function usableAlertName(name: string | null): string | null {
+  const written = writtenName(name);
+  return written !== "" && visibleLength(written) <= MAX_NAME_IN_ALERT ? written : null;
+}
+
 export async function familyOfBaby(
   db: Db | Tx,
   babyId: string,
-): Promise<({ familyId: string; timeZone: string } & BabyNaming) | undefined> {
+): Promise<({ familyId: string; timeZone: string; alertPrefix?: string } & BabyNaming) | undefined> {
   const [row] = await db
     .select({
       familyId: family.id,
@@ -99,7 +104,27 @@ export async function familyOfBaby(
     .innerJoin(family, eq(family.id, baby.familyId))
     .where(eq(baby.id, babyId))
     .limit(1);
-  return row;
+  if (!row) return undefined;
+
+  const siblings = await db
+    .select({ id: baby.id, name: baby.name })
+    .from(baby)
+    .where(eq(baby.familyId, row.familyId))
+    .orderBy(asc(baby.createdAt), asc(baby.id));
+  if (siblings.length < 2) return row;
+
+  const ownName = usableAlertName(row.name);
+  if (ownName) return { ...row, alertPrefix: ownName };
+
+  let unnamedOrdinal = 0;
+  for (const sibling of siblings) {
+    if (usableAlertName(sibling.name) === null) unnamedOrdinal += 1;
+    if (sibling.id === babyId) break;
+  }
+  return {
+    ...row,
+    alertPrefix: unnamedOrdinal <= 1 ? "Baby" : `Baby ${unnamedOrdinal}`,
+  };
 }
 
 export interface SyncResult {
@@ -235,7 +260,9 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         }
         continue;
       }
-      const copy = nudgeCopy(point.kind, point.at, home.timeZone, home);
+      const copy = nudgeCopy(point.kind, point.at, home.timeZone, home, {
+        alertPrefix: home.alertPrefix,
+      });
       const [row] = await tx
         .insert(nudge)
         .values({
@@ -380,7 +407,7 @@ export async function publishNudges(
       try {
         const messageId = await services.qstash.publish({
           url: services.jobUrl,
-          body: JSON.stringify({ nudgeId: row.id }),
+          body: JSON.stringify({ nudgeId: row.id, babyId: row.babyId }),
           notBefore: row.fireAt,
           deduplicationId: again ? `nudge-${row.id}-${again.getTime()}` : `nudge-${row.id}`,
         });

@@ -5,7 +5,7 @@ import { HttpError, json, parse, route } from "@/lib/http";
 import { fireNudge } from "@/lib/nudges/fire";
 import { nudgeServices } from "@/lib/nudges/sync";
 
-const bodySchema = z.object({ nudgeId: z.uuid() });
+const bodySchema = z.object({ nudgeId: z.uuid(), babyId: z.uuid().optional() });
 
 /**
  * Seconds Vercel lets this route run. A hard-limit job waits for a re-plan, which the planner
@@ -42,9 +42,9 @@ export const POST = route(async (request) => {
   } catch {
     parsed = undefined;
   }
-  const { nudgeId } = parse(bodySchema, parsed);
+  const { nudgeId, babyId } = parse(bodySchema, parsed);
 
-  const result = await fireNudge(nudgeId.toLowerCase());
+  const result = await fireNudge(nudgeId.toLowerCase(), babyId?.toLowerCase());
   const again = result.outcome === "retry" || result.outcome === "busy";
   return json(result, again ? 503 : 200);
 });

@@ -115,37 +115,47 @@ export function clock(at: Date, timeZone: string): string {
 }
 
 /** A longer name would push the time out of an alert's title: the pronoun stands in. */
-const MAX_NAME_IN_ALERT = 20;
+export const MAX_NAME_IN_ALERT = 20;
 
 /**
- * The alert of a nudge that fires at `at`. It leads with the baby's name: "Put Milo down
- * now", "Wake Milo by 4:00". A baby without a name gets the pronoun ("Wake her by 4:00"),
- * and a pronoun that is not chosen reads as "they".
+ * The alert of a nudge that fires at `at`. For a single-baby family it leads with the baby's
+ * name ("Put Milo down now", "Wake Milo by 4:00"), or the pronoun when there is no name. When
+ * `alertPrefix` is supplied (2+ babies), the title leads with `"<prefix>: "` so the parent sees
+ * which baby the alert is about at a glance ("Mia: Wake her by 4:00", "Mia: Dream feed").
  */
 export function nudgeCopy(
   kind: NudgeKind,
   at: Date,
   timeZone: string,
   who: BabyNaming,
+  options: { alertPrefix?: string } = {},
 ): { title: string; body: string } {
   const baby = babyWords(who, { maxNameLength: MAX_NAME_IN_ALERT });
+  const prefix = options.alertPrefix;
   switch (kind) {
     case "must_put_down":
       return {
-        title: `Put ${baby.nameOrObject} down now`,
+        title: prefix
+          ? `${prefix}: Put ${baby.object} down now`
+          : `Put ${baby.nameOrObject} down now`,
         body: `${capitalize(baby.nameOrSubject)} ${baby.nameIs} past the ideal window.`,
       };
     case "should_wake":
       return {
-        title: `Wake ${baby.nameOrObject} by ${clock(at, timeZone)}`,
+        title: prefix
+          ? `${prefix}: Wake ${baby.object} by ${clock(at, timeZone)}`
+          : `Wake ${baby.nameOrObject} by ${clock(at, timeZone)}`,
         body: "This protects the next nap and bedtime.",
       };
     case "must_wake":
       return {
-        title: `Wake ${baby.nameOrObject} now`,
+        title: prefix ? `${prefix}: Wake ${baby.object} now` : `Wake ${baby.nameOrObject} now`,
         body: "Lights up, sleep sack off, diaper, talk.",
       };
     case "dream_feed":
-      return { title: "Dream feed window", body: "Time for the dream feed?" };
+      return {
+        title: prefix ? `${prefix}: Dream feed` : "Dream feed window",
+        body: "Time for the dream feed?",
+      };
   }
 }

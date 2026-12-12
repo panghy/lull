@@ -200,6 +200,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
             "thread-id": "lull",
             "content-available": 1,
           },
+          babyId,
           decisionId: "nap-2:must_down_by",
           kind: "must_put_down",
         },

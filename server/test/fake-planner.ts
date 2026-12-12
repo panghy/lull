@@ -132,7 +132,11 @@ export async function savePlan(
   return saved;
 }
 
-export async function replan(familyId: string, reason: ReplanReason): Promise<ReplanResult> {
+export async function replan(
+  familyId: string,
+  reason: ReplanReason,
+  _babyId?: string,
+): Promise<ReplanResult> {
   fakePlanner.replans.push({ familyId, reason, at: getDeps().now().toISOString() });
   fakePlanner.onReplan?.();
   const next = fakePlanner.script.shift();
