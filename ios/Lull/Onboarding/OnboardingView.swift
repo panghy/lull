@@ -198,17 +198,25 @@ private struct KeyStep: View {
 
 private struct ModelStep: View {
     @Bindable var model: OnboardingModel
+    @State private var showPicker = false
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             StepTitle(title: "Model and thinking", subtitle: "You can change both later in Settings.")
             if let credit = model.settings?.creditLeftUsd {
                 Text(String(format: "Credit left on the key: $%.2f", credit)).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             }
-            Field {
-                Picker("Model", selection: Binding(get: { model.chosenModel ?? "" }, set: { model.chosenModel = $0 })) {
-                    ForEach(model.settings?.shortlist ?? []) { Text($0.name).tag($0.id) }
-                    if let m = model.chosenModel, !(model.settings?.shortlist.contains { $0.id == m } ?? false) { Text(m).tag(m) }
-                }.pickerStyle(.menu).accessibilityIdentifier("modelPicker")
+            Button { showPicker = true } label: {
+                Field {
+                    HStack {
+                        Text("Model").foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(model.settings?.shortlist.first(where: { $0.id == model.chosenModel })?.name ?? model.chosenModel ?? "Choose").foregroundStyle(Theme.textDim).lineLimit(1)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                    }
+                }
+            }.buttonStyle(.plain).accessibilityIdentifier("modelPicker")
+            .sheet(isPresented: $showPicker) {
+                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.chosenModel)) { id in model.chosenModel = id; model.toolWarning = false }
             }
             Text("How hard should it think?").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
             Picker("Reasoning", selection: $model.reasoning) {

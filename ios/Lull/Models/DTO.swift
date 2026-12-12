@@ -453,6 +453,42 @@ struct ModelChoice: Codable, Hashable, Identifiable {
     var name: String
 }
 
+/// One row of `GET /api/models`: a model that can call tools. Prices are USD per million tokens (0 is free, null is not known).
+struct ModelInfo: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var provider: String
+    var contextLength: Int?
+    var promptUsdPerMillion: Double?
+    var completionUsdPerMillion: Double?
+    var recommended: Bool
+
+    init(id: String, name: String, provider: String, contextLength: Int? = nil, promptUsdPerMillion: Double? = nil,
+         completionUsdPerMillion: Double? = nil, recommended: Bool = false) {
+        self.id = id; self.name = name; self.provider = provider; self.contextLength = contextLength
+        self.promptUsdPerMillion = promptUsdPerMillion; self.completionUsdPerMillion = completionUsdPerMillion; self.recommended = recommended
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = (try? c.decode(String.self, forKey: .name)) ?? id
+        provider = (try? c.decode(String.self, forKey: .provider)) ?? String(id.split(separator: "/").first ?? "")
+        contextLength = try? c.decodeIfPresent(Int.self, forKey: .contextLength)
+        promptUsdPerMillion = try? c.decodeIfPresent(Double.self, forKey: .promptUsdPerMillion)
+        completionUsdPerMillion = try? c.decodeIfPresent(Double.self, forKey: .completionUsdPerMillion)
+        recommended = (try? c.decodeIfPresent(Bool.self, forKey: .recommended)) ?? false
+    }
+}
+
+struct ModelsResponse: Decodable {
+    var models: [ModelInfo]
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        models = try c.decode([Lossy<ModelInfo>].self, forKey: .models).compactMap(\.value)
+    }
+    private enum CodingKeys: String, CodingKey { case models }
+}
+
 struct SettingsDTO: Codable, Hashable {
     var keyMasked: String?
     var creditLeftUsd: Double?
@@ -461,6 +497,15 @@ struct SettingsDTO: Codable, Hashable {
     var todayCostUsd: Double?
     var toolSupport: Bool?
     var shortlist: [ModelChoice]
+    /// true: OpenRouter lists the model; false: it dropped it; absent: the server does not know yet.
+    var modelListed: Bool?
+
+    /// What to tell the parent about the model in use, or nothing. A dropped model is not described as one that cannot call tools.
+    var modelNote: String? {
+        if modelListed == false { return "This model is no longer offered. Choose another one." }
+        if toolSupport == false { return "This model may not support tool calls. Plans can fail." }
+        return nil
+    }
 }
 
 struct DebugCall: Codable, Identifiable, Hashable {

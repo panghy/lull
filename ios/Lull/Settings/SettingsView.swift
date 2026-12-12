@@ -50,8 +50,13 @@ final class SettingsModel {
     func setModel(_ id: String) async {
         let id = id.trimmingCharacters(in: .whitespaces); guard !id.isEmpty else { return }
         let e = store.currentEpoch
-        do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s } }
-        catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
+        do { let s = try await api.updateSettings(model: id, reasoning: nil); if store.currentEpoch == e { settings = s; error = nil } }
+        catch {
+            if expired(error, epoch: e) { return }
+            if Self.notBuilt(error) { self.error = "Settings are not available yet." }
+            // a refusal says why in the server's words ("This model cannot call tools, so Lull cannot plan with it.")
+            else if case .server(let code, let body)? = error as? APIError, code == 400 || code == 422 { self.error = OnboardingModel.serverMessage(body) ?? "That model was not accepted." }
+        }
     }
     var pronounError: String?
     /// Changes the pronoun alone. A failure keeps the old choice.
@@ -140,7 +145,7 @@ struct SettingsView: View {
     @Bindable private var store = AppEnvironment.shared.store
     @State private var nightNow = NightModeState()
     @State private var showKeyCard = false
-    @State private var customModel = ""
+    @State private var showModelPicker = false
     @State private var confirmDelete = false
     enum Field { case model, key }
     @FocusState private var field: Field?
@@ -200,17 +205,17 @@ struct SettingsView: View {
                 }
                 Section("Model") {
                     if let s = model.settings {
-                        Picker("Model", selection: Binding(get: { s.model }, set: { v in Task { await model.setModel(v) } })) {
-                            ForEach(s.shortlist) { Text($0.name).tag($0.id) }
-                            if !s.shortlist.contains(where: { $0.id == s.model }) { Text(s.model).tag(s.model) }
+                        // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
+                        Button { showModelPicker = true } label: {
+                            HStack {
+                                Text("Model").foregroundStyle(Theme.text)
+                                Spacer()
+                                Text(s.shortlist.first(where: { $0.id == s.model })?.name ?? s.model).foregroundStyle(Theme.textDim).lineLimit(1)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                            }
                         }.accessibilityIdentifier("modelPicker")
-                        HStack {
-                            TextField("Any model id", text: $customModel).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .focused($field, equals: .model).submitLabel(.done).onSubmit { field = nil }.accessibilityIdentifier("customModelField")
-                            Button("Use") { Task { await model.setModel(customModel); customModel = "" } }.disabled(customModel.isEmpty)
-                        }
-                        if s.toolSupport == false {
-                            Label("This model may not support tool calls. Plans can fail.", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13))
+                        if let note = s.modelNote {
+                            Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
                         }
                         Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
                             ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
@@ -259,6 +264,11 @@ struct SettingsView: View {
             .scrollDismissesKeyboard(.interactively)
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { field = nil }.accessibilityIdentifier("keyboardDone") } }
             .sheet(isPresented: $showKeyCard) { keySheet }
+            .sheet(isPresented: $showModelPicker) {
+                ModelPickerView(model: ModelPickerModel(api: model.api, shortlist: model.settings?.shortlist ?? [], current: model.settings?.model)) { id in
+                    Task { await model.setModel(id) }
+                }
+            }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
