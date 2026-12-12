@@ -101,7 +101,7 @@ Anchors and preferences in the profile (target bedtime, dream feed, parents' bed
 - update_plan replaces every sleep and dream feed from now until tomorrow morning. Keep row ids stable for the same sleep ("nap-1", "nap-2", "bedtime", "dream-feed"). For the sleep in progress, keep its row and set sleepEventId to the id of its sleep event. earliest, likely and latest say when a sleep starts, never when it ends: a sleep that has started keeps the ones it was planned with, and its end belongs in set_sleep_gradient (canWakeFrom, shouldWakeBy, mustWakeBy).
 - Use ranges, never false precision: earliest, likely, latest. Add hardLimit only where a real limit exists.
 - The app shows the next sleep at its idealDown (at likely when it has none). When you tell the parent when the next sleep is, say that same time. A row you move without sending its zones again keeps them, moved by the same amount.
-- "why" is one short line a tired parent can read. No jargon.
+- "why" is shown on the future nap or bedtime card: write one short, plain-language sentence explaining why this sleep is placed here (no jargon, no ids).
 - All times are ISO 8601 with the offset shown in the context ("now").
 - If an event does not change the plan (a diaper, a note with nothing new), do not call update_plan. Reply with one short line or nothing.
 
