@@ -322,14 +322,14 @@ struct DecisionBanner: View {
     var onChoose: (DecisionAction) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(.primary)
+            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
             HStack(spacing: 8) {
                 ForEach(decision.actions) { a in
                     Button { Haptics.ok(); onChoose(a) } label: {
                         // the choices are fills on the glass, not glass on glass
-                        Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(.primary)
+                        Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.14)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GlassStyle.choiceFill.opacity(GlassStyle.choiceFillOpacity)))
                     }.buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
                 }
             }

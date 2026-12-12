@@ -163,7 +163,10 @@ enum Haptics {
 /// Glass is for the layer that floats over the content: the bottom bar and the +, the big action buttons, the decision banner, the Ask input.
 /// The ring, the zone bar, the status card, the timeline and the message bubbles stay opaque. Regular glass, never glass on glass.
 enum GlassStyle {
-    static var bannerTint: Color { Theme.sand.opacity(0.25) }
+    static var bannerTint: Color { Theme.sand.opacity(0.4) }
+    /// The choices on the banner: a dark fill (not glass), with the label in the tint's text colour.
+    static let choiceFill = Color.black
+    static let choiceFillOpacity = 0.45
     static let bannerCornerRadius: CGFloat = 24
     static let actionCornerRadius: CGFloat = 22
 }
