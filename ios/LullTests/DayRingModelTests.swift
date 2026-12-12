@@ -160,4 +160,18 @@ import XCTest
         let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
         XCTAssertEqual(m.windows.map(\.kind), [.wake], "a window that opens after the ring's end would clamp to a dot")
     }
+
+    func testTheNightRingEndsAtTheMorningWindowsEndWhenThatIsAfterSeven() {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 0), latest: t(19, 20),
+                          gradient: Gradient(canWakeFrom: t(31, 15), shouldWakeBy: t(31, 30), mustWakeBy: t(31, 45)), sleepEventId: "n1")
+        let p = PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(19, 0))
+        let ev = [sleep("n1", t(19, 10), nil)]
+        let now = t(23, 0)
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(m.end, t(31, 45), "not a fixed 7:00 AM")
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .wake, opens: t(31, 15), turns: t(31, 30), closes: t(31, 45))])
+        // a window that closes by seven keeps the ring's end at seven
+        XCTAssertEqual(ring(now: now, events: ev, plan: nightPlan()).end, t(31, 0))
+    }
 }

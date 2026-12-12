@@ -52,6 +52,10 @@ import SwiftUI
         let early = PlanDTO(rows: [PlanRow(id: "nb2", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 0), latest: t(19, 20),
                                            gradient: Lull.Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "es1")],
                             dayStart: t(7, 5), createdAt: t(19, 0))
+        let lateBed = PlanRow(id: "bl", kind: PlanKind.bedtime, earliest: t(19, 0), likely: t(19, 0), latest: t(19, 20),
+                              gradient: Lull.Gradient(canWakeFrom: t(31, 15), shouldWakeBy: t(31, 30), mustWakeBy: t(31, 45)), sleepEventId: "ls1")
+        out.append(Scene(name: "night-late-morning", now: t(23, 0), events: [sleep("ls1", t(19, 10), nil)],
+                         plan: PlanDTO(rows: [lateBed], dayStart: t(7, 5), createdAt: t(19, 0))))
         out.append(Scene(name: "night-start", now: t(21, 0), events: [sleep("es1", t(19, 5), nil)], plan: early))
         out.append(Scene(name: "night-awake", now: t(27, 0), events: [sleep("ns1", t(19, 10), t(26, 0)), bottle("nf", t(23, 52))], plan: np))
         return out

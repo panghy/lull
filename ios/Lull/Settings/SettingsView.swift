@@ -37,10 +37,10 @@ final class SettingsModel {
 
     /// The settings answer carries only the id of a model outside the shortlist: look its name up in the list (after a relaunch, or
     /// when another phone chose it). A miss is quiet: the row keeps the id.
-    private var resolving = false
+    @ObservationIgnored private var resolving: Set<String> = []   // ids being looked up now (not observed: no view reads it)
     func resolveModelName() async {
-        guard !resolving, let id = settings?.model, !(settings?.shortlist.contains { $0.id == id } ?? false), chosenNames[id] == nil else { return }
-        resolving = true; defer { resolving = false }
+        guard let id = settings?.model, !resolving.contains(id), !(settings?.shortlist.contains { $0.id == id } ?? false), chosenNames[id] == nil else { return }
+        resolving.insert(id); defer { resolving.remove(id) }
         guard let found = try? await api.models(query: id), let row = found.first(where: { $0.id == id }) else { return }
         chosenNames[id] = row.name
     }

@@ -219,7 +219,7 @@ struct DayRingGeometry: Equatable {
     }
 
     /// By day: from the plan's day start and bedtime, else the first wake today (or 6:30) and 13 hours later.
-    /// At night: from the plan's bedtime (else 19:30) to the next 7:00.
+    /// At night: from the plan's bedtime (else 19:30) to the next 7:00 (or the end of the morning window, if later).
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> DayRingGeometry {
         let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
@@ -240,7 +240,10 @@ struct DayRingGeometry: Equatable {
             let start = evening ?? guess
             let morning = calendar.nextDate(after: start.addingTimeInterval(6 * 3600), matching: DateComponents(hour: 7, minute: 0), matchingPolicy: .nextTime)
                 ?? start.addingTimeInterval(11.5 * 3600)
-            return DayRingGeometry(start: start, end: morning, isNight: true, startIsGuess: evening == nil, endIsGuess: true)
+            // the ring ends at 7:00, or later when the plan's morning window closes later (a 7:15 to 7:45 window must show)
+            let wakeClose = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient.flatMap { g in g.canWakeFrom != nil ? (g.mustWakeBy ?? g.shouldWakeBy) : nil }
+            let end = wakeClose.flatMap { $0 > morning && $0.timeIntervalSince(start) < 18 * 3600 ? $0 : nil } ?? morning
+            return DayRingGeometry(start: start, end: end, isNight: true, startIsGuess: evening == nil, endIsGuess: true)
         }
         let firstWake = sleeps.compactMap(\.end).filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
         let dayStart = plan?.dayStart ?? firstWake

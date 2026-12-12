@@ -559,9 +559,12 @@ final class MockAPIClient: APIClient {
     }
     func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
     private(set) var modelRequests = 0
+    /// Tests: how long a models request takes.
+    var modelsDelay: Duration?
     func models(query: String?) async throws -> [ModelInfo] {
         try check(); try gate("models"); try missing("models")
         modelRequests += 1
+        if let d = modelsDelay { try await Task.sleep(for: d) }
         func m(_ id: String, _ name: String, _ p: String, _ a: Double?, _ b: Double?, rec: Bool = false) -> ModelInfo {
             ModelInfo(id: id, name: name, provider: p, contextLength: 200_000, promptUsdPerMillion: a, completionUsdPerMillion: b, recommended: rec)
         }
