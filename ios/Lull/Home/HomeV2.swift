@@ -227,6 +227,7 @@ struct DayRingGeometry: Equatable {
             // Tonight's ring starts when he went down, or at the plan's bedtime if that was earlier; with neither, at 7:30 PM.
             // a bedtime row from a plan more than 18 hours old is not tonight's
             let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely <= now && now.timeIntervalSince($0.likely) < 18 * 3600 })?.likely
+            // display rule: how long a night stays on screen (an ended sleep for 14 h from its start); not the server's 24 h night rule
             let nights = sleeps.filter {
                 $0.start <= now && now.timeIntervalSince($0.start) < ($0.end == nil ? 24 : 14) * 3600
                     && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
