@@ -33,13 +33,14 @@ final class SettingsModel {
         let e = store.currentEpoch
         do { settings = try await api.settings() }
         catch { if !expired(error, epoch: e) { self.error = Self.notBuilt(error) ? "Settings are not available yet." : "Could not load settings." } }
-        await resolveModelName()
     }
 
     /// The settings answer carries only the id of a model outside the shortlist: look its name up in the list (after a relaunch, or
     /// when another phone chose it). A miss is quiet: the row keeps the id.
+    private var resolving = false
     func resolveModelName() async {
-        guard let id = settings?.model, !(settings?.shortlist.contains { $0.id == id } ?? false), chosenNames[id] == nil else { return }
+        guard !resolving, let id = settings?.model, !(settings?.shortlist.contains { $0.id == id } ?? false), chosenNames[id] == nil else { return }
+        resolving = true; defer { resolving = false }
         guard let found = try? await api.models(query: id), let row = found.first(where: { $0.id == id }) else { return }
         chosenNames[id] = row.name
     }
@@ -302,8 +303,10 @@ struct SettingsView: View {
             }
         }
         .task { await model.load(); await loadNotificationStatus() }
+        // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
+        .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again
-        .onChange(of: tabActive) { _, active in if active { Task { await model.reloadIfNeeded(); await loadNotificationStatus() } } }
+        .onChange(of: tabActive) { _, active in if active { Task { await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
     }
 
     private func loadNotificationStatus() async {

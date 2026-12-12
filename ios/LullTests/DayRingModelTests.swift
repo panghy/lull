@@ -139,10 +139,25 @@ import XCTest
         let m1 = DayRingModel.make(events: early, plan: nightPlan(), now: t(21, 0), calendar: cal,
                                    home: HomeModel.make(events: early, plan: nightPlan(), now: t(21, 0), calendar: cal), feedPaused: false, planIsStale: false)
         XCTAssertTrue(m1.isNight)
-        XCTAssertFalse(m1.labels.contains { $0.style == .open }, "it would touch the start anchor's time")
+        XCTAssertFalse(m1.labels.contains { $0.style == .open }, "7:05 against a 7:00 start: dropped")
+        let mid = [sleep("n1", t(19, 30), nil)]
+        let m3 = DayRingModel.make(events: mid, plan: nightPlan(), now: t(21, 0), calendar: cal,
+                                   home: HomeModel.make(events: mid, plan: nightPlan(), now: t(21, 0), calendar: cal), feedPaused: false, planIsStale: false)
+        XCTAssertTrue(m3.labels.contains { $0.style == .open && $0.text == "7:30" }, "7:30 against a 7:00 start is kept (the drawing moves it)")
         let later = [sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)]
         let m2 = DayRingModel.make(events: later, plan: nightPlan(), now: t(26, 0), calendar: cal,
                                    home: HomeModel.make(events: later, plan: nightPlan(), now: t(26, 0), calendar: cal), feedPaused: false, planIsStale: false)
         XCTAssertTrue(m2.labels.contains { $0.style == .open })
+    }
+
+    func testAwakeInTheNightDoesNotShowTheNextMorningsNapWindow() {
+        var p = nightPlan()
+        p.rows.append(PlanRow(id: "nap", kind: PlanKind.nap, earliest: t(33), likely: t(33), latest: t(33, 20),
+                              gradient: Gradient(cueFrom: t(32, 40), idealDown: t(33), mustDownBy: t(33, 20), canWakeFrom: t(33, 40), shouldWakeBy: t(34), mustWakeBy: t(34, 20))))
+        let ev = [sleep("n1", t(19, 10), t(26, 0))]
+        let now = t(27, 0)
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(m.windows.map(\.kind), [.wake], "a window that opens after the ring's end would clamp to a dot")
     }
 }
