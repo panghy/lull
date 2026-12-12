@@ -477,7 +477,8 @@ plans of the day, until the next night opens.
    from 16:00 to 5:00 local time only.
 2. It ties a sleep to a nap row: that sleep is a nap or a false start. The night does not
    open, an open night that began with this sleep is dropped (`null`), and the clock rule
-   does not make it the night later.
+   does not make it the night later. Every sleep it tied to a nap row is remembered for a
+   day, so the order of the rows in a plan does not matter.
 3. It sets `canWakeFrom` on the bedtime row: the time from which a wake-up is the morning.
 
 The trigger of an evening sleep asks the model which it is, and the prompt has the rule.
@@ -487,11 +488,12 @@ outage. The app uses the same rule as its own fallback while it has no plan.
 
 | | Rule |
 |---|---|
-| Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row in the plan, a sleep that starts 75 minutes before that row's `likely` or later, until 5:00 the next morning (there is no upper limit in the evening). Or, without a bedtime row, a sleep that starts at 18:30 or later. The bedtime row is the one of the plan that was in force when the sleep began. |
+| Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before that row's `likely` or later (there is no upper limit in the evening). Or, without one, a sleep that starts at 18:30 or later. A bedtime row is for this evening when its `likely` lies between noon of the day the sleep starts and 5:00 the next morning; a plan of the day before, or one that holds tomorrow's bedtime only, has none. The plan is the one that was in force when the sleep began. |
 | Close time | `canWakeFrom` of the bedtime row, when it lies within 18 hours after the start of the night. Else 5:00 in the morning after the night began. |
 | Does not close | A sleep of the night that ends before the close time. The night stays open while the baby is awake, and the next sleep is the same night. |
 | Closes | A sleep of the night that ends at or after the close time: `endedAt` is that end. Also: the baby woke before the close time and is still up when it comes; `endedAt` is then the earlier wake-up. |
 | No night after all | The first sleep ended in under 20 minutes, or was deleted: `night` goes back to `null`. |
+| A corrected wake-up | The wake-up that closed the night is undone (the sleep goes on): the night is open again, with the `sleepEventId` and `startedAt` it had. The wake-up is edited: `endedAt` follows it. |
 
 All times are local to the family's time zone. Three things for the app:
 
@@ -581,7 +583,8 @@ call that fails next to a repaired one gets its own repair turn.
    The filter knows the baby's name and reads it wherever it reads a pronoun ("lay Mila
    face-down", "with Mila's pillow"). The baby must be the one who is put somewhere: "place a
    hand on her tummy" is a settling step and passes. The name is read as a name: as the parent
-   wrote it or with its capital, so "will" and "may" are not a baby called Will or May.
+   wrote it, with its capital, or the usual way for a name typed in capitals (MILA as Mila), so
+   "will" and "may" are not a baby called Will or May.
 3. Escalation words in what the parent writes or answers (fever, not feeding, fewer wet
    diapers, hard to wake): a "call your doctor" line is added before the model's reply, as a
    `model` message with `"safety": "doctor"`. For an answer to a question it comes in the
