@@ -15,6 +15,7 @@ import { todayCostUsd } from "./llm/calls";
 import {
   cachedModel,
   DEFAULT_MODEL,
+  listedModel,
   modelListKnown,
   refreshModelsIfStale,
   SHORTLIST,
@@ -109,15 +110,18 @@ export async function patchSettings(
   patch: z.output<typeof settingsPatchSchema>,
   now: Date,
 ) {
-  if (patch.model !== undefined) {
+  // The model the family already has may be sent again (onboarding sends the model and the
+  // reasoning level together), also when OpenRouter has dropped it or it has no tools.
+  const current = (await findFamily(db, familyId)).model ?? DEFAULT_MODEL;
+  if (patch.model !== undefined && patch.model !== current) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
-    // Any OpenRouter model that can call tools is allowed (spec 5.2). A typo is not a model,
-    // and the planner cannot work with a model that has no tools.
-    const cached = await cachedModel(db, patch.model);
-    if ((await modelListKnown(db)) && !cached) {
+    // Any model OpenRouter lists now that can call tools is allowed (spec 5.2). A typo is not
+    // a model, and the planner cannot work with a model that has no tools.
+    const listed = await listedModel(db, patch.model);
+    if ((await modelListKnown(db)) && !listed) {
       throw new HttpError(400, "unknown_model", "OpenRouter has no model with that id.");
     }
-    if (cached?.supportsTools === false) {
+    if (listed?.supportsTools === false) {
       throw new HttpError(
         400,
         "model_without_tools",

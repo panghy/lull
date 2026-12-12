@@ -5,10 +5,10 @@
  */
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
-import type { Db } from "../db/client";
+import type { Db, Tx } from "../db/client";
 import { modelPrice } from "../db/schema";
 
-import type { OpenRouterClient } from "./openrouter";
+import type { ModelInfo, OpenRouterClient } from "./openrouter";
 
 /**
  * The models the picker offers, chosen from live runs of the PRD day at medium reasoning
@@ -29,30 +29,48 @@ export const DEFAULT_MODEL = SHORTLIST[0]!.id;
 
 const REFRESH_AFTER_MS = 24 * 3_600_000;
 
+/** The time of the newest copy of the list, or undefined when there is none. */
+async function newestCopy(db: Db | Tx): Promise<Date | undefined> {
+  const [newest] = await db
+    .select({ fetchedAt: modelPrice.fetchedAt })
+    .from(modelPrice)
+    .orderBy(desc(modelPrice.fetchedAt))
+    .limit(1);
+  return newest?.fetchedAt;
+}
+
+/** True when there is no copy, the copy is a day old, or it was made before names were kept. */
+async function copyIsStale(db: Db | Tx, now: Date): Promise<boolean> {
+  const newest = await newestCopy(db);
+  if (!newest || now.getTime() - newest.getTime() >= REFRESH_AFTER_MS) return true;
+  const [unnamed] = await db
+    .select({ id: modelPrice.modelId })
+    .from(modelPrice)
+    .where(and(isNull(modelPrice.name), eq(modelPrice.fetchedAt, newest)))
+    .limit(1);
+  return unnamed !== undefined;
+}
+
+/** The name of the lock of the one refresh that may write at a time (an advisory lock). */
+const REFRESH_LOCK = "model_price:refresh";
+
 /**
  * Fetches OpenRouter's model list into the cache when the cache is empty or a day old, or
  * was made before names were kept (the picker needs them).
+ *
+ * The picker offers the rows of the newest copy only, so a copy is written whole or not at
+ * all: in one transaction, with one time for every row, and by one request at a time. A
+ * second request that wants to refresh waits for the first, and then finds the copy fresh.
+ * A refresh that fails leaves the copy that was there.
  */
 export async function refreshModelsIfStale(
   db: Db,
   openrouter: OpenRouterClient,
   now: Date,
 ): Promise<void> {
-  const [newest] = await db
-    .select({ fetchedAt: modelPrice.fetchedAt })
-    .from(modelPrice)
-    .orderBy(desc(modelPrice.fetchedAt))
-    .limit(1);
-  if (newest && now.getTime() - newest.fetchedAt.getTime() < REFRESH_AFTER_MS) {
-    const [unnamed] = await db
-      .select({ id: modelPrice.modelId })
-      .from(modelPrice)
-      .where(and(isNull(modelPrice.name), eq(modelPrice.fetchedAt, newest.fetchedAt)))
-      .limit(1);
-    if (!unnamed) return;
-  }
+  if (!(await copyIsStale(db, now))) return;
 
-  let models;
+  let models: ModelInfo[];
   try {
     models = await openrouter.models();
   } catch (error) {
@@ -60,35 +78,48 @@ export async function refreshModelsIfStale(
     console.warn("the OpenRouter model list could not be refreshed", (error as Error).message);
     return;
   }
-  for (let start = 0; start < models.length; start += 200) {
-    await db
-      .insert(modelPrice)
-      .values(
-        models.slice(start, start + 200).map((model) => ({
-          modelId: model.id,
-          name: model.name,
-          contextLength: model.contextLength,
-          promptPrice: model.promptPrice,
-          completionPrice: model.completionPrice,
-          reasoningPrice: model.reasoningPrice,
-          supportsTools: model.supportsTools,
-          reasoningMandatory: model.reasoningMandatory,
-          fetchedAt: now,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: modelPrice.modelId,
-        set: {
-          name: sql.raw("excluded.name"),
-          contextLength: sql.raw("excluded.context_length"),
-          promptPrice: sql.raw("excluded.prompt_price"),
-          completionPrice: sql.raw("excluded.completion_price"),
-          reasoningPrice: sql.raw("excluded.reasoning_price"),
-          supportsTools: sql.raw("excluded.supports_tools"),
-          reasoningMandatory: sql.raw("excluded.reasoning_mandatory"),
-          fetchedAt: sql.raw("excluded.fetched_at"),
-        },
-      });
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${REFRESH_LOCK}, 0))`);
+      // Another request may have written the copy while this one fetched or waited.
+      if (!(await copyIsStale(tx, now))) return;
+      for (let start = 0; start < models.length; start += 200) {
+        await tx
+          .insert(modelPrice)
+          .values(
+            models.slice(start, start + 200).map((model) => ({
+              modelId: model.id,
+              name: model.name,
+              contextLength: model.contextLength,
+              promptPrice: model.promptPrice,
+              completionPrice: model.completionPrice,
+              reasoningPrice: model.reasoningPrice,
+              supportsTools: model.supportsTools,
+              reasoningMandatory: model.reasoningMandatory,
+              fetchedAt: now,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: modelPrice.modelId,
+            set: {
+              name: sql.raw("excluded.name"),
+              contextLength: sql.raw("excluded.context_length"),
+              promptPrice: sql.raw("excluded.prompt_price"),
+              completionPrice: sql.raw("excluded.completion_price"),
+              reasoningPrice: sql.raw("excluded.reasoning_price"),
+              supportsTools: sql.raw("excluded.supports_tools"),
+              reasoningMandatory: sql.raw("excluded.reasoning_mandatory"),
+              fetchedAt: sql.raw("excluded.fetched_at"),
+            },
+          });
+      }
+    });
+  } catch (error) {
+    // The copy that was there stays as it was, and the next call tries again.
+    console.warn(
+      "the copy of the OpenRouter model list could not be written",
+      (error as Error).message,
+    );
   }
 }
 
@@ -96,6 +127,21 @@ export type CachedModel = typeof modelPrice.$inferSelect;
 
 export async function cachedModel(db: Db, modelId: string): Promise<CachedModel | undefined> {
   const [row] = await db.select().from(modelPrice).where(eq(modelPrice.modelId, modelId)).limit(1);
+  return row;
+}
+
+/**
+ * A model as OpenRouter lists it now: its row in the newest copy. A model that OpenRouter
+ * has dropped keeps its old row (for the prices of the call log) but is not listed.
+ */
+export async function listedModel(db: Db, modelId: string): Promise<CachedModel | undefined> {
+  const newest = await newestCopy(db);
+  if (!newest) return undefined;
+  const [row] = await db
+    .select()
+    .from(modelPrice)
+    .where(and(eq(modelPrice.modelId, modelId), eq(modelPrice.fetchedAt, newest)))
+    .limit(1);
   return row;
 }
 
@@ -164,7 +210,6 @@ export async function pickerModels(db: Db, query: string): Promise<PickerModel[]
   // log's prices), but it is not offered.
   const newest = Math.max(...all.map((row) => row.fetchedAt.getTime()));
   const rows = all.filter((row) => row.fetchedAt.getTime() === newest);
-  const cached = new Map(rows.map((row) => [row.modelId, row]));
 
   const models: PickerModel[] = [];
   for (const row of rows) {
@@ -181,8 +226,9 @@ export async function pickerModels(db: Db, query: string): Promise<PickerModel[]
       recommended: listed !== undefined,
     });
   }
-  for (const listed of SHORTLIST) {
-    if (cached.has(listed.id)) continue;
+  // Without any copy the recommended models are offered as they are. With a copy, one that
+  // is missing from it is a model OpenRouter no longer lists.
+  for (const listed of all.length === 0 ? SHORTLIST : []) {
     models.push({
       id: listed.id,
       name: listed.name,

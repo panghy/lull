@@ -5,7 +5,8 @@ import { getDeps } from "@/lib/deps";
 import { json, parse } from "@/lib/http";
 import { pickerModels, refreshModelsIfStale } from "@/lib/llm/models";
 
-const querySchema = z.strictObject({ q: z.string().max(100).default("") });
+// Other query values are ignored: the app may send one this server does not know yet.
+const querySchema = z.object({ q: z.string().max(100).default("") });
 
 /**
  * The model picker's list: every OpenRouter model that can call tools, the recommended ones
