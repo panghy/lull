@@ -569,10 +569,17 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(ring.frame.size.width, withDecision.size.width, accuracy: 0.5, "the ring does not shrink")
         XCTAssertEqual(ring.frame.size.height, withDecision.size.height, accuracy: 0.5)
+        // the zone bar, with its time marks, is shown once and is pinned with the status: it stays in place when the page scrolls
+        let bars = app.descendants(matching: .any).matching(identifier: "zoneBar")
+        XCTAssertEqual(bars.count, 1, "one zone bar")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "zoneBarCompact").count, 0, "no second, compact one")
+        XCTAssertTrue(bars.firstMatch.isHittable)
+        let barY = bars.firstMatch.frame.minY
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the actions are pinned above the tab bar")
         XCTAssertTrue(app.buttons["feedBar.stop"].isHittable)
         app.scrollViews["homeScroll"].swipeUp()
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
+        XCTAssertEqual(bars.firstMatch.frame.minY, barY, accuracy: 1, "the zone bar did not move with the scroll")
         XCTAssertGreaterThanOrEqual(ring.frame.size.width, 280)
     }
 

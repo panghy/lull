@@ -383,11 +383,7 @@ import UserNotifications
         XCTAssertEqual(RingMetrics(width: 1024).side, 380, "capped on a wide screen")
     }
 
-    func testShortPhonesPinACompactZoneBarAndNarrowOnesDropTheSwitchLabel() {
-        XCTAssertTrue(RingMetrics.pinsZoneBar(height: 667), "iPhone SE: the full bar is below the fold")
-        XCTAssertTrue(RingMetrics.pinsZoneBar(height: 740))
-        XCTAssertFalse(RingMetrics.pinsZoneBar(height: 874), "iPhone 17 Pro: it fits in the page")
-        XCTAssertFalse(RingMetrics.pinsZoneBar(height: 812))
+    func testNarrowPhonesDropTheFeedBarSwitchLabel() {
         XCTAssertTrue(RingMetrics.isNarrow(width: 375))
         XCTAssertFalse(RingMetrics.isNarrow(width: 402))
     }
