@@ -167,12 +167,38 @@ export async function listedModel(db: Db, modelId: string): Promise<CachedModel 
   return row;
 }
 
-/** How many characters two model ids share from their start. */
-function sharedStart(a: string, b: string): number {
+/**
+ * What a model id says about the model: the words and numbers of its name, without the
+ * provider and without a variant ("anthropic/claude-sonnet-5.5:thinking" is claude, sonnet,
+ * 5, 5).
+ */
+function idParts(id: string): (string | number)[] {
+  const name = id.slice(id.indexOf("/") + 1).split(":")[0]!;
+  return (name.match(/[a-z]+|\d+/gi) ?? []).map((part) =>
+    /^\d/.test(part) ? Number(part) : part.toLowerCase(),
+  );
+}
+
+/** How many parts two model ids share from their start. */
+function sharedParts(a: (string | number)[], b: (string | number)[]): number {
   let length = 0;
   while (length < a.length && length < b.length && a[length] === b[length]) length += 1;
   return length;
 }
+
+/** Orders two model ids by version: numbers by their value, so 5.10 comes after 5.6. */
+function compareParts(a: (string | number)[], b: (string | number)[]): number {
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    const [left, right] = [a[index]!, b[index]!];
+    if (left === right) continue;
+    if (typeof left === "number" && typeof right === "number") return left - right;
+    return String(left) < String(right) ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+
+/** A variant of a model, like ":thinking" or ":free": never the nearest while a model is. */
+const isVariant = (id: string) => id.includes(":");
 
 /**
  * The model of a family that has not chosen one: the first recommended model that OpenRouter
@@ -180,9 +206,11 @@ function sharedStart(a: string, b: string): number {
  *
  * When OpenRouter has dropped all three, the family still gets a model that can plan, until
  * the shortlist in the code is renewed: of the provider of a recommended model (in the
- * shortlist's order), the listed model with tools whose id is most like the recommended one,
- * and of two that are as like, the later id ("claude-sonnet-5.6" for "claude-sonnet-5.5").
- * With no such provider left, the first model of the picker. While nothing is known of
+ * shortlist's order), the listed model with tools whose name is most like the recommended
+ * one's (it shares the most words and numbers from the start), and of two that are as like,
+ * the later version ("claude-sonnet-5.10" before "claude-sonnet-5.6" for "claude-sonnet-5.5").
+ * A variant (":thinking") comes after every model that is none. With no such provider left,
+ * the first model of the picker. While nothing is known of
  * OpenRouter's list, or it has no model with tools, the first recommended model.
  */
 export async function defaultModel(db: Db): Promise<string> {
@@ -206,23 +234,37 @@ export async function defaultModel(db: Db): Promise<string> {
   const all = (await offered()).map((row) => row.id);
   for (const entry of SHORTLIST) {
     const provider = entry.id.slice(0, entry.id.indexOf("/") + 1);
+    const wanted = idParts(entry.id);
     const [nearest] = all
       .filter((id) => id.startsWith(provider))
-      .sort((a, b) => sharedStart(b, entry.id) - sharedStart(a, entry.id) || (a < b ? 1 : -1));
-    if (nearest) return nearest;
+      .map((id) => ({ id, parts: idParts(id) }))
+      .sort(
+        (a, b) =>
+          Number(isVariant(a.id)) - Number(isVariant(b.id)) ||
+          sharedParts(b.parts, wanted) - sharedParts(a.parts, wanted) ||
+          compareParts(b.parts, a.parts) ||
+          (a.id < b.id ? 1 : -1),
+      );
+    if (nearest) return nearest.id;
   }
   return (await pickerModels(db, ""))[0]?.id ?? DEFAULT_MODEL;
 }
 
-/** Of these model ids, the ones that are not in the newest copy of OpenRouter's list. */
+/**
+ * Of these model ids, the ones a family cannot choose now: they are not in the newest copy of
+ * OpenRouter's list, or they are listed there without tools.
+ */
 export async function droppedModels(db: Db, modelIds: string[]): Promise<string[]> {
   const newest = await newestCopy(db);
   if (!newest) return [];
   const rows = await db
-    .select({ id: modelPrice.modelId })
+    .select({ id: modelPrice.modelId, supportsTools: modelPrice.supportsTools })
     .from(modelPrice)
     .where(and(inArray(modelPrice.modelId, modelIds), eq(modelPrice.fetchedAt, newest)));
-  return modelIds.filter((id) => !rows.some((row) => row.id === id));
+  return modelIds.filter((id) => {
+    const row = rows.find((candidate) => candidate.id === id);
+    return !row || row.supportsTools === false;
+  });
 }
 
 /** True when the cache holds OpenRouter's list, so a missing id means "no such model". */
