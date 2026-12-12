@@ -2,55 +2,13 @@ import XCTest
 import SwiftData
 @testable import Lull
 
-/// The Ask page: the hook a silent sync push calls, the scroll key, and the state pill in the header.
+/// The Ask page: the scroll key and the state pill in the header. (A sync push pulls the chat through `AppStore.refresh()`.)
 @MainActor final class ChatPageTests: XCTestCase {
     var cal = Calendar.current
     var clockNow = Date()
-    var containers: [ModelContainer] = []
 
     override func setUp() async throws {
         clockNow = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 14, minute: 10))!
-    }
-
-    func makeStore() throws -> (AppStore, MockAPIClient) {
-        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
-        mock.calendar = cal
-        let c = try LullSchema.container(inMemory: true)
-        containers.append(c)
-        let session = SessionStore(useKeychain: false)
-        session.token = "t1"
-        return (AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal), mock)
-    }
-
-    // MARK: Sync push hook
-
-    func testASyncPushPullsTheThreadWhileAskIsShowing() async throws {
-        let (store, mock) = try makeStore()
-        let model = ChatModel()
-        model.setShowing(true)
-        mock.seedChat([ChatMessageDTO(id: "m1", kind: "model", text: "From the other phone", createdAt: clockNow)])
-        let pulled = await model.refresh(store)
-        XCTAssertTrue(pulled)
-        XCTAssertEqual(mock.chatHistoryCalls, 1)
-        XCTAssertEqual(store.chat.map(\.text), ["From the other phone"])
-    }
-
-    func testASyncPushDoesNothingWhileAskIsHidden() async throws {
-        let (store, mock) = try makeStore()
-        let model = ChatModel()
-        mock.seedChat([ChatMessageDTO(id: "m1", kind: "model", text: "From the other phone", createdAt: clockNow)])
-        let pulled = await model.refresh(store)
-        XCTAssertFalse(pulled)
-        XCTAssertEqual(mock.chatHistoryCalls, 0)
-        XCTAssertTrue(store.chat.isEmpty)
-        model.setShowing(true); model.setShowing(false)
-        let again = await model.refresh(store)
-        XCTAssertFalse(again, "the page was shown and hidden again")
-        XCTAssertEqual(mock.chatHistoryCalls, 0)
-    }
-
-    func testTheSharedHookIsHiddenUntilThePageSaysSo() {
-        XCTAssertFalse(ChatModel.shared.isShowing)
     }
 
     // MARK: Scroll key

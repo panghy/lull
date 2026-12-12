@@ -1,22 +1,5 @@
 import Foundation
 
-/// The Ask page's hook for a silent 'sync' push. The page says when it is showing; the push handler calls
-/// `ChatModel.shared.refresh(store)`, which pulls the thread only then (a hidden page pulls again when it is shown).
-@MainActor final class ChatModel {
-    static let shared = ChatModel()
-
-    private(set) var isShowing = false
-
-    func setShowing(_ showing: Bool) { isShowing = showing }
-
-    /// Pulls the chat thread if the Ask page is showing. True when it pulled.
-    @discardableResult func refresh(_ store: AppStore) async -> Bool {
-        guard isShowing else { return false }
-        await store.refreshChat()
-        return true
-    }
-}
-
 /// When the page scrolls to the newest row: the key changes with every new last row (also a work row that replaces the one before,
 /// so the count stays) and with the typing indicator.
 enum ChatScroll {
