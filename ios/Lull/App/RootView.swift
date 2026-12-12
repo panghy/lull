@@ -49,6 +49,7 @@ struct RootView: View {
         // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
         ZStack { Backdrop(); page }
+            .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
                 if layoutMode.usesRail { NavRailView(selection: selection, openLog: { sheet = .log }) }
             }
@@ -105,18 +106,41 @@ struct RootView: View {
         }
     }
 
+    private func openAwakeSheet() {
+        if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) }
+    }
+
+    /// The iPad's keyboard shortcuts (they show when ⌘ is held on a hardware keyboard).
+    private var shortcuts: some View {
+        Group {
+            Button("Log") { sheet = .log }.keyboardShortcut(KeyEquivalent("n"), modifiers: .command)
+            Button("Asleep") { if store.home.phase == .awake { sheet = .asleep } }.keyboardShortcut(KeyEquivalent("s"), modifiers: [.command, .shift])
+            Button("Awake") { openAwakeSheet() }.keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
+            Button("Home") { tabs.select(.home) }.keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
+            Button("Chat") { tabs.select(.chat) }.keyboardShortcut(KeyEquivalent("2"), modifiers: .command)
+            Button("Log list") { tabs.select(.history) }.keyboardShortcut(KeyEquivalent("3"), modifiers: .command)
+            Button("Settings") { tabs.select(.settings) }.keyboardShortcut(KeyEquivalent("4"), modifiers: .command)
+        }
+        .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+    }
+
     @ViewBuilder private func pageView(_ t: Tab) -> some View {
         switch t {
         case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
-                             openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } },
+                             openAwake: openAwakeSheet,
                              openDecision: { follow in
                                  switch follow { case .asleep: sheet = .asleep; case .awake(let c): sheet = .awake(c); case .feed: sheet = .feed }
                              },
                              openChat: { text in store.chatDraft = text; tabs.select(.chat) },
                              openSettings: { tabs.select(.settings) })
-        case .chat: ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
+        case .chat:
+            PadChatPage(store: store, openAsleep: { sheet = .asleep }, openAwake: openAwakeSheet, openFeed: { sheet = .feed }) {
+                ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
+            }
         case .history: LogListView(store: store).environment(\.inTab, true)
-        case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
+        case .settings:
+            SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
+                .frame(maxWidth: PadSettings.width(layoutMode).map { CGFloat($0) }).frame(maxWidth: .infinity)
         }
     }
 

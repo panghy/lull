@@ -1,0 +1,74 @@
+import SwiftUI
+
+/// Chat on the iPad: the conversation in a column, and in wide landscape a Today-at-a-glance panel beside it (a small ring, the status and
+/// the actions). On the iPhone it is the plain page.
+struct PadChatPage<Chat: View>: View {
+    @Bindable var store: AppStore
+    var openAsleep: () -> Void
+    var openAwake: () -> Void
+    var openFeed: () -> Void
+    @ViewBuilder var chat: () -> Chat
+    @Environment(\.layoutMode) private var mode
+
+    var body: some View {
+        // The conversation is one view in one place in every layout (the glance panel comes and goes beside it), so a draft survives a rotation.
+        let layout = PadChat.layout(mode)
+        HStack(spacing: 0) {
+            chat().frame(maxWidth: layout == .plain ? .infinity : PadChat.columnWidth).frame(maxWidth: .infinity)
+            if layout == .columnWithGlance {
+                Rectangle().fill(Theme.line).frame(width: 1)
+                TodayGlance(store: store, openAsleep: openAsleep, openAwake: openAwake, openFeed: openFeed)
+                    .frame(width: PadChat.glanceWidth)
+            }
+        }
+    }
+}
+
+/// A small ring, the status line and the actions: the day at a glance while talking to Lull.
+struct TodayGlance: View {
+    @Bindable var store: AppStore
+    var openAsleep: () -> Void
+    var openAwake: () -> Void
+    var openFeed: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            let now = store.now, h = store.home, stale = store.planStaleShown
+            let metrics = RingMetrics(side: 300)
+            let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
+                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
+            let palette: RingPalette = h.isNight ? .night : .day
+            ScrollView {
+                VStack(spacing: 14) {
+                    ZStack {
+                        DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                        DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
+                            .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                    }
+                    .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
+                    if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref) ?? store.statusLine {
+                        Text(headline).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.statusCard))
+                            .accessibilityLabel(HomeModel.spoken(headline))
+                    }
+                    GlassEffectContainer(spacing: 12) {
+                        HStack(spacing: 12) {
+                            switch h.phase {
+                            case .awake:
+                                GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, id: "glance.asleep") { Haptics.tap(); openAsleep() }
+                                GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "glance.feeding") { Haptics.tap(); openFeed() }
+                            case .asleep, .stirring:
+                                GlassActionButton(title: "Awake", action: .awake, phase: h.phase, id: "glance.awake") { Haptics.tap(); openAwake() }
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .accessibilityIdentifier("chatGlance")
+    }
+}

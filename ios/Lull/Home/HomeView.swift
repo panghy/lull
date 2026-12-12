@@ -67,12 +67,6 @@ struct HomeView: View {
         .sheet(item: Binding(get: { RingPopover.usesPopover(mode) ? nil : ringSheet }, set: { ringSheet = $0 }),
                onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
         .sheet(item: $timelineSheet) { s in ringSheetContent(s).formSheet() }
-        // a popover has no onDismiss: what was to follow it runs when it is gone
-        .onChange(of: ringSheet?.id) { _, new in
-            guard RingPopover.usesPopover(mode), new == nil, let next = afterRingSheet else { return }
-            afterRingSheet = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { next() }
-        }
     }
 
     @ViewBuilder private func ringSheetContent(_ s: RingSheet) -> some View {
@@ -138,6 +132,8 @@ struct HomeView: View {
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
         .popover(item: Binding(get: { RingPopover.usesPopover(mode) ? ringSheet : nil }, set: { ringSheet = $0 }), attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
             ringSheetContent(s).frame(minWidth: 380, idealWidth: 420, minHeight: 320).presentationCompactAdaptation(.sheet)
+                // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
+                .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
@@ -147,8 +143,16 @@ struct HomeView: View {
         if withZoneBar, let bar = h.zoneBar(now: now, approximate: stale) {
             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
         }
-        pinnedStatus(h, now: now)
-        buttons(h)
+        if mode.statusBesideButtons {
+            // iPad portrait: the status card beside the buttons
+            HStack(alignment: .top, spacing: 12) {
+                pinnedStatus(h, now: now).frame(maxWidth: .infinity)
+                buttons(h).frame(maxWidth: .infinity)
+            }
+        } else {
+            pinnedStatus(h, now: now)
+            buttons(h)
+        }
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
 

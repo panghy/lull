@@ -13,6 +13,9 @@ final class LullUITests: XCTestCase {
     @MainActor func tap(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let el = app.descendants(matching: .any)[id].firstMatch
         XCTAssertTrue(el.waitForExistence(timeout: 8), "\(id) not found", file: file, line: line)
+        // the sleep buttons are locked for up to 15 s while the plan for the last change is on its way: wait for them
+        let deadline = Date().addingTimeInterval(16)
+        while !el.isEnabled && Date() < deadline { usleep(200_000) }
         el.tap()
     }
 

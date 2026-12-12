@@ -204,6 +204,7 @@ struct GlassActionButton: View {
             }
         }
         .buttonBorderShape(.roundedRectangle(radius: GlassStyle.actionCornerRadius))
+        .hoverEffect(.lift)
         .disabled(locked).opacity(locked ? 0.5 : 1)
         .accessibilityIdentifier(id)
     }
