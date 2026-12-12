@@ -188,7 +188,13 @@ export const TOOL_ARGS = {
     actions: z
       .array(
         z.strictObject({
-          label: z.string().min(1).max(40).describe("The words on the button"),
+          label: z
+            .string()
+            .min(1)
+            .max(40)
+            .describe(
+              "Short button label (the server replaces it with the canonical label for the choice; never include the baby's name)",
+            ),
           choice: z
             .enum(DECISION_CHOICES)
             .describe(`What the button means. ${PLAIN_VALUE}, for example let_sleep`),
@@ -297,7 +303,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   show_decision:
     "Show one decision card with two or three buttons, when the parent has to act at a gradient " +
     `point. The choice of an action, and recommended, is one of: ${DECISION_CHOICES.join(", ")}. ` +
-    `point is one of: ${GRADIENT_POINTS.join(", ")}.`,
+    `point is one of: ${GRADIENT_POINTS.join(", ")}. Button labels are set by the server from ` +
+    "each choice; never include the baby's name in a button.",
   ask_question:
     "Ask the parent one to three short questions with tap options, only when the answer changes the plan.",
   set_profile_fact:

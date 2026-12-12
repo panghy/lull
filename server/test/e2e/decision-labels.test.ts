@@ -44,7 +44,7 @@ describe("canonical decision banner button labels", () => {
       .select()
       .from(plannerState)
       .where(eq(plannerState.babyId, session.baby.id));
-    expect(stored!.decision?.actions).toEqual([
+    expect((stored!.decision as { actions?: unknown } | null)?.actions).toEqual([
       { id: "WAKING_NOW", label: "Wake now", choice: "waking_now" },
       { id: "TEN_MORE", label: "10 more minutes", choice: "ten_more" },
       { id: "LET_SLEEP", label: "Let him sleep", choice: "let_sleep" },
@@ -150,7 +150,6 @@ describe("canonical decision banner button labels", () => {
         ],
         shownAt: utc("15:00"),
       },
-      updatedAt: ctx.now(),
     });
 
     const pulled = await request("GET", "/api/plan", { token: session.token });

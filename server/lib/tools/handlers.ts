@@ -16,7 +16,7 @@ import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../even
 import { HttpError } from "../http";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
-import { decisionPhrase, stirSummary } from "../planner/guards";
+import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
 import {
   carryGradients,
   freeFailedStarts,
@@ -329,7 +329,7 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
     ...(args.recommended ? { recommended: args.recommended } : {}),
     actions: args.actions.map((action) => ({
       id: action.choice.toUpperCase(),
-      label: action.label,
+      label: decisionActionLabel(action.choice, draft.context.baby.pronoun),
       choice: action.choice,
     })),
     ...(args.deadline ? { deadline: iso(args.deadline) } : {}),

@@ -3,13 +3,22 @@
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
 import { EVENT_TYPES, MAX_STIR_DETAILS, STIR_DETAIL_PATTERN } from "../events/validation";
-import { babyWords, capitalize, visibleLength, writtenName, type BabyNaming } from "../pronoun";
+import {
+  babyWords,
+  capitalize,
+  pronounForms,
+  visibleLength,
+  writtenName,
+  type BabyNaming,
+  type Pronoun,
+} from "../pronoun";
 import { duration, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
   PLAN_ROW_KINDS,
   TOOL_NAMES,
+  type DecisionChoice,
   type ToolName,
 } from "../tools/schemas";
 
@@ -287,6 +296,43 @@ export const DECISION_PHRASES: Record<string, string> = {
 /** How a parent's decision choice reads in plain English. */
 export function decisionPhrase(choice: string): string {
   return DECISION_PHRASES[choice] ?? choice.replaceAll("_", " ");
+}
+
+const DECISION_CHOICE_SET: ReadonlySet<string> = new Set(DECISION_CHOICES);
+
+/**
+ * Canonical button label for each decision choice. Overrides whatever the model wrote so long
+ * baby names never break the decision banner UI.
+ */
+export function decisionActionLabel(choice: DecisionChoice, pronoun?: Pronoun | null): string {
+  switch (choice) {
+    case "waking_now":
+      return "Wake now";
+    case "ten_more":
+      return "10 more minutes";
+    case "let_sleep":
+      return `Let ${pronounForms(pronoun).object} sleep`;
+    case "putting_down":
+      return "Putting down";
+    case "not_tired":
+      return "Not tired";
+    case "feeding":
+      return "Feeding";
+    case "skip":
+      return "Skip";
+  }
+}
+
+/** Replaces each decision action's button label with the canonical label for its choice. */
+export function canonicalizeDecisionActions<T extends { choice: string; label: string }>(
+  actions: readonly T[],
+  pronoun?: Pronoun | null,
+): T[] {
+  return actions.map((action) =>
+    DECISION_CHOICE_SET.has(action.choice)
+      ? { ...action, label: decisionActionLabel(action.choice as DecisionChoice, pronoun) }
+      : action,
+  );
 }
 
 /**
