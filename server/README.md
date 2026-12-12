@@ -136,8 +136,9 @@ questions, chat thread and nudges.
   `pronoun` (`"he"`, `"she"`, `"they"` or `null`), `birthDate` (`YYYY-MM-DD`), `dueDate`
   (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`, `formula`, `solids`). Creating a new
   baby returns `201 { "baby": … }`. Retrying with the same `id` in the same family returns
-  `200 { "baby": … }` without creating a duplicate (a foreign `id` returns `409 id_in_use`).
-  The 8-baby cap (`409 baby_limit`) is enforced atomically under a family row lock.
+  `200 { "baby": … }` with the stored baby unchanged without creating a duplicate (a foreign
+  `id` returns `409 id_in_use`). The 8-baby cap (`409 baby_limit`) is enforced atomically under
+  a family row lock.
 - `PATCH /api/babies/:id` takes at least one of the profile fields and returns `{ "baby": … }`
   (`404 baby_not_found` if unknown or in another family). A field that is not sent stays as it
   is. `PATCH /api/baby` does the same for the baby named by `X-Lull-Baby` (or the oldest baby
@@ -147,8 +148,9 @@ questions, chat thread and nudges.
   `planner_state`, `question`, `chat_message` and `nudge` rows. `llm_call` rows are **kept**
   (they hold no message content, and keeping them keeps family cost and `/api/debug/calls`
   accurate). Deleting the family's last remaining baby is refused with `409 last_baby`.
-  Deleting an already-deleted baby is idempotent and returns `204` (`400 invalid_request` if
-  `:id` is not a UUID).
+  Deleting an already-deleted baby is idempotent and returns `204`; another family's baby id
+  returns `404 baby_not_found` without deleting it (`400 invalid_request` if `:id` is not a
+  UUID).
 - Adding, editing or removing a baby sends a family-level silent sync push (`babiesChanged: true`)
   so the family's other phones refresh `GET /api/babies` and notice removals.
 
@@ -160,8 +162,8 @@ imports) reads the optional `X-Lull-Baby: <baby UUID>` header:
 1. **Header-less requests:** reads (`GET /api/sync`, `GET /api/plan`, `GET /api/chat`) without
    `X-Lull-Baby` fall back to the family's oldest baby (`createdAt ASC, id ASC`). Header-less
    **writes** work against the oldest baby while the family has 1 baby, and answer
-   `409 app_update_required` once the family has 2 or more babies so an older app cannot write
-   to the wrong baby.
+   `409 app_update_required` (`"Update Lull to use more than one baby."`) once the family has 2
+   or more babies so an older app cannot write to the wrong baby.
 2. **Removed or unknown baby:** when `X-Lull-Baby` is not a valid UUID or does not belong to
    the caller's family, the server answers `404 baby_not_found` (distinct from `404 not_found`
    for a missing event or question). Clients recover by refetching `GET /api/babies`, switching
@@ -429,8 +431,8 @@ expiring after 30 minutes:
 1. `babyId` is the baby this alert belongs to, so tapping the alert switches the app to that baby.
    When a family has 2 or more babies, the alert title leads with the baby's name
    (`"Mia: Wake her by 4:00"`, `"Mia: Put her down now"`, `"Mia: Dream feed"`), falling back to
-   `"Baby: …"` when the baby has no name (or a name over 20 characters); single-baby families
-   keep the existing titles.
+   `"Baby: …"`, `"Baby 2: …"`, etc. (by creation order) when babies have no name (or a name over
+   20 characters); single-baby families keep the existing titles.
 2. `decisionId` is `<plan row id>:<point>`, with the planner's names for the points
    (`must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the
    same point has the same id. The app writes it back as `promptId` on the `decision` event.
