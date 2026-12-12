@@ -37,6 +37,19 @@ enum StirDetail: String, CaseIterable, Identifiable {
         return slugs.map { (StirDetail(rawValue: $0)?.label ?? $0.replacingOccurrences(of: "_", with: " ")).lowercased() }.joined(separator: ", ")
     }
 
+    /// The stir's level (the server's `stirring`, `fussing`, `crying`): Crying sets crying, else Fussing sets fussing.
+    static func level(for picked: some Collection<StirDetail>) -> String {
+        if picked.contains(.crying) { return "crying" }
+        if picked.contains(.fussing) { return "fussing" }
+        return "stirring"
+    }
+
+    /// The details in plain words, without the one the level already says ("Crying · eyes open", not "Crying · crying, eyes open").
+    static func plainWords(_ value: JSONValue?, level: String?) -> String {
+        let rest = (value?.arrayValue ?? []).filter { $0.stringValue != level || level == "stirring" }
+        return plainWords(.array(rest))
+    }
+
     static func question(_ b: BabyRef) -> String { b.pronoun == .they ? "What are they doing?" : "What is \(b.subject) doing?" }
 }
 
@@ -71,7 +84,7 @@ struct StirDetailsSheet: View {
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("stir.cancel")
                 Button("Log stirring") {
                     Haptics.ok()
-                    store.logStir(sleepID: sleepID, details: Array(picked))
+                    store.logStir(sleepID: sleepID, details: Array(picked), at: openedAt)   // the time the card shows
                     dismiss()
                 }
                 .buttonStyle(BigButtonStyle()).accessibilityIdentifier("stir.log")

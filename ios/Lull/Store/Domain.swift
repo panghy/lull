@@ -415,7 +415,7 @@ enum EventText {
         case EventKind.cue: return (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
         case EventKind.stir:
             let level = (e.text("level") ?? "").capitalized
-            let details = StirDetail.plainWords(e.payload["details"])
+            let details = StirDetail.plainWords(e.payload["details"], level: e.text("level"))
             return details.isEmpty ? level : [level, details].filter { !$0.isEmpty }.joined(separator: " · ")
         case EventKind.decision: return DecisionText.answer(e)
         case EventKind.note: return e.text("text") ?? ""
@@ -430,7 +430,7 @@ enum EventText {
         if e.type == EventKind.stir {
             // the level, then what the parent saw, each on its own line
             let level = (e.text("level") ?? "").capitalized
-            let details = StirDetail.plainWords(e.payload["details"])
+            let details = StirDetail.plainWords(e.payload["details"], level: e.text("level"))
             var lines: [(label: String, value: String)] = level.isEmpty ? [] : [(title(e), level)]
             if !details.isEmpty { lines.append(("Details", details.prefix(1).uppercased() + details.dropFirst())) }
             return lines
