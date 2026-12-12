@@ -215,5 +215,7 @@ There is no `alert` or `sound`. The app sends an `X-Lull-Device` request header 
 device id or its APNs push token; the server skips that device (falling back to the authenticated session's device if
 the header is absent or does not match a device in the family) and pushes only to the family's other devices with an
 APNs token, sending nothing when the family has only one device. Background re-plans with no originating device notify
-all of the family's devices. Pushes are coalesced to at most one per family per 5 seconds, and invalid tokens are
-dropped just like alert nudges. On arrival, the app pulls state (`GET /sync` and chat as needed).
+all of the family's devices. Pushes are coalesced per family to a 5-second window (a leading push on the first change
+plus one trailing push at the end of the window if more changes arrived inside it), and invalid tokens are dropped just
+like alert nudges. On arrival, the app pulls state (`GET /sync` and chat as needed). Apple throttles background pushes
+on busy days, so the app must still pull on foreground rather than relying on silent pushes alone.

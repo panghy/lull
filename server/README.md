@@ -339,14 +339,15 @@ Two alerts of one kind are at least 5 minutes apart. A job that runs more than 2
 late sends nothing.
 
 **Silent sync pushes** ([`lib/push/sync.ts`](lib/push/sync.ts)). To keep a family's other
-phones in sync after an event write, saved plan, or saved chat turn, the server sends a
+phones in sync after an event write, saved plan, or saved chat turn, the server defers a
 silent background push (`apns-push-type: background`, `apns-priority: 5`,
 `apns-collapse-id: sync`, payload `{ "aps": { "content-available": 1 }, "kind": "sync" }`)
-to the family's other devices with an APNs token — skipping the device named in the
-`X-Lull-Device` header (registered device id or APNs push token, falling back to the
-authenticated session's device) — or all devices for a background re-plan; none when the
-family has only one device. Coalesced to at most one per family per 5 seconds; invalid tokens
-are dropped as for nudges.
+after the response to the family's other devices with an APNs token — skipping the device
+named in the `X-Lull-Device` header (registered device id or APNs push token, falling back
+to the authenticated session's device) — or all devices for a background re-plan; none when
+the family has only one device. Coalesced per family on a 5-second window (leading push plus
+one trailing push at the window's end when more changes arrive inside it); invalid tokens are
+dropped as for nudges.
 
 **The push.** One APNs request per device, `apns-push-type: alert`, `apns-priority: 10`,
 expiring after 30 minutes:

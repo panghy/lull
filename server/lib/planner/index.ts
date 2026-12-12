@@ -13,7 +13,7 @@ import { event } from "../db/schema";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";
 import { HttpError } from "../http";
-import { notifyOtherDevices } from "../push/sync";
+import { scheduleSyncPush } from "../push/sync";
 import {
   answeredLines,
   applyAnswers,
@@ -959,8 +959,9 @@ async function parentTurn(
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
   await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
-  if (turn.rows.length > 0) {
-    await notifyOtherDevices(familyId, {
+  // When this turn saved a plan, `onPlanSaved` already scheduled the sync push.
+  if (!turn.plan && turn.rows.length > 0) {
+    scheduleSyncPush(familyId, {
       excludeDevice: input.sourceDevice,
       excludeDeviceId: deviceId,
     });
@@ -1087,7 +1088,7 @@ export async function answerQuestion(
       now(),
     );
     if (rows.length > 0) {
-      await notifyOtherDevices(familyId, {
+      scheduleSyncPush(familyId, {
         excludeDevice: sourceDevice,
         excludeDeviceId: deviceId,
       });

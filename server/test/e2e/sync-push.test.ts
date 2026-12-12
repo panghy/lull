@@ -41,7 +41,7 @@ describe("silent background sync pushes", () => {
     ]);
   }
 
-  it("sends a silent background push to the other device with exact APNs headers and payload", async () => {
+  it("defers the APNs send out of the request path and uses exact background headers and payload", async () => {
     const { phoneA } = await twoPhones();
     ctx.setNow(utc("12:00"));
 
@@ -50,6 +50,10 @@ describe("silent background sync pushes", () => {
     ]);
     expect(res.status).toBe(200);
     expect(res.body.results[0].status).toBe("created");
+    // APNs is deferred via after() rather than awaited inline in the event route.
+    expect(nudges.apns.pushes).toHaveLength(0);
+
+    await ctx.runDeferred();
 
     expect(nudges.apns.pushes).toHaveLength(1);
     const sent = nudges.apns.pushes[0]!;
@@ -86,8 +90,13 @@ describe("silent background sync pushes", () => {
       },
     });
     expect(byToken.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(1);
     expect(nudges.apns.pushes[0]!.deviceToken).toBe(TOKEN_A);
+    // Flush the trailing push for the synchronous plan save before the next step.
+    await ctx.advance(5_000);
+    expect(nudges.apns.pushes).toHaveLength(2);
+    expect(nudges.apns.pushes[1]!.deviceToken).toBe(TOKEN_A);
 
     // 2) X-Lull-Device with phone B's registered device id skips phone B on chat too.
     await ctx.advance(10_000);
@@ -98,8 +107,9 @@ describe("silent background sync pushes", () => {
       body: { text: "Quick note." },
     });
     expect(byId.status).toBe(200);
-    expect(nudges.apns.pushes).toHaveLength(2);
-    expect(nudges.apns.pushes[1]!.deviceToken).toBe(TOKEN_A);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(3);
+    expect(nudges.apns.pushes[2]!.deviceToken).toBe(TOKEN_A);
 
     // 3) X-Lull-Device with phone B's push token skips phone B on POST /api/plan too.
     await ctx.advance(10_000);
@@ -110,8 +120,9 @@ describe("silent background sync pushes", () => {
       body: { reason: "manual" },
     });
     expect(byPlan.status).toBe(200);
-    expect(nudges.apns.pushes).toHaveLength(3);
-    expect(nudges.apns.pushes[2]!.deviceToken).toBe(TOKEN_A);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(4);
+    expect(nudges.apns.pushes[3]!.deviceToken).toBe(TOKEN_A);
 
     // 4) An unrecognized X-Lull-Device (e.g. a newly rotated token) falls back to session.deviceId.
     await ctx.advance(10_000);
@@ -124,8 +135,9 @@ describe("silent background sync pushes", () => {
       },
     });
     expect(unknownHeader.status).toBe(200);
-    expect(nudges.apns.pushes).toHaveLength(4);
-    expect(nudges.apns.pushes[3]!.deviceToken).toBe(TOKEN_B);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(5);
+    expect(nudges.apns.pushes[4]!.deviceToken).toBe(TOKEN_B);
   });
 
   it("pushes to all other devices on create, edit, and delete, and skips no-op writes", async () => {
@@ -138,6 +150,7 @@ describe("silent background sync pushes", () => {
     const feed = event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 100 });
     const created = await push(phoneA.token, [feed]);
     expect(created.body.results[0].status).toBe("created");
+    await ctx.runDeferred();
 
     // Both B and C receive the push, with their own APNs environment; A does not.
     expect(nudges.apns.pushes).toHaveLength(2);
@@ -149,6 +162,7 @@ describe("silent background sync pushes", () => {
     // Repeating the identical push (unchanged) sends no push, even after the coalesce window.
     await ctx.advance(10_000);
     await push(phoneA.token, [feed]);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(2);
 
     // Edit from phone B notifies A and C (not B).
@@ -158,6 +172,7 @@ describe("silent background sync pushes", () => {
       body: { payload: { milk: "formula", takenMl: 130 } },
     });
     expect(patched.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(4);
     expect(
       nudges.apns.pushes
@@ -173,6 +188,7 @@ describe("silent background sync pushes", () => {
       body: { payload: { milk: "formula", takenMl: 130 } },
     });
     expect(noop.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(4);
 
     // Delete from phone A notifies B and C (not A).
@@ -181,6 +197,7 @@ describe("silent background sync pushes", () => {
       token: phoneA.token,
     });
     expect(deleted.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(6);
     expect(
       nudges.apns.pushes
@@ -195,6 +212,7 @@ describe("silent background sync pushes", () => {
       token: phoneA.token,
     });
     expect(deletedAgain.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(6);
   });
 
@@ -220,42 +238,87 @@ describe("silent background sync pushes", () => {
     });
     await ctx.advance(10_000);
     await replan(solo.family.id, { kind: "manual" });
+    await ctx.advance(10_000);
 
     expect(nudges.apns.pushes).toEqual([]);
   });
 
-  it("coalesces a burst of logs and an immediate plan save to one push per 5 s", async () => {
+  it("sends a leading push and one trailing push for an event followed quickly by a plan save", async () => {
     const { phoneA } = await twoPhones({ ready: true });
     ctx.setNow(utc("12:00"));
 
     // Event push triggers both emitEventsWritten and a synchronous plan save (onPlanSaved).
     ctx.openrouter.script(calls(samplePlan(), reply("Logged and planned.")));
-    await push(phoneA.token, [event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 120 })]);
-    // More rapid logs 2 s and 4 s later stay within the 5 s coalesce window.
-    await ctx.advance(2_000);
-    await push(phoneA.token, [event("diaper", at("12:00"), { kind: "wet" })]);
-    await ctx.advance(2_000);
-    await push(phoneA.token, [event("cue", at("12:00"), { kind: "yawning" })]);
+    const res = await push(phoneA.token, [
+      event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 120 }),
+    ]);
+    expect(res.status).toBe(200);
+    // Deferred: neither push has run yet when the HTTP answer returns.
+    expect(nudges.apns.pushes).toHaveLength(0);
 
+    // Leading push runs right after the answer; the plan save inside the 5 s window queues one
+    // trailing push instead of being dropped.
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(1);
     expect(nudges.apns.pushes[0]!.deviceToken).toBe(TOKEN_B);
 
-    // Once 5 s have elapsed since the first push, another change sends a new sync push.
-    await ctx.advance(2_000); // 6 s total since first push
-    await push(phoneA.token, [event("diaper", at("12:01"), { kind: "dirty" })]);
+    // At +5 s the trailing push fires so the other phone sees the new plan.
+    await ctx.advance(5_000);
     expect(nudges.apns.pushes).toHaveLength(2);
     expect(nudges.apns.pushes[1]!.deviceToken).toBe(TOKEN_B);
 
-    // When the 20 s debounce window ends and the deferred plan saves, the phones are notified.
-    ctx.openrouter.script(calls(samplePlan(), reply("Debounced plan ready.")));
-    await ctx.advance(20_000);
-    expect(nudges.apns.pushes).toHaveLength(4);
-    expect(
-      nudges.apns.pushes
-        .slice(2)
-        .map((p) => p.deviceToken)
-        .sort(),
-    ).toEqual([TOKEN_A, TOKEN_B]);
+    // No extra pushes after the trailing push.
+    await ctx.advance(10_000);
+    expect(nudges.apns.pushes).toHaveLength(2);
+  });
+
+  it("coalesces a burst of 3 events inside 5 s to exactly 2 pushes (leading and trailing)", async () => {
+    const { phoneA } = await twoPhones();
+    ctx.setNow(utc("12:00"));
+
+    // t = 0 s: leading push goes out after the answer.
+    await push(phoneA.token, [event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 120 })]);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(1);
+
+    // t = 2 s and t = 4 s: suppressed inside the 5 s window, coalesced into a single trailing push.
+    await ctx.advance(2_000);
+    await push(phoneA.token, [event("diaper", at("12:00"), { kind: "wet" })]);
+    await ctx.runDeferred();
+    await ctx.advance(2_000);
+    await push(phoneA.token, [event("cue", at("12:00"), { kind: "yawning" })]);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(1);
+
+    // t = 5 s (window end): one trailing push fires after the last change in the burst.
+    await ctx.advance(1_000);
+    expect(nudges.apns.pushes).toHaveLength(2);
+    expect(nudges.apns.pushes.map((p) => p.deviceToken)).toEqual([TOKEN_B, TOKEN_B]);
+
+    // Nothing else fires when time advances further.
+    await ctx.advance(10_000);
+    expect(nudges.apns.pushes).toHaveLength(2);
+  });
+
+  it("delivers the trailing push to both phones when a second phone writes inside the coalesce window", async () => {
+    const { phoneA, phoneB } = await twoPhones();
+    ctx.setNow(utc("12:00"));
+
+    // Phone A writes at t = 0 -> leading push goes to phone B.
+    await push(phoneA.token, [event("diaper", at("12:00"), { kind: "wet" })]);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes.map((p) => p.deviceToken)).toEqual([TOKEN_B]);
+
+    // Phone B writes at t = 2 s (inside the 5 s window) -> suppressed, schedules trailing push
+    // targeting phone A (not skipping phone A).
+    await ctx.advance(2_000);
+    await push(phoneB.token, [event("cue", at("12:00"), { kind: "yawning" })]);
+    await ctx.runDeferred();
+    expect(nudges.apns.pushes).toHaveLength(1);
+
+    // At t = 5 s, trailing push notifies phone A.
+    await ctx.advance(3_000);
+    expect(nudges.apns.pushes.slice(1).map((p) => p.deviceToken)).toEqual([TOKEN_A]);
   });
 
   it("notifies the other device when a plan is saved via POST /api/plan, and all devices on a background replan", async () => {
@@ -272,12 +335,16 @@ describe("silent background sync pushes", () => {
       body: { reason: "manual" },
     });
     expect(manual.status).toBe(200);
+    // Deferred: plan route did not block on APNs.
+    expect(nudges.apns.pushes).toHaveLength(0);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(1);
     expect(nudges.apns.pushes[0]!.deviceToken).toBe(TOKEN_B);
 
     // Background replan without an originating device notifies every phone in the family.
     await ctx.advance(10_000);
     await replan(familyId, { kind: "morning" });
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(3);
     expect(
       nudges.apns.pushes
@@ -309,6 +376,7 @@ describe("silent background sync pushes", () => {
       body: { text: "Any tips for a fussy afternoon?" },
     });
     expect(chat.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(1);
     expect(nudges.apns.pushes[0]!.deviceToken).toBe(TOKEN_B);
 
@@ -319,6 +387,7 @@ describe("silent background sync pushes", () => {
       body: { text: "Ask me a check-in question." },
     });
     expect(asked.status).toBe(200);
+    await ctx.runDeferred();
     const questionId = asked.body.update.question.id as string;
     const itemId = asked.body.update.question.items[0].id as string;
     expect(nudges.apns.pushes).toHaveLength(2);
@@ -330,6 +399,7 @@ describe("silent background sync pushes", () => {
       body: { answers: [{ itemId, option: "Easy" }] },
     });
     expect(answered.status).toBe(200);
+    await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(3);
     expect(nudges.apns.pushes[2]!.deviceToken).toBe(TOKEN_A);
   });
@@ -345,6 +415,7 @@ describe("silent background sync pushes", () => {
         event("feed_bottle", at("12:00"), { milk: "formula", takenMl: 90 }),
       ]);
       expect(first.status).toBe(200);
+      await ctx.runDeferred();
       expect(errorSpy).toHaveBeenCalled();
 
       const [storedB] = await ctx.db
@@ -370,6 +441,7 @@ describe("silent background sync pushes", () => {
         event("diaper", at("12:01"), { kind: "wet" }),
       ]);
       expect(second.status).toBe(200);
+      await ctx.runDeferred();
       expect(errorSpy).toHaveBeenCalled();
 
       const [stillStored] = await ctx.db

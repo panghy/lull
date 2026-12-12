@@ -5,7 +5,7 @@
 import { onEventsWritten } from "../events/hooks";
 import { onPlanSaved } from "../planner";
 
-import { notifyOtherDevices } from "./sync";
+import { scheduleSyncPush } from "./sync";
 
 const globalForSyncPush = globalThis as typeof globalThis & { __lullSyncPushRegistered?: boolean };
 
@@ -14,14 +14,14 @@ export function registerSyncPush(): void {
   globalForSyncPush.__lullSyncPushRegistered = true;
 
   onEventsWritten(async ({ familyId, sourceDevice, sourceDeviceId }) => {
-    await notifyOtherDevices(familyId, {
+    scheduleSyncPush(familyId, {
       excludeDevice: sourceDevice,
       excludeDeviceId: sourceDeviceId,
     });
   });
 
   onPlanSaved(async ({ plan, sourceDevice, sourceDeviceId }) => {
-    await notifyOtherDevices(plan.familyId, {
+    scheduleSyncPush(plan.familyId, {
       excludeDevice: sourceDevice,
       excludeDeviceId: sourceDeviceId,
     });
