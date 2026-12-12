@@ -1,0 +1,119 @@
+import XCTest
+@testable import Lull
+
+/// What is on the ring for the mock's sample day (7:05 AM to 7:00 PM).
+@MainActor final class DayRingModelTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
+    override func setUp() { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
+
+    func sleep(_ id: String, _ s: Date, _ e: Date?) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: s, end: e, updatedAt: s) }
+    func feed(_ id: String, _ at: Date, open: Bool = false) -> EventDTO { EventDTO(id: id, type: open ? EventKind.breast : EventKind.bottle, start: at, end: open ? nil : at, updatedAt: at) }
+
+    /// Nap 1 for the sleep that began at 11:04, nap 2 at 2:55, bedtime 7:00 PM.
+    func plan(night: Bool = false) -> PlanDTO {
+        let n1 = PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(11), likely: t(11, 4), latest: t(11, 30),
+                         gradient: Gradient(cueFrom: t(10, 40), idealDown: t(11, 0), mustDownBy: t(11, 30), canWakeFrom: t(12, 5), shouldWakeBy: t(12, 35), mustWakeBy: t(13, 10)),
+                         sleepEventId: "s2")
+        let n2 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 55), likely: t(14, 55), latest: t(15, 10),
+                         gradient: Gradient(cueFrom: t(14, 35), idealDown: t(14, 55), mustDownBy: t(15, 10), canWakeFrom: t(15, 40), shouldWakeBy: t(15, 45)))
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))
+        return PlanDTO(rows: [n1, n2, bed], dayStart: t(7, 5), createdAt: t(7, 0))
+    }
+    func events(open: Bool) -> [EventDTO] {
+        [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), open ? nil : t(12, 38)), feed("f1", t(7, 40)), feed("f2", t(10, 20))]
+    }
+    func ring(now: Date, events ev: [EventDTO], plan p: PlanDTO? = nil, feedPaused: Bool = false, stale: Bool = false) -> DayRingModel {
+        let p = p ?? plan()
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        return DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: feedPaused, planIsStale: stale)
+    }
+
+    func testAsleepShowsTheOpenSleepItsExpectedRestAndTheWakeWindow() {
+        let m = ring(now: t(11, 50), events: events(open: true))
+        XCTAssertFalse(m.isNight)
+        XCTAssertEqual(m.sleeps.map(\.id), ["s1", "s2"]); XCTAssertNil(m.sleeps[1].end)
+        XCTAssertEqual(m.openSleepExpectedEnd, t(12, 35), "should-wake")
+        XCTAssertEqual(m.plannedNaps.map(\.id), ["n2"], "the nap he is in is drawn as the sleep, not as a plan")
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .wake, opens: t(12, 5), turns: t(12, 35), closes: t(13, 10)),
+                                   DayRingModel.Window(kind: .putDown, opens: t(14, 35), turns: t(14, 55), closes: t(15, 10))], "the wake window, and the next nap's put-down window")
+        XCTAssertFalse(m.windowIsOpen, "a wake window does not turn the chip sand")
+        XCTAssertEqual(m.labels.map(\.text), ["8:56", "11:04", "~2:55"])
+        XCTAssertEqual(m.labels.map(\.style), [.past, .open, .planned])
+        XCTAssertEqual(m.startAnchor.kind, .sun); XCTAssertEqual(m.endAnchor.kind, .sunset)
+        XCTAssertEqual(m.feeds.map(\.id), ["f1", "f2"], "one mark for every feed")
+    }
+
+    func testAwakeInTheWindowShowsThePutDownWindow() {
+        let m = ring(now: t(14, 50), events: events(open: false))
+        XCTAssertNil(m.openSleepExpectedEnd)
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .putDown, opens: t(14, 35), turns: t(14, 55), closes: t(15, 10))])
+        XCTAssertTrue(m.windowIsOpen)
+        XCTAssertEqual(m.plannedNaps.map(\.id), ["n2"])
+        XCTAssertEqual(m.labels.map(\.text), ["8:56", "11:04", "~2:55"], "the ended sleep's start is a past label")
+        XCTAssertEqual(m.labels.map(\.style), [.past, .past, .planned])
+    }
+
+    func testStirringLooksLikeAsleepOnTheRing() {
+        var ev = events(open: true); ev.append(EventDTO(id: "st", type: EventKind.stir, start: t(11, 45), end: nil, updatedAt: t(11, 45)))
+        let asleep = ring(now: t(11, 50), events: events(open: true)), stirring = ring(now: t(11, 50), events: ev)
+        XCTAssertEqual(stirring, asleep)
+    }
+
+    func testAPastSleepNearTheRingsStartHasNoLabel() {
+        // 7:30 is 25 minutes after the start: within 14 degrees (about 35 minutes) of it
+        let ev = [sleep("a", t(7, 30), t(7, 50)), sleep("b", t(8, 56), t(9, 50))]
+        let m = ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7)))
+        XCTAssertEqual(m.labels.map(\.text), ["8:56"])
+    }
+
+    func testLabelsKeepTheFortyMinuteRule() {
+        let ev = [sleep("a", t(9, 0), t(9, 30)), sleep("b", t(9, 20), t(9, 50))]
+        XCTAssertEqual(ring(now: t(10, 30), events: ev, plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7))).labels.count, 1)
+    }
+
+    func testNightRunsFromBedtimeToTheMorningWithNoExpectedRestPill() {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                          gradient: Gradient(canWakeFrom: t(30, 0)), sleepEventId: "n1")
+        let p = PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(19, 0))
+        let ev = [sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil), feed("nf", t(23, 52))]
+        let now = t(26, 14)   // 2:14 AM the next day
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(m.isNight)
+        XCTAssertEqual(m.startAnchor.kind, .sunset); XCTAssertEqual(m.endAnchor.kind, .sun)
+        XCTAssertNil(m.openSleepExpectedEnd, "not drawn at night: it would cover the ring")
+        XCTAssertEqual(m.sleeps.count, 2)
+    }
+
+    func testAGuessedEndIsAnEstimate() {
+        var p = plan(); p.rows.removeAll { $0.kind == PlanKind.bedtime }
+        let m = ring(now: t(11, 50), events: events(open: true), plan: p)
+        XCTAssertTrue(m.endAnchor.isEstimate, "no bedtime in the plan: the end is a guess")
+        XCTAssertFalse(m.startAnchor.isEstimate, "the plan's day start is the plan's")
+    }
+
+    func testARunningFeedIsKeptWithItsPausedFlagAndAStalePlanIsFlagged() {
+        var ev = events(open: false); ev.append(feed("run", t(14, 38), open: true))
+        let m = ring(now: t(14, 50), events: ev, feedPaused: true, stale: true)
+        XCTAssertEqual(m.runningFeed, DayRingModel.RunningFeed(start: t(14, 38), isPaused: true))
+        XCTAssertTrue(m.planIsStale)
+        XCTAssertFalse(m.feeds.contains { $0.id == "run" }, "the running feed has no mark of its own")
+        XCTAssertNil(ring(now: t(14, 50), events: events(open: false)).runningFeed)
+    }
+
+    func testAtNightTheMorningWindowComesFromTheBedtimeRowAndTheChipSaysMorningFrom() {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                          gradient: Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "n1")
+        let p = PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(19, 0))
+        // the open sleep is a later one in the night: no row names it, the bedtime row's window is the night's
+        let ev = [sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)]
+        let now = t(26, 14)
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .wake, opens: t(30, 30), turns: t(30, 50), closes: t(31, 0))])
+        XCTAssertEqual(h.chip(now: now, calendar: cal), "morning from 6:30")
+        XCTAssertEqual(h.chip(now: now, calendar: cal, approximate: true), "morning from about 6:30")
+    }
+}

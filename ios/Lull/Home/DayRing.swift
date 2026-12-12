@@ -1,0 +1,331 @@
+import SwiftUI
+
+/// What is on the ring, as plain values: built from the events, the plan and now. No drawing, no colours.
+struct DayRingModel: Equatable {
+    struct Sleep: Equatable { var id: String; var start: Date; var end: Date? }
+    struct Planned: Equatable { var id: String; var start: Date; var end: Date }
+    struct Window: Equatable {
+        enum Kind: Equatable { case putDown, wake }
+        var kind: Kind
+        var opens: Date
+        var turns: Date?
+        var closes: Date
+    }
+    struct Feed: Equatable { var id: String; var at: Date }
+    struct RunningFeed: Equatable { var start: Date; var isPaused: Bool }
+    struct Label: Equatable {
+        enum Style: Equatable { case past, open, planned }
+        var time: Date; var text: String; var style: Style
+    }
+    struct Anchor: Equatable {
+        enum Kind: Equatable { case sun, sunset }
+        var kind: Kind; var time: Date; var isEstimate: Bool
+        /// "7:05 AM", "~7:00 PM": the time as the phone shows it (an estimate has a ~).
+        var text: String
+    }
+
+    var start: Date
+    var end: Date
+    var now: Date
+    var isNight: Bool
+    var startAnchor: Anchor
+    var endAnchor: Anchor
+    var sleeps: [Sleep]
+    /// Should-wake of the sleep in progress (its expected rest is a dotted pill). Never at night, where it would cover the ring.
+    var openSleepExpectedEnd: Date?
+    var plannedNaps: [Planned]
+    /// The window lines: the wake window of the sleep in progress, and the put-down window of the next sleep.
+    var windows: [Window]
+    var feeds: [Feed]
+    var runningFeed: RunningFeed?
+    var labels: [Label]
+    /// The plan could not be refreshed: the planned parts (window line, planned pills) are drawn at 45%.
+    var planIsStale: Bool
+
+    func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
+    /// Now is inside a put-down window (the chip is then sand). A wake window does not change the chip.
+    var windowIsOpen: Bool { windows.contains { $0.kind == .putDown && now >= $0.opens && now <= $0.closes } }
+
+    static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, home h: HomeModel, feedPaused: Bool, planIsStale: Bool) -> DayRingModel {
+        let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
+        let inRange: (Date) -> Bool = { $0 >= g.start.addingTimeInterval(-3600) && $0 < g.end }
+        let sleepEvents = events.filter { $0.type == EventKind.sleep && !$0.deleted && inRange($0.start) }.sorted { $0.start < $1.start }
+        let sleeps = sleepEvents.map { Sleep(id: $0.id, start: $0.start, end: $0.end) }
+        let open = sleepEvents.last(where: { $0.end == nil && $0.start <= now })
+        let wakeBy = open != nil && !g.isNight ? h.sleepRow?.gradient?.shouldWakeBy : nil
+        let planned = DayRingGeometry.plannedNaps(plan: plan, now: now, excluding: open == nil ? nil : h.sleepRow?.id).filter { $0.start < g.end }
+            .map { Planned(id: $0.id, start: $0.start, end: $0.end) }
+
+        // the window lines: the wake window while asleep or stirring, and the put-down window of the next sleep
+        var windows: [Window] = []
+        func putDown(_ gr: Gradient?) -> Window? {
+            guard let gr, let o = gr.cueFrom, let c = gr.mustDownBy ?? gr.idealDown else { return nil }
+            return Window(kind: .putDown, opens: o, turns: gr.idealDown, closes: c)
+        }
+        if h.phase == .awake { if let w = putDown(h.sleepRow?.gradient) { windows.append(w) } }
+        else {
+            if let gr = h.sleepRow?.gradient, let o = gr.canWakeFrom, let c = gr.mustWakeBy ?? gr.shouldWakeBy {
+                windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
+            }
+            if g.isNight, let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }), let gr = bed.gradient, let o = gr.canWakeFrom, o > g.start,
+               let c = gr.mustWakeBy ?? gr.shouldWakeBy, windows.isEmpty {
+                windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))   // the morning window
+            }
+            if !g.isNight, let next = h.upcoming.first(where: { $0.isSleep && $0.id != h.sleepRow?.id }), let w = putDown(next.gradient) { windows.append(w) }
+        }
+
+        // one mark for every feed except the one running: that one is the mint arc and the ring around the now marker
+        let feeds = DayRingGeometry.feedMarks(events: events, now: now).filter { $0.at >= g.start && $0.at <= g.end && $0.id != h.openFeed?.id }.map { Feed(id: $0.id, at: $0.at) }
+        let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
+
+        // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
+        var labels: [Label] = []
+        for p in planned { labels.append(Label(time: p.start, text: "~" + Fmt.clock(p.start, calendar: calendar), style: .planned)) }
+        for e in sleepEvents {
+            if e.end == nil { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .open)) }
+            else if !DayRingLayout.omitsPastLabel(atDegrees: g.degrees(at: e.start)) { labels.append(Label(time: e.start, text: Fmt.clock(e.start, calendar: calendar), style: .past)) }
+        }
+        let shown = Set(RingLabels.visible(labels.map(\.time)))
+        labels = labels.filter { shown.contains($0.time) }.sorted { $0.time < $1.time }
+
+        // a time that has not happened yet is a plan, not a log: the end of the ring (bedtime by day, the morning by night) is an estimate
+        // until it comes; a start is an estimate only when it was guessed
+        func anchor(_ kind: Anchor.Kind, _ t: Date, estimate: Bool) -> Anchor {
+            Anchor(kind: kind, time: t, isEstimate: estimate, text: (estimate ? "~" : "") + Fmt.clockAmPm(t, calendar: calendar).uppercased())
+        }
+        let startAnchor = anchor(g.isNight ? .sunset : .sun, g.start, estimate: g.startIsGuess)
+        let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
+        return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
+                            openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
+                            runningFeed: running, labels: labels, planIsStale: planIsStale)
+    }
+}
+
+/// The day ring, drawn in one Canvas: the layers of the mock from the track up to the now marker. Badges and the now halo are cut out
+/// of the ring layer, so the backdrop and the stars show through them.
+struct DayRing: View {
+    let model: DayRingModel
+    var palette: RingPalette
+    var boxWidth: CGFloat
+
+    var body: some View {
+        let l = DayRingLayout(boxWidth: boxWidth)
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l) }
+            .frame(width: l.boxSize.width, height: l.boxSize.height)
+            .accessibilityHidden(true)
+    }
+
+    static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout) {
+        let u = l.u
+        func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
+        let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
+        let nowA = ang(m.now)
+        let capD = { (w: CGFloat) in Angle.degrees(Double((w / 2) / l.radius) * 180 / .pi) }
+        let plannedOpacity = m.planIsStale ? 0.45 : 1.0
+        let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
+        let badgePoints: [(CGPoint, CGFloat)] =
+            [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius), (l.point(nowA, radius: l.radius), l.nowHaloRadius)]
+            + m.feeds.map { (l.point(ang($0.at), radius: l.radius), l.feedBadgeRadius) }
+
+        ctx.drawLayer { L in
+            // 1, 2: the track and the part already passed
+            L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
+            if nowA.degrees > startA.degrees {
+                L.stroke(l.arc(from: startA, to: nowA, radius: l.radius), with: .color(p.trackDone), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
+            }
+            // the plan's parts: the window line, the planned naps, the open sleep's expected rest (45% when the plan is old)
+            L.drawLayer { P in
+                P.opacity = plannedOpacity
+                for w in m.windows {
+                    let a = ang(w.opens), c = ang(w.closes)
+                    let line = l.arc(from: a, to: c, radius: l.windowRadius)
+                    P.stroke(line, with: .color(p.zone.opacity(0.16)), style: StrokeStyle(lineWidth: 10 * u, lineCap: .round))
+                    P.stroke(line, with: .color(p.lavender.opacity(0.75)), style: StrokeStyle(lineWidth: 3 * u, lineCap: .round))
+                    if let turn = w.turns { P.stroke(l.arc(from: ang(turn), to: c, radius: l.windowRadius), with: .color(p.zone), style: StrokeStyle(lineWidth: 3 * u, lineCap: .round)) }
+                }
+                for n in m.plannedNaps {
+                    let pill = l.pill(from: ang(n.start), to: ang(min(n.end, m.end)))
+                    P.fill(pill, with: .color(p.lavender.opacity(0.13)))
+                    P.stroke(pill, with: .color(p.lavender), style: dotted)
+                }
+                if let open = m.sleeps.last(where: { $0.end == nil }), let by = m.openSleepExpectedEnd {
+                    let pill = l.pill(from: ang(open.start), to: ang(min(by, m.end)))
+                    P.fill(pill, with: .color(p.lavender.opacity(0.10)))
+                    P.stroke(pill, with: .color(p.lavender), style: dotted)
+                }
+            }
+            // 3, 4: past sleeps, and the open one up to now with its far cap centred on now
+            for s in m.sleeps {
+                if let e = s.end {
+                    L.stroke(l.cappedArc(from: ang(max(s.start, m.start)), to: ang(min(e, m.end)), width: l.pillWidth), with: .color(p.nap),
+                             style: StrokeStyle(lineWidth: l.pillWidth, lineCap: .round))
+                } else {
+                    L.stroke(l.cappedArc(from: ang(max(s.start, m.start)), to: .degrees(nowA.degrees + capD(l.pillWidth).degrees), width: l.pillWidth), with: .color(p.napNow),
+                             style: StrokeStyle(lineWidth: l.pillWidth, lineCap: .round))
+                }
+            }
+            // the badges and the now halo are cut out, so what is behind the ring shows through them
+            L.blendMode = .destinationOut
+            for (c, r) in badgePoints { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+        }
+
+        // 10: one mark for every feed; the running feed's arc above them, its far cap centred on now
+        for f in m.feeds {
+            let c = l.point(ang(f.at), radius: l.radius)
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - l.feedBadgeRadius, y: c.y - l.feedBadgeRadius, width: 2 * l.feedBadgeRadius, height: 2 * l.feedBadgeRadius)),
+                       with: .color(p.mint), lineWidth: 1.3 * u)
+            ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(p.mint), style: StrokeStyle(lineWidth: 1.3 * u, lineCap: .round, lineJoin: .round))
+        }
+        let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
+        if let rf = m.runningFeed, rf.start <= m.now {
+            ctx.stroke(l.cappedArc(from: ang(rf.start), to: .degrees(nowA.degrees + capD(l.runningFeedWidth).degrees), width: l.runningFeedWidth),
+                       with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
+        }
+
+        // labels follow the ring: turned to the tangent, flipped on the lower half
+        for lab in m.labels {
+            let kind: DayRingLayout.LabelKind = lab.style == .past ? .past : (lab.style == .open ? .open : .planned)
+            let place = l.labelPlacement(at: .degrees(m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind)))
+            var c2 = ctx
+            if lab.style == .planned { c2.opacity = plannedOpacity }
+            c2.translateBy(x: place.point.x, y: place.point.y)
+            c2.rotate(by: place.rotation)
+            let font = lab.style == .planned ? Theme.ui(12.5 * u, weight: .semibold) : Theme.ui(12 * u, weight: .medium)
+            let color = lab.style == .past ? p.faint : (lab.style == .open ? p.dim : p.lavender)
+            c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
+        }
+
+        // 11, 12: the anchors, a badge centred on each end of the track; a dotted outline marks an estimate
+        for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] {
+            let c = l.point(at, radius: l.radius)
+            let color = a.kind == .sun ? p.sunInk : p.sunset
+            let circle = Path(ellipseIn: CGRect(x: c.x - l.anchorRadius, y: c.y - l.anchorRadius, width: 2 * l.anchorRadius, height: 2 * l.anchorRadius))
+            ctx.stroke(circle, with: .color(color), style: a.isEstimate ? StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, dash: [1 * u, 4 * u]) : StrokeStyle(lineWidth: 1.6 * u))
+            let glyph = a.kind == .sun ? RingGlyphs.sun(at: c, u: u) : RingGlyphs.sunset(at: c, u: u)
+            ctx.fill(glyph.fill, with: .color(color))
+            ctx.stroke(glyph.stroke, with: .color(color), style: StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, lineJoin: .round))
+            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 35.5 * u), anchor: .bottom)
+        }
+
+        // 7: the now marker: a knob in the cut-out halo; while a feed runs the halo has a mint outline
+        let np = l.point(nowA, radius: l.radius)
+        if m.runningFeed != nil {
+            ctx.stroke(Path(ellipseIn: CGRect(x: np.x - l.nowHaloRadius, y: np.y - l.nowHaloRadius, width: 2 * l.nowHaloRadius, height: 2 * l.nowHaloRadius)),
+                       with: .color(p.mint.opacity(mintOpacity)), lineWidth: 2 * u)
+        }
+        ctx.fill(Path(ellipseIn: CGRect(x: np.x - l.knobRadius, y: np.y - l.knobRadius, width: 2 * l.knobRadius, height: 2 * l.knobRadius)), with: .color(p.knob))
+    }
+}
+
+/// The planning light, in its own small canvas so the ring is not redrawn every frame; under Reduce Motion a still label instead.
+struct PlanningLightView: View {
+    let boxWidth: CGFloat
+    let mode: PlanningIndicator.Mode
+    var palette: RingPalette
+    /// A still frame (for reference renders); nil runs the animation.
+    var fixedProgress: Double?
+    @State private var began = Date()
+
+    static func draw(_ ctx: inout GraphicsContext, layout l: DayRingLayout, palette: RingPalette, progress: Double) {
+        let span = PlanningLight.span(progress: progress)
+        // one stroke along the track with a conic gradient: 0 at the light's tail, 30% in the middle, 0 at its head (no seams)
+        let len = PlanningLight.lengthDegrees
+        let clear = palette.lavender.opacity(0)
+        let glow = palette.lavender.opacity(PlanningLight.peak)
+        let stops: [SwiftUI.Gradient.Stop] = [
+            SwiftUI.Gradient.Stop(color: clear, location: 0),
+            SwiftUI.Gradient.Stop(color: glow, location: (len / 2) / 360),
+            SwiftUI.Gradient.Stop(color: clear, location: len / 360),
+            SwiftUI.Gradient.Stop(color: clear, location: 1),
+        ]
+        let gradient = SwiftUI.Gradient(stops: stops)
+        // a light cut by the ring's start enters from there: its tail is the ring's start
+        let tail = span.upperBound - len
+        ctx.stroke(l.arc(from: .degrees(span.lowerBound), to: .degrees(span.upperBound), radius: l.radius),
+                   with: GraphicsContext.Shading.conicGradient(gradient, center: l.center, angle: .degrees(tail)),
+                   style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
+    }
+
+    var body: some View {
+        let l = DayRingLayout(boxWidth: boxWidth)
+        switch mode {
+        case .none: EmptyView()
+        case .label:
+            Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(palette.dim)
+                .position(l.point(.degrees(90), radius: l.radius - 4 * l.u))
+                .frame(width: l.boxSize.width, height: l.boxSize.height)
+                .accessibilityIdentifier("updating")
+        case .shimmer:
+            Group {
+                if let p = fixedProgress {
+                    Canvas { ctx, _ in Self.draw(&ctx, layout: l, palette: palette, progress: p) }
+                } else {
+                    TimelineView(.animation) { tl in
+                        Canvas { ctx, _ in Self.draw(&ctx, layout: l, palette: palette, progress: PlanningIndicator.progress(at: tl.date, since: began)) }
+                    }
+                }
+            }
+            .frame(width: l.boxSize.width, height: l.boxSize.height)
+            .allowsHitTesting(false)
+            .accessibilityElement().accessibilityLabel(PlanningIndicator.labelText).accessibilityIdentifier("updating")
+        }
+    }
+}
+
+/// The centre of the ring: the label, the duration and the chip, at the mock's sizes (fractions of the ring box's width). A long value falls
+/// back to a smaller size and then to its short form ("2h 49m").
+struct DayRingCenter: View {
+    let home: HomeModel
+    let ring: DayRingModel
+    let palette: RingPalette
+    let now: Date
+    let stale: Bool
+    let metrics: RingMetrics
+    var baby: BabyRef = .they
+    var calendar: Calendar = .current
+
+    var body: some View {
+        let w = CGFloat(metrics.side)
+        VStack(spacing: 6) {
+            Text(home.centerLabel).font(Theme.ui(0.043 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(home.title).accessibilityIdentifier("stateTitle")
+            if let seconds = home.centerSeconds(now: now) {
+                let parts = HomeModel.durationParts(seconds)
+                let size = (parts.count > 1 ? 0.132 : 0.17) * w
+                ViewThatFits(in: .horizontal) {
+                    Self.durationText(parts, size: size, color: palette.text).fixedSize()
+                    Self.durationText(parts, size: size * 0.82, color: palette.text).fixedSize()
+                    Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: palette.text).fixedSize()
+                }
+                .frame(height: size * 1.02)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
+            } else {
+                Text(HomeModel.firstLogLine(baby)).font(Theme.ui(16)).foregroundStyle(palette.dim).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("stateTimer")
+            }
+            if let chip = home.chip(now: now, calendar: calendar, approximate: stale) {
+                // sand while the window is open or the plan is old; no outline
+                Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
+                    .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Capsule().fill(palette.chipBg)).accessibilityIdentifier("zoneChip")
+            }
+        }
+        .frame(width: metrics.innerWidth)
+    }
+
+    /// "2" in Fraunces and "h" small beside it: the number at the size, its unit at 46% of it.
+    static func durationText(_ parts: [(number: String, unit: String)], size: CGFloat, color: Color) -> some View {
+        // each number sits on one baseline with its unit (Fraunces at 46%), a gap between them and a wider one between the two parts
+        HStack(alignment: .lastTextBaseline, spacing: 0.20 * size) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                HStack(alignment: .lastTextBaseline, spacing: 0.13 * size) {
+                    Text(p.number).font(Theme.display(size, weight: .medium)).tracking(-0.02 * size)
+                    Text(p.unit).font(Theme.display(size * 0.46, weight: .medium))
+                }
+            }
+        }
+        .foregroundStyle(color)
+    }
+}

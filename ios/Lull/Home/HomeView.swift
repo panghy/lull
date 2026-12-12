@@ -22,15 +22,18 @@ struct HomeView: View {
                     ScrollView {
                         VStack(spacing: 12) {
                             topBar
+                            let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
+                                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
+                            let palette: RingPalette = h.isNight ? .night : .day
                             ZStack {
-                                RingView(events: store.events, plan: store.plan, now: now, phase: h.phase, calendar: store.calendar,
-                                         openSleepRowID: h.openSleep == nil ? nil : h.sleepRow?.id, wakeBy: h.openSleep == nil ? nil : h.sleepRow?.gradient?.shouldWakeBy)
-                                center(h, now: now, stale: stale, metrics: metrics).offset(y: -6)
+                                DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                                PlanningLightView(boxWidth: CGFloat(metrics.side), mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion), palette: palette)
+                                // the centre block is centred on the ring's centre, 10 u below the box's middle
+                                DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
+                                    .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                             }
-                            .overlay { PlanningShimmer(metrics: metrics, mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion)) }
-                            .frame(width: metrics.side, height: metrics.side)
+                            .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                             .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
-                            .saturation(dim ? 0.8 : 1).brightness(dim ? -0.1 : 0)
 
                             scrollingCards(h, now: now, stale: stale)
                         }
@@ -66,33 +69,6 @@ struct HomeView: View {
             Color.black
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
         }
-    }
-
-    /// "Asleep for / 46 min / wake by 1:10", no seconds. With nothing logged and no plan there is no time to show.
-    /// Everything is sized to the ring's inner circle: a long value gets its short form ("2h 49m") before it shrinks.
-    private func center(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
-        VStack(spacing: 6) {
-            Text(h.centerLabel).font(Theme.ui(18)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel(h.title).accessibilityIdentifier("stateTitle")
-            if let seconds = h.centerSeconds(now: now) {
-                ViewThatFits(in: .horizontal) {
-                    Text(HomeModel.durationText(seconds)).font(Theme.display(52, weight: .semibold))
-                    Text(HomeModel.durationText(seconds)).font(Theme.display(40, weight: .semibold))
-                    Text(HomeModel.durationCompact(seconds)).font(Theme.display(46, weight: .semibold))
-                }
-                .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
-                .accessibilityLabel(HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
-            } else {
-                Text(HomeModel.firstLogLine(store.ref)).font(Theme.ui(16)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
-                    .accessibilityIdentifier("stateTimer")
-            }
-            if let chip = h.chip(now: now, calendar: store.calendar, approximate: stale) {
-                Label(chip, systemImage: "flag").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12).frame(minHeight: 36).frame(maxWidth: metrics.innerWidth - 28)
-                    .background(Capsule().fill(Theme.card)).overlay(Capsule().stroke(Theme.line)).accessibilityIdentifier("zoneChip")
-            }
-        }
-        .frame(width: metrics.innerWidth)
     }
 
     private var topBar: some View {
