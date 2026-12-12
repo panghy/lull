@@ -67,65 +67,81 @@ function recording(
         };
       },
     });
-  return new Proxy(db, {
-    get(target, key) {
-      if (key === "insert") {
-        return (table: Table) => {
-          const name = getTableName(table);
-          log.push(`write ${name}`);
-          if (
-            name === "planner_state" &&
-            failedRead &&
-            !markFailed &&
-            hooks.failMarkPendingAfterError
-          ) {
-            markFailed = true;
-            throw hooks.failMarkPendingAfterError;
-          }
-          const builder = target.insert(table as never);
-          if (name === "planner_state" && !claimed) {
-            claimed = true;
-            if (hooks.afterClaim) return wrapInsertChain(builder);
-          }
-          return builder;
-        };
-      }
-      if (key === "select") {
-        return (...args: unknown[]) => {
-          const builder = (target.select as (...fields: unknown[]) => object)(...args);
-          return new Proxy(builder, {
-            get(inner, innerKey) {
-              if (innerKey !== "from") return bound(inner, innerKey);
-              return (table: Table) => {
-                const name = getTableName(table);
-                log.push(`read ${name}`);
-                if (claimed) {
-                  if (name === "plan" && hooks.failEveryPlanReadAfterClaim) {
-                    failedRead = true;
-                    throw hooks.failEveryPlanReadAfterClaim;
+  const wrapDb = (raw: object, inTx: boolean): object =>
+    new Proxy(raw, {
+      get(target, key) {
+        if (key === "transaction" && !inTx) {
+          return async (cb: (tx: unknown) => Promise<unknown>, ...rest: unknown[]) => {
+            const wasClaimed = claimed;
+            const result = await (target as Db).transaction(
+              (tx) => cb(wrapDb(tx as unknown as object, true)),
+              ...(rest as []),
+            );
+            if (!wasClaimed && claimed && !hookRan && hooks.afterClaim) {
+              hookRan = true;
+              await hooks.afterClaim();
+            }
+            return result;
+          };
+        }
+        if (key === "insert") {
+          return (table: Table) => {
+            const name = getTableName(table);
+            log.push(`write ${name}`);
+            if (
+              name === "planner_state" &&
+              failedRead &&
+              !markFailed &&
+              hooks.failMarkPendingAfterError
+            ) {
+              markFailed = true;
+              throw hooks.failMarkPendingAfterError;
+            }
+            const builder = (target as Db).insert(table as never);
+            if (name === "planner_state" && !claimed) {
+              claimed = true;
+              if (!inTx && hooks.afterClaim) return wrapInsertChain(builder);
+            }
+            return builder;
+          };
+        }
+        if (key === "select") {
+          return (...args: unknown[]) => {
+            const builder = ((target as Db).select as (...fields: unknown[]) => object)(...args);
+            return new Proxy(builder, {
+              get(inner, innerKey) {
+                if (innerKey !== "from") return bound(inner, innerKey);
+                return (table: Table) => {
+                  const name = getTableName(table);
+                  log.push(`read ${name}`);
+                  if (claimed) {
+                    if (name === "plan" && hooks.failEveryPlanReadAfterClaim) {
+                      failedRead = true;
+                      throw hooks.failEveryPlanReadAfterClaim;
+                    }
+                    if (name === "plan" && !failedRead && hooks.failPlanReadAfterClaim) {
+                      failedRead = true;
+                      throw hooks.failPlanReadAfterClaim;
+                    }
+                    if (
+                      hooks.failTableReadAfterClaim &&
+                      name === hooks.failTableReadAfterClaim.table &&
+                      (!hooks.failTableReadAfterClaim.once || !failedRead)
+                    ) {
+                      failedRead = true;
+                      throw hooks.failTableReadAfterClaim.error;
+                    }
                   }
-                  if (name === "plan" && !failedRead && hooks.failPlanReadAfterClaim) {
-                    failedRead = true;
-                    throw hooks.failPlanReadAfterClaim;
-                  }
-                  if (
-                    hooks.failTableReadAfterClaim &&
-                    name === hooks.failTableReadAfterClaim.table &&
-                    (!hooks.failTableReadAfterClaim.once || !failedRead)
-                  ) {
-                    failedRead = true;
-                    throw hooks.failTableReadAfterClaim.error;
-                  }
-                }
-                return (inner as { from: (source: Table) => unknown }).from(table);
-              };
-            },
-          });
-        };
-      }
-      return bound(target, key);
-    },
-  }) as Db;
+                  return (inner as { from: (source: Table) => unknown }).from(table);
+                };
+              },
+            });
+          };
+        }
+        return bound(target, key);
+      },
+    });
+  return wrapDb(db, false) as Db;
 }
 
 describe("a planner turn takes the lease before it reads the plan", () => {
