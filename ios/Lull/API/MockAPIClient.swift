@@ -127,7 +127,7 @@ final class MockAPIClient: APIClient {
     }
 
     init(clock: @escaping () -> Date, seed: Bool = true, decision: Bool = false, question: Bool = false, offline: Bool = false,
-         hasKey: Bool = true, lastNight: Bool = false) {
+         hasKey: Bool = true, lastNight: Bool = false, planNight: String? = nil) {
         self.clock = clock
         seedsLastNight = lastNight
         self.offline = offline
@@ -135,6 +135,11 @@ final class MockAPIClient: APIClient {
         self.plan = PlanDTO(rows: [])
         hasDecision = decision; hasQuestion = question
         if seed { seedDay() }
+        // LULL_PLAN_NIGHT=open|none: the plan carries `night` (open from the seeded night sleep, or null), like the server that has the field.
+        if let planNight, seed {
+            self.plan.nightKnown = true
+            if planNight == "open" { self.plan.night = NightDTO(sleepEventId: "seed-night", startedAt: at(19, 45, dayOffset: -1)) }
+        }
     }
 
     private func at(_ h: Int, _ m: Int, dayOffset: Int = 0) -> Date {

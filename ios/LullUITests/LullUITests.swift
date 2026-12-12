@@ -525,6 +525,19 @@ final class LullUITests: XCTestCase {
         }
     }
 
+    @MainActor func testHomeShowsTheNightExactlyWhenThePlanSaysSo() {
+        // 12:30 AM, a sleep since 7:45 PM: the clock says night; with the field, the plan decides
+        let open = launch(now: "2026-12-08T00:30", extra: ["LULL_PLAN_NIGHT": "open"])
+        XCTAssertEqual(open.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
+        open.terminate()
+        let none = launch(now: "2026-12-08T00:30", extra: ["LULL_PLAN_NIGHT": "none"])
+        XCTAssertTrue(none.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(none.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "day", "the plan says no night")
+        none.terminate()
+        let older = launch(now: "2026-12-08T00:30")   // an older server: no field, the clock rule
+        XCTAssertEqual(older.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
+    }
+
     @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
