@@ -279,6 +279,32 @@ describe("the night, decided at the end of a turn", () => {
     expect(asleepAgain).toEqual(open);
   });
 
+  it("stays open when the model calls a later sleep of the night a nap", () => {
+    const open = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: null };
+
+    const state = decide({
+      before: open,
+      sleeps: [sleep("s1", t("19:05"), t("01:00", 9)), sleep("s2", t("01:30", 9))],
+      modelTies: new Map([["s2", "nap"]]),
+      now: t("01:31", 9),
+    });
+
+    expect(state).toEqual({ night: open.night, ruledOut: "s2" });
+  });
+
+  it("stays open after the close time while the baby is asleep again", () => {
+    const open = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: null };
+
+    // A feed at 1:00, asleep again at 1:30 and still asleep at 6:30.
+    const state = decide({
+      before: open,
+      sleeps: [sleep("s1", t("19:05"), t("01:00", 9)), sleep("s2", t("01:30", 9))],
+      now: t("06:30", 9),
+    });
+
+    expect(state).toBe(open);
+  });
+
   it("closes when the last sleep of the night ends at or after the close time", () => {
     const open = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: null };
     const twoSleeps = (end: string) => [
@@ -363,8 +389,13 @@ describe("the night, decided at the end of a turn", () => {
 
   it("is no night when its first sleep was deleted", () => {
     const open = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: null };
+    // As the turn that deleted it has it: the event with its mark.
+    const deleted = { ...sleep("s1", t("19:05")), deletedAt: new Date(t("19:20")) };
 
     expect(decide({ before: open, sleeps: [], now: t("19:20") })).toEqual(NONE);
+    expect(decide({ before: open, sleeps: [deleted], now: t("19:20") })).toEqual(NONE);
+    // And a deleted sleep opens no night.
+    expect(decide({ sleeps: [deleted], now: t("19:20") })).toBe(NONE);
   });
 
   it("ends as no night when the model ties its first sleep to a nap row", () => {

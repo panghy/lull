@@ -148,12 +148,9 @@ export function decideNight(input: NightInput): NightState {
 
   // The model's word in this turn: a sleep it tied to a nap row is not the night.
   for (const [sleepId, kind] of modelTies) {
-    if (kind === "bedtime") {
-      if (ruledOut === sleepId) ruledOut = null;
-    } else if (kind === "nap") {
-      ruledOut = sleepId;
-      if (night && !night.endedAt && night.sleepEventId === sleepId) night = null;
-    }
+    if (kind !== "nap") continue;
+    ruledOut = sleepId;
+    if (night && !night.endedAt && night.sleepEventId === sleepId) night = null;
   }
 
   if (night && !night.endedAt) {
@@ -200,8 +197,9 @@ export function decideNight(input: NightInput): NightState {
       timeZone,
       input.modelCanWake,
     ).getTime();
-    // A wake-up at or after that time; or a wake-up before it, and still up when it comes.
-    if (last && (last.endAt!.getTime() >= closeAt || now.getTime() >= closeAt)) {
+    // Awake at or after that time: the wake-up came then, or came before it and the baby is
+    // still up. Either way the night ended with that wake-up.
+    if (last && now.getTime() >= closeAt) {
       night = { ...night, endedAt: last.endAt!.toISOString() };
     }
   }
