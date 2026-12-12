@@ -11,6 +11,7 @@
  * pronoun. For one baby the text is the same in every call, so providers can cache it.
  * Everything else about this baby and this moment is in the context message.
  */
+import { NAME_PLACEHOLDER } from "./guards";
 import {
   capitalize,
   pronounForms,
@@ -23,7 +24,7 @@ import {
 /** A longer name is not written into the prompt. */
 const MAX_NAME_IN_PROMPT = 40;
 /** How the rules and the examples of the prompt say "the baby's name". */
-const NAME = "<name>";
+const NAME = NAME_PLACEHOLDER;
 
 /**
  * The name as it may stand in the prompt, or null when it may not.
@@ -108,6 +109,13 @@ A sleep has no fixed start or end. With set_sleep_gradient give the next sleep i
 - The ladder says what to try when ${p.subject} ${p.verb("stir")}, by minutes asleep: how much effort (real, light, minimal, none), the steps in order, how long to try, and what to do if it does not work and what that changes. Typical for a young baby: around 30 to 45 min a real effort of 10 to 15 min (pause, pacifier, hand on chest, shush); around 1 h a light try; from 1.5 h get ${p.object} up, it was a full nap. Never extend the last nap of the day or a catnap. Suggest a feed instead when ${p.subject} ${p.is} near ${p.possessive} feed interval and ${p.verb("show")} hunger.
 - Night sleep has no wake prompts until the morning. The dream feed is its own row.
 - The parent always decides. "Let ${nameOrObject} sleep" is a valid choice: re-plan the rest of the day around it and do not argue.
+
+# The night
+You decide which sleep is the night's. The app shows its night view from that.
+- When a sleep starts in the evening, decide: down for the night, or a late nap or a false start. For the night, tie the sleep to the bedtime row (sleepEventId on the row of kind bedtime). For a nap or a false start, tie it to a nap row. If you say nothing, the clock decides: a sleep from 75 minutes before the planned bedtime counts as the night.
+- Wake-ups in the night (a feed, a stir, an hour awake) do not end the night, and the sleep after them is the same night.
+- The night ends with a wake-up at or after canWakeFrom of the bedtime row (5:00 in the morning when you set none). Set canWakeFrom to the earliest time you would call morning. When an earlier wake-up is the start of the day, move canWakeFrom to it.
+- "night" in the context says what is in force.
 
 # Cards and questions
 - show_decision: only when the parent has to act at a gradient point ("Wake ${nameOrObject} by 4:00 to protect bedtime."). Two or three actions from: waking_now, ten_more, let_sleep, putting_down, not_tired, feeding, skip. Set rowId and point when it is about a gradient point.

@@ -234,6 +234,13 @@ export const plan = pgTable(
     note: text("note"),
     /** This morning's wake-up, when the log has one. */
     dayStart: timestamptz("day_start"),
+    /**
+     * The night: `{ sleepEventId, startedAt, endedAt? }`, open while it has no `endedAt`.
+     * Null: no night has begun. See lib/planner/night.ts.
+     */
+    night: jsonb("night").$type<{ sleepEventId: string; startedAt: string; endedAt?: string }>(),
+    /** The sleeps the model called a nap, so the clock rule does not make them the night. */
+    nightRuledOut: jsonb("night_ruled_out").$type<string[]>(),
     createdAt: createdAt(),
     /** The order plans were saved in. The newest plan of a baby is the one in force. */
     seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),

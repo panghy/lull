@@ -48,6 +48,13 @@ export interface TurnDraft {
   writer: EventWriter;
   /** The working plan: the current plan's rows until the model changes them. */
   rows: PlanRow[] | null;
+  /**
+   * The sleeps the model tied to a row in this turn, with the kind of that row. Tying a sleep
+   * to the bedtime row is how the model says "this is the night" (lib/planner/night.ts).
+   */
+  modelTies: Map<string, PlanRow["kind"]>;
+  /** The can-wake times the model set on a bedtime row in this turn. */
+  modelCanWake: string[];
   /** The model changed the plan with a call that passed the checks. */
   planChanged: boolean;
   /** The model called update_plan, valid or not. */
@@ -103,11 +110,16 @@ function sleepEventProblem(draft: TurnDraft, id: string | undefined): string | u
 export function dayOf(draft: TurnDraft): DayState {
   const { context } = draft;
   if (draft.events.size === 0) return context.day;
-  const events = [
-    ...context.events.filter((known) => !draft.events.has(known.id)),
+  return dayState(eventsOf(draft), context.now, context.timeZone);
+}
+
+/** The events of the context as this turn has left them (a deleted one keeps its mark). */
+export function eventsOf(draft: TurnDraft): EventRow[] {
+  if (draft.events.size === 0) return draft.context.events;
+  return [
+    ...draft.context.events.filter((known) => !draft.events.has(known.id)),
     ...draft.events.values(),
   ];
-  return dayState(events, context.now, context.timeZone);
 }
 
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
@@ -156,6 +168,10 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   draft.rows = carryGradients(sorted, draft.rows);
   draft.planChanged = true;
   if (args.statusLine) draft.statusLine = args.statusLine;
+  // A sleep the model ties to the bedtime row is the night's; one it ties to a nap row is not.
+  for (const row of args.rows) {
+    if (row.sleepEventId) draft.modelTies.set(row.sleepEventId, row.kind);
+  }
 
   let note: string | undefined;
   if (kept.changed) {
@@ -242,6 +258,9 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     previous = { key, at };
   }
 
+  if (args.sleepEventId) draft.modelTies.set(args.sleepEventId, row.kind);
+  // A can-wake time on the bedtime row says from when a wake-up is the morning.
+  if (row.kind === "bedtime" && args.canWakeFrom) draft.modelCanWake.push(iso(args.canWakeFrom));
   draft.rows = rows.map((candidate) =>
     candidate.id === row.id
       ? {

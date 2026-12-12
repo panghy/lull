@@ -912,7 +912,16 @@ export class LiveRun {
       dreamFeed: dreamFeed ? this.hhmm(dreamFeed.likely) : null,
       decisionCard: this.lastUpdate.decision?.text ?? null,
       questionItems: this.lastUpdate.question?.items?.length ?? 0,
+      night: this.nightText(plan.night),
     };
+  }
+
+  /** The night the plan holds: "none", "open since 19:15" or "19:15 to 06:45". */
+  private nightText(night: { startedAt: string; endedAt?: string } | null | undefined): string {
+    if (!night) return "none";
+    return night.endedAt
+      ? `${this.hhmm(night.startedAt)} to ${this.hhmm(night.endedAt)}`
+      : `open since ${this.hhmm(night.startedAt)}`;
   }
 
   /* ---- The result ------------------------------------------------------------------------- */
@@ -1234,6 +1243,8 @@ export class LiveRun {
       if (step.thread.length > 0) lines.push("");
       const update = step.update ?? {};
       if (update.statusLine) lines.push(`Status line: ${update.statusLine}`, "");
+      // What the app shows: its night view while the night is open.
+      if (update.plan?.night) lines.push(`Night: ${this.nightText(update.plan.night)}`, "");
       if (update.decision) {
         lines.push(
           `Decision card: ${update.decision.text} [${update.decision.actions.map((action: any) => action.label).join("] [")}]`,

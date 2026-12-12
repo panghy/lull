@@ -18,7 +18,7 @@ import {
   type QuestionRow,
 } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
-import { clock, duration, minutesBetween } from "../time";
+import { clock, duration, localParts, minutesBetween } from "../time";
 import { describeEvent } from "../tools/handlers";
 import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
@@ -37,6 +37,7 @@ import {
   replanDueAt,
   saveStatus,
 } from "./state";
+import { nightCloseTime, type Night } from "./night";
 import { isNightSleep } from "./summaries";
 import {
   prepare,
@@ -281,6 +282,8 @@ export function changedEvents(results: UpsertResult[]): ChangedEvent[] {
 
 /** An event this close to now is news; an older one was back-filled. */
 const RECENT_MS = 20 * 60_000;
+/** A wake-up this close before the end of the night may be the start of the day. */
+const EARLY_WAKE_HINT_MS = 3 * 3_600_000;
 
 /** One changed event in words for the model. */
 function triggerLine(
@@ -289,6 +292,7 @@ function triggerLine(
   sleeps: EventRow[],
   timeZone: string,
   now: Date,
+  night: Night | null,
 ): string {
   const { event: row } = change;
   const at = (time: Date) => clock(time, timeZone);
@@ -296,18 +300,45 @@ function triggerLine(
   const edited = change.change === "updated" ? " (edited)" : "";
   switch (row.type) {
     case "sleep": {
-      if (!row.endAt)
-        return `Sleep started at ${at(row.startAt)}${edited}. Sleep event id ${row.id}.`;
+      if (!row.endAt) {
+        // An evening sleep with no night open: the model says whether this is the night.
+        const { hour } = localParts(row.startAt, timeZone);
+        const nightIsOpen = night !== null && night.endedAt === undefined;
+        const ask = !nightIsOpen && (hour >= 16 || hour < 5);
+        return (
+          `Sleep started at ${at(row.startAt)}${edited}. Sleep event id ${row.id}.` +
+          (ask
+            ? " Is this the night, or a nap or a false start? Tie this sleep to the bedtime " +
+              "row for the night, or to a nap row if not."
+            : "")
+        );
+      }
       // A sleep that ended a while ago was back-filled; it is not what just happened.
       if (now.getTime() - row.endAt.getTime() > RECENT_MS) {
         return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
       }
       const length = minutesBetween(row.startAt, row.endAt);
-      const morning = isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone);
+      // A sleep of the open night: the wake-up is the morning's from the night's close time.
+      const ofTheNight =
+        night !== null &&
+        night.endedAt === undefined &&
+        row.startAt.getTime() >= Date.parse(night.startedAt);
+      const closeAt = ofTheNight ? nightCloseTime(night, rows, null, timeZone) : null;
+      const morning = closeAt
+        ? row.endAt.getTime() >= closeAt.getTime()
+        : isNightSleep(row.startAt, timeZone) && !isNightSleep(row.endAt, timeZone);
+      const early =
+        closeAt !== null &&
+        !morning &&
+        closeAt.getTime() - row.endAt.getTime() <= EARLY_WAKE_HINT_MS;
       return (
         `Sleep ended at ${at(row.endAt)} after ${duration(length)} (it started at ${at(row.startAt)})${edited}.` +
         (morning
           ? " This is the morning wake-up: sum up the night in one line, then plan the whole day."
+          : "") +
+        (early
+          ? ` The night is still open: it ends with a wake-up from ${at(closeAt)}. If this is ` +
+            "the start of the day, set canWakeFrom of the bedtime row to this wake-up or earlier."
           : "")
       );
     }
@@ -358,7 +389,7 @@ async function eventTurn(
   const sleeps = context.events.filter((row) => row.type === "sleep");
   const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
   const lines = changes.map((change) =>
-    triggerLine(change, rows, sleeps, context.timeZone, context.now),
+    triggerLine(change, rows, sleeps, context.timeZone, context.now, context.plan?.night ?? null),
   );
   const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");
   return runTurn(prepared, {
