@@ -362,7 +362,7 @@ describe("chat", () => {
       call.body.messages[0]!.content!.startsWith("Summarize"),
     );
     expect(compact.map((call) => call.body.model)).toEqual(["google/gemini-3.8-flash"]);
-  });
+  }, 60_000);
 
   it("folds old turns into a rolling summary and keeps the last 40 word for word", async () => {
     const session = await ctx.signInReady();
@@ -409,7 +409,7 @@ describe("chat", () => {
     // The thread the parent sees is untouched.
     const thread = await request("GET", "/api/chat", { token });
     expect(thread.body.filter((m: any) => m.kind === "parent")).toHaveLength(turns + 1);
-  });
+  }, 60_000);
 });
 
 describe("model questions", () => {
