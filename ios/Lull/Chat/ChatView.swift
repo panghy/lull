@@ -56,6 +56,11 @@ struct ChatView: View {
         }
         .background(Backdrop())
         .task { await store.refreshChat() }
+        // a message started elsewhere ("Ask about this nap" on Home): in the field to edit and send, never sent by itself
+        .task(id: store.chatDraft) {
+            guard let d = store.chatDraft else { return }
+            input = d; store.chatDraft = nil; focused = true
+        }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
         .onChange(of: tabActive) { _, active in
             ChatModel.shared.setShowing(active)

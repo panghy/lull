@@ -49,6 +49,8 @@ struct DayRingModel: Equatable {
     var labels: [Label]
     /// The plan could not be refreshed: the planned parts (window line, planned pills) are drawn at 45%.
     var planIsStale: Bool
+    /// By day, the plan's bedtime row while it is still to come: the end badge then opens its card.
+    var bedtimeRowID: String? = nil
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
     /// Now is inside a put-down window (the chip is then sand). A wake window does not change the chip.
@@ -112,7 +114,8 @@ struct DayRingModel: Equatable {
         let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
                             openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
-                            runningFeed: running, labels: labels, planIsStale: planIsStale)
+                            runningFeed: running, labels: labels, planIsStale: planIsStale,
+                            bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id)
     }
 }
 

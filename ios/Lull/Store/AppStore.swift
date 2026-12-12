@@ -12,6 +12,8 @@ final class AppStore {
     let calendar: Calendar
 
     private(set) var events: [EventDTO] = []
+    /// A message for Chat's field, started from Home ("Ask about this nap"); Chat takes it once and clears it. Not kept.
+    var chatDraft: String?
     private(set) var plan: PlanDTO?
     private(set) var statusLine: String?
     private(set) var decision: DecisionDTO?

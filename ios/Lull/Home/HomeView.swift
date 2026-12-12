@@ -7,17 +7,28 @@ struct HomeView: View {
     var openAwake: () -> Void
     /// A decision button that needs the normal sheet (Putting down, Waking now, Feeding).
     var openDecision: (DecisionFollowUp) -> Void = { _ in }
+    /// Opens Chat with a message to edit and send ("Ask about this nap").
+    var openChat: (String) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
-    /// A sheet opened from the ring: a feed's editor, or the list behind a "…" marker.
+    /// A sheet opened from the ring: an entry's editor, the list behind a "…" marker, or a sleep's card.
     @State private var ringSheet: RingSheet?
+    /// What to do once the ring's sheet has gone (another sheet, or Chat, cannot open over it).
+    @State private var afterRingSheet: (() -> Void)?
     enum RingSheet: Identifiable {
         case edit(EventDTO)
         case feeds([String])
+        case current(CurrentSleepCard)
+        case planned(PlannedSleepCard)
         var id: String {
-            switch self { case .edit(let e): "edit-\(e.id)"; case .feeds(let ids): "feeds-\(ids.joined(separator: ","))" }
+            switch self {
+            case .edit(let e): "edit-\(e.id)"
+            case .feeds(let ids): "feeds-\(ids.joined(separator: ","))"
+            case .current(let c): "current-\(c.sleepID)"
+            case .planned(let c): "planned-\(c.rowID)"
+            }
         }
     }
 
@@ -45,7 +56,7 @@ struct HomeView: View {
                                 DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
                                     .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                                 // on top: the feeds' (and later the sleeps') tap areas, only where they are
-                                DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), size: metrics.layout.boxSize) { openRing($0.action) }
+                                DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { openRing($0.action) }
                             }
                             .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                             .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
@@ -75,18 +86,31 @@ struct HomeView: View {
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
-        .sheet(item: $ringSheet) { s in
+        .sheet(item: $ringSheet, onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in
             switch s {
             case .edit(let e): EventEditor(store: store, event: e)
             case .feeds(let ids): RingFeedsSheet(store: store, ids: ids)
+            case .current(let c):
+                RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
+                                   onWakeUp: { closeRingSheet(then: openAwake) },
+                                   onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
+                                   onAsk: { text in closeRingSheet { openChat(text) } })
+            case .planned(let c):
+                RingSleepCardSheet(content: .planned(c), onAsk: { text in closeRingSheet { openChat(text) } })
             }
         }
     }
 
+    private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
+
     private func openRing(_ a: RingTarget.Action) {
         switch a {
-        case .feed(let id): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
+        case .feed(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
         case .feeds(let ids): ringSheet = .feeds(ids)
+        case .sleep(_, true):
+            if let c = CurrentSleepCard(home: store.home, plan: store.plan, now: store.now, calendar: store.calendar) { ringSheet = .current(c) }
+        case .planned(let rowID):
+            if let row = store.plan?.rows.first(where: { $0.id == rowID }), let c = PlannedSleepCard(row: row, calendar: store.calendar) { ringSheet = .planned(c) }
         }
     }
 
