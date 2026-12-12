@@ -111,9 +111,9 @@ app out and nothing is retried in a loop.
 | Call | Request | Response |
 |---|---|---|
 | `GET /babies` | – | `{ babies: Baby[] }`: every baby in the family, oldest first (`createdAt`, then `id`). |
-| `POST /babies` | `{ name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `201 { baby }`. Same field rules as `PATCH /baby`. Max 8 babies per family (`409 baby_limit`). |
-| `PATCH /babies/:id` | `{ name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `{ baby }`; `404 not_found` if unknown or in another family. |
-| `DELETE /babies/:id` | – | `204`. Hard-deletes the baby and cascades their events, profile facts, plans, planner state, questions, chat, nudges (cancelling pending QStash jobs), and baby-scoped `llm_call` rows. Refuses deleting the family's last baby (`409 last_baby`); `404 not_found` if unknown or in another family. |
+| `POST /babies` | `{ id?, name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `201 { baby }` (or `200 { baby }` when retrying with an existing client `id` in the same family; `409 id_in_use` if `id` belongs to another family). Same field rules as `PATCH /baby`. Max 8 babies per family enforced atomically (`409 baby_limit`). Sends a family sync push. |
+| `PATCH /babies/:id` | `{ name?, pronoun?, birthDate?, dueDate?, feedingTypes? }` | `{ baby }`; `404 baby_not_found` if unknown or in another family. Sends a family sync push. |
+| `DELETE /babies/:id` | – | `204` (idempotent: repeating on an already-deleted baby also returns `204`; `400 invalid_request` if `:id` is not a UUID). Hard-deletes the baby and cascades their events, profile facts, plans, planner state, questions, chat, and nudges (cancelling pending QStash jobs). Keeps `llm_call` rows (cost stays family-wide; no message content). Refuses deleting the family's last baby (`409 last_baby`). Sends a family sync push. |
 | `GET /sync`, `POST /events` and `DELETE /events/:id` | as above | add `update` (and `serverTime` on sync) to the answer |
 | `GET /chat` | – | `ChatMessage[]` |
 | `POST /chat` | `{ text }` | `ChatTurn` |
@@ -141,12 +141,16 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 
 A family may have **1 to 8 babies**, each with an independent event log, profile facts, plan, planner state, questions, chat thread, and nudges. Which baby is shown on Home is chosen per phone.
 
-- **Selecting the baby:** send `X-Lull-Baby: <baby UUID>` on every baby-scoped request (`POST /events`, `PATCH /events/:id`, `DELETE /events/:id`, `GET /sync`, `GET /plan`, `POST /plan`, `GET /chat`, `POST /chat`, `POST /onboarding/questions`, `POST /questions/:id/answers`, `PATCH /baby`).
-  - When `X-Lull-Baby` is **omitted**, the server defaults to the family's oldest baby (`createdAt`, then `id`), keeping older app builds working.
-  - When `X-Lull-Baby` is **present** and is not a valid UUID or does not belong to the caller's family, the server answers `404 not_found`. On `PATCH/DELETE /events/:id` and `POST /questions/:id/answers`, the target row must also belong to that baby (`404 not_found` otherwise).
-- **Sync:** `GET /sync` keeps returning `{ family, baby, events, cursor, hasMore, update?, serverTime }` scoped to the selected baby; the app keeps a separate sync cursor per baby and reads the baby list from `GET /babies`.
-- **Family-scoped routes (no `X-Lull-Baby`):** `POST /auth/apple` (still returns the oldest baby as `baby`), `POST /auth/signout`, `PATCH /device`, `DELETE /account`, `GET/PATCH /settings`, `PUT /settings/key`, `GET /models`, `GET /debug/calls` (cost stays family-wide; no per-baby cost).
-- **Limits & deletion:** `POST /babies` answers `409 baby_limit` once the family has 8 babies. `DELETE /babies/:id` answers `409 last_baby` if it is the family's only baby. Deleting a baby cannot be undone.
+- **Selecting the baby:** send `X-Lull-Baby: <baby UUID>` on every baby-scoped request (`POST /events`, `PATCH /events/:id`, `DELETE /events/:id`, `GET /sync`, `GET /plan`, `POST /plan`, `GET /chat`, `POST /chat`, `POST /onboarding/questions`, `POST /questions/:id/answers`, `PATCH /baby`, and imports).
+  - **Header-less requests:** reads (`GET /sync`, `GET /plan`, `GET /chat`) without `X-Lull-Baby` fall back to the family's oldest baby (`createdAt`, then `id`). Header-less **writes** (`POST /events`, `PATCH/DELETE /events/:id`, `POST /plan`, `POST /chat`, `POST /onboarding/questions`, `POST /questions/:id/answers`, `PATCH /baby`, imports) work against the oldest baby while the family has 1 baby, and answer **`409 app_update_required`** once the family has 2 or more babies so an older build cannot write to the wrong baby.
+  - **Removed or unknown baby (`404 baby_not_found`):** when `X-Lull-Baby` is not a valid UUID or does not belong to the caller's family (for example, another phone removed that baby), the server answers **`404 baby_not_found`** — distinct from `404 not_found` for a missing event or question. On `404 baby_not_found`, the app refetches `GET /babies`, switches to the first remaining baby, drops the removed baby's local cache and sync cursor, and shows a short notice. On `PATCH/DELETE /events/:id` and `POST /questions/:id/answers`, the target row must also belong to the selected baby (`404 not_found` otherwise).
+- **Idempotency & cross-baby event ids:**
+  - `POST /babies` accepts a client-generated `id` (UUID): retrying with the same `id` returns the existing baby (`200`), and the 8-baby cap (`409 baby_limit`) is enforced atomically under a family row lock.
+  - `DELETE /babies/:id` is idempotent: deleting an already-deleted baby returns `204` (only the family's last remaining baby is refused with `409 last_baby`). Deleting a baby cannot be undone; `llm_call` rows are kept so family cost and `/debug/calls` stay accurate.
+  - An event `id` that already exists under another baby is rejected (per-item `rejected` with `id_in_use` in `POST /events`, or `409` if checked singly) and is never moved across babies. The app's offline queue must send each queued event with **its own** baby's `X-Lull-Baby` header, not the currently displayed baby.
+- **Sync & sign-in:** `GET /sync` keeps returning `{ family, baby, events, cursor, hasMore, update?, serverTime }` scoped to the selected baby; the app keeps a separate sync cursor per baby and reads the baby list from `GET /babies`. `POST /auth/apple` still returns the oldest baby as `baby` for older builds; multi-baby builds ignore it and use `GET /babies` plus their stored current baby.
+- **Family-scoped routes (no `X-Lull-Baby`):** `POST /auth/apple`, `POST /auth/signout`, `PATCH /device`, `DELETE /account`, `GET/PATCH /settings`, `PUT /settings/key`, `GET /models`, `GET /debug/calls` (cost stays family-wide; no per-baby cost).
+- **Background jobs after removal:** QStash nudge callbacks (`POST /api/jobs/nudge`) and deferred planner tasks (`runPendingReplan`, `after()` jobs) carry `babyId` and no-op with `200` if the baby has been deleted.
 
 ### Onboarding
 
@@ -199,11 +203,11 @@ The server's nudges are built ([`server/README.md`](../server/README.md), "Nudge
 
 | Key | Value |
 |---|---|
-| `aps.alert` | `title` and `body`, the same words as the app's local backup nudges. When a family has 2 or more babies, `title` leads with the baby's name (`"Mia: Wake her by 1:40"`, `"Mia: Put her down now"`, `"Mia: Dream feed"`); single-baby families keep today's wording. |
+| `aps.alert` | `title` and `body`, the same words as the app's local backup nudges. When a family has 2 or more babies, `title` leads with the baby's name (`"Mia: Wake her by 1:40"`, `"Mia: Put her down now"`, `"Mia: Dream feed"`), falling back to `"Baby: …"` when the baby has no name (or a name over 20 characters); single-baby families keep today's wording. |
 | `aps.category` | `WAKE` (should wake, must wake), `PUT_DOWN` (must put down) or `DREAM_FEED`. |
 | `aps.interruption-level` | `time-sensitive` for must put down and must wake, `active` for should wake and the dream feed. The app needs the Time Sensitive Notifications capability for the first. |
 | `aps.sound`, `aps.thread-id`, `aps.content-available` | `default`, `lull`, `1`. |
-| `babyId` | UUID of the baby this alert is about, so tapping the alert switches the app to that baby. Silent sync pushes (`kind: "sync"`) also carry `babyId` for baby-scoped changes (omitted for family-level baby list changes). |
+| `babyId` | UUID of the baby this alert is about, so tapping the alert switches the app to that baby. Silent sync pushes (`kind: "sync"`) carry `babyIds` (array of affected baby UUIDs coalesced across the 5 s window) and `babiesChanged: true` when a baby was added, edited, or removed so other phones refetch `GET /babies`. |
 | `decisionId` | `<plan row id>:<point>`, for example `nap-2:should_wake_by` (points: `must_down_by`, `should_wake_by`, `must_wake_by`, `dream_feed`). A decision card for the same point has the same id. The re-fire after "10 more min" carries the same id again. |
 | `sleepId` | Only in `WAKE` pushes: the sleep event in progress. |
 | `kind` | `must_put_down`, `should_wake`, `must_wake` or `dream_feed`. For logs; the app can ignore it. |
