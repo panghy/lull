@@ -91,12 +91,10 @@ export async function settingsJson(
   // The model as OpenRouter lists it now. Without any copy of the list nothing is known.
   const hasCopy = await modelListKnown(db);
   const listed = hasCopy ? await listedModel(db, model) : undefined;
-  const dropped = hasCopy
-    ? await droppedModels(
-        db,
-        SHORTLIST.map((entry) => entry.id),
-      )
-    : [];
+  const dropped = await droppedModels(
+    db,
+    SHORTLIST.map((entry) => entry.id),
+  );
   const credit = known ? known.creditLeftUsd : key ? await creditLeft(key) : undefined;
   return {
     ...(key ? { keyMasked: maskKey(key) } : {}),
