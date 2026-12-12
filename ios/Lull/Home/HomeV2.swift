@@ -11,8 +11,10 @@ struct ZoneBarModel: Equatable {
     /// When the window opens (the sleepy cues, awake): before that the bar says "opens in ...".
     var opensAt: Date? = nil
 
-    /// The bar shows no title; VoiceOver still names the window.
-    func accessibilityLabel(now: Date) -> String { "\(title), \(timeLeft(now: now))" }
+    /// The bar shows no title; VoiceOver still names the window, and reads the time left and each mark with its time.
+    func accessibilityLabel(now: Date, calendar: Calendar = .current) -> String {
+        ([title, timeLeft(now: now)] + marks.map { "\($0.label) \(Fmt.zoneClock($0.time, calendar: calendar).text)" }).joined(separator: ", ")
+    }
 
     func fraction(of t: Date) -> Double { min(1, max(0, t.timeIntervalSince(start) / max(1, end.timeIntervalSince(start)))) }
 

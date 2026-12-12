@@ -49,6 +49,6 @@ struct ZoneBarView: View {
                 }
             }.frame(height: 40)
         }
-        .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now)).accessibilityIdentifier("zoneBar")
+        .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now, calendar: calendar)).accessibilityIdentifier("zoneBar")
     }
 }
