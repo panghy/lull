@@ -403,6 +403,7 @@ and inside a chat turn.
 {
   "plan": {
     "id": "…", "status": "fresh", "createdAt": "…", "dayStart": "…",
+    "night": { "sleepEventId": "…", "startedAt": "…" },
     "rows": [
       {
         "id": "nap-3", "kind": "nap",
@@ -445,6 +446,7 @@ and inside a chat turn.
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
 | `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
+| `plan.night` | The night: `{ "sleepEventId", "startedAt", "endedAt"? }` or `null`. Always present. The night is open while it has no `endedAt`: the app shows its night view exactly then. See "The night" below. |
 | `statusLine` | The model's one line for the Home status card. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |
 | `question` | The open question set, with only the items still waiting. Absent when none is open. |
@@ -453,6 +455,55 @@ and inside a chat turn.
 
 Decision choices, for `decision.actions[].choice` and for `payload.choice` of a `decision`
 event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`.
+
+### The night
+
+`plan.night` says which sleep is the night's, and with that when Home shows its night view.
+The model decides; a clock rule stands in when it says nothing or cannot be reached.
+
+| Field | Meaning |
+|---|---|
+| `sleepEventId` | The sleep that opened the night. It stays the same through wake-ups in the night. |
+| `startedAt` | The start of that sleep. It follows the event when the parent corrects its start. |
+| `endedAt` | The end of the night's last sleep. Absent while the night is open. |
+
+`null` means that no night has begun yet. After the morning the closed night stays in the
+plans of the day, until the next night opens.
+
+**How the model decides.** It uses what it already does to a plan; there is no extra tool.
+
+1. It ties a sleep to the row of kind `bedtime` (`sleepEventId` in `update_plan` or
+   `set_sleep_gradient`): that sleep opens the night. This is taken for a sleep that starts
+   from 16:00 to 5:00 local time only.
+2. It ties a sleep to a nap row: that sleep is a nap or a false start. The night does not
+   open, an open night that began with this sleep is dropped (`null`), and the clock rule
+   does not make it the night later.
+3. It sets `canWakeFrom` on the bedtime row: the time from which a wake-up is the morning.
+
+The trigger of an evening sleep asks the model which it is, and the prompt has the rule.
+
+**The clock rule.** It applies when the model has said nothing about the sleep, also in an
+outage. The app uses the same rule as its own fallback while it has no plan.
+
+| | Rule |
+|---|---|
+| Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row in the plan, a sleep that starts 75 minutes before that row's `likely` or later, until 5:00 the next morning (there is no upper limit in the evening). Or, without a bedtime row, a sleep that starts at 18:30 or later. The bedtime row is the one of the plan that was in force when the sleep began. |
+| Close time | `canWakeFrom` of the bedtime row, when it lies within 18 hours after the start of the night. Else 5:00 in the morning after the night began. |
+| Does not close | A sleep of the night that ends before the close time. The night stays open while the baby is awake, and the next sleep is the same night. |
+| Closes | A sleep of the night that ends at or after the close time: `endedAt` is that end. Also: the baby woke before the close time and is still up when it comes; `endedAt` is then the earlier wake-up. |
+| No night after all | The first sleep ended in under 20 minutes, or was deleted: `night` goes back to `null`. |
+
+All times are local to the family's time zone. Three things for the app:
+
+1. The server decides when a plan is saved, so a night that should close "when the close time
+   comes" closes with the next plan after it. The app may apply that line of the table to its
+   own clock in between.
+2. A change of the night alone saves a new plan (the same rows, a new `id`).
+3. An early wake-up before the close time keeps the night view. The model can end the night
+   by moving `canWakeFrom` to the wake-up; the trigger tells it so when the wake-up is within
+   three hours of the close time.
+
+The code is [`lib/planner/night.ts`](lib/planner/night.ts).
 
 ### When the model is called
 
@@ -508,6 +559,9 @@ and then only "he" (he, him, his): "<name> woke early, so his next nap moves up.
    reader does not see are taken out. Any other name is left out (`"name":null`), and the
    model is told to use the pronoun.
 3. For one baby the prompt is the same in every call, so a provider can cache it.
+4. `<name>` is the prompt's word and must not reach the parent. A tool call whose text holds
+   it is refused and gets its repair turn; in plain text at the end of a turn the server
+   writes the name in ("your baby" when there is none).
 
 **Checks on every tool call:** its JSON Schema, the tool's own rules (times in order, a known
 row, at most three questions, and so on) and the safety filter. A call that is invalid only
@@ -526,7 +580,8 @@ call that fails next to a repaired one gets its own repair turn.
    replaced by a fixed sentence.
    The filter knows the baby's name and reads it wherever it reads a pronoun ("lay Mila
    face-down", "with Mila's pillow"). The baby must be the one who is put somewhere: "place a
-   hand on her tummy" is a settling step and passes.
+   hand on her tummy" is a settling step and passes. The name is read as a name: as the parent
+   wrote it or with its capital, so "will" and "may" are not a baby called Will or May.
 3. Escalation words in what the parent writes or answers (fever, not feeding, fewer wet
    diapers, hard to wake): a "call your doctor" line is added before the model's reply, as a
    `model` message with `"safety": "doctor"`. For an answer to a question it comes in the
