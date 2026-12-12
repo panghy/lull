@@ -505,11 +505,12 @@ import UserNotifications
         XCTAssertFalse(HomeModel.make(events: [ev("s", t(17, 40), nil)], plan: p, now: t(17, 44), calendar: cal).isNight, "17:40 is 80 minutes before: a nap")
     }
 
-    func testAPlanMadeLateWithBedtimeAfterTheSleepStillCallsALongSleepTheNight() {
+    func testAPlanMadeLateKeepsTheNapUntilTheBedtimeRowComes() {
         // Onboarding at 10:20 PM: the plan's bedtime row is for later (or tomorrow), the sleep began at 8 and is still going.
         let late = planWithBedtime(23, 30)
         let down = ev("s", t(20, 0), nil)
-        XCTAssertTrue(HomeModel.make(events: [down], plan: late, now: t(22, 20), calendar: cal).isNight, "still asleep at 10:20, 2 hours before the bedtime row")
+        XCTAssertFalse(HomeModel.make(events: [down], plan: late, now: t(22, 20), calendar: cal).isNight, "a bedtime row (11:30 PM) is still ahead: the 8 PM clock does not apply")
+        XCTAssertTrue(HomeModel.make(events: [down], plan: late, now: t(23, 30), calendar: cal).isNight, "the bedtime itself")
         var tomorrow = plan(); tomorrow.rows = tomorrow.rows.map { var r = $0; r.likely = r.likely.addingTimeInterval(86_400); r.earliest = r.likely; r.latest = r.likely; r.gradient = nil; return r }
         XCTAssertTrue(HomeModel.make(events: [down], plan: tomorrow, now: t(22, 20), calendar: cal).isNight, "a plan dated tomorrow")
         XCTAssertFalse(HomeModel.make(events: [ev("n", t(17, 0), t(17, 50))], plan: late, now: t(18, 0), calendar: cal).isNight, "a nap that ended is still a nap")

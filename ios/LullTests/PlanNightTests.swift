@@ -63,8 +63,9 @@ import XCTest
     func testTheModelCanCallAnEveningSleepNoNightAtAll() {
         // down at 8 PM, the model tied it to a nap row: the plan says null and is newer than the sleep
         let nap = ev("n", d(11, 20, 0), nil)
-        let p = plan(created: d(11, 20, 5), night: nil)
-        XCTAssertFalse(isNight([nap], p, d(11, 20, 30)), "the clock would say night; the model said no")
+        var p = plan(created: d(11, 20, 5), night: nil)
+        p.rows.append(PlanRow(id: "n3", kind: PlanKind.nap, earliest: d(11, 20, 0), likely: d(11, 20, 0), latest: d(11, 20, 20), sleepEventId: "n"))
+        XCTAssertFalse(isNight([nap], p, d(11, 20, 30)), "the clock would say night; the model tied it to a nap row")
     }
 
     func testASleepNewerThanThePlanFollowsTheClockUntilThePlanCatchesUp() {
@@ -163,6 +164,53 @@ import XCTest
         let g = DayRingGeometry.make(events: [ev("old", d(10, 19, 10), d(11, 6, 40)), ev("tonight", d(11, 19, 5), nil)], plan: p, now: d(11, 21, 0), calendar: cal)
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, d(11, 19, 5), "tonight's sleep, not last night's open night")
+    }
+
+    // MARK: A sleep older than the plan that runs into the night (the 10:20 PM evening)
+
+    func testAStillGoingSleepOlderThanThePlanBecomesTheNightAtBedtimeWhilePlanNightIsNull() {
+        // asleep since 17:40; the plan was saved at 18:00 with night null and a bedtime at 19:15; nothing logged since
+        let p = plan(created: d(11, 18, 0), night: nil, bed: bedtime(11, 19, 15))
+        let asleep = ev("s", d(11, 17, 40), nil)
+        XCTAssertFalse(isNight([asleep], p, d(11, 18, 30)), "before the bedtime it is a nap")
+        XCTAssertFalse(isNight([asleep], p, d(11, 19, 10)))
+        XCTAssertTrue(isNight([asleep], p, d(11, 19, 15)), "the bedtime itself")
+        XCTAssertTrue(isNight([asleep], p, d(11, 22, 20)), "10:20 PM: the night, with no plan newer than the sleep")
+        XCTAssertEqual(DayRingGeometry.make(events: [asleep], plan: p, now: d(11, 22, 20), calendar: cal).start, d(11, 17, 40), "the ring starts when the sleep began")
+        // the model named the sleep with a nap row: that is its decision, and the phone leaves it
+        var named = p
+        named.rows.append(PlanRow(id: "n", kind: PlanKind.nap, earliest: d(11, 17, 40), likely: d(11, 17, 40), latest: d(11, 18, 0), sleepEventId: "s"))
+        XCTAssertFalse(isNight([asleep], named, d(11, 22, 20)))
+    }
+
+    func testTheEightPMClockOnlyAppliesWhenNoBedtimeIsStillAhead() {
+        // bedtime 21:00, a catnap from 19:20: not the night at 20:05, the night once bedtime comes
+        let p = PlanDTO(rows: [bedtime(11, 21, 0)], createdAt: d(11, 14, 0))
+        let nap = ev("c", d(11, 19, 20), nil)
+        XCTAssertFalse(isNight([nap], p, d(11, 20, 5)))
+        XCTAssertTrue(isNight([nap], p, d(11, 21, 0)))
+        // with no bedtime row at all the 8 PM clock still decides
+        XCTAssertFalse(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 19, 59)))
+        XCTAssertTrue(isNight([ev("d", d(11, 17, 40), nil)], nil, d(11, 20, 0)))
+    }
+
+    func testAStillGoingSleepIsNotAskedTheClockAgainUntilHeWakes() {
+        // no bedtime row, asleep since 17:40: night at 22:00, still at 4:45, 5:30 and 6:45 while he sleeps
+        let asleep = ev("s", d(11, 17, 40), nil)
+        for now in [d(11, 22, 0), d(12, 4, 45), d(12, 5, 30), d(12, 6, 45)] {
+            XCTAssertTrue(isNight([asleep], nil, now), "\(now)")
+        }
+        // the close applies to a wake-up: up at 7:00 after 5:00, the day
+        XCTAssertFalse(isNight([ev("s", d(11, 17, 40), d(12, 7, 0))], nil, d(12, 7, 10)))
+        XCTAssertEqual(HomeModel.make(events: [asleep], plan: nil, now: d(12, 5, 30), calendar: cal).nightCloseAt, d(12, 5, 0))
+    }
+
+    func testTheRingDoesNotUseADayOldPlansBedtimeRow() {
+        // a plan a day old: bedtime row at 7:10 PM yesterday and the night still open; tonight's sleep began at 7:05 PM
+        let old = plan(created: d(10, 20, 0), night: NightDTO(sleepEventId: "old", startedAt: d(10, 19, 10)), bed: bedtime(10, 19, 10))
+        let g = DayRingGeometry.make(events: [ev("old", d(10, 19, 10), d(11, 6, 40)), ev("tonight", d(11, 19, 5), nil)], plan: old, now: d(11, 21, 0), calendar: cal)
+        XCTAssertTrue(g.isNight)
+        XCTAssertEqual(g.start, d(11, 19, 5), "not yesterday's bedtime")
     }
 
     // MARK: The status line names the real close time

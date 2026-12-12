@@ -141,17 +141,19 @@ struct HomeModel: Equatable {
     /// at 10:20 PM is not a nap. "Has come" is the first bedtime row after the sleep began (the bedtime itself, so a late nap at
     /// 5:56 PM is not turned into a night), else 8 PM. A bedtime before the sleep began (yesterday's plan) counts for nothing.
     static func runsIntoTheNight(_ s: EventDTO, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
-        guard now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
-        let startHour = calendar.component(.hour, from: s.start)
-        guard startHour >= 12 else { return false }
-        if let bed = (plan?.rows ?? []).filter({ $0.kind == PlanKind.bedtime && $0.likely >= s.start && $0.likely.timeIntervalSince(s.start) < 14 * 3600 })
-            .map(\.likely).min(), now >= bed { return true }
-        return eveningClock(now, calendar: calendar)
+        guard calendar.component(.hour, from: s.start) >= 12, let begins = nightBegins(forSleepStarting: s.start, plan: plan, calendar: calendar) else { return false }
+        // A sleep still going counts until he wakes: the clock is not asked again (so no flip to the day at 5:30 while he sleeps).
+        // One that has ended counts when it was going at that time, and for 14 hours from its start.
+        return now >= begins && (s.end == nil ? now.timeIntervalSince(s.start) < 24 * 3600 : now.timeIntervalSince(s.start) < 14 * 3600)
     }
-    /// From 8 PM until 6:30 in the morning.
-    static func eveningClock(_ t: Date, calendar: Calendar) -> Bool {
-        let m = calendar.component(.hour, from: t) * 60 + calendar.component(.minute, from: t)
-        return m >= 20 * 60 || m < 5 * 60
+
+    /// When a sleep that began in the afternoon or evening becomes the night: the first bedtime row after it began, else 8 PM. The 8 PM
+    /// clock is only for a plan with no bedtime row still ahead (bedtime 9 PM: a catnap from 7:20 is not the night at 8:05).
+    static func nightBegins(forSleepStarting start: Date, plan: PlanDTO?, calendar: Calendar) -> Date? {
+        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime && $0.likely >= start && $0.likely.timeIntervalSince(start) < 14 * 3600 }.map(\.likely)
+        if let bed = beds.min() { return bed }
+        let eight = calendar.startOfDay(for: start).addingTimeInterval(20 * 3600)
+        return max(eight, start)
     }
 
     /// When a wake-up ends the night: the can-wake-from time of the bedtime row the night began at, when it lies within 18 hours of the
@@ -190,7 +192,8 @@ struct HomeModel: Equatable {
                 // names, or the night's own, is known to the plan even when it changes.
                 var known = Set(p.rows.compactMap(\.sleepEventId))
                 if let id = p.night?.sleepEventId { known.insert(id) }
-                let fresh = sleeps.filter { !known.contains($0.id) && max($0.start, $0.updatedAt) > p.createdAt }
+                // plus a sleep still going that began before the plan: the plan cannot have decided about the bedtime that came after it
+                let fresh = sleeps.filter { !known.contains($0.id) && (max($0.start, $0.updatedAt) > p.createdAt || $0.end == nil) }
                 if fresh.isEmpty { return (false, nil) }
                 return clockNightStatus(sleeps: fresh, plan: plan, now: now, calendar: calendar)
             }
@@ -206,7 +209,7 @@ struct HomeModel: Equatable {
     static func clockNightStatus(sleeps: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar) -> (night: Bool, closeAt: Date?) {
         let open = sleeps.last(where: { $0.end == nil && $0.start <= now })
         let openers = sleeps.filter { s in
-            guard s.start <= now, now.timeIntervalSince(s.start) < 14 * 3600 else { return false }
+            guard s.start <= now, now.timeIntervalSince(s.start) < (s.end == nil ? 24 : 14) * 3600 else { return false }
             if let e = s.end, e.timeIntervalSince(s.start) < 20 * 60 { return false }   // a false start
             if isNightSleep(s, plan: plan, calendar: calendar) { return true }
             // a sleep that was going when the bedtime came
