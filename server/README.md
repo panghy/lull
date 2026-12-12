@@ -692,10 +692,10 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    real model on 10 December 2026. A recommended model that OpenRouter no longer lists with
    tools is skipped. If all three are gone such a family still gets a listed model with
    tools: the one whose name is most like a recommended one's, from the same provider (the
-   most words shared from the start; of two as like, the later version, with 5.10 after
-   5.6; colon variants such as `:thinking` and dash suffixes such as `-mini`, `-lite`,
-   `-beta` or dates only when there is no plain model from that provider), or else
-   the first of the model picker. The server logs "recommended models are no longer
+   most words shared from the start; within the same family, plain models before colon
+   variants such as `:thinking` and dash suffixes such as `-mini`, `-lite`, `-beta`,
+   `-preview` or dates, then fewer extra words, then the later version with 5.10 after
+   5.6), or else the first of the model picker. The server logs "recommended models are no longer
    offered by OpenRouter with tools" once with each daily copy of the list, so the shortlist
    in the code can be renewed. `PATCH /api/settings` answers `400 unknown_model` for an
    id OpenRouter does not have, or no longer lists, and `400 model_without_tools` for a model
