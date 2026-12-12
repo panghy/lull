@@ -693,4 +693,11 @@ import UserNotifications
         XCTAssertTrue(tabs.isActive(.chat))
         XCTAssertFalse(tabs.isActive(.home), "it stays alive but is not the one shown")
     }
+
+    func testAnEndedEveningSleepIsJudgedWithin24HoursOfItsStartLikeTheServer() {
+        let s = ev("night", t(19, 30), night(5, 0))   // 7:30 PM to 5 AM
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: night(5, 0), calendar: cal))
+        XCTAssertTrue(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(20 * 3600), calendar: cal), "20 h after its start: still judged (14 h before)")
+        XCTAssertFalse(HomeModel.runsIntoTheNight(s, plan: nil, now: t(19, 30).addingTimeInterval(24 * 3600), calendar: cal), "24 h or more after its start: no longer")
+    }
 }

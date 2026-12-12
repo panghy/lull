@@ -143,8 +143,8 @@ struct HomeModel: Equatable {
     static func runsIntoTheNight(_ s: EventDTO, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
         guard calendar.component(.hour, from: s.start) >= 12, let begins = nightBegins(forSleepStarting: s.start, plan: plan, calendar: calendar) else { return false }
         // A sleep still going counts until he wakes: the clock is not asked again (so no flip to the day at 5:30 while he sleeps).
-        // One that has ended counts when it was going at that time, and for 14 hours from its start.
-        return now >= begins && (s.end == nil ? now.timeIntervalSince(s.start) < 24 * 3600 : now.timeIntervalSince(s.start) < 14 * 3600)
+        // One that has ended counts when it was going at that time, and for 24 hours from its start (as the server judges it).
+        return now >= begins && now.timeIntervalSince(s.start) < 24 * 3600
     }
 
     /// When a sleep that began in the afternoon or evening becomes the night: at its start when that is 8 PM or later; else the first bedtime
