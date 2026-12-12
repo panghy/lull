@@ -84,14 +84,14 @@ struct ChatView: View {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 let now = store.now
                 HStack(spacing: 7) {
-                    Circle().fill(Theme.lavender).frame(width: 8, height: 8)
+                    Circle().fill(ChatColors.pillDot).frame(width: 8, height: 8)
                     Text(ChatHeader.pillText(store.home, now: now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(Theme.lavender.opacity(0.12)))
+                .background(Capsule().fill(ChatColors.pill))
                 .accessibilityElement(children: .combine).accessibilityIdentifier("chatStatePill")
             }
-            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("closeChat") }
+            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
         }
         .frame(minHeight: 44).padding(.horizontal, 20).padding(.top, 4)
     }
@@ -106,8 +106,8 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(Theme.bg)
-                .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(Theme.lavender))
+            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+                .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
         case "work":
             Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
@@ -118,7 +118,7 @@ struct ChatView: View {
                 Text(m.text).font(Theme.ui(14)).foregroundStyle(Theme.text).strikethrough(m.undone)
                 Spacer()
                 if m.undo != nil && !m.undone {
-                    Button("Undo") { store.undo(m) }.font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
+                    Button("Undo") { store.undo(m) }.font(Theme.ui(14, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("undo")
                 } else if m.undone { Text("Undone").font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -162,7 +162,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
-                        .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(Theme.accent)
+                        .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
                         .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
                 }
                 .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: 52)
@@ -170,7 +170,7 @@ struct ChatView: View {
                 Button(action: send) {
                     Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 40, height: 40)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(Theme.accent).foregroundStyle(Theme.onAccent)
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(ChatColors.send).foregroundStyle(ChatColors.onSend)
                 .opacity(canSend ? 1 : 0.45).disabled(!canSend).padding(.bottom, 6)
                 .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
             }
@@ -186,11 +186,11 @@ struct ChatView: View {
 }
 
 private extension View {
-    /// A suggestion under the thread, as in the mock: smaller than a chip, on a soft lavender capsule.
+    /// A suggestion under the thread, as in the mock: smaller than a chip, on the state's soft tint.
     func suggestion() -> some View {
         font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.text)
             .padding(.horizontal, 12).frame(minHeight: 36)
-            .background(Capsule().fill(Theme.lavender.opacity(0.12)))
+            .background(Capsule().fill(ChatColors.pill))
             .contentShape(Capsule())
     }
 }
