@@ -578,7 +578,7 @@ final class MockAPIClient: APIClient {
     }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         if let onSettings { await onSettings() }
-        try gate("settings"); try missing("settings")
+        try gate("settings"); try gate("settingsUpdate"); try missing("settings")
         lastSettingsUpdate = (model, reasoning)
         if let model { self.model = model }
         if let reasoning { self.reasoning = reasoning }

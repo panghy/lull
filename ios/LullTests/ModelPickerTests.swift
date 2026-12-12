@@ -199,4 +199,34 @@ import XCTest
         XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0.01, 0.1)), "$0.01 / $0.10 per 1M")
         XCTAssertEqual(ModelPicker.costText(info("a", "A", "P", 0, 0)), "Free")
     }
+
+    // MARK: Names after a relaunch, and the failed save in the list
+
+    func testTheNameOfAModelOutsideTheShortlistIsLookedUpAfterARelaunch() async throws {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let c = try LullSchema.container(inMemory: true)
+        let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
+        _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)   // chosen earlier, on this or another phone
+        let s = SettingsModel(api: mock, store: store)   // a fresh model: no names kept in memory
+        await s.load()
+        XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "Llama 4 70B")
+        XCTAssertEqual(mock.modelRequests, 1, "one lookup")
+        // the shortlist's own models need none
+        _ = try await mock.updateSettings(model: "openai/gpt-5-mini", reasoning: nil)
+        let t = SettingsModel(api: mock, store: store)
+        await t.load()
+        XCTAssertEqual(mock.modelRequests, 1)
+    }
+
+    func testWithoutAConnectionTheRowKeepsTheId() async throws {
+        let mock = MockAPIClient(clock: { Date() }, seed: false)
+        let c = try LullSchema.container(inMemory: true)
+        let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
+        _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)
+        mock.failOnce["models"] = .offline
+        let s = SettingsModel(api: mock, store: store)
+        await s.load()
+        XCTAssertEqual(ModelPicker.displayName(for: "meta-llama/llama-4-70b", shortlist: s.settings?.shortlist ?? [], chosen: s.chosenNames), "meta-llama/llama-4-70b")
+        XCTAssertNil(s.error, "a missing name is not an error")
+    }
 }

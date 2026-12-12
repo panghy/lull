@@ -111,6 +111,21 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Llama 4 70B"].exists || app.buttons["modelPicker"].label.contains("meta-llama/llama-4-70b") || app.buttons["modelPicker"].label.contains("Llama"), "the row shows the choice")
     }
 
+    @MainActor func testAFailedModelSaveKeepsTheListOpenAndSaysSoThenASecondTapSaves() {
+        let app = launch(extra: ["LULL_FAIL_MODEL_SAVE": "1"])
+        tap(app, "tab.settings")
+        app.buttons["modelPicker"].tap()
+        let llama = app.buttons["model.meta-llama/llama-4-70b"]
+        XCTAssertTrue(llama.waitForExistence(timeout: 8))
+        llama.tap()
+        XCTAssertTrue(app.staticTexts["Could not save that. Try again."].waitForExistence(timeout: 5), "the failure is shown, pinned above the list")
+        XCTAssertTrue(llama.exists, "the list stays open")
+        llama.tap()   // the second try works
+        XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
+        XCTAssertFalse(llama.waitForExistence(timeout: 2), "the list closed after a good save")
+        XCTAssertTrue(app.buttons["modelPicker"].label.contains("Llama 4 70B"), "the row shows the name")
+    }
+
     @MainActor func testOfflineThePickerShowsOnlyTheRecommendedModels() {
         let app = launch(extra: ["LULL_MISSING_ROUTES": "models"])
         tap(app, "tab.settings")
