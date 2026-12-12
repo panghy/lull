@@ -232,7 +232,7 @@ final class MockAPIClient: APIClient {
     }
 
     func fetchPlan() async throws -> PlanUpdate {
-        try gate("fetchPlan"); try missing("plan")
+        try gate("fetchPlan"); try missing("plan"); try scope(write: false)
         planPulls += 1
         if let onFetchPlan { await onFetchPlan() }
         var u = update(line: "pulled")
@@ -252,7 +252,7 @@ final class MockAPIClient: APIClient {
     }
 
     func sync(since: String?, limit: Int) async throws -> SyncPage {
-        try gate("snapshot")
+        try gate("snapshot"); try scope(write: false)
         syncRequests.append(since)
         let after = since.flatMap(Int.init) ?? 0
         let size = min(limit, pageLimit ?? limit)
@@ -261,15 +261,16 @@ final class MockAPIClient: APIClient {
         let copy = page.map(\.event)
         let hasMore = newer.count > page.count
         let cursor = String(page.last?.rev ?? after)
-        let babyAtRead = baby   // a page is read before the hook, like the server's: a change made while it is out is not in it
+        let babyAtRead = scopedBaby   // a page is read before the hook, like the server's: a change made while it is out is not in it
         if let onSnapshot { await onSnapshot() }
         let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : "Mostly on track. Nap near 3:45.") : nil
         return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead)
     }
 
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
-        try gate("put"); try gate("push")
+        try gate("put"); try gate("push"); try scope(write: true)
         pushBatches.append(events.map(\.id)); pushedEvents += events
+        pushHeaders.append((events.map(\.id), BabyScope.current))
         if let err = failBatchOnce { failBatchOnce = nil; throw err }
         putCount += events.count
         // A 5xx for one event fails the whole push, like a database error would.
@@ -313,7 +314,7 @@ final class MockAPIClient: APIClient {
     }
 
     func patchEvent(_ e: EventDTO) async throws -> EventResponse {
-        try gate("put"); try gate("patch")
+        try gate("put"); try gate("patch"); try scope(write: true)
         patchRequests.append(e); putCount += 1
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
@@ -331,7 +332,7 @@ final class MockAPIClient: APIClient {
     }
 
     func deleteEvent(id: String, updatedAt given: Date?) async throws -> DeleteResponse {
-        try gate("delete")
+        try gate("delete"); try scope(write: true)
         let id = id.lowercased()
         deleteCalls.append(id); deleteRequests.append((id, given))
         guard var e = stored[id]?.event else { throw APIError.server(404, #"{"error":{"code":"not_found"}}"#) }
@@ -403,7 +404,7 @@ final class MockAPIClient: APIClient {
     /// Tests: the other parent's phone wrote to the chat.
     func injectOtherPhone(message: ChatMessageDTO) { chat.append(message) }
     func chatHistory() async throws -> [ChatMessageDTO] {
-        try check()
+        try check(); try scope(write: false)
         chatHistoryCalls += 1
         try missing("chat")
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "long" {
@@ -433,7 +434,7 @@ final class MockAPIClient: APIClient {
 
     func sendChat(_ text: String) async throws -> ChatTurn {
         if let onSend { await onSend() }
-        try gate("chat")
+        try gate("chat"); try scope(write: true)
         try missing("chat")
         let now = clock()
         let lower = text.lowercased()
@@ -476,7 +477,7 @@ final class MockAPIClient: APIClient {
     private(set) var answerCalls = 0
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
         answerCalls += 1
-        try gate("answer")
+        try gate("answer"); try scope(write: true)
         try missing("questions")
         if let onAnswer { await onAnswer() }
         let now = clock()
@@ -514,7 +515,8 @@ final class MockAPIClient: APIClient {
 
     /// The server's rules for `PATCH /api/baby` (server/lib/account.ts), ported.
     func updateBaby(_ f: BabyFields) async throws -> BabyDTO {
-        try gate("baby")
+        try gate("baby"); try scope(write: true)
+        var baby = scopedBaby; defer { scopedBaby = baby }
         func refuse(_ m: String) -> APIError { .server(400, #"{"error":{"code":"invalid_request","message":"\#(m)"}}"#) }
         let name = f.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...100).contains(name.count) else { throw refuse("name: must be 1 to 100 characters") }
@@ -532,10 +534,12 @@ final class MockAPIClient: APIClient {
     private(set) var patchBabyCalls = 0
     var onPatchBaby: (() async -> Void)?
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO {
-        try gate("baby")
+        try gate("baby"); try scope(write: true)
         patchBabyCalls += 1
         if let onPatchBaby { await onPatchBaby() }
+        var baby = scopedBaby
         baby.pronoun = patch.pronoun.rawValue
+        scopedBaby = baby
         return baby
     }
 
@@ -548,7 +552,7 @@ final class MockAPIClient: APIClient {
     static let onboardingSetID = "oq-1"
 
     func onboardingQuestions() async throws -> QuestionDTO {
-        try gate("onboardingQuestions"); try missing("onboarding")
+        try gate("onboardingQuestions"); try missing("onboarding"); try scope(write: true)
         // The server gives the model only the tools the device lists.
         guard lastDevice?.toolManifest.contains("ask_question@1") == true else {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list ask_question@1."}}"#)
@@ -565,7 +569,7 @@ final class MockAPIClient: APIClient {
     }
 
     func requestPlan(reason: String) async throws -> PlanUpdate {
-        try gate("plan"); try missing("plan")
+        try gate("plan"); try missing("plan"); try scope(write: true)
         guard lastDevice?.toolManifest.contains("update_plan@1") == true else {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@1."}}"#)
         }
@@ -640,4 +644,127 @@ final class MockAPIClient: APIClient {
     }
     func signOut() async throws { try gate("signOut"); signedOut = true }
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
+
+    // MARK: Babies (server/lib/account.ts, ported)
+
+    /// One baby's data on the server. The baby whose data is in the fields above is `active`; the others wait here.
+    private struct Box {
+        var stored: [String: (rev: Int, event: EventDTO)] = [:]
+        var revision = 0
+        var chat: [ChatMessageDTO] = []
+        var plan = PlanDTO(rows: [])
+        var statuses: [String] = []
+        var hasDecision = false
+        var hasQuestion = false
+    }
+    private var boxes: [String: Box] = [:]
+    static let secondBabyID = "9b1d2c3e-0000-4000-8000-0000000000b2"
+    private var activeID: String?
+    /// The family's other babies, after `baby` (the oldest).
+    var otherBabies: [BabyDTO] = []
+    var allBabies: [BabyDTO] { [baby] + otherBabies }
+    /// `X-Lull-Baby` of every baby-scoped call, in order (nil: no header).
+    private(set) var babyHeaders: [String?] = []
+    /// The ids of every push with the header it carried.
+    private(set) var pushHeaders: [(ids: [String], baby: String?)] = []
+    private(set) var deletedBabies: [String] = []
+
+    /// Puts the data of baby `id` in the fields.
+    private func activate(_ id: String) {
+        let current = activeID ?? baby.id
+        guard id != current else { activeID = current; return }
+        boxes[current] = Box(stored: stored, revision: revision, chat: chat, plan: plan, statuses: statuses, hasDecision: hasDecision, hasQuestion: hasQuestion)
+        let b = boxes.removeValue(forKey: id) ?? Box()
+        stored = b.stored; revision = b.revision; chat = b.chat; plan = b.plan; statuses = b.statuses; hasDecision = b.hasDecision; hasQuestion = b.hasQuestion
+        activeID = id
+    }
+
+    /// The server's `X-Lull-Baby` rules: an unknown baby is 404 `baby_not_found`; a write without the header is 409
+    /// `app_update_required` once the family has 2 or more babies; a read without it is about the oldest baby.
+    private func scope(write: Bool) throws {
+        let header = BabyScope.current
+        babyHeaders.append(header)
+        if let header {
+            guard allBabies.contains(where: { $0.id == header }) else {
+                throw APIError.server(404, #"{"error":{"code":"baby_not_found","message":"There is no such baby."}}"#)
+            }
+            activate(header)
+        } else {
+            if write && allBabies.count > 1 {
+                throw APIError.server(409, #"{"error":{"code":"app_update_required","message":"Update Lull to use more than one baby."}}"#)
+            }
+            activate(baby.id)
+        }
+    }
+
+    /// The profile of the baby the request is about.
+    private var scopedBaby: BabyDTO {
+        get { allBabies.first { $0.id == (activeID ?? baby.id) } ?? baby }
+        set {
+            if newValue.id == baby.id { baby = newValue }
+            else if let i = otherBabies.firstIndex(where: { $0.id == newValue.id }) { otherBabies[i] = newValue }
+        }
+    }
+
+    /// Tests and the mock build: another baby, with its own day. `awakeDay` seeds a day where the baby is awake.
+    func addBaby(_ b: BabyDTO, awakeDay: Bool = false) {
+        otherBabies.append(b)
+        guard awakeDay else { return }
+        let back = activeID ?? baby.id
+        activate(b.id)
+        let now = clock()
+        put(EventDTO(id: "\(b.id.prefix(8))-nap", type: EventKind.sleep, start: now.addingTimeInterval(-150 * 60), end: now.addingTimeInterval(-42 * 60),
+                     payload: ["location": "crib"], updatedAt: now))
+        plan = PlanDTO(rows: [napRow(id: "m-n2", likely: now.addingTimeInterval(55 * 60)), napRow(id: "m-bed", likely: at(19, 0), kind: PlanKind.bedtime)],
+                       dayStart: at(6, 40), createdAt: now)
+        activate(back)
+    }
+
+    /// The events of baby `id` on the server.
+    func events(of id: String) -> [EventDTO] {
+        let back = activeID ?? baby.id
+        activate(id); defer { activate(back) }
+        return Array(events.values)
+    }
+
+    /// Another phone removes a baby.
+    func serverRemoveBaby(_ id: String) {
+        otherBabies.removeAll { $0.id == id }
+        if baby.id == id, let next = otherBabies.first { baby = next; otherBabies.removeFirst() }
+        boxes[id] = nil
+        if activeID == id { activeID = nil; stored = [:]; revision = 0; chat = []; plan = PlanDTO(rows: []) }
+    }
+
+    func babies() async throws -> [BabyDTO] {
+        try gate("babies")
+        return allBabies
+    }
+
+    func createBaby(_ n: NewBaby) async throws -> BabyDTO {
+        try gate("createBaby")
+        if let b = allBabies.first(where: { $0.id == n.id }) { return b }   // a retry: the stored baby
+        guard allBabies.count < 8 else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most 8 babies."}}"#) }
+        let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue)
+        otherBabies.append(b)
+        return b
+    }
+
+    func updateBaby(id: String, _ f: BabyFields) async throws -> BabyDTO {
+        try gate("baby")
+        guard var b = allBabies.first(where: { $0.id == id }) else {
+            throw APIError.server(404, #"{"error":{"code":"baby_not_found","message":"There is no such baby."}}"#)
+        }
+        b.name = f.name; b.birthDate = f.birthDate; b.dueDate = f.dueDate; b.feedingTypes = f.feedingTypes
+        if let p = f.pronoun { b.pronoun = p.rawValue }
+        if b.id == baby.id { baby = b } else if let i = otherBabies.firstIndex(where: { $0.id == id }) { otherBabies[i] = b }
+        return b
+    }
+
+    func deleteBaby(id: String) async throws {
+        try gate("deleteBaby")
+        guard allBabies.contains(where: { $0.id == id }) else { return }   // idempotent
+        guard allBabies.count > 1 else { throw APIError.server(409, #"{"error":{"code":"last_baby","message":"You cannot remove the only baby in the family."}}"#) }
+        deletedBabies.append(id)
+        serverRemoveBaby(id)
+    }
 }

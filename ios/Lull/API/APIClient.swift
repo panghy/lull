@@ -48,6 +48,45 @@ struct DeviceInfo: Encodable, Equatable {
     }
 }
 
+/// Which baby a request is about. The store sets it around every baby-scoped call (events, sync, plan, chat, questions,
+/// onboarding, `PATCH /baby`); the HTTP client sends it as `X-Lull-Baby`. A queued write is sent with its own baby's id,
+/// not the baby on screen. Family routes (settings, models, device, account) are called outside a scope.
+enum BabyScope {
+    @TaskLocal static var current: String?
+    static let header = "X-Lull-Baby"
+}
+
+/// The server's error code in a JSON error body (`{"error":{"code":"..."}}`), or nil.
+extension APIError {
+    var code: String? {
+        guard case .server(_, let body) = self, let data = body.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let e = o["error"] as? [String: Any] else { return nil }
+        return e["code"] as? String
+    }
+    /// 404 `baby_not_found`: the baby was removed (by another phone) or is not in this family.
+    var isBabyNotFound: Bool { if case .server(404, _) = self { return code == "baby_not_found" }; return false }
+    /// 409 `app_update_required`: a write without `X-Lull-Baby` while the family has 2 or more babies.
+    var isAppUpdateRequired: Bool { if case .server(409, _) = self { return code == "app_update_required" }; return false }
+}
+
+/// Body of `POST /api/babies`. `id` is made on the phone, so a retry returns the same baby.
+struct NewBaby: Encodable, Equatable {
+    var id: String
+    var name: String
+    var pronoun: Pronoun
+    var birthDate: String
+    var dueDate: String?
+    var feedingTypes: [String]
+
+    private enum CodingKeys: String, CodingKey { case id, name, pronoun, birthDate, dueDate, feedingTypes }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(pronoun, forKey: .pronoun)
+        try c.encode(birthDate, forKey: .birthDate); try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
+    }
+}
+
 /// The server API (`server/README.md`) plus the routes the planner task will add (`ios/API.md`, "Proposed").
 protocol APIClient: AnyObject {
     /// Server clock minus this phone's clock, in seconds, from the `Date` header or `serverTime` of the last answer.
@@ -68,6 +107,15 @@ protocol APIClient: AnyObject {
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
+    // Babies (family routes: no `X-Lull-Baby`).
+    /// `GET /api/babies`: every baby in the family, oldest first.
+    func babies() async throws -> [BabyDTO]
+    /// `POST /api/babies`. 409 `baby_limit` at 8.
+    func createBaby(_ baby: NewBaby) async throws -> BabyDTO
+    /// `PATCH /api/babies/:id`. 404 `baby_not_found`.
+    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabyDTO
+    /// `DELETE /api/babies/:id`: for good, with the baby's log, plan and chat. 409 `last_baby`.
+    func deleteBaby(id: String) async throws
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
     func chatHistory() async throws -> [ChatMessageDTO]
     func sendChat(_ text: String) async throws -> ChatTurn
@@ -129,6 +177,7 @@ final class HTTPAPIClient: APIClient {
         req.timeoutInterval = timeout
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
+        if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -184,6 +233,22 @@ final class HTTPAPIClient: APIClient {
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO {
         let r: BabyResponse = try await send("PATCH", "baby", patch)
         return r.baby
+    }
+    func babies() async throws -> [BabyDTO] {
+        struct Answer: Decodable { var babies: [BabyDTO] }
+        let a: Answer = try await BabyScope.$current.withValue(nil) { try await get("babies") }
+        return a.babies
+    }
+    func createBaby(_ baby: NewBaby) async throws -> BabyDTO {
+        let r: BabyResponse = try await BabyScope.$current.withValue(nil) { try await send("POST", "babies", baby) }
+        return r.baby
+    }
+    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabyDTO {
+        let r: BabyResponse = try await BabyScope.$current.withValue(nil) { try await send("PATCH", "babies/\(id)", fields) }
+        return r.baby
+    }
+    func deleteBaby(id: String) async throws {
+        _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "babies/\(id)") }
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }

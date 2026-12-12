@@ -62,6 +62,12 @@ final class AppEnvironment {
             if env["LULL_FAIL_MODEL_SAVE"] == "1" { mock.failOnce["settingsUpdate"] = .offline }
             // LULL_BABY=1: an account with a baby that has no pronoun yet (Home asks once).
             if env["LULL_BABY"] == "1" { mock.baby = BabyDTO(id: mock.baby.id, name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"]) }
+            // LULL_BABIES=2: a family with two babies, Theo (the seeded day) and Mia (awake, her own day).
+            if env["LULL_BABIES"] == "2" {
+                mock.baby = BabyDTO(id: mock.baby.id, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"], pronoun: "he")
+                mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08", feedingTypes: ["formula", "solids"], pronoun: "she"),
+                             awakeDay: true)
+            }
             api = mock
         } else {
             let s = session
@@ -87,6 +93,11 @@ final class AppEnvironment {
         n.baby = { [store] in store.ref }
         store.onPronounChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
+            self?.rescheduleBackupNudges()
+        }
+        // Another baby on screen: the buttons and the backup alerts follow it.
+        store.onBabyChanged = { [weak self] in
+            NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
         }
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
