@@ -24,33 +24,81 @@ struct ChatView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            if store.chat.isEmpty {
-                                Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim).padding(.top, 40)
-                            }
-                            ForEach(Self.collapsed(store.chat)) { m in row(m).id(m.id) }
-                            if store.chatBusy { ProgressView().padding() }
-                        }.padding()
+        VStack(spacing: 0) {
+            header
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        if store.chat.isEmpty {
+                            Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
+                                .multilineTextAlignment(.center).padding(.top, 40)
+                        }
+                        ForEach(rows) { m in row(m).id(m.id) }
+                        if store.chatBusy { ProgressView().tint(Theme.textDim).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
+                        Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
-                    // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
-                    .scrollDismissesKeyboard(.interactively)
-                    .simultaneousGesture(TapGesture().onEnded { focused = false })
-                    .onChange(of: store.chat.count) { _, _ in if let id = Self.collapsed(store.chat).last?.id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } } }
+                    .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
                 }
-                chips
-                inputBar
+                // a short thread sits at the bottom, by the input, and the newest row stays in view when the page gets shorter (the keyboard)
+                .defaultScrollAnchor(.bottom)
+                // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
+                .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(TapGesture().onEnded { focused = false })
+                .accessibilityIdentifier("chatScroll")
+                .onAppear { scrollToNewest(proxy, animated: false) }
+                .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in scrollToNewest(proxy) }
+                .onChange(of: tabActive) { _, active in if active { scrollToNewest(proxy, animated: false) } }
+                .onChange(of: focused) { _, f in if f { scrollToNewest(proxy) } }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in scrollToNewest(proxy) }
             }
-            .background(Backdrop())
-            .navigationTitle("Ask").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeChat") } } }
+            chips
+            inputBar
         }
+        .background(Backdrop())
         .task { await store.refreshChat() }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
-        .onChange(of: tabActive) { _, active in if active { Task { await store.refreshChat() } } }
+        .onChange(of: tabActive) { _, active in
+            ChatModel.shared.setShowing(active)
+            if active { Task { await store.refreshChat() } }
+        }
+        .onAppear { ChatModel.shared.setShowing(tabActive) }
+        .onDisappear { ChatModel.shared.setShowing(false) }
+    }
+
+    private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
+
+    private func scrollToNewest(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        // after this layout pass, so a row that just arrived (or the keyboard's inset) is measured
+        DispatchQueue.main.async {
+            if animated { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) } }
+            else { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) }
+        }
+    }
+
+    /// "Ask Lull" and the state pill, as in the mock; Done when the page is a sheet.
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                let now = store.now
+                HStack(spacing: 7) {
+                    Circle().fill(Theme.lavender).frame(width: 8, height: 8)
+                    Text(ChatHeader.pillText(store.home, now: now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(Theme.lavender.opacity(0.12)))
+                .accessibilityElement(children: .combine).accessibilityIdentifier("chatStatePill")
+            }
+            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("closeChat") }
+        }
+        .frame(minHeight: 44).padding(.horizontal, 20).padding(.top, 4)
+    }
+
+    /// A bubble with a small corner on the speaker's side, as in the mock.
+    private static func bubble(mine: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
     }
 
     @ViewBuilder private func row(_ m: ChatMessageDTO) -> some View {
@@ -58,63 +106,89 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            Text(m.text).font(Theme.ui(16)).foregroundStyle(Theme.bg)
-                .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavender))
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 50)
+            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(Theme.bg)
+                .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(Theme.lavender))
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
         case "work":
             Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
-                .frame(maxWidth: .infinity).accessibilityIdentifier("workRow")
+                .frame(maxWidth: .infinity).padding(.vertical, 2).accessibilityIdentifier("workRow")
         case "receipt":
             HStack {
                 Image(systemName: m.undone ? "arrow.uturn.backward.circle" : "checkmark.circle.fill").foregroundStyle(Theme.sun)
-                Text(m.text).font(Theme.ui(14)).strikethrough(m.undone)
+                Text(m.text).font(Theme.ui(14)).foregroundStyle(Theme.text).strikethrough(m.undone)
                 Spacer()
                 if m.undo != nil && !m.undone {
-                    Button("Undo") { store.undo(m) }.font(Theme.ui(14, weight: .semibold)).accessibilityIdentifier("undo")
+                    Button("Undo") { store.undo(m) }.font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
                 } else if m.undone { Text("Undone").font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
             }
-            .padding(10).background(RoundedRectangle(cornerRadius: 12).fill(Theme.card))
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
             .accessibilityElement(children: .contain).accessibilityIdentifier("receipt")
         case "question":
             let answered = ChatQuestionLayout.isAnswered(m, chat: store.chat, answeredHere: answeredHere, attempt: store.answerAttempt)
             VStack(alignment: .leading, spacing: 8) {
-                if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15)).accessibilityIdentifier("chatQuestionText") }
+                if ChatQuestionLayout.showsLeadText(m, answered: answered) { Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).accessibilityIdentifier("chatQuestionText") }
                 if let q = m.question { ChatQuestion(question: q, answered: answered) { a in answeredHere.insert("\(q.id)-\(store.answerAttempt)"); Task { await store.answer(q, answers: a) } }.id("\(q.id)-\(store.answerAttempt)") }
             }
-            .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.lavenderSolid)).foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 12).background(Self.bubble(mine: false).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")
         default:
-            Text(m.text).font(Theme.ui(16)).foregroundStyle(Theme.text)
-                .padding(12).background(RoundedRectangle(cornerRadius: 16).fill(Theme.card))
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 50).accessibilityIdentifier("modelText")
+            Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(Self.bubble(mine: false).fill(Theme.card))
+                .overlay(Self.bubble(mine: false).stroke(Theme.line))
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
         }
     }
 
     private var chips: some View {
         HStack(spacing: 8) {
             if !store.statusActive("teething") {
-                Button { Task { await store.send("I think \(store.ref.contraction) teething") } } label: { Text("Teething").chip() }.accessibilityIdentifier("chip.teething")
+                Button { Task { await store.send("I think \(store.ref.contraction) teething") } } label: { Text("Teething").suggestion() }.accessibilityIdentifier("chip.teething")
             }
             if !store.statusActive("unwell") {
-                Button { Task { await store.send("\(store.ref.Subject) \(store.ref.pronoun == .they ? "seem" : "seems") unwell") } } label: { Text("Unwell").chip() }.accessibilityIdentifier("chip.unwell")
+                Button { Task { await store.send("\(store.ref.Subject) \(store.ref.pronoun == .they ? "seem" : "seems") unwell") } } label: { Text("Unwell").suggestion() }.accessibilityIdentifier("chip.unwell")
             }
             Spacer()
-        }.padding(.horizontal).padding(.vertical, 6)
+        }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
 
+    private var canSend: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty && !store.chatBusy }
+
     private var inputBar: some View {
-        HStack(spacing: 10) {
-            TextField("Message", text: $input, axis: .vertical).lineLimit(1...4).focused($focused)
-                .padding(12).background(RoundedRectangle(cornerRadius: 20).fill(Theme.card))
-                .accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
-            Button(action: send) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 36)).foregroundStyle(Theme.lavender) }
-                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty || store.chatBusy).accessibilityIdentifier("chatSend")
-        }.padding(.horizontal).padding(.bottom, 8)
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(Theme.textDim.opacity(0.75)), axis: .vertical)
+                .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(Theme.text).tint(Theme.lavender)
+                .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
+            Button(action: send) {
+                Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(Theme.bg)
+                    .frame(width: 40, height: 40).background(Circle().fill(Theme.lavender))
+            }
+            .opacity(canSend ? 1 : 0.45).disabled(!canSend).padding(.bottom, 6)
+            .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
+        }
+        .padding(.leading, 18).padding(.trailing, 6)
+        .frame(minHeight: 52)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Theme.line))
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
     private func send() {
+        guard canSend else { return }
         let t = input; input = ""
         Task { await store.send(t) }
+    }
+}
+
+private extension View {
+    /// A suggestion under the thread, as in the mock: smaller than a chip, on a soft lavender capsule.
+    func suggestion() -> some View {
+        font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.text)
+            .padding(.horizontal, 12).frame(minHeight: 36)
+            .background(Capsule().fill(Theme.lavender.opacity(0.12)))
+            .contentShape(Capsule())
     }
 }
 
