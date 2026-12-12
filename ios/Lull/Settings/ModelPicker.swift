@@ -104,7 +104,6 @@ struct ModelPickerView: View {
         NavigationStack {
             let s = model.sections
             List {
-                if let e = saveError { Text(e).font(Theme.ui(14)).foregroundStyle(Theme.coral).listRowBackground(Color.clear).accessibilityIdentifier("modelSaveError") }
                 if let note = model.note { Text(note).font(Theme.ui(13)).foregroundStyle(Theme.sand).listRowBackground(Color.clear) }
                 if let c = s.current { Section("In use") { row(c) } }
                 if !s.recommended.isEmpty { Section("Recommended") { ForEach(s.recommended) { row($0) } } }
@@ -116,6 +115,14 @@ struct ModelPickerView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
+            // The failure shows pinned above the list, so it is in view after a tap far down a list of 400 models.
+            .safeAreaInset(edge: .top) {
+                if let e = saveError {
+                    Text(e).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.bg).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.coral)).padding(.horizontal, 16).padding(.top, 4)
+                        .accessibilityIdentifier("modelSaveError")
+                }
+            }
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .navigationTitle("Model").navigationBarTitleDisplayMode(.inline)

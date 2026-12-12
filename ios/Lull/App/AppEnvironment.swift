@@ -55,6 +55,8 @@ final class AppEnvironment {
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).
             mock.planFlaggedNote = env["LULL_PLAN_NOTE"]
+            // LULL_FAIL_MODEL_SAVE=1: the first PATCH /settings fails (no connection), the second works.
+            if env["LULL_FAIL_MODEL_SAVE"] == "1" { mock.failOnce["settingsUpdate"] = .offline }
             // LULL_BABY=1: an account with a baby that has no pronoun yet (Home asks once).
             if env["LULL_BABY"] == "1" { mock.baby = BabyDTO(id: mock.baby.id, name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"]) }
             api = mock

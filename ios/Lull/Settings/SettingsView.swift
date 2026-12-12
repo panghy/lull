@@ -33,6 +33,15 @@ final class SettingsModel {
         let e = store.currentEpoch
         do { settings = try await api.settings() }
         catch { if !expired(error, epoch: e) { self.error = Self.notBuilt(error) ? "Settings are not available yet." : "Could not load settings." } }
+        await resolveModelName()
+    }
+
+    /// The settings answer carries only the id of a model outside the shortlist: look its name up in the list (after a relaunch, or
+    /// when another phone chose it). A miss is quiet: the row keeps the id.
+    func resolveModelName() async {
+        guard let id = settings?.model, !(settings?.shortlist.contains { $0.id == id } ?? false), chosenNames[id] == nil else { return }
+        guard let found = try? await api.models(query: id), let row = found.first(where: { $0.id == id }) else { return }
+        chosenNames[id] = row.name
     }
     /// A 401 signs the app out, like everywhere else, unless it answers a request from an older session.
     private func expired(_ error: Error, epoch: Int) -> Bool {
