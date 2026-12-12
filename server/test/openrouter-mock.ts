@@ -62,6 +62,8 @@ export interface MockModel {
   prompt?: string;
   completion?: string;
   reasoningMandatory?: boolean;
+  /** Left out: OpenRouter gives none. */
+  contextLength?: number;
 }
 
 export interface OpenRouterMock {
@@ -116,6 +118,7 @@ export function createOpenRouterMock(): OpenRouterMock {
         name: "Anthropic: Claude Sonnet 5.5",
         prompt: "0.000002",
         completion: "0.00001",
+        contextLength: 1_000_000,
       },
       {
         id: "google/gemini-3.8-flash",
@@ -165,7 +168,8 @@ export function createOpenRouterMock(): OpenRouterMock {
         return jsonResponse({
           data: mock.models.map((model) => ({
             id: model.id,
-            name: model.name ?? model.id,
+            ...(model.name === undefined ? {} : { name: model.name }),
+            ...(model.contextLength === undefined ? {} : { context_length: model.contextLength }),
             pricing: { prompt: model.prompt ?? "0", completion: model.completion ?? "0" },
             supported_parameters:
               model.tools === false

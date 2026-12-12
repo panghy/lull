@@ -178,13 +178,46 @@ describe("settings", () => {
     });
   });
 
-  it("allows any OpenRouter model and warns when it has no tool support", async () => {
+  it("allows any OpenRouter model that can call tools, not only the recommended ones", async () => {
+    const session = await ctx.signIn();
+
+    const res = await patch(session.token, { model: "test/must-reason" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ model: "test/must-reason", toolSupport: true });
+  });
+
+  it("refuses a model that cannot call tools: the planner could not use it", async () => {
     const session = await ctx.signIn();
 
     const res = await patch(session.token, { model: "test/no-tools" });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual({
+      code: "model_without_tools",
+      message: "This model cannot call tools, so Lull cannot plan with it. Choose another one.",
+    });
+    expect((await get(session.token)).body.model).toBe("anthropic/claude-sonnet-5.5");
+    // The reasoning level sent with it is not saved either.
+    await patch(session.token, { model: "test/no-tools", reasoning: "high" });
+    expect((await get(session.token)).body.reasoning).toBe("medium");
+  });
+
+  it("still shows the warning for a family that chose such a model before", async () => {
+    const session = await ctx.signIn();
+    await get(session.token);
+    await ctx.db
+      .update(family)
+      .set({ model: "test/no-tools" })
+      .where(eq(family.id, session.family.id));
+
+    const res = await get(session.token);
+
     expect(res.body).toMatchObject({ model: "test/no-tools", toolSupport: false });
+    // Changing only the reasoning level is not refused because of the old choice.
+    const changed = await patch(session.token, { reasoning: "low" });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({ model: "test/no-tools", reasoning: "low" });
   });
 
   it("refuses a model id OpenRouter does not have, and bad values", async () => {

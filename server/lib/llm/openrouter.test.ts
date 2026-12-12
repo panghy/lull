@@ -246,6 +246,7 @@ describe("the OpenRouter client", () => {
           {
             id: "a/tools",
             name: "A: Tools",
+            context_length: 200000,
             pricing: { prompt: "0.000002", completion: "0.00001", internal_reasoning: "0.00001" },
             supported_parameters: ["max_tokens", "tools", "reasoning"],
             reasoning: { mandatory: true },
@@ -264,6 +265,7 @@ describe("the OpenRouter client", () => {
       {
         id: "a/tools",
         name: "A: Tools",
+        contextLength: 200000,
         supportsTools: true,
         reasoningMandatory: true,
         promptPrice: "0.000002",
@@ -273,6 +275,7 @@ describe("the OpenRouter client", () => {
       {
         id: "b/plain",
         name: "b/plain",
+        contextLength: null,
         supportsTools: false,
         reasoningMandatory: false,
         promptPrice: null,
