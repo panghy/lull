@@ -265,6 +265,124 @@ describe("settings", () => {
     expect(again.body).toMatchObject({ model: "openai/gpt-6.1-sol", reasoning: "high" });
   });
 
+  describe("the model of a family that never chose", () => {
+    // Review of #26, N8. The default is the first recommended model. When OpenRouter drops
+    // it, such a family must not be left with a model that cannot plan.
+    const without = (...ids: string[]) =>
+      ctx.openrouter.models.filter((model) => !ids.includes(model.id));
+    const RECOMMENDED = SHORTLIST.map((model) => model.id);
+
+    it("is the first recommended model that OpenRouter still lists with tools", async () => {
+      const session = await ctx.signInReady();
+      ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+      await ctx.advance(25 * 3_600_000);
+
+      const settings = (await get(session.token)).body;
+
+      expect(settings).toMatchObject({
+        model: "google/gemini-3.8-flash",
+        modelListed: true,
+        toolSupport: true,
+        shortlist: SHORTLIST.slice(1),
+      });
+      // The planner plans with it too.
+      ctx.setNow(utc("09:00"));
+      ctx.openrouter.script(say("Good morning."));
+      await push(session.token, [event("sleep", at("19:30", -1), {}, at("07:00"))]);
+      expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("google/gemini-3.8-flash");
+    });
+
+    it("skips a recommended model that is listed without tools", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = ctx.openrouter.models.map((model) =>
+        model.id === "anthropic/claude-sonnet-5.5" ? { ...model, tools: false } : model,
+      );
+
+      expect((await get(session.token)).body.model).toBe("google/gemini-3.8-flash");
+    });
+
+    it("is the listed model most like a recommended one when all three are gone", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = [
+        ...without(...RECOMMENDED),
+        { id: "anthropic/claude-opus-5", name: "Anthropic: Claude Opus 5" },
+        { id: "anthropic/claude-sonnet-5.4", name: "Anthropic: Claude Sonnet 5.4" },
+        { id: "anthropic/claude-sonnet-5.6", name: "Anthropic: Claude Sonnet 5.6" },
+        { id: "anthropic/claude-sonnet-5.7", name: "Anthropic: Claude Sonnet 5.7", tools: false },
+        { id: "google/gemini-4-flash", name: "Google: Gemini 4 Flash" },
+      ];
+
+      const settings = (await get(session.token)).body;
+
+      // Of the first recommended model's provider, with tools, the nearest name; of two that
+      // are as near, the later one.
+      expect(settings).toMatchObject({
+        model: "anthropic/claude-sonnet-5.6",
+        modelListed: true,
+        toolSupport: true,
+        shortlist: [],
+      });
+    });
+
+    it("goes on to the provider of the next recommended model when the first has nothing", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = [
+        ...without(...RECOMMENDED),
+        { id: "openai/gpt-7", name: "OpenAI: GPT-7" },
+        { id: "google/gemini-4-flash", name: "Google: Gemini 4 Flash" },
+      ];
+
+      expect((await get(session.token)).body.model).toBe("google/gemini-4-flash");
+    });
+
+    it("is the first model of the picker when no provider of the three is left", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = without(...RECOMMENDED);
+
+      const settings = (await get(session.token)).body;
+
+      const picker = await request("GET", "/api/models", { token: session.token });
+      expect(picker.body.models[0].id).toBe("test/must-reason");
+      expect(settings).toMatchObject({ model: "test/must-reason", modelListed: true });
+    });
+
+    it("stays the first recommended model when OpenRouter lists nothing with tools", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = [{ id: "test/no-tools", name: "Test: No Tools", tools: false }];
+
+      expect((await get(session.token)).body).toMatchObject({
+        model: "anthropic/claude-sonnet-5.5",
+        modelListed: false,
+        toolSupport: false,
+        shortlist: [],
+      });
+    });
+
+    it("does not touch the choice of a family that made one", async () => {
+      const session = await ctx.signIn();
+      await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
+      ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+      await ctx.advance(25 * 3_600_000);
+
+      expect((await get(session.token)).body).toMatchObject({
+        model: "anthropic/claude-sonnet-5.5",
+        modelListed: false,
+      });
+    });
+
+    it("lets such a family send the model it is shown again, and choose another", async () => {
+      const session = await ctx.signIn();
+      ctx.openrouter.models = without("anthropic/claude-sonnet-5.5");
+      expect((await get(session.token)).body.model).toBe("google/gemini-3.8-flash");
+
+      const same = await patch(session.token, { model: "google/gemini-3.8-flash" });
+      expect(same.status).toBe(200);
+      const gone = await patch(session.token, { model: "anthropic/claude-sonnet-5.5" });
+      expect(gone.status).toBe(400);
+      expect(gone.body.error.code).toBe("unknown_model");
+    });
+  });
+
   it("says whether OpenRouter lists the family's model", async () => {
     const session = await ctx.signIn();
 
