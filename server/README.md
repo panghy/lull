@@ -463,6 +463,10 @@ event: `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feed
 `plan.night` says which sleep is the night's, and with that when Home shows its night view.
 The model decides; a clock rule stands in when it says nothing or cannot be reached.
 
+The night does not wait for a model call. The server decides it when a turn saves a plan, and
+also when the app reads the plan (`GET /api/plan`, `GET /api/sync`, and the `update` of an
+event push): then by the clock rule alone, without a model call.
+
 | Field | Meaning |
 |---|---|
 | `sleepEventId` | The sleep that opened the night. It stays the same through wake-ups in the night. |
@@ -476,11 +480,15 @@ plans of the day, until the next night opens.
 
 1. It ties a sleep to the row of kind `bedtime` (`sleepEventId` in `update_plan` or
    `set_sleep_gradient`): that sleep opens the night. This is taken for a sleep that starts
-   from 16:00 to 5:00 local time only.
+   from 16:00 to 5:00 local time only. For an earlier sleep the tie says nothing either way:
+   the clock rule decides, so a sleep from 15:40 is the night once bedtime has come.
 2. It ties a sleep to a nap row: that sleep is a nap or a false start. The night does not
    open, an open night that began with this sleep is dropped (`null`), and the clock rule
    does not make it the night later. Every sleep it tied to a nap row is remembered for a
-   day, so the order of the rows in a plan does not matter.
+   day, so the order of the rows in a plan does not matter. One exception: a sleep that has
+   run into the night (see the table) is the night whatever row it is tied to, because the
+   model keeps the row of a sleep in progress. To keep such a sleep a nap the model moves the
+   bedtime row later.
 3. It sets `canWakeFrom` on the bedtime row: the time from which a wake-up is the morning.
 
 The trigger of an evening sleep asks the model which it is, and the prompt has the rule,
@@ -491,8 +499,9 @@ outage. The app uses the same rule as its own fallback while it has no plan.
 
 | | Rule |
 |---|---|
-| Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before that row's `likely` or later (there is no upper limit in the evening). Or, without one, a sleep that starts at 18:30 or later. A bedtime row is for this evening when its `likely` lies between noon of the day the sleep starts and 5:00 the next morning; a plan of the day before, or one that holds tomorrow's bedtime only, has none. The plan is the one that was in force when the sleep began. |
-| Runs into the night | A sleep that began from noon on, is still going after 20 minutes or more, and began less than 14 hours ago becomes the night when bedtime has come: the time is at or after the `likely` of the first bedtime row that lies after the start of the sleep (the bedtime itself, not 75 minutes before it). Without such a row, or before it, when the local time is 20:00 or later, or before 6:30. The night began with that sleep: `startedAt` is its start. This holds also for a sleep the model called a nap when it began; it does not hold in a turn in which the model ties the sleep to a nap row. |
+| Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before that row's `likely` or later (there is no upper limit in the evening). Or, without one, a sleep that starts at 18:30 or later. A bedtime row is for this evening when its `likely` lies between noon of the day the sleep starts and 5:00 the next morning; a plan of the day before, or one that holds tomorrow's bedtime only, has none. The plan is the one that was in force when the sleep began, and the sleep is judged by this line once: a "no" is remembered for a day, like the model's "this is a nap". A bedtime row that is tied to the sleep itself and does not lie after its start is not counted (the model's tie can move a row onto the sleep). |
+| Runs into the night | A sleep that began from noon on, has been going for 20 minutes or more, and began less than 14 hours ago is the night once bedtime has come, whatever the model called it and whatever row it is tied to. Bedtime is the `likely` of the first bedtime row that lies at or after the start of the sleep and less than 14 hours after it: the bedtime itself, not 75 minutes before it. While that row is still ahead the sleep is not the night, however late the row is. Only a plan without such a row goes by the clock: the local time is 20:00 or later, or before 5:00. The plan is the one in force now, so a bedtime the model moves later keeps a nap a nap; when that plan has no such row, the plan before it counts. The night began with that sleep: `startedAt` is its start. |
+| A sleep nobody looked at | The last sleep has ended, and no read and no event came while it was going (or it was logged after the fact). It is judged then, if it lasted 20 minutes or more and began less than 24 hours ago. It opens the night when "Opens the night" holds for its start and was not answered before. It also opens the night when it began from noon on and ended at or after the close time (it was going when bedtime came, and lasted until the morning), whatever it was called when it began. The lines below then apply at once: a wake-up in the morning closes that night, and the trigger calls it the morning wake-up. |
 | Close time | `canWakeFrom` of the bedtime row, when it lies within 18 hours after the start of the night. Else 5:00 in the morning after the night began. |
 | Does not close | A sleep of the night that ends before the close time. The night stays open while the baby is awake, and the next sleep is the same night. |
 | Closes | A sleep of the night that ends at or after the close time: `endedAt` is that end. Also: the baby woke before the close time and is still up when it comes; `endedAt` is then the earlier wake-up. |
@@ -501,15 +510,18 @@ outage. The app uses the same rule as its own fallback while it has no plan.
 
 All times are local to the family's time zone. Three things for the app:
 
-1. The server decides when a plan is saved, so a night that should close "when the close time
-   comes" closes with the next plan after it. The app may apply that line of the table to its
-   own clock in between.
-2. A change of the night alone saves a new plan (the same rows, a new `id`).
+1. A read of the plan applies the table: a night that should open "once bedtime has come" or
+   close "when the close time comes" does so with the next read after that time. Between
+   reads the app applies those two lines to its own clock.
+2. A change of the night alone saves a new plan (the same rows, a new `id`), also on a read.
+   While a planner call is running a read saves nothing: its answer has the night as it is
+   now under the `id` of the plan in force, and that call or the next read saves it.
 3. An early wake-up before the close time keeps the night view. The model can end the night
    by moving `canWakeFrom` to the wake-up; the trigger tells it so when the wake-up is within
    three hours of the close time.
 
-The code is [`lib/planner/night.ts`](lib/planner/night.ts).
+The code is [`lib/planner/night.ts`](lib/planner/night.ts) (the rules) and
+[`lib/planner/settle.ts`](lib/planner/settle.ts) (the read).
 
 ### When the model is called
 
@@ -520,6 +532,7 @@ The code is [`lib/planner/night.ts`](lib/planner/night.ts).
 | `POST /api/plan` | A re-plan now, without the 20 s rule. Body `{ "reason": "onboarding" }` or `{ "reason": "manual" }` (default). With `onboarding`, a fresh plan that is less than 20 s old (the back-fill push just made it) is returned as it is. |
 | `POST /api/chat`, the answer that finishes a question set | A chat turn now. The model may change the plan in the same turn. If it logged or deleted an event, moved one in time, changed its type, changed a status, or saved a fact about the day with a new value, and left the plan alone, one re-plan follows when the 20 s are over (`replanAt`). A turn that only corrected the details of another event ("130 ml, not 120"), saved a fact with the value it had, or saved `question_preference`, gets none: it has answered already. A re-plan that was already waiting for an event stays scheduled. |
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … })` before it sends the alert. |
+| The app reads the plan | No call. The night is brought up to the clock ("The night" above); when it changed, the plan in force is saved again with it, and the listeners of `onPlanSaved` hear it with the reason `night`. |
 
 A request waits for the model, 30 s at most. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
