@@ -277,6 +277,7 @@ extension AppStore {
         if endedFeed { finishFeed(at: start) }
         let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
         if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(Fmt.clock(start, calendar: calendar), ref), eventIDs: [], at: now) }
+        if end == nil { sleepStateChanged() }
         return e
     }
 
@@ -286,6 +287,7 @@ extension AppStore {
         if let sleepID { p["sleepId"] = .string(sleepID) }
         let e = log(EventKind.stir, payload: p)
         saved("Stirring saved", [e.id])
+        sleepStateChanged()
         return e
     }
 
@@ -302,10 +304,14 @@ extension AppStore {
         case .asleep:
             if home.openSleep != nil { return nil }
             if SleepOverlap.find(start: c.start, end: nil, among: events) != nil { return nil }
-            return logSleep(start: c.start, end: nil, location: c.location)
+            let e = logSleep(start: c.start, end: nil, location: c.location)
+            completeDecision("putting_down", at: c.start)
+            return e
         case .awake:
             guard let id = c.sleepID, let s = event(id: id), s.end == nil else { return nil }
-            endOpen(s, at: max(c.start, s.start.addingTimeInterval(60)))
+            let at = max(c.start, s.start.addingTimeInterval(60))
+            endOpen(s, at: at)
+            completeDecision("waking_now", at: at)
             return event(id: id)
         }
     }

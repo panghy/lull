@@ -189,8 +189,16 @@ final class MockAPIClient: APIClient {
                        dayStart: at(6, 50), createdAt: now)
     }
 
+    /// LULL_DECISION=putdown: the overdue-nap prompt (Putting down / 10 more min / Not tired) instead of the wake one.
+    var decisionIsPutDown = false
     private var decisionDTO: DecisionDTO? {
-        hasDecision ? DecisionDTO(id: "d1", text: "Wake him by 4:00 to protect bedtime.", actions: [
+        if hasDecision && decisionIsPutDown {
+            return DecisionDTO(id: "nap-3:must_down_by", text: "Arden is overdue for the nap. Put him down by 3:10.", actions: [
+                DecisionAction(id: "a1", label: "Putting down", choice: "putting_down"),
+                DecisionAction(id: "a2", label: "10 more min", choice: "ten_more"),
+                DecisionAction(id: "a3", label: "Not tired", choice: "not_tired")], deadline: nil)
+        }
+        return hasDecision ? DecisionDTO(id: "d1", text: "Wake him by 4:00 to protect bedtime.", actions: [
             DecisionAction(id: "a1", label: "Waking now", choice: "waking_now"),
             DecisionAction(id: "a2", label: "10 more min", choice: "ten_more"),
             DecisionAction(id: "a3", label: "Let him sleep", choice: "let_sleep")], deadline: nil) : nil

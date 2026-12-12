@@ -150,8 +150,11 @@ struct EventForm: View {
         case EventKind.note:
             Section("Note") { TextField("What happened", text: $draft.text, axis: .vertical).accessibilityIdentifier("noteText") }
         default:
+            // a cue, a stir or a status: plain words, never the payload's keys
             Section(EventText.title(EventDTO(type: draft.type, start: draft.start))) {
-                ForEach(draft.extra.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in HStack { Text(k); Spacer(); Text(v.stringValue ?? v.doubleValue.map { String($0) } ?? "").foregroundStyle(Theme.textDim) } }
+                ForEach(Array(EventText.plainLines(EventDTO(type: draft.type, start: draft.start, payload: draft.extra)).enumerated()), id: \.offset) { _, l in
+                    HStack { Text(l.label); Spacer(); Text(l.value).foregroundStyle(Theme.textDim) }
+                }
             }
         }
     }

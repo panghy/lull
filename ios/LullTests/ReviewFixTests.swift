@@ -284,7 +284,9 @@ final class ReviewFixTests: XCTestCase {
         await store.flush()
         let d = try XCTUnwrap(store.decision)
         mock.onPut = { XCTAssertNil(store.decision, "banner came back while the ops were in flight") }
-        store.choose(d.actions.first { $0.choice == "waking_now" }!)
+        // Waking now opens the wake sheet; the decision is answered when the parent confirms it
+        guard case .awake(let sheet)? = store.choose(d.actions.first { $0.choice == "waking_now" }!) else { return XCTFail("expected the wake sheet") }
+        store.confirm(sheet)
         await store.flush()
         XCTAssertNil(store.decision)
     }

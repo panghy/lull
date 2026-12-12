@@ -368,7 +368,7 @@ enum LadderPicker {
 }
 
 enum EventText {
-    static func title(_ e: EventDTO) -> String {
+    static func title(_ e: EventDTO, baby: BabyRef = .they) -> String {
         switch e.type {
         case EventKind.sleep: "Sleep"
         case EventKind.breast: "Breast feed"
@@ -376,7 +376,7 @@ enum EventText {
         case EventKind.diaper: "Diaper"
         case EventKind.cue: "Cue"
         case EventKind.stir: "Stir"
-        case EventKind.decision: "Decision"
+        case EventKind.decision: DecisionText.question(e, baby: baby)
         case EventKind.note: "Note"
         case EventKind.status: "Status"
         default: e.type.capitalized
@@ -407,12 +407,18 @@ enum EventText {
         case EventKind.breast: return (p["sides"]?.arrayValue ?? []).compactMap(\.stringValue).map(\.capitalized).joined(separator: " + ")
         case EventKind.cue: return (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
         case EventKind.stir: return (e.text("level") ?? "").capitalized
-        case EventKind.decision: return (e.text("choice") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
+        case EventKind.decision: return DecisionText.answer(e)
         case EventKind.note: return e.text("text") ?? ""
         case EventKind.status: return (e.text("kind") ?? "").capitalized
         case EventKind.sleep: return (e.text("location") ?? "").capitalized
         default: return ""
         }
+    }
+
+    /// The detail lines of an entry that has no editable fields (a cue, a stir, a status): a label and a plain value, never a payload key.
+    static func plainLines(_ e: EventDTO) -> [(label: String, value: String)] {
+        let value = detail(e)
+        return value.isEmpty ? [] : [(title(e), value)]
     }
 
     static func when(_ e: EventDTO, now: Date) -> String {

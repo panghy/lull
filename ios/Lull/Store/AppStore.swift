@@ -15,6 +15,8 @@ final class AppStore {
     private(set) var plan: PlanDTO?
     private(set) var statusLine: String?
     private(set) var decision: DecisionDTO?
+    /// The choice on the banner that opened a sheet: logged (with the sheet's time) when the sheet is confirmed, dropped when it is cancelled.
+    var pendingDecision: DecisionPick?
     private(set) var question: QuestionDTO?
     private(set) var activeStatuses: [String] = []
     private(set) var chat: [ChatMessageDTO] = []
@@ -385,6 +387,7 @@ final class AppStore {
         localShift(for: e)
         reloadEvents()
         flushSoon()
+        if type == EventKind.breast || type == EventKind.bottle { completeDecision("feeding", at: e.start) }
         return e
     }
 
@@ -489,6 +492,7 @@ final class AppStore {
         var e = e; e.end = t ?? now
         localShift(for: e)
         update(e)
+        sleepStateChanged()
     }
 
     // MARK: Sync
@@ -882,17 +886,71 @@ final class AppStore {
 
     // MARK: Decisions, cues, notification actions
 
-    func choose(_ action: DecisionAction) {
+    /// A tap on a banner button. Putting down, Waking now and Feeding open the normal sheets (returned here) and log nothing until the parent
+    /// confirms there; the others are logged at once. Notification buttons have no screen and log directly (`handleNotificationAction`).
+    @discardableResult
+    func choose(_ action: DecisionAction) -> DecisionFollowUp? {
         let d = decision
+        let pick = DecisionPick(decisionId: d?.id, question: d?.text ?? DecisionText.question(promptId: d?.id, category: nil, choice: action.choice, baby: ref),
+                                answer: action.label, choice: action.choice, category: nil, sleepId: nil)
+        var follow: DecisionFollowUp?
+        var p = pick
+        switch action.choice {
+        case "putting_down" where home.openSleep == nil: follow = .asleep
+        case "waking_now":
+            if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: now) { follow = .awake(c); p.sleepId = s.id }
+        case "feeding" where feed == nil: follow = .feed
+        default: break
+        }
+        if let follow { pendingDecision = p; return follow }
         markAnswered(d?.id)
-        applyDecision(choice: action.choice, context: d.map { ["decisionId": $0.id] } ?? [:])
+        applyDecision(choice: action.choice, context: d.map { ["decisionId": $0.id] } ?? [:], question: pick.question, answer: pick.answer)
         decision = nil
+        saveExtra()
+        return nil
+    }
+
+    func cancelPendingDecision() { pendingDecision = nil }
+
+    /// When the last Awake / Asleep / Stirring was logged here: the sleep controls wait for the new plan (see `sleepControlsLocked`).
+    private(set) var sleepChangeAt: Date?
+    /// Bumped when the lock runs out, so Home draws again.
+    private(set) var lockTick = 0
+    static let sleepLockSeconds: TimeInterval = 15
+
+    /// A sleep-state change was logged. A decision about sleep (wake, put down: any with a choice that now may not fit) is answered here, so it
+    /// is gone at once and a later pull does not bring it back. A dream-feed question is not about sleep and stays.
+    func sleepStateChanged() {
+        sleepChangeAt = now
+        if let d = decision, d.actions.contains(where: { Self.sleepChoices.contains($0.choice) }) {
+            markAnswered(d.id); decision = nil; saveExtra()
+        }
+        Task { try? await Task.sleep(for: .seconds(Self.sleepLockSeconds + 0.5)); self.lockTick += 1 }
+    }
+    static let sleepChoices: Set<String> = ["waking_now", "ten_more", "let_sleep", "putting_down", "not_tired"]
+
+    /// The conflicting sleep controls (the decision choices and the sleep buttons) are off while the plan for a sleep change is on its way,
+    /// for 15 seconds at most. Undo is not one of them.
+    func sleepControlsLocked(now at: Date, tick: Int = 0) -> Bool {
+        guard isPlanning, let t = sleepChangeAt else { return false }
+        return at.timeIntervalSince(t) < Self.sleepLockSeconds
+    }
+
+    /// The sheet the pending decision opened was confirmed with `choice`'s state change: log the decision at that time and answer the banner.
+    func completeDecision(_ choice: String, at time: Date) {
+        guard let p = pendingDecision, p.choice == choice else { return }
+        pendingDecision = nil
+        markAnswered(p.decisionId)
+        logDecision(choice: p.choice, context: ["decisionId": p.decisionId, "sleepId": p.sleepId, "category": p.category].compactMapValues { $0 }, question: p.question, answer: p.answer, at: time)
+        if decision?.id == p.decisionId { decision = nil }
         saveExtra()
     }
 
-    /// Logs the decision event and, for the actions that are also state changes, the sleep or feed.
+    func setDecisionForTesting(_ d: DecisionDTO?) { decision = d }
+
+    /// Logs the decision event and, for the actions that are also state changes, the sleep or feed (the notification buttons).
     /// `context` (decision id, sleep id, category) is copied into the decision event's payload.
-    func applyDecision(choice: String, context info: [String: String] = [:]) {
+    func applyDecision(choice: String, context info: [String: String] = [:], question: String? = nil, answer: String? = nil) {
         let h = home
         switch choice {
         case "waking_now":
@@ -902,12 +960,19 @@ final class AppStore {
         case "feeding": if h.openFeed == nil { log(EventKind.breast) }
         default: break
         }
+        logDecision(choice: choice, context: info, question: question, answer: answer, at: nil)
+    }
+
+    private func logDecision(choice: String, context info: [String: String], question: String?, answer: String?, at time: Date?) {
         var payload: [String: JSONValue] = ["choice": .string(choice)]
         // The server's decision payload has `promptId`; `sleepId` and `category` are kept as extra fields.
         if let d = info["decisionId"] { payload["promptId"] = .string(d) }
         if let s = info["sleepId"] { payload["sleepId"] = .string(s.lowercased()) }
         if let c = info["category"] { payload["category"] = .string(c) }
-        log(EventKind.decision, payload: payload)
+        // the words the parent saw on the banner, so the Log can show them later (a notification button has none: the Log makes plain words)
+        if let question { payload["question"] = .string(question) }
+        if let answer { payload["answer"] = .string(answer) }
+        log(EventKind.decision, start: time, payload: payload)
     }
 
     static let actionChoices = ["WAKING_NOW": "waking_now", "TEN_MORE": "ten_more", "LET_SLEEP": "let_sleep",

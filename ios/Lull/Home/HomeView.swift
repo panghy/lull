@@ -5,6 +5,8 @@ struct HomeView: View {
     var openFeed: () -> Void
     var openAsleep: () -> Void
     var openAwake: () -> Void
+    /// A decision button that needs the normal sheet (Putting down, Waking now, Feeding).
+    var openDecision: (DecisionFollowUp) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -135,7 +137,7 @@ struct HomeView: View {
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
         if let d = store.visibleDecision(store.decision, now: now) {
-            DecisionBanner(decision: d) { store.choose($0) }
+            DecisionBanner(decision: d, locked: store.sleepControlsLocked(now: now)) { if let follow = store.choose($0) { openDecision(follow) } }
         } else if let q = store.question, q.expiresAt > now {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
@@ -155,18 +157,19 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func buttons(_ h: HomeModel) -> some View {
+        let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
         HStack(spacing: 12) {
             switch h.phase {
             case .awake:
                 Button("Asleep") { Haptics.tap(); openAsleep() }
-                    .buttonStyle(BigButtonStyle()).accessibilityIdentifier("btn.asleep")
+                    .buttonStyle(BigButtonStyle()).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.asleep")
                 Button("Feeding") { Haptics.tap(); openFeed() }
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.feeding")
             case .asleep, .stirring:
                 Button("Stirring") { Haptics.tap(); store.logStir(sleepID: h.openSleep?.id) }
-                    .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.stirring")
+                    .buttonStyle(BigButtonStyle(filled: false)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.stirring")
                 Button("Awake") { Haptics.tap(); openAwake() }
-                    .buttonStyle(BigButtonStyle(tint: Theme.sun)).accessibilityIdentifier("btn.awake")
+                    .buttonStyle(BigButtonStyle(tint: Theme.sun)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.awake")
             }
         }
     }
@@ -264,6 +267,8 @@ struct StirCardView: View {
 
 struct DecisionBanner: View {
     let decision: DecisionDTO
+    /// Off while the plan for a sleep change is on its way.
+    var locked = false
     var onChoose: (DecisionAction) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -274,7 +279,7 @@ struct DecisionBanner: View {
                         Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(RoundedRectangle(cornerRadius: 12).fill(Theme.bg.opacity(0.85)))
-                    }.accessibilityIdentifier("decision.\(a.choice)")
+                    }.disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
                 }
             }
         }

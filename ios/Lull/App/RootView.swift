@@ -46,7 +46,8 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openHome)) { _ in tabs.openHome() }
-        .sheet(item: $sheet) { s in
+        // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
+        .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {
             case .log: LogSheet(store: store).presentationDetents([.large])
             case .feed: LogSheet(store: store, startRoute: .feed).presentationDetents([.large])
@@ -85,7 +86,10 @@ struct RootView: View {
     @ViewBuilder private func pageView(_ t: Tab) -> some View {
         switch t {
         case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
-                             openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } })
+                             openAwake: { if let s = store.home.openSleep, let c = SleepConfirm.awake(sleep: s, now: store.now) { sheet = .awake(c) } },
+                             openDecision: { follow in
+                                 switch follow { case .asleep: sheet = .asleep; case .awake(let c): sheet = .awake(c); case .feed: sheet = .feed }
+                             })
         case .chat: ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings: SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
