@@ -2,9 +2,16 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
+import { EVENT_TYPES } from "../events/validation";
 import { babyWords, capitalize, visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
-import type { ToolName } from "../tools/schemas";
+import {
+  DECISION_CHOICES,
+  GRADIENT_POINTS,
+  PLAN_ROW_KINDS,
+  TOOL_NAMES,
+  type ToolName,
+} from "../tools/schemas";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
 import type { PlanRow } from "./types";
@@ -293,7 +300,7 @@ const UUID_WITH_LABEL = new RegExp(
  * Internal camelCase field names from Lull's schemas and context: any `*Id` / `*Ids`
  * camelCase identifier (sleepId, promptId, eventId, rowId, sleepEventId, ...) plus Lull's
  * own schema/context camelCase fields. Leaves ordinary English and brand names (iPhone,
- * iPad, iOS, mL) untouched.
+ * iPad, iOS, mL) untouched (note: any camelCase `*Id`/`*Ids` word is treated as a leak).
  */
 const INTERNAL_FIELD_SOURCE =
   "(?:(?:[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*)Ids?" +
@@ -308,42 +315,164 @@ const INTERNAL_FIELD_VALUE = new RegExp(
 );
 const INTERNAL_FIELD_GLOBAL = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`, "g");
 
-/** Lower-case snake_case keys (putting_down, let_sleep, should_wake_by, update_plan, ...). */
-const SNAKE_KEY_TEST = /(?<![/:])\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
-const SNAKE_KEY_GLOBAL = /(?<![/:])\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g;
+/**
+ * Known internal `snake_case` keys from Lull's tools, schemas, nudges, prompt, and context.
+ * Matching only known internal keys avoids flagging ordinary words such as `covid_19` or
+ * `mother_in_law`.
+ */
+const KNOWN_SNAKE_KEYS = [
+  ...new Set(
+    [
+      ...TOOL_NAMES,
+      ...DECISION_CHOICES,
+      ...GRADIENT_POINTS,
+      ...PLAN_ROW_KINDS,
+      ...EVENT_TYPES,
+      // Nudge kinds & internal turn/replan/chat kinds.
+      "must_put_down",
+      "should_wake",
+      "must_wake",
+      "hard_limit",
+      "onboarding_questions",
+      "onboarding_answers",
+      "tool_call",
+      "tool_result",
+      "model_text",
+      // Event payload slugs & profile fact keys named in the prompt and schemas.
+      "breast_milk",
+      "rubbing_eyes",
+      "eye_rubbing",
+      "happy_alert",
+      "target_bedtime",
+      "usual_wake_time",
+      "question_preference",
+      "naps_per_day",
+      "nap_location",
+      "night_feeds",
+      "parent_bedtime",
+      // Snake-case forms of internal fields and tables.
+      "cue_from",
+      "ideal_down",
+      "can_wake_from",
+      "stir_points",
+      "status_line",
+      "sleep_id",
+      "prompt_id",
+      "event_id",
+      "row_id",
+      "sleep_event_id",
+      "decision_id",
+      "question_id",
+      "plan_id",
+      "baby_id",
+      "family_id",
+      "member_id",
+      "device_id",
+      "start_at",
+      "end_at",
+      "replan_at",
+      "birth_date",
+      "due_date",
+      "time_zone",
+      "taken_ml",
+      "offered_ml",
+      "volume_ml",
+      "expires_in_min",
+      "allow_text",
+      "active_statuses",
+      "feeding_types",
+      "age_reference",
+      "current_plan",
+      "open_decision",
+      "open_question",
+      "events_last_24h",
+      "planner_state",
+      "profile_fact",
+    ].filter((key) => key.includes("_")),
+  ),
+].sort((a, b) => b.length - a.length);
+
+const SNAKE_KEY_PATTERN = `(?<!/)\\b(?:${KNOWN_SNAKE_KEYS.join("|")})\\b`;
+const SNAKE_KEY_TEST = new RegExp(SNAKE_KEY_PATTERN);
+const SNAKE_KEY_GLOBAL = new RegExp(SNAKE_KEY_PATTERN, "g");
+
+const LEADING_PUNCT = /^[([{'"`<]+/;
+const TRAILING_PUNCT = /[)\]}'"`>.,;:!?]+$/;
+
+/**
+ * Replaces the core (without surrounding sentence punctuation) of whitespace-separated tokens
+ * matching `skip` with collision-free placeholders, so URLs, e-mail addresses, and query-param
+ * tokens are neither flagged nor altered. Stripping trailing `?` keeps questions like
+ * `putting_down?` or `(promptId: ...)?` checked, while interior `?` (`guide?utm_source=lull`)
+ * stays in the core and is skipped.
+ */
+function maskTokens(
+  text: string,
+  skip: (core: string) => boolean,
+): { masked: string; restore: (value: string) => string } {
+  const saved: string[] = [];
+  let open = "\uE000";
+  while (text.includes(open)) open += "\uE000";
+  const masked = text.replace(/\S+/g, (token) => {
+    const lead = LEADING_PUNCT.exec(token)?.[0] ?? "";
+    const rest = token.slice(lead.length);
+    const trail = TRAILING_PUNCT.exec(rest)?.[0] ?? "";
+    const core = rest.slice(0, rest.length - trail.length);
+    if (!core || !skip(core)) return token;
+    const idx = saved.length;
+    saved.push(core);
+    return `${lead}${open}${idx}\uE001${trail}`;
+  });
+  const restore = (value: string) =>
+    saved.length === 0
+      ? value
+      : value.replace(new RegExp(`${open}(\\d+)\uE001`, "g"), (_, i) => saved[Number(i)] ?? "");
+  return { masked, restore };
+}
+
+/** URLs (`://`), e-mail addresses (`@`), and query-string URLs (interior `?`). */
+const isUrlOrEmailCore = (core: string) =>
+  core.includes("://") || core.includes("@") || core.includes("?");
 
 /**
  * The first internal identifier in a parent-facing text (a UUID, an internal camelCase field
- * name such as `sleepId`, or a snake_case key such as `putting_down`), or undefined when the
- * text is clean.
+ * name such as `sleepId`, or a known `snake_case` key such as `putting_down`), or undefined
+ * when the text is clean. Skips URLs, e-mail addresses, and query-param tokens (`://`, `@`,
+ * `?`, `=`).
  */
 export function findInternalLeak(text: string): string | undefined {
-  return (
-    UUID_TEST.exec(text)?.[0] ??
-    INTERNAL_FIELD_TEST.exec(text)?.[0] ??
-    SNAKE_KEY_TEST.exec(text)?.[0]
-  );
+  const { masked: withoutUrls } = maskTokens(text, isUrlOrEmailCore);
+  const idOrField = UUID_TEST.exec(withoutUrls)?.[0] ?? INTERNAL_FIELD_TEST.exec(withoutUrls)?.[0];
+  if (idOrField) return idOrField;
+  const { masked: withoutQuery } = maskTokens(withoutUrls, (core) => core.includes("="));
+  return SNAKE_KEY_TEST.exec(withoutQuery)?.[0];
 }
 
 /**
- * Strips UUIDs, internal field names, and snake_case keys from parent-facing text as a
- * last-resort fallback when the model fails to rewrite cleanly.
+ * Strips UUIDs, internal field names, and known `snake_case` keys from parent-facing text as
+ * a last-resort fallback when the model fails to rewrite cleanly. Preserves URLs, e-mail
+ * addresses, and query-param tokens intact.
  */
 export function stripInternalLeaks(text: string): string {
-  let cleaned = text.replace(/\([^()]*\)/g, (group) =>
+  const urls = maskTokens(text, isUrlOrEmailCore);
+  let cleaned = urls.masked.replace(/\([^()]*\)/g, (group) =>
     UUID_TEST.test(group) || INTERNAL_FIELD_TEST.test(group) ? "" : group,
   );
   cleaned = cleaned.replace(UUID_WITH_LABEL, "");
   cleaned = cleaned.replace(INTERNAL_FIELD_VALUE, "");
   cleaned = cleaned.replace(INTERNAL_FIELD_GLOBAL, "");
-  cleaned = cleaned.replace(SNAKE_KEY_GLOBAL, (match) => match.replaceAll("_", " "));
-  return cleaned
+  const eq = maskTokens(cleaned, (core) => core.includes("="));
+  cleaned = eq.restore(
+    eq.masked.replace(SNAKE_KEY_GLOBAL, (match) => match.replaceAll("_", " ")),
+  );
+  cleaned = cleaned
     .replace(/\(\s*[,;:\-–—]*\s*\)/g, "")
     .replace(/`+\s*`+/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
     .replace(/([,;:]){2,}/g, "$1")
     .trim();
+  return urls.restore(cleaned);
 }
 
 /**
