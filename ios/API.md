@@ -47,7 +47,7 @@ on the phone everywhere; a cache written by an older build is migrated when the 
 | `feed_bottle` | `milk` (`breast_milk`, `formula`), `offeredMl` and `takenMl` as numbers. The Log sheet has one amount: it is `takenMl`, and `offeredMl` is the same or more. |
 | `diaper` | `kind` (`wet`, `dirty`, `both`). |
 | `cue` | `kind` (a lower-case name). |
-| `stir` | `level` (`stirring`, `fussing`, `crying`, `awake`), optional `details` (multi-select list of lower-case strings owned by the app, e.g. `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), and optional `sleepId`. |
+| `stir` | `level` (`stirring`, `fussing`, `crying`, `awake`), optional `details` (up to 8 lower-case slugs, max 32 chars each, owned by the app, e.g. `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), and optional `sleepId`. |
 | `decision` | `choice` (see "Decision choices"), `promptId` (the id of the decision card or push, when known), and the extra fields `sleepId` and `category` (a nudge category), which the server keeps. |
 | `note` | `text`. |
 | `status` | `kind` (`teething`, `sick`, `travel`, `regression`). |

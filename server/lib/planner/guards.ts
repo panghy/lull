@@ -2,7 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
-import { EVENT_TYPES } from "../events/validation";
+import { EVENT_TYPES, MAX_STIR_DETAILS, STIR_DETAIL_PATTERN } from "../events/validation";
 import { babyWords, capitalize, visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
 import {
@@ -291,15 +291,16 @@ export function decisionPhrase(choice: string): string {
 
 /**
  * Plain-words phrasing of a stir event's optional `details: string[]` payload field (the app
- * owns the list, e.g. `["crying", "rolling", "eyes_open", "hungry_cues"]`). Underscores become
- * spaces so the model sees plain words instead of raw keys.
+ * owns the list, e.g. `["crying", "rolling", "eyes_open", "hungry_cues"]`). Drops anything
+ * that is not a valid lower-case slug and caps at `MAX_STIR_DETAILS`, then turns underscores
+ * into spaces so no newlines or long free text can reach the trigger sentence.
  */
 export function stirDetails(payload: Record<string, unknown>): string[] {
   if (!Array.isArray(payload.details)) return [];
   return payload.details
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim().replaceAll("_", " "))
-    .filter((item) => item.length > 0);
+    .filter((item): item is string => typeof item === "string" && STIR_DETAIL_PATTERN.test(item))
+    .slice(0, MAX_STIR_DETAILS)
+    .map((item) => item.replaceAll("_", " "));
 }
 
 /**

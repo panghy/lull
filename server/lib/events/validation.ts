@@ -37,6 +37,12 @@ const MAX_TIME = Date.parse("2100-01-01T00:00:00Z");
 const slug = z
   .string()
   .regex(/^[a-z][a-z0-9_]{0,39}$/, "must be a lower-case name like rubbing_eyes");
+/** Stir detail slug: lower-case letters, digits, underscores; max 32 chars, up to 8 per stir. */
+export const STIR_DETAIL_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+export const MAX_STIR_DETAILS = 8;
+const stirDetailSlug = z
+  .string()
+  .regex(STIR_DETAIL_PATTERN, "must be a lower-case name like eyes_open (max 32 characters)");
 const millilitres = z.number().min(0).max(1000);
 const uuidText = z
   .string()
@@ -80,6 +86,8 @@ export const PAYLOAD_SCHEMAS = {
     level: z.enum(["stirring", "fussing", "crying", "awake"]),
     /** The sleep this stir belongs to. */
     sleepId: uuidText.optional(),
+    /** Optional multi-select details owned by the app (e.g. "eyes_open", "hungry_cues"). */
+    details: z.array(stirDetailSlug).max(MAX_STIR_DETAILS).optional(),
   }),
   decision: z.looseObject({ promptId: z.string().min(1).max(100).optional(), choice: slug }),
   note: z.looseObject({
