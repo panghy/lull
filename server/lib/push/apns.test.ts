@@ -98,6 +98,31 @@ describe("APNs client", () => {
     expect(sent[0]!.headers).not.toHaveProperty("apns-expiration");
   });
 
+  it("sends a background push with apns-push-type background and priority 5 by default", async () => {
+    const { client, sent } = clientWith(ok);
+    const payload = { aps: { "content-available": 1 }, kind: "sync" };
+
+    const result = await client.send({
+      deviceToken: TOKEN,
+      environment: "production",
+      payload,
+      pushType: "background",
+      collapseId: "sync",
+    });
+
+    expect(result).toEqual({ ok: true, apnsId: "id-1" });
+    expect(sent).toHaveLength(1);
+    const { authorization: _auth, ...headers } = sent[0]!.headers;
+    expect(headers).toEqual({
+      "apns-topic": "baby.lull.app",
+      "apns-push-type": "background",
+      "apns-priority": "5",
+      "apns-collapse-id": "sync",
+      "content-type": "application/json",
+    });
+    expect(JSON.parse(sent[0]!.body)).toEqual(payload);
+  });
+
   it("reuses the provider token for 40 minutes, then makes a new one", async () => {
     const { client, sent, clock } = clientWith(ok);
 
