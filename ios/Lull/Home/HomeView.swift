@@ -11,6 +11,15 @@ struct HomeView: View {
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
+    /// A sheet opened from the ring: a feed's editor, or the list behind a "…" marker.
+    @State private var ringSheet: RingSheet?
+    enum RingSheet: Identifiable {
+        case edit(EventDTO)
+        case feeds([String])
+        var id: String {
+            switch self { case .edit(let e): "edit-\(e.id)"; case .feeds(let ids): "feeds-\(ids.joined(separator: ","))" }
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -35,6 +44,8 @@ struct HomeView: View {
                                 // the centre block is centred on the ring's centre, 10 u below the box's middle
                                 DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
                                     .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                                // on top: the feeds' (and later the sleeps') tap areas, only where they are
+                                DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), size: metrics.layout.boxSize) { openRing($0.action) }
                             }
                             .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                             .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
@@ -63,6 +74,19 @@ struct HomeView: View {
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID) }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
+        }
+        .sheet(item: $ringSheet) { s in
+            switch s {
+            case .edit(let e): EventEditor(store: store, event: e)
+            case .feeds(let ids): RingFeedsSheet(store: store, ids: ids)
+            }
+        }
+    }
+
+    private func openRing(_ a: RingTarget.Action) {
+        switch a {
+        case .feed(let id): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
+        case .feeds(let ids): ringSheet = .feeds(ids)
         }
     }
 

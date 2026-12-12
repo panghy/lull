@@ -174,4 +174,19 @@ import XCTest
         // a window that closes by seven keeps the ring's end at seven
         XCTAssertEqual(ring(now: now, events: ev, plan: nightPlan()).end, t(31, 0))
     }
+
+    func testTheNightLabelRuleIsInMinutesWhateverTheRingsLength() {
+        // a 14-hour night (7:00 PM to 9:00 AM): 4 degrees is more than 11 minutes, but 7:11 is past the 10-minute rule and keeps its label
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20),
+                          gradient: Gradient(canWakeFrom: t(32, 30), shouldWakeBy: t(32, 50), mustWakeBy: t(33, 0)), sleepEventId: "n1")
+        let p = PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(19))
+        func labels(_ start: Date) -> [DayRingModel.Label] {
+            let ev = [sleep("n1", start, nil)]
+            return DayRingModel.make(events: ev, plan: p, now: t(21), calendar: cal, home: HomeModel.make(events: ev, plan: p, now: t(21), calendar: cal),
+                                     feedPaused: false, planIsStale: false).labels
+        }
+        XCTAssertEqual(ring(now: t(21), events: [sleep("n1", t(19, 11), nil)], plan: p).end, t(33))
+        XCTAssertTrue(labels(t(19, 11)).contains { $0.style == .open && $0.text == "7:11" })
+        XCTAssertFalse(labels(t(19, 9)).contains { $0.style == .open })
+    }
 }

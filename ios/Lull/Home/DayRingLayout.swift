@@ -20,7 +20,12 @@ struct DayRingLayout: Equatable {
     var windowRadius: CGFloat { 126 * u }
     var labelRadius: CGFloat { 171 * u }
     var anchorRadius: CGFloat { 15 * u }
-    var feedBadgeRadius: CGFloat { 9.5 * u }
+    /// A feed is a small dot on the track (10 u wide, inside the 28 u track and on top of a 20 u pill); feeds that close merge into a
+    /// slightly larger "…" marker.
+    var feedDotRadius: CGFloat { 5 * u }
+    var feedClusterRadius: CGFloat { 8 * u }
+    /// The dark ring cut out around a feed marker, so it reads on top of a sleep pill.
+    var feedHaloWidth: CGFloat { 1.5 * u }
     var nowHaloRadius: CGFloat { 10.5 * u }
     var knobRadius: CGFloat { 6.5 * u }
     var runningFeedWidth: CGFloat { 10 * u }
@@ -71,13 +76,52 @@ struct DayRingLayout: Equatable {
     static func labelOffset(_ k: LabelKind) -> Double { k == .planned ? 6 : 5 }
     /// A past sleep's label is left out when it starts within 14 degrees of the ring's start, where it would run into the anchor.
     static func omitsPastLabel(atDegrees d: Double) -> Bool { d - DayRingGeometry.startDegrees < 14 }
-    /// Where an open sleep's label sits, or nil when it is dropped. By night a sleep that began within 4 degrees (a few minutes) of the
-    /// ring's start is dropped (the anchor says that time); one that began up to 14 degrees on keeps its label, pushed clear of the anchor.
-    static func openLabelDegrees(timeAtDegrees d: Double, night: Bool) -> Double? {
+    /// By night an open sleep that began within 10 minutes of the ring's start has no label: the anchor already says that time. Counted in
+    /// minutes, so the rule is the same on a long night ring and a short one.
+    static let nightOpenLabelDropMinutes = 10.0
+    static func dropsOpenLabel(minutesAfterStart m: Double, night: Bool) -> Bool { night && m < nightOpenLabelDropMinutes }
+    /// Where an open sleep's label sits. By night one that began up to 14 degrees on is pushed clear of the anchor.
+    static func openLabelDegrees(timeAtDegrees d: Double, night: Bool) -> Double {
         let from = d - DayRingGeometry.startDegrees
         guard night else { return d + labelOffset(.open) }
-        if from < 4 { return nil }
         return DayRingGeometry.startDegrees + max(from, 14) + labelOffset(.open)
+    }
+
+    // MARK: Feeds
+
+    struct FeedPoint: Equatable { var id: String; var degrees: Double }
+    /// One mark on the ring: a feed's dot, or a "…" marker for feeds that are too close to tell apart (`ids` in time order).
+    struct FeedMarker: Equatable {
+        var ids: [String]
+        var degrees: Double
+        var isCluster: Bool { ids.count > 1 }
+    }
+
+    private func degrees(_ length: CGFloat) -> Double { Double(length / radius) * 180 / .pi }
+    /// Feeds closer than two dot diameters along the track merge.
+    var feedMergeDegrees: Double { degrees(4 * feedDotRadius) }
+    /// How far from a ring end a marker's centre must be to clear the anchor badge there.
+    func feedEndClearance(cluster: Bool) -> Double { degrees(anchorRadius + (cluster ? feedClusterRadius : feedDotRadius) + u) }
+
+    /// The feed markers: each feed is first kept clear of the anchors, then feeds within `feedMergeDegrees` of the previous one join its
+    /// group (so a chain of close feeds is one group), until the group would reach more than `maxSpanDegrees` past its first feed: a long
+    /// run of cluster feeds is then several markers, each near its own feeds. A group of two or more is one "…" marker at the middle of its span.
+    func feedMarkers(_ feeds: [FeedPoint], maxSpanDegrees: Double = .infinity) -> [FeedMarker] {
+        let lo = DayRingGeometry.startDegrees, hi = lo + DayRingGeometry.sweep
+        func clamp(_ d: Double, cluster: Bool) -> Double {
+            let c = feedEndClearance(cluster: cluster)
+            return min(max(d, lo + c), hi - c)
+        }
+        var groups: [[FeedPoint]] = []
+        for f in feeds.map({ FeedPoint(id: $0.id, degrees: clamp($0.degrees, cluster: false)) }).sorted(by: { $0.degrees < $1.degrees }) {
+            if let g = groups.last, let first = g.first, let last = g.last, f.degrees - last.degrees < feedMergeDegrees, f.degrees - first.degrees <= maxSpanDegrees {
+                groups[groups.count - 1].append(f)
+            } else { groups.append([f]) }
+        }
+        return groups.map { g in
+            let mid = (g[0].degrees + g[g.count - 1].degrees) / 2
+            return FeedMarker(ids: g.map(\.id), degrees: g.count > 1 ? clamp(mid, cluster: true) : mid)
+        }
     }
 }
 
@@ -115,7 +159,7 @@ struct RingPalette: Equatable {
                                    knob: hex(0xD9D2E8), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09))
 }
 
-/// The line glyphs of the anchors and the feed badge, from the mock's SVG paths, drawn around (0, 0) and scaled by `u`.
+/// The line glyphs of the anchors, from the mock's SVG paths, drawn around (0, 0) and scaled by `u`.
 enum RingGlyphs {
     /// The sun: a filled disc and eight rays.
     static func sun(at c: CGPoint, u: CGFloat) -> (fill: Path, stroke: Path) {
@@ -136,19 +180,5 @@ enum RingGlyphs {
         line(-8.5, 1.5, 8.5, 1.5); line(-5.5, 5.3, 5.5, 5.3)
         line(0, -6.2, 0, -8); line(-6, -3.8, -7.2, -5); line(6, -3.8, 7.2, -5)
         return (fill, s)
-    }
-    /// The bottle: a cap and a body with rounded corners, outlined.
-    static func bottle(at c: CGPoint, u: CGFloat) -> Path {
-        var p = Path()
-        p.addRect(CGRect(x: c.x - 1.5 * u, y: c.y - 5.6 * u, width: 3 * u, height: 1.9 * u))
-        var b = Path()
-        b.move(to: CGPoint(x: c.x - 2.7 * u, y: c.y - 3.7 * u)); b.addLine(to: CGPoint(x: c.x + 2.7 * u, y: c.y - 3.7 * u))
-        b.addLine(to: CGPoint(x: c.x + 3.2 * u, y: c.y - 2 * u)); b.addLine(to: CGPoint(x: c.x + 3.2 * u, y: c.y + 3.3 * u))
-        b.addQuadCurve(to: CGPoint(x: c.x + 1.4 * u, y: c.y + 5.1 * u), control: CGPoint(x: c.x + 3.2 * u, y: c.y + 5.1 * u))
-        b.addLine(to: CGPoint(x: c.x - 1.4 * u, y: c.y + 5.1 * u))
-        b.addQuadCurve(to: CGPoint(x: c.x - 3.2 * u, y: c.y + 3.3 * u), control: CGPoint(x: c.x - 3.2 * u, y: c.y + 5.1 * u))
-        b.addLine(to: CGPoint(x: c.x - 3.2 * u, y: c.y - 2 * u)); b.closeSubpath()
-        p.addPath(b)
-        return p
     }
 }

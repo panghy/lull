@@ -99,7 +99,8 @@ struct HomeModel: Equatable {
         let live = events.filter { !$0.deleted }
         let sleeps = live.filter { $0.type == EventKind.sleep }.sorted { $0.start < $1.start }
         let openSleep = sleeps.last(where: { $0.end == nil && $0.start <= now })
-        let openFeed = live.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && $0.end == nil && $0.start <= now }
+        // only a breast feed runs: a bottle is instant, and the server stores one logged in chat with no end (`endAt: null`)
+        let openFeed = live.filter { $0.type == EventKind.breast && $0.end == nil && $0.start <= now }
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
 
