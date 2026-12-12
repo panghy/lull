@@ -108,7 +108,13 @@ const planRow = z.strictObject({
     .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
     .optional()
     .describe("For a feed row: the expected volume range"),
-  why: z.string().min(1).max(200).describe("One line the parent can read"),
+  why: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe(
+      "One short plain-language sentence explaining why this sleep is placed here, shown on the future nap or bedtime card",
+    ),
   confidence: z.enum(["low", "medium", "high"]).optional(),
   sleepEventId: eventId()
     .optional()
