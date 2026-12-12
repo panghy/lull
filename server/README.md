@@ -446,7 +446,7 @@ and inside a chat turn.
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
 | `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml, for a feed row. Not a single number. |
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
-| `rows[].gradient` | The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
+| `rows[].gradient` | The app's headline shows the next sleep at `idealDown`, or at `likely` when the row has none; the model is told to say that same time, in the prompt and in the result of the call that sets it. The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
 | `plan.night` | The night: `{ "sleepEventId", "startedAt", "endedAt"? }` or `null`. Always present. The night is open while it has no `endedAt`: the app shows its night view exactly then. See "The night" below. |
 | `statusLine` | The model's one line for the Home status card. |
@@ -483,7 +483,8 @@ plans of the day, until the next night opens.
    day, so the order of the rows in a plan does not matter.
 3. It sets `canWakeFrom` on the bedtime row: the time from which a wake-up is the morning.
 
-The trigger of an evening sleep asks the model which it is, and the prompt has the rule.
+The trigger of an evening sleep asks the model which it is, and the prompt has the rule,
+also that a nap still going at bedtime has become the night.
 
 **The clock rule.** It applies when the model has said nothing about the sleep, also in an
 outage. The app uses the same rule as its own fallback while it has no plan.
@@ -491,6 +492,7 @@ outage. The app uses the same rule as its own fallback while it has no plan.
 | | Rule |
 |---|---|
 | Opens the night | A sleep that starts before 5:00 in the morning. Or, with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before that row's `likely` or later (there is no upper limit in the evening). Or, without one, a sleep that starts at 18:30 or later. A bedtime row is for this evening when its `likely` lies between noon of the day the sleep starts and 5:00 the next morning; a plan of the day before, or one that holds tomorrow's bedtime only, has none. The plan is the one that was in force when the sleep began. |
+| Runs into the night | A sleep that began from noon on, is still going after 20 minutes or more, and began less than 14 hours ago becomes the night when bedtime has come: the time is at or after the `likely` of the first bedtime row that lies after the start of the sleep (the bedtime itself, not 75 minutes before it). Without such a row, or before it, when the local time is 20:00 or later, or before 6:30. The night began with that sleep: `startedAt` is its start. This holds also for a sleep the model called a nap when it began; it does not hold in a turn in which the model ties the sleep to a nap row. |
 | Close time | `canWakeFrom` of the bedtime row, when it lies within 18 hours after the start of the night. Else 5:00 in the morning after the night began. |
 | Does not close | A sleep of the night that ends before the close time. The night stays open while the baby is awake, and the next sleep is the same night. |
 | Closes | A sleep of the night that ends at or after the close time: `endedAt` is that end. Also: the baby woke before the close time and is still up when it comes; `endedAt` is then the earlier wake-up. |
