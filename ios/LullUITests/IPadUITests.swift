@@ -132,4 +132,68 @@ final class IPadUITests: XCTestCase {
         let back = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
         XCTAssertEqual(back.value as? String, "is he teething")
     }
+
+    /// The pane reads the entry by id: deleting it empties the pane (no stale editor).
+    @MainActor func testDeletingTheOpenEntryEmptiesTheLogDetailPane() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.history"].tap()
+        let row = app.buttons["logRow.sleep"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        XCTAssertTrue(app.buttons["deleteEvent"].waitForExistence(timeout: 5))
+        app.buttons["deleteEvent"].tap()
+        app.buttons["confirmDelete"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["logDetailEmpty"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testChatInWideLandscapeHasTheGlancePanelAndPortraitHasLabelsOnTheBar() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.chat"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chatGlance"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["glance.asleep"].exists)
+        XCTAssertTrue(app.textFields["chatInput"].exists || app.textViews["chatInput"].exists)
+        XCUIDevice.shared.orientation = .portrait
+        sleep(3)
+        XCTAssertFalse(app.descendants(matching: .any)["chatGlance"].exists, "no glance panel in portrait")
+        app.buttons["tab.home"].tap()
+        XCTAssertTrue(app.buttons["tab.home"].label == "Home" && app.staticTexts["Home"].waitForExistence(timeout: 5), "labels under the icons of the portrait bar")
+    }
+
+    @MainActor func testPortraitSettingsIsAReadableColumn() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertLessThanOrEqual(app.buttons["keyCardOpen"].frame.width, 725, "a column at most 720 points wide, not the whole page")
+    }
+
+    @MainActor func testPortraitPutsTheStatusBesideTheButtons() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        let asleep = app.buttons["btn.asleep"], status = app.descendants(matching: .any)["statusCard"].firstMatch
+        XCTAssertTrue(asleep.waitForExistence(timeout: 8))
+        let headline = app.staticTexts["headline"]
+        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(asleep.frame.minX, headline.frame.minX + 100, "the buttons are to the right of the status")
+        _ = status
+    }
+
+    /// The glance panel has Home's pair while asleep (Stirring and Awake) and Stirring opens the stir card.
+    @MainActor func testTheGlanceHasStirringAndAwakeWhileAsleep() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["btn.asleep"].tap(); app.buttons["confirm.asleep"].tap()
+        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 8))
+        app.buttons["tab.chat"].tap()
+        let stirring = app.buttons["glance.stirring"]
+        XCTAssertTrue(stirring.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["glance.awake"].exists)
+        // wait out the 15 s lock after the sleep change, like the Home buttons
+        let deadline = Date().addingTimeInterval(16)
+        while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
+        stirring.tap()
+        XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5), "the stirring card opens from the glance")
+    }
 }

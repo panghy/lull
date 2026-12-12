@@ -179,6 +179,8 @@ enum HomeAction: Equatable {
     static func main(for phase: HomeModel.Phase) -> HomeAction { phase == .awake ? .asleep : .awake }
     static func buttons(for phase: HomeModel.Phase) -> [HomeAction] { phase == .awake ? [.asleep, .feeding] : [.stirring, .awake] }
     func isProminent(in phase: HomeModel.Phase) -> Bool { self == Self.main(for: phase) }
+    /// The buttons that change the sleep state wait for the plan (the 15 s lock); Feeding does not.
+    var isSleepControl: Bool { self != .feeding }
     /// The colours of meaning: Asleep lavender, Awake sun yellow.
     var tint: Color { self == .awake ? Theme.sun : Theme.lavender }
 }
@@ -204,6 +206,7 @@ struct GlassActionButton: View {
             }
         }
         .buttonBorderShape(.roundedRectangle(radius: GlassStyle.actionCornerRadius))
+        .hoverEffect(.lift)
         .disabled(locked).opacity(locked ? 0.5 : 1)
         .accessibilityIdentifier(id)
     }

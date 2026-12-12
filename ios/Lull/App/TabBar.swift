@@ -36,6 +36,8 @@ enum NotificationRouting {
 struct TabBarView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
+    /// Labels under the icons on the iPad in portrait.
+    @Environment(\.layoutMode) private var layoutMode
 
     @Namespace private var glass
 
@@ -73,9 +75,13 @@ struct TabBarView: View {
 
     private func item(_ t: RootView.Tab, _ icon: String, _ label: String) -> some View {
         Button { selection = t } label: {
-            Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
-                .foregroundStyle(selection == t ? Theme.accent : Color.secondary).frame(maxWidth: .infinity, minHeight: 50)
+            VStack(spacing: 2) {
+                Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
+                if layoutMode.barShowsLabels { Text(label).font(Theme.ui(11, weight: .medium)) }
+            }
+            .foregroundStyle(selection == t ? Theme.accent : Color.secondary).frame(maxWidth: .infinity, minHeight: 50)
         }
+        .hoverEffect(.highlight)
         .accessibilityLabel(label).accessibilityAddTraits(selection == t ? .isSelected : [])
         .accessibilityIdentifier("tab.\(t.rawValue)")
     }

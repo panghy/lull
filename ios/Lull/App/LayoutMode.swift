@@ -18,6 +18,10 @@ enum LayoutMode: Equatable {
     var contentWidth: Double? { self == .portrait ? 680 : nil }
     /// The floating bar's widest.
     var barWidth: Double? { self == .compact ? nil : 500 }
+    /// Labels under the icons of the floating bar when there is room (iPad portrait).
+    var barShowsLabels: Bool { self == .portrait }
+    /// The status card and the buttons side by side under the ring (iPad portrait); wide has its own column.
+    var statusBesideButtons: Bool { self == .portrait }
     static let railWidth = 92.0
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 420.0
@@ -59,6 +63,7 @@ struct NavRailView: View {
                             .frame(width: 64, height: 62)
                             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(on ? Theme.accent.opacity(0.16) : .clear))
                         }
+                        .hoverEffect(.highlight)
                         .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityIdentifier("tab.\(item.tab.rawValue)")
                     }
@@ -98,4 +103,38 @@ enum LogDetail {
 extension View {
     /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone.
     func formSheet() -> some View { presentationSizing(.form) }
+}
+
+/// Chat on the iPad: a conversation column at most 760 points wide; in wide landscape a Today-at-a-glance panel beside it.
+enum PadChat {
+    enum Layout: Equatable { case plain, column, columnWithGlance }
+    static func layout(_ mode: LayoutMode) -> Layout { mode == .compact ? .plain : (mode == .wide ? .columnWithGlance : .column) }
+    static let columnWidth = 760.0
+    static let glanceWidth = 380.0
+}
+
+/// Settings on the iPad: one grouped list in a readable column.
+enum PadSettings {
+    static func width(_ mode: LayoutMode) -> Double? { mode == .compact ? nil : 720 }
+}
+
+/// Keyboard shortcuts of the iPad (an external keyboard): Command plus the key; Asleep and Awake use Shift as well.
+enum PadShortcuts {
+    struct Item: Equatable { var title: String; var key: Character; var shift: Bool }
+    static let items: [Item] = [Item(title: "Log", key: "n", shift: false), Item(title: "Asleep", key: "s", shift: true), Item(title: "Awake", key: "w", shift: true),
+                                Item(title: "Home", key: "1", shift: false), Item(title: "Chat", key: "2", shift: false),
+                                Item(title: "Log list", key: "3", shift: false), Item(title: "Settings", key: "4", shift: false)]
+    static func item(titled t: String) -> Item? { items.first { $0.title == t } }
+
+    /// Whether a shortcut may act now: Asleep and Awake follow the state and the 15 s sleep lock like the buttons, and nothing that opens a
+    /// sheet replaces a sheet that is already open. The tab shortcuts always work.
+    static func allows(_ title: String, phase: HomeModel.Phase, sheetOpen: Bool, locked: Bool) -> Bool {
+        switch title {
+        case "Asleep": return phase == .awake && !locked && !sheetOpen
+        case "Awake": return phase != .awake && !locked && !sheetOpen
+        case "Log": return !sheetOpen
+        default: return true
+        }
+    }
+    static func modifiers(_ i: Item) -> EventModifiers { i.shift ? [.command, .shift] : .command }
 }

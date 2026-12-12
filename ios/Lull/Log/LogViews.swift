@@ -48,7 +48,9 @@ struct LogListView: View {
     @State private var editing: EventDTO?
     @State private var viewingDecision: EventDTO?
     /// In wide landscape the Log is a list and a detail pane: the entry shown there.
-    @State private var selected: EventDTO?
+    /// The entry shown there, by id: the pane reads the event as it is now (an edit or a delete on the other phone shows), not a snapshot.
+    @State private var selectedID: String?
+    private var selected: EventDTO? { selectedID.flatMap { id in store.events.first { $0.id == id && !$0.deleted } } }
     @Environment(\.layoutMode) private var mode
 
     struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
@@ -79,8 +81,8 @@ struct LogListView: View {
     @ViewBuilder private var detailPane: some View {
         if let e = selected {
             switch LogDetail.kind(for: e) {
-            case .editor: EventEditor(store: store, event: e, onClose: { selected = nil }).id(e.id)
-            case .decision: DecisionDetailView(store: store, event: e, onClose: { selected = nil }).id(e.id)
+            case .editor: EventEditor(store: store, event: e, onClose: { selectedID = nil }).id(e.id)
+            case .decision: DecisionDetailView(store: store, event: e, onClose: { selectedID = nil }).id(e.id)
             }
         } else {
             VStack(spacing: 8) {
@@ -98,7 +100,7 @@ struct LogListView: View {
                         if s.events.isEmpty { Text("Nothing logged").foregroundStyle(Theme.textDim).listRowBackground(Theme.card) }
                         ForEach(s.events) { e in
                             Button {
-                                if LogDetail.usesSplit(mode) { selected = e }
+                                if LogDetail.usesSplit(mode) { selectedID = e.id }
                                 else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
                             } label: {
                                 HStack(spacing: 12) {
