@@ -178,12 +178,16 @@ describe("gradient scenarios", () => {
     const afterReminder = await rec.server(
       "hard limit: nap-3 must wake by 16:30",
       () =>
-        replan(familyId, {
-          kind: "hard_limit",
-          rowId: "nap-3",
-          point: "must_wake_by",
-          at: utc("16:30"),
-        }),
+        replan(
+          familyId,
+          {
+            kind: "hard_limit",
+            rowId: "nap-3",
+            point: "must_wake_by",
+            at: utc("16:30"),
+          },
+          session.baby.id,
+        ),
       (result) => ({ plan: { ...result.plan, createdAt: "", status: result.plan!.status } }),
     );
     expect(afterReminder.outcome).toBe("fresh");
@@ -219,7 +223,7 @@ describe("gradient scenarios", () => {
         sleepId: nap.id,
       }),
     ]);
-    const first = await replanResult(session.family.id);
+    const first = await replanResult(session.family.id, session.baby.id);
     expect(
       first.filter((p) => p.sleepEventId === nap.id).map((p) => [p.point, p.at.toISOString()]),
     ).toEqual([
@@ -237,16 +241,16 @@ describe("gradient scenarios", () => {
         sleepId: nap.id,
       }),
     ]);
-    const second = await replanResult(session.family.id);
+    const second = await replanResult(session.family.id, session.baby.id);
     expect(second.filter((p) => p.sleepEventId === nap.id).map((p) => p.point)).toEqual([
       "must_wake_by",
     ]);
   });
 
   /** The prompts of the plan in force, as the nudges code reads them when no plan was saved. */
-  async function replanResult(familyId: string) {
+  async function replanResult(familyId: string, babyId: string) {
     ctx.openrouter.script(say("No change."));
-    const result = await replan(familyId, { kind: "manual" });
+    const result = await replan(familyId, { kind: "manual" }, babyId);
     return result.plan!.prompts;
   }
 
@@ -257,7 +261,7 @@ describe("gradient scenarios", () => {
     ctx.openrouter.script(say("Up at 3:20."));
     await push(session.token, [{ ...nap, endAt: at("15:20") }]);
 
-    expect(await replanResult(session.family.id)).toEqual([]);
+    expect(await replanResult(session.family.id, session.baby.id)).toEqual([]);
     const pulled = await request("GET", "/api/plan", { token: session.token });
     expect(pulled.body.plan.rows[0].sleepEventId).toBe(nap.id);
   });

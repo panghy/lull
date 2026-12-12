@@ -1,6 +1,7 @@
 import { babyCreateSchema, createBaby, listBabies } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { json, parse, readJson } from "@/lib/http";
+import { scheduleSyncPush } from "@/lib/push/sync";
 import { babyJson } from "@/lib/serialize";
 
 /** Lists every baby of the family, oldest first (`createdAt`, then `id`). */
@@ -17,5 +18,13 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
   const text = await request.clone().text();
   const body = parse(babyCreateSchema, text.trim() === "" ? {} : await readJson(request));
   const { baby, created } = await createBaby(db, session, body, now);
+  if (created) {
+    scheduleSyncPush(session.familyId, {
+      excludeDevice: session.deviceHeader,
+      excludeDeviceId: session.deviceId,
+      babyIds: [baby.id],
+      babiesChanged: true,
+    });
+  }
   return json({ baby: babyJson(baby) }, created ? 201 : 200);
 });

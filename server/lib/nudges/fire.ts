@@ -54,19 +54,22 @@ export type FireResult =
   /** APNs could not be reached. The nudge is pending again and QStash should call once more. */
   | { outcome: "retry"; reason: string };
 
-export async function fireNudge(nudgeId: string): Promise<FireResult> {
+export async function fireNudge(nudgeId: string, babyId?: string): Promise<FireResult> {
   const deps = getDeps();
   const services = nudgeServices(deps);
   if (!services) return { outcome: "ignored" };
   const { db } = deps;
   const now = deps.now();
 
+  const matches = babyId
+    ? and(eq(nudge.id, nudgeId), eq(nudge.babyId, babyId))
+    : eq(nudge.id, nudgeId);
   const [claimed] = await db
     .update(nudge)
     .set({ status: "firing", claimedAt: now })
     .where(
       and(
-        eq(nudge.id, nudgeId),
+        matches,
         or(
           eq(nudge.status, "pending"),
           and(eq(nudge.status, "firing"), lt(nudge.claimedAt, new Date(now.getTime() - CLAIM_MS))),
@@ -78,7 +81,7 @@ export async function fireNudge(nudgeId: string): Promise<FireResult> {
     const [other] = await db
       .select({ status: nudge.status })
       .from(nudge)
-      .where(eq(nudge.id, nudgeId))
+      .where(matches)
       .limit(1);
     return { outcome: other?.status === "firing" ? "busy" : "ignored" };
   }
@@ -205,12 +208,13 @@ async function fire(
     .where(and(eq(member.familyId, home.familyId), isNotNull(device.apnsToken)));
   if (devices.length === 0) return skip("no device is registered for pushes");
 
-  const copy = nudgeCopy(row.kind, at, home.timeZone, home);
+  const copy = nudgeCopy(row.kind, at, home.timeZone, home, { alertPrefix: home.alertPrefix });
   const payload = nudgePayload(
     rowId ? promptIdOf(rowId, row.kind) : row.id,
     row.kind,
     copy,
     subject,
+    row.babyId,
   );
   const results = await Promise.all(
     devices.map((target) =>
@@ -277,6 +281,7 @@ export function nudgePayload(
   kind: NudgeKind,
   copy: { title: string; body: string },
   subject: Pick<Subject, "sleepId">,
+  babyId?: string,
 ): Record<string, unknown> {
   const rules = KIND_RULES[kind];
   return {
@@ -288,6 +293,7 @@ export function nudgePayload(
       "thread-id": "lull",
       "content-available": 1,
     },
+    ...(babyId ? { babyId } : {}),
     decisionId,
     ...(subject.sleepId ? { sleepId: subject.sleepId } : {}),
     kind,

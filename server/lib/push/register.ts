@@ -13,10 +13,11 @@ export function registerSyncPush(): void {
   if (globalForSyncPush.__lullSyncPushRegistered) return;
   globalForSyncPush.__lullSyncPushRegistered = true;
 
-  onEventsWritten(async ({ familyId, sourceDevice, sourceDeviceId }) => {
+  onEventsWritten(async ({ familyId, events, sourceDevice, sourceDeviceId }) => {
     scheduleSyncPush(familyId, {
       excludeDevice: sourceDevice,
       excludeDeviceId: sourceDeviceId,
+      babyIds: [...new Set(events.map((row) => row.babyId))],
     });
   });
 
@@ -24,6 +25,7 @@ export function registerSyncPush(): void {
     scheduleSyncPush(plan.familyId, {
       excludeDevice: sourceDevice,
       excludeDeviceId: sourceDeviceId,
+      babyIds: [plan.babyId],
     });
   });
 }

@@ -221,15 +221,21 @@ prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one
 
 To keep a family's other phones up to date while open or in the background, the server also sends a silent background
 push (`apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: sync`) after an event is created, edited,
-or deleted (`POST /events`, `PATCH /events/{id}`, `DELETE /events/{id}`), after a new plan is saved, or after a chat
-turn or question answer saves:
+or deleted (`POST /events`, `PATCH /events/{id}`, `DELETE /events/{id}`), after a new plan is saved, after a chat
+turn or question answer saves, or after a baby is added, edited, or removed (`POST /babies`, `PATCH /babies/{id}`,
+`DELETE /babies/{id}`, `PATCH /baby`):
 
 ```json
 {
   "aps": { "content-available": 1 },
-  "kind": "sync"
+  "kind": "sync",
+  "babyIds": ["<baby UUID>"],
+  "babiesChanged": true
 }
 ```
+
+`babyIds` lists the affected baby UUIDs coalesced across the 5-second window, and `babiesChanged: true` is present
+when a baby was added, edited, or removed so other phones refetch `GET /babies`.
 
 There is no `alert` or `sound`. The app sends an `X-Lull-Device` request header containing either its registered
 device id or its APNs push token; the server skips that device (falling back to the authenticated session's device if

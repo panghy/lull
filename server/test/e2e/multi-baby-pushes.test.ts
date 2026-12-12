@@ -4,12 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { plan as planTable } from "@/lib/db/schema";
 import { emitPlanSaved } from "@/lib/planner/hooks";
-import type { SavedPlan } from "@/lib/planner/types";
+import type { PlanRow, SavedPlan } from "@/lib/planner/types";
 
 import { request, setupApi } from "../harness";
 import { setupNudges } from "../nudges-harness";
-import { calls, reply, plan as planTool, row as planRow } from "../openrouter-mock";
-import { at, event, utc } from "../planner-helpers";
+import { calls } from "../openrouter-mock";
+import { at, event, plan as planTool, reply, row as planRow, utc } from "../planner-helpers";
 
 const TOKEN_A = "aa".repeat(32);
 const TOKEN_B = "bb".repeat(32);
@@ -20,6 +20,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
 
   async function twoPhonesReady() {
     const phoneA = await ctx.signInReady({ sub: "multi-push-sub" });
+    await ctx.runDeferred();
     await request("PATCH", "/api/device", {
       token: phoneA.token,
       body: { apnsToken: TOKEN_A },
@@ -57,12 +58,15 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
       id: inserted!.id,
       familyId,
       babyId,
-      rows,
+      rows: rows as unknown as PlanRow[],
       status: "fresh",
       note: null,
+      trigger: "manual",
+      dayStart: ctx.now(),
+      prompts: [],
       createdAt: inserted!.createdAt,
     };
-    await emitPlanSaved({ plan: saved, reason: { kind: "manual" } });
+    await emitPlanSaved({ plan: saved, previousPlanId: null, reason: { kind: "manual" } });
     return saved;
   }
 
@@ -76,6 +80,9 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
       {
         id: "nap-2",
         kind: "nap",
+        earliest: at("12:45"),
+        likely: at("12:55"),
+        latest: at("13:05"),
         gradient: { mustDownBy: at("13:00") },
       },
     ]);
@@ -110,11 +117,18 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
 
     // Schedule dream_feed (no replanFirst) for both Milo and Mia at 21:00, and must_put_down for Mia at 15:00.
     await savePlanFor(familyId, miloId, [
-      { id: "bed-milo", kind: "bedtime", gradient: { dreamFeed: at("21:00") } },
+      { id: "df-milo", kind: "dream_feed", likely: at("21:00") },
     ]);
     await savePlanFor(familyId, miaId, [
-      { id: "nap-mia", kind: "nap", gradient: { mustDownBy: at("15:00") } },
-      { id: "bed-mia", kind: "bedtime", gradient: { dreamFeed: at("21:00") } },
+      {
+        id: "nap-mia",
+        kind: "nap",
+        earliest: at("14:45"),
+        likely: at("14:55"),
+        latest: at("15:05"),
+        gradient: { mustDownBy: at("15:00") },
+      },
+      { id: "df-mia", kind: "dream_feed", likely: at("21:00") },
     ]);
     await ctx.runDeferred();
     nudges.apns.pushes.length = 0;
@@ -122,7 +136,10 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     // Fire Mia's 15:00 must_put_down: hard-limit replan runs for Mia (not Milo).
     ctx.openrouter.script(
       calls(
-        planTool([planRow("nap-mia", "nap", at("14:45"), at("14:55"), at("15:00"), "Mia nap.")]),
+        planTool([
+          planRow("nap-mia", "nap", at("14:45"), at("14:55"), at("15:00"), "Mia nap."),
+          planRow("df-mia", "dream_feed", at("20:45"), at("21:00"), at("21:15"), "Mia dream feed."),
+        ]),
         reply("Put Mia down."),
       ),
     );
@@ -148,7 +165,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     // 3) Schedule a nudge for Mia, delete Mia, then deliver that stale QStash callback manually ->
     //    answers 200 { outcome: "ignored" } with 0 alert pushes.
     await savePlanFor(familyId, miaId, [
-      { id: "bed-mia-2", kind: "bedtime", gradient: { dreamFeed: at("22:30") } },
+      { id: "df-mia-2", kind: "dream_feed", likely: at("22:30") },
     ]);
     const staleJob = nudges.qstash.messages.at(-1)!;
     const staleBody = JSON.parse(staleJob.body) as { nudgeId: string; babyId: string };
@@ -160,7 +177,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     nudges.apns.pushes.length = 0;
 
     const jobRes = await request("POST", "/api/jobs/nudge", {
-      headers: { "upstash-signature": "valid-test-signature" },
+      headers: { "upstash-signature": await nudges.qstash.sign(staleJob.body) },
       body: staleBody,
     });
     expect(jobRes.status).toBe(200);
@@ -201,7 +218,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
 
     for (const babyId of [firstId, miloId, secondUnnamedId, longNameId]) {
       await savePlanFor(familyId, babyId, [
-        { id: `bed-${babyId.slice(0, 6)}`, kind: "bedtime", gradient: { dreamFeed: at("21:00") } },
+        { id: `df-${babyId.slice(0, 6)}`, kind: "dream_feed", likely: at("21:00") },
       ]);
     }
     await nudges.advanceTo(at("21:00"));

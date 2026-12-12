@@ -207,12 +207,16 @@ describe("scenario replay", () => {
       ),
     );
     await rec.server("hard limit: nap-3 should wake by 16:00", () =>
-      replan(familyId, {
-        kind: "hard_limit",
-        rowId: "nap-3",
-        point: "should_wake_by",
-        at: utc("16:00"),
-      }),
+      replan(
+        familyId,
+        {
+          kind: "hard_limit",
+          rowId: "nap-3",
+          point: "should_wake_by",
+          at: utc("16:00"),
+        },
+        session.baby.id,
+      ),
     );
     const card = await rec.send("the app pulls after the push", "GET", "/api/plan", { token });
     expect(card.body.decision).toEqual({
@@ -475,12 +479,16 @@ describe("scenario replay", () => {
       say("Dream feed window."),
     );
     const dream = await rec.server("hard limit: dream feed at 22:30", () =>
-      replan(familyId, {
-        kind: "hard_limit",
-        rowId: "dream-feed",
-        point: "dream_feed",
-        at: utc("22:30"),
-      }),
+      replan(
+        familyId,
+        {
+          kind: "hard_limit",
+          rowId: "dream-feed",
+          point: "dream_feed",
+          at: utc("22:30"),
+        },
+        session.baby.id,
+      ),
     );
     expect(dream.outcome).toBe("unchanged");
 

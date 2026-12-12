@@ -21,6 +21,8 @@ describe("silent background sync pushes", () => {
   async function twoPhones(options: { ready?: boolean; sub?: string } = {}) {
     const sub = options.sub ?? "apple-sub-1";
     const first = options.ready ? await ctx.signInReady({ sub }) : await ctx.signIn(sub);
+    // Flush any deferred work from onboarding setup (such as PATCH /api/baby) while phone A is still alone.
+    await ctx.runDeferred();
     await request("PATCH", "/api/device", {
       token: first.token,
       body: { apnsToken: TOKEN_A },
@@ -238,7 +240,7 @@ describe("silent background sync pushes", () => {
       body: { text: "He seems sleepy." },
     });
     await ctx.advance(10_000);
-    await replan(solo.family.id, { kind: "manual" });
+    await replan(solo.family.id, { kind: "manual" }, solo.baby.id);
     await ctx.advance(10_000);
 
     expect(nudges.apns.pushes).toEqual([]);
@@ -344,7 +346,7 @@ describe("silent background sync pushes", () => {
 
     // Background replan without an originating device notifies every phone in the family.
     await ctx.advance(10_000);
-    await replan(familyId, { kind: "morning" });
+    await replan(familyId, { kind: "morning" }, phoneA.baby.id);
     await ctx.runDeferred();
     expect(nudges.apns.pushes).toHaveLength(3);
     expect(

@@ -23,16 +23,15 @@ export const SYNC_PUSH_COALESCE_MS = 5_000;
 const SYNC_PUSH_EXPIRES_MS = 30 * 60_000;
 const MAX_COALESCE_ENTRIES = 10_000;
 
-const SYNC_PUSH_PAYLOAD: Record<string, unknown> = {
-  aps: { "content-available": 1 },
-  kind: "sync",
-};
-
 export interface SyncPushOptions {
   /** Optional `X-Lull-Device` header (registered device id or APNs push token). */
   excludeDevice?: string;
   /** Authenticated session's device id (fallback when header is absent or unmatched). */
   excludeDeviceId?: string;
+  /** Affected baby UUID(s), deduplicated and coalesced across the 5 s window. */
+  babyIds?: string[];
+  /** True when a baby was added, edited, or removed (tells other phones to refetch /api/babies). */
+  babiesChanged?: boolean;
 }
 
 interface PendingTrailing {
@@ -40,6 +39,20 @@ interface PendingTrailing {
   excludeDeviceId?: string;
   /** True when a suppressed trigger had no single sender, or two different senders wrote. */
   allDevices: boolean;
+  babyIds: Set<string>;
+  babiesChanged: boolean;
+}
+
+function buildSyncPushPayload(
+  options: Pick<SyncPushOptions, "babyIds" | "babiesChanged">,
+): Record<string, unknown> {
+  const babyIds = [...new Set(options.babyIds ?? [])];
+  return {
+    aps: { "content-available": 1 },
+    kind: "sync",
+    ...(babyIds.length > 0 ? { babyIds } : {}),
+    ...(options.babiesChanged ? { babiesChanged: true } : {}),
+  };
 }
 
 const globalForSyncPush = globalThis as typeof globalThis & {
@@ -84,7 +97,7 @@ function excludedDeviceIds(
   return new Set();
 }
 
-function senderKey(options: SyncPushOptions): string | undefined {
+function senderKey(options: Pick<SyncPushOptions, "excludeDevice" | "excludeDeviceId">): string | undefined {
   return (options.excludeDevice ?? options.excludeDeviceId)?.trim().toLowerCase() || undefined;
 }
 
@@ -109,6 +122,8 @@ function queueTrailing(
         existing.excludeDeviceId = undefined;
       }
     }
+    for (const id of options.babyIds ?? []) existing.babyIds.add(id);
+    if (options.babiesChanged) existing.babiesChanged = true;
     return;
   }
   const hasSender = senderKey(options) !== undefined;
@@ -117,6 +132,8 @@ function queueTrailing(
       ? { excludeDevice: options.excludeDevice, excludeDeviceId: options.excludeDeviceId }
       : {}),
     allDevices: !hasSender,
+    babyIds: new Set(options.babyIds ?? []),
+    babiesChanged: Boolean(options.babiesChanged),
   });
   const remainingMs = Math.max(0, SYNC_PUSH_COALESCE_MS - (atMs - windowStartMs));
   getDeps().defer(() => flushTrailing(familyId), remainingMs);
@@ -133,9 +150,13 @@ async function flushTrailing(familyId: string): Promise<void> {
   lastSentAt.set(familyId, atMs);
   await sendSyncPushNow(
     familyId,
-    entry.allDevices
-      ? {}
-      : { excludeDevice: entry.excludeDevice, excludeDeviceId: entry.excludeDeviceId },
+    {
+      ...(entry.allDevices
+        ? {}
+        : { excludeDevice: entry.excludeDevice, excludeDeviceId: entry.excludeDeviceId }),
+      ...(entry.babyIds.size > 0 ? { babyIds: [...entry.babyIds] } : {}),
+      ...(entry.babiesChanged ? { babiesChanged: true } : {}),
+    },
     true,
   );
 }
@@ -191,13 +212,14 @@ async function sendSyncPushNow(
     pruneCoalesceMaps(atMs);
     lastSentAt.set(familyId, atMs);
 
+    const payload = buildSyncPushPayload(options);
     const expiresAt = new Date(atMs + SYNC_PUSH_EXPIRES_MS);
     const results = await Promise.all(
       targets.map((target) =>
         apns.send({
           deviceToken: target.apnsToken,
           environment: target.environment,
-          payload: SYNC_PUSH_PAYLOAD,
+          payload,
           pushType: "background",
           priority: 5,
           collapseId: "sync",
