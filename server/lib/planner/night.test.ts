@@ -193,6 +193,11 @@ describe("a sleep that is still going when bedtime has come", () => {
     expect(runsIntoTheNight(start, edge("07:39"), at("20:00"), ZONE)).toBe(false);
   });
 
+  it("counts a bedtime row at the very start of the sleep", () => {
+    const atStart = [planRow("bedtime", "bedtime", t("17:40"))];
+    expect(runsIntoTheNight(start, atStart, at("17:41"), ZONE)).toBe(true);
+  });
+
   it("takes 8 PM for the bedtime when the plan has none after the sleep began", () => {
     expect(runsIntoTheNight(start, null, at("19:59"), ZONE)).toBe(false);
     expect(runsIntoTheNight(start, null, at("20:00"), ZONE)).toBe(true);
@@ -696,6 +701,21 @@ describe("the night, decided at the end of a turn", () => {
     const later = { before: judged, sleeps, rows: shifted, rowsBefore: shifted };
     expect(decide({ ...later, now: t("17:45") })).toBe(judged);
     expect(decide({ ...later, now: t("18:14") })).toBe(judged);
+  });
+
+  it("takes a bedtime row that lies before the sleep and is not tied to it", () => {
+    // Bedtime was planned early, for 17:30, and the baby fell asleep at 18:00: the night,
+    // though 18:00 is before the 6:30 of a plan without a bedtime row.
+    const early = [planRow("bedtime", "bedtime", t("17:30"))];
+    const sleeps = [sleep("s1", t("18:00"))];
+
+    expect(decide({ rows: early, rowsBefore: early, sleeps, now: t("18:01") }).night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("18:00"),
+    });
+    // Also when it is tied to another sleep, a false start of that evening.
+    const tied = [planRow("bedtime", "bedtime", t("17:30"), { sleepEventId: "s0" })];
+    expect(decide({ rows: tied, rowsBefore: tied, sleeps, now: t("18:01") }).night).not.toBeNull();
   });
 
   it("does not take a bedtime row that was moved onto the sleep for the planned bedtime", () => {
