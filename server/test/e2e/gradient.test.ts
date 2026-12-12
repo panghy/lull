@@ -162,7 +162,9 @@ describe("gradient scenarios", () => {
     });
     // It re-planned around the decision...
     expect(ctx.openrouter.chats.length - before).toBe(1);
-    expect(ctx.openrouter.chats.at(-1)!.last.content).toContain('The parent decided "let_sleep"');
+    expect(ctx.openrouter.chats.at(-1)!.last.content).toContain(
+      "the parent decided to let the baby keep sleeping",
+    );
     expect(decided.body.update.plan.rows[1].likely).toBe(utc("19:40"));
     // ...and of the wake prompts only one must-wake reminder is left, though the model set a
     // new should-wake time.

@@ -14,6 +14,7 @@ import { pronounForms } from "../pronoun";
 import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
+import { decisionPhrase } from "./guards";
 import type { Night } from "./night";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
@@ -112,12 +113,16 @@ export function openDecision(context: PlanningContext): DecisionRecord | undefin
 }
 
 function eventForModel(row: EventRow, timeZone: string) {
+  const payload =
+    row.type === "decision" && typeof row.payload.choice === "string"
+      ? { decided: decisionPhrase(row.payload.choice) }
+      : row.payload;
   return {
     id: row.id,
     type: row.type,
     startAt: toLocalIso(row.startAt, timeZone),
     ...(row.endAt ? { endAt: toLocalIso(row.endAt, timeZone) } : {}),
-    ...(Object.keys(row.payload).length > 0 ? { payload: row.payload } : {}),
+    ...(Object.keys(payload).length > 0 ? { payload } : {}),
     ...(row.source === "tap" ? {} : { source: row.source }),
   };
 }

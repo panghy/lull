@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import { referenceRow } from "./age";
 import {
   checkBounds,
+  decisionPhrase,
   doctorLine,
+  findInternalLeak,
   isSafeReplacement,
   needsDoctor,
   safeReplacement,
+  stripInternalLeaks,
   unsafeAdvice,
   unsafeAdviceIn,
 } from "./guards";
@@ -368,5 +371,64 @@ describe("the safety filter with the baby's name", () => {
 
     expect(unsafeAdviceIn(rows, "Mila")).toBe("sleep position");
     expect(unsafeAdviceIn({ rows: [{ why: "Mila naps at 12:45." }] }, "Mila")).toBeUndefined();
+  });
+});
+
+describe("internal identifiers in parent-facing text", () => {
+  const UUID = "123e4567-e89b-12d3-a456-426614174000";
+
+  it.each([
+    [`Updated ${UUID}.`, UUID],
+    ["Check sleepId before putting down.", "sleepId"],
+    ["The promptId is open.", "promptId"],
+    ["Removed eventId from log.", "eventId"],
+    ["Row rowId moved.", "rowId"],
+    ["Tied via sleepEventId.", "sleepEventId"],
+    ["Move shouldWakeBy earlier.", "shouldWakeBy"],
+    ["Parent chose putting_down.", "putting_down"],
+    ["Still let_sleep for now.", "let_sleep"],
+    ["Set update_plan now.", "update_plan"],
+  ])("detects %s -> %s", (text, expected) => {
+    expect(findInternalLeak(text)).toBe(expected);
+  });
+
+  it.each([
+    "Milo is asleep; wake him by 4:00 to protect bedtime.",
+    "Check his iPhone or iPad timer, 130 mL bottle at 2:15.",
+    "Solid nap of 1 h 30 min; rapid wind-down worked well.",
+    "Midday nap moved to 1:15 after a humid morning walk.",
+    "Try _gentle_ shushing if he stirs.",
+  ])("allows clean parent text: %s", (text) => {
+    expect(findInternalLeak(text)).toBeUndefined();
+  });
+
+  it("strips UUIDs, field names, parenthetical id groups, and snake_case keys cleanly", () => {
+    expect(stripInternalLeaks(`Plan updated (sleepId: ${UUID}).`)).toBe("Plan updated.");
+    expect(stripInternalLeaks(`Noted (prompt ${UUID}, sleep ${UUID}). Next nap at 2:30.`)).toBe(
+      "Noted. Next nap at 2:30.",
+    );
+    expect(stripInternalLeaks(`Logged sleepId ${UUID} for Milo's nap.`)).toBe(
+      "Logged for Milo's nap.",
+    );
+    expect(stripInternalLeaks("You chose putting_down after let_sleep.")).toBe(
+      "You chose putting down after let sleep.",
+    );
+    for (const sample of [
+      `Plan updated (sleepId: ${UUID}).`,
+      `Logged sleepId ${UUID} for Milo's nap.`,
+      "Check shouldWakeBy and promptId after putting_down.",
+    ]) {
+      expect(findInternalLeak(stripInternalLeaks(sample))).toBeUndefined();
+    }
+  });
+
+  it("phrases decision choices in plain words", () => {
+    expect(decisionPhrase("putting_down")).toBe("to put the baby down");
+    expect(decisionPhrase("let_sleep")).toBe("to let the baby keep sleeping");
+    expect(decisionPhrase("waking_now")).toBe("to wake the baby now");
+    expect(decisionPhrase("ten_more")).toBe("to wait 10 more minutes");
+    expect(decisionPhrase("not_tired")).toBe("that the baby is not tired yet");
+    expect(decisionPhrase("feeding")).toBe("to do the feed");
+    expect(decisionPhrase("skip")).toBe("to skip it");
   });
 });

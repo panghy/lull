@@ -16,6 +16,7 @@ import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../even
 import { HttpError } from "../http";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
+import { decisionPhrase } from "../planner/guards";
 import {
   carryGradients,
   freeFailedStarts,
@@ -423,7 +424,7 @@ export function describeEvent(row: EventRow, timeZone: string): string {
     case "status":
       return `${String(payload.kind)} status from ${start}`;
     case "decision":
-      return `decision "${String(payload.choice).replaceAll("_", " ")}" at ${start}`;
+      return `decided ${decisionPhrase(String(payload.choice))} at ${start}`;
     default:
       return `note at ${start}`;
   }

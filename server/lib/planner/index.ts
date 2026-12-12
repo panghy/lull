@@ -24,7 +24,7 @@ import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
-import { doctorLine, needsDoctor } from "./guards";
+import { decisionPhrase, doctorLine, needsDoctor } from "./guards";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
 import {
@@ -375,15 +375,11 @@ function triggerLine(
       );
     }
     case "decision": {
-      const about = [
-        typeof row.payload.promptId === "string" ? `prompt ${row.payload.promptId}` : "",
-        typeof row.payload.sleepId === "string" ? `sleep ${row.payload.sleepId}` : "",
-      ].filter(Boolean);
-      return (
-        `The parent decided "${String(row.payload.choice)}" at ${at(row.startAt)}` +
-        (about.length > 0 ? ` (${about.join(", ")})` : "") +
-        ". Respect it and re-plan around it."
-      );
+      const phrase = decisionPhrase(String(row.payload.choice));
+      const sleepId = typeof row.payload.sleepId === "string" ? row.payload.sleepId : undefined;
+      const sleep = sleepId ? sleeps.find((candidate) => candidate.id === sleepId) : undefined;
+      const about = sleep ? ` for the sleep that started at ${at(sleep.startAt)}` : "";
+      return `At ${at(row.startAt)}, the parent decided ${phrase}${about}. Respect it and re-plan around it.`;
     }
     case "cue":
       return `Cue at ${at(row.startAt)}: ${String(row.payload.kind).replaceAll("_", " ")}${edited}.`;
