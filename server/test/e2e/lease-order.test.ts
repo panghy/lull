@@ -8,7 +8,7 @@
  * window, read first and claimed afterwards.
  */
 import { eq, getTableName, type Table } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Db } from "@/lib/db/client";
 import { family, plannerState } from "@/lib/db/schema";
@@ -25,11 +25,17 @@ import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 function recording(
   db: Db,
   log: string[],
-  hooks: { afterClaim?: () => Promise<void>; failPlanReadAfterClaim?: Error } = {},
+  hooks: {
+    afterClaim?: () => Promise<void>;
+    failPlanReadAfterClaim?: Error;
+    failEveryPlanReadAfterClaim?: Error;
+    failMarkPendingAfterError?: Error;
+  } = {},
 ): Db {
   let claimed = false;
   let hookRan = false;
   let failedRead = false;
+  let markFailed = false;
   const bound = (target: object, key: string | symbol) => {
     const value = Reflect.get(target, key) as unknown;
     return typeof value === "function" ? value.bind(target) : value;
@@ -66,6 +72,15 @@ function recording(
         return (table: Table) => {
           const name = getTableName(table);
           log.push(`write ${name}`);
+          if (
+            name === "planner_state" &&
+            failedRead &&
+            !markFailed &&
+            hooks.failMarkPendingAfterError
+          ) {
+            markFailed = true;
+            throw hooks.failMarkPendingAfterError;
+          }
           const builder = target.insert(table as never);
           if (name === "planner_state" && !claimed) {
             claimed = true;
@@ -83,9 +98,15 @@ function recording(
               return (table: Table) => {
                 const name = getTableName(table);
                 log.push(`read ${name}`);
-                if (name === "plan" && claimed && !failedRead && hooks.failPlanReadAfterClaim) {
-                  failedRead = true;
-                  throw hooks.failPlanReadAfterClaim;
+                if (name === "plan" && claimed) {
+                  if (hooks.failEveryPlanReadAfterClaim) {
+                    failedRead = true;
+                    throw hooks.failEveryPlanReadAfterClaim;
+                  }
+                  if (!failedRead && hooks.failPlanReadAfterClaim) {
+                    failedRead = true;
+                    throw hooks.failPlanReadAfterClaim;
+                  }
                 }
                 return (inner as { from: (source: Table) => unknown }).from(table);
               };
@@ -310,6 +331,109 @@ describe("a planner turn takes the lease before it reads the plan", () => {
       expect(state!.leaseUntil).toBeNull();
       expect(state!.pendingSince).not.toBeNull();
       expect(state!.pendingEventIds).toContain(cue.id);
+    });
+
+    it("stops after one retry under a persistent prepare failure from an event turn", async () => {
+      // Re-review of #40: a persistent failure must not retry every 20 s forever.
+      const { token } = await withPlan();
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          failEveryPlanReadAfterClaim: new Error("persistent db error"),
+        }),
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        ctx.setNow(utc("11:01"));
+        const calledBefore = ctx.openrouter.chats.length;
+        const cue = event("cue", at("11:01"), { kind: "yawning" });
+        await push(token, [cue]);
+
+        // First retry runs at +20 s, fails again, logs giving up, and clears the pending mark.
+        await expect(ctx.advance(20_000)).rejects.toThrow("persistent db error");
+        const [afterRetry] = await ctx.db.select().from(plannerState);
+        expect(afterRetry!.leaseUntil).toBeNull();
+        expect(afterRetry!.pendingSince).toBeNull();
+        expect(afterRetry!.pendingEventIds).toEqual([]);
+        expect(errorSpy.mock.calls.some((args) => String(args[0]).includes("giving up"))).toBe(
+          true,
+        );
+
+        // Further time passing triggers no more retries or planner_state writes.
+        const writesAfterRetry = log.filter((entry) => entry === "write planner_state").length;
+        for (let i = 0; i < 5; i += 1) {
+          await ctx.advance(20_000);
+        }
+        expect(log.filter((entry) => entry === "write planner_state").length).toBe(
+          writesAfterRetry,
+        );
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("stops after one retry under a persistent prepare failure from a debounced replan", async () => {
+      const { token } = await withPlan();
+      ctx.setNow(new Date(Date.parse(utc("11:00")) + 10_000).toISOString());
+      const calledBefore = ctx.openrouter.chats.length;
+      await push(token, [event("cue", at("11:00"), { kind: "yawning" })]);
+
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          failEveryPlanReadAfterClaim: new Error("persistent db error"),
+        }),
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        // Attempt 1 (the debounced replan) fails and re-marks once.
+        await expect(ctx.advance(20_000)).rejects.toThrow("persistent db error");
+        expect((await ctx.db.select().from(plannerState))[0]!.pendingSince).not.toBeNull();
+
+        // Retry fails, logs giving up, and does not re-mark again.
+        await expect(ctx.advance(20_000)).rejects.toThrow("persistent db error");
+        const [afterRetry] = await ctx.db.select().from(plannerState);
+        expect(afterRetry!.leaseUntil).toBeNull();
+        expect(afterRetry!.pendingSince).toBeNull();
+        expect(afterRetry!.pendingEventIds).toEqual([]);
+
+        const writesAfterRetry = log.filter((entry) => entry === "write planner_state").length;
+        for (let i = 0; i < 5; i += 1) {
+          await ctx.advance(20_000);
+        }
+        expect(log.filter((entry) => entry === "write planner_state").length).toBe(
+          writesAfterRetry,
+        );
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("logs with console.error when re-marking fails, without hiding the prepare error", async () => {
+      const { token } = await withPlan();
+      ctx.setNow(new Date(Date.parse(utc("11:00")) + 10_000).toISOString());
+      await push(token, [event("cue", at("11:00"), { kind: "yawning" })]);
+
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          failPlanReadAfterClaim: new Error("prepare boom"),
+          failMarkPendingAfterError: new Error("restore boom"),
+        }),
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await expect(ctx.advance(20_000)).rejects.toThrow("prepare boom");
+        expect(
+          errorSpy.mock.calls.some((args) =>
+            args.some((arg) => String(arg).includes("restore boom")),
+          ),
+        ).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
     });
   });
 });
