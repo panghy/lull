@@ -596,7 +596,7 @@ export interface NewPlan {
   reasoning: ReasoningLevel | null;
   dayStart: Date | null;
   night: Night | null;
-  nightRuledOut: string | null;
+  nightRuledOut: string[];
   createdAt: Date;
 }
 

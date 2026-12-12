@@ -239,8 +239,8 @@ export const plan = pgTable(
      * Null: no night has begun. See lib/planner/night.ts.
      */
     night: jsonb("night").$type<{ sleepEventId: string; startedAt: string; endedAt?: string }>(),
-    /** The sleep the model called a nap, so the clock rule does not make it the night. */
-    nightRuledOut: uuid("night_ruled_out"),
+    /** The sleeps the model called a nap, so the clock rule does not make them the night. */
+    nightRuledOut: jsonb("night_ruled_out").$type<string[]>(),
     createdAt: createdAt(),
     /** The order plans were saved in. The newest plan of a baby is the one in force. */
     seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),

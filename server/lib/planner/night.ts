@@ -29,8 +29,8 @@ export interface Night {
 
 export interface NightState {
   night: Night | null;
-  /** The sleep the model called a nap: the clock rule does not make it the night again. */
-  ruledOut: string | null;
+  /** The sleeps the model called a nap: the clock rule does not make them the night. */
+  ruledOut: string[];
 }
 
 export interface NightInput {
@@ -63,6 +63,8 @@ export const NIGHT_CLOSES_AT_HOUR = 5;
 const EVENING_FROM_HOUR = 16;
 /** A first sleep shorter than this was a failed attempt, not the start of the night. */
 const MIN_SLEEP_MS = 20 * MINUTE;
+/** A sleep the model called a nap is remembered this long. */
+const REMEMBER_MS = 24 * HOUR;
 /** A bedtime row and a can-wake time belong to a night only this close to its start. */
 const SAME_NIGHT_MS = 18 * HOUR;
 
@@ -79,23 +81,28 @@ function nextMorning(after: Date, timeZone: string): number {
  * The clock rule for the start of the night:
  *
  * 1. a sleep that starts before 5:00 in the morning is the night;
- * 2. with a bedtime row in the plan, a sleep that starts 75 minutes before that bedtime or
- *    later (there is no upper limit: a late bedtime is still the night);
- * 3. without a bedtime row, a sleep that starts at 6:30 in the evening or later.
+ * 2. with a bedtime row for this evening in the plan, a sleep that starts 75 minutes before
+ *    that bedtime or later (there is no upper limit: a late bedtime is still the night);
+ * 3. without one, a sleep that starts at 6:30 in the evening or later.
+ *
+ * A bedtime row is for this evening when its `likely` lies between noon of the day the sleep
+ * starts and 5:00 the next morning. A plan of the day before, or one that holds tomorrow's
+ * bedtime only, says nothing about tonight: rule 3 decides then.
  */
 export function opensNightByClock(start: Date, rows: PlanRow[] | null, timeZone: string): boolean {
   const local = localParts(start, timeZone);
   if (local.hour < NIGHT_CLOSES_AT_HOUR) return true;
-  const planned = bedtimes(rows);
-  if (planned.length === 0) {
+  const noon = instantOfLocal(local.date, 12, 0, timeZone).getTime();
+  const morning = nextMorning(new Date(noon), timeZone);
+  const tonight = bedtimes(rows)
+    .map((row) => Date.parse(row.likely))
+    .filter((bedtime) => bedtime >= noon && bedtime < morning);
+  if (tonight.length === 0) {
     return local.hour * 60 + local.minute >= NIGHT_OPENS_AT.hour * 60 + NIGHT_OPENS_AT.minute;
   }
-  // From 75 minutes before that bedtime until the morning after it (rule 1 has the hours
-  // after midnight): a nap of the next day is not counted against last night's row.
-  return planned.some((row) => {
-    const from = Date.parse(row.likely) - NIGHT_OPENS_BEFORE_BEDTIME_MIN * MINUTE;
-    return start.getTime() >= from && start.getTime() < nextMorning(new Date(from), timeZone);
-  });
+  return tonight.some(
+    (bedtime) => start.getTime() >= bedtime - NIGHT_OPENS_BEFORE_BEDTIME_MIN * MINUTE,
+  );
 }
 
 /**
@@ -132,6 +139,9 @@ const same = (a: Night | null, b: Night | null) =>
     a.startedAt === b.startedAt &&
     a.endedAt === b.endedAt);
 
+const sameSet = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((id) => b.includes(id));
+
 /**
  * The night after a turn. Returns `before` itself when nothing changed, so the caller can
  * tell whether there is something to save.
@@ -144,12 +154,18 @@ export function decideNight(input: NightInput): NightState {
   const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1);
 
   let night = before.night;
-  let ruledOut = before.ruledOut;
 
-  // The model's word in this turn: a sleep it tied to a nap row is not the night.
+  // The model's word: every sleep it tied to a nap row, in this turn or an earlier one, is
+  // not the night. Sleeps that are gone or a day old are forgotten.
+  const recent = new Set(
+    sleeps
+      .filter((sleep) => now.getTime() - sleep.startAt.getTime() <= REMEMBER_MS)
+      .map((sleep) => sleep.id),
+  );
+  const ruledOut = new Set(before.ruledOut.filter((id) => recent.has(id)));
   for (const [sleepId, kind] of modelTies) {
     if (kind !== "nap") continue;
-    ruledOut = sleepId;
+    if (recent.has(sleepId)) ruledOut.add(sleepId);
     if (night && !night.endedAt && night.sleepEventId === sleepId) night = null;
   }
 
@@ -166,6 +182,22 @@ export function decideNight(input: NightInput): NightState {
     }
   }
 
+  if (night?.endedAt) {
+    // A closed night follows its last sleep: the one that began before the night ended.
+    const started = Date.parse(night.startedAt);
+    const ended = Date.parse(night.endedAt);
+    const last = sleeps
+      .filter((sleep) => sleep.startAt.getTime() >= started && sleep.startAt.getTime() < ended)
+      .at(-1);
+    if (last && last.endAt === null) {
+      // The wake-up was undone: the sleep goes on, and the night with it.
+      night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+    } else if (last && last.endAt!.toISOString() !== night.endedAt) {
+      // The parent corrected the wake-up.
+      night = { ...night, endedAt: last.endAt!.toISOString() };
+    }
+  }
+
   // Open the night with the sleep in progress.
   if ((!night || night.endedAt) && open) {
     const local = localParts(open.startAt, timeZone);
@@ -174,12 +206,12 @@ export function decideNight(input: NightInput): NightState {
     const isNight =
       tied === "bedtime"
         ? evening
-        : open.id !== ruledOut &&
+        : !ruledOut.has(open.id) &&
           // The bedtime that was planned when the sleep began: this turn may have moved it.
           opensNightByClock(open.startAt, input.rowsBefore ?? input.rows, timeZone);
     if (isNight) {
       night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
-      ruledOut = null;
+      ruledOut.delete(open.id);
     }
   }
 
@@ -204,5 +236,8 @@ export function decideNight(input: NightInput): NightState {
     }
   }
 
-  return same(night, before.night) && ruledOut === before.ruledOut ? before : { night, ruledOut };
+  const ruled = [...ruledOut];
+  return same(night, before.night) && sameSet(ruled, before.ruledOut)
+    ? before
+    : { night, ruledOut: ruled };
 }

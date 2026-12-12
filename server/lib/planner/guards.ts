@@ -131,7 +131,16 @@ const WORD_END = "(?![\\p{L}\\p{N}])";
 function unsafeRules(name: string | null): Rule[] {
   // The name is read as a name: as the parent wrote it, or with its capital. The rest of a
   // pattern does not mind the case, but "will" and "may" are not a baby called Will or May.
-  const forms = name ? [...new Set([name, capitalize(name)])] : [];
+  // A name typed in capitals is also read the way it is usually written: MILA as Mila.
+  const usual = (written: string) =>
+    written
+      .split(" ")
+      .map((word) => {
+        const [first = "", ...rest] = [...word];
+        return first + rest.join("").toLowerCase();
+      })
+      .join(" ");
+  const forms = name ? [...new Set([name, capitalize(name), usual(name)])] : [];
   const named =
     forms.length > 0
       ? `(?-i:${forms

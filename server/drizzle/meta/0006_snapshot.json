@@ -1,5 +1,5 @@
 {
-  "id": "cbc2cf47-8aa0-49e2-8a5f-3ce8590f4c9c",
+  "id": "5f952290-7aac-4153-b766-ed619d703c28",
   "prevId": "f83c0c59-7452-48d7-ad1b-4651565bb386",
   "version": "7",
   "dialect": "postgresql",
@@ -1350,7 +1350,7 @@
         },
         "night_ruled_out": {
           "name": "night_ruled_out",
-          "type": "uuid",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

@@ -572,7 +572,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // else the clock rule. It is part of the plan, so a change of the night alone saves a plan.
   const nightBefore: NightState = {
     night: context.plan?.night ?? null,
-    ruledOut: context.plan?.nightRuledOut ?? null,
+    ruledOut: context.plan?.nightRuledOut ?? [],
   };
   const night =
     planRows || inForce
