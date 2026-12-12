@@ -291,7 +291,6 @@ describe("the safety filter with the baby's name", () => {
     ["James", "James can sleep with James' pillow."],
     ["Mila", "Prop Mila up a little."],
     // Whatever the name is made of.
-    ["mila", "Lay Mila face-down."],
     ["Zoë", "Lay Zoë face-down."],
     ["Mary Jane", "Place Mary Jane prone."],
     // Two spaces, or a space that does not break, between the words of the name.
@@ -321,6 +320,41 @@ describe("the safety filter with the baby's name", () => {
     ["A", "Put a toy away; a nap on the side of the day is fine."],
   ])("for %s lets through: %s", (name, text) => {
     expect(unsafeAdvice(text, name)).toBeUndefined();
+  });
+
+  it.each([
+    // A baby called Will or May: the everyday words are not the baby.
+    ["Will", "Put the toys away; she will sleep better, prone to waking as she is."],
+    ["Will", "Lay the blanket aside and it will be fine on the side."],
+    ["May", "Put the monitor on; you may see a roll, face-down for a moment."],
+    ["Art", "Place the art prone on the shelf."],
+  ])("for %s does not take the everyday word for the name: %s", (name, text) => {
+    expect(unsafeAdvice(text, name)).toBeUndefined();
+  });
+
+  it.each([
+    ["Will", "Lay Will face-down for a moment."],
+    ["May", "Place May prone on the mattress."],
+    // A name the parent typed without a capital is found as typed, and with its capital.
+    ["mila", "Lay mila face-down."],
+    ["mila", "Lay Mila face-down."],
+    // Names whose capital is not a plain letter away.
+    ["İpek", "Lay İpek face-down."],
+    ["İpek", "İpek can sleep with İpek's pillow."],
+    ["Åsa", "Place Åsa prone."],
+    ["Νίκος", "Lay Νίκος face-down."],
+    ["Strauß", "Lay Strauß prone."],
+    // The same letters written with a separate accent.
+    ["Zoë", "Lay Zoe\u0308 face-down."],
+    ["Zoe\u0308", "Lay Zoë face-down."],
+  ])("for %s refuses: %s", (name, text) => {
+    expect(unsafeAdvice(text, name)).toBeDefined();
+  });
+
+  it("reads the rules for one name after another without mixing them up", () => {
+    expect(unsafeAdvice("Lay Mila face-down.", "Mila")).toBeDefined();
+    expect(unsafeAdvice("Lay Mila face-down.", "Sam")).toBeUndefined();
+    expect(unsafeAdvice("Lay Mila face-down.", "Mila")).toBeDefined();
   });
 
   it("reads the texts of a tool call with the name too", () => {

@@ -408,3 +408,108 @@ describe("the safety filter knows the baby's name", () => {
     );
   });
 });
+
+describe("<name> is the prompt's word for the name, not a word for the parent", () => {
+  const ctx = setupApi();
+  const morning = () => [
+    event("sleep", at("19:30", -1), {}, at("07:00")),
+    event("sleep", at("09:30"), {}, at("11:00")),
+  ];
+  const nap = (why: string, statusLine?: string) =>
+    plan([row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), why)], statusLine);
+
+  it("refuses a plan line that holds <name>, and takes the corrected one", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(nap("<name> naps around 12:45.")),
+      calls(nap("Mila naps around 12:45."), reply("Nap around 12:45.")),
+    );
+
+    const res = await push(session.token, morning());
+
+    expect(JSON.parse(ctx.openrouter.chats[1]!.last.content!).error).toBe(
+      'The text holds "<name>". Write the baby\'s name itself (it is in the Baby field), or ' +
+        "the pronoun.",
+    );
+    expect(res.body.update.plan.rows[0].why).toBe("Mila naps around 12:45.");
+  });
+
+  it.each([
+    ["a reply", tool("reply", { text: "<name> is asleep." })],
+    [
+      "a decision card",
+      tool("show_decision", {
+        text: "Wake <name> by 4:00 to protect bedtime.",
+        actions: [
+          { label: "Waking now", choice: "waking_now" },
+          { label: "Let Mila sleep", choice: "let_sleep" },
+        ],
+      }),
+    ],
+    [
+      "a question",
+      tool("ask_question", {
+        questions: [{ text: "Is <name> teething?", options: ["Yes", "No"] }],
+      }),
+    ],
+    ["a status line", nap("Midday nap.", "<name>'s nap is next.")],
+  ])("refuses %s that holds <name>", async (_what, call) => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(call), say("Mila is up."));
+
+    await push(session.token, morning());
+
+    expect(JSON.parse(ctx.openrouter.chats[1]!.last.content!).error).toContain(
+      'The text holds "<name>".',
+    );
+  });
+
+  it("drops the call when <name> comes a second time, as for any refused call", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(
+      calls(tool("reply", { text: "<name> is asleep." })),
+      calls(tool("reply", { text: "<name> is still asleep." })),
+      say("Mila is asleep."),
+    );
+
+    const res = await chat(session.token, "how is it going?");
+
+    expect(JSON.stringify(res.body)).not.toContain("<name>");
+    expect(res.body.messages.map((m: any) => m.text)).toEqual(["Mila is asleep."]);
+  });
+
+  it.each([
+    [
+      "Mila",
+      "she",
+      "<name> is asleep. <name>'s next nap is at 12:45.",
+      "Mila is asleep. Mila's next nap is at 12:45.",
+    ],
+    [null, "she", "Wake <name> by 4:00.", "Wake your baby by 4:00."],
+  ] as const)(
+    "puts the name into plain text that holds <name> (name %s)",
+    async (name, pronoun, text, shown) => {
+      // Plain text ends the turn: there is no repair turn for it.
+      const session = await ctx.signInReady({ name, pronoun });
+      ctx.setNow(utc("11:00"));
+      ctx.openrouter.script(say(text));
+
+      const res = await chat(session.token, "how is it going?");
+
+      expect(res.body.messages.map((m: any) => m.text)).toEqual([shown]);
+    },
+  );
+
+  it("lets a text about another kind of name through", async () => {
+    const session = await ctx.signInReady({ name: "Mila", pronoun: "she" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(calls(nap("A nap in name only: 20 minutes."), reply("Short nap.")));
+
+    await push(session.token, morning());
+
+    expect(ctx.openrouter.chats).toHaveLength(1);
+  });
+});
