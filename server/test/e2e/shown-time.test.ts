@@ -111,6 +111,61 @@ describe("the time of the next sleep, as the app shows it", () => {
     expect(results().map((result) => result.note !== undefined)).toEqual([false, true, false]);
   });
 
+  describe("which sleep is the next one, as the app picks it", () => {
+    // Review of #29, N2. The app takes the first sleep row that is not over: its mustDownBy
+    // (or latest) is still ahead, or its likely is.
+    async function nextIsStillNap2(zones: Record<string, string>, later: string) {
+      const session = await ctx.signInReady();
+      ctx.setNow(utc("10:05"));
+      ctx.openrouter.script(
+        calls(plan([NAP, ...LATER])),
+        calls(gradient("nap-2", zones)),
+        say("Next nap soon."),
+      );
+      await push(session.token, morning());
+
+      // Still awake. The model sets the zones of the nap after.
+      ctx.setNow(utc(later));
+      ctx.openrouter.script(
+        calls(gradient("nap-3", { idealDown: at("13:25"), mustDownBy: at("13:45") })),
+        say("Third nap around 1:25."),
+      );
+      await push(session.token, [event("cue", at(later), { kind: "yawning" })]);
+      return results().at(-1);
+    }
+
+    it("is a row past its latest while its mustDownBy is still ahead", async () => {
+      // 11:00: nap-2 was due by 10:55, and must be down by 11:10. Home still shows nap-2.
+      const result = await nextIsStillNap2(
+        { idealDown: at("10:35"), mustDownBy: at("11:10") },
+        "11:00",
+      );
+
+      expect(result).toEqual({ saved: true });
+    });
+
+    it("is a row past its mustDownBy while its likely is still ahead", async () => {
+      const result = await nextIsStillNap2(
+        { idealDown: at("10:20"), mustDownBy: at("10:30") },
+        "10:35",
+      );
+
+      expect(result).toEqual({ saved: true });
+    });
+
+    it("is the row after once both have passed", async () => {
+      const result = await nextIsStillNap2(
+        { idealDown: at("10:35"), mustDownBy: at("11:10") },
+        "11:10",
+      );
+
+      expect(result).toEqual({
+        saved: true,
+        note: "The app shows nap-3 around 13:25 (its idealDown), not 13:30. Say 13:25 when you tell the parent when it is.",
+      });
+    });
+  });
+
   it("says it for the next sleep only: the app shows a later sleep at its likely", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("10:05"));
