@@ -53,7 +53,10 @@ const EVENING: PlanRow[] = [
 const NONE: NightState = { night: null, ruledOut: null };
 
 function decide(
-  input: Partial<Parameters<typeof decideNight>[0]> & { sleeps: EventRow[]; now: string },
+  input: Omit<Partial<Parameters<typeof decideNight>[0]>, "now"> & {
+    sleeps: EventRow[];
+    now: string;
+  },
 ) {
   return decideNight({
     before: NONE,
@@ -132,6 +135,24 @@ describe("when the night may end", () => {
 
     expect(nightCloseTime(night, moved, before, ZONE)).toEqual(new Date(t("05:30", 9)));
     expect(nightCloseTime(night, [planRow("nap-1", "nap", t("08:30", 9))], before, ZONE)).toEqual(
+      new Date(t("06:15", 9)),
+    );
+  });
+
+  it("takes a can-wake time the model set in this turn before any row", () => {
+    // The model moved it, and then replaced the rows with the plan of the new day.
+    const before = [
+      planRow("bedtime", "bedtime", t("19:15"), {
+        gradient: { canWakeFrom: t("06:15", 9), ladder: [] },
+      }),
+    ];
+    const day = [planRow("nap-1", "nap", t("07:15", 9))];
+
+    expect(nightCloseTime(night, day, before, ZONE, [t("05:30", 9)])).toEqual(
+      new Date(t("05:30", 9)),
+    );
+    // A time that is not of this night is not taken.
+    expect(nightCloseTime(night, day, before, ZONE, [t("06:00", 10)])).toEqual(
       new Date(t("06:15", 9)),
     );
   });

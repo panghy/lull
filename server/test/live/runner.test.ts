@@ -161,6 +161,17 @@ describe("the live runner", () => {
     expect(windows).not.toContain("15:10–15:10");
     expect(windows).toMatch(/\| \d\d:\d\d–\d\d:\d\d \(asleep since 19:15\) \|/);
 
+    // The night the plan holds: day until 19:15, night until the morning wake-up.
+    const steps = json("transcript.json").steps;
+    const nightAt = (what: string) =>
+      steps.find((step: any) => step.what === what).observations.night;
+    expect(nightAt("cue: yawning at 16:50")).toBe("none");
+    expect(nightAt("asleep for the night at 19:15")).toBe("open since 19:15");
+    expect(nightAt("night feed at 03:40")).toBe("open since 19:15");
+    expect(nightAt("morning wake at 06:45")).toBe("19:15 to 06:45");
+    expect(windows).toContain("Night: open since 19:15");
+    expect(windows).toContain("Night: 19:15 to 06:45");
+
     // The numbers are those of the calls that really went out.
     const sent = ctx.openrouter.chats;
     expect(summary.modelCalls).toMatchObject({ total: sent.length, ok: sent.length, failed: {} });

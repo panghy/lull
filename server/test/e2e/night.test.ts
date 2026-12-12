@@ -400,14 +400,67 @@ describe("plan.night", () => {
       const { token } = await afternoon({ canWakeFrom: at("06:15", 1) });
       const { sleep, night } = await asleepAt(token, "19:05");
 
+      // 5:40: the model takes it for the start of the day, says so, and plans the day.
       ctx.setNow(utc("05:40", 1));
       ctx.openrouter.script(
-        calls(gradient("bedtime", { canWakeFrom: at("05:30", 1) })),
-        say("An early start today."),
+        calls(
+          gradient("bedtime", { canWakeFrom: at("05:30", 1) }),
+          plan([
+            row("nap-1", "nap", at("07:00", 1), at("07:15", 1), at("07:30", 1), "First nap."),
+            row("nap-2", "nap", at("09:45", 1), at("10:00", 1), at("10:15", 1), "Second nap."),
+            row("nap-3", "nap", at("12:45", 1), at("13:00", 1), at("13:15", 1), "Third nap."),
+            row("nap-4", "nap", at("15:45", 1), at("16:00", 1), at("16:15", 1), "A catnap."),
+            row("bedtime", "bedtime", at("18:45", 1), at("19:00", 1), at("19:20", 1), "Bedtime."),
+          ]),
+          reply("An early start today."),
+        ),
       );
       const up = await push(token, [ended(sleep, at("05:40", 1))]);
 
       expect(up.body.update.plan.night).toEqual({ ...night, endedAt: utc("05:40", 1) });
+    });
+
+    it("tells the model that the night is still open at an early wake-up, and how to end it", async () => {
+      const { token } = await afternoon({ canWakeFrom: at("06:15", 1) });
+      const { sleep } = await asleepAt(token, "19:05");
+
+      ctx.setNow(utc("05:40", 1));
+      ctx.openrouter.script(say("Too early: resettle."));
+      await push(token, [ended(sleep, at("05:40", 1))]);
+
+      const trigger = String(ctx.openrouter.chats.at(-1)!.last.content);
+      expect(trigger).toContain(
+        "The night is still open: it ends with a wake-up from 6:15. If this is the start of " +
+          "the day, set canWakeFrom of the bedtime row to this wake-up or earlier.",
+      );
+      expect(trigger).not.toContain("This is the morning wake-up");
+    });
+
+    it("calls a wake-up the morning's when it ends the night, and only then", async () => {
+      const { token } = await afternoon({ canWakeFrom: at("06:15", 1) });
+      const { sleep } = await asleepAt(token, "19:05");
+
+      ctx.setNow(utc("06:20", 1));
+      ctx.openrouter.script(say("Good morning."));
+      await push(token, [ended(sleep, at("06:20", 1))]);
+
+      expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain(
+        "This is the morning wake-up: sum up the night in one line, then plan the whole day.",
+      );
+    });
+
+    it("says neither for a wake-up in the middle of the night", async () => {
+      const { token } = await afternoon({ canWakeFrom: at("06:15", 1) });
+      const { sleep } = await asleepAt(token, "19:05");
+
+      ctx.setNow(utc("01:00", 1));
+      ctx.openrouter.script(say("A night feed."));
+      await push(token, [ended(sleep, at("01:00", 1))]);
+
+      const trigger = String(ctx.openrouter.chats.at(-1)!.last.content);
+      expect(trigger).toContain("Sleep ended at 1:00");
+      expect(trigger).not.toContain("The night is still open");
+      expect(trigger).not.toContain("This is the morning wake-up");
     });
 
     it("closes with a wake-up at or after the model's can-wake time", async () => {
