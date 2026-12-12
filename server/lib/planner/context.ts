@@ -5,7 +5,7 @@
  */
 import { and, asc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
 
-import { findBaby, findFamily } from "../account";
+import { babyNotFound, findBaby, findBabyById, findFamily } from "../account";
 import type { Db } from "../db/client";
 import { baby, event, family, profileFact } from "../db/schema";
 import { openQuestion, questionJson, type QuestionRow } from "../questions";
@@ -44,9 +44,15 @@ export interface PlanningContext {
   question: QuestionRow | undefined;
 }
 
-export async function loadContext(db: Db, familyId: string, now: Date): Promise<PlanningContext> {
+export async function loadContext(
+  db: Db,
+  familyId: string,
+  now: Date,
+  babyId?: string,
+): Promise<PlanningContext> {
   const familyRow = await findFamily(db, familyId);
-  const babyRow = await findBaby(db, familyId);
+  const babyRow = babyId ? await findBabyById(db, familyId, babyId) : await findBaby(db, familyId);
+  if (!babyRow) throw babyNotFound();
   const timeZone = familyRow.timeZone;
   const since = new Date(now.getTime() - LOAD_HOURS * 3_600_000);
 

@@ -297,7 +297,21 @@ export async function listBabies(
     .orderBy(asc(baby.createdAt), asc(baby.id));
 }
 
-function babyNotFound(): HttpError {
+/** Looks up a specific baby inside a family, returning undefined if it no longer exists. */
+export async function findBabyById(
+  db: Db | Tx,
+  familyId: string,
+  babyId: string,
+): Promise<typeof baby.$inferSelect | undefined> {
+  const [row] = await db
+    .select()
+    .from(baby)
+    .where(and(eq(baby.id, babyId), eq(baby.familyId, familyId)))
+    .limit(1);
+  return row;
+}
+
+export function babyNotFound(): HttpError {
   return new HttpError(404, "baby_not_found", "There is no such baby.");
 }
 

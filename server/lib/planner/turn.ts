@@ -12,7 +12,7 @@
  */
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
-import { findBaby, findFamily } from "../account";
+import { findBabyById } from "../account";
 import {
   insertChatRows,
   historyMessages,
@@ -23,7 +23,7 @@ import {
   type NewChatRow,
 } from "../chat/store";
 import type { Db, Tx } from "../db/client";
-import { baby, device, event, member, type ReasoningLevel } from "../db/schema";
+import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventWriter } from "../events/store";
 import { logCall, type CallPurpose } from "../llm/calls";
@@ -155,13 +155,18 @@ export interface Readiness {
  * A light look at the family before a call is claimed: a request the server must refuse (no
  * key, no birth date, no tool) should not use up the debounce window.
  */
-export async function readiness(familyId: string, deviceId?: string): Promise<Readiness> {
+export async function readiness(
+  familyId: string,
+  babyId: string,
+  deviceId?: string,
+): Promise<Readiness | null> {
   const { db } = getDeps();
-  const [familyRow, babyRow, manifest] = await Promise.all([
-    findFamily(db, familyId),
-    findBaby(db, familyId),
+  const [[familyRow], babyRow, manifest] = await Promise.all([
+    db.select().from(family).where(eq(family.id, familyId)).limit(1),
+    findBabyById(db, familyId, babyId),
     manifestOf(db, familyId, deviceId),
   ]);
+  if (!familyRow || !babyRow) return null;
   return {
     babyId: babyRow.id,
     hasKey: openFamilyKey(familyRow) !== undefined,
@@ -170,9 +175,13 @@ export async function readiness(familyId: string, deviceId?: string): Promise<Re
   };
 }
 
-export async function prepare(familyId: string, deviceId?: string): Promise<Prepared> {
+export async function prepare(
+  familyId: string,
+  babyId: string,
+  deviceId?: string,
+): Promise<Prepared> {
   const { db, now } = getDeps();
-  const context = await loadContext(db, familyId, now());
+  const context = await loadContext(db, familyId, now(), babyId);
   return {
     context,
     key: openFamilyKey(context.family),
@@ -295,7 +304,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     { role: "user", content: openingMessage(context, input) },
   ];
 
-  const writer: EventWriter = { familyId, memberId: input.memberId };
+  const writer: EventWriter = { familyId, babyId, memberId: input.memberId };
   const inForce = context.plan ? (context.plan.rows as PlanRow[]) : null;
   const draft: TurnDraft = {
     db,
@@ -747,8 +756,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // ran, this plan is built on a state that is gone: it is not saved, and the caller
     // schedules one more call. The lock makes the check and the insert one step per baby.
     const checkDeleted = (input.cancelIfDeleted?.length ?? 0) > 0;
-    if (planRows || checkDeleted) {
-      await tx.select({ id: baby.id }).from(baby).where(eq(baby.id, babyId)).for("no key update");
+    // Lock the baby row (in lock order before child writes): if the baby was deleted while this
+    // turn ran, discard the turn cleanly instead of failing on a foreign-key constraint.
+    const [stillExists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("no key update");
+    if (!stillExists) {
+      return {
+        planRow: undefined,
+        set: undefined,
+        rows: [],
+        superseded: false,
+        cancelled: true,
+      };
     }
     let superseded = false;
     if (planRows) {

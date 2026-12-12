@@ -67,11 +67,12 @@ export async function settleNight(
   });
   const saved = await db.transaction(async (tx) => {
     // One step per baby with the save of a turn (see turn.ts).
-    await tx
+    const [stillExists] = await tx
       .select({ id: baby.id })
       .from(baby)
       .where(eq(baby.id, inForce.babyId))
       .for("no key update");
+    if (!stillExists) return "busy" as const;
     const latest = await latestPlanRow(tx, inForce.babyId);
     if (latest?.id !== inForce.id) return undefined;
     // A turn may have begun since this read loaded its data. A turn takes the lease before
@@ -96,7 +97,7 @@ export async function settleNight(
     });
   });
   // Another plan was saved in between: it has decided the night for itself.
-  if (!saved) return loadContext(db, familyId, now);
+  if (!saved) return loadContext(db, familyId, now, inForce.babyId);
   if (saved === "busy") return answer();
 
   await emitPlanSaved({

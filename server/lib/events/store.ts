@@ -9,7 +9,7 @@
  */
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 
-import { findBaby } from "../account";
+import { babyNotFound, findBabyById } from "../account";
 import type { Db, Tx } from "../db/client";
 import { baby, event, family } from "../db/schema";
 import { HttpError, notFound, unauthorized } from "../http";
@@ -30,6 +30,7 @@ import {
  */
 export interface EventWriter {
   familyId: string;
+  babyId: string;
   memberId: string | null;
 }
 
@@ -159,17 +160,17 @@ export async function upsertEvents(
 
   return db.transaction(async (tx) => {
     let rev = await lockFamily(tx, session.familyId);
-    const babyRow = await findBaby(tx, session.familyId);
+    const babyRow = await findBabyById(tx, session.familyId, session.babyId);
+    if (!babyRow) throw babyNotFound();
 
     const stored = await tx
-      .select({ row: event, familyId: baby.familyId })
+      .select({ row: event })
       .from(event)
-      .innerJoin(baby, eq(baby.id, event.babyId))
       .where(inArray(event.id, ids));
     const state = new Map<string, EventRow>();
     const foreign = new Set<string>();
-    for (const { row, familyId } of stored) {
-      if (familyId === session.familyId) state.set(row.id, row);
+    for (const { row } of stored) {
+      if (row.babyId === babyRow.id) state.set(row.id, row);
       else foreign.add(row.id);
     }
 
@@ -285,8 +286,7 @@ async function findOwnEvent(
   const [found] = await tx
     .select({ row: event })
     .from(event)
-    .innerJoin(baby, eq(baby.id, event.babyId))
-    .where(and(eq(event.id, id), eq(baby.familyId, session.familyId)))
+    .where(and(eq(event.id, id), eq(event.babyId, session.babyId)))
     .limit(1);
   return found?.row;
 }
@@ -381,20 +381,19 @@ export interface ChangePage {
 }
 
 /**
- * The family's events written after `since`, oldest write first. Deleted events are included
+ * One baby's events written after `since`, oldest write first. Deleted events are included
  * with `deletedAt` set, so the app can drop them.
  */
 export async function listChanges(
   db: Db,
-  familyId: string,
+  babyId: string,
   since: number,
   limit: number,
 ): Promise<ChangePage> {
   const rows = await db
     .select({ row: event })
     .from(event)
-    .innerJoin(baby, eq(baby.id, event.babyId))
-    .where(and(eq(baby.familyId, familyId), gt(event.rev, since)))
+    .where(and(eq(event.babyId, babyId), gt(event.rev, since)))
     .orderBy(asc(event.rev))
     .limit(limit + 1);
 

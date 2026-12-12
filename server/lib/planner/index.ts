@@ -6,7 +6,7 @@
  */
 import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 
-import { findBaby } from "../account";
+import { babyNotFound, findBaby } from "../account";
 import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
 import { compactIfNeeded } from "../chat/compact";
 import { event } from "../db/schema";
@@ -124,7 +124,7 @@ async function afterTurn(
   options: { chat?: boolean; canPlan?: boolean; eventIds?: string[] } = {},
 ): Promise<void> {
   const { db, defer, now } = getDeps();
-  defer(() => compactIfNeeded(familyId), 0);
+  defer(() => compactIfNeeded(familyId, babyId), 0);
   // A plan the server saved only to tie a sleep to its row is not a plan of the model.
   const leftThePlanAlone = options.chat === true && turn.planMayChange && !turn.planAttempted;
   const at = now();
@@ -137,7 +137,9 @@ async function afterTurn(
   const state = await readState(db, babyId);
   if (state?.pendingFailures) await resetPendingFailures(db, babyId);
   const dueAt = replanDueAt(state, at);
-  if (dueAt) defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  if (dueAt) {
+    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  }
 }
 
 /* ---- Re-plans ----------------------------------------------------------------------------- */
@@ -177,13 +179,19 @@ const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">
  * With no key, no birth date or no `update_plan@1` in the manifest nothing is called and the
  * outcome is "unchanged".
  */
-export async function replan(familyId: string, reason: ReplanReason): Promise<ReplanResult> {
-  const result = await forcedReplan(familyId, reason, undefined, { strict: false });
+export async function replan(
+  familyId: string,
+  reason: ReplanReason,
+  babyId?: string,
+): Promise<ReplanResult> {
+  const targetBabyId = babyId ?? (await findBaby(getDeps().db, familyId)).id;
+  const result = await forcedReplan(familyId, targetBabyId, reason, undefined, { strict: false });
   return { plan: result.plan, outcome: result.outcome };
 }
 
 async function forcedReplan(
   familyId: string,
+  babyId: string,
   reason: ReplanReason,
   deviceId: string | undefined,
   options: {
@@ -196,7 +204,11 @@ async function forcedReplan(
 ): Promise<ReplanResult> {
   const { db, now } = getDeps();
   // A request that cannot plan is refused before anything is claimed.
-  const ready = await readiness(familyId, deviceId);
+  const ready = await readiness(familyId, babyId, deviceId);
+  if (!ready) {
+    if (options.strict) throw babyNotFound();
+    return { plan: null, outcome: "unchanged" };
+  }
   const refused = blockerOf(ready, "update_plan");
   if (refused) {
     if (options.strict) throw refused;
@@ -207,8 +219,12 @@ async function forcedReplan(
   // that arrived in between, and that event would never be planned for.
   const babyRow = { id: ready.babyId };
   const { claimed } = await claimCall(db, babyRow.id, now(), true);
+  if (!claimed && !options.strict) {
+    const row = await latestPlanRow(db, babyRow.id);
+    return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
+  }
   const turn = await withLease(babyRow.id, claimed, async () => {
-    const prepared = await prepare(familyId, deviceId);
+    const prepared = await prepare(familyId, babyRow.id, deviceId);
     const blocked = blocker(prepared, "update_plan");
     if (blocked) {
       if (options.strict) throw blocked;
@@ -233,7 +249,7 @@ async function forcedReplan(
       sourceDeviceId: deviceId,
     });
   });
-  if (turn) await afterTurn(familyId, babyRow.id, turn);
+  if (turn && !turn.cancelled) await afterTurn(familyId, babyRow.id, turn);
   if (turn?.plan) return { plan: turn.plan, outcome: turn.planOutcome };
   const row = await latestPlanRow(db, babyRow.id);
   return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
@@ -248,6 +264,7 @@ async function forcedReplan(
  */
 export async function replanNow(
   familyId: string,
+  babyId: string,
   deviceId: string,
   memberId: string,
   kind: "onboarding" | "manual",
@@ -255,10 +272,9 @@ export async function replanNow(
 ) {
   if (kind === "onboarding") {
     const { db, now } = getDeps();
-    const babyRow = await findBaby(db, familyId);
     const [state, latest] = await Promise.all([
-      readState(db, babyRow.id),
-      latestPlanRow(db, babyRow.id),
+      readState(db, babyId),
+      latestPlanRow(db, babyId),
     ]);
     const at = now().getTime();
     const justMade =
@@ -268,10 +284,10 @@ export async function replanNow(
       (!state.leaseUntil || state.leaseUntil.getTime() <= at) &&
       at - state.lastCallAt.getTime() < DEBOUNCE_MS &&
       latest.createdAt.getTime() >= state.lastCallAt.getTime();
-    if (justMade) return currentUpdate(familyId, deviceId, sourceDevice);
+    if (justMade) return currentUpdate(familyId, babyId, deviceId, sourceDevice);
   }
-  await forcedReplan(familyId, { kind }, deviceId, { strict: true, memberId, sourceDevice });
-  return currentUpdate(familyId, deviceId, sourceDevice);
+  await forcedReplan(familyId, babyId, { kind }, deviceId, { strict: true, memberId, sourceDevice });
+  return currentUpdate(familyId, babyId, deviceId, sourceDevice);
 }
 
 /* ---- Events ------------------------------------------------------------------------------- */
@@ -496,11 +512,13 @@ async function afterCancelledEventTurn(
   const toRestore = [...new Set([...surviving, ...priorPendingDeletes])];
   if (toRestore.length > 0 || (cleared.pendingIds.length === 0 && cleared.pendingSince !== null)) {
     const dueAt = await markPending(db, babyId, toRestore, cleared.pendingSince ?? at);
-    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    if (dueAt) {
+      defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    }
     return;
   }
   const state = await readState(db, babyId);
-  if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+  if (state?.pendingSince) defer(() => runPendingReplan(familyId, babyId), DEBOUNCE_MS);
 }
 
 /**
@@ -518,7 +536,9 @@ async function scheduleLateUndoReplan(
   const { db, defer, now } = getDeps();
   const at = now();
   const dueAt = await markPending(db, babyId, skippedDeletedIds, at);
-  defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  if (dueAt) {
+    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  }
 }
 
 async function eventTurn(
@@ -576,13 +596,14 @@ async function prepareClaimed(
   const restore = async (): Promise<boolean> => {
     const dueAt = await recordPendingFailure(db, babyId, eventIds, at, MAX_PREPARE_RETRIES);
     if (!dueAt) return false;
-    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
     return true;
   };
   let prepared: Prepared;
   try {
-    prepared = await prepare(familyId, deviceId);
+    prepared = await prepare(familyId, babyId, deviceId);
   } catch (error) {
+    if (error instanceof HttpError && error.code === "baby_not_found") return null;
     try {
       if (!(await restore())) {
         console.error("giving up on pending replan after retry failed to prepare", error);
@@ -609,6 +630,7 @@ async function prepareClaimed(
  */
 export async function planAfterEvents(
   familyId: string,
+  babyId: string,
   deviceId: string | undefined,
   memberId: string | null,
   changes: ChangedEvent[],
@@ -616,8 +638,8 @@ export async function planAfterEvents(
 ): Promise<void> {
   if (changes.length === 0) return;
   const { db, defer, now } = getDeps();
-  const ready = await readiness(familyId, deviceId);
-  const babyId = ready.babyId;
+  const ready = await readiness(familyId, babyId, deviceId);
+  if (!ready) return;
 
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now
   // cancels that pending/in-flight turn and has no net change of its own.
@@ -680,7 +702,9 @@ export async function planAfterEvents(
   const claim = await claimCall(db, babyId, at, false);
   if (!claim.claimed) {
     const dueAt = await markPending(db, babyId, eventIds, at);
-    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    if (dueAt) {
+      defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    }
     return;
   }
   const clearedPending = {
@@ -721,38 +745,41 @@ export async function planAfterEvents(
   );
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
-  if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+  if (state?.pendingSince) defer(() => runPendingReplan(familyId, babyId), DEBOUNCE_MS);
 }
 
 /**
  * The one call at the end of a debounce window, for the events that arrived inside it. Does
- * nothing when the window is still open, a call is running, or nothing is waiting.
+ * nothing when the baby is gone, the window is still open, a call is running, or nothing is
+ * waiting.
  */
-export async function runPendingReplan(familyId: string): Promise<boolean> {
+export async function runPendingReplan(familyId: string, babyId?: string): Promise<boolean> {
   const { db, now, defer } = getDeps();
-  const ready = await readiness(familyId);
-  const babyId = ready.babyId;
-  const state = await readState(db, babyId);
+  const targetBabyId = babyId ?? (await findBaby(db, familyId)).id;
+  const ready = await readiness(familyId, targetBabyId);
+  if (!ready) return false;
+  const resolvedBabyId = ready.babyId;
+  const state = await readState(db, resolvedBabyId);
   const at = now();
   const dueAt = replanDueAt(state, at);
   if (!state?.pendingSince || !dueAt || dueAt.getTime() > at.getTime()) return false;
   if (blockerOf(ready, "update_plan")) {
     // Nothing can plan for this family now (no key, no tools): do not leave the mark behind.
-    await clearPending(db, babyId);
+    await clearPending(db, resolvedBabyId);
     return false;
   }
 
   // Claim first (atomically capturing the cleared pending batch), then read the plan and log.
-  const claim = await claimCall(db, babyId, at, false);
+  const claim = await claimCall(db, resolvedBabyId, at, false);
   if (!claim.claimed) {
     // A call is still running: look again when it must be over.
-    const current = await readState(db, babyId);
+    const current = await readState(db, resolvedBabyId);
     if (
       current?.pendingSince &&
       current.leaseUntil &&
       current.leaseUntil.getTime() > at.getTime()
     ) {
-      defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+      defer(() => runPendingReplan(familyId, resolvedBabyId), DEBOUNCE_MS);
     }
     return false;
   }
@@ -769,8 +796,8 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     aborted: false,
     skippedDeletedIds: [],
   };
-  const turn = await withLease(babyId, true, async () => {
-    const prepared = await prepareClaimed(familyId, babyId, undefined, [...pendingIds], at);
+  const turn = await withLease(resolvedBabyId, true, async () => {
+    const prepared = await prepareClaimed(familyId, resolvedBabyId, undefined, [...pendingIds], at);
     if (!prepared) return null;
     const liveIds = new Set(prepared.context.events.map((row) => row.id));
     const liveChanges: ChangedEvent[] = prepared.context.events
@@ -785,7 +812,7 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
               .from(event)
               .where(
                 and(
-                  eq(event.babyId, babyId),
+                  eq(event.babyId, resolvedBabyId),
                   inArray(event.id, missingIds),
                   isNotNull(event.deletedAt),
                 ),
@@ -802,7 +829,7 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
       .map((change) => change.event.id);
     if (changes.length > 0) {
       const result = await withActiveEventTurn(
-        babyId,
+        resolvedBabyId,
         liveTriggerIds,
         createdTriggerIds,
         async (signal) => {
@@ -828,14 +855,14 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     });
   });
   if (abortedBeforeTurn || turn?.cancelled) {
-    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds, clearedPending);
+    await afterCancelledEventTurn(familyId, resolvedBabyId, liveTriggerIds, clearedPending);
     return false;
   }
   if (!turn) return false;
-  await afterTurn(familyId, babyId, turn, { eventIds: [...pendingIds] });
+  await afterTurn(familyId, resolvedBabyId, turn, { eventIds: [...pendingIds] });
   await scheduleLateUndoReplan(
     familyId,
-    babyId,
+    resolvedBabyId,
     activeMeta.aborted,
     activeMeta.skippedDeletedIds,
   );
@@ -849,21 +876,23 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
  */
 export async function planAfterEventsSafely(
   familyId: string,
+  babyId: string,
   deviceId: string | undefined,
   memberId: string | null,
   changes: ChangedEvent[],
   sourceDevice?: string,
 ): Promise<ReturnType<typeof updateJson> | undefined> {
   try {
-    await planAfterEvents(familyId, deviceId, memberId, changes, sourceDevice);
+    await planAfterEvents(familyId, babyId, deviceId, memberId, changes, sourceDevice);
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
     console.error("the planner failed after an event write", error);
   }
   try {
-    return await currentUpdate(familyId, deviceId, sourceDevice);
+    return await currentUpdate(familyId, babyId, deviceId, sourceDevice);
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
+    if (error instanceof HttpError && error.code === "baby_not_found") return undefined;
     console.error("the plan could not be read after an event write", error);
     return undefined;
   }
@@ -877,16 +906,17 @@ export async function planAfterEventsSafely(
  */
 export async function currentUpdate(
   familyId: string,
+  babyId: string,
   deviceId?: string,
   sourceDevice?: string,
 ) {
   const { db, now } = getDeps();
-  let context = await loadContext(db, familyId, now());
+  let context = await loadContext(db, familyId, now(), babyId);
   const dueAt = replanDueAt(context.state, context.now);
   if (dueAt && dueAt.getTime() <= context.now.getTime()) {
     let reload = false;
     try {
-      reload = await runPendingReplan(familyId);
+      reload = await runPendingReplan(familyId, babyId);
     } catch (error) {
       if (error instanceof HttpError && error.status === 401) throw error;
       console.error("the pending replan failed during a plan read", error);
@@ -894,7 +924,7 @@ export async function currentUpdate(
     }
     if (reload) {
       try {
-        context = await loadContext(db, familyId, now());
+        context = await loadContext(db, familyId, now(), babyId);
       } catch (reloadError) {
         console.error("could not reload plan context after pending replan", reloadError);
       }
@@ -914,6 +944,7 @@ export interface ChatTurnJson {
 
 async function chatTurnJson(
   familyId: string,
+  babyId: string,
   turn: { rows: ChatRow[]; events: EventRow[] } | null,
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
@@ -921,7 +952,7 @@ async function chatTurnJson(
   return {
     // The app already shows the parent's own words.
     messages: messages.filter((message) => message.kind !== "parent"),
-    update: updateJson(await loadContext(db, familyId, now())),
+    update: updateJson(await loadContext(db, familyId, now(), babyId)),
     ...(turn && turn.events.length > 0 ? { events: turn.events.map(eventJson) } : {}),
   };
 }
@@ -929,6 +960,7 @@ async function chatTurnJson(
 /** A turn the parent started: a chat message, or the answers that finish a question set. */
 async function parentTurn(
   familyId: string,
+  babyId: string,
   deviceId: string,
   input: Pick<TurnInput, "purpose" | "reason" | "instruction" | "sourceDevice"> & {
     text: string;
@@ -939,12 +971,13 @@ async function parentTurn(
   // Refuse before claiming; then claim first and read the log after (see `forcedReplan`).
   // The pending mark stays: this turn may only say "you're welcome", and an event that is
   // waiting for its re-plan must still get it.
-  const ready = await readiness(familyId, deviceId);
+  const ready = await readiness(familyId, babyId, deviceId);
+  if (!ready) throw babyNotFound();
   if (!ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
   const { claimed } = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
-    const prepared = await prepare(familyId, deviceId);
+    const prepared = await prepare(familyId, babyRow.id, deviceId);
     if (prepared.key === undefined) throw needs.key();
     const turn = await runTurn(prepared, {
       purpose: input.purpose,
@@ -958,13 +991,15 @@ async function parentTurn(
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
-  await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
-  // When this turn saved a plan, `onPlanSaved` already scheduled the sync push.
-  if (!turn.plan && turn.rows.length > 0) {
-    scheduleSyncPush(familyId, {
-      excludeDevice: input.sourceDevice,
-      excludeDeviceId: deviceId,
-    });
+  if (!turn.cancelled) {
+    await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
+    // When this turn saved a plan, `onPlanSaved` already scheduled the sync push.
+    if (!turn.plan && turn.rows.length > 0) {
+      scheduleSyncPush(familyId, {
+        excludeDevice: input.sourceDevice,
+        excludeDeviceId: deviceId,
+      });
+    }
   }
   return turn;
 }
@@ -972,27 +1007,33 @@ async function parentTurn(
 /** `POST /api/chat`: a parent message. The model answers in the same thread and may use tools. */
 export async function chatTurn(
   familyId: string,
+  babyId: string,
   deviceId: string,
   memberId: string,
   text: string,
   sourceDevice?: string,
 ): Promise<ChatTurnJson> {
-  const turn = await parentTurn(familyId, deviceId, {
+  const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
     reason: { kind: "chat" },
     text,
     memberId,
     sourceDevice,
   });
-  return chatTurnJson(familyId, turn);
+  return chatTurnJson(familyId, babyId, turn);
 }
 
 /* ---- Questions ---------------------------------------------------------------------------- */
 
 /** `POST /api/onboarding/questions`: three to six questions for this baby, from one model call. */
-export async function onboardingQuestions(familyId: string, deviceId: string, memberId: string) {
-  const { db, now } = getDeps();
-  const prepared = await prepare(familyId, deviceId);
+export async function onboardingQuestions(
+  familyId: string,
+  babyId: string,
+  deviceId: string,
+  memberId: string,
+) {
+  const { now } = getDeps();
+  const prepared = await prepare(familyId, babyId, deviceId);
   const blocked = blocker(prepared, "ask_question");
   if (blocked) throw blocked;
 
@@ -1033,6 +1074,7 @@ export async function onboardingQuestions(familyId: string, deviceId: string, me
  */
 export async function answerQuestion(
   familyId: string,
+  babyId: string,
   deviceId: string,
   memberId: string,
   setId: string,
@@ -1040,8 +1082,7 @@ export async function answerQuestion(
   sourceDevice?: string,
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
-  const prepared = await prepare(familyId, deviceId);
-  const babyId = prepared.context.baby.id;
+  const prepared = await prepare(familyId, babyId, deviceId);
   let outcome;
   try {
     outcome = await applyAnswers(db, babyId, setId, answers, memberId, now());
@@ -1049,13 +1090,13 @@ export async function answerQuestion(
     if (error instanceof HttpError && error.code === "question_closed") {
       await openQuestion(db, babyId, now());
       throw new HttpError(error.status, error.code, error.message, {
-        update: updateJson(await loadContext(db, familyId, now())),
+        update: updateJson(await loadContext(db, familyId, now(), babyId)),
       });
     }
     throw error;
   }
   // Nothing new: the items of this request were answered before.
-  if (outcome.lines.length === 0) return chatTurnJson(familyId, null);
+  if (outcome.lines.length === 0) return chatTurnJson(familyId, babyId, null);
   const said = outcome.lines.join("\n");
   const set: QuestionRow = outcome.set;
 
@@ -1093,12 +1134,12 @@ export async function answerQuestion(
         excludeDeviceId: deviceId,
       });
     }
-    return chatTurnJson(familyId, { rows, events: [] });
+    return chatTurnJson(familyId, babyId, { rows, events: [] });
   }
 
   const onboarding = set.purpose === "onboarding";
   const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
-  const turn = await parentTurn(familyId, deviceId, {
+  const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: onboarding ? "onboarding_answers" : "chat",
     reason: { kind: "answers", questionId: set.id },
     text: said,
@@ -1111,5 +1152,5 @@ export async function answerQuestion(
     memberId,
     sourceDevice,
   });
-  return chatTurnJson(familyId, turn);
+  return chatTurnJson(familyId, babyId, turn);
 }

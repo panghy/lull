@@ -5,7 +5,7 @@
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
-import { plannerState } from "../db/schema";
+import { baby, plannerState } from "../db/schema";
 
 import type { DecisionRecord } from "./types";
 
@@ -61,6 +61,19 @@ export async function claimCall(
     lte(plannerState.lastCallAt, windowStart),
   );
   return db.transaction(async (tx) => {
+    const [exists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("key share");
+    if (!exists) {
+      return {
+        claimed: false,
+        clearedPendingIds: [],
+        clearedPendingSince: null,
+        previousLastCallAt: null,
+      };
+    }
     const [before] = await tx
       .select({
         pendingEventIds: plannerState.pendingEventIds,
@@ -107,25 +120,34 @@ export async function releaseCall(db: Db | Tx, babyId: string): Promise<void> {
 /**
  * Notes that events arrived which no call has seen. Returns when the call that will see them
  * may start: the end of the debounce window, or the end of the running call if that is later.
+ * Returns `null` (no-op) when the baby has been deleted.
  */
 export async function markPending(
   db: Db,
   babyId: string,
   eventIds: string[],
   now: Date,
-): Promise<Date> {
-  const [row] = await db
-    .insert(plannerState)
-    .values({ babyId, pendingSince: now, pendingEventIds: eventIds })
-    .onConflictDoUpdate({
-      target: plannerState.babyId,
-      set: {
-        pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
-        pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
-      },
-    })
-    .returning();
-  return replanDueAt(row!, now) ?? now;
+): Promise<Date | null> {
+  return db.transaction(async (tx) => {
+    const [exists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("key share");
+    if (!exists) return null;
+    const [row] = await tx
+      .insert(plannerState)
+      .values({ babyId, pendingSince: now, pendingEventIds: eventIds })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
+          pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+        },
+      })
+      .returning();
+    return replanDueAt(row!, now) ?? now;
+  });
 }
 
 export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
@@ -189,29 +211,37 @@ export async function recordPendingFailure(
   now: Date,
   maxRetries: number,
 ): Promise<Date | undefined> {
-  const failures = (await readState(db, babyId))?.pendingFailures ?? 0;
-  if (failures >= maxRetries) {
-    await resetPendingFailures(db, babyId);
-    return undefined;
-  }
-  const [row] = await db
-    .insert(plannerState)
-    .values({
-      babyId,
-      pendingSince: now,
-      pendingEventIds: eventIds,
-      pendingFailures: failures + 1,
-    })
-    .onConflictDoUpdate({
-      target: plannerState.babyId,
-      set: {
-        pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
-        pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
-        pendingFailures: sql`${plannerState.pendingFailures} + 1`,
-      },
-    })
-    .returning();
-  return replanDueAt(row!, now) ?? now;
+  return db.transaction(async (tx) => {
+    const [exists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("key share");
+    if (!exists) return undefined;
+    const failures = (await readState(tx, babyId))?.pendingFailures ?? 0;
+    if (failures >= maxRetries) {
+      await resetPendingFailures(tx, babyId);
+      return undefined;
+    }
+    const [row] = await tx
+      .insert(plannerState)
+      .values({
+        babyId,
+        pendingSince: now,
+        pendingEventIds: eventIds,
+        pendingFailures: failures + 1,
+      })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
+          pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+          pendingFailures: sql`${plannerState.pendingFailures} + 1`,
+        },
+      })
+      .returning();
+    return replanDueAt(row!, now) ?? now;
+  });
 }
 
 /** When the pending call may start, or undefined when nothing is pending. */
@@ -258,16 +288,24 @@ export async function saveStatus(
 }
 
 export async function saveSummary(
-  db: Db | Tx,
+  db: Db,
   babyId: string,
   summary: string,
   throughSeq: number,
 ) {
-  await db
-    .insert(plannerState)
-    .values({ babyId, summary, summaryThroughSeq: throughSeq })
-    .onConflictDoUpdate({
-      target: plannerState.babyId,
-      set: { summary, summaryThroughSeq: throughSeq },
-    });
+  await db.transaction(async (tx) => {
+    const [exists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("key share");
+    if (!exists) return;
+    await tx
+      .insert(plannerState)
+      .values({ babyId, summary, summaryThroughSeq: throughSeq })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: { summary, summaryThroughSeq: throughSeq },
+      });
+  });
 }

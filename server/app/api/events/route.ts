@@ -1,3 +1,4 @@
+import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { emitEventsWritten } from "@/lib/events/hooks";
 import { upsertEvents, type UpsertResult } from "@/lib/events/store";
@@ -33,7 +34,11 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
   const missingId = events.findIndex((raw) => eventIdOf(raw) === undefined);
   if (missingId !== -1) throw badRequest(`events.${missingId}.id: must be a UUID`);
 
-  const results = await upsertEvents(db, session, events, now);
+  const babyRow = await resolveBaby(db, session.familyId, {
+    babyHeader: session.babyHeader,
+    write: true,
+  });
+  const results = await upsertEvents(db, { ...session, babyId: babyRow.id }, events, now);
   // The nudges hear about the write first, so a decision cancels its prompts before the
   // re-plan saves a plan.
   await emitEventsWritten({
@@ -46,6 +51,7 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
   });
   const update = await planAfterEventsSafely(
     session.familyId,
+    babyRow.id,
     session.deviceId,
     session.memberId,
     changedEvents(results),

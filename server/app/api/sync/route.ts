@@ -1,4 +1,4 @@
-import { findBaby, findFamily } from "@/lib/account";
+import { findFamily, resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { listChanges } from "@/lib/events/store";
 import { badRequest, json } from "@/lib/http";
@@ -37,8 +37,8 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
   const limit = wholeNumber(query.get("limit"), "limit", 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
 
   const familyRow = await findFamily(db, session.familyId);
-  const babyRow = await findBaby(db, session.familyId);
-  const page = await listChanges(db, session.familyId, since, limit);
+  const babyRow = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
+  const page = await listChanges(db, babyRow.id, since, limit);
 
   return json({
     family: familyJson(familyRow),
@@ -50,7 +50,14 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
     // The plan belongs to the whole log, so it comes with the last page only.
     ...(page.hasMore
       ? {}
-      : { update: await currentUpdate(session.familyId, session.deviceId, session.deviceHeader) }),
+      : {
+          update: await currentUpdate(
+            session.familyId,
+            babyRow.id,
+            session.deviceId,
+            session.deviceHeader,
+          ),
+        }),
     serverTime: now.toISOString(),
   });
 });
