@@ -4,7 +4,7 @@
  *
  * For the nudges code: `replan`, `onPlanSaved` and the types below are the interface.
  */
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 
 import { findBaby } from "../account";
 import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
@@ -399,6 +399,8 @@ interface ActiveEventTurn {
   triggerIds: Set<string>;
   /** Subset of `triggerIds` that were newly created (not already in a prior plan). */
   createdIds: Set<string>;
+  /** Newly created event ids whose Undo skipped its own re-plan because it aborted this turn. */
+  skippedDeletedIds: Set<string>;
   controller: AbortController;
 }
 
@@ -410,11 +412,12 @@ async function withActiveEventTurn<T>(
   triggerIds: string[],
   createdIds: string[],
   work: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
+): Promise<{ value: T; aborted: boolean; skippedDeletedIds: string[] }> {
   const controller = new AbortController();
   const entry: ActiveEventTurn = {
     triggerIds: new Set(triggerIds),
     createdIds: new Set(createdIds),
+    skippedDeletedIds: new Set(),
     controller,
   };
   let bucket = activeEventTurns.get(babyId);
@@ -424,7 +427,12 @@ async function withActiveEventTurn<T>(
   }
   bucket.add(entry);
   try {
-    return await work(controller.signal);
+    const value = await work(controller.signal);
+    return {
+      value,
+      aborted: controller.signal.aborted,
+      skippedDeletedIds: [...entry.skippedDeletedIds],
+    };
   } finally {
     bucket.delete(entry);
     if (bucket.size === 0) activeEventTurns.delete(babyId);
@@ -433,31 +441,82 @@ async function withActiveEventTurn<T>(
 
 /**
  * When a cancelled event turn still had other live trigger events (a multi-event batch where
- * only one event was undone), re-queue those surviving events; otherwise only re-schedule if
- * unrelated pending events arrived while the cancelled turn ran.
+ * only one event was undone) or its claim had cleared earlier pending events, re-queue those
+ * surviving events and restore `pending_since`; otherwise only re-schedule if unrelated pending
+ * events arrived while the cancelled turn ran.
  */
 async function afterCancelledEventTurn(
   familyId: string,
   babyId: string,
   liveTriggerIds: string[],
+  cleared: { pendingIds: string[]; pendingSince: Date | null; claimAt: Date } = {
+    pendingIds: [],
+    pendingSince: null,
+    claimAt: new Date(0),
+  },
 ): Promise<void> {
   const { db, defer, now } = getDeps();
   const at = now();
-  if (liveTriggerIds.length > 0) {
-    const surviving = (
-      await db
-        .select({ id: event.id })
-        .from(event)
-        .where(and(eq(event.babyId, babyId), inArray(event.id, liveTriggerIds), isNull(event.deletedAt)))
-    ).map((row) => row.id);
-    if (surviving.length > 0) {
-      const dueAt = await markPending(db, babyId, surviving, at);
-      defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
-      return;
-    }
+  const candidateIds = [...new Set([...cleared.pendingIds, ...liveTriggerIds])];
+  const surviving =
+    candidateIds.length > 0
+      ? (
+          await db
+            .select({ id: event.id })
+            .from(event)
+            .where(
+              and(eq(event.babyId, babyId), inArray(event.id, candidateIds), isNull(event.deletedAt)),
+            )
+        ).map((row) => row.id)
+      : [];
+  const survivingSet = new Set(surviving);
+  // Also preserve any older deletion that was already pending before this turn claimed.
+  const priorPendingMissing = cleared.pendingIds.filter((id) => !survivingSet.has(id));
+  const priorPendingDeletes =
+    priorPendingMissing.length > 0
+      ? (
+          await db
+            .select({ id: event.id })
+            .from(event)
+            .where(
+              and(
+                eq(event.babyId, babyId),
+                inArray(event.id, priorPendingMissing),
+                isNotNull(event.deletedAt),
+                lte(event.deletedAt, cleared.claimAt),
+              ),
+            )
+        ).map((row) => row.id)
+      : [];
+  const toRestore = [...new Set([...surviving, ...priorPendingDeletes])];
+  if (toRestore.length > 0 || (cleared.pendingIds.length === 0 && cleared.pendingSince !== null)) {
+    const dueAt = await markPending(db, babyId, toRestore, cleared.pendingSince ?? at);
+    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    return;
   }
   const state = await readState(db, babyId);
   if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
+}
+
+/**
+ * If an Undo aborted an active event turn after its commit-time check had already passed, the
+ * Undo skipped its own re-plan expecting cancellation. Mark those deleted ids pending so the
+ * committed plan is corrected on the next pending re-plan.
+ */
+async function scheduleLateUndoReplan(
+  familyId: string,
+  babyId: string,
+  aborted: boolean,
+  skippedDeletedIds: string[],
+  fallbackIds: string[],
+): Promise<void> {
+  if (!aborted) return;
+  const ids = skippedDeletedIds.length > 0 ? skippedDeletedIds : fallbackIds;
+  if (ids.length === 0) return;
+  const { db, defer, now } = getDeps();
+  const at = now();
+  const dueAt = await markPending(db, babyId, ids, at);
+  defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
 }
 
 async function eventTurn(
@@ -562,7 +621,10 @@ export async function planAfterEvents(
         for (const change of deletedChanges) {
           if (!active.triggerIds.has(change.event.id)) continue;
           hit = true;
-          if (active.createdIds.has(change.event.id)) cancelledNewIds.add(change.event.id);
+          if (active.createdIds.has(change.event.id)) {
+            cancelledNewIds.add(change.event.id);
+            active.skippedDeletedIds.add(change.event.id);
+          }
         }
         if (hit) active.controller.abort();
       }
@@ -603,17 +665,24 @@ export async function planAfterEvents(
   const createdTriggerIds = effective
     .filter((change) => change.change === "created")
     .map((change) => change.event.id);
-  // Claim first, then read the plan and log (see `forcedReplan` and `settleNight`).
-  const at = now();
+  // Capture any pending batch that `claimCall` will clear, so a cancelled turn can restore it.
+  const beforeClaim = await readState(db, babyId);
+  const clearedPending = {
+    pendingIds: beforeClaim?.pendingEventIds ?? [],
+    pendingSince: beforeClaim?.pendingSince ?? null,
+    claimAt: now(),
+  };
+  const at = clearedPending.claimAt;
   if (!(await claimCall(db, babyId, at, false))) {
     const dueAt = await markPending(db, babyId, eventIds, at);
     defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
     return;
   }
+  const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
   let abortedBeforeTurn = false;
-  const turn = await withLease(babyId, true, () =>
+  const activeResult = await withLease(babyId, true, () =>
     withActiveEventTurn(babyId, liveTriggerIds, createdTriggerIds, async (signal) => {
-      const prepared = await prepareClaimed(familyId, babyId, deviceId, eventIds, at);
+      const prepared = await prepareClaimed(familyId, babyId, deviceId, claimedEventIds, at);
       if (!prepared) return null;
       if (signal.aborted) {
         abortedBeforeTurn = true;
@@ -625,12 +694,20 @@ export async function planAfterEvents(
       });
     }),
   );
+  const turn = activeResult.value;
   if (abortedBeforeTurn || turn?.cancelled) {
-    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds);
+    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds, clearedPending);
     return;
   }
   if (!turn) return;
-  await afterTurn(familyId, babyId, turn, { eventIds });
+  await afterTurn(familyId, babyId, turn, { eventIds: claimedEventIds });
+  await scheduleLateUndoReplan(
+    familyId,
+    babyId,
+    activeResult.aborted,
+    activeResult.skippedDeletedIds,
+    liveTriggerIds,
+  );
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
   if (state?.pendingSince) defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
@@ -656,6 +733,11 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
 
   const previousLastCallMs = state.lastCallAt?.getTime() ?? null;
   const pendingIds = new Set(state.pendingEventIds);
+  const clearedPending = {
+    pendingIds: [...pendingIds],
+    pendingSince: state.pendingSince,
+    claimAt: at,
+  };
   // Claim first, then read the plan and log (see `forcedReplan` and `settleNight`).
   if (!(await claimCall(db, babyId, at, false))) {
     // A call is still running: look again when it must be over.
@@ -671,6 +753,10 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
   }
   let liveTriggerIds: string[] = [];
   let abortedBeforeTurn = false;
+  let activeMeta: { aborted: boolean; skippedDeletedIds: string[] } = {
+    aborted: false,
+    skippedDeletedIds: [],
+  };
   const turn = await withLease(babyId, true, async () => {
     const prepared = await prepareClaimed(familyId, babyId, undefined, [...pendingIds], at);
     if (!prepared) return null;
@@ -703,13 +789,20 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
       )
       .map((change) => change.event.id);
     if (changes.length > 0) {
-      return withActiveEventTurn(babyId, liveTriggerIds, createdTriggerIds, async (signal) => {
-        if (signal.aborted) {
-          abortedBeforeTurn = true;
-          return null;
-        }
-        return eventTurn(prepared, changes, null, { signal, cancelIfDeleted: liveTriggerIds });
-      });
+      const result = await withActiveEventTurn(
+        babyId,
+        liveTriggerIds,
+        createdTriggerIds,
+        async (signal) => {
+          if (signal.aborted) {
+            abortedBeforeTurn = true;
+            return null;
+          }
+          return eventTurn(prepared, changes, null, { signal, cancelIfDeleted: liveTriggerIds });
+        },
+      );
+      activeMeta = { aborted: result.aborted, skippedDeletedIds: result.skippedDeletedIds };
+      return result.value;
     }
     return runTurn(prepared, {
       purpose: "plan",
@@ -723,11 +816,18 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     });
   });
   if (abortedBeforeTurn || turn?.cancelled) {
-    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds);
+    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds, clearedPending);
     return false;
   }
   if (!turn) return false;
   await afterTurn(familyId, babyId, turn, { eventIds: [...pendingIds] });
+  await scheduleLateUndoReplan(
+    familyId,
+    babyId,
+    activeMeta.aborted,
+    activeMeta.skippedDeletedIds,
+    liveTriggerIds,
+  );
   return true;
 }
 

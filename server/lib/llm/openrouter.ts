@@ -200,6 +200,9 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     try {
       body = await response.json();
     } catch {
+      if (init.signal?.aborted) {
+        throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+      }
       body = undefined;
     }
     const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
