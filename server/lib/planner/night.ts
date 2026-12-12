@@ -118,7 +118,7 @@ const EVENING_CLOCK = { from: 20 * 60, until: 6 * 60 + 30 };
  * before the clock rule's 75 minutes. The app has the same rule (`runsIntoTheNight`).
  *
  * "Bedtime has come": `now` is at or after the first bedtime row that lies after the start of
- * the sleep (and within 14 hours of it). The bedtime itself, not 75 minutes before it, so a
+ * the sleep. The bedtime itself, not 75 minutes before it, so a
  * late nap is not turned into the night while bedtime is still ahead. Without such a row, or
  * before it, the clock decides: from 8 PM until 6:30 in the morning.
  */
@@ -133,7 +133,7 @@ export function runsIntoTheNight(
   if (localParts(start, timeZone).hour < RUNS_INTO_FROM_HOUR) return false;
   const bedtime = bedtimes(rows)
     .map((row) => Date.parse(row.likely))
-    .filter((time) => time >= start.getTime() && time - start.getTime() < RUNS_INTO_FOR_MS)
+    .filter((time) => time >= start.getTime())
     .sort((a, b) => a - b)[0];
   if (bedtime !== undefined && now.getTime() >= bedtime) return true;
   const local = localParts(now, timeZone);

@@ -95,6 +95,22 @@ describe("the time of the next sleep, as the app shows it", () => {
     expect(results()).toEqual([{ saved: true, rows: IDS }, { saved: true }]);
   });
 
+  it("does not repeat it when the model sets the zones of a later sleep", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("10:05"));
+    ctx.openrouter.script(
+      calls(plan([NAP, ...LATER])),
+      calls(gradient("nap-2", { idealDown: at("10:35"), mustDownBy: at("10:55") })),
+      calls(gradient("bedtime", { idealDown: at("19:05"), mustDownBy: at("19:30") })),
+      say("Next nap around 10:35."),
+    );
+
+    await push(session.token, morning());
+
+    // The note came with the call for nap-2; the call for bedtime has none.
+    expect(results().map((result) => result.note !== undefined)).toEqual([false, true, false]);
+  });
+
   it("says it for the next sleep only: the app shows a later sleep at its likely", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("10:05"));
