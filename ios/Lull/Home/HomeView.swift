@@ -8,6 +8,9 @@ struct HomeView: View {
     /// A decision button that needs the normal sheet (Putting down, Waking now, Feeding).
     var openDecision: (DecisionFollowUp) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The Stirring card, for the sleep that was open when it opened.
+    @State private var stirCard: StirCardItem?
+    struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
 
     var body: some View {
         GeometryReader { geo in
@@ -57,6 +60,7 @@ struct HomeView: View {
                 }
             }
         }
+        .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID) }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
@@ -166,7 +170,7 @@ struct HomeView: View {
                 Button("Feeding") { Haptics.tap(); openFeed() }
                     .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("btn.feeding")
             case .asleep, .stirring:
-                Button("Stirring") { Haptics.tap(); store.logStir(sleepID: h.openSleep?.id) }
+                Button("Stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
                     .buttonStyle(BigButtonStyle(filled: false)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.stirring")
                 Button("Awake") { Haptics.tap(); openAwake() }
                     .buttonStyle(BigButtonStyle(tint: Theme.sun)).disabled(sleepLocked).opacity(sleepLocked ? 0.5 : 1).accessibilityIdentifier("btn.awake")

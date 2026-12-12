@@ -37,9 +37,35 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "btn.stirring")
+        tap(app, "stir.log")
         let card = app.staticTexts["stirCard"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.label.contains("min in."))
+    }
+
+    /// Stirring opens a card first: details, then Log stirring. Cancel logs nothing; the Log row says the details in plain words.
+    @MainActor func testStirringAsksForDetailsBeforeItLogs() {
+        let app = launch()
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
+        tap(app, "btn.stirring")
+        XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5))
+        tap(app, "stirDetail.crying")
+        tap(app, "stir.cancel")
+        XCTAssertFalse(app.staticTexts["stirCard"].waitForExistence(timeout: 2), "Cancel logs nothing")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
+        tap(app, "btn.stirring")
+        XCTAssertTrue(app.buttons["stirDetail.crying"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["stirDetail.crying"].isSelected, "a new card starts empty")
+        tap(app, "stirDetail.crying"); tap(app, "stirDetail.eyes_open")
+        XCTAssertTrue(app.buttons["stirDetail.crying"].isSelected)
+        tap(app, "stir.log")
+        XCTAssertTrue(app.staticTexts["stirCard"].waitForExistence(timeout: 5), "the stir is logged and the ladder step shows")
+        tap(app, "tab.history")
+        let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("crying, eyes open"), row.label)
+        XCTAssertFalse(row.label.contains("_"), row.label)
     }
 
     @MainActor func testEditAcrossMidnight() {
@@ -499,10 +525,12 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["logRow.diaper"].waitForExistence(timeout: 2), "undone")
     }
 
-    @MainActor func testStirringLogsAtOnceWithUndo() {
+    @MainActor func testStirringLogsFromTheCardWithUndo() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "btn.stirring")
+        tap(app, "stir.log")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["savedLine"].label, "Stirring saved")
         tap(app, "undo")
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))

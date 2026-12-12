@@ -412,7 +412,10 @@ enum EventText {
         case EventKind.diaper: return (e.text("kind") ?? "").capitalized
         case EventKind.breast: return (p["sides"]?.arrayValue ?? []).compactMap(\.stringValue).map(\.capitalized).joined(separator: " + ")
         case EventKind.cue: return (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
-        case EventKind.stir: return (e.text("level") ?? "").capitalized
+        case EventKind.stir:
+            let level = (e.text("level") ?? "").capitalized
+            let details = StirDetail.plainWords(e.payload["details"])
+            return details.isEmpty ? level : [level, details].filter { !$0.isEmpty }.joined(separator: " · ")
         case EventKind.decision: return DecisionText.answer(e)
         case EventKind.note: return e.text("text") ?? ""
         case EventKind.status: return (e.text("kind") ?? "").capitalized
@@ -423,6 +426,14 @@ enum EventText {
 
     /// The detail lines of an entry that has no editable fields (a cue, a stir, a status): a label and a plain value, never a payload key.
     static func plainLines(_ e: EventDTO) -> [(label: String, value: String)] {
+        if e.type == EventKind.stir {
+            // the level, then what the parent saw, each on its own line
+            let level = (e.text("level") ?? "").capitalized
+            let details = StirDetail.plainWords(e.payload["details"])
+            var lines: [(label: String, value: String)] = level.isEmpty ? [] : [(title(e), level)]
+            if !details.isEmpty { lines.append(("Details", details.prefix(1).uppercased() + details.dropFirst())) }
+            return lines
+        }
         let value = detail(e)
         return value.isEmpty ? [] : [(title(e), value)]
     }
