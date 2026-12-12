@@ -54,10 +54,14 @@ import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
   checkBounds,
   doctorLine,
+  findInternalLeak,
   holdsNamePlaceholder,
+  internalLeakInTool,
   NAME_PLACEHOLDER,
   needsDoctor,
   safeReplacement,
+  stripInternalLeaks,
+  stripInternalLeaksInTool,
   unsafeAdvice,
   unsafeAdviceIn,
 } from "./guards";
@@ -305,6 +309,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let failure: OpenRouterError | undefined;
   let finalText: string | undefined;
   let boundsRetried = false;
+  let leakRetried = false;
   let boundsProblems: string[] = [];
   const startedAt = performance.now();
 
@@ -331,6 +336,20 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     const text =
       `Server check: the plan is out of bounds. ${boundsProblems.join(" ")} ` +
       "Send update_plan again with a corrected plan. If today truly needs this, keep it and say why.";
+    messages.push({ role: "user", content: text });
+    hidden.push({ kind: "trigger", visible: false, content: { text, check: true } });
+    return true;
+  };
+
+  /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
+  const retryForLeak = (step: number): boolean => {
+    if (!finalText || leakRetried || step + 1 >= MAX_STEPS) return false;
+    const leak = findInternalLeak(finalText);
+    if (!leak) return false;
+    leakRetried = true;
+    const text =
+      `Server check: your reply holds an internal identifier ("${leak}"). ` +
+      "Rewrite it for the parent in plain everyday words with no ids, UUIDs, field names, or snake_case keys.";
     messages.push({ role: "user", content: text });
     hidden.push({ kind: "trigger", visible: false, content: { text, check: true } });
     return true;
@@ -420,6 +439,28 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
+        const leak = internalLeakInTool(name, parsed.args);
+        if (leak) {
+          if ((owed.get(name) ?? 0) === 0) {
+            return {
+              refused:
+                `The parent-facing text holds an internal identifier ("${leak}"). Rewrite it in ` +
+                "plain everyday words with no ids, UUIDs, field names, or snake_case keys.",
+              name,
+            };
+          }
+          const cleaned = stripInternalLeaksInTool(name, parsed.args);
+          if (!cleaned.ok) {
+            return {
+              refused:
+                `The parent-facing text holds an internal identifier ("${leak}") and nothing is ` +
+                "left once it is removed. Rewrite it in plain everyday words.",
+              name,
+            };
+          }
+          parsed.args = cleaned.args;
+          validation.push(`${name}: stripped_id`);
+        }
       }
       const outcome = await runTool(draft, name, parsed.args);
       if (!outcome.ok) return { refused: outcome.error, name };
@@ -494,7 +535,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     if (calls.length === 0) {
       finalText = result.message.content?.trim() || undefined;
       if (finalText) messages.push({ role: "assistant", content: finalText });
-      if (retryForBounds()) continue;
+      if (retryForBounds() || retryForLeak(step)) continue;
       break;
     }
     owed = repaired;
@@ -524,6 +565,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // writes the name in.
   if (said?.includes(NAME_PLACEHOLDER)) {
     said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
+  }
+  if (said && findInternalLeak(said)) {
+    said = stripInternalLeaks(said) || undefined;
   }
   if (said) said = storable(said).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);

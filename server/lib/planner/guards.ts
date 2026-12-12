@@ -4,6 +4,7 @@
  */
 import { babyWords, capitalize, visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import { duration, minutesBetween } from "../time";
+import type { ToolName } from "../tools/schemas";
 
 import { DAY_SLEEP_REQUIRED_UNTIL_DAYS, type AgeReferenceRow } from "./age";
 import type { PlanRow } from "./types";
@@ -263,6 +264,260 @@ export function holdsNamePlaceholder(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(holdsNamePlaceholder);
   if (value && typeof value === "object") return holdsNamePlaceholder(Object.values(value));
   return false;
+}
+
+/** Plain-words phrasing for each decision choice, used in context and when stripping. */
+export const DECISION_PHRASES: Record<string, string> = {
+  waking_now: "to wake the baby now",
+  ten_more: "to wait 10 more minutes",
+  let_sleep: "to let the baby keep sleeping",
+  putting_down: "to put the baby down",
+  not_tired: "that the baby is not tired yet",
+  feeding: "to do the feed",
+  skip: "to skip it",
+};
+
+/** How a parent's decision choice reads in plain English. */
+export function decisionPhrase(choice: string): string {
+  return DECISION_PHRASES[choice] ?? choice.replaceAll("_", " ");
+}
+
+const UUID_SOURCE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const UUID_TEST = new RegExp(`\\b${UUID_SOURCE}\\b`, "i");
+const UUID_WITH_LABEL = new RegExp(
+  `\\b(?:(?:sleep|prompt|event|row|plan|decision|question)\\s+)?(?:id\\s*[:=]\\s*)?${UUID_SOURCE}\\b`,
+  "gi",
+);
+
+/**
+ * Internal camelCase field names from Lull's schemas and context: any `*Id` / `*Ids`
+ * camelCase identifier (sleepId, promptId, eventId, rowId, sleepEventId, ...) plus Lull's
+ * own schema/context camelCase fields. Leaves ordinary English and brand names (iPhone,
+ * iPad, iOS, mL) untouched.
+ */
+const INTERNAL_FIELD_SOURCE =
+  "(?:(?:[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*)Ids?" +
+  "|startAt|endAt|hardLimit|cueFrom|idealDown|mustDownBy|canWakeFrom|shouldWakeBy|mustWakeBy" +
+  "|stirPoints|takenMl|offeredMl|volumeMl|expiresInMin|allowText|statusLine|replanAt" +
+  "|eventsLast24h|currentPlan|openDecision|openQuestion|activeStatuses|feedingTypes" +
+  "|ageReference|birthDate|dueDate|timeZone)";
+const INTERNAL_FIELD_TEST = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`);
+const INTERNAL_FIELD_VALUE = new RegExp(
+  `\\b${INTERNAL_FIELD_SOURCE}\\s*[:=]\\s*[^\\s,.;)!?]+`,
+  "g",
+);
+const INTERNAL_FIELD_GLOBAL = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`, "g");
+
+/** Lower-case snake_case keys (putting_down, let_sleep, should_wake_by, update_plan, ...). */
+const SNAKE_KEY_TEST = /(?<![/:])\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/;
+const SNAKE_KEY_GLOBAL = /(?<![/:])\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g;
+
+/**
+ * The first internal identifier in a parent-facing text (a UUID, an internal camelCase field
+ * name such as `sleepId`, or a snake_case key such as `putting_down`), or undefined when the
+ * text is clean.
+ */
+export function findInternalLeak(text: string): string | undefined {
+  return (
+    UUID_TEST.exec(text)?.[0] ??
+    INTERNAL_FIELD_TEST.exec(text)?.[0] ??
+    SNAKE_KEY_TEST.exec(text)?.[0]
+  );
+}
+
+/**
+ * Strips UUIDs, internal field names, and snake_case keys from parent-facing text as a
+ * last-resort fallback when the model fails to rewrite cleanly.
+ */
+export function stripInternalLeaks(text: string): string {
+  let cleaned = text.replace(/\([^()]*\)/g, (group) =>
+    UUID_TEST.test(group) || INTERNAL_FIELD_TEST.test(group) ? "" : group,
+  );
+  cleaned = cleaned.replace(UUID_WITH_LABEL, "");
+  cleaned = cleaned.replace(INTERNAL_FIELD_VALUE, "");
+  cleaned = cleaned.replace(INTERNAL_FIELD_GLOBAL, "");
+  cleaned = cleaned.replace(SNAKE_KEY_GLOBAL, (match) => match.replaceAll("_", " "));
+  return cleaned
+    .replace(/\(\s*[,;:\-–—]*\s*\)/g, "")
+    .replace(/`+\s*`+/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([,;:]){2,}/g, "$1")
+    .trim();
+}
+
+/**
+ * Walks only the parent-facing text fields of a tool call (leaving real internal fields like
+ * `sleepEventId`, `rowId`, `kind: "dream_feed"`, `choice: "let_sleep"`, `point: "should_wake_by"`
+ * untouched). Returns the first leaked identifier, or undefined when all parent text is clean.
+ */
+export function internalLeakInTool(name: ToolName, args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const obj = args as Record<string, unknown>;
+  const check = (value: unknown): string | undefined =>
+    typeof value === "string" ? findInternalLeak(value) : undefined;
+  switch (name) {
+    case "update_plan": {
+      const fromStatus = check(obj.statusLine);
+      if (fromStatus) return fromStatus;
+      if (Array.isArray(obj.rows)) {
+        for (const row of obj.rows) {
+          const fromWhy = check((row as Record<string, unknown> | null)?.why);
+          if (fromWhy) return fromWhy;
+        }
+      }
+      return undefined;
+    }
+    case "set_sleep_gradient": {
+      if (Array.isArray(obj.ladder)) {
+        for (const step of obj.ladder) {
+          const item = step as Record<string, unknown> | null;
+          if (Array.isArray(item?.steps)) {
+            for (const s of item.steps) {
+              const found = check(s);
+              if (found) return found;
+            }
+          }
+          const fromThen = check(item?.then);
+          if (fromThen) return fromThen;
+        }
+      }
+      return undefined;
+    }
+    case "show_decision": {
+      const fromText = check(obj.text) ?? check(obj.reason);
+      if (fromText) return fromText;
+      if (Array.isArray(obj.actions)) {
+        for (const action of obj.actions) {
+          const found = check((action as Record<string, unknown> | null)?.label);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    }
+    case "ask_question": {
+      if (Array.isArray(obj.questions)) {
+        for (const question of obj.questions) {
+          const item = question as Record<string, unknown> | null;
+          const fromText = check(item?.text);
+          if (fromText) return fromText;
+          if (Array.isArray(item?.options)) {
+            for (const opt of item.options) {
+              const found = check(opt);
+              if (found) return found;
+            }
+          }
+        }
+      }
+      return undefined;
+    }
+    case "reply":
+      return check(obj.text);
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Strips internal identifiers from the parent-facing text fields of a tool call. Returns
+ * `{ ok: false }` if stripping leaves a required text field empty.
+ */
+export function stripInternalLeaksInTool(
+  name: ToolName,
+  args: unknown,
+): { ok: true; args: unknown } | { ok: false } {
+  if (!args || typeof args !== "object") return { ok: true, args };
+  const obj = args as Record<string, unknown>;
+  let emptied = false;
+  const cleanRequired = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    const stripped = stripInternalLeaks(value);
+    if (stripped.length === 0) emptied = true;
+    return stripped;
+  };
+  const cleanOptional = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    const stripped = stripInternalLeaks(value);
+    return stripped.length > 0 ? stripped : undefined;
+  };
+
+  let cleaned: Record<string, unknown>;
+  switch (name) {
+    case "update_plan": {
+      const statusLine = cleanOptional(obj.statusLine);
+      cleaned = {
+        ...obj,
+        ...(statusLine === undefined ? {} : { statusLine }),
+        rows: Array.isArray(obj.rows)
+          ? obj.rows.map((row) => ({
+              ...(row as Record<string, unknown>),
+              why: cleanRequired((row as Record<string, unknown>).why),
+            }))
+          : obj.rows,
+      };
+      if (statusLine === undefined) delete cleaned.statusLine;
+      break;
+    }
+    case "set_sleep_gradient": {
+      cleaned = {
+        ...obj,
+        ...(Array.isArray(obj.ladder)
+          ? {
+              ladder: obj.ladder.map((step) => {
+                const item = step as Record<string, unknown>;
+                return {
+                  ...item,
+                  steps: Array.isArray(item.steps) ? item.steps.map(cleanRequired) : item.steps,
+                  then: cleanRequired(item.then),
+                };
+              }),
+            }
+          : {}),
+      };
+      break;
+    }
+    case "show_decision": {
+      const reason = cleanOptional(obj.reason);
+      cleaned = {
+        ...obj,
+        text: cleanRequired(obj.text),
+        ...(reason === undefined ? {} : { reason }),
+        actions: Array.isArray(obj.actions)
+          ? obj.actions.map((action) => ({
+              ...(action as Record<string, unknown>),
+              label: cleanRequired((action as Record<string, unknown>).label),
+            }))
+          : obj.actions,
+      };
+      if (reason === undefined) delete cleaned.reason;
+      break;
+    }
+    case "ask_question": {
+      cleaned = {
+        ...obj,
+        questions: Array.isArray(obj.questions)
+          ? obj.questions.map((question) => {
+              const item = question as Record<string, unknown>;
+              return {
+                ...item,
+                text: cleanRequired(item.text),
+                options: Array.isArray(item.options)
+                  ? item.options.map(cleanRequired)
+                  : item.options,
+              };
+            })
+          : obj.questions,
+      };
+      break;
+    }
+    case "reply": {
+      cleaned = { ...obj, text: cleanRequired(obj.text) };
+      break;
+    }
+    default:
+      return { ok: true, args };
+  }
+  return emptied ? { ok: false } : { ok: true, args: cleaned };
 }
 
 const REPLACEMENT_START = "I can't advise on medicines or on how ";

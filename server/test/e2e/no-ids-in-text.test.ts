@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { plannerState } from "@/lib/db/schema";
 import { nudgeCopy } from "@/lib/nudges/kinds";
 import { systemPrompt } from "@/lib/planner/prompt";
 
@@ -25,6 +26,9 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
 
   const NAP = (why = "Midday nap.", extra: Record<string, unknown> = {}) => [
     { ...row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), why), ...extra },
+    row("nap-3", "nap", at("15:00"), at("15:15"), at("15:30"), "Afternoon nap."),
+    row("nap-4", "nap", at("17:15"), at("17:30"), at("17:45"), "Catnap."),
+    row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Target bedtime."),
   ];
 
   it("phrases decision choices in plain words in the trigger and context without UUIDs", async () => {
@@ -79,14 +83,16 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     // Second call rewrites cleanly.
     ctx.openrouter.script(
       calls(
-        plan(NAP("Nap tied to sleepEventId.", { sleepEventId: sleep.id }), {
-          statusLine: `Updated plan for sleepId ${SAMPLE_UUID}.`,
-        }),
+        plan(
+          NAP("Nap tied to sleepEventId.", { sleepEventId: sleep.id }),
+          `Updated plan for sleepId ${SAMPLE_UUID}.`,
+        ),
       ),
       calls(
-        plan(NAP("Milo is napping now.", { sleepEventId: sleep.id }), {
-          statusLine: "Milo's nap is underway.",
-        }),
+        plan(
+          NAP("Milo is napping now.", { sleepEventId: sleep.id }),
+          "Milo's nap is underway.",
+        ),
         reply("Nap is underway."),
       ),
     );
@@ -109,15 +115,17 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
 
     ctx.openrouter.script(
       calls(
-        plan(NAP(`Still sleeping (sleepId: ${SAMPLE_UUID}).`, { sleepEventId: sleep.id }), {
-          statusLine: `Plan updated (eventId: ${SAMPLE_UUID}).`,
-        }),
+        plan(
+          NAP(`Still sleeping (sleepId: ${SAMPLE_UUID}).`, { sleepEventId: sleep.id }),
+          `Plan updated (eventId: ${SAMPLE_UUID}).`,
+        ),
       ),
       // Rewrite still leaks: server strips instead of dropping the plan.
       calls(
-        plan(NAP(`Still sleeping (sleepId: ${SAMPLE_UUID}).`, { sleepEventId: sleep.id }), {
-          statusLine: `Plan updated (eventId: ${SAMPLE_UUID}).`,
-        }),
+        plan(
+          NAP(`Still sleeping (sleepId: ${SAMPLE_UUID}).`, { sleepEventId: sleep.id }),
+          `Plan updated (eventId: ${SAMPLE_UUID}).`,
+        ),
         reply("All set."),
       ),
     );
@@ -156,9 +164,13 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     expect(res.body.update.decision.text).toBe("Wake Milo by 4:00?");
     expect(res.body.update.decision.text).not.toContain(PROMPT_UUID);
     expect(res.body.update.decision.text).not.toContain("promptId");
-    expect(res.body.update.decision.reason).toBe("Protects bedtime after putting down.");
-    expect(res.body.update.decision.recommended).toBe("let_sleep");
-    expect(res.body.update.decision.point).toBe("should_wake_by");
+    const [state] = await ctx.db.select().from(plannerState);
+    expect(state!.decision).toMatchObject({
+      text: "Wake Milo by 4:00?",
+      reason: "Protects bedtime after putting down.",
+      recommended: "let_sleep",
+      point: "should_wake_by",
+    });
   });
 
   it("checks ask_question text and options, rewrites once else strips", async () => {
