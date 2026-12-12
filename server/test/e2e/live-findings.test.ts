@@ -906,7 +906,11 @@ describe("3: a false start", () => {
     );
     const up = await push(token, [{ ...attempt, endAt: at("19:15") }]);
 
-    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({ saved: true });
+    // Saved, with the time the app now shows for it (its new idealDown).
+    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({
+      saved: true,
+      note: "The app shows bedtime around 19:25 (its idealDown), not 19:15. Say 19:25 when you tell the parent when it is.",
+    });
     const bedtime = bedtimeOf(up);
     expect(bedtime.sleepEventId).toBeUndefined();
     expect(bedtime.gradient).toMatchObject({
