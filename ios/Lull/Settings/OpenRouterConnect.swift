@@ -177,14 +177,18 @@ final class ResumeOnce<T: Sendable>: @unchecked Sendable {
 
 /// What to tell the parent when saving a key on Lull's server fails. Offline and a down OpenRouter are not "not accepted".
 enum KeySaveFailure {
-    static func message(_ error: Error) -> String {
+    /// The words onboarding's key step uses, so the key card says the same thing wherever it is opened.
+    static func message(_ error: Error, connected: Bool = false) -> String {
         guard let e = error as? APIError else { return "The key could not be saved. Try again." }
         if e == .offline { return "Lull could not reach its server. Check your connection and try again." }
         if AppStore.isNotFound(e) { return "Settings are not available yet." }
         if case .server(let code, let body) = e {
-            if body.contains("encryption_unavailable") { return "Lull's server cannot keep keys yet. That is a setup problem on our side, not yours." }
+            if body.contains("encryption_unavailable") { return "Lull's server cannot keep keys yet. That is a setup problem on our side, not yours. Try again later." }
             if code == 503 || body.contains("openrouter_unavailable") { return "Lull could not reach OpenRouter to check the key. Try again in a moment." }
-            if code == 400 || code == 422 { return "That key was not accepted." }
+            if code == 400 || code == 422 {
+                return connected ? "OpenRouter did not accept the new key. Try again, or paste a key."
+                                 : "OpenRouter did not accept that key. Check it and paste it again."
+            }
         }
         return "The key could not be saved. Try again."
     }

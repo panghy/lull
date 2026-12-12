@@ -629,3 +629,11 @@ struct BackfillDraft: Equatable {
         store.finishOnboarding()
     }
 }
+
+extension OnboardingModel: KeyCardModel {
+    var keyError: String? { error }
+    var isBusy: Bool { busy }
+    func connectKey() async { _ = await connectOpenRouter() }
+    func retryKey() async { _ = await retryConnectedKeySave() }
+    func checkKey() async { _ = await saveKey() }
+}
