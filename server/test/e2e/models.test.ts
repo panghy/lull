@@ -158,6 +158,18 @@ describe("GET /api/models", () => {
     expect(ctx.openrouter.requests.filter((r) => r === "GET /models")).toHaveLength(2);
   });
 
+  it("drops a model that OpenRouter no longer lists, with the next day's copy", async () => {
+    const session = await ctx.signIn();
+    moreModels();
+    expect(ids(await models(session.token))).toContain("mistral/mistral-large");
+
+    ctx.openrouter.models = ctx.openrouter.models.filter((m) => m.id !== "mistral/mistral-large");
+    await ctx.advance(25 * 3_600_000);
+
+    expect(ids(await models(session.token))).not.toContain("mistral/mistral-large");
+    expect(ids(await models(session.token))).toContain("anthropic/claude-opus-5");
+  });
+
   it("still answers with yesterday's copy when OpenRouter is down", async () => {
     const session = await ctx.signIn();
     moreModels();
