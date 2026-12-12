@@ -7,6 +7,12 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: Sheet?
 
+    /// The tint is set before the first frame, so launch does not flash the wrong colour.
+    init(store: AppStore, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
+        self.store = store; self.onSignOut = onSignOut
+        TintState.shared.set(StateTint(home: store.home), animated: false)
+    }
+
     enum Sheet: Identifiable {
         case log, feed, asleep
         /// The confirm sheet is built when it opens, from the sleep as it was then.
@@ -43,6 +49,8 @@ struct RootView: View {
         }
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab) }
+        // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)
+        .onChange(of: StateTint(home: store.home)) { _, tint in TintState.shared.set(tint, animated: true) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openHome)) { _ in tabs.openHome() }
