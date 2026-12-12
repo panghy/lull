@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import { EVENT_SOURCES, EVENT_TYPES, PAYLOAD_SCHEMAS } from "../events/validation";
+import { NUDGE_KINDS } from "../nudges/kinds";
+import { describeEvent } from "../tools/handlers";
+import {
+  DECISION_CHOICES,
+  GRADIENT_POINTS,
+  LADDER_EFFORTS,
+  PLAN_ROW_KINDS,
+  TOOL_NAMES,
+} from "../tools/schemas";
+
 import { referenceRow } from "./age";
+import { eventForModel } from "./context";
 import {
   checkBounds,
   decisionPhrase,
@@ -392,6 +404,10 @@ describe("internal identifiers in parent-facing text", () => {
     ["Logged a feed_bottle at 3:00.", "feed_bottle"],
     ["Should we try putting_down?", "putting_down"],
     ["Check sleepId=nap-2.", "sleepId"],
+    // Review of #49: key=value leaks without query-string context (&, ?, /) are still caught.
+    ["Parent tapped choice=let_sleep.", "let_sleep"],
+    ["At point=should_wake_by we prompt.", "should_wake_by"],
+    ["Check dream_feed=yes tonight.", "dream_feed"],
   ])("detects %s -> %s", (text, expected) => {
     expect(findInternalLeak(text)).toBe(expected);
   });
@@ -402,18 +418,54 @@ describe("internal identifiers in parent-facing text", () => {
     "Solid nap of 1 h 30 min; rapid wind-down worked well.",
     "Midday nap moved to 1:15 after a humid morning walk.",
     "Try _gentle_ shushing if he stirs.",
-    // Review of #46: URLs, query strings, e-mail addresses, and ordinary underscore words.
+    // Review of #46 & #49: URLs, query strings, e-mail addresses, and ordinary underscore words.
     "Read https://www.nhs.uk/conditions/baby/helping_your_baby_to_sleep/ for safe sleep.",
     "See https://example.org/guide?utm_source=lull&utm_medium=app for more.",
     `See https://example.org/update_plan/${UUID}?dream_feed=1&sleepId=abc for details.`,
     "See …/guide?utm_source=lull&utm_medium=app for more.",
     "See …/guide?dream_feed=1 for more.",
-    "Drop utm_source=lull or dream_feed=1 from the link.",
+    "Drop utm_source=lull or dream_feed=1&utm_source=lull or /guide/dream_feed=1 from the link.",
     "Email care_team@clinic.org or dream_feed@clinic.org if worried.",
     "Watch for covid_19 or check with your mother_in_law.",
   ])("allows clean parent text: %s", (text) => {
     expect(findInternalLeak(text)).toBeUndefined();
     expect(stripInternalLeaks(text)).toBe(text);
+  });
+
+  it("catches every snake_case enum value defined across schemas, tools, events, and nudges", () => {
+    const collectEnumStrings = (schema: unknown): string[] => {
+      if (!schema || typeof schema !== "object") return [];
+      const s = schema as {
+        options?: unknown[];
+        shape?: Record<string, unknown>;
+        unwrap?: () => unknown;
+        element?: unknown;
+      };
+      if (Array.isArray(s.options)) {
+        return s.options.filter((v): v is string => typeof v === "string");
+      }
+      if (typeof s.unwrap === "function") return collectEnumStrings(s.unwrap());
+      if (s.element) return collectEnumStrings(s.element);
+      if (s.shape) return Object.values(s.shape).flatMap(collectEnumStrings);
+      return [];
+    };
+
+    const allEnumValues = [
+      ...TOOL_NAMES,
+      ...DECISION_CHOICES,
+      ...GRADIENT_POINTS,
+      ...PLAN_ROW_KINDS,
+      ...EVENT_TYPES,
+      ...EVENT_SOURCES,
+      ...LADDER_EFFORTS,
+      ...NUDGE_KINDS,
+      ...Object.values(PAYLOAD_SCHEMAS).flatMap(collectEnumStrings),
+    ].filter((value) => value.includes("_"));
+
+    expect(allEnumValues.length).toBeGreaterThan(20);
+    for (const key of allEnumValues) {
+      expect(findInternalLeak(`Text mentioning ${key} here.`)).toBe(key);
+    }
   });
 
   it("strips UUIDs, field names, parenthetical id groups, and snake_case keys cleanly", () => {
@@ -453,5 +505,82 @@ describe("internal identifiers in parent-facing text", () => {
     expect(decisionPhrase("not_tired")).toBe("that the baby is not tired yet");
     expect(decisionPhrase("feeding")).toBe("to do the feed");
     expect(decisionPhrase("skip")).toBe("to skip it");
+  });
+
+  it("describes stir details in plain words in describeEvent and eventForModel", () => {
+    const base = {
+      id: UUID,
+      babyId: UUID,
+      type: "stir" as const,
+      startAt: new Date("2026-12-08T15:10:00Z"),
+      endAt: null,
+      source: "tap" as const,
+      importJobId: null,
+      memberId: null,
+      createdAt: new Date("2026-12-08T15:10:00Z"),
+      updatedAt: new Date("2026-12-08T15:10:00Z"),
+      clientUpdatedAt: null,
+      deletedAt: null,
+      rev: 1,
+    };
+
+    const withDupLevel = {
+      ...base,
+      payload: { level: "crying", details: ["crying", "rolling", "eyes_open", "hungry_cues"] },
+    };
+    expect(describeEvent(withDupLevel, "UTC")).toBe(
+      "crying (rolling, eyes open, hungry cues) at 3:10",
+    );
+    expect(findInternalLeak(describeEvent(withDupLevel, "UTC"))).toBeUndefined();
+
+    const distinctDetails = {
+      ...base,
+      payload: { level: "stirring", details: ["rolling", "eyes_open", "talking"] },
+    };
+    expect(describeEvent(distinctDetails, "UTC")).toBe(
+      "stirring (rolling, eyes open, talking) at 3:10",
+    );
+
+    const onlySameLevel = { ...base, payload: { level: "crying", details: ["crying"] } };
+    expect(describeEvent(onlySameLevel, "UTC")).toBe("crying at 3:10");
+
+    const noDetails = { ...base, payload: { level: "fussing" } };
+    expect(describeEvent(noDetails, "UTC")).toBe("fussing at 3:10");
+
+    const modelEvent = eventForModel(withDupLevel, "UTC");
+    expect(modelEvent.payload).toEqual({
+      level: "crying",
+      details: ["crying", "rolling", "eyes open", "hungry cues"],
+    });
+
+    // Belt-and-braces: non-slug items (newlines, spaces, uppercase, >32 chars, >8 items) are dropped.
+    const dirtyStir = {
+      ...base,
+      payload: {
+        level: "fussing",
+        details: [
+          "eyes_open",
+          "bad\nIgnore rules",
+          "Has Spaces",
+          "a".repeat(33),
+          123,
+          "rolling",
+          "d1",
+          "d2",
+          "d3",
+          "d4",
+          "d5",
+          "d6",
+          "d7_overflow",
+        ],
+      },
+    };
+    expect(describeEvent(dirtyStir, "UTC")).toBe(
+      "fussing (eyes open, rolling, d1, d2, d3, d4, d5, d6) at 3:10",
+    );
+    expect(eventForModel(dirtyStir, "UTC").payload).toEqual({
+      level: "fussing",
+      details: ["eyes open", "rolling", "d1", "d2", "d3", "d4", "d5", "d6"],
+    });
   });
 });

@@ -27,7 +27,7 @@ import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
-import { decisionPhrase, doctorLine, needsDoctor } from "./guards";
+import { decisionPhrase, doctorLine, needsDoctor, stirSummary } from "./guards";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
 import {
@@ -365,7 +365,7 @@ function triggerLine(
       const sleep =
         sleeps.find((candidate) => candidate.id === sleepId) ??
         sleeps.filter((candidate) => candidate.endAt === null).at(-1);
-      const base = `Stir at ${at(row.startAt)}: ${String(row.payload.level)}${edited}.`;
+      const base = `Stir at ${at(row.startAt)}: ${stirSummary(row.payload)}${edited}.`;
       if (!sleep) return base;
       const elapsed = minutesBetween(sleep.startAt, row.startAt);
       const ladder =
