@@ -426,31 +426,36 @@ export async function planAfterEvents(
   changes: ChangedEvent[],
 ): Promise<void> {
   if (changes.length === 0) return;
-  const { db, defer } = getDeps();
-  const prepared = await prepare(familyId, deviceId);
-  const babyId = prepared.context.baby.id;
+  const { db, defer, now } = getDeps();
+  const ready = await readiness(familyId, deviceId);
+  const babyId = ready.babyId;
 
   // A new sleep state or an answer makes the open decision card stale.
   if (changes.some((change) => change.event.type === "sleep" || change.event.type === "decision")) {
-    if (prepared.context.state?.decision) {
+    if ((await readState(db, babyId))?.decision) {
       await saveStatus(db, babyId, { decision: null });
-      prepared.context.state.decision = null;
     }
   }
-  if (blocker(prepared, "update_plan")) return;
+  if (blockerOf(ready, "update_plan")) return;
 
-  const now = prepared.context.now;
-  if (!(await claimCall(db, babyId, now, false))) {
+  // Claim first, then read the plan and log (see `forcedReplan` and `settleNight`).
+  const at = now();
+  if (!(await claimCall(db, babyId, at, false))) {
     const dueAt = await markPending(
       db,
       babyId,
       changes.map((change) => change.event.id),
-      now,
+      at,
     );
-    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - now.getTime()));
+    defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
     return;
   }
-  const turn = await withLease(babyId, true, () => eventTurn(prepared, changes, memberId));
+  const turn = await withLease(babyId, true, async () => {
+    const prepared = await prepare(familyId, deviceId);
+    if (blocker(prepared, "update_plan")) return null;
+    return eventTurn(prepared, changes, memberId);
+  });
+  if (!turn) return;
   await afterTurn(familyId, babyId, turn, {
     eventIds: changes.map((change) => change.event.id),
   });
@@ -465,29 +470,38 @@ export async function planAfterEvents(
  */
 export async function runPendingReplan(familyId: string): Promise<boolean> {
   const { db, now, defer } = getDeps();
-  const prepared = await prepare(familyId);
-  const { context } = prepared;
-  const state = context.state;
-  const dueAt = replanDueAt(state, context.now);
-  if (!state?.pendingSince || !dueAt || dueAt.getTime() > now().getTime()) return false;
-  if (blocker(prepared, "update_plan")) {
+  const ready = await readiness(familyId);
+  const babyId = ready.babyId;
+  const state = await readState(db, babyId);
+  const at = now();
+  const dueAt = replanDueAt(state, at);
+  if (!state?.pendingSince || !dueAt || dueAt.getTime() > at.getTime()) return false;
+  if (blockerOf(ready, "update_plan")) {
     // Nothing can plan for this family now (no key, no tools): do not leave the mark behind.
-    await clearPending(db, context.baby.id);
+    await clearPending(db, babyId);
     return false;
   }
 
   const pendingIds = new Set(state.pendingEventIds);
-  if (!(await claimCall(db, context.baby.id, context.now, false))) {
+  // Claim first, then read the plan and log (see `forcedReplan` and `settleNight`).
+  if (!(await claimCall(db, babyId, at, false))) {
     // A call is still running: look again when it must be over.
-    if (state.leaseUntil && state.leaseUntil.getTime() > context.now.getTime()) {
+    const current = await readState(db, babyId);
+    if (
+      current?.pendingSince &&
+      current.leaseUntil &&
+      current.leaseUntil.getTime() > at.getTime()
+    ) {
       defer(() => runPendingReplan(familyId), DEBOUNCE_MS);
     }
     return false;
   }
-  const changes: ChangedEvent[] = context.events
-    .filter((row) => pendingIds.has(row.id))
-    .map((row) => ({ event: row, change: "created" as const }));
-  const turn = await withLease(context.baby.id, true, async () => {
+  const turn = await withLease(babyId, true, async () => {
+    const prepared = await prepare(familyId);
+    if (blocker(prepared, "update_plan")) return null;
+    const changes: ChangedEvent[] = prepared.context.events
+      .filter((row) => pendingIds.has(row.id))
+      .map((row) => ({ event: row, change: "created" as const }));
     if (changes.length > 0) return eventTurn(prepared, changes, null);
     return runTurn(prepared, {
       purpose: "plan",
@@ -500,7 +514,8 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
       fallback: true,
     });
   });
-  await afterTurn(familyId, context.baby.id, turn, { eventIds: [...pendingIds] });
+  if (!turn) return false;
+  await afterTurn(familyId, babyId, turn, { eventIds: [...pendingIds] });
   return true;
 }
 
