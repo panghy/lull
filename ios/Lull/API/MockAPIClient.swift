@@ -378,7 +378,13 @@ final class MockAPIClient: APIClient {
         case "feed_bottle": if let r = oneOf("milk", ["breast_milk", "formula"]) ?? ml("offeredMl") ?? ml("takenMl") { return r }
         case "diaper": if let r = oneOf("kind", ["wet", "dirty", "both"], required: true) { return r }
         case "cue": if let r = slug("kind") { return r }
-        case "stir": if let r = oneOf("level", ["stirring", "fussing", "crying", "awake"], required: true) { return r }
+        case "stir":
+            if let r = oneOf("level", ["stirring", "fussing", "crying", "awake"], required: true) { return r }
+            if let v = p["details"] {
+                guard let a = v.arrayValue, a.count <= StirDetail.maxCount,
+                      a.allSatisfy({ ($0.stringValue ?? "").range(of: StirDetail.pattern, options: .regularExpression) != nil })
+                else { return "payload.details: must be up to \(StirDetail.maxCount) lower-case names like eyes_open" }
+            }
         case "decision": if let r = slug("choice") { return r }
         case "note": if (p["text"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "payload.text: must not be empty" }
         case "status": if let r = oneOf("kind", ["teething", "sick", "travel", "regression"], required: true) { return r }

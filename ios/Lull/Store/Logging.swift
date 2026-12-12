@@ -282,9 +282,11 @@ extension AppStore {
     }
 
     @discardableResult
-    func logStir(sleepID: String?) -> EventDTO {
+    func logStir(sleepID: String?, details: [StirDetail] = []) -> EventDTO {
         var p: [String: JSONValue] = ["level": "stirring"]
         if let sleepID { p["sleepId"] = .string(sleepID) }
+        let slugs = StirDetail.slugs(details)
+        if !slugs.isEmpty { p["details"] = .array(slugs.map { .string($0) }) }
         let e = log(EventKind.stir, payload: p)
         saved("Stirring saved", [e.id])
         sleepStateChanged()
