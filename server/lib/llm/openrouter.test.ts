@@ -177,6 +177,23 @@ describe("the OpenRouter client", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it("cancels an in-flight chat call when its AbortSignal aborts", async () => {
+    const controller = new AbortController();
+    const { openrouter } = client(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+          controller.abort();
+        }),
+    );
+
+    const error = await failure(
+      openrouter.chat(KEY, { model: "a/b", messages: [] }, { timeoutMs: 100, signal: controller.signal }),
+    );
+
+    expect(error.kind).toBe("cancelled");
+  });
+
   it("never puts the key in an error", async () => {
     // Even when OpenRouter's own error text quotes it.
     const { openrouter } = client(() =>
