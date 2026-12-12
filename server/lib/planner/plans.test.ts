@@ -359,6 +359,44 @@ describe("the start times of the sleep in progress", () => {
     expect(kept.rows[0]!.likely).toBe(t("12:52"));
   });
 
+  it("keeps the planned time of the bedtime row, however long before it the sleep began", () => {
+    // Re-review of #29, F2. Asleep since 15:40, and the model ties the sleep to the bedtime
+    // row at 16:10. The night's rules need the planned bedtime, 19:15.
+    const planned = [row("bedtime", "bedtime", t("19:15"))];
+    const tiedTo = (start: string): PlanRow => ({
+      id: "bedtime",
+      kind: "bedtime",
+      earliest: start,
+      likely: start,
+      latest: start,
+      sleepEventId: "s1",
+    });
+
+    const kept = keepPlannedStart([tiedTo(t("15:40"))], planned, sleep(t("15:40")));
+
+    expect(kept.rows[0]).toMatchObject({
+      sleepEventId: "s1",
+      earliest: t("19:00"),
+      likely: t("19:15"),
+      latest: t("19:30"),
+    });
+    expect(kept.changed).toEqual({ rowId: "bedtime", from: "plan" });
+    // Up to 14 hours before it, and not a bedtime that had passed long before the sleep.
+    const at = (start: string, day = 8) =>
+      keepPlannedStart([tiedTo(t(start, day))], planned, sleep(t(start, day))).rows[0]!.likely;
+    expect(at("05:16")).toBe(t("19:15"));
+    expect(at("05:15")).toBe(t("05:15"));
+    expect(at("22:16")).toBe(t("22:16"));
+    expect(at("09:00", 9)).toBe(t("09:00", 9));
+    // A nap row has no such rule.
+    const nap = keepPlannedStart(
+      [sent(t("09:00"))],
+      [row("nap-2", "nap", t("12:45"))],
+      sleep(t("09:00")),
+    );
+    expect(nap.rows[0]!.likely).toBe(t("09:00"));
+  });
+
   it("changes nothing when the times are already those, when he is awake, or when no row is his sleep", () => {
     const same = [{ ...PLAN[0]!, sleepEventId: "s1" }];
 
