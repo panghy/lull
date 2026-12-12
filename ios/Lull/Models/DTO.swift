@@ -261,10 +261,18 @@ struct PlanDTO: Codable, Hashable {
     /// Why the plan is flagged (only when `status` is "flagged").
     var note: String?
     var createdAt: Date
+    /// The night, as the model and the server decided it: open while it has no `endedAt`. `nightKnown` is false for a server
+    /// that does not send the field (it is always present, as an object or null, on a server that does).
+    var night: NightDTO?
+    var nightKnown = false
 
-    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date()) {
+    init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date(),
+         night: NightDTO? = nil, nightKnown: Bool = false) {
         self.rows = rows; self.dayStart = dayStart; self.status = status; self.note = note; self.createdAt = createdAt
+        self.night = night; self.nightKnown = nightKnown || night != nil
     }
+
+    private enum CodingKeys: String, CodingKey { case rows, dayStart, status, note, createdAt, night, nightKnown }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -273,7 +281,19 @@ struct PlanDTO: Codable, Hashable {
         status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "fresh"
         note = try? c.decodeIfPresent(String.self, forKey: .note)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+        // present (an object or null) on a server that has the night; the phone's own copy also says so with `nightKnown`
+        night = try? c.decodeIfPresent(NightDTO.self, forKey: .night)
+        let nullNight = c.contains(.night) && ((try? c.decodeNil(forKey: .night)) ?? false)   // an unreadable object is not a statement
+        nightKnown = night != nil || nullNight || ((try? c.decodeIfPresent(Bool.self, forKey: .nightKnown)) ?? false)
     }
+}
+
+/// `plan.night`: the sleep that opened the night, when it began, and when the night ended (absent while it is open).
+struct NightDTO: Codable, Hashable {
+    var sleepEventId: String
+    var startedAt: Date
+    var endedAt: Date?
+    var isOpen: Bool { endedAt == nil }
 }
 
 struct DecisionAction: Codable, Hashable, Identifiable {

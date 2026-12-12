@@ -225,7 +225,8 @@ struct DayRingGeometry: Equatable {
                 $0.start <= now && now.timeIntervalSince($0.start) < 14 * 3600
                     && (HomeModel.isNightSleep($0, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight($0, plan: plan, now: $0.end ?? now, calendar: calendar))
             }
-            let down = nights.map(\.start).min()
+            let planNight = plan.flatMap { $0.nightKnown ? $0.night : nil }.flatMap { $0.endedAt == nil ? $0 : nil }
+            let down = planNight?.startedAt ?? nights.map(\.start).min()
             var guess = calendar.date(bySettingHour: 19, minute: 30, second: 0, of: now) ?? now
             if guess > now { guess = calendar.date(byAdding: .day, value: -1, to: guess) ?? guess }
             // a down time after midnight (a night sleep that began at 2 AM) does not replace last evening's bedtime
