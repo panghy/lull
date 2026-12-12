@@ -6,6 +6,7 @@ import { deferAfterResponse, type Defer } from "./defer";
 import { getDefaultOpenRouterClient, type OpenRouterClient } from "./llm/openrouter";
 import { registerNudges } from "./nudges/register";
 import { getDefaultApns, type ApnsClient } from "./push/apns";
+import { registerSyncPush } from "./push/register";
 import { getDefaultQStash, publicBaseUrl, type QStashClient } from "./qstash";
 
 /**
@@ -65,8 +66,9 @@ const production: Deps = {
 let override: Deps | undefined;
 
 export function getDeps(): Deps {
-  // Every route starts here, so this is where the nudges start listening (once).
+  // Every route starts here, so this is where the nudges and sync pushes start listening (once).
   registerNudges();
+  registerSyncPush();
   return override ?? production;
 }
 

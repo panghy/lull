@@ -22,5 +22,7 @@ export const GET = authedRoute(async (_request, { db, session, now }) => {
 /** A parent message. The answer holds the new rows, the plan update and events the model wrote. */
 export const POST = authedRoute(async (request, { session }) => {
   const { text } = parse(bodySchema, await readJson(request));
-  return json(await chatTurn(session.familyId, session.deviceId, session.memberId, text));
+  return json(
+    await chatTurn(session.familyId, session.deviceId, session.memberId, text, session.deviceHeader),
+  );
 });

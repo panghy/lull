@@ -101,6 +101,10 @@ export interface PlanSavedEvent {
    * rows, because the night opened or closed by the clock when the app read the plan.
    */
   reason: ReplanReason | { kind: "night" };
+  /** Optional `X-Lull-Device` header (device id or APNs push token) from the request. */
+  sourceDevice?: string;
+  /** The device whose request triggered this save, when known (so sync pushes skip it). */
+  sourceDeviceId?: string;
 }
 
 export interface DecisionAction {

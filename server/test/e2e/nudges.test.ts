@@ -618,7 +618,8 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     const [res] = await nudges.advanceTo(t("13:30"));
 
     expect(res!.body).toMatchObject({ outcome: "sent", devices: 2 });
-    expect(nudges.apns.pushes.map((push) => push.deviceToken).sort()).toEqual([
+    const alerts = nudges.apns.pushes.filter((push) => push.headers["apns-push-type"] === "alert");
+    expect(alerts.map((push) => push.deviceToken).sort()).toEqual([
       APNS_TOKEN,
       "cd".repeat(32),
     ]);

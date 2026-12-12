@@ -194,6 +194,10 @@ export interface TurnInput {
   shiftBy?: EventRow | null;
   /** Save a time-shifted plan when the model fails or its plan is dropped. */
   fallback: boolean;
+  /** Optional `X-Lull-Device` header (device id or APNs push token) from the request. */
+  sourceDevice?: string;
+  /** The device whose request started this turn, when known (so sync pushes skip it). */
+  sourceDeviceId?: string;
   /** Optional abort signal to cancel an in-flight event turn (for example, parent tapped Undo). */
   signal?: AbortSignal;
   /**
@@ -858,7 +862,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {
-    await emitPlanSaved({ plan, previousPlanId: context.plan?.id ?? null, reason: input.reason });
+    await emitPlanSaved({
+      plan,
+      previousPlanId: context.plan?.id ?? null,
+      reason: input.reason,
+      ...(input.sourceDevice ? { sourceDevice: input.sourceDevice } : {}),
+      ...(input.sourceDeviceId ? { sourceDeviceId: input.sourceDeviceId } : {}),
+    });
   }
 
   // The model's event ids, re-read so the answer holds what is stored now.

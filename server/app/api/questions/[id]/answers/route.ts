@@ -25,6 +25,7 @@ export const POST = authedRoute<Params>(async (request, { session }, params) => 
         ...(answer.text ? { text: answer.text } : {}),
         skipped: answer.skipped === true,
       })),
+      session.deviceHeader,
     ),
   );
 });
