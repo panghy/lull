@@ -215,6 +215,62 @@ final class AppStore {
         if let p = u.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
     }
 
+    /// The events of baby `id` in this phone's cache (the switcher shows each baby's state from them).
+    func events(ofBaby id: String) -> [EventDTO] {
+        let id = id.lowercased()
+        if id == currentBabyID { return events }
+        let d = FetchDescriptor<CachedEvent>(predicate: #Predicate { !$0.tombstone && $0.babyId == id }, sortBy: [SortDescriptor(\.start)])
+        return ((try? context.fetch(d)) ?? []).map(\.dto)
+    }
+
+    /// Baby `id`'s state from its cache. Nil for a baby this phone has never pulled.
+    func homeModel(forBaby id: String) -> HomeModel? {
+        let id = id.lowercased()
+        if id == currentBabyID { return home }
+        let evs = events(ofBaby: id)
+        let p = blob("plan", PlanDTO.self, baby: id)
+        if evs.isEmpty && p == nil && blob("cursor", String.self, baby: id) == nil { return nil }
+        return HomeModel.make(events: evs, plan: p, now: now, calendar: calendar)
+    }
+
+    /// Pulls a baby that is not on screen into its own cache (a sync push named it, or the switcher opened).
+    func pullOther(_ id: String) async {
+        let id = id.lowercased()
+        guard signedIn, id != currentBabyID, babies.contains(where: { $0.id == id }) else { return }
+        let myEpoch = sessionEpoch
+        var since = blob("cursor", String.self, baby: id)
+        do {
+            while true {
+                let from = since
+                let page = try await BabyScope.$current.withValue(id) { try await api.sync(since: from, limit: Self.maxBatch) }
+                guard sessionEpoch == myEpoch, id != currentBabyID else { return }
+                let pending = Set(allOps().map(\.eventID))
+                for e in page.events where !pending.contains(e.id) {
+                    if let c = cached(e.id) { if c.dto != e { c.apply(e) }; c.localOnly = false }
+                    else { context.insert(CachedEvent(e, babyId: id)) }
+                }
+                try? context.save()
+                since = page.cursor
+                saveBlob("cursor", page.cursor, baby: id)
+                if let p = page.update?.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
+                if let b = page.baby, let i = babies.firstIndex(where: { $0.id == id }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
+                if !page.hasMore || page.cursor == from { break }
+            }
+        } catch {
+            guard sessionEpoch == myEpoch else { return }
+            if let e = error as? APIError, e.isBabyNotFound { await babyNotFound(id) }
+        }
+    }
+
+    /// A tap on an alert: show the baby it is about (`babyId`). A baby this phone does not know yet is looked up first.
+    func openBaby(fromAlert userInfo: [AnyHashable: Any]) async {
+        guard let raw = userInfo["babyId"] as? String else { return }
+        let id = raw.lowercased()
+        if !babies.contains(where: { $0.id == id }) { await refreshBabies() }
+        guard babies.contains(where: { $0.id == id }) else { return }
+        switchBaby(to: id)
+    }
+
     /// Shows another baby on this phone. Its cache shows at once; a pull follows.
     func switchBaby(to id: String) {
         let id = id.lowercased()
@@ -1084,11 +1140,20 @@ final class AppStore {
         }
     }
 
-    /// A silent push arrived: one shared pull (events, plan and the Ask tab's messages).
-    /// True when the pull worked.
-    func handleSyncPush() async -> Bool {
-        await refresh(timeout: 20)
-        return !planNotRefreshed
+    /// A silent push arrived: one shared pull (events, plan and the Ask tab's messages) for the baby on screen when the push
+    /// names it (or names no baby: an older server, or an alert), the other named babies into their own caches, and the baby
+    /// list again when `babiesChanged`. True when the pull of the baby on screen worked (or none was needed).
+    @discardableResult
+    func handleSyncPush(_ userInfo: [AnyHashable: Any] = [:]) async -> Bool {
+        if (userInfo["babiesChanged"] as? Bool) == true || (userInfo["babiesChanged"] as? NSNumber)?.boolValue == true { await refreshBabies() }
+        let named = ((userInfo["babyIds"] as? [Any]) ?? []).compactMap { ($0 as? String)?.lowercased() }
+        var ok = true
+        if named.isEmpty || currentBabyID == nil || named.contains(where: { $0 == currentBabyID }) {
+            await refresh(timeout: 20)
+            ok = !planNotRefreshed
+        }
+        for id in named where id != currentBabyID { await pullOther(id) }
+        return ok
     }
 
     func refreshChat() async {
@@ -1205,6 +1270,13 @@ final class AppStore {
     /// Pulls first (briefly) so it acts on what the other phone logged, not on an old cache.
     func handleNotificationAction(_ identifier: String, category: String? = nil, userInfo: [AnyHashable: Any] = [:]) async {
         guard signedIn, let choice = Self.actionChoices[identifier] else { return }
+        // A button on another baby's alert acts for that baby (and shows it): its writes carry that baby's header.
+        if let b = userInfo["babyId"] as? String, b.lowercased() != currentBabyID {
+            await openBaby(fromAlert: userInfo)
+            // Not shown (a baby this phone does not know, and the list could not be read): write nothing for the baby on screen.
+            // The alert stays in Notification Center, so the parent can act from the app.
+            guard b.lowercased() == currentBabyID else { return }
+        }
         await refresh(timeout: 5)
         guard signedIn else { return }
         var info: [String: String] = [:]

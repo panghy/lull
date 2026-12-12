@@ -91,6 +91,8 @@ final class AppEnvironment {
         if isMock { store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.mock.\(UUID().uuidString)") ?? .standard) }
         let n = nudges, r = registrar
         n.baby = { [store] in store.ref }
+        n.babyID = { [store] in store.currentBabyID }
+        n.severalBabies = { [store] in store.babies.count > 1 }
         store.onPronounChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
             self?.rescheduleBackupNudges()

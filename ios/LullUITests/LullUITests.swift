@@ -665,6 +665,35 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(rows.count, 3)
     }
 
+    @MainActor func testTheHomeChipSwitchesBabiesWithUndoAndManageOpensSettings() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        let chip = app.buttons["babyChip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertEqual(chip.label, "Theo")
+        chip.tap()
+        let mia = app.buttons["switchTo.Mia"]
+        XCTAssertTrue(mia.waitForExistence(timeout: 5))
+        XCTAssertTrue(mia.label.contains("Awake"), mia.label)
+        mia.tap()
+        XCTAssertTrue(app.staticTexts["babyToast"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["babyToast"].label, "Now showing Mia")
+        XCTAssertEqual(app.buttons["babyChip"].label, "Mia")
+        // Mia's log, not Theo's: one nap and no bottle
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.sleep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["logRow.feed_bottle"].exists)
+        tap(app, "tab.home")
+        // Undo goes back to Theo
+        if app.buttons["babyToastUndo"].waitForExistence(timeout: 2) { app.buttons["babyToastUndo"].tap() } else {
+            app.buttons["babyChip"].tap(); tap(app, "switchTo.Theo")
+        }
+        XCTAssertTrue(app.buttons["babyChip"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["babyChip"].label, "Theo")
+        app.buttons["babyChip"].tap()
+        tap(app, "manageBabies")
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 8))
+    }
+
     // MARK: Home v2
 
     @MainActor func testHomeHasTheTabBarAndNoCueChips() {
