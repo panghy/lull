@@ -127,6 +127,14 @@ describe("the system prompt", () => {
     expect(systemPrompt(mila)).not.toBe(systemPrompt({ name: "Mia", pronoun: "she" }));
   });
 
+  it("tells the model to say the put-down time the app shows", () => {
+    // The app's headline shows the next sleep at idealDown; the model's text said likely.
+    expect(systemPrompt(milo)).toContain(
+      "The app shows the next sleep at its idealDown (at likely when it has none). When you " +
+        "tell the parent when the next sleep is, say that same time.",
+    );
+  });
+
   it("keeps the rules that do not depend on the baby", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);

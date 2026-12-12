@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { EventRow } from "../serialize";
 
-import { decideNight, nightCloseTime, opensNightByClock, type NightState } from "./night";
+import {
+  decideNight,
+  nightCloseTime,
+  opensNightByClock,
+  runsIntoTheNight,
+  type NightState,
+} from "./night";
 import type { PlanRow } from "./types";
 
 /** A time on 8 December (or another day), in UTC, which is the family's zone here. */
@@ -141,6 +147,61 @@ describe("the clock rule for the start of the night", () => {
   });
 });
 
+describe("a sleep that is still going when bedtime has come", () => {
+  // The baby fell asleep at 17:40, long before the 19:15 bedtime: a late nap by the clock rule.
+  const start = new Date(t("17:40"));
+  const at = (time: string, day = 8) => new Date(t(time, day));
+
+  it("has become the night once the planned bedtime has come", () => {
+    expect(runsIntoTheNight(start, EVENING, at("19:14"), ZONE)).toBe(false);
+    expect(runsIntoTheNight(start, EVENING, at("19:15"), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, EVENING, at("22:20"), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, EVENING, at("03:00", 9), ZONE)).toBe(true);
+  });
+
+  it("takes the first bedtime after the sleep began, not one before it", () => {
+    // Yesterday's bedtime row says nothing: the clock decides, from 8 PM.
+    const yesterday = [planRow("bedtime", "bedtime", t("19:15", 7))];
+    expect(runsIntoTheNight(start, yesterday, at("19:30"), ZONE)).toBe(false);
+    expect(runsIntoTheNight(start, yesterday, at("20:00"), ZONE)).toBe(true);
+    // Two bedtime rows after the start: the earlier one.
+    const two = [
+      planRow("bedtime", "bedtime", t("21:00")),
+      planRow("bedtime-2", "bedtime", t("19:30")),
+    ];
+    expect(runsIntoTheNight(start, two, at("19:30"), ZONE)).toBe(true);
+    // A bedtime more than 14 hours after the start is tomorrow's.
+    const tomorrow = [planRow("bedtime", "bedtime", t("19:15", 9))];
+    expect(runsIntoTheNight(start, tomorrow, at("19:30"), ZONE)).toBe(false);
+  });
+
+  it("goes by the clock when no bedtime has come: from 8 PM until 6:30 in the morning", () => {
+    expect(runsIntoTheNight(start, null, at("19:59"), ZONE)).toBe(false);
+    expect(runsIntoTheNight(start, null, at("20:00"), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, null, at("06:29", 9), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, null, at("06:30", 9), ZONE)).toBe(false);
+    // A late bedtime that has not come yet: the clock still says night from 8 PM.
+    const late = [planRow("bedtime", "bedtime", t("21:30"))];
+    expect(runsIntoTheNight(start, late, at("20:10"), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, late, at("19:50"), ZONE)).toBe(false);
+  });
+
+  it("is only for a sleep that began from noon on, and for 14 hours", () => {
+    expect(runsIntoTheNight(at("11:59"), EVENING, at("20:30"), ZONE)).toBe(false);
+    expect(runsIntoTheNight(at("12:00"), EVENING, at("20:30"), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, EVENING, at("07:39", 9), ZONE)).toBe(true);
+    expect(runsIntoTheNight(start, EVENING, at("07:40", 9), ZONE)).toBe(false);
+  });
+
+  it("reads the clock in the family's time zone", () => {
+    // 17:40 UTC is 12:40 in New York; 01:00 UTC the next day is 20:00 there.
+    expect(runsIntoTheNight(start, null, at("00:59", 9), "America/New_York")).toBe(false);
+    expect(runsIntoTheNight(start, null, at("01:00", 9), "America/New_York")).toBe(true);
+    // 16:40 UTC is 11:40 in New York: before noon.
+    expect(runsIntoTheNight(at("16:40"), null, at("01:00", 9), "America/New_York")).toBe(false);
+  });
+});
+
 describe("when the night may end", () => {
   const night = { sleepEventId: "s1", startedAt: t("19:05") };
 
@@ -247,6 +308,54 @@ describe("the night, decided at the end of a turn", () => {
       sleepEventId: "s1",
       startedAt: t("18:10"),
     });
+  });
+
+  it("opens with a sleep that was already going when bedtime came", () => {
+    // Asleep since 17:40, bedtime planned for 19:15, and the model says nothing.
+    const sleeps = [sleep("s1", t("17:40"))];
+
+    expect(decide({ sleeps, now: t("18:30") }).night).toBeNull();
+    expect(decide({ sleeps, now: t("22:20") }).night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("17:40"),
+    });
+  });
+
+  it("opens with it though the model called it a nap when it began", () => {
+    // What was a late nap at 17:40 is the night when it is still going at 22:20.
+    const before = { night: null, ruledOut: ["s1"] };
+
+    const state = decide({ before, sleeps: [sleep("s1", t("17:40"))], now: t("22:20") });
+
+    expect(state).toEqual({ night: { sleepEventId: "s1", startedAt: t("17:40") }, ruledOut: [] });
+  });
+
+  it("keeps the day when the model ties that sleep to a nap row in this very turn", () => {
+    const state = decide({
+      sleeps: [sleep("s1", t("17:40"))],
+      modelTies: new Map([["s1", "nap"]]),
+      now: t("22:20"),
+    });
+
+    expect(state.night).toBeNull();
+  });
+
+  it("does not open with a sleep of under 20 minutes, whatever the hour", () => {
+    // Bedtime is planned late, for 22:00; the baby falls asleep at 19:55.
+    const late = [planRow("bedtime", "bedtime", t("22:00"))];
+    const sleeps = [sleep("s1", t("19:55"))];
+
+    expect(decide({ rows: late, rowsBefore: late, sleeps, now: t("20:05") }).night).toBeNull();
+    expect(decide({ rows: late, rowsBefore: late, sleeps, now: t("20:15") }).night).toEqual({
+      sleepEventId: "s1",
+      startedAt: t("19:55"),
+    });
+  });
+
+  it("does not open with a sleep that ended before bedtime came", () => {
+    expect(
+      decide({ sleeps: [sleep("s1", t("17:40"), t("18:50"))], now: t("22:20") }).night,
+    ).toBeNull();
   });
 
   it("uses the bedtime of the plan that was in force when the sleep began", () => {
