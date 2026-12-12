@@ -1,9 +1,9 @@
 /**
- * The model shortlist, and the cache of OpenRouter's model list (tool support and prices) in
- * the `model_price` table. The cache is refreshed at most once a day, when someone opens
- * Settings or the planner needs a price.
+ * The recommended models, and the server's copy of OpenRouter's model list (names, tool
+ * support, prices) in the `model_price` table. The copy is refreshed at most once a day, when
+ * someone opens Settings or the model picker, or the planner needs a price.
  */
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
 import { modelPrice } from "../db/schema";
@@ -20,16 +20,19 @@ import type { OpenRouterClient } from "./openrouter";
  * - GPT-6.1 Sol: a cheaper middle option (about $0.20 a day, median 7 s).
  * All three made valid tool calls on the first try in those runs.
  */
-export const SHORTLIST: { id: string; name: string }[] = [
-  { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5" },
-  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash" },
-  { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol" },
+export const SHORTLIST: { id: string; name: string; provider: string }[] = [
+  { id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5", provider: "Anthropic" },
+  { id: "google/gemini-3.8-flash", name: "Gemini 3.8 Flash", provider: "Google" },
+  { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "OpenAI" },
 ];
 export const DEFAULT_MODEL = SHORTLIST[0]!.id;
 
 const REFRESH_AFTER_MS = 24 * 3_600_000;
 
-/** Fetches OpenRouter's model list into the cache when the cache is empty or a day old. */
+/**
+ * Fetches OpenRouter's model list into the cache when the cache is empty or a day old, or
+ * was made before names were kept (the picker needs them).
+ */
 export async function refreshModelsIfStale(
   db: Db,
   openrouter: OpenRouterClient,
@@ -40,7 +43,14 @@ export async function refreshModelsIfStale(
     .from(modelPrice)
     .orderBy(desc(modelPrice.fetchedAt))
     .limit(1);
-  if (newest && now.getTime() - newest.fetchedAt.getTime() < REFRESH_AFTER_MS) return;
+  if (newest && now.getTime() - newest.fetchedAt.getTime() < REFRESH_AFTER_MS) {
+    const [unnamed] = await db
+      .select({ id: modelPrice.modelId })
+      .from(modelPrice)
+      .where(and(isNull(modelPrice.name), eq(modelPrice.fetchedAt, newest.fetchedAt)))
+      .limit(1);
+    if (!unnamed) return;
+  }
 
   let models;
   try {
@@ -56,6 +66,8 @@ export async function refreshModelsIfStale(
       .values(
         models.slice(start, start + 200).map((model) => ({
           modelId: model.id,
+          name: model.name,
+          contextLength: model.contextLength,
           promptPrice: model.promptPrice,
           completionPrice: model.completionPrice,
           reasoningPrice: model.reasoningPrice,
@@ -67,6 +79,8 @@ export async function refreshModelsIfStale(
       .onConflictDoUpdate({
         target: modelPrice.modelId,
         set: {
+          name: sql.raw("excluded.name"),
+          contextLength: sql.raw("excluded.context_length"),
           promptPrice: sql.raw("excluded.prompt_price"),
           completionPrice: sql.raw("excluded.completion_price"),
           reasoningPrice: sql.raw("excluded.reasoning_price"),
@@ -103,4 +117,98 @@ export function estimateCostUsd(
     (promptTokens ?? 0) * Number(model.promptPrice) +
     (completionTokens ?? 0) * Number(model.completionPrice)
   );
+}
+
+/** One row of the model picker (`GET /api/models`). */
+export interface PickerModel {
+  id: string;
+  /** "Claude Sonnet 5.5": OpenRouter's name without the provider in front. */
+  name: string;
+  /** "Anthropic": from OpenRouter's name, or else the first part of the id. */
+  provider: string;
+  contextLength: number | null;
+  /** USD per million tokens. Null when OpenRouter gives no price. */
+  promptUsdPerMillion: number | null;
+  completionUsdPerMillion: number | null;
+  /** One of the three models Lull was tried with. */
+  recommended: boolean;
+}
+
+/** "0.000002" per token is 2 per million. Rounded, so 0.000000825 is 0.825 and not 0.8250000001. */
+function perMillion(price: string | null): number | null {
+  if (price === null) return null;
+  const value = Number(price) * 1_000_000;
+  return Number.isFinite(value) ? Math.round(value * 10_000) / 10_000 : null;
+}
+
+/** OpenRouter writes "Provider: Model". */
+function nameParts(id: string, name: string | null): { name: string; provider: string } {
+  const full = name?.trim() || id;
+  const colon = full.indexOf(": ");
+  if (colon > 0 && colon < full.length - 2) {
+    return { provider: full.slice(0, colon), name: full.slice(colon + 2) };
+  }
+  return { provider: id.includes("/") ? id.slice(0, id.indexOf("/")) : id, name: full };
+}
+
+/**
+ * The models the parent can choose: every model of the cache that can call tools, the
+ * recommended ones first (in the shortlist's order), then by name. `query` filters by what
+ * the parent typed: every word must be in the id, the name or the provider, in any case.
+ *
+ * Without a copy of OpenRouter's list the recommended models are still offered.
+ */
+export async function pickerModels(db: Db, query: string): Promise<PickerModel[]> {
+  const all = await db.select().from(modelPrice);
+  // The newest copy only: a model OpenRouter no longer lists stays in the table (the call
+  // log's prices), but it is not offered.
+  const newest = Math.max(...all.map((row) => row.fetchedAt.getTime()));
+  const rows = all.filter((row) => row.fetchedAt.getTime() === newest);
+  const cached = new Map(rows.map((row) => [row.modelId, row]));
+
+  const models: PickerModel[] = [];
+  for (const row of rows) {
+    // Null: a row from before tool support was kept. It is offered; the planner checks again.
+    if (row.supportsTools === false) continue;
+    const listed = SHORTLIST.find((model) => model.id === row.modelId);
+    const parts = nameParts(row.modelId, row.name);
+    models.push({
+      id: row.modelId,
+      name: listed?.name ?? parts.name,
+      provider: parts.provider,
+      contextLength: row.contextLength,
+      promptUsdPerMillion: perMillion(row.promptPrice),
+      completionUsdPerMillion: perMillion(row.completionPrice),
+      recommended: listed !== undefined,
+    });
+  }
+  for (const listed of SHORTLIST) {
+    if (cached.has(listed.id)) continue;
+    models.push({
+      id: listed.id,
+      name: listed.name,
+      provider: listed.provider,
+      contextLength: null,
+      promptUsdPerMillion: null,
+      completionUsdPerMillion: null,
+      recommended: true,
+    });
+  }
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const rank = (model: PickerModel) => {
+    const index = SHORTLIST.findIndex((listed) => listed.id === model.id);
+    return index === -1 ? SHORTLIST.length : index;
+  };
+  return models
+    .filter((model) => {
+      const text = `${model.id} ${model.name} ${model.provider}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        a.name.localeCompare(b.name, "en", { sensitivity: "base" }) ||
+        a.id.localeCompare(b.id),
+    );
 }

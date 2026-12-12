@@ -98,7 +98,8 @@ export async function settingsJson(
     ...(cached?.supportsTools === null || cached?.supportsTools === undefined
       ? {}
       : { toolSupport: cached.supportsTools }),
-    shortlist: SHORTLIST,
+    // The id and the name only, as before; `GET /api/models` has the full rows.
+    shortlist: SHORTLIST.map(({ id, name }) => ({ id, name })),
   };
 }
 
@@ -110,9 +111,18 @@ export async function patchSettings(
 ) {
   if (patch.model !== undefined) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
-    // Any OpenRouter model id is allowed (spec 5.2). A typo is not a model.
-    if ((await modelListKnown(db)) && !(await cachedModel(db, patch.model))) {
+    // Any OpenRouter model that can call tools is allowed (spec 5.2). A typo is not a model,
+    // and the planner cannot work with a model that has no tools.
+    const cached = await cachedModel(db, patch.model);
+    if ((await modelListKnown(db)) && !cached) {
       throw new HttpError(400, "unknown_model", "OpenRouter has no model with that id.");
+    }
+    if (cached?.supportsTools === false) {
+      throw new HttpError(
+        400,
+        "model_without_tools",
+        "This model cannot call tools, so Lull cannot plan with it. Choose another one.",
+      );
     }
   }
   await db
