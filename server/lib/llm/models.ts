@@ -197,8 +197,43 @@ function compareParts(a: (string | number)[], b: (string | number)[]): number {
   return a.length - b.length;
 }
 
-/** A variant of a model, like ":thinking" or ":free": never the nearest while a model is. */
-const isVariant = (id: string) => id.includes(":");
+/** The words of a model id's name, in order, without version numbers. */
+const idWords = (parts: (string | number)[]): string[] =>
+  parts.filter((part): part is string => typeof part === "string");
+
+const VARIANT_SUFFIXES = new Set([
+  "mini",
+  "lite",
+  "nano",
+  "beta",
+  "alpha",
+  "preview",
+  "exp",
+  "experimental",
+  "thinking",
+  "free",
+]);
+
+/**
+ * A variant of a model: a colon tag (`:thinking`, `:free`), a dash suffix for a smaller,
+ * preview or dated build (`-mini`, `-lite`, `-beta`, `-20261201`, `-2026-12-01`), or an
+ * extra dash suffix tacked onto the dropped model itself. Never the nearest while a plain
+ * model from the same provider is listed.
+ */
+function isVariant(id: string, wantedName: string): boolean {
+  if (id.includes(":")) return true;
+  const name = id.slice(id.indexOf("/") + 1).toLowerCase();
+  if (name.startsWith(`${wantedName}-`)) return true;
+  const wantedSegments = new Set(wantedName.split("-"));
+  return name
+    .split("-")
+    .slice(1)
+    .some(
+      (segment) =>
+        !wantedSegments.has(segment) &&
+        (VARIANT_SUFFIXES.has(segment) || /^\d{4,}$/.test(segment)),
+    );
+}
 
 /**
  * The model of a family that has not chosen one: the first recommended model that OpenRouter
@@ -207,9 +242,10 @@ const isVariant = (id: string) => id.includes(":");
  * When OpenRouter has dropped all three, the family still gets a model that can plan, until
  * the shortlist in the code is renewed: of the provider of a recommended model (in the
  * shortlist's order), the listed model with tools whose name is most like the recommended
- * one's (it shares the most words and numbers from the start), and of two that are as like,
+ * one's (it shares the most words from the start), and of two that are as like,
  * the later version ("claude-sonnet-5.10" before "claude-sonnet-5.6" for "claude-sonnet-5.5").
- * A variant (":thinking") comes after every model that is none. With no such provider left,
+ * Colon variants (":thinking") and dash suffixes ("-mini", "-lite", "-beta", dates) come
+ * after every plain model from the same provider. With no such provider left,
  * the first model of the picker. While nothing is known of
  * OpenRouter's list, or it has no model with tools, the first recommended model.
  */
@@ -233,17 +269,24 @@ export async function defaultModel(db: Db): Promise<string> {
 
   const all = (await offered()).map((row) => row.id);
   for (const entry of SHORTLIST) {
-    const provider = entry.id.slice(0, entry.id.indexOf("/") + 1);
-    const wanted = idParts(entry.id);
+    const slash = entry.id.indexOf("/");
+    const provider = entry.id.slice(0, slash + 1);
+    const wantedName = entry.id.slice(slash + 1).toLowerCase();
+    const wantedWords = idWords(idParts(entry.id));
     const [nearest] = all
       .filter((id) => id.startsWith(provider))
-      .map((id) => ({ id, parts: idParts(id) }))
+      .map((id) => {
+        const parts = idParts(id);
+        return { id, parts, words: idWords(parts), variant: isVariant(id, wantedName) };
+      })
       .sort(
         (a, b) =>
-          Number(isVariant(a.id)) - Number(isVariant(b.id)) ||
-          sharedParts(b.parts, wanted) - sharedParts(a.parts, wanted) ||
+          Number(a.variant) - Number(b.variant) ||
+          sharedParts(b.words, wantedWords) - sharedParts(a.words, wantedWords) ||
+          Math.abs(a.words.length - wantedWords.length) -
+            Math.abs(b.words.length - wantedWords.length) ||
           compareParts(b.parts, a.parts) ||
-          (a.id < b.id ? 1 : -1),
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
       );
     if (nearest) return nearest.id;
   }
