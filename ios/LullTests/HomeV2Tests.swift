@@ -101,15 +101,15 @@ import UserNotifications
     // MARK: The status line
 
     func testAsleepHeadlineProtectsBedtime() {
-        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10 to protect a 7:00 bedtime.")
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
     }
 
     func testAwakeHeadlineInTheWindowSaysWhenToPutHimDown() {
-        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .he)), "Put him down by 3:10 to keep bedtime at 7:00.")
+        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .he)), "Put him down by 3:10.")
     }
 
     func testAwakeHeadlineFarFromTheNapSaysWhenItIs() {
-        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55. Bedtime around 7:00.")
+        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
     }
 
     func testNoPlanNoHeadline() {
@@ -407,6 +407,28 @@ import UserNotifications
         XCTAssertEqual(HomeModel.durationCompact(46 * 60), "46m")
     }
 
+    // MARK: A nap's status never mentions bedtime
+
+    func testNapStatusLinesDoNotMentionBedtime() {
+        // awake, a nap next
+        XCTAssertEqual(awakeHome(now: t(13, 0)).headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
+        // awake, in the nap's window
+        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 3:10.")
+        // asleep in a nap
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10.")
+        for h in [awakeHome(now: t(13, 0)), awakeHome(now: t(14, 50)), asleepHome(now: t(11, 50))] {
+            XCTAssertFalse((h.headline(now: t(13, 0), calendar: cal) ?? "").localizedCaseInsensitiveContains("bedtime"))
+        }
+    }
+
+    func testTheBedtimeIsMentionedWhenItIsTheNextSleep() {
+        // after the last nap: bedtime is next
+        let nap = ev("n2", t(14, 55), t(15, 45))
+        let p = plan()
+        let before = HomeModel.make(events: [nap], plan: p, now: t(17, 0), calendar: cal)
+        XCTAssertEqual(before.headline(now: t(17, 0), calendar: cal), "Bedtime around 7:00.")
+    }
+
     // MARK: With last night in the log (review of the follow-ups)
 
     func yesterday(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: h, minute: m))! }
@@ -530,7 +552,7 @@ import UserNotifications
     func testChipAndHeadlineAgreeOnTheNapTime() {
         let h = awakeHome(now: t(13, 0))
         XCTAssertEqual(h.chip(now: t(13, 0), calendar: cal), "next nap about 2:55")
-        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal), "Next nap around 2:55. Bedtime around 7:00.")
+        XCTAssertEqual(h.headline(now: t(13, 0), calendar: cal), "Next nap around 2:55.")
     }
 
     func testBedtimeIsNotCalledANextNap() {
