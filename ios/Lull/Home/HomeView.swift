@@ -137,7 +137,7 @@ struct HomeView: View {
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
         if let d = store.visibleDecision(store.decision, now: now) {
-            DecisionBanner(decision: d, locked: store.sleepControlsLocked(now: now)) { if let follow = store.choose($0) { openDecision(follow) } }
+            DecisionBanner(decision: d, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) { if let follow = store.choose($0) { openDecision(follow) } }
         } else if let q = store.question, q.expiresAt > now {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
