@@ -691,20 +691,24 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
    ([`lib/llm/models.ts`](lib/llm/models.ts)), chosen from live runs of a full day with a
    real model on 10 December 2026. A recommended model that OpenRouter no longer lists with
    tools is skipped. If all three are gone such a family still gets a listed model with
-   tools: the one whose id is most like a recommended one's, from the same provider, or
-   else the first of the model picker. The server logs "recommended models are no longer
+   tools: the one whose name is most like a recommended one's, from the same provider (the
+   most words and numbers shared from the start; of two as like, the later version, with
+   5.10 after 5.6; a variant such as `:thinking` only when there is nothing else), or else
+   the first of the model picker. The server logs "recommended models are no longer
    offered by OpenRouter with tools" once with each daily copy of the list, so the shortlist
    in the code can be renewed. `PATCH /api/settings` answers `400 unknown_model` for an
    id OpenRouter does not have, or no longer lists, and `400 model_without_tools` for a model
    that cannot call tools; while the server has no copy of OpenRouter's list it accepts any
    id. The model the family already has is never refused, so it can be sent again together
-   with a reasoning level.
+   with a reasoning level. A family that has not picked a model and sends the default back
+   (onboarding does) has still not picked one: no model is saved, and it goes on following
+   the default.
    `toolSupport` comes from OpenRouter's model list, cached for a day; `false` (a choice made
    before the check, a model that lost its tools, or one OpenRouter has dropped) means the
    planner cannot work with this model. `modelListed` says whether OpenRouter lists the
    family's model now: `false` for a saved choice that was dropped since. Both are absent
    while the server has no copy of the list. `shortlist` leaves out a recommended model that
-   OpenRouter has dropped.
+   OpenRouter has dropped or lists without tools.
 4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
    `reasoning.effort` (`off` as `none`).
 5. Every model call is stored in `llm_call` without the key and without the messages: model,

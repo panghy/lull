@@ -112,7 +112,8 @@ export async function settingsJson(
           }
         : { toolSupport: false, modelListed: false }),
     // The id and the name only, as before; `GET /api/models` has the full rows. A recommended
-    // model that OpenRouter has dropped is left out: choosing it would be refused.
+    // model that OpenRouter has dropped, or lists without tools, is left out: choosing it
+    // would be refused.
     shortlist: SHORTLIST.filter((entry) => !dropped.includes(entry.id)).map(({ id, name }) => ({
       id,
       name,
@@ -128,7 +129,8 @@ export async function patchSettings(
 ) {
   // The model the family already has may be sent again (onboarding sends the model and the
   // reasoning level together), also when OpenRouter has dropped it or it has no tools.
-  const current = (await findFamily(db, familyId)).model ?? (await defaultModel(db));
+  const chosen = (await findFamily(db, familyId)).model;
+  const current = chosen ?? (await defaultModel(db));
   if (patch.model !== undefined && patch.model !== current) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
     // Any model OpenRouter lists now that can call tools is allowed (spec 5.2). A typo is not
@@ -145,13 +147,17 @@ export async function patchSettings(
       );
     }
   }
-  await db
-    .update(family)
-    .set({
-      ...(patch.model === undefined ? {} : { model: patch.model }),
-      ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
-    })
-    .where(eq(family.id, familyId));
+  // A family that has not chosen and sends the default back has still not chosen (onboarding
+  // sends the model it was shown): nothing is saved, so it goes on following the default
+  // when OpenRouter drops that model.
+  const followsDefault = chosen === null && patch.model === current;
+  const changes = {
+    ...(patch.model === undefined || followsDefault ? {} : { model: patch.model }),
+    ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
+  };
+  if (Object.keys(changes).length > 0) {
+    await db.update(family).set(changes).where(eq(family.id, familyId));
+  }
   return settingsJson(db, familyId, now);
 }
 
