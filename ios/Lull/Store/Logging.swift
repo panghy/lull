@@ -276,7 +276,7 @@ extension AppStore {
         let endedFeed: Bool = end == nil && (feed.map { $0.startedAt <= start } ?? false)
         if endedFeed { finishFeed(at: start) }
         let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
-        if endedFeed { lastSaved = SavedLine(text: "Feed ended at \(Fmt.clock(start, calendar: calendar)) when he fell asleep", eventIDs: [], at: now) }
+        if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(Fmt.clock(start, calendar: calendar), ref), eventIDs: [], at: now) }
         return e
     }
 

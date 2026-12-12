@@ -483,9 +483,11 @@ struct BabyDTO: Codable, Equatable, Hashable {
     var birthDate: String?
     var dueDate: String?
     var feedingTypes: [String]
+    /// "he", "she" or "they"; nil until chosen (the text then says "they").
+    var pronoun: String?
 
-    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String]) {
-        self.id = id; self.name = name; self.birthDate = birthDate; self.dueDate = dueDate; self.feedingTypes = feedingTypes
+    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String], pronoun: String? = nil) {
+        self.id = id; self.name = name; self.birthDate = birthDate; self.dueDate = dueDate; self.feedingTypes = feedingTypes; self.pronoun = pronoun
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -494,6 +496,7 @@ struct BabyDTO: Codable, Equatable, Hashable {
         birthDate = try c.decodeIfPresent(String.self, forKey: .birthDate)
         dueDate = try c.decodeIfPresent(String.self, forKey: .dueDate)
         feedingTypes = try c.decodeIfPresent([String].self, forKey: .feedingTypes) ?? []
+        pronoun = (try? c.decodeIfPresent(String.self, forKey: .pronoun)).flatMap { Pronoun(raw: $0) }?.rawValue
     }
 }
 
@@ -503,13 +506,15 @@ struct BabyFields: Encodable, Equatable {
     var birthDate: String
     var dueDate: String?
     var feedingTypes: [String]
+    var pronoun: Pronoun?
 
-    private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes }
+    private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes, pronoun }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(birthDate, forKey: .birthDate)
         // Null clears a due date saved earlier; the server's schema takes it.
         try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
+        try c.encodeIfPresent(pronoun, forKey: .pronoun)
     }
 }
 

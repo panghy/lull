@@ -49,7 +49,7 @@ struct HomeView: View {
                 Text(value).font(Theme.display(52, weight: .semibold)).foregroundStyle(Theme.text)
                     .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("stateTimer")
             } else {
-                Text("Log his first sleep or feed").font(Theme.ui(16)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                Text(HomeModel.firstLogLine(store.ref)).font(Theme.ui(16)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
             }
             if let chip = h.chip(now: now, calendar: store.calendar, approximate: stale) {
@@ -75,7 +75,26 @@ struct HomeView: View {
         }
     }
 
+    /// Once, for an account that has a baby but no pronoun yet.
+    @ViewBuilder private var pronounCard: some View {
+        if store.shouldAskPronoun {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Lull says \"they\" for now. Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                    Spacer()
+                    Button { store.dismissPronounCard() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44) }
+                        .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
+                }
+                PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard")
+                    .disabled(store.savingPronoun)
+            }
+            .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+            .accessibilityElement(children: .contain).accessibilityIdentifier("pronounCard")
+        }
+    }
+
     @ViewBuilder private func statusArea(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+        pronounCard
         if stale {
             // The model could not be reached: the times above are the last plan's.
             HStack(spacing: 10) {
@@ -112,7 +131,7 @@ struct HomeView: View {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
                 .id("\(q.id)-\(store.answerAttempt)")
-        } else if let headline = h.headline(now: now, calendar: store.calendar) ?? store.statusLine {
+        } else if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref) ?? store.statusLine {
             VStack(alignment: .leading, spacing: 4) {
                 Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("headline")
                 // the planner's own line, when it says more than the headline

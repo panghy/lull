@@ -93,6 +93,48 @@ final class AppStore {
     /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
     func afterSignIn(baby: BabyDTO?) {
         setOnboardingPending(baby != nil && baby?.name == nil)
+        if let baby { setBaby(baby) }
+    }
+
+    // MARK: The baby and the pronoun
+
+    /// The baby's profile as the server last said (sign-in, sync, a change here). Kept on the phone.
+    private(set) var baby: BabyDTO?
+    private var pronounCardDone = false
+    /// How text refers to the baby: the pronoun (they, until chosen) and the name.
+    var ref: BabyRef { BabyRef(baby: baby) }
+
+    /// Counts the changes made here. A pull that started before one must not put the old baby back.
+    private var babyEdits = 0
+    /// A change made on this phone: counted, so a pull already on its way cannot undo it.
+    func setBabyFromEdit(_ b: BabyDTO) { babyEdits += 1; setBaby(b) }
+    func setBaby(_ b: BabyDTO) {
+        guard b != baby else { return }
+        let pronounChanged = b.pronoun != baby?.pronoun
+        baby = b
+        saveBlob("baby", b)
+        if pronounChanged { onPronounChanged?() }
+    }
+    /// Set by the app: the notification buttons and the backup alerts say him, her or them.
+    var onPronounChanged: (() -> Void)?
+
+    /// A one-time card on Home for an account that has a baby but no pronoun (it came from before the choice existed).
+    var shouldAskPronoun: Bool { baby?.name != nil && baby?.pronoun == nil && !pronounCardDone }
+    func dismissPronounCard() { pronounCardDone = true; saveBlob("pronounCardDone", true) }
+
+    /// Saves the choice on the server; the card goes. A failure keeps the card and says so.
+    private(set) var savingPronoun = false
+    func choosePronoun(_ p: Pronoun) async {
+        guard !savingPronoun else { return }
+        savingPronoun = true; defer { savingPronoun = false }
+        let epoch = self.epoch
+        do {
+            let b = try await api.patchBaby(BabyPatch(pronoun: p))
+            guard epoch == self.epoch else { return }
+            setBabyFromEdit(b)
+            dismissPronounCard()
+        } catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: epoch) }
+        catch { lastError = "Could not save that. Try again." }
     }
 
     func finishOnboarding() { setOnboardingPending(false) }
@@ -126,6 +168,8 @@ final class AppStore {
         onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
         notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
         feedPauses = blob("feedPauses", [String: FeedPause].self) ?? [:]
+        baby = blob("baby", BabyDTO.self)
+        pronounCardDone = blob("pronounCardDone", Bool.self) ?? false
         plan = blob("plan", PlanDTO.self)
         basePlan = blob("basePlan", PlanDTO.self) ?? plan
         answered = blob("answered", [String].self) ?? []
@@ -771,6 +815,7 @@ final class AppStore {
         // A write that keeps failing does not stop the pull: events with a queued write keep their local copy.
         guard signedIn, epoch == myEpoch else { return }
         let seq = writeSeq
+        let editsAtStart = babyEdits
         do {
             var pageUpdate: PlanUpdate?
             var pending: Set<String> = []
@@ -791,6 +836,7 @@ final class AppStore {
                 try? context.save()
                 cursor = page.cursor; saveBlob("cursor", page.cursor)
                 pageUpdate = page.update ?? pageUpdate
+                if let b = page.baby, babyEdits == editsAtStart { setBaby(b) }   // not a page read before a change made here
                 if !page.hasMore || page.cursor == since { break }
             }
             reloadEvents()
@@ -1000,7 +1046,9 @@ final class AppStore {
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
-        feedPauses = [:]; lastSaved = nil
+        let hadPronoun = baby?.pronoun != nil
+        feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
+        if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
     }
 }

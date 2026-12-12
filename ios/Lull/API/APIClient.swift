@@ -64,6 +64,8 @@ protocol APIClient: AnyObject {
     func registerDevice(_ device: DeviceInfo) async throws
     /// `PATCH /api/baby`: name, birth date, due date, feeding types.
     func updateBaby(_ fields: BabyFields) async throws -> BabyDTO
+    /// A `PATCH /api/baby` that changes only the pronoun.
+    func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
@@ -172,6 +174,10 @@ final class HTTPAPIClient: APIClient {
     func registerDevice(_ device: DeviceInfo) async throws { _ = try await request("PATCH", "device", body: device) }
     func updateBaby(_ fields: BabyFields) async throws -> BabyDTO {
         let r: BabyResponse = try await send("PATCH", "baby", fields)
+        return r.baby
+    }
+    func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO {
+        let r: BabyResponse = try await send("PATCH", "baby", patch)
         return r.baby
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }

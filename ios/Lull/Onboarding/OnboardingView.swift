@@ -35,8 +35,12 @@ struct OnboardingView: View {
                         }
                     }
                     .padding(.horizontal, 24).padding(.bottom, 30)
+                    // A tap on plain page (text, empty space) closes the keyboard. A plain tap gesture, not a simultaneous one:
+                    // a field, picker, toggle, chip or button takes its own tap and this one does not fire.
+                    .contentShape(Rectangle())
+                    .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.immediately).scrollBounceBehavior(.always)   // a drag closes the keyboard, even on a short page
             }
         }
         .preferredColorScheme(.dark)
@@ -81,6 +85,25 @@ private struct ErrorLine: View {
     }
 }
 
+/// He / She / They: three chips, the same on the baby step, in Settings and on Home's card.
+struct PronounChips: View {
+    @Binding var selection: Pronoun?
+    var idPrefix: String
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(Pronoun.allCases) { p in
+                let on = selection == p
+                Button { selection = p } label: {
+                    Text(p.title).font(Theme.ui(15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
+            }
+        }
+    }
+}
+
 private struct Field<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
@@ -108,9 +131,16 @@ private struct PrimaryButton: View {
 private struct BabyStep: View {
     @Bindable var model: OnboardingModel
     private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
+    @FocusState private var nameFocused: Bool
+    private var ref: BabyRef { BabyRef(name: model.baby.name, pronoun: model.baby.pronoun ?? .they) }
     var body: some View {
-        StepTitle(title: "Tell me about him", subtitle: "A few facts, so the plan fits his age.")
-        Field { TextField("His name", text: $model.baby.name).textContentType(.givenName).accessibilityIdentifier("babyName") }
+        StepTitle(title: OnboardingText.tellMeAbout(ref), subtitle: OnboardingText.tellSubtitle(ref))
+        Field {
+            TextField(OnboardingText.nameField(BabyRef(name: nil, pronoun: model.baby.pronoun ?? .they)), text: $model.baby.name)
+                .textContentType(.givenName).focused($nameFocused).submitLabel(KeyboardPolicy.submitLabel(for: .babyName))
+                .onSubmit { nameFocused = false }.accessibilityIdentifier("babyName")
+        }
+        PronounChips(selection: $model.baby.pronoun, idPrefix: "pronoun")
         if model.baby.birthDateChosen {
             Field { DatePicker("Birth date", selection: $model.baby.birthDate, in: ...Date(), displayedComponents: .date).accessibilityIdentifier("birthDate") }
         } else {
@@ -121,14 +151,14 @@ private struct BabyStep: View {
         }
         Field {
             VStack(alignment: .leading, spacing: 10) {
-                Toggle("He was born early", isOn: $model.baby.hasDueDate).accessibilityIdentifier("hasDueDate")
+                Toggle(OnboardingText.bornEarly(ref), isOn: $model.baby.hasDueDate).accessibilityIdentifier("hasDueDate")
                 if model.baby.hasDueDate {
                     DatePicker("Due date", selection: $model.baby.dueDate, displayedComponents: .date).accessibilityIdentifier("dueDate")
-                    Text("Lull uses it for his corrected age.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    Text(OnboardingText.correctedAge(ref)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
             }
         }
-        Text("How is he fed?").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+        Text(OnboardingText.howFed(ref)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
         HStack(spacing: 10) {
             ForEach(feeding, id: \.0) { id, label in
                 let on = model.baby.feeding.contains(id)
@@ -162,6 +192,7 @@ private struct KeyStep: View {
         Text("or paste a key").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         Field {
             SecureField("Paste the key", text: $model.keyText).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(KeyboardPolicy.submitLabel(for: .key))
                 .accessibilityIdentifier("keyField")
         }
         Text("The key is kept on Lull's server, encrypted. It is never stored on this phone.")
@@ -240,7 +271,7 @@ private struct QuestionsStep: View {
                     PrimaryButton(title: "Continue without sending", id: "questionsSkip", filled: false) { model.skipAnswers() }
                 }
             } else {
-                StepTitle(title: "A few questions", subtitle: "Lull is thinking of questions for him…")
+                StepTitle(title: "A few questions", subtitle: OnboardingText.questionsFor(model.store.ref))
                 ProgressView().accessibilityIdentifier("questionsLoading")
                 PrimaryButton(title: "Skip for now", id: "questionsLoadingSkip", filled: false) { model.skipQuestionsWhileWaiting() }
             }
@@ -304,7 +335,7 @@ private struct BackfillStep: View {
                 Button("Done") { lineFocused = false }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
                     .accessibilityIdentifier("keyboardDone")
             }
-            Text("For example: he napped from 9:10 to 10:20.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            Text(OnboardingText.example(model.store.ref)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         } else {
             Text("You entered times, so the one-line box is off. Remove the naps or turn off last night to write a line instead.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         }
@@ -325,7 +356,7 @@ private struct PlanStep: View {
         VStack(alignment: .leading, spacing: 18) {
             switch model.planState {
             case .idle, .working:
-                StepTitle(title: "Making his first plan", subtitle: "This can take up to a minute.")
+                StepTitle(title: OnboardingText.firstPlan(model.store.ref), subtitle: "This can take up to a minute.")
                 ProgressView().accessibilityIdentifier("planWorking")
                 PrimaryButton(title: "Skip for now", id: "planSkip", filled: false) { model.skipPlanWhileWaiting() }
             case .ready:
@@ -334,7 +365,7 @@ private struct PlanStep: View {
                 Text("It changes as the day goes. Tell Lull what happens, and it keeps up.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                 PrimaryButton(title: "Continue", id: "planContinue") { model.step = .notifications }
             case .notReady:
-                StepTitle(title: "The plan is not ready yet", subtitle: "You can log his day now. The first plan shows on Home as soon as Lull can make it.")
+                StepTitle(title: "The plan is not ready yet", subtitle: OnboardingText.logDay(model.store.ref))
                     .accessibilityElement(children: .contain).accessibilityIdentifier("planNotReady")
                 PrimaryButton(title: "Try again", id: "planRetry", filled: false) { Task { await model.makePlan() } }
                 PrimaryButton(title: "Continue", id: "planContinue") { model.step = .notifications }
@@ -348,7 +379,7 @@ private struct NotificationsStep: View {
     @Bindable var model: OnboardingModel
     var body: some View {
         StepTitle(title: "Stay one step ahead")
-        Text("Lull can tell you when to put him down and when to wake him, also when the app is closed. Allow notifications to get those nudges.")
+        Text(OnboardingText.putDownAndWake(model.store.ref))
             .font(Theme.ui(17)).foregroundStyle(Theme.text).accessibilityIdentifier("notifReason")
         PrimaryButton(title: "Allow notifications", busy: model.busy, id: "notifAllow") { Task { model.busy = true; await model.finish(allowNotifications: true); model.busy = false } }
         PrimaryButton(title: "Not now", id: "notifLater", filled: false) { Task { await model.finish(allowNotifications: false) } }

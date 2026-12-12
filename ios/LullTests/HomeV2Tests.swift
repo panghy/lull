@@ -103,7 +103,7 @@ import UserNotifications
     }
 
     func testAwakeHeadlineInTheWindowSaysWhenToPutHimDown() {
-        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal), "Put him down by 3:10 to keep bedtime at 7:00.")
+        XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: nil, pronoun: .he)), "Put him down by 3:10 to keep bedtime at 7:00.")
     }
 
     func testAwakeHeadlineFarFromTheNapSaysWhenItIs() {

@@ -195,7 +195,7 @@ struct FeedEntry: View {
 
     @ViewBuilder private var bottle: some View {
         VStack(spacing: 14) {
-            amountBlock(title: unfinished ? "He drank" : "Amount", value: $ml, idPrefix: "ml")
+            amountBlock(title: unfinished ? LogText.drank(store.ref) : "Amount", value: $ml, idPrefix: "ml")
             HStack(spacing: 8) {
                 ForEach(BottleAmount.presets, id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
@@ -207,7 +207,7 @@ struct FeedEntry: View {
             }
             SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk")
             TimeSelector(label: "When", date: $start, now: { store.now }, id: "when")
-            Toggle("He didn't finish", isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
+            Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
                 .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
             if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
             BigAction(title: "Save", id: "bottle.save") {
@@ -392,9 +392,9 @@ struct AsleepConfirmSheet: View {
                 LocationChips(location: $confirm.location)
                 if let refused { Text(refused).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("confirm.refused") }
                 Spacer()
-                BigAction(title: "He's asleep", id: "confirm.asleep") {
+                BigAction(title: LogText.asleepButton(store.ref), id: "confirm.asleep") {
                     if store.confirm(confirm) != nil { Haptics.ok(); dismiss() }
-                    else { refused = store.home.openSleep != nil ? "He is already asleep (another phone logged it)." : "That time is inside a sleep you already logged." }
+                    else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
                 }
             }
             .padding(20).background(Backdrop())
@@ -418,7 +418,7 @@ struct AwakeConfirmSheet: View {
             VStack(spacing: 16) {
                 TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
                 Spacer()
-                BigAction(title: "He's awake", tint: Theme.sun, id: "confirm.awake") { Haptics.ok(); store.confirm(confirm); dismiss() }
+                BigAction(title: LogText.awakeButton(store.ref), tint: Theme.sun, id: "confirm.awake") { Haptics.ok(); store.confirm(confirm); dismiss() }
             }
             .padding(20).background(Backdrop())
             .navigationTitle("Awake").navigationBarTitleDisplayMode(.inline)

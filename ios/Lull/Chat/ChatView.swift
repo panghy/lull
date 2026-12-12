@@ -90,10 +90,10 @@ struct ChatView: View {
     private var chips: some View {
         HStack(spacing: 8) {
             if !store.statusActive("teething") {
-                Button { Task { await store.send("I think he's teething") } } label: { Text("Teething").chip() }.accessibilityIdentifier("chip.teething")
+                Button { Task { await store.send("I think \(store.ref.contraction) teething") } } label: { Text("Teething").chip() }.accessibilityIdentifier("chip.teething")
             }
             if !store.statusActive("unwell") {
-                Button { Task { await store.send("He seems unwell") } } label: { Text("Unwell").chip() }.accessibilityIdentifier("chip.unwell")
+                Button { Task { await store.send("\(store.ref.Subject) \(store.ref.pronoun == .they ? "seem" : "seems") unwell") } } label: { Text("Unwell").chip() }.accessibilityIdentifier("chip.unwell")
             }
             Spacer()
         }.padding(.horizontal).padding(.vertical, 6)

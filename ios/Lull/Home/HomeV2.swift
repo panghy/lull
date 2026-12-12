@@ -63,6 +63,9 @@ struct ZoneBarModel: Equatable {
 }
 
 extension HomeModel {
+    /// What the centre says when nothing is logged and there is no plan.
+    static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
+
     /// "46 min", "2 h 12 min", "3 h". No seconds.
     static func durationText(_ s: TimeInterval) -> String {
         let m = max(0, Int(s / 60))
@@ -124,7 +127,7 @@ extension HomeModel {
     }
 
     /// A specific status line from the plan, for example "Wake by 1:10 to protect a 7:00 bedtime."
-    func headline(now: Date, calendar: Calendar = .current) -> String? {
+    func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
         func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
         if isNight {
             let m = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
@@ -141,8 +144,9 @@ extension HomeModel {
             let g = next.gradient
             let inWindow = g?.cueFrom.map { now >= $0 } ?? false
             if inWindow, let down = g?.mustDownBy {
-                if let bed, bed.id != next.id { return "Put him down by \(clock(down)) to keep bedtime at \(clock(bed.likely))." }
-                return "Put him down by \(clock(down))."
+                let who = baby.nameOr(baby.object)
+                if let bed, bed.id != next.id { return "Put \(who) down by \(clock(down)) to keep bedtime at \(clock(bed.likely))." }
+                return "Put \(who) down by \(clock(down))."
             }
             // the same time the chip says: the ideal put-down time
             let at = clock(next.gradient?.idealDown ?? next.likely)

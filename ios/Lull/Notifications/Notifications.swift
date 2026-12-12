@@ -8,14 +8,14 @@ enum NudgeCategory {
 }
 
 enum NotificationSetup {
-    static func categories() -> Set<UNNotificationCategory> {
+    static func categories(baby: BabyRef = .they) -> Set<UNNotificationCategory> {
         func a(_ id: String, _ title: String) -> UNNotificationAction { UNNotificationAction(identifier: id, title: title, options: []) }
         return [
             UNNotificationCategory(identifier: NudgeCategory.wake,
-                                   actions: [a("WAKING_NOW", "Waking now"), a("TEN_MORE", "10 more min"), a("LET_SLEEP", "Let him sleep")],
+                                   actions: [a("WAKING_NOW", "Waking now"), a("TEN_MORE", "10 more min"), a("LET_SLEEP", "Let \(baby.object) sleep")],
                                    intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: NudgeCategory.putDown,
-                                   actions: [a("PUTTING_DOWN", "Putting down"), a("TEN_MORE", "10 more min"), a("NOT_TIRED", "He's not tired")],
+                                   actions: [a("PUTTING_DOWN", "Putting down"), a("TEN_MORE", "10 more min"), a("NOT_TIRED", "\(baby.Contraction) not tired")],
                                    intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: NudgeCategory.dreamFeed,
                                    actions: [a("FEEDING", "Feeding"), a("SKIP", "Skip")],
@@ -23,7 +23,7 @@ enum NotificationSetup {
         ]
     }
 
-    static func register() { UNUserNotificationCenter.current().setNotificationCategories(categories()) }
+    static func register(baby: BabyRef = .they) { UNUserNotificationCenter.current().setNotificationCategories(categories(baby: baby)) }
 
     static func requestPermission() async -> Bool {
         (try? await UNUserNotificationCenter.current()
@@ -57,6 +57,8 @@ final class LocalNudges {
     let center: NudgeCenter
     var nightModeEnabled: () -> Bool = { NightMode.isOn }
     var calendar = Calendar.current
+    /// How the alerts refer to the baby: him, her or them.
+    var baby: () -> BabyRef = { .they }
     /// Ids this object added and has not removed since. Removed by id, so nothing depends on the async read.
     private var scheduledIDs: Set<String> = []
     /// Bumped by every schedule and clear. A slower callback from an older call does nothing.
@@ -96,10 +98,10 @@ final class LocalNudges {
                 out.append(Point(id: "\(row.id).dream", date: row.likely, title: "Dream feed window", body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
             default:
                 let sleep = slept[row.id]
-                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: "Put him down now", body: "He is past the ideal window.", category: NudgeCategory.putDown, act: true)) }
+                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: "Put \(baby().alertWho) down now", body: "\(baby().alertIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
                 if sleep?.end != nil { continue }
-                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: "Wake him by \(Fmt.clock(d))", body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
-                if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: "Wake him now", body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
+                if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: "Wake \(baby().alertWho) by \(Fmt.clock(d))", body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
+                if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: "Wake \(baby().alertWho) now", body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
             }
         }
         return out.filter { $0.date > now }.sorted { $0.date < $1.date }
@@ -223,7 +225,7 @@ final class DeviceRegistrar {
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        NotificationSetup.register()
+        NotificationSetup.register(baby: AppEnvironment.shared.store.ref)
         UNUserNotificationCenter.current().delegate = self
         return true
     }

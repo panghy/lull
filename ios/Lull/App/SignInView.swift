@@ -14,7 +14,7 @@ struct SignInView: View {
             VStack(spacing: 24) {
                 Spacer()
                 Text("Lull").font(Theme.display(64, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("A calm plan for the rest of his day.").font(Theme.ui(17)).foregroundStyle(Theme.textDim)
+                Text("A calm plan for the rest of the day.").font(Theme.ui(17)).foregroundStyle(Theme.textDim)
                 Spacer()
                 SignInWithAppleButton(.signIn) { req in rawNonce = AppleSignIn.configure(req) } onCompletion: { result in
                     Task { await handle(result) }
