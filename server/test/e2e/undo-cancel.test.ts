@@ -7,11 +7,13 @@
  *   and triggers no second re-plan for the deletion itself.
  * - Deleting an older event that was already part of a plan still triggers a normal re-plan.
  */
-import { eq } from "drizzle-orm";
+import { eq, getTableName, type Table } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { chatMessage, event as eventTable, llmCall, plan as planTable, plannerState } from "@/lib/db/schema";
+import type { Db } from "@/lib/db/client";
+import { baby, chatMessage, event as eventTable, llmCall, plan as planTable, plannerState } from "@/lib/db/schema";
 import { onPlanSaved } from "@/lib/planner";
+import { claimCall, markPending } from "@/lib/planner/state";
 
 import { request, setupApi } from "../harness";
 import { calls, say } from "../openrouter-mock";
@@ -343,5 +345,207 @@ describe("undo cancels pending and in-flight planner turns", () => {
 
     expect((await ctx.db.select().from(planTable)).length).toBe(plansBefore);
     expect((await ctx.db.select().from(chatMessage)).length).toBe(chatBefore);
+  });
+
+  it("claimCall atomically returns the pending ids and pending_since it cleared", async () => {
+    await withPlan();
+    const [babyRow] = await ctx.db.select().from(baby);
+    const babyId = babyRow!.id;
+    const t1 = new Date(Date.parse(utc("11:00")) + 5_000);
+    const t2 = new Date(Date.parse(utc("11:00")) + 8_000);
+    const id1 = event("cue", at("11:00"), { kind: "yawning" }).id;
+    const id2 = event("cue", at("11:00"), { kind: "rubbing_eyes" }).id;
+
+    await markPending(ctx.db, babyId, [id1], t1);
+    await markPending(ctx.db, babyId, [id2], t2);
+
+    // Inside debounce window: claim fails and returns empty clearedPendingIds without clearing DB.
+    const blocked = await claimCall(ctx.db, babyId, t2, false);
+    expect(blocked).toEqual({
+      claimed: false,
+      clearedPendingIds: [],
+      clearedPendingSince: null,
+      previousLastCallAt: null,
+    });
+    expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toEqual([id1, id2]);
+
+    // Forced call with keepPending: claims, does not clear pending, returns empty cleared lists.
+    const kept = await claimCall(ctx.db, babyId, new Date(Date.parse(utc("11:00")) + 9_000), true, {
+      keepPending: true,
+    });
+    expect(kept).toEqual({
+      claimed: true,
+      clearedPendingIds: [],
+      clearedPendingSince: null,
+      previousLastCallAt: new Date(utc("11:00")),
+    });
+    expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toEqual([id1, id2]);
+
+    // Release lease and claim outside debounce window: atomically clears and returns [id1, id2] + t1.
+    await ctx.db.update(plannerState).set({ leaseUntil: null }).where(eq(plannerState.babyId, babyId));
+    const t3 = new Date(Date.parse(utc("11:00")) + 35_000);
+    const won = await claimCall(ctx.db, babyId, t3, false);
+    expect(won).toEqual({
+      claimed: true,
+      clearedPendingIds: [id1, id2],
+      clearedPendingSince: t1,
+      previousLastCallAt: new Date(Date.parse(utc("11:00")) + 9_000),
+    });
+    const [after] = await ctx.db.select().from(plannerState);
+    expect(after!.pendingEventIds).toEqual([]);
+    expect(after!.pendingSince).toBeNull();
+  });
+
+  it("restores an event marked pending right before claimCall when the claiming turn is cancelled", async () => {
+    const { token } = await withPlan();
+    const [babyRow] = await ctx.db.select().from(baby);
+    const babyId = babyRow!.id;
+
+    // Create a live cue in DB (not yet pending). Right as `planAfterEvents` is about to call
+    // `claimCall`, inject `markPending` for this cue — reproducing the race between an earlier
+    // `readState` and `claimCall`.
+    const lateCueAt = new Date(Date.parse(utc("11:00")) + 24_000);
+    const lateCue = event("cue", at("11:00"), { kind: "yawning" });
+    await ctx.db.insert(eventTable).values({
+      id: lateCue.id,
+      babyId,
+      type: "cue",
+      startAt: new Date(lateCue.startAt),
+      endAt: null,
+      payload: lateCue.payload,
+      source: "tap",
+      createdAt: lateCueAt,
+      updatedAt: lateCueAt,
+      deletedAt: null,
+      rev: 99,
+    });
+
+    let injected = false;
+    let txCount = 0;
+    const baseDb = ctx.db;
+    const raceDb = new Proxy(baseDb, {
+      get(target, key) {
+        if (key === "transaction") {
+          return async (cb: (tx: unknown) => Promise<unknown>, ...rest: unknown[]) => {
+            txCount += 1;
+            if (txCount >= 2 && !injected) {
+              injected = true;
+              await markPending(baseDb, babyId, [lateCue.id], lateCueAt);
+            }
+            return (target.transaction as (...a: unknown[]) => Promise<unknown>)(cb, ...rest);
+          };
+        }
+        if (key === "select") {
+          return (...args: unknown[]) => {
+            const builder = (target.select as (...a: unknown[]) => object)(...args);
+            return new Proxy(builder, {
+              get(inner, innerKey) {
+                if (innerKey !== "from") {
+                  const v = Reflect.get(inner, innerKey) as unknown;
+                  return typeof v === "function" ? v.bind(inner) : v;
+                }
+                return (table: Table) => {
+                  const res = (inner as { from: (t: Table) => object }).from(table);
+                  if (getTableName(table) === "planner_state" && !injected) {
+                    // Wrap `then` on the planner_state read so right AFTER `beforeClaim` finishes
+                    // (before `claimCall` runs), `lateCue` is marked pending.
+                    const wrap = (obj: object): object =>
+                      new Proxy(obj, {
+                        get(t, k) {
+                          if (k === "then") {
+                            const then = Reflect.get(t, k) as (...a: unknown[]) => unknown;
+                            return (onF?: (v: unknown) => unknown, onR?: (e: unknown) => unknown) =>
+                              then.call(
+                                t,
+                                async (val: unknown) => {
+                                  if (!injected) {
+                                    injected = true;
+                                    await markPending(baseDb, babyId, [lateCue.id], lateCueAt);
+                                  }
+                                  return onF ? onF(val) : val;
+                                },
+                                onR,
+                              );
+                          }
+                          const v = Reflect.get(t, k) as unknown;
+                          if (typeof v !== "function") return v;
+                          return (...a: unknown[]) => {
+                            const next = (v as (...x: unknown[]) => unknown).apply(t, a);
+                            return next && typeof next === "object" ? wrap(next) : next;
+                          };
+                        },
+                      });
+                    return wrap(res);
+                  }
+                  return res;
+                };
+              },
+            });
+          };
+        }
+        const v = Reflect.get(target, key) as unknown;
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as Db;
+
+    ctx.setNow(new Date(Date.parse(utc("11:00")) + 25_000).toISOString());
+    // Use a cue (not a sleep) so `planAfterEvents` does only one `readState` before `claimCall`
+    // (before the fix), letting `raceDb` inject `lateCue` right between `readState` and `claimCall`.
+    const cueA = event("cue", at("11:00"), { kind: "rubbing_eyes" });
+    ctx.useDeps({ db: raceDb });
+    try {
+      ctx.openrouter.script({
+        ...calls(plan(DAY("Should be discarded."), "Discarded."), reply("Discarded.")),
+        during: async () => {
+          ctx.useDeps({ db: baseDb });
+          ctx.setNow(new Date(Date.parse(utc("11:00")) + 27_000).toISOString());
+          await request("DELETE", `/api/events/${cueA.id}`, { token });
+        },
+      });
+      const pushed = await push(token, [cueA]);
+      expect(pushed.status).toBe(200);
+    } finally {
+      ctx.useDeps({ db: baseDb });
+    }
+
+    // Even if `lateCue` arrived right before `claimCall` (after any earlier readState),
+    // atomic `claimCall` captured it and `afterCancelledEventTurn` restored it.
+    const [afterCancel] = await baseDb.select().from(plannerState);
+    expect(afterCancel!.pendingEventIds).toEqual([lateCue.id]);
+    expect(afterCancel!.pendingSince?.getTime()).toBe(lateCueAt.getTime());
+  });
+
+  it("does not re-queue committed liveTriggerIds when a late delete already queued itself", async () => {
+    const { token, morning } = await withPlan();
+
+    // Outside debounce window: push an edit to older `morning` alongside a new `cue`.
+    // Right after commit (inside onPlanSaved), delete the older `morning` event. Because
+    // `morning` was updated (not created), DELETE queues `[morning.id]` itself and leaves
+    // `skippedDeletedIds` empty — scheduleLateUndoReplan must NOT also re-queue `cue.id`.
+    const pushAt = utc("11:10");
+    ctx.setNow(pushAt);
+    const cue = event("cue", at("11:10"), { kind: "yawning" });
+    const editedMorning = {
+      ...morning,
+      payload: { location: "contact" },
+      updatedAt: pushAt,
+    };
+
+    const unsub = onPlanSaved(async () => {
+      unsub();
+      ctx.setNow(new Date(Date.parse(pushAt) + 1_000).toISOString());
+      await request("DELETE", `/api/events/${morning.id}`, { token });
+    });
+
+    try {
+      ctx.openrouter.script(calls(plan(DAY("Committed with cue."), "Status."), reply("Done.")));
+      const res = await push(token, [editedMorning, cue]);
+      expect(res.status).toBe(200);
+    } finally {
+      unsub();
+    }
+
+    const [state] = await ctx.db.select().from(plannerState);
+    expect(state!.pendingEventIds).toEqual([morning.id]);
   });
 });

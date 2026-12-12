@@ -204,7 +204,7 @@ async function forcedReplan(
   // Claim first, then read the log: a turn that reads first could clear the mark of an event
   // that arrived in between, and that event would never be planned for.
   const babyRow = { id: ready.babyId };
-  const claimed = await claimCall(db, babyRow.id, now(), true);
+  const { claimed } = await claimCall(db, babyRow.id, now(), true);
   const turn = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, deviceId);
     const blocked = blocker(prepared, "update_plan");
@@ -500,22 +500,19 @@ async function afterCancelledEventTurn(
 
 /**
  * If an Undo aborted an active event turn after its commit-time check had already passed, the
- * Undo skipped its own re-plan expecting cancellation. Mark those deleted ids pending so the
- * committed plan is corrected on the next pending re-plan.
+ * Undo skipped its own re-plan expecting cancellation. Mark those skipped deleted ids pending
+ * so the committed plan is corrected on the next pending re-plan.
  */
 async function scheduleLateUndoReplan(
   familyId: string,
   babyId: string,
   aborted: boolean,
   skippedDeletedIds: string[],
-  fallbackIds: string[],
 ): Promise<void> {
-  if (!aborted) return;
-  const ids = skippedDeletedIds.length > 0 ? skippedDeletedIds : fallbackIds;
-  if (ids.length === 0) return;
+  if (!aborted || skippedDeletedIds.length === 0) return;
   const { db, defer, now } = getDeps();
   const at = now();
-  const dueAt = await markPending(db, babyId, ids, at);
+  const dueAt = await markPending(db, babyId, skippedDeletedIds, at);
   defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
 }
 
@@ -665,19 +662,19 @@ export async function planAfterEvents(
   const createdTriggerIds = effective
     .filter((change) => change.change === "created")
     .map((change) => change.event.id);
-  // Capture any pending batch that `claimCall` will clear, so a cancelled turn can restore it.
-  const beforeClaim = await readState(db, babyId);
-  const clearedPending = {
-    pendingIds: beforeClaim?.pendingEventIds ?? [],
-    pendingSince: beforeClaim?.pendingSince ?? null,
-    claimAt: now(),
-  };
-  const at = clearedPending.claimAt;
-  if (!(await claimCall(db, babyId, at, false))) {
+  // Claim first (atomically capturing any cleared pending batch), then read the plan and log.
+  const at = now();
+  const claim = await claimCall(db, babyId, at, false);
+  if (!claim.claimed) {
     const dueAt = await markPending(db, babyId, eventIds, at);
     defer(() => runPendingReplan(familyId), Math.max(0, dueAt.getTime() - at.getTime()));
     return;
   }
+  const clearedPending = {
+    pendingIds: claim.clearedPendingIds,
+    pendingSince: claim.clearedPendingSince,
+    claimAt: at,
+  };
   const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
   let abortedBeforeTurn = false;
   const activeResult = await withLease(babyId, true, () =>
@@ -706,7 +703,6 @@ export async function planAfterEvents(
     babyId,
     activeResult.aborted,
     activeResult.skippedDeletedIds,
-    liveTriggerIds,
   );
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
@@ -731,15 +727,9 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     return false;
   }
 
-  const previousLastCallMs = state.lastCallAt?.getTime() ?? null;
-  const pendingIds = new Set(state.pendingEventIds);
-  const clearedPending = {
-    pendingIds: [...pendingIds],
-    pendingSince: state.pendingSince,
-    claimAt: at,
-  };
-  // Claim first, then read the plan and log (see `forcedReplan` and `settleNight`).
-  if (!(await claimCall(db, babyId, at, false))) {
+  // Claim first (atomically capturing the cleared pending batch), then read the plan and log.
+  const claim = await claimCall(db, babyId, at, false);
+  if (!claim.claimed) {
     // A call is still running: look again when it must be over.
     const current = await readState(db, babyId);
     if (
@@ -751,6 +741,13 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     }
     return false;
   }
+  const previousLastCallMs = claim.previousLastCallAt?.getTime() ?? null;
+  const pendingIds = new Set(claim.clearedPendingIds);
+  const clearedPending = {
+    pendingIds: claim.clearedPendingIds,
+    pendingSince: claim.clearedPendingSince,
+    claimAt: at,
+  };
   let liveTriggerIds: string[] = [];
   let abortedBeforeTurn = false;
   let activeMeta: { aborted: boolean; skippedDeletedIds: string[] } = {
@@ -826,7 +823,6 @@ export async function runPendingReplan(familyId: string): Promise<boolean> {
     babyId,
     activeMeta.aborted,
     activeMeta.skippedDeletedIds,
-    liveTriggerIds,
   );
   return true;
 }
@@ -923,7 +919,7 @@ async function parentTurn(
   const ready = await readiness(familyId, deviceId);
   if (!ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
-  const claimed = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
+  const { claimed } = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, deviceId);
     if (prepared.key === undefined) throw needs.key();

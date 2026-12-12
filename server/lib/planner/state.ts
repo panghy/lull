@@ -25,14 +25,26 @@ export async function readState(db: Db | Tx, babyId: string): Promise<PlannerSta
   return row;
 }
 
+export interface ClaimResult {
+  claimed: boolean;
+  /** The `pending_event_ids` cleared by this claim (`[]` when not claimed or `keepPending`). */
+  clearedPendingIds: string[];
+  /** The `pending_since` cleared by this claim (`null` when not claimed or `keepPending`). */
+  clearedPendingSince: Date | null;
+  /** The `last_call_at` before this claim (`null` when not claimed or no prior call). */
+  previousLastCallAt: Date | null;
+}
+
 /**
  * Tries to start a planner call for a baby. It succeeds when no call is running and, unless
- * `force`, the last debounced call started more than 20 s ago. One statement, so two requests
- * at the same moment cannot both win.
+ * `force`, the last debounced call started more than 20 s ago. Runs in a single transaction
+ * locking the baby's `planner_state` row so two requests at the same moment cannot both win
+ * and the cleared pending batch is captured atomically.
  *
- * On success the pending mark is cleared: a re-plan sees every event stored so far. With
- * `keepPending` it stays: a chat or answers turn may leave the plan alone, and an event that
- * is waiting for its re-plan must still get it.
+ * On success the pending mark is cleared and the cleared `pending_event_ids` / `pending_since`
+ * are returned so a cancelled turn can restore any surviving events. With `keepPending` it
+ * stays: a chat or answers turn may leave the plan alone, and an event that is waiting for
+ * its re-plan must still get it.
  */
 export async function claimCall(
   db: Db,
@@ -40,7 +52,7 @@ export async function claimCall(
   now: Date,
   force: boolean,
   options: { keepPending?: boolean } = {},
-): Promise<boolean> {
+): Promise<ClaimResult> {
   const leaseUntil = new Date(now.getTime() + LEASE_MS);
   const windowStart = new Date(now.getTime() - DEBOUNCE_MS);
   const free = or(isNull(plannerState.leaseUntil), lte(plannerState.leaseUntil, now));
@@ -48,20 +60,44 @@ export async function claimCall(
     isNull(plannerState.lastCallAt),
     lte(plannerState.lastCallAt, windowStart),
   );
-  const claimed = await db
-    .insert(plannerState)
-    .values({ babyId, lastCallAt: now, leaseUntil })
-    .onConflictDoUpdate({
-      target: plannerState.babyId,
-      set: {
-        lastCallAt: now,
-        leaseUntil,
-        ...(options.keepPending ? {} : { pendingSince: null, pendingEventIds: [] }),
-      },
-      setWhere: force ? free : and(free, outsideWindow),
-    })
-    .returning({ babyId: plannerState.babyId });
-  return claimed.length > 0;
+  return db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({
+        pendingEventIds: plannerState.pendingEventIds,
+        pendingSince: plannerState.pendingSince,
+        lastCallAt: plannerState.lastCallAt,
+      })
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId))
+      .for("no key update");
+    const claimed = await tx
+      .insert(plannerState)
+      .values({ babyId, lastCallAt: now, leaseUntil })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          lastCallAt: now,
+          leaseUntil,
+          ...(options.keepPending ? {} : { pendingSince: null, pendingEventIds: [] }),
+        },
+        setWhere: force ? free : and(free, outsideWindow),
+      })
+      .returning({ babyId: plannerState.babyId });
+    if (claimed.length === 0) {
+      return {
+        claimed: false,
+        clearedPendingIds: [],
+        clearedPendingSince: null,
+        previousLastCallAt: null,
+      };
+    }
+    return {
+      claimed: true,
+      clearedPendingIds: options.keepPending ? [] : (before?.pendingEventIds ?? []),
+      clearedPendingSince: options.keepPending ? null : (before?.pendingSince ?? null),
+      previousLastCallAt: before?.lastCallAt ?? null,
+    };
+  });
 }
 
 export async function releaseCall(db: Db | Tx, babyId: string): Promise<void> {
