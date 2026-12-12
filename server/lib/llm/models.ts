@@ -3,7 +3,7 @@
  * support, prices) in the `model_price` table. The copy is refreshed at most once a day, when
  * someone opens Settings or the model picker, or the planner needs a price.
  */
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { modelPrice } from "../db/schema";
@@ -49,6 +49,21 @@ async function copyIsStale(db: Db | Tx, now: Date): Promise<boolean> {
     .where(and(isNull(modelPrice.name), eq(modelPrice.fetchedAt, newest)))
     .limit(1);
   return unnamed !== undefined;
+}
+
+/**
+ * Why a write failed, in a few words. The error of the database layer holds the whole
+ * statement with its hundreds of values; the cause under it says what went wrong.
+ */
+function causeOf(error: unknown): string {
+  const cause = (error as { cause?: unknown } | null)?.cause;
+  const message = String(
+    (cause as Error | undefined)?.message ?? (error as Error)?.message ?? error,
+  );
+  const firstLine = message.split("\n")[0]!;
+  return /^failed query:/i.test(firstLine)
+    ? "the database refused the write"
+    : firstLine.slice(0, 200);
 }
 
 /** The name of the lock of the one refresh that may write at a time (an advisory lock). */
@@ -116,10 +131,7 @@ export async function refreshModelsIfStale(
     });
   } catch (error) {
     // The copy that was there stays as it was, and the next call tries again.
-    console.warn(
-      "the copy of the OpenRouter model list could not be written",
-      (error as Error).message,
-    );
+    console.warn("the copy of the OpenRouter model list could not be written", causeOf(error));
   }
 }
 
@@ -143,6 +155,17 @@ export async function listedModel(db: Db, modelId: string): Promise<CachedModel 
     .where(and(eq(modelPrice.modelId, modelId), eq(modelPrice.fetchedAt, newest)))
     .limit(1);
   return row;
+}
+
+/** Of these model ids, the ones that are not in the newest copy of OpenRouter's list. */
+export async function droppedModels(db: Db, modelIds: string[]): Promise<string[]> {
+  const newest = await newestCopy(db);
+  if (!newest) return [];
+  const rows = await db
+    .select({ id: modelPrice.modelId })
+    .from(modelPrice)
+    .where(and(inArray(modelPrice.modelId, modelIds), eq(modelPrice.fetchedAt, newest)));
+  return modelIds.filter((id) => !rows.some((row) => row.id === id));
 }
 
 /** True when the cache holds OpenRouter's list, so a missing id means "no such model". */
