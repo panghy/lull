@@ -241,6 +241,20 @@ describe("the copy of OpenRouter's model list", () => {
       warn.mockRestore();
     });
 
+    it("is named once when two requests refresh at the same moment", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const models = list(5);
+
+      await Promise.all([
+        refreshModelsIfStale(db, openrouter(models), T0),
+        refreshModelsIfStale(db, openrouter(models), later(700)),
+      ]);
+
+      expect(logs(warn)).toHaveLength(1);
+      expect(logs(warn)[0]).toContain(ALL.join(", "));
+      warn.mockRestore();
+    });
+
     it("says nothing while all three are offered", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 

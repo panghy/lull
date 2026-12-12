@@ -342,6 +342,28 @@ describe("chat", () => {
     expect((await request("GET", "/api/chat")).status).toBe(401);
   });
 
+  it("summarizes with the model the family plans with, when the first recommended one is gone", async () => {
+    // Review of #26, N8: a family that never chose a model.
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.openrouter.models = ctx.openrouter.models.filter(
+      (model) => model.id !== "anthropic/claude-sonnet-5.5",
+    );
+    await ctx.advance(25 * 3_600_000);
+    await request("GET", "/api/settings", { token });
+    ctx.openrouter.respond = () => say("ok");
+    for (let i = 1; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
+      await ctx.advance(60_000);
+      await chat(token, `message ${i}`);
+    }
+    await ctx.runDeferred();
+
+    const compact = ctx.openrouter.chats.filter((call) =>
+      call.body.messages[0]!.content!.startsWith("Summarize"),
+    );
+    expect(compact.map((call) => call.body.model)).toEqual(["google/gemini-3.8-flash"]);
+  });
+
   it("folds old turns into a rolling summary and keeps the last 40 word for word", async () => {
     const session = await ctx.signInReady();
     const token = session.token;
