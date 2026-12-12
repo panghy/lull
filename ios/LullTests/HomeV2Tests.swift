@@ -727,4 +727,12 @@ import UserNotifications
         XCTAssertEqual(home(Gradient(cueFrom: t(17, 5), idealDown: t(17, 25), mustDownBy: t(17, 40))).headline(now: t(16, 0), calendar: cal), "Next nap around 5:25pm.")
         XCTAssertEqual(home(ideal, kind: PlanKind.bedtime).headline(now: t(16, 0), calendar: cal), "Bedtime around 5:25pm.")
     }
+
+    func testTheSpokenHeadlineReadsTildeAndUnitsAsWords() {
+        XCTAssertEqual(HomeModel.spoken("Next nap around 5:25pm for ~25 minutes."), "Next nap around 5:25pm for about 25 minutes.")
+        XCTAssertEqual(HomeModel.spoken("Next nap around 5:25pm for ~1 h 10 min."), "Next nap around 5:25pm for about 1 hour 10 minutes.")
+        XCTAssertEqual(HomeModel.spoken("Next nap around 2:55pm for ~2 h."), "Next nap around 2:55pm for about 2 hours.")
+        XCTAssertEqual(HomeModel.spoken("Put Arden down by 3:10pm."), "Put Arden down by 3:10pm.", "nothing to change")
+        XCTAssertEqual(HomeModel.spoken("Wake by 6:10pm."), "Wake by 6:10pm.")
+    }
 }

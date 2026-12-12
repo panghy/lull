@@ -26,7 +26,12 @@ final class AppStore {
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
     /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
-    var isPlanning: Bool { updating && !planNotRefreshed }
+    var isPlanning: Bool { foregroundPull || (updating && !planNotRefreshed) }
+    /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
+    /// until that pull fails. A push-driven pull is silent and does not set this.
+    private(set) var foregroundPull = false
+    /// "Plan not refreshed": the last pull failed and none is running now.
+    var planStaleShown: Bool { planNotRefreshed && !foregroundPull }
     /// True when the last sync failed: the plan on screen may be old.
     private(set) var planNotRefreshed = false
     private(set) var chatBusy = false
@@ -804,7 +809,9 @@ final class AppStore {
 
     /// Pull the server state. Events with a queued change keep their local version; otherwise the server wins.
     /// Concurrent callers share one pull.
-    func refresh() async {
+    func refresh(showPlanning: Bool = false) async {
+        if showPlanning { foregroundPull = true }
+        defer { if showPlanning { foregroundPull = false } }
         if let t = refreshTask { await t.value; return }
         let token = UUID()
         refreshToken = token
@@ -869,6 +876,13 @@ final class AppStore {
             Task { await self.refresh(); once.fire() }
             Task { try? await Task.sleep(for: .seconds(seconds)); once.fire() }
         }
+    }
+
+    /// A silent push arrived: one shared pull (events, plan and the Ask tab's messages).
+    /// True when the pull worked.
+    func handleSyncPush() async -> Bool {
+        await refresh(timeout: 20)
+        return !planNotRefreshed
     }
 
     func refreshChat() async {
@@ -948,6 +962,7 @@ final class AppStore {
         saveExtra()
     }
 
+    func markStaleForTesting() { setStale(true) }
     func setDecisionForTesting(_ d: DecisionDTO?) { decision = d }
 
     /// Logs the decision event and, for the actions that are also state changes, the sleep or feed (the notification buttons).

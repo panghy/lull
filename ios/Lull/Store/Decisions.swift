@@ -19,15 +19,17 @@ enum DecisionFollowUp: Equatable {
 
 /// A decision in plain words: the question and the answer the parent saw, or (for an older one) words made from its choice and prompt.
 enum DecisionText {
-    static let answers = ["waking_now": "Waking now", "ten_more": "10 more minutes", "let_sleep": "Let sleep", "putting_down": "Putting down",
+    /// The words of the banner's buttons and the notification buttons (the server's labels are the same); "Let <him> sleep" follows the pronoun.
+    static let answers = ["waking_now": "Wake now", "ten_more": "10 more minutes", "putting_down": "Putting down",
                           "not_tired": "Not tired", "feeding": "Feeding", "skip": "Skip"]
 
-    static func answer(choice: String) -> String {
-        answers[choice] ?? choice.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces).capitalizedFirst
+    static func answer(choice: String, baby: BabyRef = .they) -> String {
+        if choice == "let_sleep" { return "Let \(baby.object) sleep" }
+        return answers[choice] ?? choice.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces).capitalizedFirst
     }
-    static func answer(_ e: EventDTO) -> String {
+    static func answer(_ e: EventDTO, baby: BabyRef = .they) -> String {
         if let a = e.text("answer"), !a.isEmpty, !looksLikeAnId(a) { return a }
-        return answer(choice: e.text("choice") ?? "")
+        return answer(choice: e.text("choice") ?? "", baby: baby)
     }
 
     private enum Topic { case wake, putDown, feed, other }
@@ -83,7 +85,7 @@ private extension String {
 enum DecisionDetail {
     struct Line: Equatable { var label: String; var value: String }
     static func lines(for e: EventDTO, baby: BabyRef, now: Date) -> [Line] {
-        var out = [Line(label: "Question", value: DecisionText.question(e, baby: baby)), Line(label: "Answer", value: DecisionText.answer(e)),
+        var out = [Line(label: "Question", value: DecisionText.question(e, baby: baby)), Line(label: "Answer", value: DecisionText.answer(e, baby: baby)),
                    Line(label: "When", value: EventText.when(e, now: now))]
         switch e.source {
         case "tap": out.append(Line(label: "How", value: "In the app"))

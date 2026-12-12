@@ -39,7 +39,7 @@ struct HomeView: View {
                 let now = store.now
                 let h = store.home
                 let feed = store.feed
-                let stale = store.planNotRefreshed
+                let stale = store.planStaleShown
                 let metrics = RingMetrics(width: geo.size.width)
                 VStack(spacing: 0) {
                     // The page scrolls: the ring keeps one size whatever shows under it.
@@ -196,7 +196,7 @@ struct HomeView: View {
                 .id("\(q.id)-\(store.answerAttempt)")
         } else if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref) ?? store.statusLine {
             VStack(alignment: .leading, spacing: 4) {
-                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("headline")
+                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityLabel(HomeModel.spoken(headline)).accessibilityIdentifier("headline")
                 // the planner's own line, when it says more than the headline
                 if let line = store.statusLine, line != headline {
                     Text(line).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")

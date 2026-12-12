@@ -404,7 +404,7 @@ enum EventText {
         }
     }
 
-    static func detail(_ e: EventDTO) -> String {
+    static func detail(_ e: EventDTO, baby: BabyRef = .they) -> String {
         let p = e.payload
         switch e.type {
         case EventKind.bottle:
@@ -417,7 +417,7 @@ enum EventText {
             let level = (e.text("level") ?? "").capitalized
             let details = StirDetail.plainWords(e.payload["details"])
             return details.isEmpty ? level : [level, details].filter { !$0.isEmpty }.joined(separator: " · ")
-        case EventKind.decision: return DecisionText.answer(e)
+        case EventKind.decision: return DecisionText.answer(e, baby: baby)
         case EventKind.note: return e.text("text") ?? ""
         case EventKind.status: return (e.text("kind") ?? "").capitalized
         case EventKind.sleep: return (e.text("location") ?? "").capitalized

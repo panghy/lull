@@ -245,8 +245,9 @@ import SwiftData
         XCTAssertTrue(n.points(plan: p, events: [], now: t(12)).map(\.title).contains("Put them down now"))
         let actions = NotificationSetup.categories(baby: BabyRef(name: nil, pronoun: .she)).flatMap(\.actions).map(\.title)
         XCTAssertTrue(actions.contains("Let her sleep"))
-        XCTAssertTrue(actions.contains("She's not tired"))
-        XCTAssertTrue(NotificationSetup.categories(baby: BabyRef(name: nil, pronoun: .they)).flatMap(\.actions).map(\.title).contains("They're not tired"))
+        XCTAssertTrue(NotificationSetup.categories(baby: BabyRef(name: nil, pronoun: .they)).flatMap(\.actions).map(\.title).contains("Let them sleep"))
+        // the buttons read like the banner's, with no name or pronoun but "Let <object> sleep"
+        XCTAssertEqual(Set(actions), ["Wake now", "10 more minutes", "Let her sleep", "Putting down", "Not tired", "Feeding", "Skip"])
     }
 
     func testTheLogSheetAndTheSavedLineFollowThePronoun() throws {

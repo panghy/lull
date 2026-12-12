@@ -12,10 +12,10 @@ enum NotificationSetup {
         func a(_ id: String, _ title: String) -> UNNotificationAction { UNNotificationAction(identifier: id, title: title, options: []) }
         return [
             UNNotificationCategory(identifier: NudgeCategory.wake,
-                                   actions: [a("WAKING_NOW", "Waking now"), a("TEN_MORE", "10 more min"), a("LET_SLEEP", "Let \(baby.object) sleep")],
+                                   actions: [a("WAKING_NOW", "Wake now"), a("TEN_MORE", "10 more minutes"), a("LET_SLEEP", "Let \(baby.object) sleep")],
                                    intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: NudgeCategory.putDown,
-                                   actions: [a("PUTTING_DOWN", "Putting down"), a("TEN_MORE", "10 more min"), a("NOT_TIRED", "\(baby.Contraction) not tired")],
+                                   actions: [a("PUTTING_DOWN", "Putting down"), a("TEN_MORE", "10 more minutes"), a("NOT_TIRED", "Not tired")],
                                    intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: NudgeCategory.dreamFeed,
                                    actions: [a("FEEDING", "Feeding"), a("SKIP", "Skip")],
@@ -236,13 +236,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
-    /// A push while the app runs (for example the other parent logged something): pull so Home is current.
+    /// A push while the app runs (for example the other parent logged something, the silent 'sync' push): pull so Home and the Ask tab
+    /// are current. The app does not poll: this, the launch, the foreground and its own writes are what bring the other phone's changes.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()
         guard env.session.token != nil else { return .noData }
-        await env.store.refresh(timeout: 20)
-        return env.store.planNotRefreshed ? .failed : .newData
+        return await env.store.handleSyncPush() ? .newData : .failed
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
