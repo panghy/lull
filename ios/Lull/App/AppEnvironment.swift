@@ -52,6 +52,8 @@ final class AppEnvironment {
                                      question: env["LULL_QUESTION"] == "1", offline: env["LULL_OFFLINE"] == "1", hasKey: !firstRun,
                                      lastNight: env["LULL_LAST_NIGHT"] == "1", planNight: env["LULL_PLAN_NIGHT"])
             // LULL_MISSING_ROUTES=settings,onboarding,plan,chat: the proposed routes answer 404, like the server today.
+            // LULL_SLOW_PULL=<seconds>: every pull takes that long (the planning light shows while it runs).
+            if let d = Double(env["LULL_SLOW_PULL"] ?? "") { mock.onSnapshot = { try? await Task.sleep(for: .seconds(d)) } }
             mock.decisionIsPutDown = env["LULL_DECISION"] == "putdown"
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).
@@ -63,7 +65,7 @@ final class AppEnvironment {
             api = mock
         } else {
             let s = session
-            api = HTTPAPIClient(tokenProvider: { s.token })
+            api = HTTPAPIClient(tokenProvider: { s.token }, deviceProvider: { DeviceIdentity.shared.name })
         }
         registrar = DeviceRegistrar(api: api)
         if isMock {
@@ -77,6 +79,8 @@ final class AppEnvironment {
             connector = .system
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        // LULL_START_STALE=1: launch as if the last pull had failed (an old cached plan).
+        if isMock, env["LULL_START_STALE"] == "1" { store.markStaleForTesting() }
         // The mock build starts with nothing remembered, so each UI test starts from the same Log sheet.
         if isMock { store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.mock.\(UUID().uuidString)") ?? .standard) }
         let n = nudges, r = registrar
@@ -97,6 +101,7 @@ final class AppEnvironment {
     }
 
     func registerPush(token: Data) {
+        DeviceIdentity.shared.setPushToken(token)
         let hex = token.map { String(format: "%02x", $0) }.joined()
         let build = DeviceRegistrar.bundleBuild()
         let r = registrar

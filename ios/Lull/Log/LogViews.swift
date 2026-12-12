@@ -70,7 +70,7 @@ struct LogListView: View {
                                     Image(systemName: EventText.icon(e)).frame(width: 28).foregroundStyle(Theme.lavender)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(EventText.title(e, baby: store.ref)).font(Theme.ui(16, weight: .medium))
-                                        let d = EventText.detail(e)
+                                        let d = EventText.detail(e, baby: store.ref)
                                         if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
                                     }
                                     Spacer()

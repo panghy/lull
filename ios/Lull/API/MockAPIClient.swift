@@ -195,12 +195,12 @@ final class MockAPIClient: APIClient {
         if hasDecision && decisionIsPutDown {
             return DecisionDTO(id: "nap-3:must_down_by", text: "Arden is overdue for the nap. Put him down by 3:10.", actions: [
                 DecisionAction(id: "a1", label: "Putting down", choice: "putting_down"),
-                DecisionAction(id: "a2", label: "10 more min", choice: "ten_more"),
+                DecisionAction(id: "a2", label: "10 more minutes", choice: "ten_more"),
                 DecisionAction(id: "a3", label: "Not tired", choice: "not_tired")], deadline: nil)
         }
         return hasDecision ? DecisionDTO(id: "d1", text: "Wake him by 4:00 to protect bedtime.", actions: [
-            DecisionAction(id: "a1", label: "Waking now", choice: "waking_now"),
-            DecisionAction(id: "a2", label: "10 more min", choice: "ten_more"),
+            DecisionAction(id: "a1", label: "Wake now", choice: "waking_now"),
+            DecisionAction(id: "a2", label: "10 more minutes", choice: "ten_more"),
             DecisionAction(id: "a3", label: "Let him sleep", choice: "let_sleep")], deadline: nil) : nil
     }
     /// Items of the open set that were already answered (a partial answer leaves the others open).
@@ -394,6 +394,8 @@ final class MockAPIClient: APIClient {
         return nil
     }
 
+    /// Tests: the other parent's phone wrote to the chat.
+    func injectOtherPhone(message: ChatMessageDTO) { chat.append(message) }
     func chatHistory() async throws -> [ChatMessageDTO] {
         try check()
         chatHistoryCalls += 1

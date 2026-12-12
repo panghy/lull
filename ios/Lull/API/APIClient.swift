@@ -90,13 +90,15 @@ final class HTTPAPIClient: APIClient {
     let base: URL
     let session: URLSession
     let tokenProvider: () -> String?
+    /// `X-Lull-Device`: the APNs token, so the server does not send this device the silent push for its own write.
+    let deviceProvider: () -> String?
 
     /// "1.0 (42)": goes in the device block of the sign-in.
     let appBuild: String
 
     init(base: URL = URL(string: "https://lull.family/api")!, session: URLSession = .shared, tokenProvider: @escaping () -> String?,
-         appBuild: String = DeviceRegistrar.bundleBuild()) {
-        self.base = base; self.session = session; self.tokenProvider = tokenProvider; self.appBuild = appBuild
+         deviceProvider: @escaping () -> String? = { nil }, appBuild: String = DeviceRegistrar.bundleBuild()) {
+        self.base = base; self.session = session; self.tokenProvider = tokenProvider; self.deviceProvider = deviceProvider; self.appBuild = appBuild
     }
 
     /// A call that waits for a model (the first plan, the onboarding questions) can take a minute.
@@ -126,6 +128,7 @@ final class HTTPAPIClient: APIClient {
         req.httpMethod = method
         req.timeoutInterval = timeout
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -262,4 +265,13 @@ struct AnyEncodable: Encodable {
     let base: any Encodable
     init(_ b: any Encodable) { base = b }
     func encode(to encoder: Encoder) throws { try base.encode(to: encoder) }
+}
+
+/// What this device is called to the server: its APNs token, once it has one.
+final class DeviceIdentity: @unchecked Sendable {
+    static let shared = DeviceIdentity()
+    private let lock = NSLock()
+    private var token: String?
+    var name: String? { lock.withLock { token } }
+    func setPushToken(_ data: Data) { lock.withLock { token = data.map { String(format: "%02x", $0) }.joined() } }
 }

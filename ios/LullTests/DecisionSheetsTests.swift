@@ -115,8 +115,10 @@ import SwiftData
             return EventDTO(type: EventKind.decision, start: Date(), payload: p)
         }
         XCTAssertEqual(DecisionText.answer(e("ten_more", nil)), "10 more minutes")
-        XCTAssertEqual(DecisionText.answer(e("waking_now", nil)), "Waking now")
-        XCTAssertEqual(DecisionText.answer(e("let_sleep", nil)), "Let sleep")
+        XCTAssertEqual(DecisionText.answer(e("waking_now", nil)), "Wake now")
+        XCTAssertEqual(DecisionText.answer(e("let_sleep", nil), baby: baby), "Let him sleep")
+        XCTAssertEqual(DecisionText.answer(e("let_sleep", nil), baby: BabyRef(name: nil, pronoun: .she)), "Let her sleep")
+        XCTAssertEqual(DecisionText.answer(e("let_sleep", nil)), "Let them sleep")
         XCTAssertEqual(DecisionText.answer(e("putting_down", nil)), "Putting down")
         XCTAssertEqual(DecisionText.answer(e("not_tired", nil)), "Not tired")
         XCTAssertEqual(DecisionText.answer(e("feeding", nil)), "Feeding")

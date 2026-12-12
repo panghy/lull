@@ -132,6 +132,17 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
     }
 
+    @MainActor func testReturningWithAnOldPlanShowsThePlanningLightNotTheStaleMessageWhileItLoads() {
+        let app = launch(extra: ["LULL_START_STALE": "1", "LULL_SLOW_PULL": "4"])
+        XCTAssertTrue(app.descendants(matching: .any)["updating"].waitForExistence(timeout: 3), "the planning light while the first pull runs")
+        XCTAssertFalse(app.staticTexts["planStale"].exists, "no 'plan not refreshed' while it loads")
+        // then it settles: the light goes, and the pull worked, so there is no stale message either
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.descendants(matching: .any)["updating"].firstMatch)
+        waitForExpectations(timeout: 15)
+        XCTAssertFalse(app.staticTexts["planStale"].exists)
+    }
+
     @MainActor func testDecisionBannerAndSettings() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))

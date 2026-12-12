@@ -181,6 +181,15 @@ extension HomeModel {
     }
 
     /// A specific status line from the plan, for example "Wake by 1:10."
+    /// The headline as VoiceOver should say it: "~" is "about", "h" and "min" are hours and minutes.
+    static func spoken(_ headline: String) -> String {
+        var t = headline.replacingOccurrences(of: "~", with: "about ")
+        t = t.replacingOccurrences(of: #"\b1 h\b"#, with: "1 hour", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\b(\d+) h\b"#, with: "$1 hours", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\b(\d+) min\b(?!utes)"#, with: "$1 minutes", options: .regularExpression)
+        return t
+    }
+
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
         if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
