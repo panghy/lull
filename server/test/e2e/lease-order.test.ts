@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Db } from "@/lib/db/client";
 import { family, plannerState } from "@/lib/db/schema";
 
-import { setupApi } from "../harness";
+import { request, setupApi } from "../harness";
 import { calls, say } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -29,6 +29,7 @@ function recording(
     afterClaim?: () => Promise<void>;
     failPlanReadAfterClaim?: Error;
     failEveryPlanReadAfterClaim?: Error;
+    failTableReadAfterClaim?: { table: string; error: Error; once?: boolean };
     failMarkPendingAfterError?: Error;
   } = {},
 ): Db {
@@ -98,14 +99,22 @@ function recording(
               return (table: Table) => {
                 const name = getTableName(table);
                 log.push(`read ${name}`);
-                if (name === "plan" && claimed) {
-                  if (hooks.failEveryPlanReadAfterClaim) {
+                if (claimed) {
+                  if (name === "plan" && hooks.failEveryPlanReadAfterClaim) {
                     failedRead = true;
                     throw hooks.failEveryPlanReadAfterClaim;
                   }
-                  if (!failedRead && hooks.failPlanReadAfterClaim) {
+                  if (name === "plan" && !failedRead && hooks.failPlanReadAfterClaim) {
                     failedRead = true;
                     throw hooks.failPlanReadAfterClaim;
+                  }
+                  if (
+                    hooks.failTableReadAfterClaim &&
+                    name === hooks.failTableReadAfterClaim.table &&
+                    (!hooks.failTableReadAfterClaim.once || !failedRead)
+                  ) {
+                    failedRead = true;
+                    throw hooks.failTableReadAfterClaim.error;
                   }
                 }
                 return (inner as { from: (source: Table) => unknown }).from(table);
@@ -431,6 +440,114 @@ describe("a planner turn takes the lease before it reads the plan", () => {
             args.some((arg) => String(arg).includes("restore boom")),
           ),
         ).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("keeps GET /api/plan returning 200 and enforces the retry cap across app pulls", async () => {
+      // Re-review of #40: an app pull at replanAt must not answer 500 when a pending replan's
+      // prepare fails (e.g. model_price read), nor reset the retry cap across pulls.
+      const { token } = await withPlan();
+      const log: string[] = [];
+      ctx.useDeps({
+        db: recording(ctx.db, log, {
+          failTableReadAfterClaim: {
+            table: "model_price",
+            error: new Error("model_price down"),
+          },
+        }),
+      });
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        ctx.setNow(utc("11:01"));
+        const calledBefore = ctx.openrouter.chats.length;
+        const pushed = await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
+        expect(pushed.status).toBe(200);
+        expect(pushed.body.update.replanAt).toBeDefined();
+
+        // First pull at replanAt (+20 s) runs the one retry, catches prepare's error, returns
+        // 200 with the current plan, gives up, and clears the pending mark (no replanAt).
+        const start = Date.parse(utc("11:01"));
+        ctx.setNow(new Date(start + 20_000).toISOString());
+        const pull1 = await request("GET", "/api/plan", { token });
+        expect(pull1.status).toBe(200);
+        expect(pull1.body.plan.status).toBe("fresh");
+        expect(pull1.body.replanAt).toBeUndefined();
+
+        const [afterPull] = await ctx.db.select().from(plannerState);
+        expect(afterPull!.leaseUntil).toBeNull();
+        expect(afterPull!.pendingSince).toBeNull();
+        expect(afterPull!.pendingEventIds).toEqual([]);
+
+        // Further pulls every 20 s answer 200 with zero extra planner_state writes or claims.
+        const writesAfterCap = log.filter((entry) => entry === "write planner_state").length;
+        for (let i = 2; i <= 6; i += 1) {
+          ctx.setNow(new Date(start + i * 20_000).toISOString());
+          const pull = await request("GET", "/api/plan", { token });
+          expect(pull.status).toBe(200);
+          expect(pull.body.plan.status).toBe("fresh");
+          expect(pull.body.replanAt).toBeUndefined();
+        }
+        expect(log.filter((entry) => entry === "write planner_state").length).toBe(writesAfterCap);
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("resets the persisted failure count after a successful retry so later failures still retry", async () => {
+      const { token } = await withPlan();
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        // First transient failure: re-marks once, then succeeds on pull at +20 s.
+        ctx.useDeps({
+          db: recording(ctx.db, [], {
+            failTableReadAfterClaim: {
+              table: "model_price",
+              error: new Error("model_price blip 1"),
+              once: true,
+            },
+          }),
+        });
+        ctx.setNow(utc("11:01"));
+        const calledBefore = ctx.openrouter.chats.length;
+        const cue1 = event("cue", at("11:01"), { kind: "yawning" });
+        await push(token, [cue1]);
+
+        ctx.useDeps({ db: ctx.db });
+        ctx.openrouter.script(say("First retry ok."));
+        ctx.setNow(new Date(Date.parse(utc("11:01")) + 20_000).toISOString());
+        const pull1 = await request("GET", "/api/plan", { token });
+        expect(pull1.status).toBe(200);
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore + 1);
+
+        // Second transient failure later: must still get its one retry (counter was reset).
+        ctx.useDeps({
+          db: recording(ctx.db, [], {
+            failTableReadAfterClaim: {
+              table: "model_price",
+              error: new Error("model_price blip 2"),
+              once: true,
+            },
+          }),
+        });
+        ctx.setNow(utc("11:02"));
+        const cue2 = event("cue", at("11:02"), { kind: "eye_rubbing" });
+        await push(token, [cue2]);
+        const [afterSecondFail] = await ctx.db.select().from(plannerState);
+        expect(afterSecondFail!.pendingSince).not.toBeNull();
+        expect(afterSecondFail!.pendingEventIds).toContain(cue2.id);
+
+        ctx.useDeps({ db: ctx.db });
+        ctx.openrouter.script(say("Second retry ok."));
+        ctx.setNow(new Date(Date.parse(utc("11:02")) + 20_000).toISOString());
+        const pull2 = await request("GET", "/api/plan", { token });
+        expect(pull2.status).toBe(200);
+        expect(ctx.openrouter.chats).toHaveLength(calledBefore + 2);
+        expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain(
+          "Cue at 11:02: eye rubbing",
+        );
       } finally {
         errorSpy.mockRestore();
       }
