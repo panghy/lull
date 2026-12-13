@@ -745,6 +745,23 @@ describe("checkBounds for feed predictions", () => {
     );
     expect(tooFarAhead).toEqual([expect.stringMatching(/feed-far.*horizon/i)]);
 
+    // Past horizon is tightened to 3 h (not 24 h): 4 h ago is flagged, 2 h ago is allowed.
+    const tooFarPast = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        feed("feed-past", iso("06:45"), iso("07:00"), iso("07:15")),
+      ]),
+    );
+    expect(tooFarPast).toEqual([expect.stringMatching(/feed-past.*horizon/i)]);
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:00", "13:00"),
+          feed("feed-recent", iso("08:45"), iso("09:00"), iso("09:15")),
+        ]),
+      ),
+    ).toEqual([]);
+
     const unordered = checkBounds(
       base([
         nap("nap-2", "12:00", "13:00"),

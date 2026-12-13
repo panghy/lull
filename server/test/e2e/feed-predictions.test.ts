@@ -572,4 +572,66 @@ describe("planner feed predictions", () => {
       true,
     );
   });
+
+  it("drops offending feed rows after a retry instead of flagging the plan or exposing internal ids in note", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+
+    // Both initial call and bounds retry put feed-1 inside planned nap-2 (12:30..13:45) and
+    // feed-past 4 h in the past (outside the 3 h past horizon), alongside a valid feed-2.
+    const badPlan = [
+      feedRow("feed-past", at("06:45"), at("07:00"), at("07:15"), "Old morning feed.", {
+        method: "bottle",
+      }),
+      row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+      feedRow("feed-1", at("12:45"), at("13:00"), at("13:15"), "Mid-nap feed.", {
+        method: "bottle",
+        volumeMl: { min: 100, max: 130 },
+      }),
+      feedRow("feed-2", at("14:00"), at("14:15"), at("14:30"), "After midday nap.", {
+        method: "bottle",
+        volumeMl: { min: 100, max: 130 },
+      }),
+      row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+    ];
+
+    ctx.openrouter.script(
+      calls(
+        plan(badPlan),
+        gradient("nap-2", {
+          cueFrom: at("12:10"),
+          idealDown: at("12:30"),
+          mustDownBy: at("12:45"),
+          canWakeFrom: at("13:15"),
+          shouldWakeBy: at("13:45"),
+        }),
+      ),
+      calls(plan(badPlan), reply("Kept the schedule.")),
+    );
+
+    const res = await push(token, [morning]);
+    expect(res.status).toBe(200);
+    // Retry hint was sent once, then surviving feed-only violations were dropped instead of flagging.
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const retryPrompt = ctx.openrouter.chats[1]!.body.messages
+      .filter((m) => m.role === "user")
+      .map((m) => m.content ?? "")
+      .join("\n");
+    expect(retryPrompt).toContain("feed-1 falls inside planned nap nap-2");
+    expect(retryPrompt).toContain("feed-past is outside the plan horizon");
+
+    const saved = res.body.update.plan;
+    expect(saved.status).toBe("fresh");
+    expect(saved.note).toBeUndefined();
+    expect(saved.rows.map((r: { id: string }) => r.id)).toEqual([
+      "nap-2",
+      "feed-2",
+      "nap-3",
+      "bedtime",
+    ]);
+  });
 });
