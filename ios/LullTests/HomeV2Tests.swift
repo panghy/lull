@@ -220,7 +220,7 @@ import UserNotifications
         let sleep = EventDTO(id: "s1", type: EventKind.sleep, start: t(11, 4), end: nil, updatedAt: t(11, 4))
         let stir = EventDTO(id: "st", type: EventKind.stir, start: t(11, 46), end: t(11, 46), payload: ["level": "stirring"], updatedAt: t(11, 46))
         let h = HomeModel.make(events: [sleep, stir], plan: plan(), now: t(11, 50), calendar: cal)
-        XCTAssertEqual(h.phase, .stirring)
+        XCTAssertEqual(h.phase, .asleep, "a stir is a moment")
         XCTAssertEqual(h.centerLabel, "Asleep for", "never 'Stirring at'")
         XCTAssertEqual(h.centerValue(now: t(11, 50)), "46 min", "since 11:04, still counting")
     }
@@ -424,7 +424,7 @@ import UserNotifications
         let sleep = EventDTO(id: "s1", type: EventKind.sleep, start: t(11, 4), end: nil, payload: ["location": "crib"], updatedAt: t(11, 4))
         let stir = EventDTO(id: "st", type: EventKind.stir, start: t(11, 45), end: nil, updatedAt: t(11, 45))
         let h = HomeModel.make(events: [sleep, stir], plan: plan(), now: t(11, 50), calendar: cal)
-        XCTAssertEqual(h.phase, .stirring)
+        XCTAssertEqual(h.phase, .asleep, "a stir is a moment")
         XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake in 45 min, by 1:10pm.", "as asleep")
     }
 

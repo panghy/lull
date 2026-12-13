@@ -42,7 +42,7 @@ final class LullTests: XCTestCase {
         let s = EventDTO(type: EventKind.sleep, start: now.addingTimeInterval(-52 * 60))
         XCTAssertEqual(HomeModel.make(events: [s], plan: nil, now: now, calendar: cal).phase, .asleep)
         let stir = EventDTO(type: EventKind.stir, start: now.addingTimeInterval(-60), payload: ["level": "stirring"])
-        XCTAssertEqual(HomeModel.make(events: [s, stir], plan: nil, now: now, calendar: cal).phase, .stirring)
+        XCTAssertEqual(HomeModel.make(events: [s, stir], plan: nil, now: now, calendar: cal).phase, .asleep, "a stir is a moment")
     }
 
     @MainActor func testARunningFeedDoesNotChangeTheState() {

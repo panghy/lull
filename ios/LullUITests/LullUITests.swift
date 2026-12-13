@@ -404,6 +404,73 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["editOffered.value"].label, "\(start + 10) ml")
     }
 
+    // MARK: Back asleep, Night waking and Up for the day
+
+    /// A stir is a moment: Home stays asleep, the status card says "Stirred at 1:26 AM" with Back asleep, which logs the settle.
+    @MainActor func testAfterAStirBackAsleepLogsTheSettle() {
+        let app = launch(now: "2026-12-08T01:26", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        tap(app, "btn.stirring")
+        tap(app, "stir.log")
+        let line = app.staticTexts["nightLine"]
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        XCTAssertEqual(line.label, "Stirred at 1:26 AM")
+        XCTAssertTrue(app.buttons["btn.stirring"].exists && app.buttons["btn.awake"].exists, "still asleep: Stirring and the wake button")
+        tap(app, "backAsleep")
+        XCTAssertTrue(app.otherElements["card.settled"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["settled.log"].label, "Back asleep · 1:26 AM")
+        tap(app, "settled.log")
+        XCTAssertFalse(app.staticTexts["nightLine"].waitForExistence(timeout: 3), "back asleep: the line goes")
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.settled"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["logRow.settled"].label.contains("Back asleep"), app.buttons["logRow.settled"].label)
+    }
+
+    /// At 2:10 AM the wake button is Night waking: it ends the sleep, not the night.
+    @MainActor func testNightWakingEndsTheSleepNotTheNight() {
+        let app = launch(now: "2026-12-08T02:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        let wake = app.buttons["btn.awake"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 8))
+        XCTAssertEqual(wake.label, "Night waking")
+        wake.tap()
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("NIGHT WAKING · "), app.staticTexts["card.eyebrow"].label)
+        tap(app, "confirm.awake")
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5), "awake: Asleep and Feeding")
+        XCTAssertFalse(app.buttons["upForTheDay"].exists, "too early in the night for Up for the day")
+        tap(app, "tab.history")
+        XCTAssertFalse(app.buttons["logRow.day_start"].waitForExistence(timeout: 2), "the night goes on")
+    }
+
+    /// Awake late in the night: "Awake since …. Up for good?" with Up for the day, which ends the night.
+    @MainActor func testUpForTheDayFromTheStatusLineEndsTheNight() {
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open"])   // the night ended at 12:10 AM: awake since
+        let line = app.staticTexts["nightLine"]
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        XCTAssertTrue(line.label.hasSuffix("Up for good?"), line.label)
+        tap(app, "upForTheDay")
+        XCTAssertTrue(app.otherElements["card.dayStart"].waitForExistence(timeout: 5))
+        tap(app, "dayStart.log")
+        XCTAssertFalse(app.staticTexts["nightLine"].waitForExistence(timeout: 3))
+        tap(app, "tab.history")
+        let row = app.buttons["logRow.day_start"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Up for the day"), row.label)
+    }
+
+    /// Asleep late in the night, the wake button is Up for the day: it ends the sleep and the night.
+    @MainActor func testAsleepLateInTheNightTheButtonIsUpForTheDay() {
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        let wake = app.buttons["btn.awake"]
+        XCTAssertTrue(wake.waitForExistence(timeout: 8))
+        XCTAssertEqual(wake.label, "Up for the day")
+        wake.tap()
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("UP FOR THE DAY · "))
+        tap(app, "confirm.awake")
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.day_start"].waitForExistence(timeout: 5))
+    }
+
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")

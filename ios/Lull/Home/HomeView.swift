@@ -19,6 +19,9 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
+    /// Back asleep (after a stir) or Up for the day (awake late at night), from the status card's line.
+    @State private var nightCard: NightCardItem?
+    enum NightCardItem: String, Identifiable { case backAsleep, upForTheDay; var id: String { rawValue } }
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
     /// A sheet opened from the ring: an entry's editor, the list behind a "…" marker, or a sleep's card.
     @State private var ringSheet: RingSheet?
@@ -75,6 +78,12 @@ struct HomeView: View {
         }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
+        .sheet(item: $nightCard) { c in
+            switch c {
+            case .backAsleep: BackAsleepSheet(store: store).formSheet()
+            case .upForTheDay: UpForTheDaySheet(store: store).formSheet()
+            }
+        }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
@@ -437,10 +446,22 @@ struct HomeView: View {
                 if let line = store.visibleStatusLine, line != headline {
                     Text(line).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")
                 }
+                nightLine(h, now: now).padding(.top, 6)
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+        }
+    }
+
+    /// At night, under the status: "Stirred at 1:20 AM" with Back asleep, or "Awake since 4:55 AM. Up for good?" with Up for the day.
+    @ViewBuilder private func nightLine(_ h: HomeModel, now: Date) -> some View {
+        if let s = StirLine.make(events: store.events, now: now, calendar: store.calendar) {
+            NightLine(text: s.text, icon: "waveform", iconTint: Theme.sand, pill: "Back asleep", pillID: "backAsleep") { nightCard = .backAsleep }
+        } else if let up = UpLine.text(h, now: now, calendar: store.calendar) {
+            NightLine(text: up, icon: "moon.stars", iconTint: Theme.textDim, pill: "Up for the day", pillIcon: "sun.max.fill", pillID: "upForTheDay") {
+                nightCard = .upForTheDay
+            }
         }
     }
 
@@ -454,7 +475,10 @@ struct HomeView: View {
                     GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
                 case .asleep, .stirring:
                     GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
-                    GlassActionButton(title: "Awake", action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") { Haptics.tap(); openAwake() }
+                    // at night: Night waking, or Up for the day from 90 min before the morning window
+                    GlassActionButton(title: WakeKind.of(h, now: store.now).title, action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") {
+                        Haptics.tap(); openAwake()
+                    }
                 }
             }
         }

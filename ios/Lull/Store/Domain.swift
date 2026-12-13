@@ -106,13 +106,18 @@ struct HomeModel: Equatable {
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
 
-        let nightInfo = nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
+        var nightInfo = nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
+        // Up for the day ends the night at once, without waiting for the re-plan
+        if nightInfo.night, upForTheDay(live: live, sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar) {
+            nightInfo = (false, nightInfo.closeAt)
+        }
         let night = nightInfo.night
         if let s = openSleep {
             let stirEvent = live.filter { $0.type == EventKind.stir && $0.start >= s.start && $0.start <= now }.max(by: { $0.start < $1.start })
             let row = row(for: s, rows: rows)
             let after = rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id && $0.isSleep }
-            return HomeModel(phase: stirEvent != nil ? .stirring : .asleep, since: s.start, openSleep: s, openFeed: openFeed,
+            // a stir is a moment: Home stays asleep (the status card says "Stirred at …" with Back asleep)
+            return HomeModel(phase: .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
                              upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
                              stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil)
@@ -131,6 +136,16 @@ struct HomeModel: Equatable {
 
     /// Whether a sleep is the night's: it began before 5:00 in the morning, or from 75 minutes before the plan's bedtime row for
     /// this evening (or from 6:30 PM when the plan has none). A nap at 6:05 PM with the bedtime at 8:30 is a nap.
+    /// A `day_start` logged since the night began (and no sleep since it): the parent ended the night.
+    static func upForTheDay(live: [EventDTO], sleeps: [EventDTO], openSleep: EventDTO?, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        guard let d = live.filter({ $0.type == EventKind.dayStart && $0.start <= now }).max(by: { $0.start < $1.start }) else { return false }
+        let nightSleeps = sleeps.filter { $0.start <= now && ($0.id == plan?.night?.sleepEventId || isNightSleep($0, plan: plan, calendar: calendar)) }
+        guard let nightStart = nightSleeps.map(\.start).max() ?? plan?.night?.startedAt else { return now.timeIntervalSince(d.start) < 12 * 3600 }
+        // a sleep that began after it (the next evening's) is a new night
+        if let o = openSleep, o.start > d.start { return false }
+        return d.start > nightStart
+    }
+
     static func isNightSleep(_ s: EventDTO, plan: PlanDTO?, calendar: Calendar) -> Bool {
         let minutes = calendar.component(.hour, from: s.start) * 60 + calendar.component(.minute, from: s.start)
         if minutes < 5 * 60 { return true }
@@ -369,6 +384,8 @@ enum EventText {
         case EventKind.decision: DecisionText.question(e, baby: baby)
         case EventKind.note: "Note"
         case EventKind.status: "Status"
+        case EventKind.settled: "Back asleep"
+        case EventKind.dayStart: "Up for the day"
         default: e.type.capitalized
         }
     }
@@ -383,6 +400,8 @@ enum EventText {
         case EventKind.stir: "waveform"
         case EventKind.decision: "arrow.turn.down.right"
         case EventKind.note: "note.text"
+        case EventKind.settled: "moon.zzz"
+        case EventKind.dayStart: "sun.max.fill"
         default: "circle"
         }
     }
@@ -429,3 +448,66 @@ enum EventText {
     }
 }
 
+
+// MARK: Night waking, Up for the day and Back asleep
+
+/// The wake button while he is asleep: Awake by day; at night Night waking (it ends the sleep, never the night), and from 90 minutes
+/// before the morning window, Up for the day (it ends the sleep and the night; the day starts then and the model re-plans).
+enum WakeKind: Equatable {
+    case awake, nightWaking, upForTheDay
+    static let lateWindow: TimeInterval = 90 * 60
+
+    static func of(_ h: HomeModel, now: Date) -> WakeKind {
+        guard h.isNight else { return .awake }
+        if let close = h.nightCloseAt, now >= close.addingTimeInterval(-lateWindow) { return .upForTheDay }
+        return .nightWaking
+    }
+    var title: String {
+        switch self { case .awake: "Awake"; case .nightWaking: "Night waking"; case .upForTheDay: "Up for the day" }
+    }
+}
+
+/// Awake late at night (from 90 minutes before the morning window): "Awake since 4:55 AM. Up for good?", with an Up for the day pill.
+enum UpLine {
+    static func text(_ h: HomeModel, now: Date, calendar: Calendar) -> String? {
+        guard h.isNight, h.phase == .awake, h.sinceKnown, let close = h.nightCloseAt, now >= close.addingTimeInterval(-WakeKind.lateWindow) else { return nil }
+        return "Awake since \(Fmt.zoneClock(h.since, calendar: calendar).text). Up for good?"
+    }
+}
+
+/// After a stir in the open sleep: "Stirred at 1:20 AM" with a Back asleep pill. It goes once he is back asleep (`settled`), once
+/// something else is logged after the stir, after about an hour, or when he is awake.
+struct StirLine: Equatable {
+    var stirs: [Date]
+    var lastStir: Date { stirs.last! }
+    static let lasts: TimeInterval = 60 * 60
+
+    static func make(events: [EventDTO], now: Date, calendar: Calendar) -> StirLine? {
+        let live = events.filter { !$0.deleted && $0.start <= now }
+        guard let sleep = live.filter({ $0.type == EventKind.sleep && $0.end == nil }).max(by: { $0.start < $1.start }) else { return nil }
+        let after = live.filter { $0.start >= sleep.start && $0.id != sleep.id }.sorted { $0.start < $1.start }
+        // the stirs since the last settle
+        let lastSettle = after.last(where: { $0.type == EventKind.settled })?.start ?? sleep.start
+        let stirs = after.filter { $0.type == EventKind.stir && $0.start >= lastSettle }.map(\.start)
+        guard let last = stirs.last, now.timeIntervalSince(last) <= lasts else { return nil }
+        // another event since the last stir (a feed, a diaper, a settle): the line has done its job
+        if after.contains(where: { $0.start > last && ![EventKind.stir, EventKind.status, EventKind.decision].contains($0.type) }) { return nil }
+        return StirLine(stirs: stirs, calendar: calendar)
+    }
+
+    private let calendar: Calendar
+    init(stirs: [Date], calendar: Calendar) { self.stirs = stirs; self.calendar = calendar }
+    static func == (a: StirLine, b: StirLine) -> Bool { a.stirs == b.stirs }
+
+    /// "Stirred at 1:20 AM", "Stirred at 1:20 and 1:34 AM", "Stirred 3 times, last at 1:48 AM".
+    var text: String {
+        let last = Fmt.zoneClock(lastStir, calendar: calendar)
+        switch stirs.count {
+        case 1: return "Stirred at \(last.text)"
+        case 2:
+            let first = Fmt.zoneClock(stirs[0], calendar: calendar)
+            return "Stirred at \(first.suffix == last.suffix ? first.main : first.text) and \(last.text)"
+        default: return "Stirred \(stirs.count) times, last at \(last.text)"
+        }
+    }
+}
