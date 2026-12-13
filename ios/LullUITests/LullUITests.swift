@@ -360,9 +360,11 @@ final class LullUITests: XCTestCase {
         waitEnabled(app.buttons["btn.stirring"]); app.buttons["btn.stirring"].tap()
         XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("STIRRING · "))
-        // as tall as its content: well under half the screen on an iPhone 17 Pro
+        // as tall as its content: well under half the screen on an iPhone 17 Pro, and at most half on the shorter SE (667 pt, the
+        // same content)
         let stirCard = app.otherElements["card.stir"].frame, screen = app.windows.firstMatch.frame
-        XCTAssertLessThan(stirCard.height, screen.height * 0.45, "the Stirring card is \(stirCard.height) of \(screen.height)")
+        let share: CGFloat = screen.height >= 812 ? 0.45 : 0.5
+        XCTAssertLessThan(stirCard.height, screen.height * share, "the Stirring card is \(stirCard.height) of \(screen.height)")
         XCTAssertGreaterThan(stirCard.minY, screen.height * 0.5, "it rises from the bottom")
         closeCard(app)
         // Awake, the same card, in sun
@@ -396,7 +398,8 @@ final class LullUITests: XCTestCase {
         tap(app, "btn.asleep")
         let action = app.buttons["confirm.asleep"], window = app.windows.firstMatch.frame
         XCTAssertTrue(action.waitForExistence(timeout: 5))
-        XCTAssertLessThan(action.frame.maxY, window.maxY - 30, "above the home indicator: \(action.frame.maxY) of \(window.maxY)")
+        let clear = Self.bottomClearance(window)
+        XCTAssertLessThan(action.frame.maxY, window.maxY - clear, "above the home indicator: \(action.frame.maxY) of \(window.maxY)")
         tap(app, "confirm.asleep")
         let stirring = app.buttons["btn.stirring"]
         XCTAssertTrue(stirring.waitForExistence(timeout: 8))
@@ -407,8 +410,12 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 5))
         sleep(1)   // the sheet has settled
         XCTAssertGreaterThanOrEqual(chip.frame.height, 44, "a 44 pt tap target")
-        XCTAssertLessThan(app.buttons["stir.log"].frame.maxY, window.maxY - 30)
+        XCTAssertLessThan(app.buttons["stir.log"].frame.maxY, window.maxY - clear)
     }
+
+    /// How far a card's main action must stay above the screen's bottom edge: 30 pt, clear of the home indicator, on a phone that has
+    /// one (812 pt tall or more); the card's own 12 pt padding on one without (the SE, 667 pt tall, whose bottom inset is 0).
+    static func bottomClearance(_ window: CGRect) -> CGFloat { window.height >= 812 ? 30 : 12 }
 
     /// Feeding opens the same card: "FEEDING · h:mm", the fields scroll, Cancel and Log feed stay pinned; Log feed records every field.
     @MainActor func testTheFeedingCardIsTheSharedCardAndLogsEveryField() {
@@ -697,8 +704,10 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["decision.let_sleep"].exists)
         tap(app, "tab.settings")
         XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 5))
-        app.swipeUp()
-        XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
+        // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it
+        let cost = app.staticTexts["todayCost"], amount = app.staticTexts["$0.083"]
+        for _ in 0..<6 where !(cost.exists || amount.exists) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(cost.waitForExistence(timeout: 5) || amount.waitForExistence(timeout: 5))
     }
 
     // MARK: The model picker
