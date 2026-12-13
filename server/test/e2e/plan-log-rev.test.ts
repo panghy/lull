@@ -406,6 +406,43 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     const chatRes = await request("POST", "/api/chat", { token, body: { text: "Thanks!" } });
     expect(chatRes.status).toBe(200);
     expect(chatRes.body.update.plan.logRev).toBe(3);
+
+    // 4) Chat-logged sleep outside debounce (planMayChange: true, no update_plan) must NOT
+    //    advance logRev until the scheduled follow-up re-plan actually runs.
+    ctx.openrouter.script(calls(plan(DAY("After pending sleep.")), reply("Updated.")));
+    await ctx.advance(25_000);
+    const settled = await request("GET", "/api/plan", { token });
+    expect(settled.body.plan.logRev).toBe(4);
+    expect(settled.body.replanAt).toBeUndefined();
+
+    // Advance past the 20 s debounce window so pendingSince is null before the chat turn.
+    ctx.setNow(utc("11:35"));
+    ctx.openrouter.script(
+      calls(
+        tool("log_event", {
+          type: "sleep",
+          startAt: at("11:30"),
+          payload: { location: "crib" },
+        }),
+        reply("Logged that nap."),
+      ),
+    );
+    const chatSleep = await request("POST", "/api/chat", {
+      token,
+      body: { text: "He fell asleep at 11:30." },
+    });
+    expect(chatSleep.status).toBe(200);
+    expect(chatSleep.body.events[0].rev).toBe(5);
+    expect(chatSleep.body.update.plan.logRev).toBe(4);
+    expect(chatSleep.body.update.replanAt).toBeDefined();
+
+    // Once the follow-up re-plan runs, logRev catches up to the chat-logged sleep's rev.
+    ctx.openrouter.script(calls(plan(DAY("After chat sleep.")), reply("Planned.")));
+    await ctx.advance(25_000);
+    const afterChatSleep = await request("GET", "/api/plan", { token });
+    expect(afterChatSleep.status).toBe(200);
+    expect(afterChatSleep.body.plan.logRev).toBeGreaterThanOrEqual(5);
+    expect(afterChatSleep.body.replanAt).toBeUndefined();
   });
 
   it("never overclaims an unseen write committed between loadContext queries", async () => {

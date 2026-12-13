@@ -37,7 +37,46 @@ describe("GET /openrouter/callback", () => {
       expect(res.headers.get("location")).toBe("lull://openrouter?code=a%26b%3Dc&state=s%2Bt");
     });
 
-    it("serves the fallback page without redirecting when state or code is missing, oversized, duplicated, or error is set", async () => {
+    it("redirects allow-listed error codes with a valid state and normalizes unknown error text to denied", async () => {
+      delete process.env.OPENROUTER_LEGACY_SCHEME;
+
+      for (const code of [
+        "access_denied",
+        "invalid_request",
+        "unauthorized_client",
+        "unsupported_response_type",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+        "missing_code",
+        "denied",
+      ]) {
+        const res = await call(`?error=${code}&state=st1&evil=1`);
+        expect(res.status, code).toBe(302);
+        expect(res.headers.get("location"), code).toBe(`lull://openrouter?error=${code}&state=st1`);
+        expect(res.headers.get("cache-control"), code).toBe("no-store");
+        expect(res.headers.get("referrer-policy"), code).toBe("no-referrer");
+      }
+
+      // Even if code was also sent alongside error, error wins (never forwards code).
+      const both = await call("?code=abc123&state=xyz&error=access_denied");
+      expect(both.status).toBe(302);
+      expect(both.headers.get("location")).toBe("lull://openrouter?error=access_denied&state=xyz");
+
+      // Free text, markup, empty, or duplicated error values normalize to "denied".
+      for (const query of [
+        "?error=user+clicked+cancel&state=xyz",
+        "?error=%3Cscript%3Ealert(1)%3C%2Fscript%3E&state=xyz",
+        "?error=&state=xyz",
+        "?error=access_denied&error=server_error&state=xyz",
+      ]) {
+        const res = await call(query);
+        expect(res.status, query).toBe(302);
+        expect(res.headers.get("location"), query).toBe("lull://openrouter?error=denied&state=xyz");
+      }
+    });
+
+    it("serves the fallback page without redirecting when state or code is missing, oversized, or duplicated", async () => {
       delete process.env.OPENROUTER_LEGACY_SCHEME;
 
       const rejected = [
@@ -47,7 +86,9 @@ describe("GET /openrouter/callback", () => {
         "?code=&state=xyz",
         "?code=abc123&state=",
         "?error=access_denied",
-        "?code=abc123&state=xyz&error=access_denied",
+        "?error=access_denied&state=",
+        "?error=access_denied&state=a&state=b",
+        `?error=access_denied&state=${"s".repeat(2049)}`,
         `?code=${"a".repeat(2049)}&state=xyz`,
         `?code=abc123&state=${"s".repeat(2049)}`,
         "?code=a&code=b&state=xyz",
