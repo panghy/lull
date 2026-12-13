@@ -200,7 +200,7 @@ struct SettingsView: View {
         switch b {
         case .babies:
             // Each baby's he, she or they is in its card.
-            BabiesSection(store: store, card: $babyCard, adding: $addingBaby).listRowBackground(SettingsGlass.card)
+            BabiesSection(store: store, card: $babyCard, adding: $addingBaby).settingsCard()
         case .modelKey:
             Section {
                 if let s = model.settings {
@@ -247,7 +247,7 @@ struct SettingsView: View {
                 if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
             } header: { SettingsGlass.header("Model & key", id: "modelKey") }
-            .listRowBackground(SettingsGlass.card)
+            .settingsCard()
         case .notifications:
             Section {
                 switch notificationStatus {
@@ -268,7 +268,7 @@ struct SettingsView: View {
                 default: EmptyView()
                 }
             } header: { SettingsGlass.header("Notifications", id: "notifications") }
-            .listRowBackground(SettingsGlass.card)
+            .settingsCard()
         case .account:
             Section {
                 Button { end(deleteAccount: false) } label: { Text("Sign out").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
@@ -277,7 +277,7 @@ struct SettingsView: View {
             } header: { SettingsGlass.header("Account", id: "account") } footer: {
                 Text("Deleting removes every baby, plan, log and chat for everyone on this account.").accessibilityIdentifier("accountFootnote")
             }
-            .listRowBackground(SettingsGlass.card)
+            .settingsCard()
         }
     }
 
