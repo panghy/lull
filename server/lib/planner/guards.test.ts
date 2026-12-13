@@ -783,4 +783,42 @@ describe("checkBounds for feed predictions", () => {
     );
     expect(tooMany).toEqual([expect.stringMatching(/25.*24/)]);
   });
+
+  it("allows an overdue dueNow feed at now alongside an unstarted overdue nap, but flags dueNow during a started nap or far in the future", () => {
+    const overdueUnstartedNap = nap("nap-2", "11:45", "13:00");
+    expect(
+      checkBounds(
+        base([
+          overdueUnstartedNap,
+          feed("feed-1", iso("11:30"), iso("12:00"), iso("12:15"), { dueNow: true }),
+          nap("nap-3", "15:00", "16:00"),
+          bedtime("19:00"),
+        ]),
+      ),
+    ).toEqual([]);
+
+    const startedNap: PlanRow = { ...nap("nap-2", "11:45", "13:00"), sleepEventId: "s-open" };
+    expect(
+      checkBounds({
+        ...base([
+          startedNap,
+          feed("feed-1", iso("11:30"), iso("12:00"), iso("12:15"), { dueNow: true }),
+          nap("nap-3", "15:00", "16:00"),
+          bedtime("19:00"),
+        ]),
+        openSleepId: "s-open",
+      }),
+    ).toEqual([expect.stringMatching(/feed-1.*nap-2/i)]);
+
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:15", "13:15"),
+          feed("feed-future", iso("13:45"), iso("14:00"), iso("14:15"), { dueNow: true }),
+        ]),
+      ),
+    ).toEqual([expect.stringMatching(/feed-future.*dueNow/i)]);
+
+    expect(findInternalLeak("Feed row has dueNow set.")).toBe("dueNow");
+  });
 });

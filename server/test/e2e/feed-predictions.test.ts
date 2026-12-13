@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { nudge } from "@/lib/db/schema";
+import { replan } from "@/lib/planner";
 import { systemPrompt } from "@/lib/planner/prompt";
 
 import { request, setupApi } from "../harness";
@@ -374,5 +375,193 @@ describe("planner feed predictions", () => {
     expect(manual.status).toBe(200);
     expect(manual.body.plan.status).toBe("fresh");
     expect(manual.body.plan.rows).toHaveLength(15);
+  });
+
+  it("keeps an overdue feed at now across log, nudge, and morning re-plans, and clears it when a feed is logged or dropped by the planner", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    const familyId = session.family.id as string;
+    const babyId = session.baby.id as string;
+
+    // 10:00: morning feed at 09:00, plan predicts feed-1 around 12:00 (11:45..12:15).
+    ctx.setNow(utc("10:00"));
+    const morningFeed = event("feed_bottle", at("09:00"), { milk: "formula", takenMl: 120 });
+    const nap1 = event("sleep", at("08:30"), { location: "crib" }, at("09:45"));
+
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-1", at("11:45"), at("12:00"), at("12:15"), "Usually feeds every 3 hours.", {
+            method: "bottle",
+            volumeMl: { min: 110, max: 130 },
+          }),
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow("feed-2", at("14:45"), at("15:00"), at("15:15"), "Afternoon bottle.", {
+            method: "bottle",
+            volumeMl: { min: 110, max: 130 },
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          cueFrom: at("12:10"),
+          idealDown: at("12:30"),
+          mustDownBy: at("12:45"),
+          canWakeFrom: at("13:15"),
+          shouldWakeBy: at("13:45"),
+        }),
+        reply("Planned."),
+      ),
+    );
+    const initial = await push(token, [nap1, morningFeed]);
+    expect(initial.status).toBe(200);
+    expect(
+      initial.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1")?.dueNow,
+    ).toBeUndefined();
+
+    // 12:35: feed-1's window passed with nothing logged. A diaper log runs a re-plan where
+    // the model leaves the plan untouched -> server keeps feed-1 at now with dueNow: true.
+    ctx.setNow(utc("12:35"));
+    ctx.openrouter.script(calls(reply("Logged the wet diaper.")));
+    const afterDiaper = await push(token, [event("diaper", at("12:34"), { kind: "wet" })]);
+    expect(afterDiaper.status).toBe(200);
+    expect(
+      afterDiaper.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1"),
+    ).toMatchObject({
+      kind: "feed",
+      earliest: utc("11:45"),
+      likely: utc("12:35"),
+      latest: utc("12:35"),
+      dueNow: true,
+    });
+
+    // 12:45: a hard_limit nudge re-plan runs while still no feed is logged -> keeps feed-1 at now.
+    ctx.setNow(utc("12:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-1", at("11:45"), at("12:45"), at("13:00"), "Due for a bottle now.", {
+            method: "bottle",
+            volumeMl: { min: 110, max: 130 },
+            dueNow: true,
+          }),
+          row("nap-2", "nap", at("12:30"), at("12:45"), at("13:00"), "Midday nap."),
+          feedRow("feed-2", at("15:15"), at("15:30"), at("15:45"), "Afternoon bottle.", {
+            method: "bottle",
+            volumeMl: { min: 110, max: 130 },
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Still due for a bottle and nap."),
+      ),
+    );
+    const afterNudge = await replan(
+      familyId,
+      { kind: "hard_limit", rowId: "nap-2", point: "must_down_by", at: utc("12:45") },
+      babyId,
+    );
+    expect(afterNudge.outcome).toBe("fresh");
+    expect(afterNudge.plan?.rows.find((r) => r.id === "feed-1")).toMatchObject({
+      likely: utc("12:45"),
+      dueNow: true,
+    });
+
+    // 12:50: a bottle feed is logged; even if the model replies without calling update_plan,
+    // the overdue feed-1 is cleared automatically.
+    ctx.setNow(utc("12:50"));
+    ctx.openrouter.script(calls(reply("Logged the bottle.")));
+    const afterFeed = await push(token, [
+      event("feed_bottle", at("12:49"), { milk: "formula", takenMl: 125 }),
+    ]);
+    expect(afterFeed.status).toBe(200);
+    expect(
+      afterFeed.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1"),
+    ).toBeUndefined();
+    expect(
+      afterFeed.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-2")?.dueNow,
+    ).toBeUndefined();
+
+    // Morning re-plan: if an overdue feed exists and the model leaves the plan unchanged,
+    // it stays dueNow; if the model calls update_plan omitting it, it stays omitted.
+    ctx.setNow(utc("16:00"));
+    ctx.openrouter.script(calls(reply("Good morning.")));
+    const morningKeep = await replan(familyId, { kind: "morning" }, babyId);
+    expect(morningKeep.plan?.rows.find((r) => r.id === "feed-2")).toMatchObject({
+      likely: utc("16:00"),
+      dueNow: true,
+    });
+
+    ctx.setNow(utc("16:10"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "Short catnap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("No more feeds needed before bedtime."),
+      ),
+    );
+    const morningDrop = await replan(familyId, { kind: "morning" }, babyId);
+    expect(morningDrop.outcome).toBe("fresh");
+    expect(morningDrop.plan?.rows.find((r) => r.id === "feed-2")).toBeUndefined();
+  });
+
+  it("refuses dueNow on non-feed rows or feeds far in the future", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap.", {
+            dueNow: true,
+          }),
+        ]),
+      ),
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Fixed."),
+      ),
+    );
+    const first = await push(token, [morning]);
+    expect(first.status).toBe(200);
+
+    ctx.setNow(utc("11:05"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow("feed-1", at("13:45"), at("14:00"), at("14:15"), "Future feed.", {
+            dueNow: true,
+          }),
+        ]),
+      ),
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow("feed-1", at("13:45"), at("14:00"), at("14:15"), "Future feed."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Fixed."),
+      ),
+    );
+    const second = await push(token, [event("cue", at("11:04"), { kind: "yawning" })]);
+    expect(second.status).toBe(200);
+
+    const toolMessages = ctx.openrouter.chats.flatMap((c) =>
+      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+    );
+    expect(toolMessages.some((m) => m.includes("only a feed row may set dueNow"))).toBe(true);
+    expect(toolMessages.some((m) => m.includes("dueNow feed must have likely at or near now"))).toBe(
+      true,
+    );
   });
 });

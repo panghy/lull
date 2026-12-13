@@ -183,9 +183,19 @@ describe("tool arguments", () => {
     ).toBe(true);
     expect(
       ok("update_plan", {
-        rows: [{ ...row, id: "feed-n1", kind: "feed", method: "breast", why: "Usual night feed." }],
+        rows: [
+          {
+            ...row,
+            id: "feed-n1",
+            kind: "feed",
+            method: "breast",
+            dueNow: true,
+            why: "Usual night feed.",
+          },
+        ],
       }),
     ).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "feed", dueNow: "yes" }] })).toBe(false);
     expect(ok("update_plan", { rows: [] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, extra: 1 }] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, id: "Nap 1" }] })).toBe(false);
