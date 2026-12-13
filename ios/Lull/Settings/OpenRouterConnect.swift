@@ -86,7 +86,7 @@ struct OpenRouterConnector {
     static func code(from url: URL, state: String) throws -> String {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               // compared as written (percent-encoded), so /openrouter%2Fcallback or lull%2Efamily is not taken for the real thing
-              c.scheme?.lowercased() == "https", c.percentEncodedHost?.lowercased() == callback.host, c.port == nil,
+              c.scheme?.lowercased() == "https", c.encodedHost?.lowercased() == callback.host, c.port == nil,
               c.percentEncodedUser == nil, c.percentEncodedPassword == nil,
               c.percentEncodedPath == callback.path || c.percentEncodedPath == callback.path + "/" else { throw OpenRouterConnectError.denied }
         let items = c.queryItems ?? []
