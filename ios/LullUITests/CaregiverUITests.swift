@@ -126,7 +126,9 @@ final class CaregiverUITests: XCTestCase {
 extension CaregiverUITests {
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
     @MainActor func testShots() throws {
-        let dir = try XCTUnwrap(ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }, "LULL_SHOT_DIR not set")
+        let shotDir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let dir = shotDir!
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
