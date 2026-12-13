@@ -176,7 +176,12 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       });
       continue;
     }
-    if (likely < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
+    // dueNow rows retain their first-promotion `likely` to avoid churn across turns, so they are
+    // governed by syncOverdueFeeds' 6 h overdue rule rather than the 3 h past horizon.
+    if (
+      (!row.dueNow && likely < nowMs - FEED_HORIZON_BACK_MS) ||
+      earliest > nowMs + FEED_HORIZON_AHEAD_MS
+    ) {
       feedProblems.push({
         rowId: row.id,
         problem: `${row.id} is outside the plan horizon.`,
