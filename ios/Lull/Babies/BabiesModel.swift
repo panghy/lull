@@ -2,8 +2,8 @@ import SwiftUI
 
 /// How a baby reads in a row, a chip or a card: the initial, the colour, the age and the pronoun.
 enum BabyLook {
-    /// One per possible baby (a family has up to 8), the same on every phone: picked by the baby's place in the family's
-    /// list, oldest first.
+    /// One per possible baby (a family has up to 8), the same on every phone: picked by the baby's colour slot from the server,
+    /// which does not shift when a sibling is removed (by its place in the family's list, oldest first, from an older server).
     static let colours: [Color] = [
         Color(red: 0.71, green: 0.67, blue: 0.97),   // lavender
         Color(red: 0.58, green: 0.86, blue: 0.77),   // mint
@@ -16,7 +16,8 @@ enum BabyLook {
     ]
 
     static func colourIndex(of id: String, in babies: [BabyDTO]) -> Int {
-        (babies.firstIndex { $0.id == id } ?? 0) % colours.count
+        if let slot = babies.first(where: { $0.id == id })?.colorIndex, colours.indices.contains(slot) { return slot }
+        return (babies.firstIndex { $0.id == id } ?? 0) % colours.count
     }
     static func colour(of id: String, in babies: [BabyDTO]) -> Color { colours[colourIndex(of: id, in: babies)] }
 

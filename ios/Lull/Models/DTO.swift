@@ -585,9 +585,12 @@ struct BabyDTO: Codable, Equatable, Hashable {
     var feedingTypes: [String]
     /// "he", "she" or "they"; nil until chosen (the text then says "they").
     var pronoun: String?
+    /// The baby's colour slot (0–7): given when the baby is made and kept when a sibling is removed. Nil from an older server.
+    var colorIndex: Int?
 
-    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String], pronoun: String? = nil) {
+    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String], pronoun: String? = nil, colorIndex: Int? = nil) {
         self.id = id; self.name = name; self.birthDate = birthDate; self.dueDate = dueDate; self.feedingTypes = feedingTypes; self.pronoun = pronoun
+        self.colorIndex = colorIndex
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -597,6 +600,7 @@ struct BabyDTO: Codable, Equatable, Hashable {
         dueDate = try c.decodeIfPresent(String.self, forKey: .dueDate)
         feedingTypes = try c.decodeIfPresent([String].self, forKey: .feedingTypes) ?? []
         pronoun = (try? c.decodeIfPresent(String.self, forKey: .pronoun)).flatMap { Pronoun(raw: $0) }?.rawValue
+        colorIndex = try? c.decodeIfPresent(Int.self, forKey: .colorIndex)
     }
 }
 
