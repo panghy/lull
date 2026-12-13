@@ -1342,12 +1342,14 @@ final class LullUITests: XCTestCase {
         }
     }
 
-    @MainActor func testTheRingsSummaryLeadsWithTheTimeAsTheRingHasNoNowKnob() {
+    @MainActor func testTheRingsSummaryReadsTheTimeAsTheRingHasNoNowKnob() {
         let app = launch(now: "2026-12-08T14:40")
         let summary = app.descendants(matching: .any)["ringSummary"].firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 8))
         // the mock's clock runs on from 2:40
-        XCTAssertNotNil(summary.label.range(of: #"^2:4\d PM\. Awake for .+\. Nap in \d+ minutes, ideal time 3:35, down by 4:00$"#, options: .regularExpression), summary.label)
+        XCTAssertNotNil(summary.label.range(of: #"^2:4\d PM$"#, options: .regularExpression), "the time only: \(summary.label)")
+        // above the centre's own elements, which read the rest once
+        XCTAssertLessThanOrEqual(summary.frame.minY, app.staticTexts["stateTitle"].frame.minY)
         // the knob is gone: nothing on the ring stands for now but the summary (and the drawn shading's edge)
         XCTAssertFalse(app.descendants(matching: .any)["ring.now"].exists)
     }

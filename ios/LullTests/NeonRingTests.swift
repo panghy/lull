@@ -93,16 +93,19 @@ import XCTest
 
     // MARK: VoiceOver
 
-    func testTheRingsSummaryLeadsWithTheTime() {
-        let ev = [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38))]
-        let nap = PlanRow(id: "n3", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 10),
-                          gradient: Lull.Gradient(cueFrom: t(14, 35), idealDown: t(14, 55), mustDownBy: t(15, 10), shouldWakeBy: t(15, 45)))
-        let p = plan([nap])
-        let h = HomeModel.make(events: ev, plan: p, now: t(14, 40), calendar: cal)
-        let c = RingCentre(home: h, plan: p, now: t(14, 40), calendar: cal)
-        XCTAssertEqual(DayRingCenter.summary(centre: c, home: h, now: t(14, 40), calendar: cal),
-                       "2:40 PM. Awake for 2 hours 2 minutes. Nap in 15 minutes, ideal time 2:55, down by 3:10")
-        let far = RingCentre(home: h, plan: p, now: t(13, 0), calendar: cal)
-        XCTAssertEqual(DayRingCenter.summary(centre: far, home: h, now: t(13, 0), calendar: cal), "1:00 PM. Awake for 22 minutes")
+    func testTheRingsSummaryIsTheTimeWhatTheKnobShowed() {
+        // the centre's title, timer and chip read the rest: the summary does not repeat them
+        XCTAssertEqual(DayRingCenter.summary(now: t(14, 40), calendar: cal), "2:40 PM")
+        XCTAssertEqual(DayRingCenter.summary(now: t(25, 5), calendar: cal), "1:05 AM")
+    }
+
+    // MARK: Nothing runs past the shading's edge
+
+    func testAnArcRunningToNowEndsWithItsRoundCapAtTheShadingsEdge() {
+        let now = 200.0
+        let end = l.endBeforeNow(start: 150, now: now, width: l.pillWidth)
+        XCTAssertEqual(end + l.capDegrees(l.pillWidth), now, accuracy: 1e-9, "the cap touches the edge, not half a pill past it")
+        XCTAssertEqual(l.endBeforeNow(start: 199.5, now: now, width: l.pillWidth), 199.5, "just begun: never before its start")
+        XCTAssertEqual(l.endBeforeNow(start: 150, now: now, width: l.runningFeedWidth) + l.capDegrees(l.runningFeedWidth), now, accuracy: 1e-9, "a running feed too")
     }
 }
