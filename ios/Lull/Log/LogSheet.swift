@@ -149,6 +149,7 @@ struct FeedEntry: View {
     @State private var milk: String
     @State private var unfinished = false
     @State private var offered: Int
+    @State private var note = ""
     /// A running feed that ended before now: when ("It ended earlier").
     @State private var endedEarlier = false
     @State private var ended = Date()
@@ -196,7 +197,7 @@ struct FeedEntry: View {
     private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
         if kind == .bottle {
             return ("Log feed", Theme.lavender, "bottle.save", true, {
-                store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : nil, at: min(start, store.now))
+                store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : nil, at: min(start, store.now), note: note)
                 close()
             })
         }
@@ -207,12 +208,14 @@ struct FeedEntry: View {
             return ("Log feed", Theme.lavender, "pastSave", end > start, {
                 let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
                 store.prefs.feedKind = .breast; store.prefs.used(.feed)
-                store.log(EventKind.breast, start: start, end: end, payload: ["sides": .array(sides)])
+                var p: [String: JSONValue] = ["sides": .array(sides)]
+                if let n = NoteText.clean(note) { p["note"] = .string(n) }
+                store.log(EventKind.breast, start: start, end: end, payload: p)
                 close()
             })
         }
         let side = store.suggestedSide ?? "left"
-        return ("Start \(side)", Theme.lavender, "feed.start", true, { store.startFeed(side: side, at: min(start, store.now)) })
+        return ("Start \(side)", Theme.lavender, "feed.start", true, { store.startFeed(side: side, at: min(start, store.now), note: note) })
     }
 
     // MARK: Breast
@@ -225,11 +228,13 @@ struct FeedEntry: View {
                 TimeSelector(label: "Started", date: $start, now: { store.now }, id: "pastStart")
                 TimeSelector(label: "Ended", date: $end, now: { store.now }, earliest: start, id: "pastEnd")
                 SegmentRow(options: [("left", "Left"), ("right", "Right"), ("both", "Both")], selection: $pastSide, idPrefix: "pastSide")
+                NoteField(text: $note)
                 Button("Timer instead") { past = false }.font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.timerMode")
             }
         } else {
             VStack(spacing: 14) {
                 TimeSelector(label: "Started", date: $start, now: { store.now }, id: "start")
+                NoteField(text: $note)
                 Text("Tap a side to start the timer").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                 HStack(spacing: 12) {
                     sideButton("left"); sideButton("right")
@@ -240,7 +245,7 @@ struct FeedEntry: View {
     }
 
     private func sideButton(_ side: String) -> some View {
-        Button { Haptics.tap(); store.startFeed(side: side, at: min(start, store.now)) } label: {
+        Button { Haptics.tap(); store.startFeed(side: side, at: min(start, store.now), note: note) } label: {
             VStack(spacing: 4) {
                 Text(side.capitalized)
                 if store.suggestedSide == side { Text("suggested").font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.sun) }
@@ -268,6 +273,7 @@ struct FeedEntry: View {
             Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
                 .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
             if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
+            NoteField(text: $note)
         }
     }
 
@@ -424,6 +430,7 @@ struct DiaperEntry: View {
     @Bindable var store: AppStore
     let close: () -> Void
     @State private var when: Date
+    @State private var note = ""
 
     init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
         self.store = store; self.close = close; _when = State(initialValue: min(at ?? store.now, store.now))
@@ -432,10 +439,11 @@ struct DiaperEntry: View {
     var body: some View {
         VStack(spacing: 14) {
             TimeSelector(label: "When", date: $when, now: { store.now }, id: "start")
+            NoteField(text: $note)
             Text("Tap one to save").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             HStack(spacing: 10) {
                 ForEach([("wet", "Wet"), ("dirty", "Dirty"), ("both", "Both")], id: \.0) { k in
-                    Button { Haptics.ok(); store.logDiaper(kind: k.0, at: min(when, store.now)); close() } label: { Text(k.1) }
+                    Button { Haptics.ok(); store.logDiaper(kind: k.0, at: min(when, store.now), note: note); close() } label: { Text(k.1) }
                         .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("diaper.\(k.0)")
                 }
             }

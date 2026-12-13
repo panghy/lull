@@ -19,7 +19,8 @@ struct EventEditor: View {
     var body: some View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
-            EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error)
+            EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) })
                 // a bar, not a bare inset: the form fades out under it (the system's scroll edge effect) on any background
                 .safeAreaBar(edge: .bottom) {
                     Button("Delete", role: .destructive) { confirmDelete = true }
@@ -145,7 +146,8 @@ struct LogListView: View {
                     }
                         ForEach(dayEvents) { e in
                             Button { open(e) } label: {
-                                HistoryRow(event: e, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette)
+                                HistoryRow(event: e, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
+                                           loggedBy: store.loggedBy(e))
                             }
                             .foregroundStyle(Theme.text)
                             .accessibilityIdentifier("logRow.\(e.type)")

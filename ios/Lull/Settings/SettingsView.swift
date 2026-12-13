@@ -339,6 +339,7 @@ struct SettingsView: View {
             CaregiversSection(family: family, addCaregiver: { addingCaregiver = true }, leave: { confirmLeave = true })
         case .account:
             Section {
+                YourNameRow(family: family)
                 Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
                 Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
                 if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }

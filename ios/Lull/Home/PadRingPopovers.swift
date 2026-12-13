@@ -96,12 +96,16 @@ struct PadNapDetail: Equatable {
 
 /// The entries behind a "…" marker, in full: a title, the span with its context ("after nap 2", "night waking"), and each entry's detail.
 struct PadEntryGroup: Equatable {
-    struct Row: Equatable { var id: String; var heading: String; var time: String; var detail: String; var kind: DayRingModel.Entry.Kind }
+    struct Row: Equatable {
+        var id: String; var heading: String; var time: String; var detail: String; var kind: DayRingModel.Entry.Kind
+        var note: String? = nil
+        var loggedBy: String? = nil
+    }
     var title: String
     var subtitle: String
     var rows: [Row]
 
-    init(entries: [EventDTO], events: [EventDTO], isNight: Bool, calendar: Calendar, plan: PlanDTO? = nil) {
+    init(entries: [EventDTO], events: [EventDTO], isNight: Bool, calendar: Calendar, plan: PlanDTO? = nil, account: AccountDTO? = nil) {
         let es = entries.sorted { $0.start < $1.start }
         title = es.count == 1 ? "1 entry" : "\(es.count) entries"
         let first = es.first?.start ?? Date(), last = es.last?.start ?? first
@@ -116,7 +120,8 @@ struct PadEntryGroup: Equatable {
         rows = es.compactMap { e in
             guard let entry = DayRingModel.Entry(event: e, events: events) else { return nil }
             return Row(id: e.id, heading: PadEntryGroup.heading(entry), time: RingText.time(e.start, calendar: calendar),
-                       detail: PadEntryGroup.detail(entry, event: e), kind: entry.kind)
+                       detail: PadEntryGroup.detail(entry, event: e), kind: entry.kind,
+                       note: EventText.note(e), loggedBy: LoggedBy.text(memberId: e.memberId, account: account))
         }
     }
 
@@ -193,6 +198,11 @@ struct PadEntryGroupPopover: View {
                             if !r.detail.isEmpty {
                                 Text(r.detail).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
                             }
+                            if let n = r.note {
+                                Text(n).font(Theme.ui(14).italic()).foregroundStyle(Theme.text.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityLabel("Note: \(n)")
+                            }
+                            if let by = r.loggedBy { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
                         }
                         Spacer(minLength: 8)
                         Button("Edit") { onEdit(r.id) }
@@ -278,7 +288,7 @@ struct TimelineEntriesSheet: View {
         Group {
             if padDetail {
                 PadEntryGroupPopover(group: PadEntryGroup(entries: store.events.filter { ids.contains($0.id) && !$0.deleted }, events: store.events,
-                                                          isNight: store.home.isNight, calendar: store.calendar, plan: store.plan),
+                                                          isNight: store.home.isNight, calendar: store.calendar, plan: store.plan, account: store.familyAccount()),
                                      palette: store.home.isNight ? .night : .day,
                                      onEdit: { id in editing = store.events.first { $0.id == id } }, onClose: { dismiss() })
             } else {

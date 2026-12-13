@@ -252,6 +252,8 @@ struct HistoryRow: View {
     let palette: RingPalette
     var title: String?
     var detail: String?
+    /// "Logged by you" / "Logged by Sam", small on the right; nil when not known.
+    var loggedBy: String? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -262,10 +264,18 @@ struct HistoryRow: View {
                 Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                 let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar)
                 if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.85) }
+                // the note, on one line
+                if let n = EventText.note(event) {
+                    Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.8)).lineLimit(1).truncationMode(.tail)
+                        .accessibilityLabel("Note: \(n)")
+                }
             }
             Spacer(minLength: 4)
-            if let dur = HistoryRowText.duration(event, now: now) {
-                Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+            VStack(alignment: .trailing, spacing: 2) {
+                if let dur = HistoryRowText.duration(event, now: now) {
+                    Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+                }
+                if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1) }
             }
         }
         .contentShape(Rectangle())

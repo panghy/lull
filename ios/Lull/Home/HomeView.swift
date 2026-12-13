@@ -114,7 +114,8 @@ struct HomeView: View {
             if RingPopover.usesPopover(mode) {
                 // the iPad: each entry in full, with an Edit button
                 let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
-                PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan),
+                PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan,
+                                                          account: store.familyAccount()),
                                      palette: store.home.isNight ? .night : .day,
                                      onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
                                      onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { ringSheet = .edit(e) } } },

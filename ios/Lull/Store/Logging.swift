@@ -180,10 +180,12 @@ extension AppStore {
 
     /// Starts the breast timer. A feed that is already running is returned as it is: a second tap logs nothing.
     @discardableResult
-    func startFeed(side: String, at start: Date) -> EventDTO {
+    func startFeed(side: String, at start: Date, note: String? = nil) -> EventDTO {
         if let running = runningFeedEvent { return running }
         prefs.feedKind = .breast; prefs.used(.feed)
-        let e = log(EventKind.breast, start: start, payload: ["sides": [.string(side)]])
+        var p: [String: JSONValue] = ["sides": [.string(side)]]
+        if let n = NoteText.clean(note) { p["note"] = .string(n) }
+        let e = log(EventKind.breast, start: start, payload: p)
         editPause(e.id) { $0.currentSide = side; $0.sideSince = start }
         return e
     }
@@ -272,19 +274,22 @@ extension AppStore {
     // MARK: Quick entries
 
     @discardableResult
-    func logBottle(ml: Int, milk: String, offered: Int?, at start: Date) -> EventDTO {
+    func logBottle(ml: Int, milk: String, offered: Int?, at start: Date, note: String? = nil) -> EventDTO {
         prefs.feedKind = .bottle; prefs.lastMl = ml; prefs.lastMilk = milk; prefs.used(.feed)
-        let payload: [String: JSONValue] = ["milk": .string(milk.replacingOccurrences(of: " ", with: "_")),
+        var payload: [String: JSONValue] = ["milk": .string(milk.replacingOccurrences(of: " ", with: "_")),
                                             "takenMl": .number(Double(ml)), "offeredMl": .number(Double(max(ml, offered ?? ml)))]
+        if let n = NoteText.clean(note) { payload["note"] = .string(n) }
         let e = log(EventKind.bottle, start: start, end: start, payload: payload)
         saved("Bottle saved", [e.id])
         return e
     }
 
     @discardableResult
-    func logDiaper(kind: String, at start: Date) -> EventDTO {
+    func logDiaper(kind: String, at start: Date, note: String? = nil) -> EventDTO {
         prefs.used(.diaper)
-        let e = log(EventKind.diaper, start: start, end: start, payload: ["kind": .string(kind)])
+        var p: [String: JSONValue] = ["kind": .string(kind)]
+        if let n = NoteText.clean(note) { p["note"] = .string(n) }
+        let e = log(EventKind.diaper, start: start, end: start, payload: p)
         saved("Diaper saved", [e.id])
         return e
     }

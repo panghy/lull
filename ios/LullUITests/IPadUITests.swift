@@ -509,4 +509,19 @@ final class IPadUITests: XCTestCase {
         }
         XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.frame.minX >= -1, "the page never turned")
     }
+
+    /// The iPad's group popover rows say who logged each entry and show its note.
+    @MainActor func testTheIPadGroupPopoverShowsWhoLoggedItAndTheNote() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_RING_FEEDS": "1", "LULL_PARTNER": "1"])
+        let group = app.descendants(matching: .any)["ring.entries"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 8))
+        group.tap()
+        let rows = app.descendants(matching: .any).matching(identifier: "padGroup.row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Took it slowly, burped twice"), rows.element(boundBy: 2).label)
+        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Logged by Sam"), rows.element(boundBy: 2).label)
+        XCTAssertTrue(rows.element(boundBy: 3).label.contains("Logged by you"), rows.element(boundBy: 3).label)
+        XCUIDevice.shared.orientation = .portrait
+    }
 }

@@ -71,6 +71,8 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
     /// A sleep's plan row as it was when the sleep started (or was linked), kept by the server after later plans drop the row. Read
     /// only: the server's field, never sent in a write.
     var plannedRow: PlanRow? = nil
+    /// The family member who logged it (lower-cased), or nil: unknown, or logged without a member. Read only: never sent back.
+    var memberId: String?
 
     var start: Date { get { startAt } set { startAt = newValue } }
     var end: Date? { get { endAt } set { endAt = newValue } }
@@ -80,13 +82,14 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
     }
 
     init(id: String = UUID().uuidString, type: String, start: Date, end: Date? = nil,
-         payload: [String: JSONValue] = [:], source: String = "tap", updatedAt: Date = Date(), deleted: Bool = false) {
+         payload: [String: JSONValue] = [:], source: String = "tap", updatedAt: Date = Date(), deleted: Bool = false, memberId: String? = nil) {
         self.id = id.lowercased(); self.type = type; self.startAt = start; self.endAt = end
         self.payload = payload; self.source = source; self.updatedAt = updatedAt
         self.deletedAt = deleted ? updatedAt : nil
+        self.memberId = memberId?.lowercased()
     }
 
-    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt, plannedRow }
+    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt, plannedRow, memberId }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -99,6 +102,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? startAt
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         plannedRow = try? c.decodeIfPresent(PlanRow.self, forKey: .plannedRow)
+        memberId = (try? c.decodeIfPresent(String.self, forKey: .memberId))?.lowercased()
     }
 
     func encode(to encoder: Encoder) throws {
