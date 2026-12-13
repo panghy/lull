@@ -19,6 +19,8 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 | Delete | `DELETE /events/:id?updatedAt=<time>` | `{ event, update?, replanPending }`; `event.rev` is the delete revision, and `replanPending` (`true` \| `false`) says whether a follow-up re-plan is still pending (see `Plan.logRev` below). 404 unknown, 409 `stale` with the stored `event`. |
 | Register device | `PATCH /device` | `{ apnsToken, apnsEnvironment, platform, appBuild, toolManifest }`. |
 | Sign out | `POST /auth/signout` | `204`. |
+| Account & members | `GET /account` | `{ member, members[] }` (family-scoped, oldest first; each `{ id, displayName?, role }`). Used to resolve `event.memberId` into "Logged by …" names. |
+| Set display name | `PATCH /account` `{ displayName }` | Updates only the signed-in member's own `displayName` (plain text, trimmed, 1–40 chars, no control chars). Returns `{ member, members[] }`. |
 | Delete account | `DELETE /account` | `204`. |
 
 The sign-in answer's `baby` tells the app whether the account is new: an empty profile (`name` is null) starts onboarding. The sync answer also carries `baby`.
@@ -37,17 +39,18 @@ leaves one out if it has no value.
 ### Events
 
 The app uses the server's event: `id` (lower-case UUID), `type`, `startAt`, `endAt?`, `payload` (typed JSON), `source`,
+`memberId` (UUID of the family member who logged the event, or `null` when created without a member; match against `GET /account` `members[]` to display "Logged by …"),
 `rev` (monotonic integer revision bumped on every create, edit, and delete — the same revision `GET /sync`'s `cursor`
 uses, returned on every event write response and sync/chat event so the app can compare it against `plan.logRev`),
-`updatedAt`, `deletedAt?`. The server adds `babyId`, `memberId`, `createdAt`; the app ignores them. Ids are lower-cased
+`updatedAt`, `deletedAt?`. The server also adds `babyId` and `createdAt`. Ids are lower-cased
 on the phone everywhere; a cache written by an older build is migrated when the app starts.
 
 | Type | Payload the app writes |
 |---|---|
-| `sleep` | `location` (`crib`, `contact`, `stroller`, `car`). |
-| `feed_breast` | `sides`: `["left"]`, `["right"]` or `["left", "right"]`. |
-| `feed_bottle` | `milk` (`breast_milk`, `formula`), `offeredMl` and `takenMl` as numbers. The Log sheet has one amount: it is `takenMl`, and `offeredMl` is the same or more. |
-| `diaper` | `kind` (`wet`, `dirty`, `both`). |
+| `sleep` | `location` (`crib`, `contact`, `stroller`, `car`), optional `note` (plain text, trimmed, ≤280 chars, no control chars). |
+| `feed_breast` | `sides`: `["left"]`, `["right"]` or `["left", "right"]`, optional `note` (plain text, trimmed, ≤280 chars, no control chars). |
+| `feed_bottle` | `milk` (`breast_milk`, `formula`), `offeredMl` and `takenMl` as numbers, optional `note` (plain text, trimmed, ≤280 chars, no control chars). The Log sheet has one amount: it is `takenMl`, and `offeredMl` is the same or more. |
+| `diaper` | `kind` (`wet`, `dirty`, `both`), optional `note` (plain text, trimmed, ≤280 chars, no control chars). |
 | `cue` | `kind` (a lower-case name). |
 | `stir` | `level` (`stirring`, `fussing`, `crying`, `awake`), optional `details` (up to 8 lower-case slugs, max 32 chars each, owned by the app, e.g. `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), and optional `sleepId`. |
 | `decision` | `choice` (see "Decision choices"), `promptId` (the id of the decision card or push, when known), and the extra fields `sleepId` and `category` (a nudge category), which the server keeps. |

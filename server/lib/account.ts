@@ -12,9 +12,25 @@ import { isStorableText, UNSTORABLE_TEXT } from "./text";
 
 /** Maximum number of babies allowed in a single family. */
 export const MAX_BABIES_PER_FAMILY = 8;
+/** Maximum length of a member's editable display name. */
+export const MAX_DISPLAY_NAME_CHARS = 40;
 
 /** Text that goes into a Postgres column. */
 const storable = (schema: z.ZodString) => schema.refine(isStorableText, UNSTORABLE_TEXT);
+
+export const accountPatchSchema = z.strictObject({
+  displayName: z
+    .string()
+    .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters")
+    .transform((value) => value.trim())
+    .refine((value) => value.length >= 1, "must not be empty")
+    .refine(
+      (value) => value.length <= MAX_DISPLAY_NAME_CHARS,
+      `must be at most ${MAX_DISPLAY_NAME_CHARS} characters`,
+    )
+    .refine(isStorableText, UNSTORABLE_TEXT),
+});
+export type AccountPatch = z.output<typeof accountPatchSchema>;
 
 const hexToken = z
   .string()
@@ -588,6 +604,45 @@ export async function deleteBabyById(
     );
   }
   return { deleted, id };
+}
+
+/** Lists every member of the family, oldest first (`createdAt`, then `id`). */
+export async function listMembers(
+  db: Db | Tx,
+  familyId: string,
+): Promise<(typeof member.$inferSelect)[]> {
+  return db
+    .select()
+    .from(member)
+    .where(eq(member.familyId, familyId))
+    .orderBy(asc(member.createdAt), asc(member.id));
+}
+
+/** Returns the signed-in member and every member of their family. */
+export async function getAccount(
+  db: Db,
+  session: Session,
+): Promise<{ member: typeof member.$inferSelect; members: (typeof member.$inferSelect)[] }> {
+  const members = await listMembers(db, session.familyId);
+  const self = members.find((row) => row.id === session.memberId);
+  if (!self) throw unauthorized();
+  return { member: self, members };
+}
+
+/** Updates only the signed-in member's own displayName and returns the updated member + family list. */
+export async function patchAccount(
+  db: Db,
+  session: Session,
+  patch: AccountPatch,
+): Promise<{ member: typeof member.$inferSelect; members: (typeof member.$inferSelect)[] }> {
+  const [updated] = await db
+    .update(member)
+    .set({ displayName: patch.displayName })
+    .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+    .returning();
+  if (!updated) throw unauthorized();
+  const members = await listMembers(db, session.familyId);
+  return { member: updated, members };
 }
 
 /** Signs one device out. */

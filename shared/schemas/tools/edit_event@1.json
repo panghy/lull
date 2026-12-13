@@ -42,7 +42,7 @@
       ]
     },
     "payload": {
-      "description": "Replaces the whole payload",
+      "description": "Replaces the whole payload. Same fields by type as log_event (including optional note, <=280 chars, on sleep, feed_breast, feed_bottle, diaper)",
       "type": "object",
       "propertyNames": {
         "type": "string"

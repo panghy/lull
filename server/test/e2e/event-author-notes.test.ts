@@ -25,7 +25,7 @@ describe("event author (memberId), family members, display name, and event notes
         familyId: first.family.id,
         appleSub: "sub-parent-2",
         displayName: null,
-        role: "parent",
+        role: "caregiver",
         createdAt: new Date("2026-12-08T12:01:00.000Z"),
       })
       .returning();
@@ -48,10 +48,10 @@ describe("event author (memberId), family members, display name, and event notes
     const acc1 = await request("GET", "/api/account", { token: first.token });
     expect(acc1.status).toBe(200);
     expect(acc1.body).toEqual({
-      member: { id: first.member.id, displayName: "Alex", role: "parent" },
+      member: { id: first.member.id, displayName: "Alex", role: "caregiver" },
       members: [
-        { id: first.member.id, displayName: "Alex", role: "parent" },
-        { id: secondMember!.id, displayName: null, role: "parent" },
+        { id: first.member.id, displayName: "Alex", role: "caregiver" },
+        { id: secondMember!.id, displayName: null, role: "caregiver" },
       ],
     });
     expect(acc1.body.members.some((m: { id: string }) => m.id === otherFamily.member.id)).toBe(
@@ -80,10 +80,10 @@ describe("event author (memberId), family members, display name, and event notes
     });
     expect(patched.status).toBe(200);
     expect(patched.body).toEqual({
-      member: { id: secondMember!.id, displayName: "Sam", role: "parent" },
+      member: { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
       members: [
-        { id: first.member.id, displayName: "Alex", role: "parent" },
-        { id: secondMember!.id, displayName: "Sam", role: "parent" },
+        { id: first.member.id, displayName: "Alex", role: "caregiver" },
+        { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
       ],
     });
 

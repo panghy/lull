@@ -29,6 +29,8 @@ export const EVENT_SOURCES = [
 
 /** Size limit for one payload, as JSON text. */
 export const MAX_PAYLOAD_CHARS = 8192;
+/** Max length of an optional plain-text note on a feed, diaper, or sleep event. */
+export const MAX_EVENT_NOTE_CHARS = 280;
 
 const MIN_TIME = Date.parse("2000-01-01T00:00:00Z");
 const MAX_TIME = Date.parse("2100-01-01T00:00:00Z");
@@ -44,6 +46,16 @@ const stirDetailSlug = z
   .string()
   .regex(STIR_DETAIL_PATTERN, "must be a lower-case name like eyes_open (max 32 characters)");
 const millilitres = z.number().min(0).max(1000);
+/** Optional plain-text note on feeds, diapers, and sleeps: trimmed, <=280 chars, no control chars. */
+const eventNote = z
+  .string()
+  .refine((value) => !/\p{Cc}/u.test(value), "must not contain control characters")
+  .transform((value) => value.trim())
+  .refine(
+    (value) => value.length <= MAX_EVENT_NOTE_CHARS,
+    `must be at most ${MAX_EVENT_NOTE_CHARS} characters`,
+  )
+  .transform((value) => (value === "" ? undefined : value));
 const uuidText = z
   .string()
   .regex(
@@ -68,19 +80,25 @@ export const PAYLOAD_SCHEMAS = {
   sleep: z.looseObject({
     location: z.enum(["crib", "contact", "stroller", "car"]).optional(),
     settled: z.enum(["pacifier", "rocked", "fed", "own"]).optional(),
+    note: eventNote.optional(),
   }),
   feed_breast: z.looseObject({
     sides: z
       .array(z.enum(["left", "right"]))
       .max(2)
       .optional(),
+    note: eventNote.optional(),
   }),
   feed_bottle: z.looseObject({
     milk: z.enum(["breast_milk", "formula"]).optional(),
     offeredMl: millilitres.optional(),
     takenMl: millilitres.optional(),
+    note: eventNote.optional(),
   }),
-  diaper: z.looseObject({ kind: z.enum(["wet", "dirty", "both"]) }),
+  diaper: z.looseObject({
+    kind: z.enum(["wet", "dirty", "both"]),
+    note: eventNote.optional(),
+  }),
   cue: z.looseObject({ kind: slug, note: z.string().max(500).optional() }),
   stir: z.looseObject({
     level: z.enum(["stirring", "fussing", "crying", "awake"]),
@@ -168,15 +186,18 @@ export function validateEventContent(content: EventContent): Parsed<EventContent
   if (!payload.success) {
     return { ok: false, message: `payload.${describeIssue(payload.error)}` };
   }
-  if (JSON.stringify(content.payload).length > MAX_PAYLOAD_CHARS) {
+  const cleaned = Object.fromEntries(
+    Object.entries(payload.data as Record<string, unknown>).filter(([, v]) => v !== undefined),
+  );
+  if (JSON.stringify(cleaned).length > MAX_PAYLOAD_CHARS) {
     return {
       ok: false,
       message: `payload: must be at most ${MAX_PAYLOAD_CHARS} characters of JSON`,
     };
   }
-  const unstorable = findUnstorableText(content.payload, "payload");
+  const unstorable = findUnstorableText(cleaned, "payload");
   if (unstorable !== undefined) return { ok: false, message: `${unstorable}: ${UNSTORABLE_TEXT}` };
-  return { ok: true, value: content };
+  return { ok: true, value: { ...content, payload: cleaned } };
 }
 
 /** Parses one event of a push. Unknown top-level fields are ignored. */
@@ -186,7 +207,7 @@ export function parseEventInput(raw: unknown): Parsed<EventInput> {
 
   const content = validateEventContent(base.data);
   if (!content.ok) return content;
-  return { ok: true, value: base.data };
+  return { ok: true, value: { ...base.data, payload: content.value.payload } };
 }
 
 /** Parses the body of an edit. Fields that cannot be edited are refused. */
