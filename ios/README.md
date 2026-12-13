@@ -62,7 +62,7 @@ It follows the real server's events, sync, push, delete and device routes (revis
 one clock per event, the server's payload rules) and also answers the proposed routes in `API.md`.
 Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `LULL_QUESTION=1`,
 `LULL_OFFLINE=1`, `LULL_ONBOARDING=1` (signed out, a new account with no key, events or plan: the first-run flow),
-`LULL_PLAN_NOTE=text` (the plan is flagged with that note), `LULL_MISSING_ROUTES=settings,onboarding,plan,chat` (those proposed routes answer 404, as the server does today), `LULL_SEED_CHAT=1` (`long`: a thread taller than the screen), `LULL_BABIES=2` (a family with two babies, Theo and Mia, each with their own day), `LULL_RING_FEEDS=1` (three close feeds: one "…" marker on the ring), `LULL_FAIL_MODEL_SAVE=1` (the first model save fails, to see the banner in the picker), `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
+`LULL_PLAN_NOTE=text` (the plan is flagged with that note), `LULL_MISSING_ROUTES=settings,onboarding,plan,chat` (those proposed routes answer 404, as the server does today), `LULL_SEED_CHAT=1` (`long`: a thread taller than the screen), `LULL_BABIES=2` (a family with two babies, Theo and Mia, each with their own day), `LULL_RING_FEEDS=1` (three close feeds and a diaper: one mixed "…" marker on the ring), `LULL_FAIL_MODEL_SAVE=1` (the first model save fails, to see the banner in the picker), `LULL_SHEET=log|chat|settings|list` (open a sheet at launch).
 
 ## Layout
 

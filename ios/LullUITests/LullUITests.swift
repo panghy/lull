@@ -1152,29 +1152,36 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(exists(app, "planNote", timeout: 8))
     }
 
-    @MainActor func testTappingAFeedDotEditsItAndTheClusterListsItsFeeds() {
+    @MainActor func testTappingABadgeEditsItAndAGroupListsItsEntriesInAPopover() {
         let app = launch(extra: ["LULL_RING_FEEDS": "1"])
-        let dot = app.descendants(matching: .any)["ring.feed"].firstMatch
-        XCTAssertTrue(dot.waitForExistence(timeout: 8))
-        XCTAssertEqual(dot.label, "Bottle 120 ml at 1:40 PM")
-        dot.tap()
-        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the feed's own editor")
+        // one entry: its badge opens its editor directly
+        let badge = app.descendants(matching: .any)["ring.entry"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 8))
+        XCTAssertEqual(badge.label, "Bottle, 120 millilitres, 1:40 PM")
+        badge.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the bottle's own editor")
         app.buttons["Cancel"].firstMatch.tap()
 
-        let cluster = app.descendants(matching: .any)["ring.feeds"].firstMatch
-        XCTAssertTrue(cluster.waitForExistence(timeout: 5))
-        XCTAssertEqual(cluster.label, "3 feeds, 10:40–10:58 AM")
-        cluster.tap()
-        let rows = app.descendants(matching: .any).matching(identifier: "ringFeeds.row")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(rows.count, 3)
+        // a "…" group: a popover at the marker (not a sheet), one row per entry, no Add buttons; a row opens that entry's editor
+        let group = app.descendants(matching: .any)["ring.entries"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertEqual(group.label, "4 entries, 10:40 to 11:05 AM: 2 bottles, a breast feed and a diaper")
+        group.tap()
+        let header = app.staticTexts["ringEntries.header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertEqual(header.label, "4 entries · 10:40 AM – 11:05 AM")
+        XCTAssertLessThan(header.frame.minY, app.buttons["btn.asleep"].frame.minY - 100, "a popover near the ring, not a sheet from the bottom")
+        let rows = app.descendants(matching: .any).matching(identifier: "ringEntries.row")
+        XCTAssertEqual(rows.count, 4)
         XCTAssertTrue(rows.element(boundBy: 0).label.contains("Bottle"), rows.element(boundBy: 0).label)
-        XCTAssertTrue(rows.element(boundBy: 0).label.contains("90 ml"))
-        XCTAssertTrue(rows.element(boundBy: 1).label.contains("15 min"), "a breast feed shows its length")
-        rows.element(boundBy: 1).tap()
-        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "a row opens that feed's editor")
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("90 ml formula"))
+        XCTAssertTrue(rows.element(boundBy: 1).label.contains("left, 15 min"), rows.element(boundBy: 1).label)
+        XCTAssertTrue(rows.element(boundBy: 3).label.contains("wet and dirty"), rows.element(boundBy: 3).label)
+        XCTAssertFalse(app.buttons["Add feed"].exists); XCTAssertFalse(app.buttons["Add diaper"].exists)
+        rows.element(boundBy: 3).tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "a row opens that entry's editor")
         app.buttons["Cancel"].firstMatch.tap()
-        tap(app, "ringFeeds.done")
+        XCTAssertFalse(app.staticTexts["ringEntries.header"].waitForExistence(timeout: 1), "back on Home")
         // the buttons under the ring still work: the tap areas take only their own spots
         tap(app, "btn.feeding")
         XCTAssertTrue(app.descendants(matching: .any)["feedKind"].waitForExistence(timeout: 5))
@@ -1223,13 +1230,15 @@ final class LullUITests: XCTestCase {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         func shot(_ app: XCUIApplication, _ name: String) { try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
         let app = launch(extra: ["LULL_RING_FEEDS": "1"])
-        _ = app.descendants(matching: .any)["ring.feeds"].firstMatch.waitForExistence(timeout: 8)
-        shot(app, "ring-1-feeds")
-        tap(app, "ring.feeds"); sleep(1)
-        shot(app, "ring-2-feeds-sheet")
-        tap(app, "ringFeeds.done"); sleep(1)
-        tap(app, "ring.feed"); sleep(1)
-        shot(app, "ring-3-feed-editor")
+        _ = app.descendants(matching: .any)["ring.entries"].firstMatch.waitForExistence(timeout: 8)
+        shot(app, "ring-1-markers")
+        tap(app, "ring.entries"); sleep(1)
+        shot(app, "ring-2-group-popover")
+        app.descendants(matching: .any).matching(identifier: "ringEntries.row").element(boundBy: 0).tap(); sleep(1)
+        shot(app, "ring-2b-row-editor")
+        app.buttons["Cancel"].firstMatch.tap(); sleep(1)
+        tap(app, "ring.entry"); sleep(1)
+        shot(app, "ring-3-entry-editor")
         app.buttons["Cancel"].firstMatch.tap(); sleep(1)
         tap(app, "ring.planned"); sleep(1)
         shot(app, "ring-4-planned-nap-card")

@@ -1,54 +1,125 @@
 import SwiftUI
 
-// MARK: Feeds on the ring: values and words
+// MARK: Feeds and diapers on the ring: values and words
 
 extension DayRingModel.Feed {
     init(event e: EventDTO) {
         self.init(id: e.id, at: e.start, end: e.end, isBottle: e.type == EventKind.bottle,
-                  ml: (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue)
+                  ml: (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue, milk: e.text("milk"),
+                  sides: (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue))
     }
     /// A breast feed's length, when it has one.
     var minutes: Int? { isBottle ? nil : end.map { max(0, Int($0.timeIntervalSince(at) / 60)) }.flatMap { $0 > 0 ? $0 : nil } }
 }
 
 extension DayRingModel {
-    /// The longest run of feeds one "…" marker stands for, first to last.
-    static let maxFeedClusterMinutes = 45.0
+    /// One badge's worth: a bottle, a breast feed or a diaper, with what its words need.
+    struct Entry: Equatable {
+        enum Kind: Equatable {
+            case bottle(ml: Double?, milk: String?)
+            case breast(sides: [String], minutes: Int?)
+            case diaper(DiaperKind)
+            var isFeed: Bool { if case .diaper = self { return false }; return true }
+        }
+        var id: String
+        var at: Date
+        var kind: Kind
 
-    /// The feed marks for one size: a dot per feed, close ones merged, no marker over more than 45 minutes (see `DayRingLayout.feedMarkers`).
-    func feedMarkers(layout l: DayRingLayout) -> [DayRingLayout.FeedMarker] {
-        let cap = DayRingGeometry.sweep * Self.maxFeedClusterMinutes * 60 / max(1, end.timeIntervalSince(start))
-        return l.feedMarkers(feeds.map { DayRingLayout.FeedPoint(id: $0.id, degrees: degrees(at: $0.at)) }, maxSpanDegrees: cap)
+        init(feed f: Feed) {
+            id = f.id; at = f.at
+            kind = f.isBottle ? .bottle(ml: f.ml, milk: f.milk) : .breast(sides: f.sides, minutes: f.minutes)
+        }
+        init(diaper d: Diaper) { id = d.id; at = d.at; kind = .diaper(d.kind) }
+        /// From a logged event; nil for anything that is not a feed or a diaper.
+        init?(event e: EventDTO) {
+            switch e.type {
+            case EventKind.bottle, EventKind.breast: self.init(feed: Feed(event: e))
+            case EventKind.diaper: self.init(diaper: Diaper(id: e.id, at: e.start, kind: DiaperKind(rawValue: e.text("kind") ?? "") ?? .wet))
+            default: return nil
+            }
+        }
+    }
+
+    /// Every feed (but the one running) and diaper on the ring, in time order.
+    var entries: [Entry] { (feeds.map(Entry.init(feed:)) + diapers.map(Entry.init(diaper:))).sorted { $0.at < $1.at } }
+
+    /// The markers for one size: a badge per entry, touching badges merged into "…" markers (see `DayRingLayout.markers`).
+    func markers(layout l: DayRingLayout) -> [DayRingLayout.Marker] {
+        l.markers(entries.map { DayRingLayout.MarkPoint(id: $0.id, degrees: degrees(at: $0.at)) })
+    }
+
+    /// The marker holding exactly these entries (the group whose popover is open), if it is still one.
+    func marker(withIDs ids: [String]?, layout l: DayRingLayout) -> DayRingLayout.Marker? {
+        guard let ids else { return nil }
+        return markers(layout: l).first { $0.ids == ids }
+    }
+
+    /// What a "…" marker holds, and so its colour: mint for feeds, peach for diapers, white (ink, or the night knob colour) for both.
+    enum GroupTint: Equatable { case feeds, diapers, mixed }
+    func tint(of m: DayRingLayout.Marker) -> GroupTint {
+        let kinds = Set(entries.filter { m.ids.contains($0.id) }.map(\.kind.isFeed))
+        return kinds == [true] ? .feeds : (kinds == [false] ? .diapers : .mixed)
     }
 }
 
-/// What VoiceOver and the feeds sheet say about the feeds on the ring.
-enum RingFeedText {
-    static func time(_ d: Date, calendar: Calendar) -> String { RingText.time(d, calendar: calendar) }
+/// What VoiceOver and the entries popover say about feeds and diapers on the ring.
+enum RingEntryText {
+    static func title(_ e: DayRingModel.Entry) -> String {
+        switch e.kind { case .bottle: "Bottle"; case .breast: "Breast feed"; case .diaper: "Diaper" }
+    }
+    static func diaperWords(_ k: DayRingModel.DiaperKind) -> String { k == .both ? "wet and dirty" : k.rawValue }
+    private static func milkWords(_ m: String?) -> String? { m.map { $0.replacingOccurrences(of: "_", with: " ") } }
+    private static func mlText(_ ml: Double) -> String { "\(Int(ml.rounded()))" }
 
-    static func title(_ f: DayRingModel.Feed) -> String { f.isBottle ? "Bottle" : "Breast feed" }
-
-    /// "120 ml" for a bottle, "15 min" for a breast feed; empty when it was not logged.
-    static func detail(_ f: DayRingModel.Feed) -> String {
-        if f.isBottle { return f.ml.map { "\(Int($0.rounded())) ml" } ?? "" }
-        return f.minutes.map { "\($0) min" } ?? ""
+    /// "Bottle, 60 millilitres, 2:12 PM", "Breast feed, left, 10:25 AM", "Diaper, wet and dirty, 2:16 PM".
+    static func label(_ e: DayRingModel.Entry, calendar: Calendar) -> String {
+        var parts = [title(e)]
+        switch e.kind {
+        case .bottle(let ml, _): if let ml { parts.append("\(mlText(ml)) millilitres") }
+        case .breast(let sides, _): if !sides.isEmpty { parts.append(sides.joined(separator: " and ")) }
+        case .diaper(let k): parts.append(diaperWords(k))
+        }
+        parts.append(RingText.time(e.at, calendar: calendar))
+        return parts.joined(separator: ", ")
     }
 
-    /// "Bottle 120 ml at 2:15 PM", "Breast feed 15 min at 2:00 PM".
-    static func label(_ f: DayRingModel.Feed, calendar: Calendar) -> String {
-        let d = detail(f)
-        return "\(title(f))\(d.isEmpty ? "" : " " + d) at \(time(f.at, calendar: calendar))"
+    /// "a bottle and a diaper", "a bottle and 2 breast feeds": what a group holds, by kind.
+    static func contents(_ es: [DayRingModel.Entry]) -> String {
+        let counts: [(Int, String, String)] = [
+            (es.filter { if case .bottle = $0.kind { return true }; return false }.count, "a bottle", "bottles"),
+            (es.filter { if case .breast = $0.kind { return true }; return false }.count, "a breast feed", "breast feeds"),
+            (es.filter { if case .diaper = $0.kind { return true }; return false }.count, "a diaper", "diapers"),
+        ]
+        let parts = counts.filter { $0.0 > 0 }.map { $0.0 == 1 ? $0.1 : "\($0.0) \($0.2)" }
+        return parts.count < 2 ? parts.joined() : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
     }
 
-    /// "3 feeds, 2:05–2:40 PM": the day part is said once when both ends share it.
-    static func clusterLabel(_ fs: [DayRingModel.Feed], calendar: Calendar) -> String {
-        let times = fs.map(\.at).sorted()
-        guard let a = times.first, let b = times.last else { return "No feeds" }
-        return "\(fs.count) feeds, \(RingText.range(a, b, calendar: calendar))"
+    /// "2 entries, 2:12 to 2:16 PM: a bottle and a diaper" (the day part said once when both ends share it).
+    static func groupLabel(_ es: [DayRingModel.Entry], calendar: Calendar) -> String {
+        let times = es.map(\.at).sorted()
+        guard let a = times.first, let b = times.last else { return "No entries" }
+        let za = Fmt.zoneClock(a, calendar: calendar), zb = Fmt.zoneClock(b, calendar: calendar)
+        return "\(es.count) entries, \(za.suffix == zb.suffix ? za.main : za.text) to \(zb.text): \(contents(es))"
+    }
+
+    /// The popover's header: "3 entries · 11:42 PM – 11:58 PM".
+    static func header(_ es: [DayRingModel.Entry], calendar: Calendar) -> String {
+        let times = es.map(\.at).sorted()
+        guard let a = times.first, let b = times.last else { return "No entries" }
+        return "\(es.count) entries · \(RingText.time(a, calendar: calendar)) – \(RingText.time(b, calendar: calendar))"
     }
 
     struct Row: Equatable { var time: String; var title: String; var detail: String }
-    static func row(_ f: DayRingModel.Feed, calendar: Calendar) -> Row { Row(time: time(f.at, calendar: calendar), title: title(f), detail: detail(f)) }
+    /// "Bottle" "60 ml formula", "Breast feed" "left, 10 min", "Diaper" "wet and dirty"; nothing made up when it was not logged.
+    static func row(_ e: DayRingModel.Entry, calendar: Calendar) -> Row {
+        let detail: String
+        switch e.kind {
+        case .bottle(let ml, let milk): detail = [ml.map { "\(mlText($0)) ml" }, milkWords(milk)].compactMap { $0 }.joined(separator: " ")
+        case .breast(let sides, let minutes): detail = [sides.isEmpty ? nil : sides.joined(separator: " and "), minutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: ", ")
+        case .diaper(let k): detail = diaperWords(k)
+        }
+        return Row(time: RingText.time(e.at, calendar: calendar), title: title(e), detail: detail)
+    }
 }
 
 // MARK: Tapping the ring
@@ -64,12 +135,14 @@ enum RingText {
     }
 }
 
-/// Something on the ring that can be tapped: a feed's dot, a "…" marker, a badge (a point with a 44 pt area around it), or a sleep's pill
+/// Something on the ring that can be tapped: a feed or diaper badge, a "…" marker, the bedtime badge (a point with a 44 pt area around it), or a sleep's pill
 /// (an arc of the track, with 22 pt around it on every side).
 struct RingTarget: Identifiable, Equatable {
     enum Action: Equatable {
-        case feed(id: String)
-        case feeds(ids: [String])
+        /// One feed or diaper: its editor.
+        case entry(id: String)
+        /// A "…" marker: the popover listing its entries.
+        case entries(ids: [String])
         /// A logged sleep: ended (its editor) or the one in progress (the "now" card).
         case sleep(id: String, isOpen: Bool)
         /// A planned nap or bedtime: a read-only card from its plan row.
@@ -81,31 +154,37 @@ struct RingTarget: Identifiable, Equatable {
     var center: CGPoint
     /// An arc target's angles; nil for a point.
     var arc: ClosedRange<Double>? = nil
-    /// What VoiceOver reads: "Bottle 120 ml at 2:15 PM".
+    /// Where it is on the ring, for VoiceOver's order (in time, with the sleeps).
+    var degrees: Double = 0
+    /// What VoiceOver reads: "Bottle, 60 millilitres, 2:12 PM".
     var label: String
     var hint: String
     /// For UI tests; never shown.
     var identifier: String
 
     static let hitSize: CGFloat = 44
+    /// A feed or diaper badge, or a "…" marker (the "Feeds and diapers" rotor's stops).
+    var isEntry: Bool { switch action { case .entry, .entries: true; default: false } }
 }
 
 extension DayRingModel {
-    /// The tap targets for one size: the sleeps, then what sits on top of them.
-    func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] { sleepTargets(layout: l, calendar: calendar) + feedTargets(layout: l, calendar: calendar) }
+    /// The tap targets for one size, in time order (VoiceOver reads them so, with the sleeps).
+    func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar)).sorted { $0.degrees < $1.degrees }
+    }
 
-    func feedTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
-        let byID = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return feedMarkers(layout: l).enumerated().compactMap { i, m in
-            let fs = m.ids.compactMap { byID[$0] }
-            guard let first = fs.first else { return nil }
+    func entryTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+        let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return markers(layout: l).enumerated().compactMap { i, m in
+            let es = m.ids.compactMap { byID[$0] }
+            guard let first = es.first else { return nil }
             let c = l.point(.degrees(m.degrees), radius: l.radius)
-            if m.isCluster {
-                return RingTarget(id: "feeds-\(i)", action: .feeds(ids: m.ids), center: c, label: RingFeedText.clusterLabel(fs, calendar: calendar),
-                                  hint: "Lists them", identifier: "ring.feeds")
+            if m.isGroup {
+                return RingTarget(id: "entries-\(i)", action: .entries(ids: m.ids), center: c, degrees: m.degrees,
+                                  label: RingEntryText.groupLabel(es, calendar: calendar), hint: "Double-tap to list them", identifier: "ring.entries")
             }
-            return RingTarget(id: "feed-\(i)", action: .feed(id: first.id), center: c, label: RingFeedText.label(first, calendar: calendar),
-                              hint: "Edits it", identifier: "ring.feed")
+            return RingTarget(id: "entry-\(i)", action: .entry(id: first.id), center: c, degrees: m.degrees,
+                              label: RingEntryText.label(first, calendar: calendar), hint: "Double-tap to edit", identifier: "ring.entry")
         }
     }
 
@@ -134,6 +213,7 @@ struct DayRingHitLayer: View {
     let targets: [RingTarget]
     let layout: DayRingLayout
     var onTap: (RingTarget) -> Void
+    @Namespace private var rotor
 
     var body: some View {
         let r = RingTarget.hitSize / 2
@@ -161,53 +241,100 @@ struct DayRingHitLayer: View {
                     .accessibilityLabel(t.label).accessibilityHint(t.hint).accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier(t.identifier)
                     .accessibilityAction { onTap(t) }
+                    .accessibilityRotorEntry(id: t.id, in: rotor)
                     .position(t.center)
             }
         }
         .frame(width: layout.boxSize.width, height: layout.boxSize.height)
+        // "Feeds and diapers": a rotor that steps through the badges and "…" markers only
+        .accessibilityRotor("Feeds and diapers") {
+            ForEach(targets.filter(\.isEntry)) { t in AccessibilityRotorEntry(Text(t.label), id: t.id, in: rotor) }
+        }
     }
 }
 
-// MARK: The feeds sheet
+// MARK: The entries popover
 
-/// The feeds behind a "…" marker: time, type and amount or length, oldest first. A row opens that feed's editor.
-struct RingFeedsSheet: View {
+/// A feed or diaper glyph in its badge colour, for a popover row (the ring's own glyphs, drawn small).
+struct RingEntryGlyph: View {
+    let kind: DayRingModel.Entry.Kind
+    var palette: RingPalette = .day
+    var size: CGFloat = 28
+    var body: some View {
+        Canvas { ctx, sz in
+            let c = CGPoint(x: sz.width / 2, y: sz.height / 2), u = sz.width / 26
+            let color = kind.isFeed ? palette.mint : palette.diaper
+            let style = StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, lineJoin: .round)
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 12.2 * u, y: c.y - 12.2 * u, width: 24.4 * u, height: 24.4 * u)), with: .color(color), style: style)
+            switch kind {
+            case .bottle: ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(color), style: style)
+            case .breast: ctx.stroke(RingGlyphs.drop(at: c, u: u), with: .color(color), style: style)
+            case .diaper(let k):
+                let g = RingGlyphs.diaper(at: c, u: u, kind: k)
+                ctx.stroke(g.stroke, with: .color(color), style: style); ctx.fill(g.fill, with: .color(color))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The entries behind a "…" marker, in a popover at the marker (a sheet nowhere): the header with their span, then one row per entry (time,
+/// icon, kind and detail), oldest first. A row opens that entry's editor. No Add buttons. `width` lets the iPad make it larger.
+struct RingEntriesPopover: View {
     @Bindable var store: AppStore
     let ids: [String]
-    @Environment(\.dismiss) private var dismiss
-    @State private var editing: EventDTO?
+    var width: CGFloat = 320
+    var palette: RingPalette = .day
+    var onOpen: (EventDTO) -> Void
 
     private var events: [EventDTO] { store.events.filter { ids.contains($0.id) && !$0.deleted }.sorted { $0.start < $1.start } }
 
     var body: some View {
-        NavigationStack {
-            List(events) { e in
-                let r = RingFeedText.row(DayRingModel.Feed(event: e), calendar: store.calendar)
-                Button { editing = e } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: EventText.icon(e)).frame(width: 28).foregroundStyle(Theme.lavender)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(r.title).font(Theme.ui(16, weight: .medium))
-                            if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
+        let rows = events.compactMap { e in DayRingModel.Entry(event: e).map { (e, $0) } }
+        VStack(alignment: .leading, spacing: 0) {
+            // small caps, as in the mock: "2 ENTRIES · 2:12 PM – 2:16 PM"; VoiceOver reads it in words
+            let header = RingEntryText.header(rows.map(\.1), calendar: store.calendar)
+            Text(header.uppercased())
+                .font(Theme.ui(12, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.textDim)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+                .accessibilityLabel(header)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("ringEntries.header")
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(rows, id: \.0.id) { e, entry in
+                        let r = RingEntryText.row(entry, calendar: store.calendar)
+                        Button { onOpen(e) } label: {
+                            // as in the mock: the time, the icon, the kind over the detail, a chevron
+                            HStack(spacing: 12) {
+                                Text(r.time).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim).monospacedDigit()
+                                    .frame(minWidth: 64, alignment: .leading)
+                                RingEntryGlyph(kind: entry.kind, palette: palette)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(r.title).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                                    if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                                    .accessibilityHidden(true)
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
                         }
-                        Spacer()
-                        Text(r.time).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("Double-tap to edit")
+                        .accessibilityIdentifier("ringEntries.row")
                     }
                 }
-                .foregroundStyle(Theme.text)
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("Edits it")
-                .accessibilityIdentifier("ringFeeds.row")
-                .listRowBackground(Theme.card)
+                .padding(.bottom, 8)
             }
-            .scrollContentBackground(.hidden).background(Backdrop())
-            .navigationTitle("Feeds").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("ringFeeds.done") } }
-            .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }
-            // every feed here was deleted: nothing left to list
-            .onChange(of: events.isEmpty) { _, empty in if empty { dismiss() } }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .presentationDetents([.medium, .large])
-        .accessibilityIdentifier("ringFeeds")
+        .frame(width: width)
+        .frame(maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ringEntries")
     }
 }

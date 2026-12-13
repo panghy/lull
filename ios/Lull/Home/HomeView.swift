@@ -30,14 +30,15 @@ struct HomeView: View {
     @State private var afterRingSheet: (() -> Void)?
     enum RingSheet: Identifiable {
         case edit(EventDTO)
-        case feeds([String])
+        /// The feeds and diapers behind a "…" marker: a popover at the marker, on the iPhone too.
+        case entries([String])
         case current(CurrentSleepCard)
         case planned(PlannedSleepCard)
         case decision(EventDTO)
         var id: String {
             switch self {
             case .edit(let e): "edit-\(e.id)"
-            case .feeds(let ids): "feeds-\(ids.joined(separator: ","))"
+            case .entries(let ids): "entries-\(ids.joined(separator: ","))"
             case .current(let c): "current-\(c.sleepID)"
             case .planned(let c): "planned-\(c.rowID)"
             case .decision(let e): "decision-\(e.id)"
@@ -71,7 +72,7 @@ struct HomeView: View {
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
-        .sheet(item: Binding(get: { RingPopover.usesPopover(mode) ? nil : ringSheet }, set: { ringSheet = $0 }),
+        .sheet(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? nil : $0 } }, set: { ringSheet = $0 }),
                onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
         .sheet(item: $timelineSheet) { s in ringSheetContent(s).formSheet() }
     }
@@ -79,7 +80,10 @@ struct HomeView: View {
     @ViewBuilder private func ringSheetContent(_ s: RingSheet) -> some View {
         switch s {
         case .edit(let e): EventEditor(store: store, event: e)
-        case .feeds(let ids): RingFeedsSheet(store: store, ids: ids)
+        case .entries(let ids):
+            RingEntriesPopover(store: store, ids: ids, width: RingPopover.usesPopover(mode) ? 480 : 320, palette: store.home.isNight ? .night : .day) { e in
+                closeRingSheet { ringSheet = .edit(e) }
+            }
         case .decision(let e): DecisionDetailView(store: store, event: e)
         case .current(let c):
             RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
@@ -94,17 +98,20 @@ struct HomeView: View {
     /// A tap on a timeline entry: its editor (or the decision) or the feeds' list, in a form sheet.
     private func openTimeline(_ e: TodayTimeline.Entry) {
         guard let first = e.eventIDs.first, let ev = store.events.first(where: { $0.id == first }) else { return }
-        if e.kind == .feed && e.eventIDs.count > 1 { timelineSheet = .feeds(e.eventIDs) }
+        if e.kind == .feed && e.eventIDs.count > 1 { timelineSheet = .entries(e.eventIDs) }
         else if ev.type == EventKind.decision { timelineSheet = .decision(ev) }
         else { timelineSheet = .edit(ev) }
     }
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
 
+    /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
+    private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
+
     private func openRing(_ a: RingTarget.Action) {
         switch a {
-        case .feed(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
-        case .feeds(let ids): ringSheet = .feeds(ids)
+        case .entry(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
+        case .entries(let ids): ringSheet = .entries(ids)
         case .sleep(_, true):
             if let c = CurrentSleepCard(home: store.home, plan: store.plan, now: store.now, calendar: store.calendar) { ringSheet = .current(c) }
         case .planned(let rowID):
@@ -128,7 +135,7 @@ struct HomeView: View {
                                      feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
-            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
             PlanningLightView(boxWidth: CGFloat(metrics.side),
                               mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                            visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
@@ -140,8 +147,16 @@ struct HomeView: View {
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-        .popover(item: Binding(get: { RingPopover.usesPopover(mode) ? ringSheet : nil }, set: { ringSheet = $0 }), attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
-            ringSheetContent(s).frame(minWidth: 380, idealWidth: 420, minHeight: 320).presentationCompactAdaptation(.sheet)
+        .popover(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? $0 : nil } }, set: { ringSheet = $0 }),
+                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
+            Group {
+                if case .entries = s {
+                    // a group's list stays a popover at the marker even on the iPhone (Liquid Glass), sized to its rows
+                    ringSheetContent(s).presentationCompactAdaptation(.popover)
+                } else {
+                    ringSheetContent(s).frame(minWidth: 380, idealWidth: 420, minHeight: 320).presentationCompactAdaptation(.sheet)
+                }
+            }
                 // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }

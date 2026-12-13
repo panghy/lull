@@ -62,8 +62,8 @@ import SwiftUI
     func testAFeedOnTopOfASleepTakesTheTapAndTheRestOfThePillOpensTheSleep() throws {
         let (m, _) = ring([sleep("s1", t(8, 56), t(9, 50)), bottle("f", t(9, 20))], now: t(11))
         let ts = m.targets(layout: l, calendar: cal)
-        let feed = try XCTUnwrap(ts.first { $0.action == .feed(id: "f") })
-        XCTAssertEqual(DayRingModel.target(at: feed.center, in: ts, layout: l)?.action, .feed(id: "f"))
+        let feed = try XCTUnwrap(ts.first { $0.action == .entry(id: "f") })
+        XCTAssertEqual(DayRingModel.target(at: feed.center, in: ts, layout: l)?.action, .entry(id: "f"))
         let onPill = l.point(.degrees(m.degrees(at: t(9, 45))), radius: l.radius)
         XCTAssertEqual(DayRingModel.target(at: onPill, in: ts, layout: l)?.action, .sleep(id: "s1", isOpen: false))
         // 20 pt outside the track still counts (a 44 pt area); the centre of the ring does not

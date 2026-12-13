@@ -96,4 +96,69 @@ import SwiftUI
             XCTAssertEqual(image.size.height * image.scale, 1146, accuracy: 1, sc.name)
         }
     }
+
+    // MARK: Feed and diaper markers (revised Option A): the mock's four scenes and the three group kinds, dark and light
+
+    func diaper(_ id: String, _ at: Date, _ kind: String) -> EventDTO { EventDTO(id: id, type: EventKind.diaper, start: at, end: at, payload: ["kind": .string(kind)], updatedAt: at) }
+    func breast(_ id: String, _ s: Date, _ e: Date, side: String = "left") -> EventDTO { EventDTO(id: id, type: EventKind.breast, start: s, end: e, payload: ["sides": [.string(side)]], updatedAt: s) }
+    func bottle(_ id: String, _ at: Date, ml: Double) -> EventDTO { EventDTO(id: id, type: EventKind.bottle, start: at, end: at, payload: ["takenMl": .number(ml), "milk": "formula"], updatedAt: at) }
+
+    func markerScenes() -> [Scene] {
+        let plan = day([nap1(), nap2(), bed()])
+        let s1 = sleep("s1", t(8, 56), t(9, 50)), s2 = sleep("s2", t(11, 4), t(12, 30))
+        let nightBed = PlanRow(id: "nb", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                               gradient: Lull.Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "ns1")
+        let np = PlanDTO(rows: [nightBed], dayStart: t(7, 5), createdAt: t(19, 0))
+        var out: [Scene] = []
+        // busy afternoon: cluster feeding 12:40, 12:55, 1:10 (mint "…"), a wet diaper 1:40 alone, a bottle 2:12 and a diaper 2:16 (white "…");
+        // a wet diaper 9:52 and a dirty one 10:00 (peach "…")
+        out.append(Scene(name: "markers-busy-day", now: t(14, 50), events: [s1, s2, bottle("f0", t(7, 40), ml: 120), diaper("w1", t(9, 52), "wet"), diaper("w2", t(10, 0), "dirty"),
+            bottle("c1", t(12, 40), ml: 60), breast("c2", t(12, 55), t(13, 5)), breast("c3", t(13, 10), t(13, 20), side: "right"), diaper("d1", t(13, 40), "wet"),
+            bottle("f4", t(14, 12), ml: 60), diaper("d2", t(14, 16), "both")], plan: plan))
+        // calm day: a bottle, a wet diaper, a breast feed, a bottle, a dirty diaper
+        out.append(Scene(name: "markers-calm-day", now: t(16, 10), events: [s1, s2, bottle("a", t(7, 40), ml: 120), diaper("b", t(10, 30), "wet"),
+            breast("c", t(12, 50), t(13, 5)), bottle("d", t(14, 20), ml: 150), diaper("e", t(15, 30), "dirty")], plan: plan))
+        // busy night: a dream feed at 10:30 PM on the sleep and its 10:38 top-up (mint "…"), then a diaper, a breast feed and a top-up 11:42–11:58 (white "…")
+        out.append(Scene(name: "markers-busy-night", now: t(26, 14), events: [sleep("ns1", t(19, 10), t(23, 40)), bottle("df", t(22, 30), ml: 90), bottle("tu", t(22, 38), ml: 30),
+            diaper("nd", t(23, 42), "wet"), breast("nb", t(23, 48), t(23, 56)), bottle("nt", t(23, 58), ml: 30), sleep("ns2", t(24, 5), nil)], plan: np))
+        // calm night: one breast feed
+        out.append(Scene(name: "markers-calm-night", now: t(26, 30), events: [sleep("ns1", t(19, 10), t(25, 50)), breast("one", t(25, 55), t(26, 10)), sleep("ns2", t(26, 15), nil)], plan: np))
+        // the three group kinds, one each on a calm day
+        out.append(Scene(name: "markers-group-feeds", now: t(14, 0), events: [s1, s2, bottle("g1", t(12, 40), ml: 60), breast("g2", t(12, 55), t(13, 5))], plan: plan))
+        out.append(Scene(name: "markers-group-diapers", now: t(14, 0), events: [s1, s2, diaper("g1", t(12, 40), "wet"), diaper("g2", t(12, 52), "dirty")], plan: plan))
+        out.append(Scene(name: "markers-group-mixed", now: t(14, 0), events: [s1, s2, bottle("g1", t(12, 40), ml: 60), diaper("g2", t(12, 46), "both")], plan: plan))
+        return out
+    }
+
+    func testRenderTheMarkerScenesDarkAndLight() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ringref")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for sc in markerScenes() {
+            for light in [false, true] {
+                let h = HomeModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal)
+                let ring = DayRingModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+                XCTAssertFalse(ring.entries.isEmpty, sc.name)
+                // night stays dim in either theme
+                let palette: RingPalette = h.isNight ? .night : (light ? .light : .day)
+                let backdrop = h.isNight ? Color(red: 7 / 255, green: 8 / 255, blue: 18 / 255)
+                    : (light ? Color(red: 0xEF / 255, green: 0xEB / 255, blue: 0xFB / 255) : Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x3C / 255))
+                let metrics = RingMetrics(width: 402)
+                let view = ZStack(alignment: .topLeading) {
+                    backdrop
+                    ZStack {
+                        DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                        DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal)
+                            .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                    }
+                    .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                    .offset(x: 20, y: 20)
+                }
+                .frame(width: 402, height: 382)
+                let r = ImageRenderer(content: view)
+                r.scale = 3
+                let image = try XCTUnwrap(r.uiImage, sc.name)
+                try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent(sc.name + (light ? "-light" : "-dark") + ".png"))
+            }
+        }
+    }
 }
