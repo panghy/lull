@@ -46,6 +46,10 @@ struct HomeView: View {
     }
 
     @Environment(\.layoutMode) private var mode
+    /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
+    /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
+    @State private var zoneBarHeight: Double = 0
+    @State private var pinnedRestHeight: Double = 0
 
     var body: some View {
         GeometryReader { geo in
@@ -146,12 +150,17 @@ struct HomeView: View {
 
     /// The zone bar, the one thing to read or answer, the buttons and the running feed.
     @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true) -> some View {
-        if withZoneBar, let bar = h.zoneBar(now: now, approximate: stale) {
-            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
-        }
+        if withZoneBar { zoneBar(h, now: now, stale: stale) }
         pinnedStatus(h, now: now)
         buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
+    }
+
+    @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
+        if let bar = h.zoneBar(now: now, approximate: stale) {
+            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
+                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
+        }
     }
 
     /// The iPhone structure (also the iPad's portrait, in a column at most 680 points wide): the ring scrolls with its cards, the status and
@@ -161,13 +170,24 @@ struct HomeView: View {
         let pinned = mode == .compact
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
-        let metrics = pinned ? RingMetrics(width: width) : RingMetrics(side: side)
+        // the ring keeps its size unless a tall pinned section (a two-line banner) would hide its anchor times; then it shrinks a little,
+        // and on a short phone the zone bar scrolls under it (HomeFit)
+        let hasBar = h.zoneBar(now: now, approximate: stale) != nil
+        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height, zoneBarHeight: hasBar ? zoneBarHeight : 0,
+                              restHeight: pinnedRestHeight)
+        let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
+        let barPinned = !pinned || fit.zoneBarPinned
         return VStack(spacing: 0) {
             // The page scrolls: the ring keeps one size whatever shows under it.
             ScrollView {
                 VStack(spacing: 12) {
                     topBar
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
+                        // shown once the pinned section is measured, and resized without animation: no visible jump in size
+                        .opacity(!pinned || fit.measured ? 1 : 0)
+                        .animation(nil, value: metrics.side)
+                    // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
+                    if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.overhead - 74) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     scrollingCards(h, now: now, stale: stale)
                     if !pinned { TodayTimelineView(store: store, open: openTimeline) }
@@ -180,9 +200,14 @@ struct HomeView: View {
             // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
             if pinned {
                 VStack(spacing: 12) {
-                    statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width))
+                    if barPinned { zoneBar(h, now: now, stale: stale) }
+                    VStack(spacing: 12) {
+                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false)
+                    }
+                    .padding(.bottom, 6)
+                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { pinnedRestHeight = $0 }
                 }
-                .padding(.horizontal, 20).padding(.bottom, 6)
+                .padding(.horizontal, 20)
                 // the toast sits above the buttons, so they do not move under the thumb
                 .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }
             }
@@ -435,7 +460,8 @@ struct DecisionBanner: View {
     var onChoose: (DecisionAction) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+            // never cut short: the pinned section grows and the ring makes room (HomeFit)
+            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 ForEach(decision.actions) { a in
                     Button { Haptics.ok(); onChoose(a) } label: {

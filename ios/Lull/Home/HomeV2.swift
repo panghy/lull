@@ -132,6 +132,34 @@ struct RingMetrics: Equatable {
     var innerWidth: Double { Double(layout.centerBlockWidth) }
 }
 
+/// How the iPhone's Home fits the ring above the pinned section (the zone bar, the status or a decision, the buttons) so its anchor times
+/// are never under the soft edge: the ring keeps its size when there is room; with a tall pinned section (a two-line banner) it shrinks, to
+/// 75% at most; if that is not enough (a short phone), the zone bar scrolls under the ring instead of being pinned.
+struct HomeFit: Equatable {
+    var side: Double
+    var zoneBarPinned: Bool
+    /// The pinned section has been measured. Until then the ring is not shown, so it never appears at one size and jumps to another.
+    var measured = true
+
+    static let minScale = 0.75
+    /// Above and below the ring box in the scroll: the top fade (18), the top bar (44 or more) with its spacing (12), the bottom fade (18),
+    /// and a little room so the anchor times are fully clear of the fade.
+    static let overhead = 100.0
+    /// Between the zone bar and the rest of the pinned section.
+    static let pinnedSpacing = 12.0
+
+    /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
+    static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
+        func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
+        let floor = widthSide * minScale
+        let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
+        let measured = restHeight > 0
+        if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true, measured: measured) }
+        if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true, measured: measured) }
+        return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false, measured: measured)
+    }
+}
+
 extension HomeModel {
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
