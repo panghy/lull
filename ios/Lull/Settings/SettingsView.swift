@@ -25,6 +25,14 @@ final class SettingsModel {
         return tail != masked && !tail.isEmpty ? "Connected, ends \(tail)" : "Connected"
     }
 
+    /// "Connected · ··7e2b" for the one-line key row, "Connected" without the end, or "Not set".
+    var keyStatusShort: String {
+        if hasUnsavedConnectedKey { return "Not saved" }
+        let full = keyStatus
+        guard full.hasPrefix("Connected, ends ") else { return full }
+        return "Connected · ··" + full.dropFirst("Connected, ends ".count)
+    }
+
     /// True after a failed load (or none yet): the page loads again when it is shown again.
     var needsReload: Bool { settings == nil || error != nil }
     func reloadIfNeeded() async { if needsReload { error = nil; await load() } }
@@ -92,7 +100,7 @@ final class SettingsModel {
 
     /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
     /// needs no new sign-in.
-    private var pendingConnectedKey: String?
+    var pendingConnectedKey: String?
     var hasUnsavedConnectedKey: Bool { pendingConnectedKey != nil }
 
     /// "Connect with OpenRouter" replaces the key without copy and paste. The key goes to the server only.
@@ -194,6 +202,36 @@ struct SettingsView: View {
         .presentationDetents([.large])
     }
 
+    /// The page behind the key row: the key's status, Change key (the card of onboarding's key step) and Debug.
+    private var keyPage: some View {
+        Form {
+            Section {
+                LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
+                if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
+                // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
+                Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
+                Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
+                if model.hasUnsavedConnectedKey {
+                    HStack {
+                        Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
+                        Spacer()
+                        Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
+                            .accessibilityIdentifier("keyWaitingSave")
+                    }
+                }
+                if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
+            }
+            .settingsCard()
+            Section {
+                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
+            }
+            .settingsCard()
+        }
+        .scrollContentBackground(.hidden)
+        .background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
+        .navigationTitle("OpenRouter key").navigationBarTitleDisplayMode(.inline)
+    }
+
     @Environment(\.layoutMode) private var mode
     @State private var part = SettingsPart.initial
 
@@ -227,28 +265,26 @@ struct SettingsView: View {
                             ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
                         }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
                     }
+                } else if let e = model.error {
+                    Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")
                 } else { ProgressView() }
-                HStack(spacing: 12) {
-                    IconTile(symbol: "key.fill", tint: Theme.sand)
-                    Text("Key").foregroundStyle(Theme.text)
-                    Spacer()
-                    Text(model.keyStatus).foregroundStyle(Theme.textDim).lineLimit(1).accessibilityIdentifier("keyMasked")
-                }
+                // One row for the key: it leads to the page with Change key and Debug.
+                NavigationLink {
+                    keyPage
+                } label: {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "key.fill", tint: Theme.sand)
+                        Text("OpenRouter key").foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
+                        Spacer(minLength: 8)
+                        // the end of the key when there is room, else just "Connected"
+                        ViewThatFits(in: .horizontal) {
+                            Text(model.keyStatusShort).lineLimit(1)
+                            Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).lineLimit(1)
+                        }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim)
+                    }
+                }.accessibilityIdentifier("keyRow")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                 LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
-                // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
-                Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
-                Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                if model.hasUnsavedConnectedKey {
-                    HStack {
-                        Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
-                        Spacer()
-                        Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
-                            .accessibilityIdentifier("keyWaitingSave")
-                    }
-                }
-                if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
-                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
             } header: { SettingsGlass.header("Model & key", id: "modelKey") }
             .settingsCard()
         case .notifications:
@@ -297,7 +333,7 @@ struct SettingsView: View {
             .settingsCard()
         case .account:
             Section {
-                Button { end(deleteAccount: false) } label: { Text("Sign out").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
+                Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
                 Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
                 if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
             } header: { SettingsGlass.header("Account", id: "account") } footer: {
@@ -321,19 +357,28 @@ struct SettingsView: View {
         List {
             ForEach(SettingsPart.allCases) { p in
                 Button { part = p } label: {
-                    HStack(spacing: 12) { IconTile(symbol: p.icon, tint: p.tint); Text(p.title).foregroundStyle(part == p ? Theme.accent : Theme.text) }
+                    HStack(spacing: 12) {
+                        IconTile(symbol: p.icon, tint: p.tint)
+                        Text(p.title).foregroundStyle(part == p ? Theme.accent : Theme.text)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                            .accessibilityIdentifier("settingsChevron.\(p.id)")
+                    }
                 }
                 .listRowBackground(part == p ? AnyView(Theme.accent.opacity(0.18)) : AnyView(SettingsGlass.card))
                 .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
             }
         }
-        .scrollContentBackground(.hidden).frame(width: CGFloat(SettingsPart.sidebarWidth))
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .top, spacing: 0) { SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4) }
+        .frame(width: CGFloat(SettingsPart.sidebarWidth))
     }
 
     /// The title and the Done button belong to the stack the list is in.
     private func titled<V: View>(_ v: V) -> some View {
         // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
-        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }.navigationTitle("Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
+        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
+            .navigationTitle(SettingsPart.usesSplit(mode) ? "" : "Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
     }
 
@@ -346,7 +391,10 @@ struct SettingsView: View {
                         Rectangle().fill(Theme.line).frame(width: 1)
                         // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
                         NavigationStack {
-                            titled(form(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                            titled(VStack(spacing: 0) {
+                                SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, 8)
+                                form(part.blocks)
+                            }.frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
                         }
                         .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
