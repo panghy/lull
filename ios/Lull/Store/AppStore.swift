@@ -327,8 +327,7 @@ final class AppStore {
             // nothing left to show: the next list decides
             currentBabyID = nil; saveBlob("currentBaby", String?.none); return
         }
-        let who = name.flatMap { $0.isEmpty ? nil : $0 } ?? "That baby"
-        babyNotice = "\(who) was removed on another phone. Now showing \(next.name ?? "your other baby")."
+        babyNotice = AddBabyText.removedElsewhere(name: name, next: next.name)
         currentBabyID = nil
         switchBaby(to: next.id)
     }

@@ -64,7 +64,7 @@ enum LogText {
 }
 
 enum OnboardingText {
-    static func nameField(_ b: BabyRef) -> String { b.name == nil || b.name?.isEmpty == true ? "\(b.Possessive) name" : "Name" }
+    static func nameField(_ b: BabyRef) -> String { BabyLook.name(b.name) == nil ? "\(b.Possessive) name" : "Name" }
     static func tellMeAbout(_ b: BabyRef) -> String { "Tell me about \(b.object)" }
     static func tellSubtitle(_ b: BabyRef) -> String { "A few facts, so the plan fits \(b.possessive) age." }
     static func addName(_ b: BabyRef) -> String { "Add \(b.possessive) name." }
@@ -84,6 +84,26 @@ enum OnboardingText {
     }
     static func example(_ b: BabyRef) -> String { "For example: \(b.subject) napped from 9:10 to 10:20." }
     static let choosePronoun = "Choose he, she or they."
+}
+
+/// The question at the end of adding a baby: show the new one now, or stay with the one on screen. Either baby can be without a
+/// name (or with a blank one): two babies are in play, so a pronoun would be ambiguous and "the new baby" / "the other baby" stand in.
+enum AddBabyText {
+    static func title(newName: String?, planReady: Bool) -> String {
+        let who = BabyLook.name(newName) ?? "The new baby"
+        return planReady ? "\(who)’s first plan is ready" : "\(who) is added"
+    }
+    static func message(newName: String?, current: BabyRef) -> String {
+        let new = BabyLook.name(newName) ?? "the new baby"
+        let cur = BabyLook.name(current.name) ?? "The other baby"
+        return "Show \(new) on Home now? \(cur)’s plan keeps running, and \(current.possessive) alerts still come."
+    }
+    static func show(newName: String?) -> String { "Show \(BabyLook.name(newName) ?? "the new baby")" }
+    static func stay(current: BabyRef) -> String { "Stay with \(BabyLook.name(current.name) ?? "the other baby")" }
+    /// When the baby on screen was removed on another phone, and the next one shows.
+    static func removedElsewhere(name: String?, next: String?) -> String {
+        "\(BabyLook.name(name) ?? "That baby") was removed on another phone. Now showing \(BabyLook.name(next) ?? "your other baby")."
+    }
 }
 
 /// Where Return closes the keyboard, and what it does.
