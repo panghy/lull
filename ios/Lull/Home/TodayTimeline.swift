@@ -32,7 +32,7 @@ enum TodayTimeline {
         func flush() {
             guard let first = cluster.first, let last = cluster.last else { return }
             if cluster.count == 1 {
-                out.append(Entry(id: "feed-\(first.id)", kind: .feed, time: first.start, title: EventText.title(first, baby: baby), detail: EventText.detail(first, baby: baby),
+                out.append(Entry(id: "feed-\(first.id)", kind: .feed, time: first.start, title: EventText.title(first, baby: baby), detail: [clock(first.start), EventText.detail(first, baby: baby)].filter { !$0.isEmpty }.joined(separator: " · "),
                                  icon: "drop.fill", isFuture: false, eventIDs: [first.id]))
             } else {
                 out.append(Entry(id: "feeds-\(first.id)", kind: .feed, time: first.start, title: "\(cluster.count) feeds", detail: "\(clock(first.start)) – \(clock(last.start))",

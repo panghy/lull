@@ -39,7 +39,7 @@ import XCTest
         XCTAssertEqual(feeds.count, 2)
         XCTAssertEqual(feeds[0].title, "3 feeds"); XCTAssertEqual(feeds[0].detail, "2:05 pm – 2:40 pm")
         XCTAssertEqual(feeds[0].eventIDs, ["a", "b", "c"])
-        XCTAssertEqual(feeds[1].title, "Bottle"); XCTAssertEqual(feeds[1].detail, "90 ml")
+        XCTAssertEqual(feeds[1].title, "Bottle"); XCTAssertEqual(feeds[1].detail, "5:00 pm · 90 ml", "a single feed shows its time")
     }
 
     func testADecisionReadsQuestionThenAnswer() {
