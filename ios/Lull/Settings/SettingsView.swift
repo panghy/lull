@@ -217,11 +217,11 @@ struct SettingsView: View {
                 }
                 if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
             }
-            .listRowBackground(SettingsGlass.card)
+            .settingsCard()
             Section {
                 NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
             }
-            .listRowBackground(SettingsGlass.card)
+            .settingsCard()
         }
         .scrollContentBackground(.hidden)
         .background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
