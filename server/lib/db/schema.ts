@@ -134,11 +134,15 @@ export const baby = pgTable(
     birthDate: date("birth_date", { mode: "string" }),
     dueDate: date("due_date", { mode: "string" }),
     feedingTypes: jsonb("feeding_types").$type<FeedingType[]>().notNull().default([]),
+    /** Stable palette slot (0–7), assigned at creation as the lowest unused index in the family. */
+    colorIndex: integer("color_index").notNull().default(0),
     createdAt: createdAt(),
   },
   (t) => [
     index("baby_family_idx").on(t.familyId),
+    uniqueIndex("baby_family_color_index_key").on(t.familyId, t.colorIndex),
     check("baby_pronoun_check", sql`${t.pronoun} IN ('he', 'she', 'they')`),
+    check("baby_color_index_check", sql`${t.colorIndex} >= 0 AND ${t.colorIndex} <= 7`),
   ],
 );
 

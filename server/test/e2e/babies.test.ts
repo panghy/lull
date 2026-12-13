@@ -167,6 +167,7 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: ["solids", "breast"],
+      colorIndex: 1,
     });
 
     for (const badId of [randomUUID(), "not-a-uuid", familyB.baby.id]) {

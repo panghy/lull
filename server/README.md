@@ -98,7 +98,7 @@ Only `identityToken` is required.
   "family": { "id": "…", "timeZone": "Europe/Amsterdam", "model": null, "reasoningLevel": "medium", "hasOpenRouterKey": false },
   "member": { "id": "…", "displayName": "Sam", "role": "caregiver" },
   "device": { "id": "…", "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"], "apnsToken": "…", "apnsEnvironment": "production" },
-  "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [] }
+  "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [], "colorIndex": 0 }
 }
 ```
 
@@ -131,7 +131,7 @@ device that registers it last keeps it.
 A family has **1 to 8 babies**, each with its own event log, profile facts, plan, planner state,
 questions, chat thread and nudges.
 
-- `GET /api/babies` returns `{ "babies": [ … ] }` ordered by `createdAt ASC, id ASC`.
+- `GET /api/babies` returns `{ "babies": [ … ] }` ordered by `createdAt ASC, id ASC`. Each baby carries a read-only `colorIndex` (`0`–`7`), assigned at creation as the lowest slot not used by the family's other babies and never changed afterwards so removing a baby does not shift the remaining babies' colours.
 - `POST /api/babies` accepts an optional client-generated `id` (UUID) plus any of `name`,
   `pronoun` (`"he"`, `"she"`, `"they"` or `null`), `birthDate` (`YYYY-MM-DD`), `dueDate`
   (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`, `formula`, `solids`). Creating a new

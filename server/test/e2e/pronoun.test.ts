@@ -48,6 +48,7 @@ describe("baby.pronoun", () => {
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: [],
+      colorIndex: 0,
     });
     const sync = await request("GET", "/api/sync", { token: session.token });
     expect(sync.body.baby).toEqual(res.body.baby);

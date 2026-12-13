@@ -29,6 +29,7 @@ describe("PATCH /api/baby", () => {
         birthDate: "2026-09-01",
         dueDate: "2026-09-10",
         feedingTypes: ["breast", "formula"],
+        colorIndex: 0,
       },
     });
     const sync = await request("GET", "/api/sync", { token: session.token });
@@ -54,6 +55,7 @@ describe("PATCH /api/baby", () => {
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: ["solids", "breast"],
+      colorIndex: 0,
     });
   });
 
