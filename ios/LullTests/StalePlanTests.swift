@@ -156,4 +156,22 @@ import SwiftData
         XCTAssertFalse(s.planAwaited, "giving up clears the light")
         XCTAssertFalse(s.isPlanning)
     }
+
+    func testABarrierKeptBeforeTheBabyWasKnownMovesToTheBabyOnAdoption() async throws {
+        let (s, _) = try makeStore()
+        s.noteWrite(rev: 30, eventID: "e", baby: "")
+        XCTAssertEqual(s.barrier(forBaby: "").minRev, 30)
+        s.adoptForTesting("baby-1")
+        XCTAssertEqual(s.barrier(forBaby: "").minRev, 0)
+        XCTAssertEqual(s.barrier(forBaby: "baby-1").minRev, 30)
+    }
+
+    func testTheWayOutKeepsTheLightWhileAnotherWriteIsQueued() async throws {
+        let (s, _) = try makeStore(); start(s)
+        let e = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush()
+        _ = s.log(EventKind.diaper, payload: ["kind": "dirty"])   // a second write, still queued
+        s.noteAnswer(eventID: e.id, rev: 10, replanPending: false, planLogRev: 9)
+        XCTAssertTrue(s.planAwaited, "the queued write has its own plan coming")
+    }
 }

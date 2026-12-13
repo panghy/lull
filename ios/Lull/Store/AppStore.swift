@@ -31,8 +31,11 @@ final class AppStore {
     func barrier(forBaby id: String) -> Barrier { barriers[id] ?? Barrier() }
     private func setBarrier(_ id: String, _ f: (inout Barrier) -> Void) { var b = barriers[id] ?? Barrier(); f(&b); barriers[id] = b }
     func forgetBarrier(forBaby id: String) { barriers[id] = nil }
+    #if DEBUG
     var currentBabyKeyForTesting: String { currentKey }
     func markAwaitedForTesting(baby: String) { setBarrier(baby) { $0.awaited = true } }
+    func adoptForTesting(_ id: String) { adopt(id) }
+    #endif
     /// This baby's barrier (the one on screen).
     var minLogRev: Int { barrier(forBaby: currentKey).minRev }
     /// A write of this phone is waiting for the plan that knows it: the old plan's status and decision are hidden and the planning light shows.
@@ -170,6 +173,8 @@ final class AppStore {
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { c.babyId = id }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { o.babyId = id }
         try? context.save()
+        // a barrier kept before the baby was known now belongs to it
+        if let early = barriers[""] { barriers[""] = nil; setBarrier(id) { $0.minRev = max($0.minRev, early.minRev); $0.awaited = $0.awaited || early.awaited } }
         currentBabyID = id
         saveBlob("currentBaby", id)
     }
@@ -591,7 +596,7 @@ final class AppStore {
     private func pullReplan(epoch myEpoch: Int) async {
         replanTask = nil
         // Unsent events are not in the server's plan: it must not replace the phone's. The write's own answer has it.
-        guard pendingCount == 0 else { return }
+        guard pendingCount == 0 else { rescheduleWhileAwaited(); return }
         replanPulls += 1
         let seq = writeSeq, stamp = plan?.createdAt
         pullInFlight = true
@@ -599,7 +604,10 @@ final class AppStore {
         do {
             let u = try await scoped { try await api.fetchPlan() }
             // Checked again after the wait: a write queued or accepted meanwhile, or a newer plan, make this one old.
-            guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else { return }
+            guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else {
+                if epoch == myEpoch, !Task.isCancelled { rescheduleWhileAwaited() }
+                return
+            }
             pullInFlight = false
             apply(u, fromReplanPull: true)
         } catch {
@@ -608,6 +616,13 @@ final class AppStore {
             if let e = error as? APIError, e == .unauthorized { handleUnauthorized(epoch: myEpoch); return }
             if replanTask == nil, pendingCount == 0 { updating = false }
         }
+    }
+
+    /// A pull that did not apply (a write was queued or came in meanwhile) while a plan is awaited: try again, until the chain gives up, then
+    /// the last plan shows.
+    private func rescheduleWhileAwaited() {
+        guard planAwaited, replanTask == nil else { return }
+        if !scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: true) { setBarrier(currentKey) { $0.awaited = false } }
     }
 
     // MARK: The doctor line
@@ -653,7 +668,9 @@ final class AppStore {
         noteWrite(rev: rev, eventID: eventID, baby: baby)
         guard replanPending == false, let rev, let planLogRev, planLogRev < rev else { return }
         let key = baby ?? currentKey
-        setBarrier(key) { $0.minRev = planLogRev; $0.awaited = false }
+        // the light goes out only when no write of this baby is still queued (a queued one has its own plan coming)
+        let queued = pendingCount(forBaby: key) > 0
+        setBarrier(key) { $0.minRev = planLogRev; $0.awaited = queued }
     }
     func noteDelete(eventID: String, rev: Int?, replanPending: Bool?, planLogRev: Int? = nil, baby: String? = nil) {
         noteAnswer(eventID: eventID, rev: rev, replanPending: replanPending, planLogRev: planLogRev, baby: baby)
