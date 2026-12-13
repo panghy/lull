@@ -419,6 +419,10 @@ interface ActiveEventTurn {
   triggerIds: Set<string>;
   /** Subset of `triggerIds` that were newly created (not already in a prior plan). */
   createdIds: Set<string>;
+  /** All event ids (cleared pending + live triggers) that would be re-queued if this turn cancels. */
+  candidateIds: Set<string>;
+  /** True when `claimCall` cleared an empty-ids `pending_since` that must be restored on cancel. */
+  hasEmptyPendingSince: boolean;
   /** Newly created event ids whose Undo skipped its own re-plan because it aborted this turn. */
   skippedDeletedIds: Set<string>;
   controller: AbortController;
@@ -431,12 +435,15 @@ async function withActiveEventTurn<T>(
   babyId: string,
   triggerIds: string[],
   createdIds: string[],
+  cleared: { pendingIds: string[]; pendingSince: Date | null },
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<{ value: T; aborted: boolean; skippedDeletedIds: string[] }> {
   const controller = new AbortController();
   const entry: ActiveEventTurn = {
     triggerIds: new Set(triggerIds),
     createdIds: new Set(createdIds),
+    candidateIds: new Set([...cleared.pendingIds, ...triggerIds]),
+    hasEmptyPendingSince: cleared.pendingIds.length === 0 && cleared.pendingSince !== null,
     skippedDeletedIds: new Set(),
     controller,
   };
@@ -622,6 +629,18 @@ async function prepareClaimed(
   return prepared;
 }
 
+export interface PlanAfterEventsOutcome {
+  /** True when a deleted event aborted an in-flight event turn and skipped its own re-plan. */
+  cancelledInFlight: boolean;
+  /** True when the aborted turn still has surviving events that will be re-queued on cancel. */
+  hasSurvivingOnCancel: boolean;
+}
+
+const NO_IN_FLIGHT_CANCEL: PlanAfterEventsOutcome = {
+  cancelledInFlight: false,
+  hasSurvivingOnCancel: false,
+};
+
 /**
  * Re-plans after events were stored (spec 5.4 "When to re-plan"), with the 20 s debounce: an
  * event outside the window re-plans at once, inside this request. Events inside the window
@@ -634,30 +653,46 @@ export async function planAfterEvents(
   memberId: string | null,
   changes: ChangedEvent[],
   sourceDevice?: string,
-): Promise<void> {
-  if (changes.length === 0) return;
+): Promise<PlanAfterEventsOutcome> {
+  if (changes.length === 0) return NO_IN_FLIGHT_CANCEL;
   const { db, defer, now } = getDeps();
   const ready = await readiness(familyId, babyId, deviceId);
-  if (!ready) return;
+  if (!ready) return NO_IN_FLIGHT_CANCEL;
 
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now
   // cancels that pending/in-flight turn and has no net change of its own.
   const deletedChanges = changes.filter((change) => change.change === "deleted");
   const cancelledNewIds = new Set<string>();
+  let cancelledInFlight = false;
+  let hasSurvivingOnCancel = false;
   if (deletedChanges.length > 0) {
+    const deletedIdSet = new Set(deletedChanges.map((change) => change.event.id));
     const running = activeEventTurns.get(babyId);
     if (running) {
       for (const active of running) {
         let hit = false;
+        let cancelledNew = false;
         for (const change of deletedChanges) {
           if (!active.triggerIds.has(change.event.id)) continue;
           hit = true;
           if (active.createdIds.has(change.event.id)) {
             cancelledNewIds.add(change.event.id);
             active.skippedDeletedIds.add(change.event.id);
+            cancelledNew = true;
           }
         }
-        if (hit) active.controller.abort();
+        if (hit) {
+          active.controller.abort();
+          if (cancelledNew) {
+            cancelledInFlight = true;
+            if (
+              active.hasEmptyPendingSince ||
+              [...active.candidateIds].some((id) => !deletedIdSet.has(id))
+            ) {
+              hasSurvivingOnCancel = true;
+            }
+          }
+        }
       }
     }
     const pendingState = await readState(db, babyId);
@@ -679,7 +714,7 @@ export async function planAfterEvents(
   const effective = changes.filter(
     (change) => !(change.change === "deleted" && cancelledNewIds.has(change.event.id)),
   );
-  if (effective.length === 0) return;
+  if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel };
 
   // A new sleep state or an answer makes the open decision card stale.
   if (effective.some((change) => change.event.type === "sleep" || change.event.type === "decision")) {
@@ -687,7 +722,7 @@ export async function planAfterEvents(
       await saveStatus(db, babyId, { decision: null });
     }
   }
-  if (blockerOf(ready, "update_plan")) return;
+  if (blockerOf(ready, "update_plan")) return NO_IN_FLIGHT_CANCEL;
 
   const eventIds = effective.map((change) => change.event.id);
   const liveTriggerIds = effective
@@ -704,7 +739,7 @@ export async function planAfterEvents(
     if (dueAt) {
       defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
     }
-    return;
+    return NO_IN_FLIGHT_CANCEL;
   }
   const clearedPending = {
     pendingIds: claim.clearedPendingIds,
@@ -714,7 +749,7 @@ export async function planAfterEvents(
   const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
   let abortedBeforeTurn = false;
   const activeResult = await withLease(babyId, true, () =>
-    withActiveEventTurn(babyId, liveTriggerIds, createdTriggerIds, async (signal) => {
+    withActiveEventTurn(babyId, liveTriggerIds, createdTriggerIds, clearedPending, async (signal) => {
       const prepared = await prepareClaimed(familyId, babyId, deviceId, claimedEventIds, at);
       if (!prepared) return null;
       if (signal.aborted) {
@@ -732,9 +767,9 @@ export async function planAfterEvents(
   const turn = activeResult.value;
   if (abortedBeforeTurn || turn?.cancelled) {
     await afterCancelledEventTurn(familyId, babyId, liveTriggerIds, clearedPending);
-    return;
+    return NO_IN_FLIGHT_CANCEL;
   }
-  if (!turn) return;
+  if (!turn) return NO_IN_FLIGHT_CANCEL;
   await afterTurn(familyId, babyId, turn, { eventIds: claimedEventIds });
   await scheduleLateUndoReplan(
     familyId,
@@ -745,6 +780,7 @@ export async function planAfterEvents(
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
   if (state?.pendingSince) defer(() => runPendingReplan(familyId, babyId), DEBOUNCE_MS);
+  return NO_IN_FLIGHT_CANCEL;
 }
 
 /**
@@ -830,6 +866,7 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
         resolvedBabyId,
         liveTriggerIds,
         createdTriggerIds,
+        clearedPending,
         async (signal) => {
           if (signal.aborted) {
             abortedBeforeTurn = true;
@@ -865,6 +902,79 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
     activeMeta.skippedDeletedIds,
   );
   return true;
+}
+
+export interface EventWritePlanResult {
+  update: ReturnType<typeof updateJson> | undefined;
+  replanPending: boolean;
+}
+
+/**
+ * Like `planAfterEventsSafely`, and also reports whether a follow-up re-plan is pending
+ * (`replanPending`) — used by `PATCH` and `DELETE /api/events/:id` so the app can apply the
+ * same rule to edits and deletes, and distinguish an Undo that cancelled the turn cleanly
+ * (`replanPending: false`, previous plan stands) from a debounced edit, a late Undo, or a
+ * deletion of an older event whose re-plan is still pending (`replanPending: true`).
+ */
+export async function planAfterEventChange(
+  familyId: string,
+  babyId: string,
+  deviceId: string | undefined,
+  memberId: string | null,
+  changes: ChangedEvent[],
+  options: { sourceDevice?: string; beforeRev?: number | null; afterRev?: number } = {},
+): Promise<EventWritePlanResult> {
+  let outcome: PlanAfterEventsOutcome = NO_IN_FLIGHT_CANCEL;
+  try {
+    outcome = await planAfterEvents(
+      familyId,
+      babyId,
+      deviceId,
+      memberId,
+      changes,
+      options.sourceDevice,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) throw error;
+    console.error("the planner failed after an event write", error);
+  }
+  let update: ReturnType<typeof updateJson> | undefined;
+  try {
+    update = await currentUpdate(familyId, babyId, deviceId, options.sourceDevice);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) throw error;
+    if (error instanceof HttpError && error.code === "baby_not_found") {
+      return { update: undefined, replanPending: false };
+    }
+    console.error("the plan could not be read after an event write", error);
+    return { update: undefined, replanPending: false };
+  }
+  if (!outcome.cancelledInFlight) {
+    return { update, replanPending: Boolean(update.replanAt) };
+  }
+  // An in-flight turn was aborted and may still hold its lease for a few ms while unwinding.
+  // A follow-up re-plan is pending iff:
+  // 1. another pending batch is already queued in `planner_state`,
+  // 2. the aborted turn has surviving trigger/cleared events that `afterCancelledEventTurn` will
+  //    re-queue, or
+  // 3. the aborted turn had already committed a plan that saw the undone event (`beforeRev`)
+  //    before this delete (`afterRev`), so `scheduleLateUndoReplan` will queue a follow-up.
+  const state = await readState(getDeps().db, babyId);
+  const sawUndoneEvent =
+    options.beforeRev != null &&
+    options.afterRev !== undefined &&
+    update.plan !== undefined &&
+    update.plan.logRev >= options.beforeRev &&
+    update.plan.logRev < options.afterRev;
+  const replanPending =
+    Boolean(state?.pendingSince) || outcome.hasSurvivingOnCancel || sawUndoneEvent;
+  if (!replanPending && update.replanAt !== undefined) {
+    // Strip the momentary `replanAt` caused by the aborting turn's still-unwinding lease so the
+    // app does not poll for a plan that was just cancelled.
+    const { replanAt: _omitted, ...rest } = update;
+    return { update: rest, replanPending: false };
+  }
+  return { update, replanPending };
 }
 
 /**

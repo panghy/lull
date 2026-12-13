@@ -758,6 +758,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     content: { text: receipt.text, undo: receipt.undo },
   }));
 
+  const turnLogRev = Math.max(
+    context.logRev,
+    ...[...draft.events.values()].map((row) => row.rev),
+  );
+  // Only a model plan update or a time-shifted fallback has accounted for the turn's latest log
+  // revision; a server-only row link or night change keeps the prior plan's `logRev`.
+  const planLogRev =
+    draft.planChanged || planStatus === "shifted"
+      ? turnLogRev
+      : (context.plan?.logRev ?? turnLogRev);
+
   const save = async (tx: Tx) => {
     const toAdd = [...rowsToAdd];
     // A plan is made from the plan before it. If another turn saved a plan while this one
@@ -823,6 +834,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: context.day.dayStart,
             night: night.night,
             nightRuledOut: night.ruledOut,
+            logRev: planLogRev,
             createdAt: now,
           })
         : undefined;

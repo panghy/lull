@@ -606,6 +606,7 @@ export interface NewPlan {
   dayStart: Date | null;
   night: Night | null;
   nightRuledOut: string[];
+  logRev: number;
   createdAt: Date;
 }
 

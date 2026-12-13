@@ -48,7 +48,9 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(pulledSync.body.events[0].rev).toBe(1);
     expect(pulledSync.body.update.plan.logRev).toBe(1);
 
-    // 2) PATCH /api/events/:id bumps event.rev; outside debounce, the re-plan's logRev matches it.
+    // 2) PATCH /api/events/:id bumps event.rev; outside debounce, the re-plan runs synchronously
+    //    (replanPending: false, logRev === rev). Inside debounce, replanPending is true until
+    //    the follow-up re-plan runs with logRev >= rev.
     ctx.setNow(utc("11:05"));
     ctx.openrouter.script(calls(plan(DAY("After edited nap.")), reply("Updated.")));
     const patched = await request("PATCH", `/api/events/${morning.id}`, {
@@ -58,6 +60,24 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(patched.status).toBe(200);
     expect(patched.body.event.rev).toBe(2);
     expect(patched.body.update.plan.logRev).toBe(2);
+    expect(patched.body.replanPending).toBe(false);
+
+    ctx.setNow(new Date(Date.parse(utc("11:05")) + 5_000).toISOString());
+    const debouncedPatch = await request("PATCH", `/api/events/${morning.id}`, {
+      token,
+      body: { endAt: at("10:20") },
+    });
+    expect(debouncedPatch.status).toBe(200);
+    expect(debouncedPatch.body.event.rev).toBe(3);
+    expect(debouncedPatch.body.update.plan.logRev).toBe(2);
+    expect(debouncedPatch.body.replanPending).toBe(true);
+    expect(debouncedPatch.body.update.replanAt).toBeDefined();
+
+    ctx.openrouter.script(calls(plan(DAY("After debounced edit.")), reply("Updated again.")));
+    await ctx.advance(25_000);
+    const afterDebouncedPatch = await request("GET", "/api/plan", { token });
+    expect(afterDebouncedPatch.status).toBe(200);
+    expect(afterDebouncedPatch.body.plan.logRev).toBeGreaterThanOrEqual(3);
 
     // 3) Chat turn that logs an event via log_event and updates the plan in the same turn sets
     //    plan.logRev to the newly logged event's rev.
@@ -78,8 +98,8 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       body: { text: "Wet diaper at 11:08." },
     });
     expect(chatRes.status).toBe(200);
-    expect(chatRes.body.events[0].rev).toBe(3);
-    expect(chatRes.body.update.plan.logRev).toBe(3);
+    expect(chatRes.body.events[0].rev).toBe(4);
+    expect(chatRes.body.update.plan.logRev).toBe(4);
 
     // 4) Question answer turn carries logRev on update.plan too.
     ctx.setNow(utc("11:15"));
@@ -101,7 +121,7 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       body: { answers: [{ itemId, option: "None" }] },
     });
     expect(answered.status).toBe(200);
-    expect(answered.body.update.plan.logRev).toBe(3);
+    expect(answered.body.update.plan.logRev).toBe(4);
 
     // 5) Multi-baby isolation: writing an event for a second baby does not inflate Milo's logRev.
     const addMia = await request("POST", "/api/babies", {
@@ -121,8 +141,8 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       body: { events: [event("diaper", at("11:20"), { kind: "wet" })] },
     });
     expect(miaPush.status).toBe(200);
-    expect(miaPush.body.results[0].event.rev).toBe(4);
-    expect(miaPush.body.update.plan.logRev).toBe(4);
+    expect(miaPush.body.results[0].event.rev).toBe(5);
+    expect(miaPush.body.update.plan.logRev).toBe(5);
 
     const miloManual = await request("POST", "/api/plan", {
       token,
@@ -130,7 +150,7 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       body: { reason: "manual" },
     });
     expect(miloManual.status).toBe(200);
-    expect(miloManual.body.plan.logRev).toBe(3);
+    expect(miloManual.body.plan.logRev).toBe(4);
   });
 
   it("treats old plan rows without logRev as 0 and preserves logRev on clock-only settleNight", async () => {
@@ -150,8 +170,10 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(legacy.status).toBe(200);
     expect(legacy.body.plan.logRev).toBe(0);
 
-    // Evening sleep planned at logRev = 1, then a debounced event (rev = 2) arrives before bedtime,
-    // and settleNight updates `night` on read without falsely bumping logRev to 2.
+    // Evening sleep started at 17:40 (not yet the night while bedtime 19:15 is ahead).
+    // Plan manually at 19:14:55 (logRev = 1, night = null), push a debounced note at 19:14:58
+    // (rev = 2, pending due at 19:15:15), then read at 19:15:02: settleNight opens the night and
+    // saves a new plan row on read without falsely bumping logRev to 2.
     ctx.setNow(utc("17:45"));
     const eveningSleep = event("sleep", at("17:40"), { location: "crib" });
     ctx.openrouter.script(
@@ -165,36 +187,31 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     );
     const pushedSleep = await push(token, [eveningSleep]);
     expect(pushedSleep.body.update.plan.logRev).toBe(1);
+    expect(pushedSleep.body.update.plan.night).toBeNull();
 
-    // Queue a debounced event (rev = 2) inside the 20 s window.
-    ctx.setNow(new Date(Date.parse(utc("17:45")) + 5_000).toISOString());
-    const debounced = await push(token, [event("diaper", at("17:45"), { kind: "wet" })]);
-    expect(debounced.body.results[0].event.rev).toBe(2);
-    expect(debounced.body.update.plan.logRev).toBe(1);
-
-    // Before the debounce timer runs, jump only on read? Actually keep clock inside 20s window
-    // and instead test settleNight when no pending replan is due yet (e.g., manual plan at 22:19:50
-    // with no night yet, event at 22:19:55 -> pending due at 22:20:10, read at 22:20:00 settles night).
-    ctx.setNow(utc("22:19"));
+    const bedtimeMs = Date.parse(utc("19:15"));
+    ctx.setNow(new Date(bedtimeMs - 5_000).toISOString());
     ctx.openrouter.script(
       calls(
-        plan([row("bedtime", "bedtime", at("22:15"), at("22:19"), at("22:25"), "Bedtime.")]),
-        reply("Bedtime."),
+        plan([row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime.")]),
+        reply("Almost bedtime."),
       ),
     );
     const manual = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
-    expect(manual.body.plan.logRev).toBe(2);
+    expect(manual.status).toBe(200);
+    expect(manual.body.plan.logRev).toBe(1);
+    expect(manual.body.plan.night).toBeNull();
 
-    ctx.setNow(new Date(Date.parse(utc("22:19")) + 5_000).toISOString());
-    const notePush = await push(token, [event("note", at("22:19"), { text: "Quiet room" })]);
-    expect(notePush.body.results[0].event.rev).toBe(3);
+    ctx.setNow(new Date(bedtimeMs - 2_000).toISOString());
+    const notePush = await push(token, [event("note", at("19:14"), { text: "Quiet room" })]);
+    expect(notePush.body.results[0].event.rev).toBe(2);
 
-    // Read inside the debounce window (at +10 s): pending replan is not due yet, settleNight may
-    // save a night update, and logRev must stay 2 (not 3).
-    ctx.setNow(new Date(Date.parse(utc("22:19")) + 10_000).toISOString());
+    ctx.setNow(new Date(bedtimeMs + 2_000).toISOString());
     const read = await request("GET", "/api/plan", { token });
     expect(read.status).toBe(200);
-    expect(read.body.plan.logRev).toBe(2);
+    expect(read.body.plan.id).not.toBe(manual.body.plan.id);
+    expect(read.body.plan.night?.sleepEventId).toBe(eveningSleep.id);
+    expect(read.body.plan.logRev).toBe(1);
   });
 
   it("distinguishes cancelled Undo (replanPending: false) from Undo that needs a re-plan (replanPending: true, then logRev >= delete rev)", async () => {
@@ -243,6 +260,30 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(inFlightDelBody.replanPending).toBe(false);
     expect(inFlightDelBody.update.replanAt).toBeUndefined();
 
+    // Case B2: Undo one event of an in-flight 2-event batch -> the surviving event will be
+    // re-queued on cancel, so replanPending is true and the follow-up plan has logRev >= delete rev.
+    ctx.setNow(utc("11:15"));
+    const batchUndone = event("diaper", at("11:14"), { kind: "wet" });
+    const batchKept = event("cue", at("11:15"), { kind: "yawning" });
+    let batchDelBody: any;
+    ctx.openrouter.script({
+      ...calls(plan(DAY("Batch discarded.")), reply("Discarded.")),
+      during: async () => {
+        ctx.setNow(new Date(Date.parse(utc("11:15")) + 1_000).toISOString());
+        const del = await request("DELETE", `/api/events/${batchUndone.id}`, { token });
+        expect(del.status).toBe(200);
+        batchDelBody = del.body;
+      },
+    });
+    await push(token, [batchUndone, batchKept]);
+    expect(batchDelBody.replanPending).toBe(true);
+    expect(batchDelBody.update.plan.logRev).toBe(1);
+    ctx.openrouter.script(calls(plan(DAY("Planned surviving cue.")), reply("Planned.")));
+    await ctx.advance(25_000);
+    const afterBatchCancel = await request("GET", "/api/plan", { token });
+    expect(afterBatchCancel.body.plan.logRev).toBeGreaterThanOrEqual(batchDelBody.event.rev);
+    expect(afterBatchCancel.body.plan.rows[0].why).toBe("Planned surviving cue.");
+
     // Case C: Late undo (#50 Race A: turn already committed a plan seeing the undone event
     // right before DELETE arrived) -> replanPending is true, then follow-up re-plan runs with
     // logRev >= delete.rev.
@@ -263,8 +304,8 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       unsub();
     }
     const lateDeleteRev = lateDelBody.event.rev as number;
-    expect(lateDeleteRev).toBe(7);
-    expect(lateDelBody.update.plan.logRev).toBe(6);
+    expect(lateDeleteRev).toBe(10);
+    expect(lateDelBody.update.plan.logRev).toBe(9);
     expect(lateDelBody.replanPending).toBe(true);
 
     // Follow-up re-plan runs after debounce and saves a plan with logRev >= lateDeleteRev.

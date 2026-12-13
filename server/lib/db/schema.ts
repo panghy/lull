@@ -245,6 +245,8 @@ export const plan = pgTable(
     night: jsonb("night").$type<{ sleepEventId: string; startedAt: string; endedAt?: string }>(),
     /** The sleeps the model called a nap, so the clock rule does not make them the night. */
     nightRuledOut: jsonb("night_ruled_out").$type<string[]>(),
+    /** Highest event `rev` of this baby that the planner turn saw when it prepared (0 for old rows). */
+    logRev: bigint("log_rev", { mode: "number" }).notNull().default(0),
     createdAt: createdAt(),
     /** The order plans were saved in. The newest plan of a baby is the one in force. */
     seq: bigint("seq", { mode: "number" }).notNull().generatedAlwaysAsIdentity(),

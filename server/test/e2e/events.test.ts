@@ -699,11 +699,13 @@ describe("PATCH /api/events/:id", () => {
         endAt: "2026-12-08T05:40:00.000Z",
         payload: { location: "contact" },
         source: "tap",
+        rev: 2,
         createdAt: "2026-12-08T12:00:00.000Z",
         updatedAt: "2026-12-08T12:10:00.000Z",
         deletedAt: null,
       },
       update: { activeStatuses: [] },
+      replanPending: false,
     });
   });
 
