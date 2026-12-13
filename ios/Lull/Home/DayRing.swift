@@ -264,14 +264,14 @@ struct DayRing: View {
             let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
             let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
                 let from = ang(max(s.start, m.start))
-                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.endBeforeNow(start: from.degrees, now: nowA.degrees, width: l.pillWidth))
+                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
                 return (l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke), s.end == nil ? p.napNow : p.nap)
             }
             Self.neonTubes(&L, tubes, backdrop: p.bg, glow: style.glow, u: u)
             // the running feed's arc, its round end at the shading's edge
             if let rf = m.runningFeed, rf.start <= m.now {
                 let from = ang(rf.start)
-                L.stroke(l.cappedArc(from: from, to: .degrees(l.endBeforeNow(start: from.degrees, now: nowA.degrees, width: l.runningFeedWidth)), width: l.runningFeedWidth),
+                L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
                          with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
             }
             // a predicted feed's window: a faint mint band across the track (a little stronger while the window is open)

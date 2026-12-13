@@ -103,9 +103,11 @@ import XCTest
 
     func testAnArcRunningToNowEndsWithItsRoundCapAtTheShadingsEdge() {
         let now = 200.0
-        let end = l.endBeforeNow(start: 150, now: now, width: l.pillWidth)
-        XCTAssertEqual(end + l.capDegrees(l.pillWidth), now, accuracy: 1e-9, "the cap touches the edge, not half a pill past it")
-        XCTAssertEqual(l.endBeforeNow(start: 199.5, now: now, width: l.pillWidth), 199.5, "just begun: never before its start")
-        XCTAssertEqual(l.endBeforeNow(start: 150, now: now, width: l.runningFeedWidth) + l.capDegrees(l.runningFeedWidth), now, accuracy: 1e-9, "a running feed too")
+        for w in [l.pillWidth, l.runningFeedWidth] {
+            let to = l.arcEndAtNow(start: 150, now: now)
+            let (_, spineEnd) = l.cappedAngles(from: .degrees(150), to: .degrees(to), width: w)
+            XCTAssertEqual(spineEnd.degrees + l.capDegrees(w), now, accuracy: 1e-9, "the drawn cap touches the edge: no gap, no overrun")
+        }
+        XCTAssertEqual(l.arcEndAtNow(start: 200.5, now: 200), 200.5, "never before its start")
     }
 }

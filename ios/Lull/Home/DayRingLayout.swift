@@ -34,8 +34,9 @@ struct DayRingLayout: Equatable {
 
     /// Half a stroke's width along the track, in degrees: what a round cap adds past the end of its arc.
     func capDegrees(_ width: CGFloat) -> Double { Double((width / 2) / radius) * 180 / .pi }
-    /// Where an arc running up to now must end so its round cap touches the shading's edge and does not run past it (never before its start).
-    func endBeforeNow(start: Double, now: Double, width: CGFloat) -> Double { max(start, now - capDegrees(width)) }
+    /// Where an arc running up to now ends: now itself (never before its start). cappedArc pulls the spine in by the cap, so the round end
+    /// touches the shading's edge.
+    func arcEndAtNow(start: Double, now: Double) -> Double { max(start, now) }
 
     func arc(from a: Angle, to b: Angle, radius r: CGFloat) -> Path {
         var p = Path()
