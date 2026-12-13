@@ -241,7 +241,6 @@ struct HomeView: View {
             // the bar, invisible: exactly its room, and measured as it would be
             ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
                 .hidden().accessibilityHidden(true).accessibilityIdentifier("zoneBarRoom")
-                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
         }
         buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
@@ -255,7 +254,6 @@ struct HomeView: View {
     @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
         if let bar = visibleZoneBar(h, now: now, stale: stale) {
             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
-                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
         }
     }
 
@@ -287,7 +285,7 @@ struct HomeView: View {
                     // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
                     if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
-                    scrollingCards(h, now: now, stale: stale)
+                    scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned)
                 }
                 .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
             }
@@ -299,11 +297,22 @@ struct HomeView: View {
                 VStack(spacing: 12) {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
                     VStack(spacing: 12) {
+                        // the one-time pronoun question is pinned with the status, never below the fold under the ring
+                        pronounCard
                         statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar)
                     }
                     .padding(.bottom, 6)
                     .onGeometryChange(for: Double.self) { Double($0.size.height) } action: {
                         pinnedRestHeight = HomeFit.restHeight(measured: $0, keptBarRoom: keptBar == nil ? 0 : zoneBarHeight)
+                    }
+                }
+                // the one place the bar's height is measured: the full bar as pinned, hidden and taking no room, whether the bar shows, is
+                // kept as room, or scrolls under the ring (shorter there); two measurers that disagreed set the layout cycling
+                .background(alignment: .top) {
+                    if let w = window {
+                        ZoneBarView(bar: w, now: now, calendar: store.calendar, night: h.isNight)
+                            .fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
+                            .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -422,8 +431,8 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool) -> some View {
-        pronounCard
+    @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true) -> some View {
+        if withPronounCard { pronounCard }
         if let d = store.doctorNotice {
             DoctorLine(text: d.text) { store.dismissDoctorNotice() }
         }
