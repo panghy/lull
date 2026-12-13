@@ -163,18 +163,63 @@ describe("tool arguments", () => {
     why: "Midday nap.",
   };
 
-  it("accepts a plan row and refuses unknown fields, bad ids, bad kinds and times without an offset", () => {
+  it("accepts a plan row (including feed rows) and refuses unknown fields, bad ids, bad kinds and times without an offset", () => {
     expect(ok("update_plan", { rows: [row] })).toBe(true);
     expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T17:45:00Z" }] })).toBe(true);
+    expect(
+      ok("update_plan", {
+        rows: [
+          {
+            ...row,
+            id: "feed-1",
+            kind: "feed",
+            method: "bottle",
+            volumeMl: { min: 100, max: 130 },
+            confidence: "high",
+            why: "Usually feeds every 3 hours.",
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      ok("update_plan", {
+        rows: [
+          {
+            ...row,
+            id: "feed-n1",
+            kind: "feed",
+            method: "breast",
+            dueNow: true,
+            why: "Usual night feed.",
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "feed", dueNow: "yes" }] })).toBe(false);
     expect(ok("update_plan", { rows: [] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, extra: 1 }] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, id: "Nap 1" }] })).toBe(false);
-    expect(ok("update_plan", { rows: [{ ...row, kind: "feed" }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "meal" }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "feed", method: "solids" }] })).toBe(false);
+    expect(
+      ok("update_plan", { rows: [{ ...row, kind: "feed", volumeMl: { min: -1, max: 120 } }] }),
+    ).toBe(false);
+    expect(
+      ok("update_plan", { rows: [{ ...row, kind: "feed", volumeMl: { min: 100, max: 501 } }] }),
+    ).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, kind: "feed", why: "x".repeat(201) }] })).toBe(
+      false,
+    );
     expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T12:45:00" }] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, likely: "12:45" }] })).toBe(false);
     expect(
       ok("update_plan", {
-        rows: Array.from({ length: 13 }, (_, i) => ({ ...row, id: `nap-${i}` })),
+        rows: Array.from({ length: 24 }, (_, i) => ({ ...row, id: `row-${i}` })),
+      }),
+    ).toBe(true);
+    expect(
+      ok("update_plan", {
+        rows: Array.from({ length: 25 }, (_, i) => ({ ...row, id: `row-${i}` })),
       }),
     ).toBe(false);
   });

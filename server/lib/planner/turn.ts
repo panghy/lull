@@ -53,10 +53,10 @@ import { READ_TOOLS, TOOL_NAMES, type ToolArgs, type ToolName } from "../tools/s
 import { contextForModel, loadContext, type PlanningContext } from "./context";
 import {
   canonicalizeDecisionActions,
-  checkBounds,
   doctorLine,
   findInternalLeak,
   holdsNamePlaceholder,
+  inspectBounds,
   internalLeakInTool,
   NAME_PLACEHOLDER,
   needsDoctor,
@@ -65,6 +65,7 @@ import {
   stripInternalLeaksInTool,
   unsafeAdvice,
   unsafeAdviceIn,
+  type BoundsReport,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
 import { decideNight, sameNight, type NightState } from "./night";
@@ -77,6 +78,7 @@ import {
   latestPlanRow,
   linkOpenSleep,
   shiftPlan,
+  syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
 import { systemPrompt } from "./prompt";
@@ -335,7 +337,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let finalText: string | undefined;
   let boundsRetried = false;
   let leakRetried = false;
-  let boundsProblems: string[] = [];
+  let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
   const startedAt = performance.now();
 
   const cancelledResult = (reached = false): TurnResult => ({
@@ -353,10 +355,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   });
 
   // The day as the turn has left it: the model may have logged or ended a sleep in this turn.
-  const outOfBounds = (): string[] => {
-    if (!(draft.planChanged && draft.rows && context.age && context.reference)) return [];
+  const outOfBounds = (): BoundsReport => {
+    if (!(draft.planChanged && draft.rows && context.age && context.reference)) {
+      return { sleepProblems: [], feedProblems: [] };
+    }
     const day = dayOf(draft);
-    return checkBounds({
+    return inspectBounds({
       rows: draft.rows,
       now,
       ageDays: context.age.referenceAgeDays,
@@ -369,11 +373,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   /** At the end of the model's work: true when the plan needs its one retry. */
   const retryForBounds = (): boolean => {
-    boundsProblems = outOfBounds();
-    if (boundsProblems.length === 0 || boundsRetried) return false;
+    boundsReport = outOfBounds();
+    const allProblems = [
+      ...boundsReport.sleepProblems,
+      ...boundsReport.feedProblems.map((entry) => entry.problem),
+    ];
+    if (allProblems.length === 0 || boundsRetried) return false;
     boundsRetried = true;
     const text =
-      `Server check: the plan is out of bounds. ${boundsProblems.join(" ")} ` +
+      `Server check: the plan is out of bounds. ${allProblems.join(" ")} ` +
       "Send update_plan again with a corrected plan. If today truly needs this, keep it and say why.";
     messages.push({ role: "user", content: text });
     hidden.push({ kind: "trigger", visible: false, content: { text, check: true } });
@@ -628,7 +636,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   if (cancelled) return cancelledResult();
   // Whatever ended the loop (the step limit, a time-out after a corrected plan), the plan
   // that is saved is judged as it is now.
-  boundsProblems = outOfBounds();
+  boundsReport = outOfBounds();
 
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
@@ -648,10 +656,27 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
   const { openSleep } = dayOf(draft);
+  const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
-    planRows = draft.rows;
-    planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
-    note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
+    // Surviving feed-only problems drop the offending feed rows instead of flagging the whole
+    // plan or exposing internal row ids (such as "feed-1", "nap-2") in plan.note. If dropping
+    // bad/satisfied feeds leaves no rows at all, keep the previous plan instead of saving them.
+    let keptRows = draft.rows;
+    let allDropped = false;
+    if (boundsReport.feedProblems.length > 0) {
+      const badFeedIds = new Set(boundsReport.feedProblems.map((entry) => entry.rowId));
+      const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
+      if (filtered.length > 0) keptRows = filtered;
+      else allDropped = true;
+    }
+    if (!allDropped) {
+      const synced = syncOverdueFeeds(keptRows, liveEvents, openSleep, now);
+      if (synced.length > 0) {
+        planRows = synced;
+        planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        note = boundsReport.sleepProblems.length > 0 ? boundsReport.sleepProblems.join(" ") : null;
+      }
+    }
   } else if (inForce && context.plan) {
     // The model left the plan as it is, or could not be reached. Read again: this turn may
     // itself have ended or deleted the sleep a row was tied to.
@@ -667,14 +692,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // An event that moves nothing keeps the plan in force. A false start that is over is
       // undone: the plan is the model's again, without the shift the attempt made.
       const kept = current === inForce ? current : base;
-      planRows = linkOpenSleep(shifted === base ? kept : shifted, openSleep);
+      planRows = syncOverdueFeeds(
+        linkOpenSleep(shifted === base ? kept : shifted, openSleep),
+        liveEvents,
+        openSleep,
+        now,
+      );
       planStatus = "shifted";
     } else {
       // A sleep that just started still gets linked to its row, so the stir ladder and the
-      // wake prompts of that row apply to it.
-      const linked = linkOpenSleep(current, openSleep);
-      if (linked !== inForce) {
-        planRows = linked;
+      // wake prompts of that row apply to it; overdue feeds stay pinned at now until a feed
+      // is logged.
+      const reconciled = syncOverdueFeeds(
+        linkOpenSleep(current, openSleep),
+        liveEvents,
+        openSleep,
+        now,
+      );
+      if (reconciled !== inForce) {
+        planRows = reconciled;
         planStatus = context.plan.status;
         note = context.plan.note;
       }

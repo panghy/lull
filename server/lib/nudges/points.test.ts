@@ -85,14 +85,21 @@ describe("planPoints", () => {
     ]);
   });
 
-  it("gives no nudge for a missing point, and none for a dream feed's gradient", () => {
+  it("gives no nudge for a missing point, none for a dream feed's gradient, and none for regular feed rows", () => {
     const rows = planRows([
       { id: "nap-1", kind: "nap", likely: t("09:00"), gradient: { shouldWakeBy: t("10:15") } },
       { id: "nap-2", kind: "nap", likely: t("13:00") },
       { id: "dream", kind: "dream_feed", gradient: { mustWakeBy: t("23:00") } },
+      {
+        id: "feed-1",
+        kind: "feed",
+        likely: t("11:30"),
+        gradient: { mustDownBy: t("11:30"), shouldWakeBy: t("12:00"), mustWakeBy: t("12:15") },
+      },
     ]);
 
     expect(planPoints(rows)).toEqual([{ kind: "should_wake", at: at("10:15"), rowId: "nap-1" }]);
+    expect(rowForSleep(rows, { id: "s1", startAt: at("11:30") })?.id).not.toBe("feed-1");
   });
 
   it.each([

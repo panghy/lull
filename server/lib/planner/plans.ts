@@ -167,6 +167,120 @@ export function endPutDownOfStarted(rows: PlanRow[]): PlanRow[] {
   );
 }
 
+/** A feed logged within an hour before a predicted feed's earliest time counts as that feed. */
+const FEED_SATISFIED_SLACK_MS = 60 * MINUTE;
+/** Do not revive predicted feeds whose original window started more than 6 hours ago. */
+const OVERDUE_FEED_MAX_AGE_MS = 6 * 60 * MINUTE;
+
+const isFeedEvent = (row: EventRow) =>
+  row.deletedAt === null && (row.type === "feed_bottle" || row.type === "feed_breast");
+
+/**
+ * Keeps overdue predicted feeds marked `dueNow: true` until a feed is logged, and clears
+ * overdue feeds once a feed has been logged. Applies the same rules to both model-produced
+ * plans and unchanged/fallback plans:
+ *
+ * - Drops any overdue/`dueNow` feed satisfied by a live feed event at or after
+ *   `earliest - 60 min`.
+ * - Caps overdue feeds to at most one (the latest unsatisfied overdue feed within 6 h of
+ *   `earliest`), dropping superseded earlier overdue rows and clearing `dueNow` on rows
+ *   older than 6 h.
+ * - Pauses `dueNow` while a sleep is in progress (`openSleep !== null`) while keeping the
+ *   row so waking up re-promotes it.
+ * - While awake, promotes a newly overdue feed once (`likely = now`, `latest = max(latest, now)`,
+ *   `dueNow = true`) and leaves an already-`dueNow` row untouched so unchanged turns do not
+ *   save a new plan or trigger sync pushes.
+ *
+ * Returns `rows` itself when nothing changes.
+ */
+export function syncOverdueFeeds(
+  rows: PlanRow[],
+  events: EventRow[],
+  openSleep: EventRow | null,
+  now: Date,
+): PlanRow[] {
+  if (!rows.some((row) => row.kind === "feed")) return rows;
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+  let lastFeedMs: number | null = null;
+  for (const ev of events) {
+    if (!isFeedEvent(ev)) continue;
+    const at = ev.startAt.getTime();
+    if (lastFeedMs === null || at > lastFeedMs) lastFeedMs = at;
+  }
+
+  const satisfied = (row: PlanRow) =>
+    lastFeedMs !== null && lastFeedMs >= Date.parse(row.earliest) - FEED_SATISFIED_SLACK_MS;
+
+  let latestActiveOverdueId: string | null = null;
+  let latestActiveEarliest = -Infinity;
+  for (const row of rows) {
+    if (row.kind !== "feed") continue;
+    const likelyMs = Date.parse(row.likely);
+    const earliestMs = Date.parse(row.earliest);
+    const isOverdue = row.dueNow === true || likelyMs <= nowMs;
+    if (!isOverdue || satisfied(row)) continue;
+    if (nowMs - earliestMs > OVERDUE_FEED_MAX_AGE_MS) continue;
+    if (earliestMs >= latestActiveEarliest) {
+      latestActiveEarliest = earliestMs;
+      latestActiveOverdueId = row.id;
+    }
+  }
+
+  let changed = false;
+  const out: PlanRow[] = [];
+  for (const row of rows) {
+    if (row.kind !== "feed") {
+      out.push(row);
+      continue;
+    }
+    const likelyMs = Date.parse(row.likely);
+    const earliestMs = Date.parse(row.earliest);
+    const isOverdue = row.dueNow === true || likelyMs <= nowMs;
+    if (!isOverdue) {
+      out.push(row);
+      continue;
+    }
+    if (satisfied(row)) {
+      changed = true;
+      continue;
+    }
+    if (nowMs - earliestMs > OVERDUE_FEED_MAX_AGE_MS) {
+      if (row.dueNow) {
+        changed = true;
+        const { dueNow: _dueNow, ...rest } = row;
+        out.push(rest);
+      } else {
+        out.push(row);
+      }
+      continue;
+    }
+    if (row.id !== latestActiveOverdueId) {
+      changed = true;
+      continue;
+    }
+    if (openSleep !== null) {
+      if (row.dueNow) {
+        changed = true;
+        const { dueNow: _dueNow, ...rest } = row;
+        out.push(rest);
+      } else {
+        out.push(row);
+      }
+      continue;
+    }
+    // Already marked dueNow: leave unchanged so unchanged turns do not churn plan saves.
+    if (row.dueNow === true) {
+      out.push(row);
+      continue;
+    }
+    const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
+    changed = true;
+    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true });
+  }
+  return changed ? out : rows;
+}
+
 /** How many plans back the row of a false start is looked for. */
 const FALSE_START_HISTORY = 20;
 
@@ -452,6 +566,7 @@ export function promptPoints(input: PromptInput): PromptPoint[] {
       if (at) add("dream_feed", at);
       continue;
     }
+    if (!isSleepRow(row)) continue;
 
     const gradient = row.gradient;
     if (!gradient) continue;

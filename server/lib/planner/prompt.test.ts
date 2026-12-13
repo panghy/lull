@@ -139,10 +139,12 @@ describe("the system prompt", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);
       expect(prompt).toContain(
-        '"why" is shown on the future nap or bedtime card: write one short, plain-language ' +
-          "sentence explaining why this sleep is placed here",
+        '"why" is shown on the future sleep or feed card: write one short, plain-language ' +
+          "sentence explaining why it is placed here",
       );
       expect(prompt).toContain("never put the baby's name in a button");
+      expect(prompt).toContain("# Feeds");
+      expect(prompt).toContain("Predict milk feeds only — never solids or meals.");
     }
   });
 

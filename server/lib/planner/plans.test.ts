@@ -10,6 +10,7 @@ import {
   linkOpenSleep,
   promptPoints,
   shiftPlan,
+  syncOverdueFeeds,
   untieFailedStarts,
 } from "./plans";
 import type { LadderStep, PlanRow } from "./types";
@@ -708,5 +709,79 @@ describe("prompt points", () => {
 
   it("has no prompts for a sleep row without a gradient", () => {
     expect(promptPoints({ ...input, rows: [row("nap-9", "nap", t("17:00"))] })).toEqual([]);
+  });
+});
+
+describe("syncOverdueFeeds", () => {
+  const feed1 = row("feed-1", "feed", t("12:00"), {
+    method: "bottle",
+    volumeMl: { min: 110, max: 130 },
+    why: "Usual 3-hour feed.",
+  });
+  const feed2 = row("feed-2", "feed", t("15:00"), {
+    method: "bottle",
+    volumeMl: { min: 110, max: 130 },
+    why: "Afternoon bottle.",
+  });
+  const nap2 = row("nap-2", "nap", t("13:00"));
+
+  it("promotes a past-due feed to dueNow at now once, and returns the same rows on subsequent calls a minute apart (no churn)", () => {
+    const earlierFeed = ev("feed_bottle", t("09:00"), null, { takenMl: 120 }, "f0");
+    const at1235 = syncOverdueFeeds([feed1, nap2, feed2], [earlierFeed], null, new Date(t("12:35")));
+    expect(at1235.find((r) => r.id === "feed-1")).toMatchObject({
+      earliest: t("11:45"),
+      likely: t("12:35"),
+      latest: t("12:35"),
+      dueNow: true,
+    });
+    expect(at1235.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+
+    // A minute later: already dueNow -> exact same reference, no new plan save.
+    const at1236 = syncOverdueFeeds(at1235, [earlierFeed], null, new Date(t("12:36")));
+    expect(at1236).toBe(at1235);
+  });
+
+  it("clears the overdue feed once a bottle or breast feed is logged, ignoring deleted feeds", () => {
+    const earlierFeed = ev("feed_bottle", t("09:00"), null, { takenMl: 120 }, "f0");
+    const overdue = syncOverdueFeeds([feed1, feed2], [earlierFeed], null, new Date(t("12:35")));
+
+    // A deleted feed does not clear it.
+    const deletedFeed: EventRow = {
+      ...ev("feed_bottle", t("12:40"), null, { takenMl: 120 }, "f-del"),
+      deletedAt: new Date(t("12:41")),
+    };
+    const stillDue = syncOverdueFeeds(overdue, [earlierFeed, deletedFeed], null, new Date(t("12:42")));
+    expect(stillDue.find((r) => r.id === "feed-1")?.dueNow).toBe(true);
+
+    // A live feed (bottle or ongoing breast feed) clears the overdue row while keeping future feeds.
+    const logged = ev("feed_breast", t("12:45"), null, { sides: ["left"] }, "f1");
+    const cleared = syncOverdueFeeds(stillDue, [earlierFeed, logged], null, new Date(t("12:46")));
+    expect(cleared.map((r) => r.id)).toEqual(["feed-2"]);
+  });
+
+  it("pauses dueNow while asleep and re-promotes after waking if no feed was logged", () => {
+    const earlierFeed = ev("feed_bottle", t("09:00"), null, { takenMl: 120 }, "f0");
+    const openSleep = ev("sleep", t("12:30"), null, { location: "crib" }, "s1");
+
+    const overdue = syncOverdueFeeds([feed1, feed2], [earlierFeed], null, new Date(t("12:25")));
+    expect(overdue.find((r) => r.id === "feed-1")?.dueNow).toBe(true);
+
+    const asleep = syncOverdueFeeds(overdue, [earlierFeed, openSleep], openSleep, new Date(t("12:40")));
+    expect(asleep.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
+
+    const woke = syncOverdueFeeds(asleep, [earlierFeed], null, new Date(t("13:20")));
+    expect(woke.find((r) => r.id === "feed-1")).toMatchObject({
+      likely: t("13:20"),
+      dueNow: true,
+    });
+  });
+
+  it("keeps at most one overdue feed (the latest) and stops reviving feeds older than 6 hours", () => {
+    const bothOverdue = syncOverdueFeeds([feed1, feed2], [], null, new Date(t("15:15")));
+    expect(bothOverdue.filter((r) => r.dueNow)).toHaveLength(1);
+    expect(bothOverdue.find((r) => r.dueNow)?.id).toBe("feed-2");
+
+    const stale = syncOverdueFeeds([feed1], [], null, new Date(t("19:00")));
+    expect(stale.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
   });
 });
