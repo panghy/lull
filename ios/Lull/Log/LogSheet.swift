@@ -24,7 +24,7 @@ struct LogSheet: View {
         Group {
             if route == .feed {
                 // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
-                FeedEntry(store: store, close: { dismiss() }, at: at)
+                FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil)
             } else {
                 entries
             }
@@ -153,8 +153,11 @@ struct FeedEntry: View {
     @State private var endedEarlier = false
     @State private var ended = Date()
 
-    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
-        self.store = store; self.close = close
+    /// Opened from the + Log menu: the card has a way back to it.
+    let back: (() -> Void)?
+
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil, back: (() -> Void)? = nil) {
+        self.store = store; self.close = close; self.back = back
         _kind = State(initialValue: LogPrefs.openingKind(feedRunning: store.feed != nil, last: store.prefs.feedKind))
         // on an earlier day a timer cannot run: the past feed's form, 15 minutes long
         let begin = min(at ?? store.now, store.now)
@@ -169,6 +172,7 @@ struct FeedEntry: View {
         ActionCard(kind: "feed", eyebrow: ActionCard<EmptyView>.eyebrow("Feeding", running?.startedAt ?? start, calendar: store.calendar),
                    title: title(running: running != nil),
                    actionTitle: action.title, actionTint: action.tint, actionID: action.id, actionEnabled: action.enabled,
+                   back: running == nil ? back : nil,
                    onAction: action.run) {
             VStack(spacing: 18) {
                 if running == nil {
