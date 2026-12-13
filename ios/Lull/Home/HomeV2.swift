@@ -3,7 +3,11 @@ import Foundation
 /// The numbers and words of Home v2, apart from the views so they can be tested.
 
 struct ZoneBarModel: Equatable {
-    struct Mark: Equatable { var label: String; var time: Date }
+    struct Mark: Equatable {
+        var label: String; var time: Date
+        /// Which label this is, whatever its place: its measured width belongs to it.
+        var key: String { "\(label)@\(time.timeIntervalSinceReferenceDate)" }
+    }
     var title: String
     var start: Date
     var end: Date
@@ -44,20 +48,39 @@ struct ZoneBarModel: Equatable {
         return s[s.count - 1]
     }
 
-    /// Where each label is centred under the bar: at its tick, kept inside the bar and at least a label's width from its neighbour
-    /// (the last labels are pushed left when the ticks are closer than that).
+    /// Where each label is centred under the bar, all labels `labelWidth` wide (see `labelCenters(ticks:widths:barWidth:gap:)`).
     func labelCenters(width: Double, labelWidth: Double) -> [Double] {
-        let half = labelWidth / 2
-        var c = slots.map { min(max(width * $0, half), width - half) }
-        guard c.count > 1 else { return c }
-        for i in 1..<c.count where c[i] - c[i - 1] < labelWidth { c[i] = c[i - 1] + labelWidth }
-        // pushed past the right edge: shift the labels back from the right
-        if let last = c.last, last > width - half {
-            c[c.count - 1] = width - half
-            for i in stride(from: c.count - 2, through: 0, by: -1) where c[i + 1] - c[i] < labelWidth { c[i] = c[i + 1] - labelWidth }
+        Self.labelCenters(ticks: slots.map { $0 * width }, widths: Array(repeating: labelWidth, count: slots.count), barWidth: width, gap: 0)
+    }
+
+    /// Where each label is centred under the bar, from its tick and its own width: on its tick, kept on the bar (so the first label
+    /// starts where the bar starts and the last ends where it ends), and moved only when it would touch a neighbour (both move apart, as
+    /// little as needed, `gap` between them).
+    static func labelCenters(ticks: [Double], widths: [Double], barWidth: Double, gap: Double = 6) -> [Double] {
+        let n = min(ticks.count, widths.count)
+        guard n > 0 else { return [] }
+        func clamp(_ i: Int, _ x: Double) -> Double { min(max(x, widths[i] / 2), max(widths[i] / 2, barWidth - widths[i] / 2)) }
+        func need(_ i: Int) -> Double { (widths[i - 1] + widths[i]) / 2 + gap }   // centre to centre
+        var c = (0..<n).map { clamp($0, ticks[$0]) }
+        guard n > 1 else { return c }
+        // move overlapping neighbours apart around their middle, a few rounds (a move can make a new overlap)
+        for _ in 0..<12 {
+            var moved = false
+            for i in 1..<n where c[i] - c[i - 1] < need(i) - 1e-9 {
+                let d = (need(i) - (c[i] - c[i - 1])) / 2
+                c[i - 1] = clamp(i - 1, c[i - 1] - d); c[i] = clamp(i, c[i] + d); moved = true
+            }
+            if !moved { return c }
         }
+        // still crowded: push right from the first, then back left from the end, so all stay apart and on the bar where they fit
+        for i in 1..<n where c[i] - c[i - 1] < need(i) { c[i] = c[i - 1] + need(i) }
+        c[n - 1] = min(c[n - 1], barWidth - widths[n - 1] / 2)
+        for i in stride(from: n - 2, through: 0, by: -1) where c[i + 1] - c[i] < need(i + 1) { c[i] = c[i + 1] - need(i + 1) }
         return c
     }
+
+    /// Where a tick's left edge goes: centred on its place, but never past the bar's ends.
+    static func tickX(slot: Double, width: Double, tickWidth: Double) -> Double { min(max(width * slot - tickWidth / 2, 0), width - tickWidth) }
 
     func timeLeft(now: Date) -> String {
         if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }

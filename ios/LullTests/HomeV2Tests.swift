@@ -665,6 +665,52 @@ import UserNotifications
         XCTAssertEqual(ZoneBarView.labelWidth(barWidth: 340, count: 4), 76, "76 when there is room")
     }
 
+    // MARK: Zone bar labels sit on their ticks
+
+    func testEachMiddleLabelIsCentredOnItsTickAndTheEndLabelsAlignWithTheBarsEnds() {
+        // 362 wide, the four fixed places, labels as wide as their text
+        let ticks = [0, 0.42, 0.71, 1].map { $0 * 362 }
+        let c = ZoneBarModel.labelCenters(ticks: ticks, widths: [55, 64, 48, 58], barWidth: 362)
+        XCTAssertEqual(c[0], 27.5, accuracy: 0.001, "the first label starts where the bar starts")
+        XCTAssertEqual(c[1], ticks[1], accuracy: 0.001, "under its tick")
+        XCTAssertEqual(c[2], ticks[2], accuracy: 0.001, "under its tick, not pushed off it by the last label")
+        XCTAssertEqual(c[3], 362 - 29, accuracy: 0.001, "the last label ends where the bar ends")
+    }
+
+    func testLabelsThatWouldOverlapMoveApartOnlyAsMuchAsNeededAndStayOnTheBar() {
+        let ticks = [0, 150, 165, 300.0]
+        let widths = [50, 60, 60, 50.0]
+        let c = ZoneBarModel.labelCenters(ticks: ticks, widths: widths, barWidth: 300, gap: 6)
+        for i in 1..<c.count {
+            XCTAssertGreaterThanOrEqual((c[i] - widths[i] / 2) - (c[i - 1] + widths[i - 1] / 2), 6 - 0.001, "label \(i) clear of label \(i - 1)")
+        }
+        XCTAssertEqual(c[1] + c[2], 150 + 165, accuracy: 0.001, "the pair moves apart around its ticks' middle")
+        XCTAssertGreaterThanOrEqual(c[0] - widths[0] / 2, -0.001); XCTAssertLessThanOrEqual(c[3] + widths[3] / 2, 300.001)
+        // too crowded to keep the middle: still on the bar, still apart
+        let tight = ZoneBarModel.labelCenters(ticks: [0, 20, 40, 120], widths: [40, 40, 40, 40], barWidth: 180, gap: 4)
+        for i in 1..<tight.count { XCTAssertGreaterThanOrEqual(tight[i] - tight[i - 1], 44 - 0.001) }
+        XCTAssertGreaterThanOrEqual(tight[0], 20 - 0.001); XCTAssertLessThanOrEqual(tight[3], 160 + 0.001)
+    }
+
+    func testALabelsMeasuredWidthBelongsToThatMarkNotToItsPlace() {
+        let a = ZoneBarModel(title: "x", start: t(13), end: t(15), marks: [.init(label: "awake", time: t(13)), .init(label: "sleepy cues", time: t(14))])
+        let measured = Dictionary(uniqueKeysWithValues: zip(a.marks.map(\.key), [44.0, 70.0]))
+        XCTAssertEqual(ZoneBarView.widths(for: a.marks, measured: measured, fallback: 76), [44, 70])
+        // the marks change (asleep now: other labels in the same places): the old widths are not used for them
+        let b = ZoneBarModel(title: "y", start: t(14), end: t(16), marks: [.init(label: "asleep", time: t(14)), .init(label: "can wake", time: t(15))])
+        XCTAssertEqual(ZoneBarView.widths(for: b.marks, measured: measured, fallback: 76), [76, 76], "until measured, the fallback")
+        // a mark that moved to another time is another label
+        XCTAssertNotEqual(ZoneBarModel.Mark(label: "ideal", time: t(14)).key, ZoneBarModel.Mark(label: "ideal", time: t(14, 5)).key)
+        // never wider than the room a label has
+        XCTAssertEqual(ZoneBarView.widths(for: a.marks, measured: [a.marks[0].key: 120], fallback: 76), [76, 76])
+    }
+
+    func testTheTicksAtTheEndsAreInsideTheBar() {
+        XCTAssertEqual(ZoneBarModel.tickX(slot: 0, width: 362, tickWidth: 1.5), 0)
+        XCTAssertEqual(ZoneBarModel.tickX(slot: 1, width: 362, tickWidth: 1.5), 360.5, "its right edge on the bar's end, not 0.75 past it")
+        XCTAssertEqual(ZoneBarModel.tickX(slot: 0.5, width: 362, tickWidth: 1.5), 180.25, "centred on its place")
+    }
+
     func testLabelsUnderTheBarKeepApart() {
         let bar = ZoneBarModel(title: "x", start: t(11), end: t(13), marks: (0..<4).map { .init(label: "m\($0)", time: t(11, $0 * 30)) })
         let centers = bar.labelCenters(width: 340, labelWidth: 70)
