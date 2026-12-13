@@ -98,8 +98,19 @@ struct DayRingLayout: Equatable {
     private func degrees(_ length: CGFloat) -> Double { Double(length / radius) * 180 / .pi }
     /// Two badges touch when their centres are under 2 × 13 + 2 = 28 u apart along the track (11 degrees, about 27 minutes on a 12-hour ring).
     var markerMergeDegrees: Double { degrees(2 * badgeRadius + 2 * u) }
-    /// A due ghost ("Feed now") sits just after the now knob, clear of it and of the last feed before it.
-    var dueGhostOffsetDegrees: Double { degrees(nowHaloRadius + badgeRadius + u) }
+    /// A due ghost ("Feed now") sits just after the shading's edge at now, clear of the last feed before it.
+    var dueGhostOffsetDegrees: Double { degrees(badgeRadius + u) }
+    /// One badge's width along the track.
+    var badgeWidthDegrees: Double { degrees(2 * badgeRadius) }
+
+    /// Where a planned time's label goes: where it is, or, within one badge width of a badge, moved to one width from the nearest badge on
+    /// its own side; nil (hidden) when that spot is near a badge too.
+    static func plannedLabelDegrees(_ d: Double, badges: [Double], width w: Double) -> Double? {
+        let near = badges.filter { abs($0 - d) < w }
+        guard let nearest = near.min(by: { abs($0 - d) < abs($1 - d) }) else { return d }
+        let moved = nearest + (d >= nearest ? w : -w)
+        return badges.allSatisfy({ abs($0 - moved) >= w - 1e-9 }) ? moved : nil
+    }
     /// How far from a ring end a badge's centre must be to clear the anchor badge there.
     var badgeEndClearance: Double { degrees(anchorRadius + badgeRadius + u) }
 
