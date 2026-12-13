@@ -109,4 +109,51 @@ import SwiftData
         _ = s.log(EventKind.diaper, payload: ["kind": "wet"])
         XCTAssertNil(s.visibleDecision(s.decision, now: clockNow))
     }
+
+    // MARK: per baby, and always a way out
+
+    func testTheBarrierBelongsToTheBabyThatWasWrittenFor() async throws {
+        let (s, _) = try makeStore(); start(s)
+        _ = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush()
+        s.noteWrite(rev: 50, eventID: "x", baby: s.currentBabyKeyForTesting)
+        XCTAssertEqual(s.minLogRev, 50)
+        // a write for another baby (the add flow, a notification action) only moves that baby's barrier
+        s.noteWrite(rev: 900, eventID: "y", baby: "other-baby")
+        XCTAssertEqual(s.minLogRev, 50, "this baby's barrier did not move")
+        XCTAssertEqual(s.barrier(forBaby: "other-baby").minRev, 900)
+        s.forgetBarrier(forBaby: "other-baby")
+        XCTAssertEqual(s.barrier(forBaby: "other-baby").minRev, 0, "dropped with the baby")
+    }
+
+    func testAWriteForAnotherBabyNeverSticksThisBabysLight() async throws {
+        let (s, _) = try makeStore(); start(s)
+        s.markAwaitedForTesting(baby: "other-baby")
+        XCTAssertFalse(s.planAwaited)
+        XCTAssertFalse(s.isPlanning)
+        XCTAssertNotNil(s.visibleDecision(DecisionDTO(id: "d", text: "t", actions: [], deadline: nil), now: clockNow))
+    }
+
+    func testAnAnswerWithNoNewPlanClearsTheLightForEveryKindOfWrite() async throws {
+        let (s, _) = try makeStore(); start(s)
+        let e = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush()
+        XCTAssertTrue(s.planAwaited)
+        // POST answered with replanPending false and the plan from before (logRev 9 < the write's rev 10): the turn failed or did nothing
+        s.noteAnswer(eventID: e.id, rev: 10, replanPending: false, planLogRev: 9)
+        XCTAssertFalse(s.planAwaited, "a way out")
+        XCTAssertEqual(s.minLogRev, 9)
+        XCTAssertFalse(s.isPlanning)
+    }
+
+    func testWhenThePullsGiveUpTheLastPlanShowsAgain() async throws {
+        let (s, _) = try makeStore(); start(s)
+        s.maxReplanSpan = 0   // the chain gives up at once
+        let e = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush()
+        s.noteWrite(rev: 20, eventID: e.id, baby: s.currentBabyKeyForTesting)
+        s.applyPlanUpdate(plan(15, "too old"))   // below the barrier: dropped, and no pull can be scheduled
+        XCTAssertFalse(s.planAwaited, "giving up clears the light")
+        XCTAssertFalse(s.isPlanning)
+    }
 }

@@ -428,6 +428,8 @@ struct PushResponse: Decodable {
     var results: [PushResult]
     /// The planner's proposed addition: the plan after these events.
     var update: PlanUpdate?
+    /// Whether a follow-up re-plan is still pending.
+    var replanPending: Bool?
 }
 
 /// `DELETE /api/events/:id` and `PATCH /api/events/:id` answer `{ event }`.
