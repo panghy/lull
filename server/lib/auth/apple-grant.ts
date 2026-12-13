@@ -96,6 +96,40 @@ export async function storeAppleRefreshToken(
 }
 
 /**
+ * Revokes a single member's already-read sealed Apple refresh token. Never throws.
+ * Returns `true` when Apple accepted the revoke, `false` when skipped or failed.
+ */
+export async function revokeSealedAppleGrant(
+  deps: AppleGrantDeps,
+  memberId: string,
+  sealed: string | null,
+): Promise<boolean> {
+  if (!sealed) return false;
+  const skipped = !deps.secrets
+    ? NO_ENCRYPTION_KEY
+    : !deps.appleTokens
+      ? NO_APPLE_KEY
+      : undefined;
+  if (skipped) {
+    console.warn(`apple: the refresh token was not revoked at delete account: ${skipped}`);
+    return false;
+  }
+  try {
+    const { refreshToken, clientId } = JSON.parse(
+      deps.secrets!.decrypt(sealed, sealContext(memberId)),
+    ) as { refreshToken: string; clientId: string };
+    await deps.appleTokens!.revoke(refreshToken, clientId);
+    return true;
+  } catch (error) {
+    console.warn(
+      "apple: the refresh token was not revoked at delete account: the revoke failed",
+      safeDetail(error),
+    );
+    return false;
+  }
+}
+
+/**
  * Revokes the stored refresh token of every member of the family. Call it before the family's
  * rows are deleted. Never throws: the account is deleted whatever happens here.
  */
@@ -107,26 +141,7 @@ export async function revokeAppleGrants(deps: AppleGrantDeps, familyId: string):
       .where(and(eq(member.familyId, familyId), isNotNull(member.appleRefreshTokenEncrypted)));
 
     for (const row of rows) {
-      const skipped = !deps.secrets
-        ? NO_ENCRYPTION_KEY
-        : !deps.appleTokens
-          ? NO_APPLE_KEY
-          : undefined;
-      if (skipped) {
-        console.warn(`apple: the refresh token was not revoked at delete account: ${skipped}`);
-        continue;
-      }
-      try {
-        const { refreshToken, clientId } = JSON.parse(
-          deps.secrets!.decrypt(row.sealed!, sealContext(row.id)),
-        ) as { refreshToken: string; clientId: string };
-        await deps.appleTokens!.revoke(refreshToken, clientId);
-      } catch (error) {
-        console.warn(
-          "apple: the refresh token was not revoked at delete account: the revoke failed",
-          safeDetail(error),
-        );
-      }
+      await revokeSealedAppleGrant(deps, row.id, row.sealed);
     }
   } catch (error) {
     console.warn(

@@ -68,7 +68,7 @@ describe("database schema", () => {
     await testDb.close();
   });
 
-  it("has the tables of the data model (spec 5.5), without Invite and Attachment", async () => {
+  it("has the tables of the data model (spec 5.5), without Attachment", async () => {
     expect(await listTables(testDb.db)).toEqual([
       "baby",
       "chat_message",
@@ -76,6 +76,7 @@ describe("database schema", () => {
       "event",
       "family",
       "import_job",
+      "invite",
       "llm_call",
       "member",
       "model_price",

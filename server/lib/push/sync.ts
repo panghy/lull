@@ -32,6 +32,8 @@ export interface SyncPushOptions {
   babyIds?: string[];
   /** True when a baby was added, edited, or removed (tells other phones to refetch /api/babies). */
   babiesChanged?: boolean;
+  /** True when a family member joined, left, or was removed (tells other phones to refetch /api/account). */
+  membersChanged?: boolean;
 }
 
 interface PendingTrailing {
@@ -41,10 +43,11 @@ interface PendingTrailing {
   allDevices: boolean;
   babyIds: Set<string>;
   babiesChanged: boolean;
+  membersChanged: boolean;
 }
 
 function buildSyncPushPayload(
-  options: Pick<SyncPushOptions, "babyIds" | "babiesChanged">,
+  options: Pick<SyncPushOptions, "babyIds" | "babiesChanged" | "membersChanged">,
 ): Record<string, unknown> {
   const babyIds = [...new Set(options.babyIds ?? [])];
   return {
@@ -52,6 +55,7 @@ function buildSyncPushPayload(
     kind: "sync",
     ...(babyIds.length > 0 ? { babyIds } : {}),
     ...(options.babiesChanged ? { babiesChanged: true } : {}),
+    ...(options.membersChanged ? { membersChanged: true } : {}),
   };
 }
 
@@ -124,6 +128,7 @@ function queueTrailing(
     }
     for (const id of options.babyIds ?? []) existing.babyIds.add(id);
     if (options.babiesChanged) existing.babiesChanged = true;
+    if (options.membersChanged) existing.membersChanged = true;
     return;
   }
   const hasSender = senderKey(options) !== undefined;
@@ -134,6 +139,7 @@ function queueTrailing(
     allDevices: !hasSender,
     babyIds: new Set(options.babyIds ?? []),
     babiesChanged: Boolean(options.babiesChanged),
+    membersChanged: Boolean(options.membersChanged),
   });
   const remainingMs = Math.max(0, SYNC_PUSH_COALESCE_MS - (atMs - windowStartMs));
   getDeps().defer(() => flushTrailing(familyId), remainingMs);
@@ -156,6 +162,7 @@ async function flushTrailing(familyId: string): Promise<void> {
         : { excludeDevice: entry.excludeDevice, excludeDeviceId: entry.excludeDeviceId }),
       ...(entry.babyIds.size > 0 ? { babyIds: [...entry.babyIds] } : {}),
       ...(entry.babiesChanged ? { babiesChanged: true } : {}),
+      ...(entry.membersChanged ? { membersChanged: true } : {}),
     },
     true,
   );
@@ -190,8 +197,10 @@ async function sendSyncPushNow(
       .innerJoin(member, eq(member.id, device.memberId))
       .where(eq(member.familyId, familyId));
 
-    // A single-device family has no other phone to keep in sync.
-    if (familyDevices.length <= 1) return;
+    // A single-device family has no other phone to keep in sync — unless a departing caregiver
+    // just left (`membersChanged` with no excluded local sender), in which case the remaining
+    // device must be notified.
+    if (familyDevices.length <= 1 && !options.membersChanged) return;
 
     const excluded = excludedDeviceIds(familyDevices, options);
     const targets = familyDevices.filter(

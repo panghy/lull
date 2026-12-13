@@ -217,6 +217,7 @@ async function signInOnce(
         familyId: familyRow!.id,
         appleSub,
         displayName: input.displayName ?? null,
+        role: "owner",
         createdAt: now,
       })
       .onConflictDoNothing({ target: member.appleSub })
@@ -648,12 +649,4 @@ export async function patchAccount(
 /** Signs one device out. */
 export async function signOut(db: Db, session: Session): Promise<void> {
   await db.delete(device).where(eq(device.id, session.deviceId));
-}
-
-/**
- * Deletes the account: the family row goes, and every table that holds family data follows
- * through ON DELETE CASCADE (see lib/db/schema.ts and test/schema.test.ts).
- */
-export async function deleteAccount(db: Db, session: Session): Promise<void> {
-  await db.delete(family).where(eq(family.id, session.familyId));
 }

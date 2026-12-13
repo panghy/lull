@@ -68,6 +68,40 @@ export function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<
 type RouteContext<P> = { params: Promise<P> };
 
 /**
+ * Redacts invite capability tokens from URL paths (and raw `lull_inv_*` tokens) so request logs
+ * never expose `/api/invites/<token>/...` or `/join/<token>`.
+ */
+export function redactLogPath(urlOrPath: string): string {
+  const path = (() => {
+    try {
+      return new URL(urlOrPath).pathname;
+    } catch {
+      return urlOrPath.split("?")[0] ?? urlOrPath;
+    }
+  })();
+  return path
+    .replace(/(\/api\/invites\/)([^/]+)(?=\/(?:preview|accept)(?:\/|$))/gi, "$1[redacted]")
+    .replace(/(\/join\/)([^/]+)/gi, "$1[redacted]")
+    .replace(/lull_inv_[A-Za-z0-9_-]+/g, "[redacted]");
+}
+
+function sanitizeErrorForLog(error: unknown): unknown {
+  if (error instanceof Error) {
+    const cleanMessage = error.message.replace(/lull_inv_[A-Za-z0-9_-]+/g, "[redacted]");
+    const cleanStack = error.stack?.replace(/lull_inv_[A-Za-z0-9_-]+/g, "[redacted]");
+    if (cleanMessage === error.message && cleanStack === error.stack) return error;
+    const copy = new Error(cleanMessage);
+    copy.name = error.name;
+    if (cleanStack !== undefined) copy.stack = cleanStack;
+    return copy;
+  }
+  if (typeof error === "string") {
+    return error.replace(/lull_inv_[A-Za-z0-9_-]+/g, "[redacted]");
+  }
+  return error;
+}
+
+/**
  * Wraps a route handler: awaits the path params and turns thrown errors into JSON answers.
  * An unexpected error is logged and answered with a 500 that says nothing about the cause.
  */
@@ -78,12 +112,12 @@ export function route<P = Record<string, never>>(
     try {
       return await handler(request, await context.params);
     } catch (error) {
-      return errorResponse(error);
+      return errorResponse(error, request);
     }
   };
 }
 
-export function errorResponse(error: unknown): Response {
+export function errorResponse(error: unknown, request?: Request): Response {
   if (error instanceof HttpError) {
     return json(
       { error: { code: error.code, message: error.message }, ...error.extra },
@@ -107,6 +141,11 @@ export function errorResponse(error: unknown): Response {
       503,
     );
   }
-  console.error("unexpected error in an API route", error);
+  const target = request ? `${request.method} ${redactLogPath(request.url)}` : undefined;
+  console.error(
+    "unexpected error in an API route",
+    ...(target ? [target] : []),
+    sanitizeErrorForLog(error),
+  );
   return json({ error: { code: "internal", message: "Something went wrong." } }, 500);
 }

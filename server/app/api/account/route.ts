@@ -1,11 +1,11 @@
-import { accountPatchSchema, deleteAccount, getAccount, patchAccount } from "@/lib/account";
-import { revokeAppleGrants } from "@/lib/auth/apple-grant";
+import { accountPatchSchema, getAccount, patchAccount } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, noContent, parse, readJson } from "@/lib/http";
+import { leaveFamily } from "@/lib/invites";
 import { memberJson } from "@/lib/serialize";
 
-/** Returns the signed-in member and all members of the family (for "Logged by"). */
+/** Returns the signed-in member and all members of the family (for "Logged by" and roles). */
 export const GET = authedRoute(async (_request, { db, session }) => {
   const { member, members } = await getAccount(db, session);
   return json({ member: memberJson(member), members: members.map(memberJson) });
@@ -19,13 +19,15 @@ export const PATCH = authedRoute(async (request, { db, session }) => {
 });
 
 /**
- * Deletes the account: the family and every row that belongs to it. There is no undo.
- *
- * First the server gives the Sign in with Apple authorization back to Apple, as Apple
- * requires of apps that offer account deletion. A failed revoke does not stop the deletion.
+ * Deletes the caller's account. Shares `leaveFamily` with `autoPromoteLastOwner: true` (App Store
+ * 5.1.1(v): deletion is never blocked):
+ * - When other members remain, if the caller is the last owner the oldest remaining member is
+ *   promoted to `owner`; then only the caller's Apple grant is revoked, their member row and
+ *   devices are removed, their references are nulled, and a `membersChanged` sync push is sent.
+ * - When the caller is the last member, their Apple grant is revoked and the family and all its
+ *   data are deleted. There is no undo.
  */
 export const DELETE = authedRoute(async (_request, { db, session }) => {
-  await revokeAppleGrants(getDeps(), session.familyId);
-  await deleteAccount(db, session);
+  await leaveFamily(db, session, getDeps(), { autoPromoteLastOwner: true });
   return noContent();
 });

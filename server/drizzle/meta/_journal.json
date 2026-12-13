@@ -85,6 +85,20 @@
       "when": 1797157944905,
       "tag": "0011_event_planned_row",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797167067663,
+      "tag": "0012_caregiver_invites",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797168031209,
+      "tag": "0013_member_owner_role",
+      "breakpoints": true
     }
   ]
 }

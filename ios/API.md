@@ -19,9 +19,16 @@ Base: `https://lull.family/api`. JSON, ISO 8601 times with milliseconds (the app
 | Delete | `DELETE /events/:id?updatedAt=<time>` | `{ event, update?, replanPending }`; `event.rev` is the delete revision, and `replanPending` (`true` \| `false`) says whether a follow-up re-plan is still pending (see `Plan.logRev` below). 404 unknown, 409 `stale` with the stored `event`. |
 | Register device | `PATCH /device` | `{ apnsToken, apnsEnvironment, platform, appBuild, toolManifest }`. |
 | Sign out | `POST /auth/signout` | `204`. |
-| Account & members | `GET /account` | `{ member, members[] }` (family-scoped, oldest first; each `{ id, displayName?, role }`). Used to resolve `event.memberId` into "Logged by …" names. |
+| Account & members | `GET /account` | `{ member, members[] }` (family-scoped, oldest first; each `{ id, displayName?, role }` where `role` is `"owner"` or `"caregiver"`). Family creators start as `"owner"`; invited members join as `"caregiver"`. Used to resolve `event.memberId` into "Logged by …" names and gate owner-only controls. |
 | Set display name | `PATCH /account` `{ displayName }` | Updates only the signed-in member's own `displayName` (plain text, trimmed, 1–40 chars, no control chars). Returns `{ member, members[] }`. |
-| Delete account | `DELETE /account` | `204`. |
+| Leave family | `POST /account/leave` | `204`. If other members remain, refuses with `409 owner_must_transfer` when the caller is the last `"owner"`; otherwise revokes the caller's Apple grant, removes only the caller's member row and devices (revoking sessions & push tokens), nulls their references, and pushes a sync (`membersChanged: true`). If the caller is the last member, revokes their Apple grant and deletes the family and all its data (same as `DELETE /account`). |
+| Create invite | `POST /invites` | Owner only (`403 owner_required`). `201 { invite: { id, token, url, expiresAt } }`. Single-use 24-hour invite (`https://lull.family/join/<token>`). Only the SHA-256 token hash is stored. `409 family_full` at 6 caregivers; `429 rate_limited` over 10/hour per family. |
+| Cancel invite | `DELETE /invites/:id` | Owner only (`403 owner_required`). `204`. Cancels an unused invite of the caller's family (`404 not_found` for unknown or other-family ids; `409 invite_used` if already accepted). |
+| Preview invite | `GET /invites/:token/preview` | Unauthenticated (token is the capability). Returns `{ inviterName, babyNames }` and nothing else. `404 invite_not_found`, `410 invite_expired`, `410 invite_used`, `429 rate_limited` (30 / 15 min per IP). |
+| Accept invite | `POST /invites/:token/accept` `{ leaveAndDelete? }` | Signed in with Apple. Moves the caller (and their signed-in devices) into the invited family as `role: "caregiver"` and returns `{ family, member, members[], babies[] }`. Refuses with `409 owner_must_transfer` if the caller is the last owner of a multi-member old family. If the caller's current family has any data, requires `leaveAndDelete: true` (`409 leave_confirmation_required` with `willDeleteOldFamily: boolean` otherwise); when leaving, deletes the old family only if the caller was its last member, else leaves it intact for remaining members. Single-use; `404 invite_not_found`, `410 invite_expired`, `410 invite_used`, `409 already_in_family`, `409 family_full` (max 6 caregivers), `429 rate_limited` (10 / 15 min per member & IP). Sends a family sync push (`membersChanged: true`). |
+| Promote to owner | `POST /members/:id/owner` | Owner only (`403 owner_required`). `200 { member, members[] }`. Makes another family member an `"owner"` (idempotent if already an owner; `404 not_found` for unknown or other-family ids) and sends a family sync push (`membersChanged: true`). |
+| Remove caregiver | `DELETE /members/:id` | Owner only (`403 owner_required`). `204`. Removes another member from the family, revoking all of their sessions and push tokens immediately, and sends a family sync push (`membersChanged: true`). A family always keeps at least one owner. `409 cannot_remove_self` for your own id; `404 not_found` for unknown or other-family ids. |
+| Delete account | `DELETE /account` | `204`. Shares `POST /account/leave`, but is never blocked (App Store 5.1.1(v)): when other members remain and the caller is the last `"owner"`, automatically promotes the oldest remaining member to `"owner"` before revoking only the caller's Apple grant, removing only their member row and devices, keeping the family and other members' data intact, and pushing a sync (`membersChanged: true`). When the caller is the last member, revokes their Apple grant and deletes the family and all its data. |
 
 The sign-in answer's `baby` tells the app whether the account is new: an empty profile (`name` is null) starts onboarding. The sync answer also carries `baby`.
 
@@ -234,20 +241,25 @@ prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one
 To keep a family's other phones up to date while open or in the background, the server also sends a silent background
 push (`apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: sync`) after an event is created, edited,
 or deleted (`POST /events`, `PATCH /events/{id}`, `DELETE /events/{id}`), after a new plan is saved, after a chat
-turn or question answer saves, or after a baby is added, edited, or removed (`POST /babies`, `PATCH /babies/{id}`,
-`DELETE /babies/{id}`, `PATCH /baby`):
+turn or question answer saves, after a baby is added, edited, or removed (`POST /babies`, `PATCH /babies/{id}`,
+`DELETE /babies/{id}`, `PATCH /baby`), or after a family member joins, leaves, is removed, or is promoted (`POST /invites/{token}/accept`,
+`POST /account/leave`, `DELETE /account`, `DELETE /members/{id}`, `POST /members/{id}/owner`):
 
 ```json
 {
   "aps": { "content-available": 1 },
   "kind": "sync",
   "babyIds": ["<baby UUID>"],
-  "babiesChanged": true
+  "babiesChanged": true,
+  "membersChanged": true
 }
 ```
 
-`babyIds` lists the affected baby UUIDs coalesced across the 5-second window, and `babiesChanged: true` is present
-when a baby was added, edited, or removed so other phones refetch `GET /babies`.
+`babyIds` lists the affected baby UUIDs coalesced across the 5-second window, `babiesChanged: true` is present
+when a baby was added, edited, or removed so other phones refetch `GET /babies`, and `membersChanged: true` is
+present when a caregiver joined, left, or was removed so other phones refetch `GET /account`.
+
+Associated Domains (`/.well-known/apple-app-site-association`) includes `/join/*` in `applinks` alongside `/openrouter/callback` so scanning a caregiver QR code opens Lull directly (with a static fallback page at `/join/<token>` that never reflects the token if Lull is not installed).
 
 There is no `alert` or `sound`. The app sends an `X-Lull-Device` request header containing either its registered
 device id or its APNs push token; the server skips that device (falling back to the authenticated session's device if

@@ -32,6 +32,7 @@ import {
 import type { PlanRow } from "../planner/types";
 import type { Pronoun } from "../pronoun";
 
+export type MemberRole = "owner" | "caregiver";
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
 export type DevicePlatform = "iphone" | "watch";
 export type ApnsEnvironment = "production" | "sandbox";
@@ -84,7 +85,7 @@ export const member = pgTable(
      * Kept only to revoke the authorization when the account is deleted. Never sent to the app.
      */
     appleRefreshTokenEncrypted: text("apple_refresh_token_encrypted"),
-    role: text("role").$type<"caregiver">().notNull().default("caregiver"),
+    role: text("role").$type<MemberRole>().notNull().default("owner"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -120,6 +121,28 @@ export const device = pgTable(
     uniqueIndex("device_token_hash_key").on(t.tokenHash),
     uniqueIndex("device_apns_token_key").on(t.apnsToken),
     index("device_member_idx").on(t.memberId),
+  ],
+);
+
+/** Single-use caregiver invite (QR / universal link). Only the SHA-256 hash of the token is stored. */
+export const invite = pgTable(
+  "invite",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id")
+      .notNull()
+      .references(() => family.id, { onDelete: "cascade" }),
+    /** SHA-256 hex of the invite token. The raw token is returned once and never stored. */
+    tokenHash: text("token_hash").notNull(),
+    createdBy: uuid("created_by").references(() => member.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    expiresAt: timestamptz("expires_at").notNull(),
+    usedAt: timestamptz("used_at"),
+    usedBy: uuid("used_by").references(() => member.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    uniqueIndex("invite_token_hash_key").on(t.tokenHash),
+    index("invite_family_idx").on(t.familyId),
   ],
 );
 

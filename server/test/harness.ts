@@ -12,6 +12,7 @@ import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
 import { setDepsForTests, type Deps } from "@/lib/deps";
 import { createOpenRouterClient } from "@/lib/llm/openrouter";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
 import { createOpenRouterMock, VALID_KEY, type OpenRouterMock } from "./openrouter-mock";
@@ -224,6 +225,37 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
   },
   { pattern: /^\/api\/sync$/, params: [], load: () => import("@/app/api/sync/route") },
   { pattern: /^\/api\/account$/, params: [], load: () => import("@/app/api/account/route") },
+  {
+    pattern: /^\/api\/account\/leave$/,
+    params: [],
+    load: () => import("@/app/api/account/leave/route"),
+  },
+  { pattern: /^\/api\/invites$/, params: [], load: () => import("@/app/api/invites/route") },
+  {
+    pattern: /^\/api\/invites\/([^/]+)$/,
+    params: ["id"],
+    load: () => import("@/app/api/invites/[id]/route"),
+  },
+  {
+    pattern: /^\/api\/invites\/([^/]+)\/preview$/,
+    params: ["id"],
+    load: () => import("@/app/api/invites/[id]/preview/route"),
+  },
+  {
+    pattern: /^\/api\/invites\/([^/]+)\/accept$/,
+    params: ["id"],
+    load: () => import("@/app/api/invites/[id]/accept/route"),
+  },
+  {
+    pattern: /^\/api\/members\/([^/]+)\/owner$/,
+    params: ["id"],
+    load: () => import("@/app/api/members/[id]/owner/route"),
+  },
+  {
+    pattern: /^\/api\/members\/([^/]+)$/,
+    params: ["id"],
+    load: () => import("@/app/api/members/[id]/route"),
+  },
   {
     pattern: /^\/api\/jobs\/nudge$/,
     params: [],
@@ -514,6 +546,7 @@ export function setupApi(): ApiTestContext {
     ctx.appleTokens = createFakeAppleTokens();
     ctx.openrouter = createOpenRouterMock();
     ctx.deferred = [];
+    resetRateLimitsForTests();
     // Also undoes what a test changed with `useDeps`.
     setDepsForTests(defaultDeps());
     await testDb!.reset();
