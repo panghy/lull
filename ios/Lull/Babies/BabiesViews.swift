@@ -36,7 +36,7 @@ struct BabiesSection: View {
                 .foregroundStyle(BabiesModel.canAdd(store) ? Theme.accent : Theme.textDim.opacity(0.6))
             }
             .disabled(!BabiesModel.canAdd(store)).accessibilityIdentifier("addBaby")
-        } header: { Text("Babies") } footer: {
+        } header: { SettingsGlass.header("Babies", id: "babies") } footer: {
             if let note = BabiesModel.footnote(store) { Text(note).accessibilityIdentifier("babiesFootnote") }
         }
     }

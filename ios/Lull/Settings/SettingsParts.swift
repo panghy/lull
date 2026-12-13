@@ -5,8 +5,10 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     case babies, modelKey, notifications, account
     var id: String { rawValue }
     /// The single list keeps its order from before the split: the cost row stays between the model and Notifications.
-    static let listBlocks: [Block] = [.babies, .key, .model, .cost, .notifications, .account]
+    static let listBlocks: [Block] = [.babies, .modelKey, .notifications, .account]
     static let initial: SettingsPart = .babies
+    /// The section list beside the detail in wide landscape.
+    static let sidebarWidth = 340.0
     static func usesSplit(_ mode: LayoutMode) -> Bool { mode == .wide }
 
     var title: String {
@@ -26,14 +28,44 @@ enum SettingsPart: String, CaseIterable, Identifiable {
         }
     }
 
+    var tint: Color {
+        switch self {
+        case .babies: Theme.lavender
+        case .modelKey: Theme.lavender
+        case .notifications: Theme.sunset
+        case .account: Theme.sand
+        }
+    }
+
     /// The sections of the single list that make up this part, in the list's order.
-    enum Block: Equatable { case babies, key, model, cost, notifications, account }
+    enum Block: Equatable { case babies, modelKey, notifications, account }
     var blocks: [Block] {
         switch self {
         case .babies: [.babies]
-        case .modelKey: [.key, .model, .cost]
+        case .modelKey: [.modelKey]
         case .notifications: [.notifications]
         case .account: [.account]
         }
+    }
+}
+
+/// The look of Settings: cards are a frosted standard material over the state backdrop (Liquid Glass stays on the controls, not the
+/// content), headers are small caps, and each row can lead with a tinted icon tile.
+enum SettingsGlass {
+    static var card: some View { Rectangle().fill(.regularMaterial) }
+    static func header(_ title: String, id: String) -> some View {
+        Text(title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("settingsSection.\(id)")
+    }
+}
+
+struct IconTile: View {
+    let symbol: String
+    let tint: Color
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+            .frame(width: 30, height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.22)))
+            .accessibilityHidden(true)
     }
 }

@@ -166,7 +166,7 @@ final class IPadUITests: XCTestCase {
         let app = try launch()
         app.buttons["tab.settings"].tap()
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
-        XCTAssertLessThanOrEqual(app.buttons["keyCardOpen"].frame.width, 725, "a column at most 720 points wide, not the whole page")
+        XCTAssertLessThanOrEqual(app.buttons["keyCardOpen"].frame.width, 645, "a column at most 640 points wide, not the whole page")
     }
 
     @MainActor func testPortraitPutsTheStatusOnItsOwnRowAboveTheButtons() throws {
@@ -244,6 +244,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(key.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
         XCTAssertGreaterThan(key.frame.minX, babies.frame.maxX - 1, "the detail is to the right of the sections")
         XCTAssertFalse(app.buttons["settingsPart.night"].exists, "night mode is gone")
+        XCTAssertTrue((280...345).contains(babies.frame.width), "the section list is about 340 points wide, not \(babies.frame.width)")
         app.buttons["settingsPart.account"].tap()
         XCTAssertTrue(app.buttons["signOut"].waitForExistence(timeout: 5))
     }
