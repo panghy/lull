@@ -1,0 +1,349 @@
+import XCTest
+import SwiftData
+@testable import Lull
+
+/// Predicted feeds (plan rows of kind "feed"): ghosts on the ring, their card with Log it, "Feed now" when overdue, the centre's
+/// "Feed in", and the day feed's "Coming up · predicted".
+@MainActor final class FeedPredictionTests: XCTestCase {
+    var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
+    func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
+    /// Kept for the whole run: a store's write still on its way must not outlive its database (as in the other store tests).
+    static var containers: [ModelContainer] = []
+    override func setUp() { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
+
+    func sleep(_ id: String, _ s: Date, _ e: Date?) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: s, end: e, updatedAt: s) }
+    func bottle(_ id: String, _ at: Date) -> EventDTO { EventDTO(id: id, type: EventKind.bottle, start: at, end: at, payload: ["takenMl": 120], updatedAt: at) }
+    /// A bottle around 2:40 (2:25 – 2:55, 110–130 ml) and a breast feed around 4:15 (4:00 – 4:30); nap 3 at 2:55 is later than the bottle.
+    func feedRow(_ id: String, _ e: Date, _ l: Date, _ la: Date, method: String?, ml: VolumeRange? = nil, dueNow: Bool? = nil, why: String? = nil) -> PlanRow {
+        var r = PlanRow(id: id, kind: PlanKind.feed, earliest: e, likely: l, latest: la, why: why)
+        r.method = method; r.volumeMl = ml; r.dueNow = dueNow
+        return r
+    }
+    func plan(feeds: [PlanRow]? = nil) -> PlanDTO {
+        let nap = PlanRow(id: "n3", kind: PlanKind.nap, earliest: t(16, 40), likely: t(16, 55), latest: t(17, 10),
+                          gradient: Gradient(cueFrom: t(16, 35), idealDown: t(16, 55), mustDownBy: t(17, 10), shouldWakeBy: t(17, 40)))
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))
+        let f = feeds ?? [feedRow("feed-1", t(14, 25), t(14, 40), t(14, 55), method: "bottle", ml: VolumeRange(min: 110, max: 130), why: "About 3 h since the last bottle."),
+                          feedRow("feed-2", t(16, 0), t(16, 15), t(16, 30), method: "breast")]
+        return PlanDTO(rows: [nap, bed] + f, dayStart: t(7, 5), createdAt: t(7))
+    }
+    func stir(_ at: Date) -> EventDTO { EventDTO(id: "st", type: EventKind.stir, start: at, end: nil, payload: ["level": "stirring"], updatedAt: at) }
+    func napped() -> [EventDTO] { [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38)), bottle("b0", t(11, 40))] }
+    func predictions(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil) -> [FeedPrediction] {
+        let p = p ?? plan()
+        return FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now)
+    }
+
+    // MARK: Decoding
+
+    func testAFeedRowDecodesItsMethodVolumeAndDueNow() throws {
+        let json = #"{"id":"feed-1","kind":"feed","earliest":"2026-12-11T14:25:00Z","likely":"2026-12-11T14:40:00Z","latest":"2026-12-11T14:55:00Z","method":"bottle","volumeMl":{"min":110,"max":130},"dueNow":true,"why":"About 3 h since the last bottle.","confidence":"medium"}"#
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        let r = try d.decode(PlanRow.self, from: Data(json.utf8))
+        XCTAssertEqual(r.kind, PlanKind.feed); XCTAssertEqual(r.method, "bottle"); XCTAssertEqual(r.dueNow, true)
+        XCTAssertEqual(r.volumeMl, VolumeRange(min: 110, max: 130)); XCTAssertFalse(r.isSleep)
+        let odd = #"{"id":"f","kind":"feed","earliest":"2026-12-11T14:25:00Z","likely":"2026-12-11T14:40:00Z","latest":"2026-12-11T14:55:00Z","method":7,"dueNow":"yes"}"#
+        let o = try d.decode(PlanRow.self, from: Data(odd.utf8))
+        XCTAssertNil(o.method); XCTAssertNil(o.dueNow, "an odd field is dropped, not an error")
+    }
+
+    // MARK: Which predictions show
+
+    func testUpcomingFeedsAreGhostsAtTheirLikelyTime() {
+        let p = predictions(napped(), now: t(14, 15))
+        XCTAssertEqual(p.map(\.id), ["feed-1", "feed-2"])
+        XCTAssertEqual(p[0].at, t(14, 40)); XCTAssertFalse(p[0].isDueNow)
+        XCTAssertFalse(p[0].isInWindow(now: t(14, 15)), "the window opens at 2:25")
+        XCTAssertTrue(p[0].isInWindow(now: t(14, 30)))
+        XCTAssertEqual(p[0].method, .bottle); XCTAssertEqual(p[1].method, .breast)
+    }
+
+    func testAFeedLoggedSinceTheWindowOpenedCoversThePrediction() {
+        let p = predictions(napped() + [bottle("b1", t(14, 30))], now: t(14, 35))
+        XCTAssertEqual(p.map(\.id), ["feed-2"], "the bottle at 2:30 is that feed")
+    }
+
+    func testAFeedLoggedBeforeTheWindowButAfterThePlanCoversTheNextPredictionOnly() {
+        // the plan was made at 7:00; at 2:15 the parent logs a bottle early (Log it, or by hand): that is the 2:40 feed, not the 4:15 one
+        let p = predictions(napped() + [bottle("early", t(14, 15))], now: t(14, 16))
+        XCTAssertEqual(p.map(\.id), ["feed-2"])
+        // a feed from before the plan was made covers nothing
+        let older = plan(); var made = older; made.createdAt = t(12)
+        XCTAssertEqual(predictions(napped(), now: t(14, 16), plan: made).map(\.id), ["feed-1", "feed-2"], "11:40 is before the plan")
+    }
+
+    // MARK: Which feed covers which prediction
+
+    func testOneFeedAfterTheSecondOpensLeavesNoFeedNow() {
+        // 2:40 bottle and 4:15 breast feed; a feed at 4:05 is the 4:15 one, and the 2:40 one is superseded, not "Feed now"
+        let ev = napped() + [bottle("b1", t(16, 5))]
+        XCTAssertEqual(predictions(ev, now: t(16, 10)).map(\.id), [])
+        XCTAssertEqual(predictions(ev, now: t(16, 20)).map(\.id), [], "past 4:15 too: no Feed now right after a feed")
+    }
+
+    func testAFeedThePlannerAlreadyKnewDoesNotSupersedeItsDueFeed() {
+        // the plan made at 2:00 knew the 1:40 bottle and still says a feed is due at 2:20: "Feed now"
+        var p = plan(feeds: [feedRow("feed-1", t(14, 5), t(14, 20), t(14, 35), method: "bottle", dueNow: true)]); p.createdAt = t(14)
+        let ev = napped() + [bottle("b1", t(13, 40))]
+        XCTAssertEqual(predictions(ev, now: t(14, 25), plan: p).map(\.isDueNow), [true])
+        // a feed after the plan was made does supersede it
+        XCTAssertEqual(predictions(ev + [bottle("b2", t(14, 22))], now: t(14, 25), plan: p).map(\.id), [])
+    }
+
+    // MARK: What the plan knew: the write, not the feed's start
+
+    func duePlan(logRev: Int? = nil) -> PlanDTO {
+        var p = plan(feeds: [feedRow("feed-1", t(14, 5), t(14, 20), t(14, 35), method: "bottle", dueNow: true)]); p.createdAt = t(14); p.logRev = logRev
+        return p
+    }
+    func written(_ id: String, start: Date, at write: Date) -> EventDTO {
+        EventDTO(id: id, type: EventKind.bottle, start: start, end: start, payload: ["takenMl": 120], updatedAt: write)
+    }
+    func list(_ ev: [EventDTO], now: Date, plan p: PlanDTO, knowledge k: FeedKnowledge = FeedKnowledge()) -> [FeedPrediction] {
+        FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now, knowledge: k)
+    }
+
+    func testABackdatedBottleWrittenAfterThePlanSupersedesItsDueFeed() {
+        // the plan made at 2:00 has the 2:20 feed due; at 2:24 the parent logs a bottle given at 1:50
+        let ev = napped() + [written("late-log", start: t(13, 50), at: t(14, 24))]
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan()).map(\.id), [], "no Feed now: the plan never saw that bottle")
+        // the planner-knew case stays: a 1:40 bottle written at 1:41, before the plan
+        XCTAssertEqual(list(napped() + [written("known", start: t(13, 40), at: t(13, 41))], now: t(14, 25), plan: duePlan()).map(\.isDueNow), [true])
+    }
+
+    func testAWriteNotYetOnTheServerIsNewToThePlanWhateverThePhonesClock() {
+        // the phone's clock is behind: its 2:24 write is stamped 1:55, before the plan's 2:00
+        let ev = napped() + [written("b", start: t(13, 50), at: t(13, 55))]
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan()).map(\.isDueNow), [true], "by the clocks alone it looks known")
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(), knowledge: FeedKnowledge(unsynced: ["b"])).map(\.id), [], "still queued: new to the plan")
+        // sent and answered with rev 12; the plan in force has seen up to 10
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(logRev: 10), knowledge: FeedKnowledge(writeRevs: ["b": 12])).map(\.id), [], "the plan is older than the write")
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(logRev: 12), knowledge: FeedKnowledge(writeRevs: ["b": 12])).map(\.isDueNow), [true],
+                       "a plan that saw it and still says due")
+    }
+
+    func testTheStoreKnowsItsQueuedWritesAndTheRevisionsOfItsAnsweredOnes() throws {
+        let mock = MockAPIClient(clock: { self.t(14, 25) }, seed: false); mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 25) }, calendar: cal)
+        s.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.feedknow.\(UUID().uuidString)")!)
+        let e = s.logBottle(ml: 120, milk: "formula", offered: 120, at: t(13, 50))
+        XCTAssertTrue(s.feedKnowledge.unsynced.contains(e.id), "logged, not sent yet")
+        s.noteWrite(rev: 12, eventID: e.id)
+        XCTAssertEqual(s.feedKnowledge.writeRevs[e.id], 12)
+        s.wipeLocal()
+        XCTAssertEqual(s.feedKnowledge.writeRevs, [:])
+    }
+
+    func testNoFeedNowRightAfterABottle() {
+        // the 2:40 bottle given late, at 2:45: at 2:50 it is not "Feed now", and the 4:15 feed still shows
+        XCTAssertEqual(predictions(napped() + [bottle("b1", t(14, 45))], now: t(14, 50)).map(\.id), ["feed-2"])
+    }
+
+    func testEachFeedGoesToTheNearestPrediction() {
+        let rows = [feedRow("a", t(14, 25), t(14, 40), t(14, 55), method: "bottle"), feedRow("b", t(15, 0), t(15, 20), t(15, 40), method: "bottle")]
+        // 2:30 is nearer 2:40 than 3:20: "a" is covered, "b" still shows
+        XCTAssertEqual(predictions(napped() + [bottle("f", t(14, 30))], now: t(14, 31), plan: plan(feeds: rows)).map(\.id), ["b"])
+        // a late 2:58 is still nearer 2:40 (18 min) than 3:20 (22 min): it does not take "b"
+        XCTAssertEqual(predictions(napped() + [bottle("f", t(14, 58))], now: t(14, 59), plan: plan(feeds: rows)).map(\.id), ["b"])
+        // a top-up 5 minutes later covers nothing more
+        XCTAssertEqual(predictions(napped() + [bottle("f", t(14, 30)), bottle("g", t(14, 35))], now: t(14, 36), plan: plan(feeds: rows)).map(\.id), ["b"])
+    }
+
+    func testLogItIsRememberedForThatFeedOnlyNotARowWithTheSameIDLater() {
+        let ev = napped() + [bottle("logged", t(12, 50))]   // Log it pressed early, at 12:50 (more than an hour before the window)
+        let p = plan(), first = p.rows.first { $0.id == "feed-1" }!
+        let logged = [FeedPrediction.loggedKey(first): "logged"]
+        let h = HomeModel.make(events: ev, plan: p, now: t(13), calendar: cal)
+        XCTAssertFalse(FeedPrediction.list(plan: p, events: ev, home: h, now: t(13), logged: logged).contains { $0.id == "feed-1" })
+        // the next plan reuses "feed-1" for a later feed: it shows
+        let later = plan(feeds: [feedRow("feed-1", t(17, 25), t(17, 40), t(17, 55), method: "bottle")])
+        XCTAssertTrue(FeedPrediction.list(plan: later, events: ev, home: h, now: t(13), logged: logged).contains { $0.id == "feed-1" })
+    }
+
+    func testTheLoggedPredictionsAreClearedOnWipeAndOnABabySwitch() throws {
+        let mock = MockAPIClient(clock: { self.t(14, 50) }, seed: false); mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 50) }, calendar: cal)
+        s.loggedPredictions = ["feed-1@1": "e1"]
+        s.switchBaby(to: "another-baby")
+        XCTAssertEqual(s.loggedPredictions, [:], "another baby's feeds")
+        s.loggedPredictions = ["feed-1@1": "e1"]
+        s.wipeLocal()
+        XCTAssertEqual(s.loggedPredictions, [:])
+    }
+
+    // MARK: Due now
+
+    func testAnOverdueFeedIsDueNowEvenWithoutTheServersFlag() {
+        let p = predictions(napped(), now: t(14, 50))
+        XCTAssertTrue(p[0].isDueNow, "2:40 has passed with nothing logged since 2:25")
+        XCTAssertEqual(p[0].at, t(14, 50), "shown at now")
+        let flagged = predictions(napped(), now: t(14, 30), plan: plan(feeds: [feedRow("feed-1", t(14, 25), t(14, 30), t(14, 55), method: "bottle", dueNow: true)]))
+        XCTAssertTrue(flagged[0].isDueNow, "the server's dueNow")
+    }
+
+    func testAsleepOrStirringAnOverdueFeedIsDueNowToo() {
+        // night feeds: a feed that is due while the baby sleeps is still "Feed now"
+        let ev = napped() + [sleep("s3", t(14, 20), nil)]
+        let p = predictions(ev, now: t(14, 50))
+        XCTAssertEqual(p.map(\.id), ["feed-1", "feed-2"])
+        XCTAssertTrue(p[0].isDueNow); XCTAssertEqual(p[0].at, t(14, 50))
+        XCTAssertTrue(predictions(ev + [stir(t(14, 45))], now: t(14, 50))[0].isDueNow, "stirring too")
+    }
+
+    // MARK: The card
+
+    func testABottlesCardSaysWhenHowMuchAndWhy() {
+        let p = predictions(napped(), now: t(14, 15))[0]
+        let c = PredictedFeedCard(prediction: p, now: t(14, 15), suggestedSide: nil, calendar: cal)
+        XCTAssertEqual(c.kicker, "Predicted feed")
+        XCTAssertEqual(c.title, "Bottle, in about 25 min")
+        XCTAssertEqual(c.lines.map(\.label), ["Window", "Most likely", "Offer"])
+        XCTAssertEqual(c.lines.map(\.value), ["2:25 – 2:55 PM", "2:40 PM", "about 120 ml"])
+        XCTAssertEqual(c.why, "About 3 h since the last bottle.")
+        XCTAssertEqual(c.logLabel, "Log this bottle now")
+        XCTAssertEqual(c.voiceOver, "Predicted bottle, about 120 millilitres, most likely 2:40 PM, between 2:25 and 2:55 PM")
+    }
+
+    func testABreastFeedsCardNamesTheSideToStartOnAndAnOverdueOneSaysNow() {
+        let p = predictions(napped(), now: t(15, 0))[1]
+        let c = PredictedFeedCard(prediction: p, now: t(15, 0), suggestedSide: "right", calendar: cal)
+        XCTAssertEqual(c.title, "Breast feed, in about 1 h 15 min")
+        XCTAssertEqual(c.lines.last, RingCardLine(label: "Start on", value: "the right side"))
+        let due = PredictedFeedCard(prediction: predictions(napped(), now: t(14, 50))[0], now: t(14, 50), suggestedSide: nil, calendar: cal)
+        XCTAssertEqual(due.title, "Bottle, now")
+        XCTAssertEqual(due.kicker, "Feed now")
+    }
+
+    // MARK: Log it
+
+    func testLogItUsesThePredictedTimeOrNowWhenThatIsStillAhead() {
+        let p = predictions(napped(), now: t(14, 50))[0]
+        XCTAssertEqual(p.logTime(now: t(14, 50)), t(14, 40), "the predicted time has passed: logged then")
+        let early = predictions(napped(), now: t(14, 30))[0]
+        XCTAssertEqual(early.logTime(now: t(14, 30)), t(14, 30), "still ahead: now")
+        XCTAssertEqual(early.amountMl, 120, "the middle of 110–130, to 5 ml")
+    }
+
+    func testLogItLogsTheBottleWithOfferedAndTakenAndTheLastMilk() throws {
+        let mock = MockAPIClient(clock: { self.t(14, 50) }, seed: false); mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 50) }, calendar: cal)
+        let milkBefore = s.prefs.lastMilk, mlBefore = s.prefs.lastMl, kindBefore = s.prefs.feedKind
+        defer { s.prefs.lastMilk = milkBefore; s.prefs.lastMl = mlBefore; s.prefs.feedKind = kindBefore }   // shared defaults: leave them as found
+        s.prefs.lastMilk = "breast milk"
+        let p = predictions(napped(), now: t(14, 50))[0]
+        let e = try XCTUnwrap(s.logPredicted(p))
+        XCTAssertEqual(e.type, EventKind.bottle)
+        XCTAssertEqual(e.start, t(14, 40))
+        XCTAssertEqual(e.payload["takenMl"]?.doubleValue, 120); XCTAssertEqual(e.payload["offeredMl"]?.doubleValue, 120)
+        XCTAssertEqual(e.payload["milk"]?.stringValue, "breast_milk", "the milk used last")
+        XCTAssertNotNil(s.visibleSaved(now: t(14, 50)), "Undo is there")
+        let h = HomeModel.make(events: s.events, plan: plan(), now: t(14, 50), calendar: cal)
+        XCTAssertFalse(FeedPrediction.list(plan: plan(), events: s.events, home: h, now: t(14, 50), logged: s.loggedPredictions).contains { $0.id == "feed-1" },
+                       "its ghost is covered")
+        // Undo (the bottle deleted): the ghost is back
+        let without = s.events.filter { $0.id != e.id }
+        XCTAssertTrue(FeedPrediction.list(plan: plan(), events: without, home: h, now: t(14, 50), logged: s.loggedPredictions).contains { $0.id == "feed-1" })
+        XCTAssertNil(s.logPredicted(predictions(napped(), now: t(15, 0))[1]), "a breast feed is not logged blind: the feed sheet opens instead")
+    }
+
+    // MARK: The centre
+
+    func testTheCentreSaysFeedInWhenNoNapIsCloseAndFeedNowWhenOverdue() {
+        func centre(_ now: Date) -> RingCentre {
+            let ev = napped(), p = plan()
+            let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+            return RingCentre(home: h, plan: p, now: now, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
+        }
+        XCTAssertEqual(centre(t(14, 15)), RingCentre(label: "Feed in", seconds: 25 * 60, isCountdown: true))
+        XCTAssertEqual(centre(t(14, 15)).spoken, "Feed in 25 minutes")
+        XCTAssertEqual(centre(t(13, 30)).label, "Awake for", "more than an hour away")
+        let due = centre(t(14, 50))
+        XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue); XCTAssertFalse(due.isCountdown)
+        XCTAssertEqual(due.seconds, (2 * 60 + 12) * 60, "the elapsed time under it")
+        XCTAssertEqual(due.spoken, "Feed now. Awake for 2 h 12 min")
+        // a nap countdown wins: nap 3 at 4:55, the breast feed at 4:15 (overdue at 4:20, but the nap is 35 min away)
+        XCTAssertEqual(centre(t(16, 20)).label, "Nap in")
+    }
+
+    func testAsleepOrStirringTheCentreCountsDownToTheFeedOrSaysFeedNow() {
+        func centre(_ ev: [EventDTO], _ now: Date) -> RingCentre {
+            let p = plan(), h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+            return RingCentre(home: h, plan: p, now: now, calendar: cal, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
+        }
+        let asleep = napped() + [sleep("s3", t(14, 0), nil)]
+        XCTAssertEqual(centre(asleep, t(14, 15)), RingCentre(label: "Feed in", seconds: 25 * 60, isCountdown: true), "the bottle at 2:40")
+        XCTAssertEqual(centre(asleep + [stir(t(14, 10))], t(14, 15)).label, "Feed in", "stirring is asleep")
+        let due = centre(asleep, t(14, 50))
+        XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue)
+        XCTAssertEqual(due.spoken, "Feed now. Asleep for 50 min")
+    }
+
+    // MARK: Where the due ghost goes
+
+    func testADueGhostSitsJustAfterTheNowKnobNotOnIt() throws {
+        let ev = napped(), p = plan(), now = t(14, 50)
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        let l = DayRingLayout(boxWidth: 360)
+        let due = try XCTUnwrap(m.predictedTargets(layout: l, calendar: cal).first { $0.action == .predicted(rowID: "feed-1") })
+        XCTAssertEqual(due.degrees, m.degrees(at: now) + l.dueGhostOffsetDegrees, accuracy: 1e-9)
+        XCTAssertGreaterThan(hypot(due.center.x - l.point(.degrees(m.degrees(at: now)), radius: l.radius).x,
+                                   due.center.y - l.point(.degrees(m.degrees(at: now)), radius: l.radius).y), l.nowHaloRadius + l.badgeRadius, "clear of the knob")
+        let next = try XCTUnwrap(m.predictedTargets(layout: l, calendar: cal).first { $0.action == .predicted(rowID: "feed-2") })
+        XCTAssertEqual(next.degrees, m.degrees(at: t(16, 15)), accuracy: 1e-9, "a coming one at its likely time")
+    }
+
+    // MARK: VoiceOver in the centre
+
+    func testTheCentresTitleReadsWhatItShowsAndTheWindowIsReadOnce() {
+        let s = sleep("s3", t(14, 0), nil)
+        let stirring = HomeModel.make(events: napped() + [s, stir(t(14, 20))], plan: plan(), now: t(14, 30), calendar: cal)
+        XCTAssertEqual(stirring.phase, .stirring)
+        let c = RingCentre(home: stirring, plan: plan(), now: t(14, 30), calendar: cal)
+        XCTAssertEqual(DayRingCenter.titleLabel(c, home: stirring), "Asleep", "the screen says Asleep for: never Stirring")
+        let counting = RingCentre(label: "Nap in", seconds: 300, isCountdown: true, chip: "ideal 2:55 · down by 3:10", chipSpoken: "ideal time 2:55, down by 3:10")
+        XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(counting), "the countdown already reads the window")
+        XCTAssertFalse(DayRingCenter.chipHiddenFromVoiceOver(RingCentre(label: "Awake for", seconds: 300, isCountdown: false)))
+        XCTAssertEqual(DayRingCenter.titleLabel(counting, home: stirring), "Nap in")
+    }
+
+    // MARK: The headline
+
+    func testTheHeadlineFollowsTheCentresFeed() {
+        func headline(_ ev: [EventDTO], _ now: Date) -> String? {
+            let p = plan(), h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+            return h.headline(now: now, calendar: cal, plan: p, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
+        }
+        XCTAssertEqual(headline(napped(), t(14, 15)), "Feed in 25 min, around 2:40pm.")
+        XCTAssertEqual(headline(napped(), t(14, 16)), "Feed in 24 min, around 2:40pm.", "it ticks with the minute")
+        XCTAssertEqual(headline(napped(), t(14, 50)), "Feed now, predicted for 2:40pm.")
+        XCTAssertEqual(headline(napped(), t(13, 30)), "Next nap around 4:55pm for ~45 minutes.", "more than an hour from anything: as before")
+        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45))], t(16, 0)), "Next nap in 55 min, around 4:55pm, for ~45 minutes.", "a nap within the hour comes first")
+        XCTAssertEqual(headline(napped() + [sleep("s3", t(14, 0), nil)], t(14, 50)), "Feed now, predicted for 2:40pm.", "a night feed while asleep")
+    }
+
+    // MARK: The day feed
+
+    func testTheDayFeedIsComingUpThenNowThenNewestFirst() {
+        let ev = napped()
+        let p = plan()
+        let h = HomeModel.make(events: ev, plan: p, now: t(14, 15), calendar: cal)
+        let e = TodayTimeline.entries(events: ev, plan: p, now: t(14, 15), calendar: cal, baby: .they,
+                                      feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 15)))
+        XCTAssertEqual(e.map(\.kind), [.heading, .predicted, .predicted, .planned, .planned, .now, .feed, .sleep, .sleep, .wake])
+        XCTAssertEqual(e[0].title, "Coming up · predicted")
+        XCTAssertEqual(e[1].title, "Bottle"); XCTAssertEqual(e[1].detail, "~2:40 pm · predicted · 2:25 – 2:55 · offer about 120 ml")
+        XCTAssertEqual(e[1].spoken, "Predicted bottle, ~2:40 pm, 2:25 – 2:55, offer about 120 ml")
+        XCTAssertEqual(e[2].title, "Breast feed")
+        XCTAssertEqual(e.dropFirst().prefix(4).map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
+        XCTAssertEqual(e.suffix(4).map(\.time), [t(11, 40), t(11, 4), t(8, 56), t(7, 5)], "then the day, newest first")
+        XCTAssertTrue(e[1].isFuture)
+    }
+}

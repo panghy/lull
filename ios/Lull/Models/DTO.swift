@@ -179,6 +179,8 @@ struct Gradient: Codable, Hashable {
 
 enum PlanKind {
     static let nap = "nap", bedtime = "bedtime", dreamFeed = "dream_feed"
+    /// A predicted milk feed (day or night).
+    static let feed = "feed"
 }
 
 struct PlanRow: Codable, Identifiable, Hashable {
@@ -195,8 +197,12 @@ struct PlanRow: Codable, Identifiable, Hashable {
     var sleepEventId: String?
     /// "low", "medium" or "high".
     var confidence: String?
-    /// A dream feed's amount, as a range.
+    /// A dream feed's or a predicted bottle's amount, as a range.
     var volumeMl: VolumeRange?
+    /// A predicted feed's method: "bottle" or "breast" (optional).
+    var method: String? = nil
+    /// A predicted feed whose time passed with nothing logged: the server pins `likely` to now ("Feed now").
+    var dueNow: Bool? = nil
 
     var isSleep: Bool { kind == PlanKind.nap || kind == PlanKind.bedtime }
 
@@ -244,6 +250,8 @@ extension PlanRow {
         sleepEventId = try? c.decodeIfPresent(String.self, forKey: .sleepEventId)
         confidence = try? c.decodeIfPresent(String.self, forKey: .confidence)
         volumeMl = try? c.decodeIfPresent(VolumeRange.self, forKey: .volumeMl)
+        method = try? c.decodeIfPresent(String.self, forKey: .method)
+        dueNow = try? c.decodeIfPresent(Bool.self, forKey: .dueNow)
     }
 }
 

@@ -149,8 +149,11 @@ struct HomeFit: Equatable {
     static let pinnedSpacing = 12.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
-    /// The bar's height for the fit: none while it is hidden (more than an hour from its event), so the ring gets the room back.
-    static func zoneBarHeight(shown: Bool, measured: Double) -> Double { shown ? measured : 0 }
+    /// The bar's height for the fit: its room is kept while it is hidden (more than an hour from its event; the status box moves up and the
+    /// room goes under it), so the ring keeps one size. None on a day with no window (no plan).
+    static func zoneBarHeight(hasWindow: Bool, measured: Double) -> Double { hasWindow ? measured : 0 }
+    /// The pinned section's rest, measured with the bar's kept room in it: without that room.
+    static func restHeight(measured: Double, keptBarRoom: Double) -> Double { keptBarRoom > 0 ? measured - keptBarRoom - pinnedSpacing : measured }
 
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
@@ -175,6 +178,9 @@ struct RingCentre: Equatable {
     var chip: String? = nil
     /// The chip as VoiceOver reads it after the countdown: "ideal time 2:55, down by 3:10".
     var chipSpoken: String? = nil
+    /// A predicted feed is due now: the label says "Feed now" over the elapsed time (`elapsedLabel`, "Awake for" or "Asleep for").
+    var isDue = false
+    var elapsedLabel: String? = nil
 
     static let countdownWindow: TimeInterval = 60 * 60
 
@@ -185,23 +191,32 @@ struct RingCentre: Equatable {
         return ceil(at.timeIntervalSince(now) / 60) * 60
     }
 
-    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min": what VoiceOver reads.
+    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min": what VoiceOver reads.
     var spoken: String {
-        let base = seconds.map { "\(label) \(HomeModel.durationText($0))" } ?? label
+        guard let seconds else { return label }
+        if isDue, let e = elapsedLabel { return "\(label). \(e) \(HomeModel.durationText(seconds))" }
+        let base = "\(label) \(HomeModel.durationText(seconds))"
         guard isCountdown else { return base }
         return HomeModel.spoken(base) + (chipSpoken.map { ", \($0)" } ?? "")
     }
 
-    init(label: String, seconds: TimeInterval?, isCountdown: Bool, chip: String? = nil, chipSpoken: String? = nil) {
+    init(label: String, seconds: TimeInterval?, isCountdown: Bool, chip: String? = nil, chipSpoken: String? = nil, isDue: Bool = false, elapsedLabel: String? = nil) {
         self.label = label; self.seconds = seconds; self.isCountdown = isCountdown; self.chip = chip; self.chipSpoken = chipSpoken
+        self.isDue = isDue; self.elapsedLabel = elapsedLabel
     }
 
-    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current) {
+    /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" within the hour
+    /// (awake, asleep or stirring: night feeds too); else the elapsed time.
+    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds: [FeedPrediction] = []) {
         let next = RingCentre.events(home: h, plan: plan, calendar: calendar)
             .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
             .min { $0.0.at < $1.0.at }
         if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
+        } else if feeds.contains(where: \.isDueNow) {
+            self.init(label: "Feed now", seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+        } else if let (_, left) = feeds.lazy.filter({ !$0.isDueNow }).compactMap({ f in RingCentre.countdown(to: f.likely, now: now).map { (f, $0) } }).first {
+            self.init(label: "Feed in", seconds: left, isCountdown: true)
         } else {
             self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
         }
@@ -342,8 +357,16 @@ extension HomeModel {
         return t
     }
 
-    func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they) -> String? {
+    /// `plan`, `feeds`: when the ring's centre is about a predicted feed ("Feed in", "Feed now"), so is the headline.
+    func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> String? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
+        if !feeds.isEmpty {
+            let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
+            if c.isDue, let f = feeds.first(where: \.isDueNow) { return "Feed now, predicted for \(clock(f.likely))." }
+            if c.isCountdown, c.label == "Feed in", let left = c.seconds, let f = feeds.first(where: { !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }) {
+                return "Feed in \(Self.durationText(left)), around \(clock(f.likely))."
+            }
+        }
         if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
         // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
