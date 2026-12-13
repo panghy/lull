@@ -237,8 +237,8 @@ final class IPadUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
-        XCTAssertLessThanOrEqual(app.buttons["keyCardOpen"].frame.width, 645, "a column at most 640 points wide, not the whole page")
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertLessThanOrEqual(app.descendants(matching: .any)["keyRow"].firstMatch.frame.width, 645, "a column at most 640 points wide, not the whole page")
     }
 
     @MainActor func testPortraitPutsTheStatusOnItsOwnRowAboveTheButtons() throws {
@@ -312,7 +312,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["settingsPart.modelKey"].exists && app.buttons["settingsPart.notifications"].exists && app.buttons["settingsPart.account"].exists)
         XCTAssertFalse(app.buttons["signOut"].exists, "only the selected section's detail shows")
         app.buttons["settingsPart.modelKey"].tap()
-        let key = app.buttons["keyCardOpen"]
+        let key = app.descendants(matching: .any)["keyRow"].firstMatch
         XCTAssertTrue(key.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
         XCTAssertGreaterThan(key.frame.minX, babies.frame.maxX - 1, "the detail is to the right of the sections")
         XCTAssertFalse(app.buttons["settingsPart.night"].exists, "night mode is gone")
@@ -325,7 +325,7 @@ final class IPadUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["settingsPart.babies"].exists, "no sidebar")
     }
 
@@ -335,11 +335,13 @@ final class IPadUITests: XCTestCase {
         let app = try launch()
         app.buttons["tab.settings"].tap()
         app.buttons["settingsPart.modelKey"].tap()
-        let key = app.buttons["keyCardOpen"]
+        let key = app.descendants(matching: .any)["keyRow"].firstMatch
         XCTAssertTrue(key.waitForExistence(timeout: 8))
         XCTAssertLessThanOrEqual(key.frame.width, 725, "the detail form is capped at 720 pt")
         let sidebar = app.buttons["settingsPart.babies"]
-        app.buttons["debugLink"].tap()
+        key.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["debugLink"].firstMatch.waitForExistence(timeout: 5))
+        app.descendants(matching: .any)["debugLink"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(sidebar.exists && sidebar.isHittable, "the sections are still there: the push did not cover them")
         XCTAssertFalse(key.exists, "the detail now shows the pushed page")
@@ -445,5 +447,20 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("2:05 pm"), row.label)
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// The iPad's two columns have serif headings and the section rows have chevrons.
+    @MainActor func testSettingsColumnsHaveHeadingsAndTheRowsHaveChevrons() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(app.staticTexts["settingsHeading"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts["settingsHeading"].label, "Settings")
+        XCTAssertEqual(app.staticTexts["settingsDetailHeading"].label, "Babies")
+        app.buttons["settingsPart.notifications"].tap()
+        XCTAssertEqual(app.staticTexts["settingsDetailHeading"].label, "Notifications", "the detail heading follows the section")
+        for p in ["babies", "modelKey", "notifications", "account"] {
+            XCTAssertTrue(app.images["settingsChevron.\(p)"].exists, "chevron on \(p)")
+        }
     }
 }

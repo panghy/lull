@@ -15,7 +15,7 @@ struct LullApp: App {
     @Environment(\.scenePhase) private var scenePhase
     private let env = AppEnvironment.shared
 
-    init() { AlertTint.apply() }
+    init() { AlertTint.apply(); Theme.applyNavigationFonts() }
 
     var body: some Scene {
         WindowGroup {

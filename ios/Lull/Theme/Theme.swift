@@ -80,6 +80,14 @@ enum Theme {
     static let sand = Color(red: 0.90, green: 0.82, blue: 0.66)
 
     static func display(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Fraunces", size, weight) }
+
+    /// The large navigation title (only Settings has one on the phone) is set in the serif display face, like the other headings.
+    static func applyNavigationFonts() {
+        let d = UIFontDescriptor(fontAttributes: [.family: "Fraunces", .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]])
+        let f = UIFont(descriptor: d, size: 34)
+        guard f.familyName == "Fraunces" else { return }
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: f, .foregroundColor: UIColor.label]
+    }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
 
     /// Bundled variable fonts, picked by family and weight. Falls back to the system font if a family is missing.

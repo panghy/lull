@@ -52,11 +52,13 @@ enum SettingsPart: String, CaseIterable, Identifiable {
 /// The look of Settings: cards are a frosted standard material over the state backdrop (Liquid Glass stays on the controls, not the
 /// content), headers are small caps, and each row can lead with a tinted icon tile.
 enum SettingsGlass {
-    static var card: some View { Rectangle().fill(.regularMaterial) }
-    static func header(_ title: String, id: String) -> some View {
-        Text(title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
-            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("settingsSection.\(id)")
+    /// A column heading in the display face (the iPad's section list and detail).
+    static func heading(_ title: String, id: String) -> some View {
+        Text(title).font(Theme.display(30, weight: .semibold)).foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).accessibilityIdentifier(id)
     }
+    static var card: some View { Rectangle().fill(.regularMaterial) }
+    static func header(_ title: String, id: String) -> some View { SectionHeader(title: title, id: id) }
 }
 
 extension View {
@@ -76,5 +78,18 @@ struct IconTile: View {
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.22)))
             .accessibilityHidden(true)
+    }
+}
+
+/// A card's small header. In the iPad's split the column heading above already names the section, so it is left out.
+struct SectionHeader: View {
+    let title: String
+    let id: String
+    @Environment(\.layoutMode) private var mode
+    var body: some View {
+        if !SettingsPart.usesSplit(mode) {
+            Text(title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("settingsSection.\(id)")
+        }
     }
 }

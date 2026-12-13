@@ -563,7 +563,7 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["decision.let_sleep"].exists)
         tap(app, "tab.settings")
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 5))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["todayCost"].waitForExistence(timeout: 5) || app.staticTexts["$0.083"].waitForExistence(timeout: 5))
     }
@@ -643,10 +643,11 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasOneKeyCardLikeOnboarding() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertTrue(exists(app, "keyRow"))
         XCTAssertFalse(app.buttons["Save key"].exists, "the old Save key button is gone")
         XCTAssertFalse(app.secureTextFields["Or paste a new key"].exists, "and the old paste field")
-        app.buttons["keyCardOpen"].tap()
+        tap(app, "keyRow")     // the one row for the key leads to Change key
+        tap(app, "keyCardOpen")
         XCTAssertTrue(app.buttons["connectOpenRouter"].waitForExistence(timeout: 5), "Connect with OpenRouter first")
         let field = app.secureTextFields["keyField"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), "a pasted key second")
@@ -1161,7 +1162,7 @@ final class LullUITests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["cue.yawning"].exists, "no cue chips")
         XCTAssertFalse(app.buttons["settingsButton"].exists, "Settings moved into the bar")
-        tap(app, "tab.settings"); XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        tap(app, "tab.settings"); XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
@@ -1722,7 +1723,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasTheFourSectionsAndTheDeleteWarning() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
         let heads = ["babies", "modelKey", "notifications", "account"]
         var seen = Set<String>()
         for _ in 0..<14 {
@@ -1744,7 +1745,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasNoNightModeAndNoBabiesFootnote() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.descendants(matching: .any)["nightMode"].exists, "no night mode picker")
         XCTAssertFalse(app.staticTexts["Night"].exists, "no Night section")
         XCTAssertFalse(app.descendants(matching: .any)["babiesFootnote"].exists, "no footer under the babies")
@@ -1756,7 +1757,7 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "tab.settings")
         let del = app.buttons["deleteAccount"]
-        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
         var n = 0
         while !del.isHittable && n < 12 { app.swipeUp(); n += 1 }
         XCTAssertTrue(del.isHittable, "Delete account can be reached")
@@ -1764,6 +1765,21 @@ final class LullUITests: XCTestCase {
         // at the end of the list the row clears the bar; scroll again to settle
         app.swipeUp(); app.swipeUp()
         XCTAssertLessThanOrEqual(del.frame.maxY, bar.minY, "Delete account is fully above the tab bar: row \(del.frame), bar \(bar)")
+    }
+
+    // MARK: Settings polish
+
+    /// The key is one row that leads to Change key and Debug; neither is on the main list.
+    @MainActor func testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug() {
+        let app = launch()
+        tap(app, "tab.settings")
+        XCTAssertTrue(exists(app, "keyRow"))
+        XCTAssertFalse(app.buttons["keyCardOpen"].exists, "Change key is behind the row")
+        XCTAssertFalse(app.descendants(matching: .any)["debugLink"].exists, "and so is Debug")
+        let row = app.descendants(matching: .any)["keyRow"].firstMatch
+        XCTAssertTrue(row.label.contains("OpenRouter key") && row.label.contains("Connected"), "the row reads OpenRouter key and its status: \(row.label)")
+        tap(app, "keyRow")
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5)); XCTAssertTrue(exists(app, "debugLink"))
     }
 }
 
