@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { DEFAULT_APPLE_APP_ID } from "@/lib/aasa";
+
 import { GET as rootGet } from "../../apple-app-site-association/route";
 
-import { DEFAULT_APPLE_APP_ID, GET } from "./route";
+import { GET } from "./route";
 
 describe("GET /.well-known/apple-app-site-association", () => {
   const originalAppId = process.env.APPLE_APP_ID;

@@ -36,7 +36,8 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
 | `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
 | `GET /api/debug/calls` | The last 50 model calls. |
-| `GET /openrouter/callback` | Not an API route. Where OpenRouter sends the parent back after "Connect with OpenRouter" (OAuth PKCE): redirects to `lull://openrouter?code=…&state=…`, which the iOS app picks up. Keeps nothing. |
+| `GET /.well-known/apple-app-site-association` | Not an API route. Apple App Site Association JSON (`webcredentials` + `applinks` scoped to `/openrouter/callback` for `6947A73B2N.baby.lull.app`, overridable via `APPLE_APP_ID`), also served at `/apple-app-site-association`. Enables `ASWebAuthenticationSession.Callback.https(host: "lull.family", path: "/openrouter/callback")`. |
+| `GET /openrouter/callback` | Not an API route. Fallback page for OpenRouter's OAuth PKCE `callback_url`. iOS intercepts the HTTPS callback inside `ASWebAuthenticationSession` via Associated Domains before this route is reached; direct browser hits get a static, non-cached HTML page that never redirects to a custom URL scheme and never reflects query parameters. |
 
 `POST /api/events`, `PATCH` and `DELETE /api/events/:id`, and the last page of `GET /api/sync`
 also return `update`. See [Planner](#planner).

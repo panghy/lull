@@ -1,32 +1,63 @@
 export const dynamic = "force-dynamic";
 
 /**
- * The page OpenRouter sends the parent back to after "Connect with OpenRouter" (its OAuth PKCE flow,
- * `callback_url=https://lull.family/openrouter/callback`). OpenRouter documents https and localhost callbacks,
- * not custom schemes, so the callback is a normal https page. It redirects to `lull://openrouter?code=…&state=…`,
- * which the iOS app's ASWebAuthenticationSession picks up. The server keeps nothing: the app exchanges the code itself.
+ * Fallback page for `https://lull.family/openrouter/callback`.
+ *
+ * On iOS, `ASWebAuthenticationSession` with `.https(host: "lull.family", path: "/openrouter/callback")`
+ * (verified via `/.well-known/apple-app-site-association`) intercepts this URL inside the sign-in sheet
+ * before the browser ever requests this route, so the OAuth PKCE code never leaves the session and
+ * cannot be hijacked by another app claiming a custom URL scheme.
+ *
+ * If this route is reached directly (for example, opened in Safari or replayed outside the app), it
+ * returns a static, non-cached HTML page that never redirects to a custom scheme and never reflects
+ * query parameters (`code`, `state`, `error`).
  */
-/** OpenRouter's codes and our state are short. Anything longer is not passed on. */
-const MAX_LENGTH = 2048;
+const FALLBACK_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Return to Lull</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #0d1016;
+      color: #f3f1ec;
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      padding: 24px;
+      text-align: center;
+    }
+    main { max-width: 360px; }
+    h1 { font-size: 20px; margin: 0 0 10px; }
+    p { margin: 0; color: #b7bcc6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Return to Lull</h1>
+    <p>Open the Lull app to finish connecting OpenRouter. If this page opened outside the app, close it and tap Connect with OpenRouter in Lull, or paste a key in Settings.</p>
+  </main>
+</body>
+</html>`;
 
-export function GET(request: Request): Response {
-  const params = new URL(request.url).searchParams;
-  const out = new URLSearchParams();
-  const code = params.get("code");
-  if (code && code.length <= MAX_LENGTH) {
-    out.set("code", code);
-    const state = params.get("state");
-    if (state && state.length <= MAX_LENGTH) out.set("state", state);
-  } else {
-    out.set("error", "missing_code");
-  }
-  return new Response("Returning to Lull…", {
-    status: 302,
+export function GET(_request: Request): Response {
+  return new Response(FALLBACK_HTML, {
+    status: 200,
     headers: {
-      location: `lull://openrouter?${out.toString()}`,
+      "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
-      "x-robots-tag": "noindex",
+      pragma: "no-cache",
       "referrer-policy": "no-referrer",
+      "x-robots-tag": "noindex, nofollow",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "cross-origin-opener-policy": "same-origin",
+      "content-security-policy":
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
   });
 }
