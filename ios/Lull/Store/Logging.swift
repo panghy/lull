@@ -37,6 +37,10 @@ import Foundation
     }
     /// Feeds whose prepare alert was skipped (`FeedPrediction.loggedKey`), the latest 50.
     var skippedPrepares: Set<String> { Set(defaults.stringArray(forKey: "notify.prepareSkipped") ?? []) }
+    /// Signed out: the next account starts with the reminder off, 15 minutes early, nothing skipped.
+    func resetPrepareReminders() {
+        for k in ["notify.prepare", "notify.prepareLead", "notify.prepareSkipped"] { defaults.removeObject(forKey: k) }
+    }
     func skipPrepare(_ key: String) {
         let list = (defaults.stringArray(forKey: "notify.prepareSkipped") ?? []).filter { $0 != key } + [key]
         defaults.set(Array(list.suffix(50)), forKey: "notify.prepareSkipped")

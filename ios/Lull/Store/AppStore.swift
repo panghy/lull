@@ -1551,6 +1551,7 @@ final class AppStore {
         epoch += 1; sessionEpoch += 1
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
+        prefs.resetPrepareReminders()   // the next account does not inherit "on"
         currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast

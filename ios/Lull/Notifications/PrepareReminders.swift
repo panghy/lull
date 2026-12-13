@@ -82,17 +82,20 @@ final class PrepareReminders {
         }
     }
 
-    /// Replaces the pending alerts with the ones for `feeds` (none when off). A snoozed alert stays unless it is off or its feed was skipped.
+    /// Replaces the pending alerts with the ones for `feeds` (none when off). A snoozed alert stays while its feed is still predicted (not
+    /// logged, skipped or dropped by the plan) and the setting is on.
     func schedule(feeds: [FeedPrediction], now: Date, enabled: Bool, lead: Int, skipped: Set<String>) {
         generation += 1
         let gen = generation
         let reqs = enabled ? requests(points(feeds: feeds, now: now, lead: lead, skipped: skipped)) : []
+        let current = Set(feeds.map(FeedPrediction.loggedKey))
         center.pendingIDs { [weak self] ids in
             guard let self, gen == self.generation else { return }
             let stale = ids.filter { id in
                 guard id.hasPrefix(Self.prefix) else { return false }
                 guard id.hasPrefix(Self.snoozePrefix) else { return true }
-                return !enabled || skipped.contains(String(id.dropFirst(Self.snoozePrefix.count)))
+                let key = String(id.dropFirst(Self.snoozePrefix.count))
+                return !enabled || skipped.contains(key) || !current.contains(key)
             }
             self.center.remove(stale)
             for r in reqs { self.center.add(r) }

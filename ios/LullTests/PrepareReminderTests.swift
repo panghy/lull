@@ -139,6 +139,18 @@ import SwiftData
         XCTAssertNil(center.pending[snoozed.identifier])
     }
 
+    func testASnoozedAlertGoesWithItsFeed() async throws {
+        let center = FakeCenter()
+        let r = reminders(center)
+        let req = try XCTUnwrap(r.requests(r.points(feeds: feeds(now: t(14)), now: t(14), lead: 15, skipped: [])).first)
+        r.snooze(req.content, now: t(14, 25))
+        XCTAssertEqual(center.pending.keys.filter { $0.hasPrefix(PrepareReminders.snoozePrefix) }.count, 1)
+        // the bottle is logged: the next plan has no such prediction, so its snoozed alert goes too
+        r.schedule(feeds: [], now: t(14, 30), enabled: true, lead: 15, skipped: [])
+        await settle()
+        XCTAssertEqual(center.pending.keys.filter { $0.hasPrefix(PrepareReminders.snoozePrefix) }.count, 0)
+    }
+
     // MARK: The buttons
 
     func makeStore(now: Date) throws -> (AppStore, MockAPIClient) {
@@ -163,6 +175,13 @@ import SwiftData
         XCTAssertFalse(s.feedPredictions.contains { $0.id == "feed-1" }, "its ghost goes")
         let again = await s.handlePrepareAction(PrepareCategory.logNow, userInfo: ["prediction": key])
         XCTAssertNil(again, "already logged: nothing more")
+    }
+
+    func testSigningOutTurnsItOffForTheNextAccount() throws {
+        let (s, _) = try makeStore(now: t(14, 25))
+        s.prefs.prepareReminders = true; s.prefs.prepareLead = 30; s.prefs.skipPrepare("feed-1@1")
+        s.wipeLocal()
+        XCTAssertFalse(s.prefs.prepareReminders); XCTAssertEqual(s.prefs.prepareLead, 15); XCTAssertEqual(s.prefs.skippedPrepares, [])
     }
 
     func testSkipThisFeedIsRememberedOnThisPhone() async throws {
