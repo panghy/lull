@@ -15,22 +15,23 @@ extension DayRingModel {
         for (i, s) in sleeps.enumerated() {
             if let e = s.end {
                 let r = arc(s.start, e)
-                out.append(RingTarget(id: "sleep-\(i)", action: .sleep(id: s.id, isOpen: false), center: mid(r), arc: r,
+                out.append(RingTarget(id: "sleep-\(i)", action: .sleep(id: s.id, isOpen: false), center: mid(r), arc: r, degrees: r.lowerBound,
                                       label: "\(name) \(RingText.range(s.start, e, calendar: calendar))", hint: "Edits it", identifier: "ring.sleep"))
             } else {
                 // the sleep in progress, and its dotted expected rest
                 let r = arc(s.start, max(now, openSleepExpectedEnd ?? now))
-                out.append(RingTarget(id: "sleep-\(i)", action: .sleep(id: s.id, isOpen: true), center: mid(r), arc: r,
+                out.append(RingTarget(id: "sleep-\(i)", action: .sleep(id: s.id, isOpen: true), center: mid(r), arc: r, degrees: r.lowerBound,
                                       label: "Asleep since \(RingText.time(s.start, calendar: calendar))", hint: "Shows the wake window", identifier: "ring.sleepNow"))
             }
         }
         for (i, n) in plannedNaps.enumerated() {
             let r = arc(n.start, n.end)
-            out.append(RingTarget(id: "planned-\(i)", action: .planned(rowID: n.id), center: mid(r), arc: r,
+            out.append(RingTarget(id: "planned-\(i)", action: .planned(rowID: n.id), center: mid(r), arc: r, degrees: r.lowerBound,
                                   label: "Planned nap about \(RingText.time(n.at, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.planned"))
         }
         if let bed = bedtimeRowID {
             out.append(RingTarget(id: "bedtime", action: .planned(rowID: bed), center: l.point(.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep), radius: l.radius),
+                                  degrees: DayRingGeometry.startDegrees + DayRingGeometry.sweep,
                                   label: "Bedtime about \(RingText.time(end, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.bedtime"))
         }
         return out

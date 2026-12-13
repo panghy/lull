@@ -87,6 +87,11 @@ struct NavRailView: View {
 /// sheets they are today on the iPhone.
 enum RingPopover {
     static func usesPopover(_ mode: LayoutMode) -> Bool { mode != .compact }
+    /// A ring sheet shown as a popover at the tap: everything on the iPad; on the iPhone the list behind a "…" marker.
+    static func presentsAsPopover(_ s: HomeView.RingSheet, mode: LayoutMode) -> Bool {
+        if case .entries = s { return true }
+        return usesPopover(mode)
+    }
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
     static func anchor(center: CGPoint) -> CGRect { CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44) }
 }

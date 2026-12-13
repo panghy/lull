@@ -20,7 +20,13 @@ struct DayRingModel: Equatable {
         var isBottle = true
         /// A bottle's amount taken (else offered), when logged.
         var ml: Double? = nil
+        /// A bottle's milk ("formula", "breast_milk"), a breast feed's sides ("left", "right").
+        var milk: String? = nil
+        var sides: [String] = []
     }
+    enum DiaperKind: String, Equatable { case wet, dirty, both }
+    /// A diaper change: its time and kind (a missing or unknown kind counts as wet, as the log form's default).
+    struct Diaper: Equatable { var id: String; var at: Date; var kind: DiaperKind }
     struct RunningFeed: Equatable { var start: Date; var isPaused: Bool }
     struct Label: Equatable {
         enum Style: Equatable { case past, open, planned }
@@ -52,6 +58,8 @@ struct DayRingModel: Equatable {
     var planIsStale: Bool
     /// By day, the plan's bedtime row while it is still to come: the end badge then opens its card.
     var bedtimeRowID: String? = nil
+    /// The day's (or night's) diaper changes.
+    var diapers: [Diaper] = []
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
     /// Now is inside a put-down window (the chip is then sand). A wake window does not change the chip.
@@ -91,6 +99,9 @@ struct DayRingModel: Equatable {
         // one mark for every feed except the one running: that one is the mint arc and the ring around the now marker
         let feeds = events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted && $0.id != h.openFeed?.id && $0.start >= g.start && $0.start <= g.end }
             .sorted { $0.start < $1.start }.map(Feed.init(event:))
+        // diaper changes too, by day and by night
+        let diapers = events.filter { $0.type == EventKind.diaper && !$0.deleted && $0.start >= g.start && $0.start <= g.end }
+            .sorted { $0.start < $1.start }.map { Diaper(id: $0.id, at: $0.start, kind: DiaperKind(rawValue: $0.text("kind") ?? "") ?? .wet) }
         let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
@@ -116,7 +127,8 @@ struct DayRingModel: Equatable {
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
                             openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
-                            bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id)
+                            bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
+                            diapers: diapers)
     }
 }
 
@@ -126,15 +138,18 @@ struct DayRing: View {
     let model: DayRingModel
     var palette: RingPalette
     var boxWidth: CGFloat
+    /// Increase Contrast: the badges' outlines and glyphs at 2.2 u instead of 1.6 u.
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
-        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l) }
+        let increased = contrast == .increased
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased) }
             .frame(width: l.boxSize.width, height: l.boxSize.height)
             .accessibilityHidden(true)
     }
 
-    static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout) {
+    static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false) {
         let u = l.u
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
@@ -142,12 +157,12 @@ struct DayRing: View {
         let capD = { (w: CGFloat) in Angle.degrees(Double((w / 2) / l.radius) * 180 / .pi) }
         let plannedOpacity = m.planIsStale ? 0.45 : 1.0
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
-        let feedMarkers = m.feedMarkers(layout: l)
+        let markers = m.markers(layout: l)
+        let entryByID = Dictionary(m.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let badgePoints: [(CGPoint, CGFloat)] =
             [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius), (l.point(nowA, radius: l.radius), l.nowHaloRadius)]
-        let feedHoles: [(CGPoint, CGFloat)] = feedMarkers.map {
-            (l.point(.degrees($0.degrees), radius: l.radius), ($0.isCluster ? l.feedClusterRadius : l.feedDotRadius) + l.feedHaloWidth)
-        }
+        // each badge is cut out of the ring layer like the anchors, so the backdrop shows through it (also over a sleep it covers)
+        let markerHoles: [(CGPoint, CGFloat)] = markers.map { (l.point(.degrees($0.degrees), radius: l.radius), l.badgeRadius) }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
@@ -194,20 +209,36 @@ struct DayRing: View {
             }
             // the badges and the now halo are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
-            for (c, r) in badgePoints + feedHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+            for (c, r) in badgePoints + markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
         }
 
-        // 10: a mint dot for every feed, on top of the sleeps; feeds too close to tell apart are one "…" marker
-        for f in feedMarkers {
-            let c = l.point(.degrees(f.degrees), radius: l.radius)
-            let r = f.isCluster ? l.feedClusterRadius : l.feedDotRadius
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(p.mint))
-            if f.isCluster {
+        // 10: a glyph badge for every feed and diaper, on top of the sleeps (mint feeds, peach diapers); badges that would touch are one "…"
+        // marker in the colour of what it holds: mint, peach, or white (ink in light, the knob colour at night) when it mixes both
+        let lw = (increasedContrast ? 2.2 : 1.6) * u
+        let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
+        for mk in markers {
+            let c = l.point(.degrees(mk.degrees), radius: l.radius)
+            let r = l.badgeRadius - lw / 2
+            let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            if mk.isGroup {
+                let color: Color = switch m.tint(of: mk) { case .feeds: p.mint; case .diapers: p.diaper; case .mixed: p.mixedGroup }
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - l.badgeRadius, y: c.y - l.badgeRadius, width: 2 * l.badgeRadius, height: 2 * l.badgeRadius)), with: .color(color))
                 // three dots across the marker, level whatever its angle on the ring
-                for dx in [-3.2, 0, 3.2] {
-                    let d = CGFloat(dx) * u, dr = 1.15 * u
+                for dx in [-5.0, 0, 5.0] {
+                    let d = CGFloat(dx) * u, dr = 1.8 * u
                     ctx.fill(Path(ellipseIn: CGRect(x: c.x + d - dr, y: c.y - dr, width: 2 * dr, height: 2 * dr)), with: .color(p.bg))
                 }
+                continue
+            }
+            guard let e = mk.ids.first.flatMap({ entryByID[$0] }) else { continue }
+            let color = e.kind.isFeed ? p.mint : p.diaper
+            ctx.stroke(circle, with: .color(color), style: line)
+            switch e.kind {
+            case .bottle: ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(color), style: line)
+            case .breast: ctx.stroke(RingGlyphs.drop(at: c, u: u), with: .color(color), style: line)
+            case .diaper(let k):
+                let g = RingGlyphs.diaper(at: c, u: u, kind: k)
+                ctx.stroke(g.stroke, with: .color(color), style: line); ctx.fill(g.fill, with: .color(color))
             }
         }
 

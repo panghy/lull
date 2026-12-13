@@ -20,12 +20,10 @@ struct DayRingLayout: Equatable {
     var windowRadius: CGFloat { 126 * u }
     var labelRadius: CGFloat { 171 * u }
     var anchorRadius: CGFloat { 15 * u }
-    /// A feed is a small dot on the track (10 u wide, inside the 28 u track and on top of a 20 u pill); feeds that close merge into a
-    /// slightly larger "…" marker.
-    var feedDotRadius: CGFloat { 5 * u }
-    var feedClusterRadius: CGFloat { 8 * u }
-    /// The dark ring cut out around a feed marker, so it reads on top of a sleep pill.
-    var feedHaloWidth: CGFloat { 1.5 * u }
+    /// Feeds and diapers are glyph badges on the track: r 13 u, 26 u across, filling the 28 u track with 1 u to spare on each side (clear
+    /// of the time labels at 171 u and the window line at 126 u). A "…" group marker is the same size. Outlines and glyph strokes are 1.6 u.
+    var badgeRadius: CGFloat { 13 * u }
+    var badgeStroke: CGFloat { 1.6 * u }
     var nowHaloRadius: CGFloat { 10.5 * u }
     var knobRadius: CGFloat { 6.5 * u }
     var runningFeedWidth: CGFloat { 10 * u }
@@ -87,41 +85,36 @@ struct DayRingLayout: Equatable {
         return DayRingGeometry.startDegrees + max(from, 14) + labelOffset(.open)
     }
 
-    // MARK: Feeds
+    // MARK: Feeds and diapers
 
-    struct FeedPoint: Equatable { var id: String; var degrees: Double }
-    /// One mark on the ring: a feed's dot, or a "…" marker for feeds that are too close to tell apart (`ids` in time order).
-    struct FeedMarker: Equatable {
+    struct MarkPoint: Equatable { var id: String; var degrees: Double }
+    /// One mark on the ring: an entry's badge, or a "…" marker for entries whose badges would touch (`ids` in time order).
+    struct Marker: Equatable {
         var ids: [String]
         var degrees: Double
-        var isCluster: Bool { ids.count > 1 }
+        var isGroup: Bool { ids.count > 1 }
     }
 
     private func degrees(_ length: CGFloat) -> Double { Double(length / radius) * 180 / .pi }
-    /// Feeds closer than two dot diameters along the track merge.
-    var feedMergeDegrees: Double { degrees(4 * feedDotRadius) }
-    /// How far from a ring end a marker's centre must be to clear the anchor badge there.
-    func feedEndClearance(cluster: Bool) -> Double { degrees(anchorRadius + (cluster ? feedClusterRadius : feedDotRadius) + u) }
+    /// Two badges touch when their centres are under 2 × 13 + 2 = 28 u apart along the track (11 degrees, about 27 minutes on a 12-hour ring).
+    var markerMergeDegrees: Double { degrees(2 * badgeRadius + 2 * u) }
+    /// How far from a ring end a badge's centre must be to clear the anchor badge there.
+    var badgeEndClearance: Double { degrees(anchorRadius + badgeRadius + u) }
 
-    /// The feed markers: each feed is first kept clear of the anchors, then feeds within `feedMergeDegrees` of the previous one join its
-    /// group (so a chain of close feeds is one group), until the group would reach more than `maxSpanDegrees` past its first feed: a long
-    /// run of cluster feeds is then several markers, each near its own feeds. A group of two or more is one "…" marker at the middle of its span.
-    func feedMarkers(_ feeds: [FeedPoint], maxSpanDegrees: Double = .infinity) -> [FeedMarker] {
-        let lo = DayRingGeometry.startDegrees, hi = lo + DayRingGeometry.sweep
-        func clamp(_ d: Double, cluster: Bool) -> Double {
-            let c = feedEndClearance(cluster: cluster)
-            return min(max(d, lo + c), hi - c)
+    /// The markers: each entry is first kept clear of the anchors; then the two nearest markers that touch merge into one at the average
+    /// angle of all their entries, again and again until nothing touches (a group that grows can reach the next badge).
+    func markers(_ points: [MarkPoint]) -> [Marker] {
+        let lo = DayRingGeometry.startDegrees + badgeEndClearance, hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - badgeEndClearance
+        var groups: [[MarkPoint]] = points.map { MarkPoint(id: $0.id, degrees: min(max($0.degrees, lo), hi)) }
+            .sorted { $0.degrees < $1.degrees }.map { [$0] }
+        func centre(_ g: [MarkPoint]) -> Double { g.map(\.degrees).reduce(0, +) / Double(g.count) }
+        while groups.count > 1 {
+            let gaps = (1..<groups.count).map { centre(groups[$0]) - centre(groups[$0 - 1]) }
+            // the nearest pair first; on a tie (within rounding) the earlier one
+            guard let least = gaps.min(), least < markerMergeDegrees, let k = gaps.firstIndex(where: { $0 <= least + 1e-9 }) else { break }
+            groups[k] += groups[k + 1]; groups.remove(at: k + 1)
         }
-        var groups: [[FeedPoint]] = []
-        for f in feeds.map({ FeedPoint(id: $0.id, degrees: clamp($0.degrees, cluster: false)) }).sorted(by: { $0.degrees < $1.degrees }) {
-            if let g = groups.last, let first = g.first, let last = g.last, f.degrees - last.degrees < feedMergeDegrees, f.degrees - first.degrees <= maxSpanDegrees {
-                groups[groups.count - 1].append(f)
-            } else { groups.append([f]) }
-        }
-        return groups.map { g in
-            let mid = (g[0].degrees + g[g.count - 1].degrees) / 2
-            return FeedMarker(ids: g.map(\.id), degrees: g.count > 1 ? clamp(mid, cluster: true) : mid)
-        }
+        return groups.map { Marker(ids: $0.map(\.id), degrees: centre($0)) }
     }
 }
 
@@ -140,10 +133,15 @@ enum PlanningLight {
     }
 }
 
-/// The ring's colours, from the mock (dark only; night is its own, dimmer set).
+/// The ring's colours, from the mock. The app is dark; night is its own, dimmer set. `light` is the mock's light theme, for reference
+/// renders only (the app has no light appearance yet).
 struct RingPalette: Equatable {
     var bg: Color, track: Color, trackDone: Color, nap: Color, napNow: Color, lavender: Color, zone: Color, mint: Color
     var sunInk: Color, sunset: Color, knob: Color, text: Color, dim: Color, faint: Color, sand: Color, chipBg: Color
+    /// Diapers on the ring: peach.
+    var diaper: Color
+    /// A "…" marker that mixes feeds and diapers: white by day, dark ink in the light theme, the knob colour at night.
+    var mixedGroup: Color
 
     /// The zone bar's gradient: lavender to rose, in this palette's own tones.
     var zoneBarColors: [Color] { [lavender.opacity(0.55), lavender.opacity(0.9), sunset.opacity(0.9)] }
@@ -153,13 +151,19 @@ struct RingPalette: Equatable {
     }
     static let day = RingPalette(bg: hex(0x0E1030), track: hex(0xB5ABF7, 0.11), trackDone: hex(0xB5ABF7, 0.09), nap: hex(0x8F85E6), napNow: hex(0xC3BBFF),
                                  lavender: hex(0xB5ABF7), zone: hex(0xE6D1A8), mint: hex(0x93DCC4), sunInk: hex(0xFCD466), sunset: hex(0xFA9454),
-                                 knob: hex(0xFFFFFF), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12))
+                                 knob: hex(0xFFFFFF), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12),
+                                 diaper: hex(0xF2B48C), mixedGroup: hex(0xFFFFFF))
     static let night = RingPalette(bg: hex(0x05060E), track: hex(0x7A70B8, 0.10), trackDone: hex(0x7A70B8, 0.08), nap: hex(0x4F4790), napNow: hex(0x7F74C4),
                                    lavender: hex(0x7A70B8), zone: hex(0xA8946F), mint: hex(0x5E9484), sunInk: hex(0xB89648), sunset: hex(0xA8663F),
-                                   knob: hex(0xD9D2E8), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09))
+                                   knob: hex(0xD9D2E8), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09),
+                                   diaper: hex(0xB08A70), mixedGroup: hex(0xD9D2E8))
+    static let light = RingPalette(bg: hex(0xF4F1FB), track: hex(0x6E61CC, 0.13), trackDone: hex(0x6E61CC, 0.10), nap: hex(0x8E83E0), napNow: hex(0x5B4EC2),
+                                   lavender: hex(0x6E61CC), zone: hex(0xC9973A), mint: hex(0x2E9C7E), sunInk: hex(0xB27C00), sunset: hex(0xE9753A),
+                                   knob: hex(0xFFFFFF), text: hex(0x1B1A3A), dim: hex(0x5E5C86), faint: hex(0x8886AB), sand: hex(0x8A6A2B), chipBg: hex(0x6E61CC, 0.10),
+                                   diaper: hex(0xC46A2F), mixedGroup: hex(0x1B1A3A))
 }
 
-/// The line glyphs of the anchors, from the mock's SVG paths, drawn around (0, 0) and scaled by `u`.
+/// The line glyphs of the anchors and of the feed and diaper badges, drawn around (0, 0) and scaled by `u`.
 enum RingGlyphs {
     /// The sun: a filled disc and eight rays.
     static func sun(at c: CGPoint, u: CGFloat) -> (fill: Path, stroke: Path) {
@@ -180,5 +184,56 @@ enum RingGlyphs {
         line(-8.5, 1.5, 8.5, 1.5); line(-5.5, 5.3, 5.5, 5.3)
         line(0, -6.2, 0, -8); line(-6, -3.8, -7.2, -5); line(6, -3.8, 7.2, -5)
         return (fill, s)
+    }
+
+    // MARK: Feed and diaper glyphs (revised Option A): line glyphs drawn around the badge's centre, 1.5x the mock's (the diaper 1.42x)
+
+    private static func pt(_ c: CGPoint, _ k: CGFloat, _ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c.x + x * k, y: c.y + y * k) }
+
+    /// The bottle: a cap and a body with rounded corners, outlined.
+    static func bottle(at c: CGPoint, u: CGFloat) -> Path {
+        let k = 1.5 * u
+        var p = Path()
+        p.addRect(CGRect(x: c.x - 1.5 * k, y: c.y - 5.6 * k, width: 3 * k, height: 1.9 * k))
+        p.move(to: pt(c, k, -2.7, -3.7)); p.addLine(to: pt(c, k, 2.7, -3.7))
+        p.addLine(to: pt(c, k, 3.2, -2)); p.addLine(to: pt(c, k, 3.2, 3.3))
+        p.addQuadCurve(to: pt(c, k, 1.4, 5.1), control: pt(c, k, 3.2, 5.1))
+        p.addLine(to: pt(c, k, -1.4, 5.1))
+        p.addQuadCurve(to: pt(c, k, -3.2, 3.3), control: pt(c, k, -3.2, 5.1))
+        p.addLine(to: pt(c, k, -3.2, -2)); p.closeSubpath()
+        return p
+    }
+
+    /// A drop (a breast feed), outlined; `scale` 1 is the badge's glyph size.
+    static func drop(at c: CGPoint, u: CGFloat, scale: CGFloat = 1) -> Path {
+        let k = 1.5 * u * scale
+        var p = Path()
+        p.move(to: pt(c, k, 0, -5.6))
+        p.addCurve(to: pt(c, k, 3.6, 1.6), control1: pt(c, k, 1.2, -3.6), control2: pt(c, k, 3.6, -1.2))
+        p.addArc(center: pt(c, k, 0, 1.6), radius: 3.6 * k, startAngle: .degrees(0), endAngle: .degrees(180), clockwise: false)
+        p.addCurve(to: pt(c, k, 0, -5.6), control1: pt(c, k, -3.6, -1.2), control2: pt(c, k, -1.2, -3.6))
+        p.closeSubpath()
+        return p
+    }
+
+    /// A diaper: its outline (a waistband and two leg openings), and its marks to fill: a small drop for wet, a dot for dirty, both for both.
+    static func diaper(at c: CGPoint, u: CGFloat, kind: DayRingModel.DiaperKind) -> (stroke: Path, fill: Path) {
+        let k = 1.42 * u
+        var s = Path()
+        s.move(to: pt(c, k, -6, -4.2)); s.addLine(to: pt(c, k, 6, -4.2)); s.addLine(to: pt(c, k, 6, -0.6))
+        s.addQuadCurve(to: pt(c, k, 2.4, 4.6), control: pt(c, k, 3, 0.6))
+        s.addLine(to: pt(c, k, -2.4, 4.6))
+        s.addQuadCurve(to: pt(c, k, -6, -0.6), control: pt(c, k, -3, 0.6))
+        s.closeSubpath()
+        s.move(to: pt(c, k, -6, -2.2)); s.addLine(to: pt(c, k, 6, -2.2))   // the waistband
+        var f = Path()
+        func dot(_ x: CGFloat) { f.addEllipse(in: CGRect(x: c.x + (x - 1.1) * k, y: c.y + (1.1 - 1.1) * k, width: 2.2 * k, height: 2.2 * k)) }
+        func wet(_ x: CGFloat) { f.addPath(drop(at: pt(c, k, x, 1.3), u: u, scale: 0.34 * 1.42 / 1.5)) }
+        switch kind {
+        case .wet: wet(0)
+        case .dirty: dot(0)
+        case .both: wet(-1.8); dot(2.0)
+        }
+        return (s, f)
     }
 }
