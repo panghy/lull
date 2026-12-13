@@ -110,7 +110,6 @@ struct TodayTimelineView: View {
         let rows = TodayTimeline.entries(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
                                          feeds: store.feedPredictions)
         VStack(alignment: .leading, spacing: 0) {
-            Text("Today").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.bottom, 8)
             ForEach(rows) { r in
                 if r.kind == .heading {
                     Text(r.title).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.textDim).padding(.top, 2).padding(.bottom, 4)
@@ -138,6 +137,6 @@ struct TodayTimelineView: View {
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
-        .accessibilityIdentifier("todayTimeline")
+        .accessibilityElement(children: .contain).accessibilityIdentifier("todayTimeline")   // keeps each row's own id
     }
 }

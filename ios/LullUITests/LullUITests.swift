@@ -1823,6 +1823,42 @@ final class LullUITests: XCTestCase {
         tap(app, "keyRow")
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5)); XCTAssertTrue(exists(app, "debugLink"))
     }
+
+    // MARK: Home: pinned header, ring higher, swipe to today's feed
+
+    /// The header (the baby chip) stays put, there is no "Today" heading, and the ring starts right under the chip.
+    @MainActor func testHomeHeaderIsPinnedWithNoTodayHeadingAndTheRingIsHigh() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        let chip = app.buttons["babyChip"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Today"].exists, "no Today heading")
+        XCTAssertFalse(app.descendants(matching: .any)["todayTitle"].exists)
+        let before = chip.frame
+        app.scrollViews["homeScroll"].swipeUp()
+        XCTAssertEqual(chip.frame.minY, before.minY, accuracy: 1, "the header does not scroll")
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        app.scrollViews["homeScroll"].swipeDown()
+        XCTAssertLessThanOrEqual(ring.frame.minY - before.maxY, 30, "the ring is right under the header")
+    }
+
+    /// Swipe left: today's feed, newest first, with page dots; swipe right: the ring again.
+    @MainActor func testSwipeLeftShowsTodaysFeedNewestFirstWithPageDots() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["pageDots"].exists, "the page dots are above the bar")
+        XCTAssertFalse(app.descendants(matching: .any)["todayTimeline"].firstMatch.isHittable, "the feed is the second page")
+        app.swipeLeft()
+        let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
+        XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable)
+        let now = app.descendants(matching: .any)["timeline.now"].firstMatch
+        let wake = app.descendants(matching: .any)["timeline.wake"].firstMatch
+        XCTAssertTrue(now.exists, "now row"); XCTAssertTrue(wake.exists, "wake row")
+        XCTAssertLessThan(now.frame.minY, wake.frame.minY, "newest first: Now above the wake-up")
+        XCTAssertTrue(app.buttons["babyChip"].firstMatch.exists, "the header is on this page too")
+        app.swipeRight()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "back on the ring")
+    }
 }
 
 extension XCUIElement {

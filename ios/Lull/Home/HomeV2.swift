@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// The numbers and words of Home v2, apart from the views so they can be tested.
 
@@ -512,5 +513,29 @@ enum RingLabels {
         var out: [Date] = []
         for t in times.sorted() where out.last.map({ t.timeIntervalSince($0) >= minGap }) ?? true { out.append(t) }
         return out
+    }
+}
+
+/// Home's pages on the iPhone and the iPad's portrait: the ring, and the day's feed (swipe left). Wide landscape shows the feed in its column.
+enum HomePages {
+    static let count = 2
+    static let ring = 0
+    static let feed = 1
+    static func usesPages(_ mode: LayoutMode) -> Bool { mode != .wide }
+    static func dotLabel(page: Int?) -> String {
+        (page ?? ring) == feed ? "Page 2 of 2, today's feed" : "Page 1 of 2, the ring"
+    }
+}
+
+/// The page dots above the bar.
+struct HomePageDots: View {
+    let page: Int?
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<HomePages.count, id: \.self) { i in
+                Circle().fill(Theme.text.opacity((page ?? HomePages.ring) == i ? 0.9 : 0.3)).frame(width: 7, height: 7)
+            }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel(HomePages.dotLabel(page: page)).accessibilityIdentifier("pageDots")
     }
 }

@@ -424,6 +424,20 @@ final class IPadUITests: XCTestCase {
             app.terminate()
         }
         XCUIDevice.shared.orientation = .portrait
+
+    /// iPad portrait: the same two pages as the phone. Landscape keeps the feed in its column and has no dots.
+    @MainActor func testPortraitSwipesToTheFeedAndLandscapeKeepsTheColumn() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        XCTAssertTrue(app.descendants(matching: .any)["pageDots"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Today"].exists, "no Today heading")
+        app.swipeLeft()
+        let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
+        XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable, "feed frame \(feed.frame) window \(app.windows.firstMatch.frame)")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.descendants(matching: .any)["todayTimeline"].firstMatch.waitForExistence(timeout: 8), "the column shows the feed")
+        XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists, "one page in wide landscape")
+        XCTAssertFalse(app.staticTexts["Today"].exists)
     }
 
     /// Stirring from Chat's glance on the iPad opens the same card, and −5 then Log records a stir 5 minutes ago.

@@ -70,8 +70,7 @@ struct HomeView: View {
                 let stale = store.planStaleShown
                 switch mode {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
-                case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height)
-                        .frame(maxWidth: .infinity)
+                case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height, container: geo.size.width)
                 case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
                 }
             }
@@ -262,7 +261,7 @@ struct HomeView: View {
 
     /// The iPhone structure (also the iPad's portrait, in a column at most 680 points wide): the ring scrolls with its cards, the status and
     /// the buttons are pinned under it.
-    private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double) -> some View {
+    private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double, container: Double? = nil) -> some View {
         // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
         let pinned = mode == .compact
         // the part under the ring is about 330 points; the top bar and the fade take another 60
@@ -277,11 +276,10 @@ struct HomeView: View {
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
         let keptBar = pinned && barPinned && !hasBar ? window : nil
-        return VStack(spacing: 0) {
+        let ringPage = VStack(spacing: 0) {
             // The page scrolls: the ring keeps one size whatever shows under it.
             ScrollView {
                 VStack(spacing: 12) {
-                    topBar
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
                         // shown once the pinned section is measured, and resized without animation: no visible jump in size
                         .opacity(!pinned || fit.measured ? 1 : 0)
@@ -290,9 +288,8 @@ struct HomeView: View {
                     if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.overhead - 74) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     scrollingCards(h, now: now, stale: stale)
-                    if !pinned { TodayTimelineView(store: store, open: openTimeline) }
                 }
-                .padding(.horizontal, 20).padding(.top, Self.fade).padding(.bottom, Self.fade)
+                .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
             }
             .scrollIndicators(.hidden)
             .mask(fadeMask)
@@ -316,9 +313,38 @@ struct HomeView: View {
                 .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }
             }
         }
-        .frame(width: pinned ? nil : width)
+        let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
+        let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
+        // The header is pinned above both pages; the ring page and the day's feed sit side by side (swipe left), the dots above the bar.
+        return VStack(spacing: 0) {
+            topBar.padding(.horizontal, 20).frame(width: columnWidth)
+            // the pages span the whole width (a swipe works beside the column too); their content is the column
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ringPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.ring)
+                    feedPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.feed)
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
+            .scrollPosition(id: $homePage)
+            HomePageDots(page: homePage).frame(height: Self.dotsHeight)
+        }
+        .frame(width: outerWidth)
         // iPad portrait: the buttons scroll with the ring, so the toast floats at the foot of the column
-        .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16) } }
+        .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16 + Self.dotsHeight).frame(width: columnWidth) } }
+    }
+
+    /// The strip the page dots sit in, above the tab bar.
+    static let dotsHeight: CGFloat = 14
+    @State private var homePage: Int? = HomePages.ring
+
+    /// Page 2: the day's feed, newest first, in the same column.
+    private var feedPage: some View {
+        ScrollView {
+            TodayTimelineView(store: store, open: openTimeline).padding(.horizontal, 20).padding(.vertical, Self.fade)
+        }
+        .scrollIndicators(.hidden).accessibilityIdentifier("feedScroll")
     }
 
     /// "Now showing Mia" with Undo, for 5 seconds after a switch.
@@ -369,15 +395,13 @@ struct HomeView: View {
         .padding(.horizontal, 28).padding(.top, 14)
     }
 
+    /// The baby's name chip: pinned at the top of every page, top left (no heading).
     private var topBar: some View {
-        ZStack {
-            Text("Today").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.textDim).accessibilityIdentifier("todayTitle")
-            HStack {
-                BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
-                Spacer()
-            }
+        HStack {
+            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
+            Spacer()
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 40)
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
