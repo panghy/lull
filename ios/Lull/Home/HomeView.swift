@@ -34,6 +34,8 @@ struct HomeView: View {
         case entries([String])
         case current(CurrentSleepCard)
         case planned(PlannedSleepCard)
+        /// A past nap in full (the iPad; the iPhone opens the editor).
+        case pastNap(PadNapDetail)
         case decision(EventDTO)
         var id: String {
             switch self {
@@ -41,6 +43,7 @@ struct HomeView: View {
             case .entries(let ids): "entries-\(ids.joined(separator: ","))"
             case .current(let c): "current-\(c.sleepID)"
             case .planned(let c): "planned-\(c.rowID)"
+            case .pastNap(let n): "nap-\(n.sleepID)"
             case .decision(let e): "decision-\(e.id)"
             }
         }
@@ -74,16 +77,35 @@ struct HomeView: View {
         }
         .sheet(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? nil : $0 } }, set: { ringSheet = $0 }),
                onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
-        .sheet(item: $timelineSheet) { s in ringSheetContent(s).formSheet() }
+        .sheet(item: $timelineSheet) { s in
+            if case .entries(let ids) = s {
+                // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
+                TimelineEntriesSheet(store: store, ids: ids, padDetail: RingPopover.usesPopover(mode)).formSheet()
+            } else { ringSheetContent(s).formSheet() }
+        }
     }
 
     @ViewBuilder private func ringSheetContent(_ s: RingSheet) -> some View {
         switch s {
         case .edit(let e): EventEditor(store: store, event: e)
         case .entries(let ids):
-            RingEntriesPopover(store: store, ids: ids, width: RingPopover.usesPopover(mode) ? 480 : 320, palette: store.home.isNight ? .night : .day) { e in
-                closeRingSheet { ringSheet = .edit(e) }
+            if RingPopover.usesPopover(mode) {
+                // the iPad: each entry in full, with an Edit button
+                let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
+                PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan),
+                                     palette: store.home.isNight ? .night : .day,
+                                     onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { ringSheet = .edit(e) } } },
+                                     onClose: { ringSheet = nil })
+            } else {
+                RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day) { e in
+                    closeRingSheet { ringSheet = .edit(e) }
+                }
             }
+        case .pastNap(let n):
+            PadNapPopover(nap: n,
+                          onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
+                          onAsk: { text in closeRingSheet { openChat(text) } },
+                          onClose: { ringSheet = nil })
         case .decision(let e): DecisionDetailView(store: store, event: e)
         case .current(let c):
             RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
@@ -105,11 +127,27 @@ struct HomeView: View {
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
 
+    static func popoverWidth(_ s: RingSheet) -> CGFloat? {
+        switch s {
+        case .edit, .decision: PadPopover.width(.editor)
+        case .current, .planned: PadPopover.width(.card)
+        case .pastNap, .entries: nil   // they size themselves
+        }
+    }
+    /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
+    static func popoverMinHeight(_ s: RingSheet) -> CGFloat? { if case .edit = s { return 700 }; return nil }
+
     /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
     private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
 
     private func openRing(_ a: RingTarget.Action) {
         switch a {
+        case .sleep(let id, false) where RingPopover.usesPopover(mode):
+            // the iPad: the nap in full, from where Edit nap opens its editor
+            if let e = store.events.first(where: { $0.id == id }) {
+                if let d = PadNapDetail(sleep: e, events: store.events, plan: store.plan, isNight: store.home.isNight, calendar: store.calendar) { ringSheet = .pastNap(d) }
+                else { ringSheet = .edit(e) }
+            }
         case .entry(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
         case .entries(let ids): ringSheet = .entries(ids)
         case .sleep(_, true):
@@ -152,9 +190,17 @@ struct HomeView: View {
             Group {
                 if case .entries = s {
                     // a group's list stays a popover at the marker even on the iPhone (Liquid Glass), sized to its rows
-                    ringSheetContent(s).presentationCompactAdaptation(.popover)
+                    // on the iPhone the system's glass; on the iPad the darker backing of its larger popovers
+                    if RingPopover.usesPopover(mode) {
+                        ringSheetContent(s).presentationCompactAdaptation(.popover).presentationBackground(PadPopover.background)
+                    } else {
+                        ringSheetContent(s).presentationCompactAdaptation(.popover)
+                    }
                 } else {
-                    ringSheetContent(s).frame(minWidth: 380, idealWidth: 420, minHeight: 320).presentationCompactAdaptation(.sheet)
+                    // the iPad's sizes: an editor 440 wide, a card 480, the nap and the group their own; as tall as the content
+                    ringSheetContent(s).frame(width: Self.popoverWidth(s)).frame(minHeight: Self.popoverMinHeight(s)).presentationCompactAdaptation(.sheet)
+                        // a dark glass, as in the mock: the ring's big centre text must not show through the rows
+                        .presentationBackground(PadPopover.background)
                 }
             }
                 // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone

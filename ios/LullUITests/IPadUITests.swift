@@ -91,6 +91,78 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testOnTheIPadAGroupShowsEachEntryInFullWithEdit() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_RING_FEEDS": "1"])
+        let group = app.descendants(matching: .any)["ring.entries"].firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 8))
+        group.tap()
+        let pop = app.descendants(matching: .any)["padGroup"].firstMatch
+        XCTAssertTrue(pop.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.popovers.firstMatch.exists, "a popover at the marker")
+        XCTAssertEqual(pop.frame.width, 480, accuracy: 24, "480 wide")
+        XCTAssertTrue(app.staticTexts["4 entries"].exists)
+        let rows = app.descendants(matching: .any).matching(identifier: "padGroup.row")
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertTrue(rows.element(boundBy: 0).label.contains("Offered 90 ml") || rows.element(boundBy: 0).label.contains("90 ml formula"), rows.element(boundBy: 0).label)
+        app.buttons.matching(identifier: "padGroup.edit").element(boundBy: 3).tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "Edit opens that entry's editor")
+        XUIDeviceReset()
+    }
+
+    @MainActor func testOnTheIPadAPastNapShowsItInFullAndEditNapOpensItsEditor() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        let nap = app.descendants(matching: .any)["ring.sleep"].firstMatch
+        XCTAssertTrue(nap.waitForExistence(timeout: 8))
+        nap.tap()
+        let pop = app.descendants(matching: .any)["padNap"].firstMatch
+        XCTAssertTrue(pop.waitForExistence(timeout: 5))
+        XCTAssertEqual(pop.frame.width, 500, accuracy: 24, "500 wide")
+        XCTAssertTrue(app.staticTexts["Nap 1"].exists, "the day's first nap")
+        XCTAssertTrue(app.staticTexts["Actual"].exists)
+        XCTAssertTrue(app.buttons["padNap.ask"].exists)
+        tap(app, "padNap.edit")
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5))
+        XUIDeviceReset()
+    }
+
+    @MainActor func testOnTheIPadOneBadgeOpensItsEditorInA440PointPopover() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_RING_FEEDS": "1"])
+        let badge = app.descendants(matching: .any)["ring.entry"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 8))
+        badge.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "straight to the editor")
+        XCTAssertTrue(app.popovers.firstMatch.exists, "in a popover at the badge, not a sheet")
+        XCTAssertEqual(app.popovers.firstMatch.frame.width, 440, accuracy: 40)
+        XUIDeviceReset()
+    }
+
+    /// Screenshots of the iPad's ring popovers, landscape and portrait (set TEST_RUNNER_LULL_SHOTS_DIR).
+    @MainActor func testScreenshotsOfTheRingPopovers() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ name: String) { sleep(1); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        for (o, name) in [(UIDeviceOrientation.landscapeLeft, "landscape"), (.portrait, "portrait")] {
+            XCUIDevice.shared.orientation = o
+            let app = try launch(["LULL_RING_FEEDS": "1"])
+            tap(app, "ring.entries"); shot("ipad-\(name)-group")
+            tap(app, "padPopover.close"); sleep(1)
+            tap(app, "ring.sleep"); shot("ipad-\(name)-nap")
+            tap(app, "padPopover.close"); sleep(1)
+            tap(app, "ring.entry"); shot("ipad-\(name)-editor")
+            app.terminate()
+        }
+        XUIDeviceReset()
+    }
+
+    func tap(_ app: XCUIApplication, _ id: String) {
+        let el = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(el.waitForExistence(timeout: 8), "\(id) not found")
+        el.tap()
+    }
+
     @MainActor func testTheLogSheetIsACentredFormSheet() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch()
