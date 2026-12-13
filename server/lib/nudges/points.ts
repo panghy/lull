@@ -11,7 +11,7 @@ import type { NudgeKind } from "../db/schema";
 
 export interface PlanRowTimes {
   id: string;
-  /** `nap`, `bedtime` or `dream_feed`. */
+  /** `nap`, `bedtime`, `dream_feed` or `feed`. */
   kind: string;
   /** The logged sleep this row is, once it has started. */
   sleepEventId?: string;
@@ -75,6 +75,7 @@ export function planRows(rows: unknown): PlanRowTimes[] {
 }
 
 const isDreamFeed = (row: PlanRowTimes) => row.kind === "dream_feed";
+const isSleepRow = (row: PlanRowTimes) => row.kind === "nap" || row.kind === "bedtime";
 
 /** Every point of the plan that gets a nudge, earliest first. */
 export function planPoints(rows: PlanRowTimes[]): PlanPoint[] {
@@ -87,6 +88,7 @@ export function planPoints(rows: PlanRowTimes[]): PlanPoint[] {
       add("dream_feed", row.likely, row.id);
       continue;
     }
+    if (!isSleepRow(row)) continue;
     // A row tied to a sleep has started: "put him down" has nothing to say for it, whatever
     // the stored plan still holds.
     if (!row.sleepEventId) add("must_put_down", row.mustDownBy, row.id);
@@ -105,14 +107,14 @@ export function rowForSleep(
   rows: PlanRowTimes[],
   sleep: { id: string; startAt: Date },
 ): PlanRowTimes | undefined {
-  const tied = rows.find((row) => row.sleepEventId === sleep.id && !isDreamFeed(row));
+  const tied = rows.find((row) => row.sleepEventId === sleep.id && isSleepRow(row));
   if (tied) return tied;
   const t = sleep.startAt.getTime();
   let best: PlanRowTimes | undefined;
   let bestDistance = Infinity;
   for (const row of rows) {
     // A row tied to another sleep is not this sleep's row.
-    if (isDreamFeed(row) || !row.likely || row.sleepEventId) continue;
+    if (!isSleepRow(row) || !row.likely || row.sleepEventId) continue;
     const low = (row.cueFrom ?? row.earliest ?? row.likely).getTime() - 2 * HOUR_MS;
     const high = (row.mustDownBy ?? row.hardLimit ?? row.latest ?? row.likely).getTime() + HOUR_MS;
     if (t < low || t > high) continue;

@@ -497,6 +497,14 @@ and inside a chat turn.
         }
       },
       {
+        "id": "feed-3", "kind": "feed",
+        "earliest": "…", "likely": "…", "latest": "…",
+        "method": "bottle",
+        "volumeMl": { "min": 110, "max": 130 },
+        "why": "Usually takes a bottle about 3 hours after the last feed.",
+        "confidence": "medium"
+      },
+      {
         "id": "dream-feed", "kind": "dream_feed",
         "earliest": "…", "likely": "…", "latest": "…",
         "volumeMl": { "min": 90, "max": 130 }
@@ -517,11 +525,12 @@ and inside a chat turn.
 |---|---|
 | `plan` | The plan in force. Absent until the first plan exists. |
 | `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (the app keeps its planning light on and retries, with no message). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
-| `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). Every other field of a row is optional. |
+| `plan.rows[]` | `kind` is `nap`, `bedtime`, `dream_feed` or `feed` (up to 24 rows). `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`, `feed-1`, `feed-n1`). `feed` rows are optional predicted milk feeds (never solids/meals), never carry a sleep `gradient` or `sleepEventId`, are never placed strictly inside a planned nap, and never schedule server APNs nudges. Every other field of a row is optional. |
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
-| `rows[].why` | Text: one line the parent can read. |
+| `rows[].method` | `"bottle"` or `"breast"`, optional on a `feed` row (omitted when mixed/unclear or on sleeps). |
+| `rows[].why` | Text: one short plain-language line the parent can read (sleep or feed card). |
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
-| `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml, for a feed row. Not a single number. |
+| `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml (`0–500`, `min <= max`), for a bottle `feed` or `dream_feed` row. Not a single number. |
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
 | `rows[].gradient` | The app's headline shows the next sleep at `idealDown`, or at `likely` when the row has none; the model is told to say that same time, in the prompt and in the result of the call that sets it. The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |

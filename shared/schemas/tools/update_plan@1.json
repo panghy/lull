@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lull.family/schemas/tools/update_plan@1.json",
   "title": "update_plan",
-  "description": "Replace the plan for the rest of the day and the night. The parent sees only now and next, but plan every sleep until tomorrow morning. Use ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
+  "description": "Replace the plan for the rest of the day and the night. The parent sees only now and next, but plan every sleep (and predicted milk feeds when helpful) until tomorrow morning. Use ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
   "type": "object",
   "properties": {
     "rows": {
       "minItems": 1,
-      "maxItems": 12,
+      "maxItems": 24,
       "type": "array",
       "items": {
         "type": "object",
@@ -15,14 +15,15 @@
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{0,31}$",
-            "description": "Keep the id of a row from the current plan when it is the same sleep: \"nap-1\", \"nap-2\", \"bedtime\", \"dream-feed\""
+            "description": "Keep the id of a row from the current plan when it is the same sleep or feed: \"nap-1\", \"nap-2\", \"bedtime\", \"dream-feed\", \"feed-1\", \"feed-2\", \"feed-n1\""
           },
           "kind": {
             "type": "string",
             "enum": [
               "nap",
               "bedtime",
-              "dream_feed"
+              "dream_feed",
+              "feed"
             ]
           },
           "earliest": {
@@ -45,8 +46,16 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
             "description": "Only when a real limit exists, such as a wake-by time. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
           },
+          "method": {
+            "description": "For a feed row: \"bottle\" or \"breast\". Leave out for sleeps or when mixed/unclear",
+            "type": "string",
+            "enum": [
+              "bottle",
+              "breast"
+            ]
+          },
           "volumeMl": {
-            "description": "For a feed row: the expected volume range",
+            "description": "For a bottle feed or dream_feed row: the expected volume range in ml (0-500)",
             "type": "object",
             "properties": {
               "min": {
@@ -70,7 +79,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
-            "description": "One short plain-language sentence explaining why this sleep is placed here, shown on the future nap or bedtime card"
+            "description": "One short plain-language sentence explaining why this sleep or feed is placed here, shown on the card"
           },
           "confidence": {
             "type": "string",
@@ -96,7 +105,7 @@
         ],
         "additionalProperties": false
       },
-      "description": "Every sleep and dream feed from now to tomorrow morning, in time order"
+      "description": "Every planned sleep, dream feed and predicted milk feed from now to tomorrow morning, in time order"
     },
     "statusLine": {
       "description": "One calm line for the Home status card, when the plan changed in a way worth saying",

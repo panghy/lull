@@ -20,6 +20,7 @@ import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/gua
 import {
   carryGradients,
   freeFailedStarts,
+  isSleepRow,
   keepPlannedStart,
   linkOpenSleep,
   PUT_DOWN_ZONE,
@@ -135,7 +136,7 @@ function shownTimeNote(draft: TurnDraft, onlyFor?: string): string | undefined {
   const ahead = (row: PlanRow) =>
     Date.parse(row.gradient?.mustDownBy ?? row.latest) > now || Date.parse(row.likely) > now;
   const next = (draft.rows ?? [])
-    .filter((row) => row.kind !== "dream_feed" && !row.sleepEventId && ahead(row))
+    .filter((row) => isSleepRow(row) && !row.sleepEventId && ahead(row))
     .sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely))[0];
   const ideal = next?.gradient?.idealDown;
   if (!next || !ideal || (onlyFor !== undefined && next.id !== onlyFor)) return undefined;
@@ -172,6 +173,13 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     if (row.volumeMl && row.volumeMl.min > row.volumeMl.max) {
       return fail(`${at}.volumeMl: min must not be above max`);
     }
+    const isSleep = row.kind === "nap" || row.kind === "bedtime";
+    if (!isSleep && row.sleepEventId) {
+      return fail(`${at}.sleepEventId: only a sleep row may link a sleep event`);
+    }
+    if (isSleep && (row.method || row.volumeMl)) {
+      return fail(`${at}: method and volumeMl are only for feed rows`);
+    }
     const sleepProblem = sleepEventProblem(draft, row.sleepEventId);
     if (sleepProblem) return fail(`${at}.${sleepProblem}`);
     rows.push({
@@ -181,6 +189,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       likely: iso(row.likely),
       latest: iso(row.latest),
       ...(row.hardLimit ? { hardLimit: iso(row.hardLimit) } : {}),
+      ...(row.method ? { method: row.method } : {}),
       ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}),
       why: row.why,
       ...(row.confidence ? { confidence: row.confidence } : {}),
@@ -237,6 +246,7 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
     );
   }
   if (row.kind === "dream_feed") return fail("rowId: a dream feed has no sleep gradient");
+  if (!isSleepRow(row)) return fail("rowId: a feed has no sleep gradient");
   const sleepProblem = sleepEventProblem(draft, args.sleepEventId);
   if (sleepProblem) return fail(sleepProblem);
 

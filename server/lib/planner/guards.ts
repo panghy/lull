@@ -16,6 +16,7 @@ import { duration, minutesBetween } from "../time";
 import {
   DECISION_CHOICES,
   GRADIENT_POINTS,
+  MAX_PLAN_ROWS,
   PLAN_ROW_KINDS,
   TOOL_NAMES,
   type DecisionChoice,
@@ -40,6 +41,11 @@ export interface BoundsInput {
 }
 
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
+const isFeedRow = (row: PlanRow) => row.kind === "feed" || row.kind === "dream_feed";
+const HOUR_MS = 3_600_000;
+const MAX_FEED_VOLUME_ML = 500;
+const FEED_HORIZON_BACK_MS = 24 * HOUR_MS;
+const FEED_HORIZON_AHEAD_MS = 36 * HOUR_MS;
 
 /**
  * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
@@ -70,6 +76,9 @@ function expectedWake(
  */
 export function checkBounds(input: BoundsInput): string[] {
   const problems: string[] = [];
+  if (input.rows.length > MAX_PLAN_ROWS) {
+    problems.push(`The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`);
+  }
   const limit = input.reference.wakeWindowMin[1] * 2;
   const sleeps = input.rows
     .filter(isSleepRow)
@@ -104,16 +113,58 @@ export function checkBounds(input: BoundsInput): string[] {
     if (wake && sleeps[i]!.kind === "nap" && upcoming.includes(next)) tooLong(wake, next);
   }
 
-  const plannedNaps = input.rows.filter((row) => row.kind === "nap").length;
+  const plannedNaps = sleeps.filter((row) => row.kind === "nap");
   if (
     input.ageDays < DAY_SLEEP_REQUIRED_UNTIL_DAYS &&
-    plannedNaps === 0 &&
+    plannedNaps.length === 0 &&
     input.napsLoggedToday === 0 &&
     input.rows.some((row) => row.kind === "bedtime")
   ) {
     problems.push(
       "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
     );
+  }
+
+  // Feed rows: sane volume, ordered times inside the plan horizon, and never placed strictly
+  // inside a planned nap (a dream_feed is meant for sleep; night feeds happen after bedtime).
+  const nowMs = input.now.getTime();
+  const napSpans = plannedNaps
+    .map((nap) => {
+      const start = Date.parse(nap.gradient?.idealDown ?? nap.likely);
+      const endIso =
+        nap.gradient?.shouldWakeBy ?? nap.gradient?.canWakeFrom ?? nap.gradient?.mustWakeBy;
+      const end = endIso ? Date.parse(endIso) : start + input.reference.napLengthMin[0] * 60_000;
+      return { id: nap.id, start, end };
+    })
+    .filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end > span.start);
+
+  for (const row of input.rows) {
+    if (!isFeedRow(row)) continue;
+    if (row.volumeMl) {
+      const { min, max } = row.volumeMl;
+      if (min < 0 || max > MAX_FEED_VOLUME_ML || min > max) {
+        problems.push(
+          `${row.id} has volumeMl ${min}–${max} ml; keep volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
+        );
+      }
+    }
+    if (row.kind !== "feed") continue;
+    const earliest = Date.parse(row.earliest);
+    const likely = Date.parse(row.likely);
+    const latest = Date.parse(row.latest);
+    if (!(earliest <= likely && likely <= latest)) {
+      problems.push(`${row.id} times are out of order (need earliest <= likely <= latest).`);
+      continue;
+    }
+    if (latest < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
+      problems.push(`${row.id} is outside the plan horizon.`);
+    }
+    const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
+    if (overlappingNap) {
+      problems.push(
+        `${row.id} falls inside planned nap ${overlappingNap.id}; place regular feeds before or after a nap (use dream_feed for a feed during sleep).`,
+      );
+    }
   }
   return problems;
 }

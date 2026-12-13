@@ -382,7 +382,7 @@ function overdueActPoint(
   // has not started.
   let latest: PlanPoint | undefined;
   for (const row of rows) {
-    if (row.kind === "dream_feed" || row.sleepEventId) continue;
+    if ((row.kind !== "nap" && row.kind !== "bedtime") || row.sleepEventId) continue;
     if (!overdue(row.mustDownBy, state.lastEnded?.endAt)) continue;
     if (!latest || row.mustDownBy.getTime() > latest.at.getTime()) {
       latest = { kind: "must_put_down", at: row.mustDownBy, rowId: row.id };

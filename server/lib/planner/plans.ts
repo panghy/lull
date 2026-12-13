@@ -452,6 +452,7 @@ export function promptPoints(input: PromptInput): PromptPoint[] {
       if (at) add("dream_feed", at);
       continue;
     }
+    if (!isSleepRow(row)) continue;
 
     const gradient = row.gradient;
     if (!gradient) continue;

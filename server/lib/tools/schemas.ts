@@ -34,7 +34,10 @@ export const GRADIENT_POINTS = [
 ] as const;
 export type GradientPoint = (typeof GRADIENT_POINTS)[number];
 
-export const PLAN_ROW_KINDS = ["nap", "bedtime", "dream_feed"] as const;
+export const PLAN_ROW_KINDS = ["nap", "bedtime", "dream_feed", "feed"] as const;
+export const FEED_METHODS = ["bottle", "breast"] as const;
+export type FeedMethod = (typeof FEED_METHODS)[number];
+export const MAX_PLAN_ROWS = 24;
 export const LADDER_EFFORTS = ["real", "light", "minimal", "none"] as const;
 
 /** Said on every field that takes one of a fixed list of values. */
@@ -96,24 +99,28 @@ const ladderStep = z.strictObject({
 
 const planRow = z.strictObject({
   id: rowId().describe(
-    'Keep the id of a row from the current plan when it is the same sleep: "nap-1", "nap-2", ' +
-      '"bedtime", "dream-feed"',
+    'Keep the id of a row from the current plan when it is the same sleep or feed: "nap-1", ' +
+      '"nap-2", "bedtime", "dream-feed", "feed-1", "feed-2", "feed-n1"',
   ),
   kind: z.enum(PLAN_ROW_KINDS),
   earliest: time("The earliest the baby may fall asleep (or the feed may start)"),
   likely: time("When the baby most likely falls asleep (or the feed starts)"),
   latest: time("The latest the baby should fall asleep (or the feed should start)"),
   hardLimit: time("Only when a real limit exists, such as a wake-by time").optional(),
+  method: z
+    .enum(FEED_METHODS)
+    .optional()
+    .describe('For a feed row: "bottle" or "breast". Leave out for sleeps or when mixed/unclear'),
   volumeMl: z
     .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
     .optional()
-    .describe("For a feed row: the expected volume range"),
+    .describe("For a bottle feed or dream_feed row: the expected volume range in ml (0-500)"),
   why: z
     .string()
     .min(1)
     .max(200)
     .describe(
-      "One short plain-language sentence explaining why this sleep is placed here, shown on the future nap or bedtime card",
+      "One short plain-language sentence explaining why this sleep or feed is placed here, shown on the card",
     ),
   confidence: z.enum(["low", "medium", "high"]).optional(),
   sleepEventId: eventId()
@@ -130,8 +137,10 @@ export const TOOL_ARGS = {
     rows: z
       .array(planRow)
       .min(1)
-      .max(12)
-      .describe("Every sleep and dream feed from now to tomorrow morning, in time order"),
+      .max(MAX_PLAN_ROWS)
+      .describe(
+        "Every planned sleep, dream feed and predicted milk feed from now to tomorrow morning, in time order",
+      ),
     statusLine: z
       .string()
       .min(1)
@@ -294,8 +303,8 @@ export const TOOL_NAMES = Object.keys(TOOL_ARGS) as ToolName[];
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_plan:
     "Replace the plan for the rest of the day and the night. The parent sees only now and next, " +
-    "but plan every sleep until tomorrow morning. Use ranges: earliest, likely and latest say " +
-    "when a sleep or feed starts, never when it ends.",
+    "but plan every sleep (and predicted milk feeds when helpful) until tomorrow morning. Use " +
+    "ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +

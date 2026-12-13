@@ -2,11 +2,11 @@
  * The planner's data shapes. The nudges code builds on `SavedPlan`, `PromptPoint`,
  * `ReplanReason` and `ReplanResult`; change them only together with it.
  */
-import type { DecisionChoice, GradientPoint } from "../tools/schemas";
+import type { DecisionChoice, FeedMethod, GradientPoint } from "../tools/schemas";
 
-export type { DecisionChoice, GradientPoint };
+export type { DecisionChoice, FeedMethod, GradientPoint };
 
-export type PlanRowKind = "nap" | "bedtime" | "dream_feed";
+export type PlanRowKind = "nap" | "bedtime" | "dream_feed" | "feed";
 export type PlanStatus = "fresh" | "shifted" | "flagged";
 export type LadderEffort = "real" | "light" | "minimal" | "none";
 
@@ -31,15 +31,16 @@ export interface Gradient {
   ladder: LadderStep[];
 }
 
-/** One planned sleep or dream feed, as stored in `plan.rows` and sent to the app. */
+/** One planned sleep, dream feed, or predicted milk feed, as stored in `plan.rows` and sent to the app. */
 export interface PlanRow {
-  /** Stable across re-plans: "nap-1", "nap-2", "bedtime", "dream-feed". */
+  /** Stable across re-plans: "nap-1", "nap-2", "bedtime", "dream-feed", "feed-1", "feed-n1". */
   id: string;
   kind: PlanRowKind;
   earliest: string;
   likely: string;
   latest: string;
   hardLimit?: string;
+  method?: FeedMethod;
   volumeMl?: { min: number; max: number };
   why?: string;
   confidence?: "low" | "medium" | "high";

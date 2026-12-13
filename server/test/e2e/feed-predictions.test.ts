@@ -129,18 +129,18 @@ describe("planner feed predictions", () => {
     const scheduledNudges = await ctx.db.select().from(nudge);
     expect(scheduledNudges.some((n) => n.rowId?.startsWith("feed-"))).toBe(false);
     expect(scheduledNudges.some((n) => n.kind === "dream_feed")).toBe(true);
-    expect(nudges.qstash.published.length).toBe(scheduledNudges.length);
+    expect(nudges.qstash.messages.length).toBe(scheduledNudges.length);
   });
 
-  it("refuses invalid feed rows (gradient, sleepEventId, min > max, leaked key) and retries a feed placed inside a planned nap", async () => {
+  it("refuses min > max volumeMl and triggers a checkBounds retry when a feed falls inside a planned nap", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
     ctx.setNow(utc("11:00"));
 
     const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
 
-    // Step 1: bad volumeMl (min > max) -> refused, repair turn.
-    // Step 2: valid plan + feed-1 placed INSIDE nap-2 (12:30..13:45) + set_sleep_gradient on feed-1 (refused) -> bounds retry!
+    // Step 1: bad volumeMl (min > max) -> tool refusal.
+    // Step 2: valid tool calls with feed-1 placed INSIDE nap-2 (12:30..13:45) -> checkBounds retry!
     // Step 3: corrected plan with feed-1 at 14:00 after nap-2 -> saved fresh.
     ctx.openrouter.script(
       calls(
@@ -159,7 +159,8 @@ describe("planner feed predictions", () => {
             method: "bottle",
             volumeMl: { min: 100, max: 130 },
           }),
-          row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
         ]),
         gradient("nap-2", {
           cueFrom: at("12:10"),
@@ -168,7 +169,6 @@ describe("planner feed predictions", () => {
           canWakeFrom: at("13:15"),
           shouldWakeBy: at("13:45"),
         }),
-        tool("set_sleep_gradient", { rowId: "feed-1", mustDownBy: at("13:15") }),
       ),
       calls(
         plan([
@@ -177,7 +177,8 @@ describe("planner feed predictions", () => {
             method: "bottle",
             volumeMl: { min: 100, max: 130 },
           }),
-          row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
         ]),
         reply("Fixed."),
       ),
@@ -190,11 +191,94 @@ describe("planner feed predictions", () => {
       res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1")?.likely,
     ).toBe(utc("14:00"));
 
-    // Verify tool refusal messages were sent back to the model.
+    // Verify tool refusal message and checkBounds retry prompt were sent back to the model.
     const toolMessages = ctx.openrouter.chats.flatMap((c) =>
-      c.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
     );
     expect(toolMessages.some((m) => m.includes("min must not be above max"))).toBe(true);
+    const userMessages = ctx.openrouter.chats.flatMap((c) =>
+      c.body.messages.filter((m) => m.role === "user").map((m) => m.content ?? ""),
+    );
+    expect(userMessages.some((m) => m.includes("falls inside planned nap nap-2"))).toBe(true);
+  });
+
+  it("refuses set_sleep_gradient or sleepEventId on a feed row and method on a sleep row, and repairs leaked ids in feed why", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow("feed-1", at("13:45"), at("14:00"), at("14:15"), "After nap.", {
+            method: "bottle",
+            sleepEventId: morning.id,
+          }),
+        ]),
+      ),
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow(
+            "feed-1",
+            at("13:45"),
+            at("14:00"),
+            at("14:15"),
+            `Bottle after sleepId ${morning.id}.`,
+            { method: "bottle", volumeMl: { min: 110, max: 130 } },
+          ),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        tool("set_sleep_gradient", { rowId: "feed-1", mustDownBy: at("14:15") }),
+      ),
+      // After set_sleep_gradient refusal, model replies; leak in feed-1.why was stripped on the repair turn.
+      calls(reply("Planned.")),
+    );
+
+    const res = await push(token, [morning]);
+    expect(res.status).toBe(200);
+    const savedFeed = res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1");
+    expect(savedFeed?.why).toBe("Bottle after.");
+    expect(savedFeed?.why).not.toContain("sleepId");
+    expect(savedFeed?.why).not.toContain(morning.id);
+
+    // Second turn: method on a sleep row is also refused.
+    ctx.setNow(utc("11:05"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap.", {
+            method: "bottle",
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+      ),
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Updated."),
+      ),
+    );
+    const second = await push(token, [event("cue", at("11:04"), { kind: "yawning" })]);
+    expect(second.status).toBe(200);
+
+    const toolMessages = ctx.openrouter.chats.flatMap((c) =>
+      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+    );
+    expect(toolMessages.some((m) => m.includes("only a sleep row may link a sleep event"))).toBe(
+      true,
+    );
+    expect(toolMessages.some((m) => m.includes("method and volumeMl are only for feed rows"))).toBe(
+      true,
+    );
     expect(toolMessages.some((m) => m.includes("has no sleep gradient"))).toBe(true);
   });
 
@@ -215,6 +299,9 @@ describe("planner feed predictions", () => {
       calls(
         plan([
           row("nap-1", "nap", at("08:30"), at("08:45"), at("09:00"), "Morning nap."),
+          row("nap-2", "nap", at("11:30"), at("11:45"), at("12:00"), "Midday nap."),
+          row("nap-3", "nap", at("14:15"), at("14:30"), at("14:45"), "Afternoon nap."),
+          row("nap-4", "nap", at("16:45"), at("17:00"), at("17:15"), "Late catnap."),
           row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
         ]),
         reply("Planned without feeds."),
