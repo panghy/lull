@@ -622,7 +622,7 @@ final class AppStore {
     /// the last plan shows.
     private func rescheduleWhileAwaited() {
         guard planAwaited, replanTask == nil else { return }
-        if !scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: true) { setBarrier(currentKey) { $0.awaited = false } }
+        if !scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: true) { let queued = pendingCount(forBaby: currentKey) > 0; setBarrier(currentKey) { $0.awaited = queued } }
     }
 
     // MARK: The doctor line
