@@ -94,6 +94,48 @@ import SwiftData
         XCTAssertNil(MockAPIClient.validate(e))
     }
 
+    /// Opening a breast feed rounds its seconds to minutes for the steppers; saving must not write that rounding back.
+    func odd() -> EventDTO {
+        let s = now.addingTimeInterval(-min(90))
+        return EventDTO(id: "b0000000-0000-4000-8000-000000000003", type: EventKind.breast, start: s, end: s.addingTimeInterval(min(20)),
+                        payload: ["sides": ["left", "right"], "activeSeconds": 802, "sideSeconds": ["left": 437, "right": 365]], updatedAt: s)
+    }
+
+    func testMovingOnlyTheTimeKeepsTheSecondsPerSide() {
+        var d = EventDraft(event: odd())
+        d.moveStart(to: odd().start.addingTimeInterval(-min(5)))
+        let p = d.event(id: odd().id).payload
+        XCTAssertEqual(p["sideSeconds"], .object(["left": .number(437), "right": .number(365)]))
+        XCTAssertEqual(p["activeSeconds"], .number(802), "untouched, as the server had it")
+    }
+
+    func testChangingOneSidesMinutesKeepsTheOtherSidesSeconds() {
+        var d = EventDraft(event: odd())
+        XCTAssertEqual(d.sideMinutes, ["left": 7, "right": 6])
+        d.stepMinutes("left", by: 1)
+        let p = d.event(id: odd().id).payload
+        XCTAssertEqual(p["sideSeconds"], .object(["left": .number(480), "right": .number(365)]))
+        XCTAssertEqual(p["activeSeconds"], .number(845), "the sum of what is sent")
+    }
+
+    func testSteppingAwayAndBackKeepsTheSeconds() {
+        var d = EventDraft(event: odd())
+        d.stepMinutes("right", by: 1); d.stepMinutes("right", by: -1)
+        XCTAssertEqual(d.event(id: odd().id).payload["sideSeconds"], .object(["left": .number(437), "right": .number(365)]))
+    }
+
+    func testDidNotFinishNeedsAnAmount() {
+        var d = EventDraft(event: bottle())
+        XCTAssertTrue(d.canMarkUnfinished)
+        d.ml = ""
+        XCTAssertFalse(d.canMarkUnfinished, "nothing to compare offered with")
+        XCTAssertFalse(d.showsUnfinished, "and the switch shows off")
+        d.ml = "abc"
+        XCTAssertFalse(d.canMarkUnfinished)
+        d.ml = "0"
+        XCTAssertTrue(d.canMarkUnfinished, "offered and refused is a real bottle")
+    }
+
     func testOneSideDropsTheOtherSidesMinutes() {
         var d = EventDraft(event: breast())
         d.side = "left"

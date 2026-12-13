@@ -114,6 +114,9 @@ final class LullUITests: XCTestCase {
         for _ in 0..<6 { tap(app, "minutes.right.plus") }
         for _ in 0..<8 { tap(app, "minutes.left.plus") }
         XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Feeding 14 min"), app.staticTexts["feedSummary"].label)
+        // the time card is under the Delete bar now: the form shows through the bar's fade, so XCUITest would call it hittable and
+        // tap Delete; scroll it up first, as a person would
+        app.swipeUp()
         tap(app, "start.minus5")
         tap(app, "saveEvent")
         let edited = app.buttons.matching(identifier: "logRow.feed_breast").firstMatch

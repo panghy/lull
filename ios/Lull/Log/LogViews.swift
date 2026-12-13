@@ -20,7 +20,8 @@ struct EventEditor: View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error)
-                .safeAreaInset(edge: .bottom) {
+                // a bar, not a bare inset: the form fades out under it (the system's scroll edge effect) on any background
+                .safeAreaBar(edge: .bottom) {
                     Button("Delete", role: .destructive) { confirmDelete = true }
                         .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding()
                         .accessibilityIdentifier("deleteEvent")
@@ -161,7 +162,7 @@ struct DecisionDetailView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
             }

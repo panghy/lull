@@ -18,6 +18,9 @@ struct EventDraft: Equatable {
     var endedOn = "right"
     /// Feeding minutes on each side (`sideSeconds`). Empty for a feed without them (a past feed, another phone): none are invented.
     var sideMinutes: [String: Int] = [:]
+    /// The seconds per side the feed was opened with. A side whose minutes were not changed is saved with these, not with its
+    /// rounded minutes.
+    private(set) var openedSideSeconds: [String: Double] = [:]
     var text = ""
     var location = "crib"
     var source = "tap"
@@ -40,7 +43,7 @@ struct EventDraft: Equatable {
         side = sides.count > 1 ? "both" : (sides.first ?? "left")
         if sides.count > 1, let last = sides.last { endedOn = last }
         if let per = e.payload["sideSeconds"]?.objectValue {
-            for (k, v) in per { if let s = v.doubleValue { sideMinutes[k] = Int((s / 60).rounded()) } }
+            for (k, v) in per { if let s = v.doubleValue { sideMinutes[k] = Self.minutes(s); openedSideSeconds[k] = s } }
         }
         text = e.text("text") ?? ""; location = e.text("location") ?? "crib"
     }
@@ -66,6 +69,17 @@ struct EventDraft: Equatable {
         guard let f = feedingMinutes, let end else { return nil }
         return max(0, Int((end.timeIntervalSince(start) / 60).rounded()) - f)
     }
+
+    private static func minutes(_ seconds: Double) -> Int { Int((seconds / 60).rounded()) }
+    /// The seconds to save for side `s`: as opened while its minutes are unchanged, else its minutes.
+    private func seconds(_ s: String, minutes m: Int) -> Double {
+        if let o = openedSideSeconds[s], Self.minutes(o) == m { return o }
+        return Double(m * 60)
+    }
+
+    /// "Did not finish" needs an amount taken to compare what was offered with.
+    var canMarkUnfinished: Bool { Double(ml.trimmingCharacters(in: .whitespaces)).map { $0 >= 0 } ?? false }
+    var showsUnfinished: Bool { unfinished && canMarkUnfinished }
 
     mutating func stepMinutes(_ s: String, by steps: Int) {
         let v = (sideMinutes[s] ?? 0) + steps
@@ -114,8 +128,12 @@ struct EventDraft: Equatable {
             // the minutes per side and the feeding time, for the sides used; a feed without minutes keeps what it had
             let per = sides.compactMap { s in sideMinutes[s].map { (s, $0) } }
             if !per.isEmpty {
-                p["sideSeconds"] = .object(Dictionary(uniqueKeysWithValues: per.map { ($0.0, JSONValue.number(Double($0.1 * 60))) }))
-                p["activeSeconds"] = .number(Double(per.map(\.1).reduce(0, +) * 60))
+                let secs = Dictionary(uniqueKeysWithValues: per.map { ($0.0, seconds($0.0, minutes: $0.1)) })
+                // nothing about the minutes changed: what the server has stays as it is (activeSeconds may not be their sum)
+                if secs != openedSideSeconds {
+                    p["sideSeconds"] = .object(secs.mapValues { JSONValue.number($0) })
+                    p["activeSeconds"] = .number(secs.values.reduce(0, +))
+                }
             } else if p["sideSeconds"] != nil {
                 p["sideSeconds"] = nil; p["activeSeconds"] = nil
             }
@@ -230,13 +248,14 @@ struct EventForm: View {
                 if draft.ml.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button("Add the amount") { draft.ml = "120" }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
                 } else {
-                    MlStepper(title: draft.unfinished ? "Taken" : "Amount", text: "\(draft.ml) ml", idPrefix: "editTaken") { draft.stepTaken(by: $0) }
+                    MlStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: "\(draft.ml) ml", idPrefix: "editTaken") { draft.stepTaken(by: $0) }
                 }
-                Toggle("Did not finish", isOn: Binding(get: { draft.unfinished }, set: { on in
+                // without an amount there is nothing to compare offered with (and it would not be saved): the switch is off and dim
+                Toggle("Did not finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
                     draft.unfinished = on
                     if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
-                })).tint(Theme.accent).accessibilityIdentifier("editUnfinished")
-                if draft.unfinished {
+                })).tint(Theme.accent).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
+                if draft.showsUnfinished {
                     MlStepper(title: "Offered", text: "\(draft.offered.isEmpty ? draft.ml : draft.offered) ml", idPrefix: "editOffered") { draft.stepOffered(by: $0) }
                 }
                 segmented(["formula", "breast milk"], $draft.milk, id: "milk")
