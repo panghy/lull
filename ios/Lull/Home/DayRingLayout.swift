@@ -182,6 +182,26 @@ struct RingPalette: Equatable {
 
 /// The line glyphs of the anchors and of the feed and diaper badges, drawn around (0, 0) and scaled by `u`.
 enum RingGlyphs {
+    /// A stir: two short waves, one over the other.
+    static func stir(at c: CGPoint, u: CGFloat) -> Path {
+        var p = Path()
+        for dy in [-2.6, 2.6] {
+            let y = c.y + CGFloat(dy) * u
+            p.move(to: CGPoint(x: c.x - 6 * u, y: y))
+            p.addQuadCurve(to: CGPoint(x: c.x - 2 * u, y: y), control: CGPoint(x: c.x - 4 * u, y: y - 2.4 * u))
+            p.addQuadCurve(to: CGPoint(x: c.x + 2 * u, y: y), control: CGPoint(x: c.x, y: y + 2.4 * u))
+            p.addQuadCurve(to: CGPoint(x: c.x + 6 * u, y: y), control: CGPoint(x: c.x + 4 * u, y: y - 2.4 * u))
+        }
+        return p
+    }
+    /// A settled stir: a small check.
+    static func check(at c: CGPoint, u: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: c.x - 4.6 * u, y: c.y + 0.2 * u))
+        p.addLine(to: CGPoint(x: c.x - 1.4 * u, y: c.y + 3.4 * u))
+        p.addLine(to: CGPoint(x: c.x + 4.8 * u, y: c.y - 3.4 * u))
+        return p
+    }
     /// The sun: a filled disc and eight rays.
     static func sun(at c: CGPoint, u: CGFloat) -> (fill: Path, stroke: Path) {
         var fill = Path(); fill.addEllipse(in: CGRect(x: c.x - 3.4 * u, y: c.y - 3.4 * u, width: 6.8 * u, height: 6.8 * u))

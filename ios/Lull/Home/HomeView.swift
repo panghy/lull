@@ -41,6 +41,8 @@ struct HomeView: View {
         case pastNap(PadNapDetail)
         /// A predicted feed's card (a popover at its ghost, on the iPhone too).
         case predicted(FeedPrediction)
+        /// A stir's card (a popover at its badge, on the iPhone too).
+        case stir(StirCard)
         case decision(EventDTO)
         var id: String {
             switch self {
@@ -50,6 +52,7 @@ struct HomeView: View {
             case .planned(let c): "planned-\(c.rowID)"
             case .pastNap(let n): "nap-\(n.sleepID)"
             case .predicted(let p): "predicted-\(p.id)"
+            case .stir(let c): "stir-\(c.stirID)"
             case .decision(let e): "decision-\(e.id)"
             }
         }
@@ -105,10 +108,12 @@ struct HomeView: View {
                 let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
                 PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan),
                                      palette: store.home.isNight ? .night : .day,
+                                     onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
                                      onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { ringSheet = .edit(e) } } },
                                      onClose: { ringSheet = nil })
             } else {
-                RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day) { e in
+                RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day,
+                                   onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }) { e in
                     closeRingSheet { ringSheet = .edit(e) }
                 }
             }
@@ -126,6 +131,10 @@ struct HomeView: View {
                           onAsk: { text in closeRingSheet { openChat(text) } },
                           onClose: { ringSheet = nil })
         case .decision(let e): DecisionDetailView(store: store, event: e)
+        case .stir(let c):
+            StirPopover(card: c, width: RingPopover.usesPopover(mode) ? 380 : 320,
+                        onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { closeRingSheet { ringSheet = .edit(e) } } },
+                        onBackAsleep: { closeRingSheet { nightCard = .backAsleep } })
         case .current(let c):
             RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
                                onWakeUp: { closeRingSheet(then: openAwake) },
@@ -145,12 +154,16 @@ struct HomeView: View {
     }
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
+    /// A group with a stir he can still settle from offers Back asleep.
+    private func groupOffersBackAsleep(_ es: [EventDTO]) -> Bool {
+        es.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
+    }
 
     static func popoverWidth(_ s: RingSheet) -> CGFloat? {
         switch s {
         case .edit, .decision: PadPopover.width(.editor)
         case .current, .planned: PadPopover.width(.card)
-        case .pastNap, .entries, .predicted: nil   // they size themselves
+        case .pastNap, .entries, .predicted, .stir: nil   // they size themselves
         }
     }
     /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
@@ -175,6 +188,10 @@ struct HomeView: View {
             if let row = store.plan?.rows.first(where: { $0.id == rowID }), let c = PlannedSleepCard(row: row, calendar: store.calendar) { ringSheet = .planned(c) }
         case .predicted(let rowID):
             if let p = store.feedPredictions.first(where: { $0.id == rowID }) { ringSheet = .predicted(p) }
+        case .stir(let id):
+            if let e = store.events.first(where: { $0.id == id }), let c = StirCard(stir: e, events: store.events, now: store.now, calendar: store.calendar) {
+                ringSheet = .stir(c)
+            }
         }
     }
 

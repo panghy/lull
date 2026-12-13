@@ -91,7 +91,7 @@ enum RingPopover {
     static func usesPopover(_ mode: LayoutMode) -> Bool { mode != .compact }
     /// A ring sheet shown as a popover at the tap: everything on the iPad; on the iPhone the list behind a "…" marker.
     static func presentsAsPopover(_ s: HomeView.RingSheet, mode: LayoutMode) -> Bool {
-        switch s { case .entries, .predicted: return true; default: break }
+        switch s { case .entries, .predicted, .stir: return true; default: break }
         return usesPopover(mode)
     }
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.

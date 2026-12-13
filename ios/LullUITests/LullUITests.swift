@@ -463,6 +463,29 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["logRow.settled"].label.contains("Back asleep"), app.buttons["logRow.settled"].label)
     }
 
+    /// A stir has its badge on the ring: its card says when and what, with Back asleep, after which the badge reads as settled.
+    @MainActor func testAStirsBadgeOpensItsCardAndBackAsleepSettlesIt() {
+        let app = launch(now: "2026-12-08T01:26", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        tap(app, "btn.stirring")
+        tap(app, "stirDetail.fussing")
+        tap(app, "stir.log")
+        let badge = app.descendants(matching: .any)["ring.stir"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 8))
+        XCTAssertEqual(badge.label, "Stirred, 1:26 AM, fussing")
+        badge.tap()
+        let card = app.descendants(matching: .any)["stirCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["stirCard.subtitle"].label.hasPrefix("1:26 AM · 0 min ago · 5 h 41 into the sleep"), app.staticTexts["stirCard.subtitle"].label)
+        XCTAssertTrue(app.staticTexts["Fussing"].exists)
+        tap(app, "stirCard.backAsleep")
+        XCTAssertTrue(app.otherElements["card.settled"].waitForExistence(timeout: 5))
+        tap(app, "settled.log")
+        let settled = app.descendants(matching: .any)["ring.stir"].firstMatch
+        let deadline = Date().addingTimeInterval(6)
+        while !settled.label.contains("back asleep") && Date() < deadline { usleep(300_000) }
+        XCTAssertEqual(settled.label, "Stirred at 1:26 AM, back asleep at 1:26 AM")
+    }
+
     /// At 2:10 AM the wake button is Night waking: it ends the sleep, not the night.
     @MainActor func testNightWakingEndsTheSleepNotTheNight() {
         let app = launch(now: "2026-12-08T02:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])

@@ -27,6 +27,8 @@ struct DayRingModel: Equatable {
     enum DiaperKind: String, Equatable { case wet, dirty, both }
     /// A diaper change: its time and kind (a missing or unknown kind counts as wet, as the log form's default).
     struct Diaper: Equatable { var id: String; var at: Date; var kind: DiaperKind }
+    /// A stir in a sleep: its signs (the slugs) and, once he is back asleep, when (the first `settled` after it).
+    struct Stir: Equatable { var id: String; var at: Date; var details: [String] = []; var settledAt: Date? = nil }
     struct RunningFeed: Equatable { var start: Date; var isPaused: Bool }
     struct Label: Equatable {
         enum Style: Equatable { case past, open, planned }
@@ -60,6 +62,8 @@ struct DayRingModel: Equatable {
     var bedtimeRowID: String? = nil
     /// The day's (or night's) diaper changes.
     var diapers: [Diaper] = []
+    /// The stirs, a sand badge each (a lavender outline with a check once settled).
+    var stirs: [Stir] = []
     /// The planner's predicted feeds on this ring: ghosts (one due now sits at now).
     var predictedFeeds: [FeedPrediction] = []
 
@@ -132,6 +136,12 @@ struct DayRingModel: Equatable {
         let diapers = events.filter { $0.type == EventKind.diaper && !$0.deleted && $0.start >= g.start && $0.start <= g.end }
             .sorted { $0.start < $1.start }.map { Diaper(id: $0.id, at: $0.start, kind: DiaperKind(rawValue: $0.text("kind") ?? "") ?? .wet) }
         let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
+        // stirs, settled by the first "back asleep" logged after them
+        let settles = events.filter { $0.type == EventKind.settled && !$0.deleted && $0.start <= now }.map(\.start).sorted()
+        let stirs = events.filter { $0.type == EventKind.stir && !$0.deleted && $0.start >= g.start && $0.start <= g.end }
+            .sorted { $0.start < $1.start }
+            .map { e in Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue),
+                             settledAt: settles.first { $0 >= e.start }) }
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
         var labels: [Label] = []
@@ -157,7 +167,7 @@ struct DayRingModel: Equatable {
                             openSleepExpectedEnd: wakeBy.flatMap { $0 > now ? $0 : nil }, plannedNaps: planned, windows: windows, feeds: feeds,
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
-                            diapers: diapers,
+                            diapers: diapers, stirs: stirs,
                             predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge).filter { $0.at >= g.start && $0.at <= g.end })
     }
 }
@@ -311,7 +321,7 @@ struct DayRing: View {
             }
             if mk.isGroup {
                 // drawn like a badge: the dark disc (cut out), the tinted outline and three tinted dots, level whatever its angle on the ring
-                let color: Color = switch m.tint(of: mk) { case .feeds: p.mint; case .diapers: p.diaper; case .mixed: p.mixedGroup }
+                let color: Color = switch m.tint(of: mk) { case .feeds: p.mint; case .diapers: p.diaper; case .stirs: p.sand; case .mixed: p.mixedGroup }
                 ctx.stroke(circle, with: .color(color), style: line)
                 for dx in [-4.6, 0, 4.6] {
                     let d = CGFloat(dx) * u, dr = 1.7 * u
@@ -320,7 +330,8 @@ struct DayRing: View {
                 continue
             }
             guard let e = mk.ids.first.flatMap({ entryByID[$0] }) else { continue }
-            let color = e.kind.isFeed ? p.mint : p.diaper
+            // a settled stir: a lavender outline at 70% with a check; a stir: sand with two waves
+            let color: Color = switch e.kind { case .bottle, .breast: p.mint; case .diaper: p.diaper; case .stir(_, let s): s == nil ? p.sand : p.lavender.opacity(0.7) }
             ctx.stroke(circle, with: .color(color), style: line)
             switch e.kind {
             case .bottle: ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(color), style: line)
@@ -328,6 +339,8 @@ struct DayRing: View {
             case .diaper(let k):
                 let g = RingGlyphs.diaper(at: c, u: u, kind: k)
                 ctx.stroke(g.stroke, with: .color(color), style: line); ctx.fill(g.fill, with: .color(color))
+            case .stir(_, let s):
+                ctx.stroke(s == nil ? RingGlyphs.stir(at: c, u: u) : RingGlyphs.check(at: c, u: u), with: .color(color), style: line)
             }
         }
 

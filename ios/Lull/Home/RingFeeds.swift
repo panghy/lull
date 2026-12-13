@@ -19,7 +19,10 @@ extension DayRingModel {
             case bottle(ml: Double?, milk: String?)
             case breast(sides: [String], minutes: Int?)
             case diaper(DiaperKind)
-            var isFeed: Bool { if case .diaper = self { return false }; return true }
+            /// A stir: its signs (slugs) and when he was back asleep, if he was.
+            case stir(details: [String], settledAt: Date?)
+            var isFeed: Bool { switch self { case .bottle, .breast: true; case .diaper, .stir: false } }
+            var isStir: Bool { if case .stir = self { return true }; return false }
         }
         var id: String
         var at: Date
@@ -30,18 +33,20 @@ extension DayRingModel {
             kind = f.isBottle ? .bottle(ml: f.ml, milk: f.milk) : .breast(sides: f.sides, minutes: f.minutes)
         }
         init(diaper d: Diaper) { id = d.id; at = d.at; kind = .diaper(d.kind) }
+        init(stir s: Stir) { id = s.id; at = s.at; kind = .stir(details: s.details, settledAt: s.settledAt) }
         /// From a logged event; nil for anything that is not a feed or a diaper.
         init?(event e: EventDTO) {
             switch e.type {
             case EventKind.bottle, EventKind.breast: self.init(feed: Feed(event: e))
             case EventKind.diaper: self.init(diaper: Diaper(id: e.id, at: e.start, kind: DiaperKind(rawValue: e.text("kind") ?? "") ?? .wet))
+            case EventKind.stir: self.init(stir: Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue)))
             default: return nil
             }
         }
     }
 
     /// Every feed (but the one running) and diaper on the ring, in time order.
-    var entries: [Entry] { (feeds.map(Entry.init(feed:)) + diapers.map(Entry.init(diaper:))).sorted { $0.at < $1.at } }
+    var entries: [Entry] { (feeds.map(Entry.init(feed:)) + diapers.map(Entry.init(diaper:)) + stirs.map(Entry.init(stir:))).sorted { $0.at < $1.at } }
 
     /// The markers for one size: a badge per entry, touching badges merged into "…" markers (see `DayRingLayout.markers`).
     func markers(layout l: DayRingLayout) -> [DayRingLayout.Marker] {
@@ -55,17 +60,18 @@ extension DayRingModel {
     }
 
     /// What a "…" marker holds, and so its colour: mint for feeds, peach for diapers, white (ink, or the night knob colour) for both.
-    enum GroupTint: Equatable { case feeds, diapers, mixed }
+    /// Sand for stirs.
+    enum GroupTint: Equatable { case feeds, diapers, stirs, mixed }
     func tint(of m: DayRingLayout.Marker) -> GroupTint {
-        let kinds = Set(entries.filter { m.ids.contains($0.id) }.map(\.kind.isFeed))
-        return kinds == [true] ? .feeds : (kinds == [false] ? .diapers : .mixed)
+        let kinds = Set(entries.filter { m.ids.contains($0.id) }.map { $0.kind.isFeed ? 0 : ($0.kind.isStir ? 2 : 1) })
+        switch kinds { case [0]: return .feeds; case [1]: return .diapers; case [2]: return .stirs; default: return .mixed }
     }
 }
 
 /// What VoiceOver and the entries popover say about feeds and diapers on the ring.
 enum RingEntryText {
     static func title(_ e: DayRingModel.Entry) -> String {
-        switch e.kind { case .bottle: "Bottle"; case .breast: "Breast feed"; case .diaper: "Diaper" }
+        switch e.kind { case .bottle: "Bottle"; case .breast: "Breast feed"; case .diaper: "Diaper"; case .stir: "Stirred" }
     }
     static func diaperWords(_ k: DayRingModel.DiaperKind) -> String { k == .both ? "wet and dirty" : k.rawValue }
     private static func milkWords(_ m: String?) -> String? { m.map { $0.replacingOccurrences(of: "_", with: " ") } }
@@ -73,13 +79,18 @@ enum RingEntryText {
 
     /// "Bottle, 60 millilitres, 2:12 PM", "Breast feed, left, 10:25 AM", "Diaper, wet and dirty, 2:16 PM".
     static func label(_ e: DayRingModel.Entry, calendar: Calendar) -> String {
+        if case .stir(_, let settled?) = e.kind {
+            return "Stirred at \(RingText.time(e.at, calendar: calendar)), back asleep at \(RingText.time(settled, calendar: calendar))"
+        }
         var parts = [title(e)]
         switch e.kind {
         case .bottle(let ml, _): if let ml { parts.append("\(mlText(ml)) millilitres") }
         case .breast(let sides, _): if !sides.isEmpty { parts.append(sides.joined(separator: " and ")) }
         case .diaper(let k): parts.append(diaperWords(k))
+        case .stir: break
         }
         parts.append(RingText.time(e.at, calendar: calendar))
+        if case .stir(let details, _) = e.kind, !details.isEmpty { parts.append(StirDetail.plainWords(.array(details.map { .string($0) }))) }
         return parts.joined(separator: ", ")
     }
 
@@ -89,6 +100,7 @@ enum RingEntryText {
             (es.filter { if case .bottle = $0.kind { return true }; return false }.count, "a bottle", "bottles"),
             (es.filter { if case .breast = $0.kind { return true }; return false }.count, "a breast feed", "breast feeds"),
             (es.filter { if case .diaper = $0.kind { return true }; return false }.count, "a diaper", "diapers"),
+            (es.filter(\.kind.isStir).count, "a stir", "stirs"),
         ]
         let parts = counts.filter { $0.0 > 0 }.map { $0.0 == 1 ? $0.1 : "\($0.0) \($0.2)" }
         return parts.count < 2 ? parts.joined() : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
@@ -117,6 +129,9 @@ enum RingEntryText {
         case .bottle(let ml, let milk): detail = [ml.map { "\(mlText($0)) ml" }, milkWords(milk)].compactMap { $0 }.joined(separator: " ")
         case .breast(let sides, let minutes): detail = [sides.isEmpty ? nil : sides.joined(separator: " and "), minutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: ", ")
         case .diaper(let k): detail = diaperWords(k)
+        case .stir(let details, let settled):
+            detail = settled.map { "back asleep at \(RingText.time($0, calendar: calendar))" }
+                ?? StirDetail.plainWords(.array(details.map { .string($0) }))
         }
         return Row(time: RingText.time(e.at, calendar: calendar), title: title(e), detail: detail)
     }
@@ -149,6 +164,8 @@ struct RingTarget: Identifiable, Equatable {
         case planned(rowID: String)
         /// A predicted feed's ghost: its card, with Log it.
         case predicted(rowID: String)
+        /// One stir: its card (when, its signs, Back asleep).
+        case stir(id: String)
     }
     var id: String
     var action: Action
@@ -166,7 +183,7 @@ struct RingTarget: Identifiable, Equatable {
 
     static let hitSize: CGFloat = 44
     /// A feed or diaper badge, or a "…" marker (the "Feeds and diapers" rotor's stops).
-    var isEntry: Bool { switch action { case .entry, .entries, .predicted: true; default: false } }
+    var isEntry: Bool { switch action { case .entry, .entries, .predicted, .stir: true; default: false } }
 }
 
 extension DayRingModel {
@@ -195,6 +212,10 @@ extension DayRingModel {
             if m.isGroup {
                 return RingTarget(id: "entries-\(i)", action: .entries(ids: m.ids), center: c, degrees: m.degrees,
                                   label: RingEntryText.groupLabel(es, calendar: calendar), hint: "Double-tap to list them", identifier: "ring.entries")
+            }
+            if first.kind.isStir {
+                return RingTarget(id: "entry-\(i)", action: .stir(id: first.id), center: c, degrees: m.degrees,
+                                  label: RingEntryText.label(first, calendar: calendar), hint: "Double-tap for details", identifier: "ring.stir")
             }
             return RingTarget(id: "entry-\(i)", action: .entry(id: first.id), center: c, degrees: m.degrees,
                               label: RingEntryText.label(first, calendar: calendar), hint: "Double-tap to edit", identifier: "ring.entry")
@@ -281,7 +302,7 @@ struct RingEntryGlyph: View {
     var body: some View {
         Canvas { ctx, sz in
             let c = CGPoint(x: sz.width / 2, y: sz.height / 2), u = sz.width / 26
-            let color = kind.isFeed ? palette.mint : palette.diaper
+            let color: Color = switch kind { case .bottle, .breast: palette.mint; case .diaper: palette.diaper; case .stir(_, let settled): settled == nil ? palette.sand : palette.lavender.opacity(0.7) }
             let style = StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, lineJoin: .round)
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 12.2 * u, y: c.y - 12.2 * u, width: 24.4 * u, height: 24.4 * u)), with: .color(color), style: style)
             switch kind {
@@ -290,6 +311,8 @@ struct RingEntryGlyph: View {
             case .diaper(let k):
                 let g = RingGlyphs.diaper(at: c, u: u, kind: k)
                 ctx.stroke(g.stroke, with: .color(color), style: style); ctx.fill(g.fill, with: .color(color))
+            case .stir(_, let settled):
+                ctx.stroke(settled == nil ? RingGlyphs.stir(at: c, u: u) : RingGlyphs.check(at: c, u: u), with: .color(color), style: style)
             }
         }
         .frame(width: size, height: size)
@@ -304,7 +327,13 @@ struct RingEntriesPopover: View {
     let ids: [String]
     var width: CGFloat = 320
     var palette: RingPalette = .day
+    /// Shown under the rows when one of them is a stir he can still settle from.
+    var onBackAsleep: (() -> Void)? = nil
     var onOpen: (EventDTO) -> Void
+
+    private var offersBackAsleep: Bool {
+        events.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
+    }
 
     private var events: [EventDTO] { store.events.filter { ids.contains($0.id) && !$0.deleted }.sorted { $0.start < $1.start } }
 
@@ -346,6 +375,10 @@ struct RingEntriesPopover: View {
                     }
                 }
                 .padding(.bottom, 8)
+                if let onBackAsleep, offersBackAsleep {
+                    Button("Back asleep", action: onBackAsleep).buttonStyle(BigButtonStyle(height: 48))
+                        .padding(.horizontal, 16).padding(.bottom, 14).accessibilityIdentifier("ringEntries.backAsleep")
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
         }
