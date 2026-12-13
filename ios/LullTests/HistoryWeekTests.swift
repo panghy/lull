@@ -89,11 +89,65 @@ import XCTest
         func at(_ h: Int) -> Date { day(2026, 12, 13, h, 0, c) }
         let es = [ev(EventKind.sleep, at(9)), ev(EventKind.sleep, at(13)), ev(EventKind.sleep, at(19)),
                   ev(EventKind.bottle, at(7)), ev(EventKind.breast, at(10)), ev(EventKind.diaper, at(8)), ev(EventKind.decision, at(12))]
-        XCTAssertEqual(HistoryDay.counts(es, calendar: c), "2 naps · 1 night · 2 feeds · 1 diaper")
-        XCTAssertEqual(HistoryDay.counts([ev(EventKind.bottle, at(7))], calendar: c), "1 feed")
-        XCTAssertEqual(HistoryDay.counts([], calendar: c), "")
+        XCTAssertEqual(HistoryDay.counts(es, plan: nil, calendar: c), "2 naps · 1 night · 2 feeds · 1 diaper")
+        XCTAssertEqual(HistoryDay.counts([ev(EventKind.bottle, at(7))], plan: nil, calendar: c), "1 feed")
+        XCTAssertEqual(HistoryDay.counts([], plan: nil, calendar: c), "")
         XCTAssertEqual(HistoryDay.title(day(2026, 12, 12, 0, 0, c), calendar: c), "Saturday 12 December")
         XCTAssertEqual(HistoryDay.addTitle(day(2026, 12, 4, 0, 0, c), calendar: c), "Add an entry for 4 December")
+    }
+
+    func testANightIsWhatHomeCallsANightThePlansBedtimeDecides() {
+        let c = cal(firstWeekday: 1)
+        let early = ev(EventKind.sleep, day(2026, 12, 12, 18, 40, c))
+        XCTAssertEqual(HistoryDay.counts([early], plan: nil, calendar: c), "1 night", "from 6:30 PM without a plan, as on Home")
+        let bed = PlanRow(id: "b", kind: "bedtime", earliest: day(2026, 12, 12, 20, 30, c), likely: day(2026, 12, 12, 20, 30, c), latest: day(2026, 12, 12, 20, 45, c))
+        let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: day(2026, 12, 12, 7, 0, c))
+        XCTAssertEqual(HistoryDay.counts([early], plan: plan, calendar: c), "1 nap", "a late nap with bedtime at 8:30")
+        XCTAssertEqual(HistoryDay.counts([ev(EventKind.sleep, day(2026, 12, 12, 19, 20, c))], plan: plan, calendar: c), "1 night")
+    }
+
+    func testTheLabelsAreGregorianWhateverCalendarThePhoneUses() {
+        var b = Calendar(identifier: .buddhist); b.timeZone = TimeZone(identifier: "UTC")!; b.firstWeekday = 2
+        let g = cal(firstWeekday: 2)
+        let start = HistoryWeek.start(of: day(2026, 12, 30, 12, 0, g), calendar: b)
+        XCTAssertEqual(start, day(2026, 12, 28, 0, 0, g), "the week still starts on the region's Monday")
+        XCTAssertEqual(HistoryWeek.label(start, calendar: b), "28 Dec 2026 – 3 Jan 2027")
+        XCTAssertEqual(HistoryDay.title(day(2026, 12, 12, 0, 0, g), calendar: b), "Saturday 12 December")
+        XCTAssertEqual(HistoryMonth.title(day(2026, 12, 12, 0, 0, g), calendar: b), "December 2026")
+        XCTAssertEqual(HistoryWeek.letters(from: start, calendar: b), ["M", "T", "W", "T", "F", "S", "S"])
+    }
+
+    // MARK: A sleep still going
+
+    func testASleepStillGoingFromLastEveningShowsOnToday() {
+        let c = cal(firstWeekday: 1)
+        let now = day(2026, 12, 8, 2, 0, c)
+        var night = ev(EventKind.sleep, day(2026, 12, 7, 19, 10, c), id: "night"); night.end = nil
+        let today = day(2026, 12, 8, 0, 0, c)
+        XCTAssertEqual(HistoryDay.ongoing(on: today, in: [night], now: now, calendar: c)?.id, "night")
+        XCTAssertNil(HistoryDay.ongoing(on: day(2026, 12, 7, 0, 0, c), in: [night], now: now, calendar: c), "on its own day it is an ordinary row")
+        XCTAssertNil(HistoryDay.ongoing(on: day(2026, 12, 6, 0, 0, c), in: [night], now: now, calendar: c))
+        var over = night; over.end = day(2026, 12, 8, 1, 0, c)
+        XCTAssertNil(HistoryDay.ongoing(on: today, in: [over], now: now, calendar: c), "over: it stays on the evening it began")
+        var started = ev(EventKind.sleep, day(2026, 12, 8, 1, 30, c)); started.end = nil
+        XCTAssertNil(HistoryDay.ongoing(on: today, in: [started], now: now, calendar: c), "began today: already in today's list")
+        XCTAssertEqual(HistoryRowText.ongoingTitle(night, calendar: c), "Asleep since 7:10 pm")
+        night.payload["location"] = "crib"
+        XCTAssertEqual(HistoryRowText.ongoingDetail(night, baby: .they, now: now, calendar: c), "Started yesterday · Crib")
+    }
+
+    // MARK: The rows
+
+    func testARowHasItsTimeAndASleepItsSpanAndDuration() {
+        let c = cal(firstWeekday: 1)
+        let now = day(2026, 12, 8, 14, 10, c)
+        var nap = ev(EventKind.sleep, day(2026, 12, 8, 11, 4, c), end: day(2026, 12, 8, 12, 38, c)); nap.payload["location"] = "crib"
+        XCTAssertEqual(HistoryRowText.time(nap, calendar: c), "11:04 am")
+        XCTAssertEqual(HistoryRowText.detail(nap, baby: .they, calendar: c), "11:04 am – 12:38 pm · Crib")
+        XCTAssertEqual(HistoryRowText.duration(nap, now: now), "1 h 34")
+        var open = nap; open.end = nil
+        XCTAssertEqual(HistoryRowText.duration(open, now: now), "3 h 06", "still going: until now")
+        XCTAssertNil(HistoryRowText.duration(ev(EventKind.bottle, day(2026, 12, 8, 13, 40, c)), now: now), "only sleeps have one")
     }
 
     func testDaysWithEntriesAreMarked() {

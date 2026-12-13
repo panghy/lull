@@ -197,6 +197,20 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["logRow.sleep"].exists, "today's entries are not on Monday")
     }
 
+    /// At 2 AM, the night that began last evening and is still going shows at the top of today, so today is not empty.
+    @MainActor func testASleepStillGoingShowsOnTodayAtNight() {
+        let app = launch(now: "2026-12-08T02:00", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        tap(app, "tab.history")
+        let row = app.buttons["logRow.ongoing"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.label.contains("Asleep since 7:45 pm"), row.label)
+        XCTAssertFalse(app.staticTexts["emptyDay"].exists, "today is not empty")
+        // on the evening it began it is an ordinary row
+        tap(app, "dayChip.2026-12-07")
+        XCTAssertTrue(app.buttons["logRow.sleep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["logRow.ongoing"].exists)
+    }
+
     /// ‹ and › move a week (on the same weekday); › stops at this week.
     @MainActor func testTheArrowsMoveAWeek() {
         let app = launch()

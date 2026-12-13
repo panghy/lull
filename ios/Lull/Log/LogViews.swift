@@ -67,6 +67,13 @@ struct LogListView: View {
     }
 
     private var dayEvents: [EventDTO] { HistoryDay.events(on: selection.day, in: store.events, calendar: store.calendar) }
+    private var ongoing: EventDTO? { HistoryDay.ongoing(on: selection.day, in: store.events, now: store.now, calendar: store.calendar) }
+    private var ringPalette: RingPalette { store.home.isNight ? .night : .day }
+    /// A row opens its entry: beside the list on the wide iPad, else in a sheet.
+    private func open(_ e: EventDTO) {
+        if LogDetail.usesSplit(mode) { selectedID = e.id }
+        else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
+    }
     private var marked: Set<Date> { HistoryDay.daysWithEntries(store.events, calendar: store.calendar) }
     /// The calendar is a sheet on the iPhone and a popover on the iPad.
     private var calendarIsPopover: Bool { mode != .compact }
@@ -121,34 +128,31 @@ struct LogListView: View {
                     .accessibilityIdentifier("logError").accessibilityHint("Dismiss")
                 }
                 SwiftUI.Section {
-                    if dayEvents.isEmpty {
+                    // a sleep still going since last evening shows at the top of today, so a night at 2 AM does not leave today empty
+                    if let o = ongoing {
+                        Button { open(o) } label: {
+                            HistoryRow(event: o, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
+                                       title: HistoryRowText.ongoingTitle(o, calendar: store.calendar),
+                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar))
+                        }
+                        .foregroundStyle(Theme.text).accessibilityIdentifier("logRow.ongoing").listRowBackground(Theme.card)
+                    }
+                    if dayEvents.isEmpty && ongoing == nil {
                         HistoryEmptyDay(day: selection.day, calendar: store.calendar) {
                             addingOn = AddDay(day: HistoryDay.entryTime(for: selection.day, now: store.now, calendar: store.calendar))
                         }
                         .listRowBackground(Theme.card)
                     }
                         ForEach(dayEvents) { e in
-                            Button {
-                                if LogDetail.usesSplit(mode) { selectedID = e.id }
-                                else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: EventText.icon(e)).frame(width: 28).foregroundStyle(Theme.lavender)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(EventText.title(e, baby: store.ref)).font(Theme.ui(16, weight: .medium))
-                                        let d = EventText.detail(e, baby: store.ref)
-                                        if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
-                                    }
-                                    Spacer()
-                                    Text(EventText.when(e, now: store.now)).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                                }
+                            Button { open(e) } label: {
+                                HistoryRow(event: e, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette)
                             }
                             .foregroundStyle(Theme.text)
                             .accessibilityIdentifier("logRow.\(e.type)")
                             .listRowBackground(Theme.card)
                         }
                 } header: {
-                    HistoryDayHeading(day: selection.day, events: dayEvents, calendar: store.calendar).textCase(nil)
+                    HistoryDayHeading(day: selection.day, events: dayEvents, plan: store.plan, calendar: store.calendar).textCase(nil)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }

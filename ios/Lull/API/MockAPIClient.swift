@@ -172,7 +172,10 @@ final class MockAPIClient: APIClient {
     private func seedDay() {
         let now = clock()
         if calendar.component(.hour, from: now) < 6 {
-            let s = EventDTO(id: "seed-night", type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: at(0, 10), payload: ["location": "crib"], source: "tap", updatedAt: now)
+            // LULL_OPEN_NIGHT=1: the night is still going (he has not woken since 7:45 PM)
+            let open = ProcessInfo.processInfo.environment["LULL_OPEN_NIGHT"] == "1"
+            let s = EventDTO(id: "seed-night", type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: open ? nil : at(0, 10),
+                             payload: ["location": "crib"], source: "tap", updatedAt: now)
             put(s)
             plan = PlanDTO(rows: [PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil, why: nil, gradient: nil),
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],

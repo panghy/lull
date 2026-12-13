@@ -43,8 +43,9 @@ struct HistoryWeekRow<CalendarContent: View>: View {
                     .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("weekLabel")
                 Spacer()
                 roundButton("chevron.left", label: "Previous week", id: "weekPrev") { move(-1) }
+                let forward = HistoryWeek.canGoForward(selection.weekStart, today: today, calendar: calendar)
                 roundButton("chevron.right", label: "Next week", id: "weekNext") { move(1) }
-                    .disabled(!HistoryWeek.canGoForward(selection.weekStart, today: today, calendar: calendar))
+                    .disabled(!forward).opacity(forward ? 1 : 0.35)
                 roundButton("calendar", label: "Go to a day", id: "weekCalendar") { showCalendar = true }
                     .popover(isPresented: Binding(get: { showCalendar && calendarIsPopover }, set: { showCalendar = $0 }), arrowEdge: .top) {
                         calendarContent().frame(width: 380).presentationCompactAdaptation(.popover)
@@ -117,6 +118,7 @@ struct HistoryWeekRow<CalendarContent: View>: View {
 struct HistoryDayHeading: View {
     let day: Date
     let events: [EventDTO]
+    let plan: PlanDTO?
     let calendar: Calendar
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -129,7 +131,7 @@ struct HistoryDayHeading: View {
             .accessibilityIdentifier("dayTitle")
     }
     private var counts: some View {
-        Text(HistoryDay.counts(events, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1)
+        Text(HistoryDay.counts(events, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1)
             .accessibilityIdentifier("dayCounts")
     }
 }
@@ -237,5 +239,43 @@ struct HistoryCalendar: View {
     private func arrow(_ icon: String, _ label: String, _ id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36) }
             .buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(Theme.text).accessibilityLabel(label).accessibilityIdentifier(id)
+    }
+}
+
+/// A History row, as in the mock: the time, the ring's glyph (bottle, drop, diaper with its marks; a moon for a sleep), the title over
+/// the detail, and a sleep's duration on the right. `title` replaces the event's own (the sleep still going since last evening).
+struct HistoryRow: View {
+    let event: EventDTO
+    let baby: BabyRef
+    let now: Date
+    let calendar: Calendar
+    let palette: RingPalette
+    var title: String?
+    var detail: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(HistoryRowText.time(event, calendar: calendar)).font(Theme.ui(13).monospacedDigit()).foregroundStyle(Theme.textDim)
+                .frame(width: 60, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
+            glyph.frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar)
+                if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.85) }
+            }
+            Spacer(minLength: 4)
+            if let dur = HistoryRowText.duration(event, now: now) {
+                Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if let entry = DayRingModel.Entry(event: event) {
+            RingEntryGlyph(kind: entry.kind, palette: palette, size: 24)
+        } else {
+            Image(systemName: EventText.icon(event)).font(.system(size: 17)).foregroundStyle(Theme.lavender).accessibilityHidden(true)
+        }
     }
 }
