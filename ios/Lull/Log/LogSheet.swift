@@ -222,22 +222,34 @@ struct FeedEntry: View {
     }
 
     private func amountBlock(title: String, value: Binding<Int>, idPrefix: String) -> some View {
+        MlStepper(title: title, text: "\(value.wrappedValue) ml", idPrefix: idPrefix) { value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: $0) }
+    }
+}
+
+/// The bottle's amount: a large readout between − and + buttons that step by 5 ml. The Log sheet and the editor share it.
+struct MlStepper: View {
+    let title: String
+    let text: String
+    let idPrefix: String
+    var step: (Int) -> Void
+    var body: some View {
         VStack(spacing: 8) {
             Text(title).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             HStack(spacing: 16) {
-                stepButton("minus", -1, value, "\(idPrefix).minus")
-                Text("\(value.wrappedValue) ml").font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                button("minus", -1)
+                Text(text).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(minWidth: 150).accessibilityIdentifier("\(idPrefix).value")
-                stepButton("plus", 1, value, "\(idPrefix).plus")
+                button("plus", 1)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private func stepButton(_ icon: String, _ steps: Int, _ value: Binding<Int>, _ id: String) -> some View {
-        Button { value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: steps) } label: {
+    private func button(_ icon: String, _ steps: Int) -> some View {
+        Button { step(steps) } label: {
             Image(systemName: icon).font(.system(size: 22, weight: .bold)).frame(width: 64, height: 64)
                 .background(Circle().fill(Theme.card)).overlay(Circle().stroke(Theme.line)).foregroundStyle(Theme.text)
-        }.buttonStyle(.plain).accessibilityIdentifier(id).accessibilityLabel(steps < 0 ? "Less, 5 millilitres" : "More, 5 millilitres")
+        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)").accessibilityLabel(steps < 0 ? "Less, 5 millilitres" : "More, 5 millilitres")
     }
 }
 

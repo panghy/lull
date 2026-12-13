@@ -917,7 +917,7 @@ final class AppStore {
                     if let stored = r.event, ops(for: id).isEmpty, let c = cached(id) { c.apply(stored); c.localOnly = false }
                     else { cached(id)?.localOnly = false }
                 case .rejected:
-                    dropRejected(opID: b.opID, eventID: id, kind: "put")
+                    dropRejected(opID: b.opID, eventID: id, kind: "put", reason: r.error?.message)
                     needsPlan = true
                 case .unknown:
                     // A result this build does not understand: keep the write, try again later.
@@ -1052,7 +1052,7 @@ final class AppStore {
                     return .done(needsPlan: false)
                 }
                 if Self.isRefusal(e) {
-                    dropRejected(opID: opID, eventID: eventID, kind: "patch")
+                    dropRejected(opID: opID, eventID: eventID, kind: "patch", reason: Self.serverMessage(e))
                     return .done(needsPlan: true)
                 }
                 if Self.isBlocked(e) { lastError = Self.blockedMessage(e) }
@@ -1065,7 +1065,13 @@ final class AppStore {
     }
 
     /// A write the server will never accept: drop it so it does not block the queue, and say so.
-    private func dropRejected(opID: UUID, eventID: String, kind: String) {
+    /// `error.message` of the server's refusal, its own words.
+    static func serverMessage(_ e: APIError) -> String? {
+        if case .server(_, let body) = e { return OnboardingModel.serverMessage(body) }
+        return nil
+    }
+
+    private func dropRejected(opID: UUID, eventID: String, kind: String, reason: String? = nil) {
         if let o = op(withID: opID) { context.delete(o) }
         if let c = cached(eventID), c.localOnly {
             // The server never had it: drop the local copy too, so the cache matches the server.
@@ -1079,7 +1085,8 @@ final class AppStore {
         }
         try? context.save()
         refreshPendingCount(); reloadEvents()
-        lastError = "Lull could not save a change: the server rejected it."
+        // the server's own words when it gave them ("payload.takenMl: must be a number from 0 to 1000")
+        lastError = reason.map { "Lull could not save that change: \($0)" } ?? "Lull could not save a change: the server rejected it."
     }
 
     static func isNotFound(_ e: APIError) -> Bool {

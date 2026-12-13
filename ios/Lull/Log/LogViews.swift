@@ -20,7 +20,8 @@ struct EventEditor: View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error)
-                .safeAreaInset(edge: .bottom) {
+                // a bar, not a bare inset: the form fades out under it (the system's scroll edge effect) on any background
+                .safeAreaBar(edge: .bottom) {
                     Button("Delete", role: .destructive) { confirmDelete = true }
                         .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding()
                         .accessibilityIdentifier("deleteEvent")
@@ -95,6 +96,15 @@ struct LogListView: View {
     private var listPane: some View {
         NavigationStack {
             List {
+                // an edit the server refused says why here too, in the server's words: the editor has closed by then
+                if let err = store.lastError {
+                    Button { store.lastError = nil } label: {
+                        Label(err, systemImage: "exclamationmark.triangle").font(Theme.ui(14)).foregroundStyle(Theme.sand)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain).listRowBackground(Theme.card)
+                    .accessibilityIdentifier("logError").accessibilityHint("Dismiss")
+                }
                 ForEach(sections) { s in
                     SwiftUI.Section {
                         if s.events.isEmpty { Text("Nothing logged").foregroundStyle(Theme.textDim).listRowBackground(Theme.card) }
@@ -152,7 +162,7 @@ struct DecisionDetailView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
             }
