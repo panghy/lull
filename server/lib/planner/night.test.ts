@@ -1319,4 +1319,111 @@ describe("the night, decided at the end of a turn", () => {
     expect(decide({ before: judged, sleeps: nap, now: t("13:40") })).toBe(judged);
     expect(decide({ sleeps: [], now: t("13:01") })).toBe(NONE);
   });
+
+  describe("day_start event (Up for the day)", () => {
+    const dayStartEv = (id: string, at: string): EventRow => ({
+      ...sleep(id, at, null),
+      type: "day_start" as EventRow["type"],
+    });
+
+    it("closes an open night at day_start.startAt even before canWakeFrom or 5:00", () => {
+      const open = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: [] };
+      const rows = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:15", 9), ladder: [] },
+        }),
+      ];
+
+      // Sleep ended at 04:45 together with day_start at 04:45 -> closes at 04:45.
+      const closedWithSleep = decide({
+        before: open,
+        rows,
+        rowsBefore: rows,
+        sleeps: [sleep("s1", t("19:05"), t("04:45", 9))],
+        dayStarts: [dayStartEv("ds1", t("04:45", 9))],
+        now: t("04:45", 9),
+      });
+      expect(closedWithSleep.night).toEqual({ ...open.night, endedAt: t("04:45", 9) });
+
+      // Awake since 04:40, parent taps Up for the day at 05:15 -> closes at 05:15 and stays 05:15.
+      const closedWhileAwake = decide({
+        before: open,
+        rows,
+        rowsBefore: rows,
+        sleeps: [sleep("s1", t("19:05"), t("04:40", 9))],
+        dayStarts: [dayStartEv("ds2", t("05:15", 9))],
+        now: t("05:15", 9),
+      });
+      expect(closedWhileAwake.night).toEqual({ ...open.night, endedAt: t("05:15", 9) });
+
+      // On the next pull, sleep1's earlier endAt (04:40) does NOT overwrite day_start's 05:15.
+      const kept = decide({
+        before: closedWhileAwake,
+        rows,
+        rowsBefore: rows,
+        sleeps: [sleep("s1", t("19:05"), t("04:40", 9))],
+        dayStarts: [dayStartEv("ds2", t("05:15", 9))],
+        now: t("05:20", 9),
+      });
+      expect(kept).toBe(closedWhileAwake);
+    });
+
+    it("follows edits to day_start.startAt and re-opens the night if day_start is deleted before closeAt", () => {
+      const closed = {
+        night: { sleepEventId: "s1", startedAt: t("19:05"), endedAt: t("05:15", 9) },
+        ruledOut: [],
+      };
+      const rows = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:15", 9), ladder: [] },
+        }),
+      ];
+
+      // Edited to 05:00 -> endedAt follows.
+      const edited = decide({
+        before: closed,
+        rows,
+        rowsBefore: rows,
+        sleeps: [sleep("s1", t("19:05"), t("04:40", 9))],
+        dayStarts: [dayStartEv("ds1", t("05:00", 9))],
+        now: t("05:20", 9),
+      });
+      expect(edited.night).toEqual({ sleepEventId: "s1", startedAt: t("19:05"), endedAt: t("05:00", 9) });
+
+      // Deleted before canWakeFrom (06:15) -> night re-opens.
+      const undone = decide({
+        before: edited,
+        rows,
+        rowsBefore: rows,
+        sleeps: [sleep("s1", t("19:05"), t("04:40", 9))],
+        dayStarts: [],
+        now: t("05:22", 9),
+      });
+      expect(undone.night).toEqual({ sleepEventId: "s1", startedAt: t("19:05") });
+    });
+
+    it("does not re-open the night for an early nap starting before 5:00 after day_start", () => {
+      const closed = {
+        night: { sleepEventId: "s1", startedAt: t("19:05"), endedAt: t("04:00", 9) },
+        ruledOut: [],
+      };
+      const sleeps = [sleep("s1", t("19:05"), t("04:00", 9)), sleep("n1", t("04:50", 9))];
+      const dayStarts = [dayStartEv("ds1", t("04:00", 9))];
+
+      const state = decide({
+        before: closed,
+        rows: [planRow("nap-1", "nap", t("04:50", 9)), planRow("bedtime", "bedtime", t("18:30", 9))],
+        rowsBefore: [
+          planRow("nap-1", "nap", t("04:50", 9)),
+          planRow("bedtime", "bedtime", t("18:30", 9)),
+        ],
+        sleeps,
+        dayStarts,
+        now: t("04:55", 9),
+      });
+      expect(state.night).toEqual(closed.night);
+    });
+  });
 });
