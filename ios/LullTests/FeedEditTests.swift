@@ -136,6 +136,39 @@ import SwiftData
         XCTAssertTrue(d.canMarkUnfinished, "offered and refused is a real bottle")
     }
 
+    // MARK: A side without minutes
+
+    /// A breast feed of `length` minutes on `sides`, with no minutes per side (a past feed, another phone).
+    func untimed(_ sides: [String], length: Double = 25) -> EventDTO {
+        let s = now.addingTimeInterval(-min(90))
+        return EventDTO(id: "b0000000-0000-4000-8000-000000000004", type: EventKind.breast, start: s, end: s.addingTimeInterval(min(length)),
+                        payload: ["sides": .array(sides.map { .string($0) })], updatedAt: s)
+    }
+
+    func testAddingMinutesToAnUntimedSideStartsFromWhatIsLeftOfTheFeed() {
+        var d = EventDraft(event: untimed(["left"]))
+        XCTAssertNil(d.sideMinutes["left"])
+        XCTAssertEqual(d.suggestedMinutes("left"), 25, "one side: the whole feed")
+        d.addMinutes("left")
+        XCTAssertEqual(d.sideMinutes["left"], 25)
+
+        var both = EventDraft(event: untimed(["left", "right"]))
+        both.addMinutes("right")
+        XCTAssertEqual(both.sideMinutes["right"], 25)
+        XCTAssertEqual(both.suggestedMinutes("left"), 1, "nothing left of the feed: one minute")
+        both.stepMinutes("right", by: -10)
+        XCTAssertEqual(both.suggestedMinutes("left"), 10, "what the other side leaves")
+    }
+
+    func testSteppingASideToZeroMakesItUntimedAgain() {
+        var d = EventDraft(event: untimed(["left"], length: 2))
+        d.addMinutes("left")
+        XCTAssertEqual(d.sideMinutes["left"], 2)
+        d.stepMinutes("left", by: -1); d.stepMinutes("left", by: -1)
+        XCTAssertNil(d.sideMinutes["left"], "back to Not timed")
+        XCTAssertNil(d.event(id: untimed(["left"]).id).payload["sideSeconds"], "and none is saved")
+    }
+
     func testOneSideDropsTheOtherSidesMinutes() {
         var d = EventDraft(event: breast())
         d.side = "left"

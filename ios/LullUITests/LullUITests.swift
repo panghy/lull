@@ -111,9 +111,15 @@ final class LullUITests: XCTestCase {
         breast.tap()
         app.segmentedControls["side"].buttons["Both"].tap()
         app.segmentedControls["endedOn"].buttons["Left"].tap()
-        for _ in 0..<6 { tap(app, "minutes.right.plus") }
-        for _ in 0..<8 { tap(app, "minutes.left.plus") }
-        XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Feeding 14 min"), app.staticTexts["feedSummary"].label)
+        // a past feed has no minutes per side: each says so, and Add minutes starts from what the 20 minute feed leaves
+        XCTAssertEqual(app.staticTexts["minutes.right.value"].label, "Not timed")
+        XCTAssertFalse(app.buttons["minutes.right.minus"].exists, "no stepper on a side without minutes")
+        tap(app, "minutes.right.add")
+        XCTAssertEqual(app.staticTexts["minutes.right.value"].label, "20 min")
+        for _ in 0..<14 { tap(app, "minutes.right.minus") }
+        tap(app, "minutes.left.add")
+        XCTAssertEqual(app.staticTexts["minutes.left.value"].label, "14 min", "the 14 minutes the right side leaves")
+        XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Feeding 20 min"), app.staticTexts["feedSummary"].label)
         // the time card is under the Delete bar now: the form shows through the bar's fade, so XCUITest would call it hittable and
         // tap Delete; scroll it up first, as a person would
         app.swipeUp()
