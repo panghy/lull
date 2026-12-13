@@ -1869,7 +1869,10 @@ final class LullUITests: XCTestCase {
         let firstText = card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|")
         // a slow drag, like a thumb (a flick would also turn the page)
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)))
-        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the page stays on the ring")
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 5))
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(ring.frame.minX >= -1 && ring.frame.maxX <= screen.width + 1, "the page stays on the ring: \(ring.frame)")
         XCTAssertFalse(app.descendants(matching: .any)["todayTimeline"].firstMatch.isHittable, "not the feed page")
         let nowCard = app.descendants(matching: .any)["questionCard"].firstMatch
         let nowText = nowCard.exists ? nowCard.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") : ""

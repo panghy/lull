@@ -657,9 +657,12 @@ struct QuestionCard: View {
         }
         .padding(14).background(RoundedRectangle(cornerRadius: 18).fill(Theme.lavenderSolid))
         .offset(x: drag)
-        .highPriorityGesture(DragGesture(minimumDistance: 20)
-            .onChanged { drag = $0.translation.width }
-            .onEnded { v in if abs(v.translation.width) > 100 { answer(option: nil) }; withAnimation { drag = 0 } })
+        // A horizontal drag on the card skips the question. It is a UIKit pan the pager's own pan waits for, so inside the Home pager the
+        // drag is the card's and never turns the page (a SwiftUI gesture, even a high priority one, only sometimes won against it).
+        .background(CardSwipe(onChanged: { drag = $0 }, onEnded: { w in
+            if abs(w) > 100 { answer(option: nil) }
+            withAnimation { drag = 0 }
+        }))
         .accessibilityElement(children: .contain).accessibilityIdentifier("questionCard")
     }
 
@@ -668,5 +671,79 @@ struct QuestionCard: View {
         Haptics.tap()
         answers.append(QuestionAnswer(itemId: question.items[index].id, option: option, text: nil, skipped: option == nil))
         if answers.count == question.items.count { onDone(answers) }
+    }
+}
+
+/// A horizontal pan on the view it backs (the question card). Every horizontal scroll view above it waits for this pan to fail, so a
+/// horizontal drag that starts on the card is the card's; a vertical one fails it at once and scrolls as usual.
+struct CardSwipe: UIViewRepresentable {
+    var onChanged: (CGFloat) -> Void
+    var onEnded: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
+        context.coordinator.anchor = v
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {
+        context.coordinator.onChanged = onChanged; context.coordinator.onEnded = onEnded
+        DispatchQueue.main.async { context.coordinator.attachIfNeeded() }
+    }
+    static func dismantleUIView(_ v: UIView, coordinator: Coordinator) { coordinator.detach() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        weak var anchor: UIView?
+        var onChanged: (CGFloat) -> Void = { _ in }
+        var onEnded: (CGFloat) -> Void = { _ in }
+        private var pan: UIPanGestureRecognizer?
+        private weak var host: UIScrollView?
+
+        func attachIfNeeded() {
+            guard pan == nil, let anchor, anchor.window != nil else { return }
+            // the horizontal scroll views above the card (the Home pager); the first one that scrolls sideways hosts the pan
+            var view = anchor.superview
+            var found: UIScrollView?
+            while let v = view {
+                if let s = v as? UIScrollView, s.contentSize.width > s.bounds.width + 1 { found = s; break }
+                view = v.superview
+            }
+            guard let scroll = found else { return }
+            let p = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            p.delegate = self
+            scroll.addGestureRecognizer(p)
+            scroll.panGestureRecognizer.require(toFail: p)
+            pan = p; host = scroll
+        }
+
+        func detach() {
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+            pan = nil
+        }
+
+        @objc private func handle(_ g: UIPanGestureRecognizer) {
+            let x = g.translation(in: g.view).x
+            switch g.state {
+            case .changed: onChanged(x)
+            case .ended, .cancelled, .failed: onEnded(g.state == .ended ? x : 0)
+            default: break
+            }
+        }
+
+        // only a touch that starts on the card, and only a horizontal move
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let p = g as? UIPanGestureRecognizer, let anchor else { return false }
+            let v = p.velocity(in: p.view)
+            guard abs(v.x) > abs(v.y) else { return false }
+            let start = p.location(in: anchor)
+            return anchor.bounds.insetBy(dx: -4, dy: -4).contains(start) || startedOnAnchor
+        }
+        private var startedOnAnchor = false
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let anchor else { return false }
+            startedOnAnchor = anchor.bounds.contains(touch.location(in: anchor))
+            return startedOnAnchor
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
     }
 }
