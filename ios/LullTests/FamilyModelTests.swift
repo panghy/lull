@@ -46,20 +46,69 @@ import XCTest
         let b = await f.invitationToShow()
         XCTAssertNotNil(a); XCTAssertEqual(a, b, "the same pending invite, not a new one")
         XCTAssertEqual(f.pendingInvite, a)
+        XCTAssertEqual(f.pendingExpiry, a?.expiresAt)
     }
 
     func testThePendingInviteSurvivesARestartAndAnExpiredOneIsReplaced() async throws {
         let (f, api) = make(); await f.load()
         let a = await f.invitationToShow()
         let (g, _) = make(api); await g.load()
-        XCTAssertEqual(g.pendingInvite, a, "kept across a restart")
+        XCTAssertTrue(g.hasPending, "the waiting invite is remembered across a restart")
+        XCTAssertEqual(g.pendingExpiry, a?.expiresAt)
+        XCTAssertNil(g.pendingInvite, "but not its token: that is only in memory")
         api.advance(by: 86_400 + 5)
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
         let later = FamilyModel(api: api, defaults: defaults, clock: { [t0] in t0.addingTimeInterval(86_405) }, calendar: cal)
         await later.load()
-        XCTAssertNil(later.pendingInvite, "expired")
+        XCTAssertFalse(later.hasPending, "expired")
         let b = await later.invitationToShow()
         XCTAssertNotEqual(a, b)
+    }
+
+    func testAfterARestartAFreshInviteReplacesTheOneWhoseTokenWasNotKept() async throws {
+        let (f, api) = make(); await f.load()
+        let a0 = await f.invitationToShow(); let a = try XCTUnwrap(a0)
+        let (g, _) = make(api); await g.load()
+        let b0 = await g.invitationToShow(); let b = try XCTUnwrap(b0)
+        XCTAssertNotEqual(a.token, b.token)
+        do { _ = try await api.previewInvite(token: a.token); XCTFail("the old invite was cancelled") } catch let e as APIError { XCTAssertEqual(e.code, "invite_not_found") }
+        XCTAssertEqual(g.pendingInvite, b)
+    }
+
+    // MARK: Nothing of one account stays for the next
+
+    func testNoInviteTokenOrUrlIsWrittenToTheDefaults() async throws {
+        let (f, _) = make(); await f.load()
+        let inv0 = await f.invitationToShow(); let inv = try XCTUnwrap(inv0)
+        let stored = String(data: defaults.data(forKey: "family.pendingInvite") ?? Data(), encoding: .utf8) ?? ""
+        let all = stored + String(describing: defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("family.") })
+        XCTAssertFalse(all.contains(inv.token), "the token is a live credential")
+        XCTAssertFalse(all.contains(inv.url.absoluteString))
+        XCTAssertTrue(all.contains(inv.id), "the id stays, for Cancel")
+    }
+
+    func testSigningOutClearsTheInviteTheMembersAndTheNotices() async throws {
+        let (f, api) = make(); await f.load()
+        _ = await f.invitationToShow()
+        api.simulateJoin(name: "Sam"); await f.load()
+        XCTAssertNotNil(f.joinNotice)
+        f.reset()
+        XCTAssertNil(f.pendingInvite); XCTAssertFalse(f.hasPending); XCTAssertNil(f.account); XCTAssertNil(f.joinNotice)
+        XCTAssertTrue(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("family.") }.isEmpty, "no key is left")
+        let (g, _) = make(api); XCTAssertFalse(g.hasPending, "the next person to sign in starts clean")
+    }
+
+    func testStateOfAnotherAccountIsDroppedAtTheFirstLoad() async throws {
+        defaults.set("m-someone-else", forKey: "family.account")
+        defaults.set(["m-someone-else", "m-x"], forKey: "family.knownMembers")
+        defaults.set(["m-x"], forKey: "family.noticeSeen")
+        let stub = #"{"id":"inv-old","expiresAt":"2027-01-16T08:00:00Z"}"#
+        defaults.set(Data(stub.utf8), forKey: "family.pendingInvite")
+        let (f, _) = make(); await f.load()
+        XCTAssertFalse(f.hasPending)
+        XCTAssertNil(f.joinNotice)
+        XCTAssertEqual(defaults.string(forKey: "family.account"), "m-me")
+        XCTAssertEqual(Set(defaults.stringArray(forKey: "family.knownMembers") ?? []), ["m-me"])
     }
 
     func testCancellingThePendingInviteEndsItAtOnce() async throws {

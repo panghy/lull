@@ -213,6 +213,7 @@ final class AppEnvironment {
     }
 
     private func afterSignOut() {
+        family.reset()
         nudges.clear()
         prepare.clear()
         registrar.reset()

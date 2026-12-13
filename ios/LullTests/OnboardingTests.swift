@@ -147,6 +147,34 @@ import SwiftData
         XCTAssertFalse(store.onboardingPending, "a second phone of the same family goes straight to Home")
     }
 
+    func testSigningInToJoinSkipsOnboardingUntilTheJoinIsAbandoned() throws {
+        let unnamed = BabyDTO(id: "b", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [])
+        let (store, _, _) = try makeStore()
+        store.afterSignIn(baby: unnamed, joining: true)
+        XCTAssertFalse(store.onboardingPending, "someone who signs in to join has no baby to set up")
+        store.startOnboardingAfterAbandonedJoin()
+        XCTAssertTrue(store.onboardingPending, "nothing was joined: the first-run setup takes over")
+    }
+
+    func testAnAbandonedJoinStartsOnboardingEvenWhenTheNewBabyWasAlreadyLoaded() throws {
+        let unnamed = BabyDTO(id: "b", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [])
+        let (store, _, _) = try makeStore()
+        store.afterSignIn(baby: unnamed, joining: true)
+        store.applyBabies([unnamed])   // a refresh already loaded the new account's empty baby
+        XCTAssertFalse(store.babies.isEmpty)
+        store.startOnboardingAfterAbandonedJoin()
+        XCTAssertTrue(store.onboardingPending)
+    }
+
+    func testAnAccountWithANamedBabyIsNotSentToOnboardingByAnAbandonedJoin() throws {
+        let named = BabyDTO(id: "b", name: "Mika", birthDate: "2026-10-01", dueDate: nil, feedingTypes: ["breast"])
+        let (store, _, _) = try makeStore()
+        store.afterSignIn(baby: named, joining: true)
+        store.applyBabies([named])
+        store.startOnboardingAfterAbandonedJoin()
+        XCTAssertFalse(store.onboardingPending, "an existing account that scanned and cancelled keeps its Home")
+    }
+
     func testPendingSurvivesARelaunchAndSignOutClearsIt() throws {
         let (store, _, _) = try makeStore()
         store.afterSignIn(baby: BabyDTO(id: "b", name: nil, birthDate: nil, dueDate: nil, feedingTypes: []))

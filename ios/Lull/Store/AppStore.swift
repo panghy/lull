@@ -1553,7 +1553,10 @@ final class AppStore {
     }
 
     /// The account made while joining never joined: it has no baby, so the first-run setup takes over.
-    func startOnboardingAfterAbandonedJoin() { if babies.isEmpty { setOnboardingPending(true) } }
+    func startOnboardingAfterAbandonedJoin() {
+        // The rule of the sign-in: an account whose babies are all unnamed is new. A refresh may already have loaded its empty baby.
+        if babies.allSatisfy({ $0.name == nil }) && baby?.name == nil { setOnboardingPending(true) }
+    }
 
     /// Joined: the family's babies are this phone's, and there is nothing to set up.
     func finishJoining(babies list: [BabyDTO]) {

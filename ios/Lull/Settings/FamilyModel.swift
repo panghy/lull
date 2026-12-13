@@ -18,7 +18,13 @@ final class FamilyModel {
     enum LeaveOutcome: Equatable { case left, needsOwner(MemberDTO), failed }
 
     private(set) var account: AccountDTO?
+    /// The invite this phone made, with its token and link. Only in memory: it is a live credential, so it is never written to disk.
     private(set) var pendingInvite: InviteDTO?
+    /// What is remembered of it across a restart: the id (for Cancel) and when it ends.
+    struct PendingStub: Codable, Equatable { var id: String; var expiresAt: Date }
+    private var stub: PendingStub?
+    var hasPending: Bool { pendingExpiry != nil }
+    var pendingExpiry: Date? { pendingInvite?.expiresAt ?? stub?.expiresAt }
     var errorMessage: String?
     private(set) var joinNotice: Notice?
     /// The names of the babies, for "Can see and log for …" (set by the app).
@@ -33,7 +39,7 @@ final class FamilyModel {
 
     init(api: APIClient, defaults: UserDefaults = .standard, clock: @escaping () -> Date = { Date() }, calendar: Calendar = .current) {
         self.api = api; self.defaults = defaults; self.clock = clock; self.calendar = calendar
-        pendingInvite = Self.loadPending(defaults, now: clock())
+        stub = Self.loadPending(defaults, now: clock())
     }
 
     // MARK: Roles
@@ -54,7 +60,7 @@ final class FamilyModel {
 
     // MARK: Loading and the joined notice
 
-    private static let knownKey = "family.knownMembers", seenKey = "family.noticeSeen", pendingKey = "family.pendingInvite"
+    private static let knownKey = "family.knownMembers", seenKey = "family.noticeSeen", pendingKey = "family.pendingInvite", accountKey = "family.account"
 
     func load() async {
         do {
@@ -63,7 +69,19 @@ final class FamilyModel {
         } catch { /* offline: keep what is shown */ }
     }
 
+    /// Signed out, left the family or deleted the account: nothing of this account stays for the next one on this phone.
+    func reset() {
+        for k in [Self.knownKey, Self.seenKey, Self.pendingKey, Self.accountKey] { defaults.removeObject(forKey: k) }
+        account = nil; pendingInvite = nil; stub = nil; joinNotice = nil; noticeIDs = []; errorMessage = nil
+    }
+
     private func apply(_ a: AccountDTO) {
+        // What is kept belongs to one account: another account's invite, members and notices are dropped first.
+        if defaults.string(forKey: Self.accountKey) != a.member.id {
+            for k in [Self.knownKey, Self.seenKey, Self.pendingKey] { defaults.removeObject(forKey: k) }
+            pendingInvite = nil; stub = nil
+            defaults.set(a.member.id, forKey: Self.accountKey)
+        }
         let before = account
         account = a
         let ids = Set(a.members.map(\.id))
@@ -71,14 +89,14 @@ final class FamilyModel {
             let fresh = a.members.filter { !known.contains($0.id) && $0.id != a.member.id }
             if !fresh.isEmpty {
                 // someone joined: the invite is used, and the owner is told once
-                if pendingInvite != nil { setPending(nil) }
+                if hasPending { setPending(nil) }
                 notice(for: fresh)
             }
         }
         defaults.set(Array(ids), forKey: Self.knownKey)
         if before != nil, before?.members != a.members { onChanged() }
-        if let p = pendingInvite, p.expiresAt <= clock() { setPending(nil) }
-        if !isOwner, pendingInvite != nil { setPending(nil) }
+        if let e = pendingExpiry, e <= clock() { setPending(nil) }
+        if !isOwner, hasPending { setPending(nil) }
     }
 
     private func notice(for fresh: [MemberDTO]) {
@@ -113,6 +131,8 @@ final class FamilyModel {
         errorMessage = nil
         if let p = pendingInvite, p.expiresAt > clock() { return p }
         guard canAddCaregiver else { errorMessage = "Only an owner can do that."; return nil }
+        // An invite from before a restart has no token here: it is cancelled and a new one made.
+        if let old = stub, old.expiresAt > clock() { try? await api.cancelInvite(id: old.id); setPending(nil) }
         do {
             let inv = try await api.createInvite()
             setPending(inv)
@@ -121,9 +141,9 @@ final class FamilyModel {
     }
 
     func cancelPending() async {
-        guard let p = pendingInvite else { return }
+        guard let id = pendingInvite?.id ?? stub?.id else { return }
         errorMessage = nil
-        do { try await api.cancelInvite(id: p.id); setPending(nil) }
+        do { try await api.cancelInvite(id: id); setPending(nil) }
         catch let e as APIError where e.code == "invite_used" { setPending(nil); await load() }
         catch let e as APIError where e.code == "not_found" { setPending(nil) }
         catch { report(error) }
@@ -186,11 +206,12 @@ final class FamilyModel {
 
     private func setPending(_ inv: InviteDTO?) {
         pendingInvite = inv
-        if let inv, let data = try? LullJSON.encoder.encode(inv) { defaults.set(data, forKey: Self.pendingKey) } else { defaults.removeObject(forKey: Self.pendingKey) }
+        stub = inv.map { PendingStub(id: $0.id, expiresAt: $0.expiresAt) }
+        if let stub, let data = try? LullJSON.encoder.encode(stub) { defaults.set(data, forKey: Self.pendingKey) } else { defaults.removeObject(forKey: Self.pendingKey) }
     }
-    private static func loadPending(_ d: UserDefaults, now: Date) -> InviteDTO? {
-        guard let data = d.data(forKey: pendingKey), let inv = try? LullJSON.decoder.decode(InviteDTO.self, from: data), inv.expiresAt > now else { return nil }
-        return inv
+    private static func loadPending(_ d: UserDefaults, now: Date) -> PendingStub? {
+        guard let data = d.data(forKey: pendingKey), let s = try? LullJSON.decoder.decode(PendingStub.self, from: data), s.expiresAt > now else { return nil }
+        return s
     }
 
     private func report(_ error: Error) {

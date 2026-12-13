@@ -36,13 +36,13 @@ struct CaregiversSection: View {
     var body: some View {
         Section {
             ForEach(family.rows) { r in row(r) }
-            if let p = family.pendingInvite, family.isOwner {
+            if let expiry = family.pendingExpiry, family.isOwner {
                 HStack(spacing: 12) {
                     Image(systemName: "questionmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.textDim)
                         .frame(width: 36, height: 36).background(Circle().fill(Theme.cardHi)).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Invite pending").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-                        Text(family.expiryText(p.expiresAt)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("pendingExpiry")
+                        Text(family.expiryText(expiry)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("pendingExpiry")
                     }
                     Spacer(minLength: 8)
                     Button("Cancel") { Task { await family.cancelPending() } }.foregroundStyle(Theme.coral).buttonStyle(.borderless)
