@@ -357,25 +357,6 @@ enum PlanShift {
     }
 }
 
-enum LadderPicker {
-    /// The cached ladder step for the current elapsed time. Last matching step wins, so ranges can overlap.
-    static func step(ladder: [LadderStep], elapsedMin: Int) -> LadderStep? {
-        ladder.sorted { $0.fromMin < $1.fromMin }
-            .last(where: { elapsedMin >= $0.fromMin && ($0.toMin == nil || elapsedMin <= $0.toMin!) })
-    }
-
-    static func text(step: LadderStep, elapsedMin: Int, level: String?) -> String {
-        let lead = "\(elapsedMin) min in."
-        let steps = step.steps.joined(separator: ", ")
-        switch step.effort {
-        case "real": return "\(lead) Worth a real try\(step.limitMin.map { " for \($0) min" } ?? ""): \(steps)."
-        case "light": return "\(lead) A light try\(step.limitMin.map { ", \($0) min" } ?? ""): \(steps)."
-        case "minimal": return "\(lead) A quick \(steps) at most. \(step.then)"
-        default: return "\(lead) \(step.then)"
-        }
-    }
-}
-
 enum EventText {
     static func title(_ e: EventDTO, baby: BabyRef = .they) -> String {
         switch e.type {
@@ -448,14 +429,3 @@ enum EventText {
     }
 }
 
-extension AppStore {
-    /// The stir card, from the cached ladder, so it shows at once with no model call.
-    func stirCard(home h: HomeModel, now: Date) -> String? {
-        guard let s = h.openSleep, let ladder = h.sleepRow?.gradient?.ladder, !ladder.isEmpty else { return nil }
-        let stirs = events.filter { $0.type == EventKind.stir && $0.start >= s.start }.sorted { $0.start < $1.start }
-        guard let last = stirs.last else { return nil }
-        let elapsed = max(0, Int(last.start.timeIntervalSince(s.start) / 60))
-        guard let step = LadderPicker.step(ladder: ladder, elapsedMin: elapsed) else { return nil }
-        return LadderPicker.text(step: step, elapsedMin: elapsed, level: last.text("level"))
-    }
-}

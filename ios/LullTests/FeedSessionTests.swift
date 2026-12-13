@@ -401,6 +401,25 @@ import SwiftData
         XCTAssertNotNil(store.event(id: sleep.id), "only the stir")
     }
 
+    func testAStirsTimeIsHeldBetweenTheSleepsStartAndNow() {
+        let now = clockNow!, start = now.addingTimeInterval(-minutes(40))
+        XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(-minutes(10)), sleepStart: start, now: now), now.addingTimeInterval(-minutes(10)))
+        XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(-minutes(60)), sleepStart: start, now: now), start, "not before he fell asleep")
+        XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(minutes(5)), sleepStart: start, now: now), now, "not in the future")
+        XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(-minutes(60)), sleepStart: nil, now: now), now.addingTimeInterval(-minutes(60)))
+    }
+
+    func testAStirLogsAtThePickedPastTimeWithinTheSleep() throws {
+        let (store, _, _) = try makeStore()
+        let sleep = store.logSleep(start: clockNow.addingTimeInterval(-minutes(40)), end: nil, location: "crib")
+        let five = store.logStir(sleepID: sleep.id, at: clockNow.addingTimeInterval(-minutes(5)))
+        XCTAssertEqual(five.start, clockNow.addingTimeInterval(-minutes(5)))
+        let early = store.logStir(sleepID: sleep.id, at: clockNow.addingTimeInterval(-minutes(90)))
+        XCTAssertEqual(early.start, sleep.start, "held at the sleep's start")
+        let later = store.logStir(sleepID: sleep.id, at: clockNow.addingTimeInterval(minutes(3)))
+        XCTAssertEqual(later.start, clockNow)
+    }
+
     func testTheSavedLineGoesAfterAWhile() throws {
         let (store, _, _) = try makeStore()
         store.logDiaper(kind: "wet", at: clockNow)

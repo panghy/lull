@@ -36,14 +36,35 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["logRow.diaper"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testStirShowsCachedLadderStep() {
+    /// After a stir Home shows the model's own line, not a fixed ladder text written by the app.
+    @MainActor func testAStirShowsTheModelsLineNotALadder() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "btn.stirring")
         tap(app, "stir.log")
-        let card = app.staticTexts["stirCard"]
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.label.contains("min in."))
+        let line = app.staticTexts["statusCard"]
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        let deadline = Date().addingTimeInterval(8)
+        while !line.label.contains("normal") && Date() < deadline { usleep(200_000) }
+        XCTAssertEqual(line.label, "A short stir mid-nap is normal. Give him a few minutes to settle.")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'min in.'")).firstMatch.exists, "no ladder text")
+    }
+
+    /// Stirring opens the same modal as Feeding, Awake and Asleep, with the time control: −5 then Log records a stir 5 minutes ago.
+    @MainActor func testStirringCanBeLoggedAtAPastTime() {
+        let app = launch()   // 2:10 pm
+        tap(app, "btn.asleep")
+        tap(app, "start.minus5"); tap(app, "start.minus5")   // asleep since 2:00
+        tap(app, "confirm.asleep")
+        tap(app, "btn.stirring")
+        XCTAssertTrue(app.navigationBars["Stirring"].waitForExistence(timeout: 5), "a modal with a title, as the others")
+        XCTAssertTrue(app.buttons["stir.cancel"].exists)
+        tap(app, "start.minus5")
+        tap(app, "stir.log")
+        tap(app, "tab.history")
+        let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("2:05 pm"), row.label)
     }
 
     /// Stirring opens a card first: details, then Log stirring. Cancel logs nothing; the Log row says the details in plain words.
@@ -55,7 +76,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5))
         tap(app, "stirDetail.crying")
         tap(app, "stir.cancel")
-        XCTAssertFalse(app.staticTexts["stirCard"].waitForExistence(timeout: 2), "Cancel logs nothing")
+        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2), "Cancel logs nothing")
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
         tap(app, "btn.stirring")
         XCTAssertTrue(app.buttons["stirDetail.crying"].waitForExistence(timeout: 5))
@@ -63,7 +84,7 @@ final class LullUITests: XCTestCase {
         tap(app, "stirDetail.crying"); tap(app, "stirDetail.eyes_open")
         XCTAssertTrue(app.buttons["stirDetail.crying"].isSelected)
         tap(app, "stir.log")
-        XCTAssertTrue(app.staticTexts["stirCard"].waitForExistence(timeout: 5), "the stir is logged and the ladder step shows")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5), "the stir is logged")
         tap(app, "tab.history")
         let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))

@@ -90,26 +90,19 @@ final class LullTests: XCTestCase {
         XCTAssertEqual(store.pendingCount, 0)
     }
 
-    // MARK: Stir ladder
+    // MARK: After a stir
 
-    @MainActor func testLadderPicksStepByElapsed() {
-        let l = MockAPIClient.ladder
-        XCTAssertEqual(LadderPicker.step(ladder: l, elapsedMin: 5)?.effort, "minimal")
-        XCTAssertEqual(LadderPicker.step(ladder: l, elapsedMin: 35)?.effort, "real")
-        XCTAssertEqual(LadderPicker.step(ladder: l, elapsedMin: 60)?.effort, "light")
-        XCTAssertEqual(LadderPicker.step(ladder: l, elapsedMin: 95)?.effort, "none")
-    }
-
-    @MainActor func testStirCardShowsAtOnceFromCache() async throws {
+    /// The app writes no advice of its own after a stir (the old fixed ladder text): Home shows the model's line once the plan comes back.
+    @MainActor func testAStirShowsTheModelsLineAndNoLadderText() async throws {
         let (store, _) = try makeStore()
         await store.refresh()
         let napStart = date(2026, 12, 8, 15, 45)
         clockNow = napStart.addingTimeInterval(35 * 60)
-        store.log(EventKind.sleep, start: napStart)
-        store.log(EventKind.stir, start: clockNow, payload: ["level": "stirring"])
-        let card = store.stirCard(home: store.home, now: clockNow)
-        XCTAssertNotNil(card)
-        XCTAssertTrue(card!.hasPrefix("35 min in. Worth a real try"), card ?? "")
+        let sleep = store.logSleep(start: napStart, end: nil, location: "crib")
+        store.logStir(sleepID: sleep.id)
+        await store.flush()
+        XCTAssertEqual(store.statusLine, MockAPIClient.stirLine, "the model's own line")
+        XCTAssertFalse((store.statusLine ?? "").contains("min in."), "no ladder text")
     }
 
     // MARK: Offline queue

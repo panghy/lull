@@ -70,8 +70,8 @@ struct HomeView: View {
                 }
             }
         }
-        // on the iPhone the Stirring card and the ring's cards are sheets; on the iPad they are popovers (see `popover`)
-        .sheet(item: Binding(get: { RingPopover.usesPopover(mode) ? nil : stirCard }, set: { stirCard = $0 })) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
+        // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
+        .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
         }
@@ -363,9 +363,6 @@ struct HomeView: View {
 
     @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool) -> some View {
         pronounCard
-        if let c = store.stirCard(home: h, now: now) {
-            StirCardView(text: c).transition(.opacity)
-        }
         if let d = store.doctorNotice {
             DoctorLine(text: d.text) { store.dismissDoctorNotice() }
         }
@@ -429,9 +426,6 @@ struct HomeView: View {
                     GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
                 case .asleep, .stirring:
                     GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
-                        .popover(item: Binding(get: { RingPopover.usesPopover(mode) ? stirCard : nil }, set: { stirCard = $0 }), arrowEdge: .bottom) { c in
-                            StirDetailsSheet(store: store, sleepID: c.sleepID).frame(minWidth: 380, idealWidth: 420, minHeight: 360).presentationCompactAdaptation(.sheet)
-                        }
                     GlassActionButton(title: "Awake", action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") { Haptics.tap(); openAwake() }
                 }
             }
@@ -515,17 +509,6 @@ struct UpcomingSheet: View {
     }
     private func label(_ r: PlanRow) -> String {
         switch r.kind { case PlanKind.nap: "Nap"; case PlanKind.bedtime: "Bedtime"; case PlanKind.dreamFeed: "Dream feed"; default: r.kind.capitalized }
-    }
-}
-
-struct StirCardView: View {
-    let text: String
-    var body: some View {
-        Text(text).font(Theme.ui(16)).foregroundStyle(Theme.text)
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.cardHi))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.lavender.opacity(0.5)))
-            .accessibilityIdentifier("stirCard")
     }
 }
 

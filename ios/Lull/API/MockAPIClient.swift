@@ -151,19 +151,15 @@ final class MockAPIClient: APIClient {
         return calendar.date(bySettingHour: h, minute: m, second: 0, of: d)!
     }
 
-    static let ladder: [LadderStep] = [
-        LadderStep(fromMin: 0, toMin: 29, effort: "minimal", steps: ["pause"], limitMin: 2, then: "Wait 1 to 2 min before doing anything."),
-        LadderStep(fromMin: 30, toMin: 50, effort: "real", steps: ["pause", "pacifier", "hand on chest", "shush"], limitMin: 15, then: "Get him up. Next wake window about 60 to 75 min."),
-        LadderStep(fromMin: 51, toMin: 80, effort: "light", steps: ["pacifier", "hand", "shush"], limitMin: 10, then: "Accept it. Next wake window about 75 min."),
-        LadderStep(fromMin: 81, toMin: nil, effort: "none", steps: [], limitMin: nil, then: "Nothing to fix. Full nap."),
-    ]
+    /// What the planner says after a stir, in the mock.
+    static let stirLine = "A short stir mid-nap is normal. Give him a few minutes to settle."
 
     func napRow(id: String, likely: Date, kind: String = PlanKind.nap) -> PlanRow {
         let m: (Int) -> Date = { likely.addingTimeInterval(Double($0) * 60) }
         return PlanRow(id: id, kind: kind, earliest: m(-20), likely: likely, latest: m(20), hardLimit: m(15),
                        why: "Wake window about 2 h 15 for this age.",
                        gradient: Gradient(cueFrom: m(-25), idealDown: m(-10), mustDownBy: m(15), canWakeFrom: m(40),
-                                          shouldWakeBy: m(95), mustWakeBy: m(110), ladder: Self.ladder))
+                                          shouldWakeBy: m(95), mustWakeBy: m(110)))
     }
 
     /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.
@@ -318,6 +314,8 @@ final class MockAPIClient: APIClient {
         if events.contains(where: { $0.type == EventKind.cue && $0.payload["kind"] == "yawning" }) {
             line = "Yawning is a sleepy cue. I moved his nap up to around 1:40."
         }
+        // the planner's own words after a stir (the app writes none)
+        if events.contains(where: { $0.type == EventKind.stir }) { line = Self.stirLine }
         return PushResponse(results: results, update: servesPlan ? update(line: line) : nil)
     }
 

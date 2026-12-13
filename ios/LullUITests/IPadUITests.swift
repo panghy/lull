@@ -398,4 +398,29 @@ final class IPadUITests: XCTestCase {
         }
         XCUIDevice.shared.orientation = .portrait
     }
+
+    /// Stirring is a form sheet on the iPad, the same as the other buttons: nothing is cropped, in either orientation.
+    @MainActor func testStirringIsANotCroppedModalInBothOrientations() throws {
+        for o in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = o
+            let app = try launch()
+            app.buttons["btn.asleep"].tap(); app.buttons["confirm.asleep"].tap()
+            let stirring = app.buttons["btn.stirring"]
+            XCTAssertTrue(stirring.waitForExistence(timeout: 8))
+            let deadline = Date().addingTimeInterval(16)
+            while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
+            stirring.tap()
+            XCTAssertTrue(app.navigationBars["Stirring"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.popovers.firstMatch.exists, "not a popover")
+            let window = app.windows.firstMatch.frame
+            for id in ["stir.cancel", "start.minus5", "stirDetail.crying", "stirDetail.hungry_cues", "stir.log"] {
+                let e = app.buttons[id].firstMatch
+                XCTAssertTrue(e.exists, id)
+                XCTAssertTrue(window.contains(e.frame), "\(id) is on screen (\(o.rawValue)): \(e.frame)")
+                XCTAssertTrue(e.isHittable, id)
+            }
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
 }
