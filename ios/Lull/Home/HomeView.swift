@@ -183,7 +183,7 @@ struct HomeView: View {
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions)
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge)
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)

@@ -91,6 +91,52 @@ import SwiftData
         XCTAssertEqual(predictions(ev + [bottle("b2", t(14, 22))], now: t(14, 25), plan: p).map(\.id), [])
     }
 
+    // MARK: What the plan knew: the write, not the feed's start
+
+    func duePlan(logRev: Int? = nil) -> PlanDTO {
+        var p = plan(feeds: [feedRow("feed-1", t(14, 5), t(14, 20), t(14, 35), method: "bottle", dueNow: true)]); p.createdAt = t(14); p.logRev = logRev
+        return p
+    }
+    func written(_ id: String, start: Date, at write: Date) -> EventDTO {
+        EventDTO(id: id, type: EventKind.bottle, start: start, end: start, payload: ["takenMl": 120], updatedAt: write)
+    }
+    func list(_ ev: [EventDTO], now: Date, plan p: PlanDTO, knowledge k: FeedKnowledge = FeedKnowledge()) -> [FeedPrediction] {
+        FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now, knowledge: k)
+    }
+
+    func testABackdatedBottleWrittenAfterThePlanSupersedesItsDueFeed() {
+        // the plan made at 2:00 has the 2:20 feed due; at 2:24 the parent logs a bottle given at 1:50
+        let ev = napped() + [written("late-log", start: t(13, 50), at: t(14, 24))]
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan()).map(\.id), [], "no Feed now: the plan never saw that bottle")
+        // the planner-knew case stays: a 1:40 bottle written at 1:41, before the plan
+        XCTAssertEqual(list(napped() + [written("known", start: t(13, 40), at: t(13, 41))], now: t(14, 25), plan: duePlan()).map(\.isDueNow), [true])
+    }
+
+    func testAWriteNotYetOnTheServerIsNewToThePlanWhateverThePhonesClock() {
+        // the phone's clock is behind: its 2:24 write is stamped 1:55, before the plan's 2:00
+        let ev = napped() + [written("b", start: t(13, 50), at: t(13, 55))]
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan()).map(\.isDueNow), [true], "by the clocks alone it looks known")
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(), knowledge: FeedKnowledge(unsynced: ["b"])).map(\.id), [], "still queued: new to the plan")
+        // sent and answered with rev 12; the plan in force has seen up to 10
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(logRev: 10), knowledge: FeedKnowledge(writeRevs: ["b": 12])).map(\.id), [], "the plan is older than the write")
+        XCTAssertEqual(list(ev, now: t(14, 25), plan: duePlan(logRev: 12), knowledge: FeedKnowledge(writeRevs: ["b": 12])).map(\.isDueNow), [true],
+                       "a plan that saw it and still says due")
+    }
+
+    func testTheStoreKnowsItsQueuedWritesAndTheRevisionsOfItsAnsweredOnes() throws {
+        let mock = MockAPIClient(clock: { self.t(14, 25) }, seed: false); mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 25) }, calendar: cal)
+        s.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.feedknow.\(UUID().uuidString)")!)
+        let e = s.logBottle(ml: 120, milk: "formula", offered: 120, at: t(13, 50))
+        XCTAssertTrue(s.feedKnowledge.unsynced.contains(e.id), "logged, not sent yet")
+        s.noteWrite(rev: 12, eventID: e.id)
+        XCTAssertEqual(s.feedKnowledge.writeRevs[e.id], 12)
+        s.wipeLocal()
+        XCTAssertEqual(s.feedKnowledge.writeRevs, [:])
+    }
+
     func testNoFeedNowRightAfterABottle() {
         // the 2:40 bottle given late, at 2:45: at 2:50 it is not "Feed now", and the 4:15 feed still shows
         XCTAssertEqual(predictions(napped() + [bottle("b1", t(14, 45))], now: t(14, 50)).map(\.id), ["feed-2"])

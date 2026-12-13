@@ -72,7 +72,7 @@ struct DayRingModel: Equatable {
     var windowIsOpen: Bool { windows.contains { $0.kind == .putDown && now >= $0.opens && now <= $0.closes } }
 
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, home h: HomeModel, feedPaused: Bool, planIsStale: Bool,
-                     loggedPredictions: [String: String] = [:]) -> DayRingModel {
+                     loggedPredictions: [String: String] = [:], feedKnowledge: FeedKnowledge = FeedKnowledge()) -> DayRingModel {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let inRange: (Date) -> Bool = { $0 >= g.start.addingTimeInterval(-3600) && $0 < g.end }
         let sleepEvents = events.filter { $0.type == EventKind.sleep && !$0.deleted && inRange($0.start) }.sorted { $0.start < $1.start }
@@ -136,7 +136,7 @@ struct DayRingModel: Equatable {
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
                             diapers: diapers,
-                            predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions).filter { $0.at >= g.start && $0.at <= g.end })
+                            predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge).filter { $0.at >= g.start && $0.at <= g.end })
     }
 }
 

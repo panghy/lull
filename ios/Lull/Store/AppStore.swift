@@ -16,6 +16,13 @@ final class AppStore {
     /// Undo (or a delete) puts it back.
     /// Log it presses on predicted feeds: `FeedPrediction.loggedKey` to the event logged. Cleared on a baby switch and a wipe.
     var loggedPredictions: [String: String] = [:]
+    /// The revision each answered write of this phone produced, by event id: what a plan's `logRev` has seen (`FeedKnowledge`).
+    private(set) var writeRevs: [String: Int] = [:]
+    /// What the plan in force saw of this phone's feeds: its queued and in-flight writes, and its answered writes' revisions.
+    var feedKnowledge: FeedKnowledge {
+        _ = pendingCount   // observed: a write queued or sent changes it
+        return FeedKnowledge(unsynced: Set(allOps().map(\.eventID)).union(inFlightEventIDs), writeRevs: writeRevs)
+    }
     /// A message for Chat's field, started from Home ("Ask about this nap"); Chat takes it once and clears it. Not kept.
     var chatDraft: String?
     private(set) var plan: PlanDTO?
@@ -662,6 +669,7 @@ final class AppStore {
     /// A write of this phone was answered with the revision it produced.
     func noteWrite(rev: Int?, eventID: String, baby: String? = nil) {
         guard let rev else { return }
+        writeRevs[eventID.lowercased()] = rev
         setBarrier(baby ?? currentKey) { $0.minRev = max($0.minRev, rev) }
     }
 
@@ -1540,7 +1548,7 @@ final class AppStore {
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
         offlineLine = OfflineLine()   // a new account does not start offline
-        loggedPredictions = [:]
+        loggedPredictions = [:]; writeRevs = [:]
         currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast
