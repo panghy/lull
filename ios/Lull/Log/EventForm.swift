@@ -64,9 +64,9 @@ struct EventDraft: Equatable {
         let used = sides.compactMap { sideMinutes[$0] }
         return used.isEmpty ? nil : used.reduce(0, +)
     }
-    /// The feed's length less the feeding time: the pauses. Nil when that is not known.
+    /// The feed's length less the feeding time: the pauses. Nil when that is not known, also while a used side is untimed.
     var pausedMinutes: Int? {
-        guard let f = feedingMinutes, let end else { return nil }
+        guard let f = feedingMinutes, let end, sides.allSatisfy({ sideMinutes[$0] != nil }) else { return nil }
         return max(0, Int((end.timeIntervalSince(start) / 60).rounded()) - f)
     }
 
@@ -80,6 +80,15 @@ struct EventDraft: Equatable {
     /// "Did not finish" needs an amount taken to compare what was offered with.
     var canMarkUnfinished: Bool { Double(ml.trimmingCharacters(in: .whitespaces)).map { $0 >= 0 } ?? false }
     var showsUnfinished: Bool { unfinished && canMarkUnfinished }
+
+    /// Where "Add minutes" starts a side without any: what the feed's length leaves after the other sides' minutes (at least one).
+    func suggestedMinutes(_ s: String) -> Int {
+        guard let end else { return 10 }
+        let length = Int((end.timeIntervalSince(start) / 60).rounded())
+        let others = sides.filter { $0 != s }.compactMap { sideMinutes[$0] }.reduce(0, +)
+        return max(1, min(600, length - others))
+    }
+    mutating func addMinutes(_ s: String) { sideMinutes[s] = suggestedMinutes(s) }
 
     mutating func stepMinutes(_ s: String, by steps: Int) {
         let v = (sideMinutes[s] ?? 0) + steps
@@ -291,19 +300,37 @@ struct EventForm: View {
         }
     }
 
-    /// "Left  − 12 min +": the feeding minutes on one side. A side with none shows a dash until + is tapped.
-    private func minutesRow(_ side: String) -> some View {
-        HStack(spacing: 14) {
-            Text(side.capitalized)
-            Spacer()
-            Button { draft.stepMinutes(side, by: -1) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
-                .buttonStyle(.plain).disabled(draft.sideMinutes[side] == nil)
-                .accessibilityLabel("One minute less on the \(side)").accessibilityIdentifier("minutes.\(side).minus")
-            Text(draft.sideMinutes[side].map { "\($0) min" } ?? "–").font(Theme.ui(17, weight: .semibold).monospacedDigit())
-                .frame(minWidth: 70).accessibilityIdentifier("minutes.\(side).value")
-            Button { draft.stepMinutes(side, by: 1) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("One minute more on the \(side)").accessibilityIdentifier("minutes.\(side).plus")
+    /// "Left  − 12 min +": the feeding minutes on one side. A side without any (a past feed, another phone) says "Not timed" and
+    /// offers Add minutes, which starts from what the feed's length leaves; stepping back to zero makes it untimed again.
+    @ViewBuilder private func minutesRow(_ side: String) -> some View {
+        if let m = draft.sideMinutes[side] {
+            HStack(spacing: 14) {
+                Text(side.capitalized)
+                Spacer()
+                Button { draft.stepMinutes(side, by: -1) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("One minute less on the \(side)").accessibilityIdentifier("minutes.\(side).minus")
+                Text("\(m) min").font(Theme.ui(17, weight: .semibold).monospacedDigit())
+                    .frame(minWidth: 70).accessibilityIdentifier("minutes.\(side).value")
+                Button { draft.stepMinutes(side, by: 1) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("One minute more on the \(side)").accessibilityIdentifier("minutes.\(side).plus")
+            }
+        } else {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(side.capitalized)
+                    Text("Not timed").font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("minutes.\(side).value")
+                }
+                Spacer()
+                Button { Haptics.tap(); draft.addMinutes(side) } label: {
+                    Label("Add minutes", systemImage: "plus").font(Theme.ui(15, weight: .semibold)).frame(minHeight: 44)
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.lavender)
+                .accessibilityLabel("Add minutes on the \(side)").accessibilityIdentifier("minutes.\(side).add")
+            }
+            // the separator starts at the row's edge, as on a timed side, not under the button's label
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
     }
 
