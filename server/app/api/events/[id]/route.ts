@@ -5,7 +5,7 @@ import { authedRoute } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
 import { event } from "@/lib/db/schema";
 import { emitEventsWritten } from "@/lib/events/hooks";
-import { deleteEvent, patchEvent } from "@/lib/events/store";
+import { deleteEvent, patchEvent, reloadEvents } from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
 import { planAfterEventChange } from "@/lib/planner";
@@ -27,6 +27,7 @@ function eventId(params: Params): string {
 
 /** The answer to an edit or a delete: the event, and the plan after the change. */
 async function answer(
+  db: Db,
   session: { familyId: string; deviceId: string; memberId: string; deviceHeader?: string },
   babyId: string,
   beforeRev: number | null,
@@ -53,8 +54,15 @@ async function answer(
     changed ? [{ event: row, change }] : [],
     { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
   );
+  // Merge only plannedRow from the post-plan reload so the response keeps this write's own rev
+  // (never a server-only snapshot bump, so the app's write barrier matches plan.logRev).
+  const reloaded =
+    change === "updated" && row.type === "sleep"
+      ? (await reloadEvents(db, babyId, [row.id])).get(row.id)
+      : undefined;
+  const finalRow = reloaded ? { ...row, plannedRow: reloaded.plannedRow } : row;
   return json({
-    event: eventJson(row),
+    event: eventJson(finalRow),
     ...(update ? { update } : {}),
     replanPending,
   });
@@ -81,6 +89,7 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
   });
   const before = await currentRev(db, babyRow.id, id);
   return answer(
+    db,
     session,
     babyRow.id,
     before,
@@ -107,6 +116,7 @@ export const DELETE = authedRoute<Params>(async (request, { db, session, now }, 
   });
   const before = await currentRev(db, babyRow.id, id);
   return answer(
+    db,
     session,
     babyRow.id,
     before,

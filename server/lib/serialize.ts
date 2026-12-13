@@ -58,5 +58,6 @@ export function eventJson(row: EventRow) {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     deletedAt: row.deletedAt?.toISOString() ?? null,
+    ...(row.plannedRow ? { plannedRow: row.plannedRow } : {}),
   };
 }

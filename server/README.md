@@ -237,6 +237,7 @@ The server adds `babyId`, `memberId`, `rev` (the monotonic revision integer used
 | `source` | `tap` (default), `chat`, `watch`, `siri`, `widget`, `import`, `model`. Set when the event is first stored; later pushes do not change it. |
 | `updatedAt` | The app's clock at the last change, with milliseconds. Optional; the server's time is used without it. Never stored later than the server's time. See "Clocks" below. |
 | `deletedAt` | Set for a deleted event. |
+| `plannedRow` | Server-managed snapshot of the `PlanRow` (planned start range, `why`, and `gradient` combining the pre-sleep put-down zone and the wake zone) that was in force when a `sleep` event started or was linked to a row. Preserved after the sleep ends so past sleeps keep their planned context even once later plans drop that row. Omitted for non-sleep events or sleeps with no matching plan row. |
 
 | Type | Payload |
 |---|---|

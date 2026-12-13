@@ -5,7 +5,7 @@
 import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
-import { event, plan, type ReasoningLevel } from "../db/schema";
+import { event, family, plan, type ReasoningLevel } from "../db/schema";
 import type { EventRow } from "../serialize";
 import { addMinutes } from "../time";
 
@@ -65,6 +65,159 @@ export function nearestSleepRow(rows: PlanRow[], at: Date): PlanRow | undefined 
   return rows
     .filter(isSleepRow)
     .sort((a, b) => Math.abs(anchor(a) - at.getTime()) - Math.abs(anchor(b) - at.getTime()))[0];
+}
+
+/** Returns a snapshot copy of a plan row without its transient `sleepEventId` link. */
+function stripSleepLink(row: PlanRow): PlanRow {
+  const { sleepEventId: _sleepEventId, ...rest } = row;
+  return rest;
+}
+
+/**
+ * Finds the unlinked sleep row in `rows` that was planned for a sleep starting at `startAt`
+ * (within `START_SLACK_MS`, ignoring dream feeds and rows already claimed by another sleep).
+ */
+export function matchPlannedRow(
+  rows: PlanRow[],
+  startAt: Date,
+  claimedRowIds?: Set<string>,
+): PlanRow | undefined {
+  const free = rows.filter(
+    (row) => isSleepRow(row) && !row.sleepEventId && !claimedRowIds?.has(row.id),
+  );
+  const nearest = nearestSleepRow(free, startAt);
+  if (!nearest) return undefined;
+  const anchor = Date.parse(nearest.gradient?.idealDown ?? nearest.likely);
+  if (Math.abs(anchor - startAt.getTime()) > START_SLACK_MS) return undefined;
+  return stripSleepLink(nearest);
+}
+
+/**
+ * Merges a linked plan row (which may carry the sleep's wake zone) into an existing pre-sleep
+ * snapshot (which carries the planned start window, put-down zone, and "why"), so past sleeps
+ * preserve both the put-down window and the wake zone after later plans drop the row.
+ */
+export function mergePlannedRow(
+  existing: PlanRow | null,
+  incoming: PlanRow,
+  preTurn?: PlanRow,
+): PlanRow {
+  const cleanIncoming = stripSleepLink(incoming);
+  const cleanPreTurn = preTurn ? stripSleepLink(preTurn) : undefined;
+  const base =
+    existing && existing.id === cleanIncoming.id && existing.kind === cleanIncoming.kind
+      ? stripSleepLink(existing)
+      : cleanPreTurn &&
+          cleanPreTurn.id === cleanIncoming.id &&
+          cleanPreTurn.kind === cleanIncoming.kind
+        ? cleanPreTurn
+        : cleanIncoming;
+
+  const baseG = base.gradient;
+  const inG = cleanIncoming.gradient;
+  let gradient: Gradient | undefined;
+  if (baseG || inG) {
+    const cueFrom = baseG?.cueFrom ?? inG?.cueFrom;
+    const idealDown = baseG?.idealDown ?? inG?.idealDown;
+    const mustDownBy = baseG?.mustDownBy ?? inG?.mustDownBy;
+    const canWakeFrom = inG?.canWakeFrom ?? baseG?.canWakeFrom;
+    const shouldWakeBy = inG?.shouldWakeBy ?? baseG?.shouldWakeBy;
+    const mustWakeBy = inG?.mustWakeBy ?? baseG?.mustWakeBy;
+    const stirPoints = inG?.stirPoints ?? baseG?.stirPoints;
+    const ladder = inG && inG.ladder.length > 0 ? inG.ladder : (baseG?.ladder ?? []);
+    gradient = {
+      ...(cueFrom !== undefined ? { cueFrom } : {}),
+      ...(idealDown !== undefined ? { idealDown } : {}),
+      ...(mustDownBy !== undefined ? { mustDownBy } : {}),
+      ...(canWakeFrom !== undefined ? { canWakeFrom } : {}),
+      ...(shouldWakeBy !== undefined ? { shouldWakeBy } : {}),
+      ...(mustWakeBy !== undefined ? { mustWakeBy } : {}),
+      ...(stirPoints !== undefined ? { stirPoints } : {}),
+      ladder,
+    };
+  }
+
+  const hardLimit = base.hardLimit ?? cleanIncoming.hardLimit;
+  const why = base.why ?? cleanIncoming.why;
+  const confidence = base.confidence ?? cleanIncoming.confidence;
+  return {
+    id: cleanIncoming.id,
+    kind: cleanIncoming.kind,
+    earliest: base.earliest,
+    likely: base.likely,
+    latest: base.latest,
+    ...(hardLimit !== undefined ? { hardLimit } : {}),
+    ...(why !== undefined ? { why } : {}),
+    ...(confidence !== undefined ? { confidence } : {}),
+    ...(gradient !== undefined ? { gradient } : {}),
+  };
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : inner,
+  );
+}
+
+/**
+ * Updates `event.planned_row` for any live sleep linked in `rows`, merging its wake zone into
+ * the pre-sleep snapshot without overwriting finished sleeps that already hold a snapshot.
+ * Bumps `family.rev` and `event.rev` only when a snapshot actually changes, so incremental
+ * sync delivers the enriched snapshot. Caller must hold the `family` row lock if needed.
+ */
+export async function snapshotLinkedSleepRows(
+  tx: Tx,
+  familyId: string,
+  babyId: string,
+  rows: PlanRow[],
+  preTurnRows: PlanRow[] | null,
+): Promise<void> {
+  const linked = rows.filter(
+    (row): row is PlanRow & { sleepEventId: string } =>
+      isSleepRow(row) && typeof row.sleepEventId === "string",
+  );
+  if (linked.length === 0) return;
+
+  const sleepIds = [...new Set(linked.map((row) => row.sleepEventId))];
+  const existingEvents = await tx
+    .select()
+    .from(event)
+    .where(and(eq(event.babyId, babyId), inArray(event.id, sleepIds)));
+
+  const changes: { id: string; plannedRow: PlanRow }[] = [];
+  for (const ev of existingEvents) {
+    if (ev.type !== "sleep" || ev.deletedAt !== null) continue;
+    // Once a sleep has ended and already has a snapshot, freeze it.
+    if (ev.endAt !== null && ev.plannedRow !== null) continue;
+    const row = linked.find((candidate) => candidate.sleepEventId === ev.id);
+    if (!row) continue;
+    const preTurn = preTurnRows?.find(
+      (candidate) => candidate.id === row.id && candidate.kind === row.kind,
+    );
+    const merged = mergePlannedRow(ev.plannedRow, row, preTurn);
+    if (ev.plannedRow && stableJson(ev.plannedRow) === stableJson(merged)) continue;
+    changes.push({ id: ev.id, plannedRow: merged });
+  }
+  if (changes.length === 0) return;
+
+  const [fam] = await tx
+    .select({ rev: family.rev })
+    .from(family)
+    .where(eq(family.id, familyId))
+    .for("no key update");
+  if (!fam) return;
+
+  let rev = fam.rev;
+  for (const change of changes) {
+    rev += 1;
+    await tx
+      .update(event)
+      .set({ plannedRow: change.plannedRow, rev })
+      .where(and(eq(event.id, change.id), eq(event.babyId, babyId)));
+  }
+  await tx.update(family).set({ rev }).where(eq(family.id, familyId));
 }
 
 /** A sleep that started further than this from a row's time is not that row's sleep. */
