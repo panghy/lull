@@ -83,6 +83,8 @@ const fail = (error: string): ToolOutcome => ({ ok: false, error });
 const done = (result: unknown = {}): ToolOutcome => ({ ok: true, result });
 
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
+const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE;
 const iso = (time: string) => new Date(time).toISOString();
 
 /** The first problems of a failed schema check, in words the model can act on. */
@@ -180,6 +182,12 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     if (isSleep && (row.method || row.volumeMl)) {
       return fail(`${at}: method and volumeMl are only for feed rows`);
     }
+    if (row.dueNow && row.kind !== "feed") {
+      return fail(`${at}.dueNow: only a feed row may set dueNow`);
+    }
+    if (row.dueNow && likely! > now + DUE_NOW_MAX_AHEAD_MS) {
+      return fail(`${at}.dueNow: a dueNow feed must have likely at or near now`);
+    }
     const sleepProblem = sleepEventProblem(draft, row.sleepEventId);
     if (sleepProblem) return fail(`${at}.${sleepProblem}`);
     rows.push({
@@ -191,6 +199,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       ...(row.hardLimit ? { hardLimit: iso(row.hardLimit) } : {}),
       ...(row.method ? { method: row.method } : {}),
       ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}),
+      ...(row.dueNow ? { dueNow: true } : {}),
       why: row.why,
       ...(row.confidence ? { confidence: row.confidence } : {}),
       ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),

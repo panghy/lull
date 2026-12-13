@@ -482,6 +482,14 @@ describe("planner feed predictions", () => {
       afterFeed.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-2")?.dueNow,
     ).toBeUndefined();
 
+    // Log midday nap (13:30..15:10) so wake windows stay realistic; feed-2 was predicted at 15:30.
+    ctx.setNow(utc("15:15"));
+    ctx.openrouter.script(calls(reply("Woke from midday nap.")));
+    const afterNap = await push(token, [
+      event("sleep", at("13:30"), { location: "crib" }, at("15:10")),
+    ]);
+    expect(afterNap.status).toBe(200);
+
     // Morning re-plan: if an overdue feed exists and the model leaves the plan unchanged,
     // it stays dueNow; if the model calls update_plan omitting it, it stays omitted.
     ctx.setNow(utc("16:00"));

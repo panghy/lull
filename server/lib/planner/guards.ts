@@ -43,9 +43,11 @@ export interface BoundsInput {
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
 const isFeedRow = (row: PlanRow) => row.kind === "feed" || row.kind === "dream_feed";
 const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
 const MAX_FEED_VOLUME_ML = 500;
 const FEED_HORIZON_BACK_MS = 24 * HOUR_MS;
 const FEED_HORIZON_AHEAD_MS = 36 * HOUR_MS;
+const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE_MS;
 
 /**
  * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
@@ -130,10 +132,13 @@ export function checkBounds(input: BoundsInput): string[] {
   const nowMs = input.now.getTime();
   const napSpans = plannedNaps
     .map((nap) => {
-      const start = Date.parse(nap.gradient?.idealDown ?? nap.likely);
+      const rawStart = Date.parse(nap.gradient?.idealDown ?? nap.likely);
+      // An unstarted overdue nap has not put the baby to sleep yet, so its span does not
+      // start in the past (a dueNow feed at now is allowed alongside an overdue nap).
+      const start = nap.sleepEventId ? rawStart : Math.max(nowMs, rawStart);
       const endIso =
         nap.gradient?.shouldWakeBy ?? nap.gradient?.canWakeFrom ?? nap.gradient?.mustWakeBy;
-      const end = endIso ? Date.parse(endIso) : start + input.reference.napLengthMin[0] * 60_000;
+      const end = endIso ? Date.parse(endIso) : rawStart + input.reference.napLengthMin[0] * 60_000;
       return { id: nap.id, start, end };
     })
     .filter((span) => Number.isFinite(span.start) && Number.isFinite(span.end) && span.end > span.start);
@@ -158,6 +163,9 @@ export function checkBounds(input: BoundsInput): string[] {
     }
     if (latest < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
       problems.push(`${row.id} is outside the plan horizon.`);
+    }
+    if (row.dueNow && likely > nowMs + DUE_NOW_MAX_AHEAD_MS) {
+      problems.push(`${row.id} is marked dueNow, so its likely time must be at or near now.`);
     }
     const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
     if (overlappingNap) {
@@ -429,7 +437,7 @@ const UUID_WITH_LABEL = new RegExp(
 const INTERNAL_FIELD_SOURCE =
   "(?:(?:[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*)Ids?" +
   "|startAt|endAt|hardLimit|cueFrom|idealDown|mustDownBy|canWakeFrom|shouldWakeBy|mustWakeBy" +
-  "|stirPoints|takenMl|offeredMl|volumeMl|expiresInMin|allowText|statusLine|replanAt" +
+  "|stirPoints|takenMl|offeredMl|volumeMl|dueNow|expiresInMin|allowText|statusLine|replanAt" +
   "|eventsLast24h|currentPlan|openDecision|openQuestion|activeStatuses|feedingTypes" +
   "|ageReference|birthDate|dueDate|timeZone)";
 const INTERNAL_FIELD_TEST = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`);

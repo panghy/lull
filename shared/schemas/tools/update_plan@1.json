@@ -75,6 +75,10 @@
             ],
             "additionalProperties": false
           },
+          "dueNow": {
+            "description": "For a feed row: set true when a predicted feed is overdue with nothing logged yet (and set likely to now) so the app shows \"Feed now\"",
+            "type": "boolean"
+          },
           "why": {
             "type": "string",
             "minLength": 1,

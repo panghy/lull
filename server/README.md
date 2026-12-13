@@ -528,6 +528,7 @@ and inside a chat turn.
 | `plan.rows[]` | `kind` is `nap`, `bedtime`, `dream_feed` or `feed` (up to 24 rows). `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`, `feed-1`, `feed-n1`). `feed` rows are optional predicted milk feeds (never solids/meals), never carry a sleep `gradient` or `sleepEventId`, are never placed strictly inside a planned nap, and never schedule server APNs nudges. Every other field of a row is optional. |
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
 | `rows[].method` | `"bottle"` or `"breast"`, optional on a `feed` row (omitted when mixed/unclear or on sleeps). |
+| `rows[].dueNow` | `true` on an overdue `feed` row whose predicted time passed with nothing logged yet (`likely` pinned at `now`, `latest >= now`), so the app shows "Feed now" across re-plans until a feed is logged or the planner omits it. Omitted otherwise. |
 | `rows[].why` | Text: one short plain-language line the parent can read (sleep or feed card). |
 | `rows[].confidence` | Text, one of `"low"`, `"medium"`, `"high"`. Not a number. |
 | `rows[].volumeMl` | An object `{ "min": 90, "max": 130 }` with two numbers in ml (`0–500`, `min <= max`), for a bottle `feed` or `dream_feed` row. Not a single number. |

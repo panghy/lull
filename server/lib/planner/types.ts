@@ -42,6 +42,8 @@ export interface PlanRow {
   hardLimit?: string;
   method?: FeedMethod;
   volumeMl?: { min: number; max: number };
+  /** True when a predicted feed's time has passed with no feed logged yet ("Feed now"). */
+  dueNow?: boolean;
   why?: string;
   confidence?: "low" | "medium" | "high";
   /** The logged sleep event this row is, once it has started. */

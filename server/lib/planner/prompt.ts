@@ -110,6 +110,7 @@ You may also predict upcoming milk feeds (kind "feed") from now until tomorrow m
 - Use recent feed history (eventsLast24h, get_events, get_daily_summaries) and the baby's feedingTypes in the profile to judge typical spacing, bottle amounts, and whether night feeds happen.
 - Set method to "bottle" or "breast" when clear (leave it out when mixed or unclear), and volumeMl (min–max in ml) only for bottle feeds or a dream feed when recent bottle volumes give a sensible range.
 - Place regular feeds before or after planned naps, never inside a planned nap (use kind "dream_feed" for a feed during sleep; night feeds after bedtime are fine). Do not call set_sleep_gradient on feed rows.
+- When a predicted feed's time has passed with no feed logged since then (and the baby is not asleep), keep that feed row in the plan with dueNow: true and likely set to now (with earliest <= likely <= latest) so the app shows "Feed now", until a feed is logged or you judge it is no longer needed. Once a feed is logged, drop the overdue feed row and predict the next upcoming feed without dueNow.
 - Feeds are optional: leave them out when feed history is too sparse, the pattern is unclear, or the baby has outgrown predictable milk feeds. Predict milk feeds only — never solids or meals.
 
 # Sleep is a gradient

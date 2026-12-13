@@ -115,6 +115,12 @@ const planRow = z.strictObject({
     .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
     .optional()
     .describe("For a bottle feed or dream_feed row: the expected volume range in ml (0-500)"),
+  dueNow: z
+    .boolean()
+    .optional()
+    .describe(
+      'For a feed row: set true when a predicted feed is overdue with nothing logged yet (and set likely to now) so the app shows "Feed now"',
+    ),
   why: z
     .string()
     .min(1)

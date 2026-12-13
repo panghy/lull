@@ -77,6 +77,7 @@ import {
   latestPlanRow,
   linkOpenSleep,
   shiftPlan,
+  syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
 import { systemPrompt } from "./prompt";
@@ -648,8 +649,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let planStatus: PlanStatus | "unchanged" = "unchanged";
   let note: string | null = null;
   const { openSleep } = dayOf(draft);
+  const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
-    planRows = draft.rows;
+    planRows = syncOverdueFeeds(draft.rows, liveEvents, openSleep, now, { mode: "model" });
     planStatus = boundsProblems.length > 0 ? "flagged" : "fresh";
     note = boundsProblems.length > 0 ? boundsProblems.join(" ") : null;
   } else if (inForce && context.plan) {
@@ -667,14 +669,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       // An event that moves nothing keeps the plan in force. A false start that is over is
       // undone: the plan is the model's again, without the shift the attempt made.
       const kept = current === inForce ? current : base;
-      planRows = linkOpenSleep(shifted === base ? kept : shifted, openSleep);
+      planRows = syncOverdueFeeds(
+        linkOpenSleep(shifted === base ? kept : shifted, openSleep),
+        liveEvents,
+        openSleep,
+        now,
+      );
       planStatus = "shifted";
     } else {
       // A sleep that just started still gets linked to its row, so the stir ladder and the
-      // wake prompts of that row apply to it.
-      const linked = linkOpenSleep(current, openSleep);
-      if (linked !== inForce) {
-        planRows = linked;
+      // wake prompts of that row apply to it; overdue feeds stay pinned at now until a feed
+      // is logged.
+      const reconciled = syncOverdueFeeds(
+        linkOpenSleep(current, openSleep),
+        liveEvents,
+        openSleep,
+        now,
+      );
+      if (reconciled !== inForce) {
+        planRows = reconciled;
         planStatus = context.plan.status;
         note = context.plan.note;
       }
