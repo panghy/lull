@@ -477,7 +477,7 @@ const INTERNAL_FIELD_SOURCE =
   "(?:(?:[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*)Ids?" +
   "|startAt|endAt|hardLimit|cueFrom|idealDown|mustDownBy|canWakeFrom|shouldWakeBy|mustWakeBy" +
   "|stirPoints|takenMl|offeredMl|volumeMl|dueNow|expiresInMin|allowText|statusLine|replanAt" +
-  "|eventsLast24h|currentPlan|openDecision|openQuestion|activeStatuses|feedingTypes" +
+  "|eventsLast24h|currentPlan|openDecision|openQuestion|openStir|activeStatuses|feedingTypes" +
   "|ageReference|birthDate|dueDate|timeZone)";
 const INTERNAL_FIELD_TEST = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`);
 const INTERNAL_FIELD_VALUE = new RegExp(

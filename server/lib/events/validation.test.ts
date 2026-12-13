@@ -30,15 +30,17 @@ function expectRejected(raw: unknown, messagePart?: string) {
 }
 
 describe("parseEventInput", () => {
-  it("covers the MVP event types (E4)", () => {
+  it("covers the MVP event types (E4) plus settled and day_start", () => {
     expect([...EVENT_TYPES].sort()).toEqual(
       [
         "cue",
+        "day_start",
         "decision",
         "diaper",
         "feed_bottle",
         "feed_breast",
         "note",
+        "settled",
         "sleep",
         "status",
         "stir",
@@ -136,6 +138,9 @@ describe("parseEventInput", () => {
       ["stir", { level: "stirring", details: [] }],
       ["stir", { level: "stirring", details: Array.from({ length: 8 }, (_, i) => `cue_${i}`) }],
       ["stir", { level: "stirring", details: ["a".repeat(32)] }],
+      ["settled", {}],
+      ["settled", { sleepId: ID }],
+      ["day_start", {}],
       ["decision", { promptId: "wake-1", choice: "let_sleep" }],
       ["note", { text: "Took 130 at 3:48" }],
       ["status", { kind: "teething", details: { signs: ["drooling"] } }],
@@ -178,6 +183,8 @@ describe("parseEventInput", () => {
       ["stir", { level: "stirring", details: [""] }],
       ["stir", { level: "stirring", details: ["a".repeat(33)] }],
       ["stir", { level: "stirring", details: Array.from({ length: 9 }, (_, i) => `cue_${i}`) }],
+      ["settled", { sleepId: "not-a-uuid" }],
+      ["settled", { sleepId: 123 }],
       ["decision", { promptId: "wake-1" }],
       ["note", {}],
       ["note", { text: "" }],

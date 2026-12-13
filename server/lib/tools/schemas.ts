@@ -75,6 +75,7 @@ const payload = () =>
         "formula), offeredMl, takenMl, note (optional plain text, <=280 chars). diaper: kind " +
         "(wet, dirty, both), note (optional plain text, <=280 chars). cue: kind (a lower-case " +
         "name such as yawning), note. stir: level (stirring, fussing, crying, awake), sleepId. " +
+        "settled: sleepId (optional, back asleep after a stir). day_start: empty object {} (parent started the day). " +
         "note: text. status: kind (teething, sick, travel, regression), details (the answers " +
         "of the check-in).",
     );
@@ -285,7 +286,7 @@ export const TOOL_ARGS = {
   get_events: z.strictObject({
     from: time(),
     to: time("At most 7 days after from"),
-    types: z.array(eventType()).max(9).optional(),
+    types: z.array(eventType()).max(EVENT_TYPES.length).optional(),
   }),
 
   get_daily_summaries: z.strictObject({

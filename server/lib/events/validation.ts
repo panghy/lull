@@ -12,6 +12,8 @@ export const EVENT_TYPES = [
   "diaper",
   "cue",
   "stir",
+  "settled",
+  "day_start",
   "decision",
   "note",
   "status",
@@ -107,6 +109,11 @@ export const PAYLOAD_SCHEMAS = {
     /** Optional multi-select details owned by the app (e.g. "eyes_open", "hungry_cues"). */
     details: z.array(stirDetailSlug).max(MAX_STIR_DETAILS).optional(),
   }),
+  settled: z.looseObject({
+    /** Optional sleep this settle belongs to (back asleep after a stir). */
+    sleepId: uuidText.optional(),
+  }),
+  day_start: z.looseObject({}),
   decision: z.looseObject({ promptId: z.string().min(1).max(100).optional(), choice: slug }),
   note: z.looseObject({
     text: z

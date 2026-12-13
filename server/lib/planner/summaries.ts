@@ -5,6 +5,8 @@
 import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
 
+import type { Night } from "./night";
+
 /** A sleep that starts from this local hour, or before `NIGHT_ENDS_HOUR`, is night sleep. */
 const NIGHT_STARTS_HOUR = 18;
 const NIGHT_ENDS_HOUR = 5;
@@ -25,15 +27,21 @@ export interface DayState {
   openSleep: EventRow | null;
   /** The end of the last finished sleep, when he is awake now. */
   lastWakeAt: Date | null;
-  /** This morning's wake-up: the end of the last night sleep, within the last 18 hours. */
+  /** This morning's wake-up: explicit `day_start`, closed night end, or end of the last night sleep within 18 h. */
   dayStart: Date | null;
   /** Day sleeps since the morning wake-up (or in the last 14 hours), finished or not. */
   napsToday: EventRow[];
 }
 
 /** Where the day stands at `now`, from the events of about the last day and a half. */
-export function dayState(events: EventRow[], now: Date, timeZone: string): DayState {
-  const sleeps = live(events)
+export function dayState(
+  events: EventRow[],
+  now: Date,
+  timeZone: string,
+  night?: Night | null,
+): DayState {
+  const allLive = live(events);
+  const sleeps = allLive
     .filter((event) => event.type === "sleep" && event.startAt.getTime() <= now.getTime())
     .sort(byStart);
   const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1) ?? null;
@@ -45,25 +53,61 @@ export function dayState(events: EventRow[], now: Date, timeZone: string): DaySt
       .filter((sleep) => sleep.endAt!.getTime() - sleep.startAt.getTime() >= MIN_SLEEP_MS)
       .at(-1) ?? byEnd.at(-1);
 
+  const explicitDayStart = allLive
+    .filter(
+      (ev) =>
+        ev.type === "day_start" &&
+        ev.startAt.getTime() <= now.getTime() &&
+        now.getTime() - ev.startAt.getTime() <= 18 * 3_600_000,
+    )
+    .sort(byStart)
+    .at(-1);
+  const openNightStartMs =
+    night && night.endedAt === undefined ? Date.parse(night.startedAt) : null;
   const dayStartSleep = [...finished]
     .reverse()
     .find(
       (sleep) =>
         isNightSleep(sleep.startAt, timeZone) &&
         !isNightSleep(sleep.endAt!, timeZone) &&
-        now.getTime() - sleep.endAt!.getTime() <= 18 * 3_600_000,
+        now.getTime() - sleep.endAt!.getTime() <= 18 * 3_600_000 &&
+        (openNightStartMs === null || sleep.startAt.getTime() < openNightStartMs) &&
+        (!explicitDayStart ||
+          sleep.startAt.getTime() < explicitDayStart.startAt.getTime() ||
+          localParts(sleep.startAt, timeZone).hour >= NIGHT_STARTS_HOUR),
     );
-  const dayStart = dayStartSleep?.endAt ?? null;
+  const closedNightEnd =
+    night?.endedAt !== undefined
+      ? (() => {
+          const end = new Date(night.endedAt);
+          return end.getTime() <= now.getTime() && now.getTime() - end.getTime() <= 18 * 3_600_000
+            ? end
+            : null;
+        })()
+      : null;
+
+  const candidates = [dayStartSleep?.endAt, explicitDayStart?.startAt, closedNightEnd].filter(
+    (d): d is Date => d != null,
+  );
+  const dayStart =
+    candidates.length > 0
+      ? candidates.reduce((latest, next) => (next.getTime() > latest.getTime() ? next : latest))
+      : null;
   const since = dayStart ?? new Date(now.getTime() - 14 * 3_600_000);
 
   return {
     openSleep: open,
     lastWakeAt: open ? null : (lastFinished?.endAt ?? null),
     dayStart,
-    napsToday: sleeps.filter(
-      (sleep) =>
-        sleep.startAt.getTime() >= since.getTime() && !isNightSleep(sleep.startAt, timeZone),
-    ),
+    napsToday: sleeps.filter((sleep) => {
+      if (sleep.startAt.getTime() < since.getTime()) return false;
+      if (explicitDayStart && sleep.startAt.getTime() >= explicitDayStart.startAt.getTime()) {
+        // After an explicit day_start, any sleep before evening (18:00) counts as a nap of today,
+        // even when the day started before 05:00.
+        return localParts(sleep.startAt, timeZone).hour < NIGHT_STARTS_HOUR;
+      }
+      return !isNightSleep(sleep.startAt, timeZone);
+    }),
   };
 }
 

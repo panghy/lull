@@ -288,12 +288,46 @@ describe("tool arguments", () => {
   it("does not let the model log a decision: that is the parent's tap", () => {
     const logged = (type: string) => ({ type, startAt: "2026-12-08T12:45:00-05:00" });
     expect(ok("log_event", logged("sleep"))).toBe(true);
+    expect(ok("log_event", logged("settled"))).toBe(true);
+    expect(ok("log_event", logged("day_start"))).toBe(true);
     expect(ok("log_event", logged("status"))).toBe(true);
     expect(ok("log_event", logged("decision"))).toBe(false);
     expect(ok("log_event", logged("bath"))).toBe(false);
+    expect(
+      ok("edit_event", {
+        eventId: "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11",
+        type: "settled",
+        payload: { sleepId: "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11" },
+      }),
+    ).toBe(true);
+    expect(
+      ok("edit_event", {
+        eventId: "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11",
+        type: "day_start",
+      }),
+    ).toBe(true);
+    expect(
+      ok("get_events", {
+        from: "2026-12-07T00:00:00Z",
+        to: "2026-12-08T00:00:00Z",
+        types: [
+          "sleep",
+          "feed_breast",
+          "feed_bottle",
+          "diaper",
+          "cue",
+          "stir",
+          "settled",
+          "day_start",
+          "decision",
+          "note",
+          "status",
+        ],
+      }),
+    ).toBe(true);
   });
 
-  it("documents optional note on sleep, feed_breast, feed_bottle, and diaper in log_event and edit_event schemas", () => {
+  it("documents optional note, settled, and day_start in log_event and edit_event schemas", () => {
     const logSchema = jsonSchemaOf("log_event") as { properties: { payload: { description: string } } };
     const editSchema = jsonSchemaOf("edit_event") as {
       properties: { payload: { description: string } };
@@ -302,6 +336,8 @@ describe("tool arguments", () => {
     expect(logSchema.properties.payload.description).toMatch(/feed_breast:.*note/);
     expect(logSchema.properties.payload.description).toMatch(/feed_bottle:.*note/);
     expect(logSchema.properties.payload.description).toMatch(/diaper:.*note/);
+    expect(logSchema.properties.payload.description).toMatch(/settled:/);
+    expect(logSchema.properties.payload.description).toMatch(/day_start:/);
     expect(editSchema.properties.payload.description).toMatch(/note/);
   });
 

@@ -43,6 +43,8 @@ export interface NightInput {
   before: NightState;
   /** The baby's sleeps as the turn has left them. Deleted sleeps are left out. */
   sleeps: EventRow[];
+  /** Explicit `day_start` ("Up for the day") events. Deleted and future events are ignored. */
+  dayStarts?: EventRow[];
   /** The rows of the plan that was in force before the turn. */
   rowsBefore: PlanRow[] | null;
   /** The rows of the plan this turn saves, or of the plan in force when it saves none. */
@@ -249,6 +251,30 @@ export function decideNight(input: NightInput): NightState {
   const sleeps = input.sleeps
     .filter((sleep) => sleep.deletedAt === null && sleep.startAt.getTime() <= now.getTime())
     .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+  const dayStarts = (input.dayStarts ?? [])
+    .filter(
+      (ev) =>
+        ev.type === "day_start" && ev.deletedAt === null && ev.startAt.getTime() <= now.getTime(),
+    )
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+  /** Latest explicit `day_start` belonging to a night that started at `startedMs` (within 18 h). */
+  const dayStartFor = (startedMs: number): EventRow | undefined =>
+    dayStarts
+      .filter(
+        (ev) =>
+          ev.startAt.getTime() >= startedMs && ev.startAt.getTime() - startedMs <= NIGHT_LASTS_MS,
+      )
+      .at(-1);
+  /**
+   * True when a sleep starting before 5:00 AM follows a `day_start` earlier that morning, so the
+   * clock rule treats it as an early nap rather than opening a new night.
+   */
+  const startedAfterDayStart = (start: Date): boolean =>
+    localParts(start, timeZone).hour < NIGHT_CLOSES_AT_HOUR &&
+    dayStarts.some(
+      (ev) =>
+        ev.startAt.getTime() <= start.getTime() && start.getTime() - ev.startAt.getTime() < 12 * HOUR,
+    );
   const open = sleeps.filter((sleep) => sleep.endAt === null).at(-1);
   // The plan a sleep began under: this turn may have moved the bedtime.
   const startPlan = (sleep: EventRow) => plannedFor(sleep, input.rowsBefore ?? input.rows);
@@ -302,21 +328,44 @@ export function decideNight(input: NightInput): NightState {
   }
 
   if (night?.endedAt) {
-    // A closed night follows its last sleep: the one that began before the night ended.
+    // A closed night follows its explicit day_start (if present), else its last sleep that began
+    // before the night ended.
     const started = Date.parse(night.startedAt);
-    const ended = Date.parse(night.endedAt);
-    const last = sleeps
-      .filter((sleep) => sleep.startAt.getTime() >= started && sleep.startAt.getTime() < ended)
-      .at(-1);
-    if (last && last.endAt === null) {
-      // The wake-up was undone: the sleep goes on, and the night with it. Not once the
-      // night is 18 hours old: then it was closed because nobody logged the wake-up.
-      if (now.getTime() - started < NIGHT_LASTS_MS) {
-        night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+    const ds = dayStartFor(started);
+    if (ds) {
+      if (ds.startAt.toISOString() !== night.endedAt) {
+        night = { ...night, endedAt: ds.startAt.toISOString() };
       }
-    } else if (last && last.endAt!.toISOString() !== night.endedAt) {
-      // The parent corrected the wake-up, or logged it at last.
-      night = { ...night, endedAt: last.endAt!.toISOString() };
+    } else {
+      const ended = Date.parse(night.endedAt);
+      const last = sleeps
+        .filter((sleep) => sleep.startAt.getTime() >= started && sleep.startAt.getTime() < ended)
+        .at(-1);
+      const closeAt = nightCloseTime(
+        night,
+        input.rows,
+        input.rowsBefore,
+        timeZone,
+        input.modelCanWake,
+      ).getTime();
+      if (last && last.endAt === null) {
+        // The wake-up was undone: the sleep goes on, and the night with it. Not once the
+        // night is 18 hours old: then it was closed because nobody logged the wake-up.
+        if (now.getTime() - started < NIGHT_LASTS_MS) {
+          night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+        }
+      } else if (
+        now.getTime() < closeAt &&
+        now.getTime() - started < NIGHT_LASTS_MS &&
+        (!last?.endAt || last.endAt.getTime() < closeAt)
+      ) {
+        // A day_start that closed this night early was deleted before the morning window:
+        // the night is open again.
+        night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+      } else if (last && last.endAt!.toISOString() !== night.endedAt) {
+        // The parent corrected the wake-up, or logged it at last.
+        night = { ...night, endedAt: last.endAt!.toISOString() };
+      }
     }
   }
 
@@ -329,14 +378,17 @@ export function decideNight(input: NightInput): NightState {
   if ((!night || night.endedAt) && open && !ofClosedNight) {
     const local = localParts(open.startAt, timeZone);
     const evening = local.hour >= EVENING_FROM_HOUR || local.hour < NIGHT_CLOSES_AT_HOUR;
+    const afterDayStart = startedAfterDayStart(open.startAt);
     // The model's tie to the bedtime row, the clock rule, or a sleep that has run into the
     // night: any of the three opens it. The last one also brings back a night that the
     // model's nap row has just dropped above: past bedtime the row of a sleep in progress
     // says nothing (the model keeps that row), and to keep such a sleep a nap the model
     // moves the bedtime row later.
     const isNight =
-      (modelTies.get(open.id) === "bedtime" && evening) ||
-      (!ruledOut.has(open.id) && opensNightByClock(open.startAt, startPlan(open), timeZone)) ||
+      (modelTies.get(open.id) === "bedtime" && evening && !afterDayStart) ||
+      (!ruledOut.has(open.id) &&
+        !afterDayStart &&
+        opensNightByClock(open.startAt, startPlan(open), timeZone)) ||
       ranInto;
     if (isNight) {
       night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
@@ -357,9 +409,12 @@ export function decideNight(input: NightInput): NightState {
     (!night || (night.endedAt && last.startAt.getTime() >= Date.parse(night.endedAt)))
   ) {
     const lasted = last.endAt.getTime() - last.startAt.getTime() >= MIN_SLEEP_MS;
+    const afterDayStart = startedAfterDayStart(last.startAt);
     const isNight =
       lasted &&
-      ((!ruledOut.has(last.id) && opensNightByClock(last.startAt, startPlan(last), timeZone)) ||
+      ((!ruledOut.has(last.id) &&
+        !afterDayStart &&
+        opensNightByClock(last.startAt, startPlan(last), timeZone)) ||
         wentPastBedtime(last, last.endAt));
     if (isNight) {
       night = { sleepEventId: last.id, startedAt: last.startAt.toISOString() };
@@ -367,24 +422,30 @@ export function decideNight(input: NightInput): NightState {
     }
   }
 
-  // Close the night: awake, at or after the time from which a wake-up is the morning.
-  if (night && !night.endedAt && !open) {
+  // Close the night: either an explicit `day_start` event after the night began, or awake at
+  // or after the time from which a wake-up is the morning.
+  if (night && !night.endedAt) {
     const started = Date.parse(night.startedAt);
-    const last = sleeps
-      .filter((sleep) => sleep.endAt !== null && sleep.startAt.getTime() >= started)
-      .sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime())
-      .at(-1);
-    const closeAt = nightCloseTime(
-      night,
-      input.rows,
-      input.rowsBefore,
-      timeZone,
-      input.modelCanWake,
-    ).getTime();
-    // Awake at or after that time: the wake-up came then, or came before it and the baby is
-    // still up. Either way the night ended with that wake-up.
-    if (last && now.getTime() >= closeAt) {
-      night = { ...night, endedAt: last.endAt!.toISOString() };
+    const ds = dayStartFor(started);
+    if (ds) {
+      night = { ...night, endedAt: ds.startAt.toISOString() };
+    } else if (!open) {
+      const last = sleeps
+        .filter((sleep) => sleep.endAt !== null && sleep.startAt.getTime() >= started)
+        .sort((a, b) => a.endAt!.getTime() - b.endAt!.getTime())
+        .at(-1);
+      const closeAt = nightCloseTime(
+        night,
+        input.rows,
+        input.rowsBefore,
+        timeZone,
+        input.modelCanWake,
+      ).getTime();
+      // Awake at or after that time: the wake-up came then, or came before it and the baby is
+      // still up. Either way the night ended with that wake-up.
+      if (last && now.getTime() >= closeAt) {
+        night = { ...night, endedAt: last.endAt!.toISOString() };
+      }
     }
   }
 

@@ -354,10 +354,15 @@ function triggerLine(
       const length = minutesBetween(row.startAt, row.endAt);
       // A sleep of the open night: the wake-up is the morning's from the night's close time.
       // The night may be open by the clock only: nobody looked since this sleep began.
+      // When `byTheClock` has already closed the night (e.g. a `day_start` event or a wake-up at
+      // or after `closeAt`), the night is no longer open.
       const start = row.startAt.getTime();
-      const openNight = [night, byTheClock].find(
-        (known) => known && known.endedAt === undefined && start >= Date.parse(known.startedAt),
-      );
+      const closedByClock = byTheClock?.endedAt !== undefined;
+      const openNight = closedByClock
+        ? undefined
+        : [night, byTheClock].find(
+            (known) => known && known.endedAt === undefined && start >= Date.parse(known.startedAt),
+          );
       const closeAt = openNight ? nightCloseTime(openNight, rows, null, timeZone) : null;
       // Or this very wake-up has ended such a night.
       const endedTheNight = byTheClock?.endedAt === row.endAt.toISOString();
@@ -386,7 +391,8 @@ function triggerLine(
         sleeps.find((candidate) => candidate.id === sleepId) ??
         sleeps.filter((candidate) => candidate.endAt === null).at(-1);
       const base = `Stir at ${at(row.startAt)}: ${stirSummary(row.payload)}${edited}.`;
-      if (!sleep) return base;
+      const notAwake = " A stir does not mean the baby is awake (the sleep stays in progress unless ended).";
+      if (!sleep) return `${base}${notAwake}`;
       const elapsed = minutesBetween(sleep.startAt, row.startAt);
       const ladder =
         rows?.find((candidate) => candidate.sleepEventId === sleep.id)?.gradient?.ladder ?? [];
@@ -397,9 +403,25 @@ function triggerLine(
           ? ` The app shows the cached ladder step for ${elapsed} min: ${step.effort} effort` +
             (step.steps.length > 0 ? ` (${step.steps.join(", ")})` : "") +
             `; then: ${step.then}`
-          : " There is no cached ladder step for this sleep.")
+          : " There is no cached ladder step for this sleep.") +
+        notAwake
       );
     }
+    case "settled": {
+      const sleepId = typeof row.payload.sleepId === "string" ? row.payload.sleepId : undefined;
+      const sleep =
+        sleeps.find((candidate) => candidate.id === sleepId) ??
+        sleeps.filter((candidate) => candidate.endAt === null).at(-1);
+      const base = `Back asleep (settled) at ${at(row.startAt)}${edited}.`;
+      if (!sleep) return base;
+      const elapsed = minutesBetween(sleep.startAt, row.startAt);
+      return `${base} That is ${elapsed} min into the sleep that started at ${at(sleep.startAt)}.`;
+    }
+    case "day_start":
+      return (
+        `Up for the day at ${at(row.startAt)}${edited}. ` +
+        `The parent ended the night and started the day at ${at(row.startAt)}: sum up the night in one line, then plan the whole day from ${at(row.startAt)}.`
+      );
     case "decision": {
       const phrase = decisionPhrase(String(row.payload.choice));
       const sleepId = typeof row.payload.sleepId === "string" ? row.payload.sleepId : undefined;
@@ -722,8 +744,15 @@ export async function planAfterEvents(
   );
   if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel, cancelledPairs };
 
-  // A new sleep state or an answer makes the open decision card stale.
-  if (effective.some((change) => change.event.type === "sleep" || change.event.type === "decision")) {
+  // A new sleep state, an answer, or starting the day makes the open decision card stale.
+  if (
+    effective.some(
+      (change) =>
+        change.event.type === "sleep" ||
+        change.event.type === "decision" ||
+        change.event.type === "day_start",
+    )
+  ) {
     if ((await readState(db, babyId))?.decision) {
       await saveStatus(db, babyId, { decision: null });
     }
@@ -1271,8 +1300,9 @@ export async function answerQuestion(
       (onboarding
         ? ONBOARDING_ANSWERS_PROMPT
         : "The parent has finished answering your questions. Act on the answers now: save " +
-          "lasting facts, log a status if this was a teething or unwell check-in, and update " +
-          "the plan if it changes.") + `\n\n${all}`,
+          "lasting facts, log or edit events when the answer tells you what happened (for " +
+          "example, logging a settled event or ending a sleep after a stir), log a status if " +
+          "this was a teething or unwell check-in, and update the plan if it changes.") + `\n\n${all}`,
     memberId,
     sourceDevice,
   });

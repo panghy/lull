@@ -16,7 +16,7 @@
       "description": "At most 7 days after from. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
     },
     "types": {
-      "maxItems": 9,
+      "maxItems": 11,
       "type": "array",
       "items": {
         "type": "string",
@@ -27,6 +27,8 @@
           "diaper",
           "cue",
           "stir",
+          "settled",
+          "day_start",
           "decision",
           "note",
           "status"

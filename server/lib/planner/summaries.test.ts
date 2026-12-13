@@ -175,4 +175,32 @@ describe("the state of the day", () => {
       napsToday: [],
     });
   });
+
+  it("uses an explicit day_start before 5:00 as dayStart and counts early naps after it", () => {
+    const nightSleep = ev("sleep", ny("2026-12-07", "19:30"), ny("2026-12-08", "04:15"));
+    const ds = ev("day_start" as EventRow["type"], ny("2026-12-08", "04:15"));
+    const earlyNap = ev("sleep", ny("2026-12-08", "04:55"), ny("2026-12-08", "05:40"));
+
+    const state = dayState([nightSleep, ds, earlyNap], ny("2026-12-08", "06:00"), TZ);
+    expect(state.dayStart).toEqual(ny("2026-12-08", "04:15"));
+    expect(state.napsToday).toEqual([earlyNap]);
+  });
+
+  it("uses a closed night's endedAt when a night waking ran past the morning window, and ignores night wakings while the night is open", () => {
+    const nightSleep = ev("sleep", ny("2026-12-07", "19:30"), ny("2026-12-08", "05:20"));
+    const openNight = { sleepEventId: nightSleep.id, startedAt: nightSleep.startAt.toISOString() };
+    // Night is still open (e.g. canWakeFrom = 06:00): 05:20 wake-up is not dayStart yet.
+    expect(dayState([nightSleep], ny("2026-12-08", "05:30"), TZ, openNight).dayStart).toBeNull();
+
+    // Night waking at 04:40 ran past the 06:00 morning window -> night closed with endedAt = 04:40.
+    const earlyWaking = ev("sleep", ny("2026-12-07", "19:30"), ny("2026-12-08", "04:40"));
+    const closedNight = {
+      sleepEventId: earlyWaking.id,
+      startedAt: earlyWaking.startAt.toISOString(),
+      endedAt: ny("2026-12-08", "04:40").toISOString(),
+    };
+    expect(dayState([earlyWaking], ny("2026-12-08", "06:05"), TZ, closedNight).dayStart).toEqual(
+      ny("2026-12-08", "04:40"),
+    );
+  });
 });

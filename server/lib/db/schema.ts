@@ -43,6 +43,8 @@ export type EventType =
   | "diaper"
   | "cue"
   | "stir"
+  | "settled"
+  | "day_start"
   | "decision"
   | "note"
   | "status";
