@@ -194,11 +194,16 @@ struct SettingsView: View {
         .presentationDetents([.large])
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
+    @Environment(\.layoutMode) private var mode
+    @State private var part = SettingsPart.initial
+
+    /// One block of the list: the same sections as ever, in one place whichever way they are shown.
+    @ViewBuilder private func block(_ b: SettingsPart.Block) -> some View {
+        switch b {
+        case .babies:
                 // Each baby's he, she or they is in its card.
                 BabiesSection(store: store, card: $babyCard, adding: $addingBaby)
+        case .key:
                 Section("OpenRouter key") {
                     LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
                     if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
@@ -215,6 +220,7 @@ struct SettingsView: View {
                     }
                     if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
                 }
+        case .model:
                 Section("Model") {
                     if let s = model.settings {
                         // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
@@ -235,6 +241,7 @@ struct SettingsView: View {
                         }.pickerStyle(.segmented).accessibilityIdentifier("reasoning")
                     } else { ProgressView() }
                 }
+        case .night:
                 Section("Night") {
                     Picker("Night mode", selection: $nightOverride) {
                         ForEach(NightMode.Override.allCases) { Text($0.title).tag($0) }
@@ -248,10 +255,12 @@ struct SettingsView: View {
                     // The server does not know this setting yet, so it only covers the alerts this phone schedules itself.
                     Text("When the plan could not be refreshed, this phone's backup alerts at night are only the must-act ones and the dream feed, quietly.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 }
+        case .cost:
                 Section("Cost") {
                     LabeledContent("Today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
                 }
+        case .notifications:
                 Section("Notifications") {
                     switch notificationStatus {
                     case .authorized, .provisional, .ephemeral:
@@ -267,13 +276,50 @@ struct SettingsView: View {
                     default: EmptyView()
                     }
                 }
+        case .account:
                 Section {
                     Button("Sign out") { end(deleteAccount: false) }.disabled(ending).accessibilityIdentifier("signOut")
                     Button("Delete account", role: .destructive) { confirmDelete = true }.disabled(ending).accessibilityIdentifier("deleteAccount")
                     if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
                 }
+        }
+    }
+
+    /// The list of sections, all of them (the iPhone and the iPad's portrait) or the ones of one part (the split's detail).
+    private func form(_ blocks: [SettingsPart.Block]) -> some View {
+        Form {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in block(b) }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    private var sidebar: some View {
+        List {
+            ForEach(SettingsPart.allCases) { p in
+                Button { part = p } label: {
+                    Label(p.title, systemImage: p.icon).foregroundStyle(part == p ? Theme.accent : Theme.text)
+                }
+                .listRowBackground(part == p ? Theme.accent.opacity(0.14) : Theme.card)
+                .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
             }
-            .scrollContentBackground(.hidden).background(Backdrop())
+        }
+        .scrollContentBackground(.hidden).frame(width: 300)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if SettingsPart.usesSplit(mode) {
+                    HStack(spacing: 0) {
+                        sidebar.padding(.leading, LayoutMode.railWidth)   // the NavigationStack does not take the rail's inset
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                        form(part.blocks).frame(maxWidth: .infinity)
+                    }
+                } else {
+                    form(SettingsPart.listBlocks)
+                }
+            }
+            .background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
             .sheet(isPresented: $showKeyCard) { keySheet.formSheet() }
             .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)).formSheet() }
