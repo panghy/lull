@@ -146,11 +146,12 @@ struct LogListView: View {
                 }.sharedBackgroundVisibility(.hidden)
                 if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
             }
-            .overlay(alignment: .bottom) { BabyToastSlot(toast: $babyToast, store: store).padding(.bottom, 12) }
             .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }
             .sheet(item: $viewingDecision) { e in DecisionDetailView(store: store, event: e).formSheet() }
         }
         .accessibilityIdentifier("logList")
+        // outside the NavigationStack: inside it, the list runs on under the floating tab bar and so did the toast, with its Undo
+        .overlay(alignment: .bottom) { BabyToastSlot(toast: $babyToast, store: store).padding(.bottom, 12) }
     }
 }
 

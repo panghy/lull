@@ -780,6 +780,24 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(rows.count, 3)
     }
 
+    /// On the iPhone, History's "Now showing" toast sits above the floating tab bar, so its Undo can be tapped.
+    @MainActor func testTheHistoryToastIsAboveTheTabBarAndUndoWorks() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.sleep"].firstMatch.waitForExistence(timeout: 8))
+        let chip = app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertEqual(chip?.label, "Theo")
+        chip?.tap()
+        tap(app, "switchTo.Mia")
+        let undo = app.buttons["babyToastUndo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.isHittable, "Undo is not behind the tab bar")
+        XCTAssertLessThanOrEqual(undo.frame.maxY, app.buttons["tab.history"].frame.minY, "the toast is above the bar")
+        undo.tap()
+        let back = app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertEqual(back?.label, "Theo", "Undo went back to Theo")
+    }
+
     @MainActor func testTheHomeChipSwitchesBabiesWithUndoAndManageOpensSettings() {
         let app = launch(extra: ["LULL_BABIES": "2"])
         let chip = app.buttons["babyChip"]
