@@ -762,6 +762,15 @@ describe("checkBounds for feed predictions", () => {
         ]),
       ),
     ).toEqual([]);
+    // ...but not unbounded: a dueNow feed whose window opened more than 6 h ago is outside the horizon.
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:00", "13:00"),
+          feed("feed-due-7h", iso("03:45"), iso("04:00"), iso("04:15"), { dueNow: true }),
+        ]),
+      ),
+    ).toEqual([expect.stringMatching(/feed-due-7h.*horizon/i)]);
     expect(
       checkBounds(
         base([
