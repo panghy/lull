@@ -54,7 +54,7 @@ import SwiftData
 
     func testTheAskPagesColoursFollowTheStateTint() {
         defer { TintState.shared.set(.asleep, animated: false) }
-        for tint in [StateTint.awake, .asleep, .stirring, .night] {
+        for tint in [StateTint.awake, .asleep, .night] {
             TintState.shared.set(tint, animated: false)
             let p = tint.palette
             XCTAssertEqual(ChatColors.sent, p.accent, "\(tint): sent bubble")

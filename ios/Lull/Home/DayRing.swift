@@ -506,7 +506,7 @@ struct DayRingCenter: View {
     static func summary(now: Date, calendar: Calendar) -> String { RingText.time(now, calendar: calendar) }
 
     /// What VoiceOver calls the title: the countdown's or "Feed now" label, else the state ("Asleep" while stirring, as the screen shows).
-    static func titleLabel(_ c: RingCentre, home: HomeModel) -> String { c.isCountdown || c.isDue ? c.label : home.stateTitle }
+    static func titleLabel(_ c: RingCentre, home: HomeModel) -> String { c.isCountdown || c.isDue ? c.label : home.title }
     /// The window chip is read with the countdown ("Nap in 5 minutes, ideal time 2:55, down by 3:10"): not a second time.
     static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { c.isCountdown && c.chip != nil }
 

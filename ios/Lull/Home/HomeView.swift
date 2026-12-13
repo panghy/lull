@@ -516,7 +516,7 @@ struct HomeView: View {
                 case .awake:
                     GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: sleepLocked, id: "btn.asleep") { Haptics.tap(); openAsleep() }
                     GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "btn.feeding") { Haptics.tap(); openFeed() }
-                case .asleep, .stirring:
+                case .asleep:
                     GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: sleepLocked, id: "btn.stirring") { Haptics.tap(); stirCard = StirCardItem(sleepID: h.openSleep?.id) }
                     // at night: Night waking, or Up for the day from 90 min before the morning window
                     GlassActionButton(title: WakeKind.of(h, now: store.now).title, action: .awake, phase: h.phase, locked: sleepLocked, id: "btn.awake") {

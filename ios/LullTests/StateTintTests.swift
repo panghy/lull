@@ -37,12 +37,11 @@ import SwiftUI
     }
 
     func testThePaletteIsOptionA() {
-        let awake = StateTint.awake.palette, asleep = StateTint.asleep.palette, stir = StateTint.stirring.palette, night = StateTint.night.palette
+        let awake = StateTint.awake.palette, asleep = StateTint.asleep.palette, night = StateTint.night.palette
         XCTAssertEqual(hex(awake.bgTop), "5A3B1E"); XCTAssertEqual(hex(awake.bg), "1C1510"); XCTAssertEqual(hex(awake.card), "30251B"); XCTAssertEqual(hex(awake.accent), "FCD466")
         XCTAssertEqual(hex(asleep.bgTop), "22205F"); XCTAssertEqual(hex(asleep.bg), "0A0B2C"); XCTAssertEqual(hex(asleep.card), "1D1F55"); XCTAssertEqual(hex(asleep.accent), "B5ABF7")
-        XCTAssertEqual(hex(stir.bgTop), "4B2A55"); XCTAssertEqual(hex(stir.bg), "150F27"); XCTAssertEqual(hex(stir.cardHi), "362A4E"); XCTAssertEqual(hex(stir.onAccent), "1E1426")
         XCTAssertEqual(hex(night.bgTop), "0A0A18"); XCTAssertEqual(hex(night.bg), "05060E"); XCTAssertEqual(hex(night.card), "11111F"); XCTAssertEqual(hex(night.text), "BDB6CC")
-        XCTAssertEqual([awake.stars, asleep.stars, stir.stars, night.stars], [0, 1, 0.5, 0.35], "stars: off awake, full asleep")
+        XCTAssertEqual([awake.stars, asleep.stars, night.stars], [0, 1, 0.35], "stars: off awake, full asleep")
     }
 
     func testEveryTextColourIsReadableOnItsCard() {
@@ -54,7 +53,7 @@ import SwiftUI
             return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
         }
         func ratio(_ a: Color, _ b: Color) -> Double { let x = lum(a), y = lum(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
-        for s in [StateTint.awake, .asleep, .stirring, .night] {
+        for s in [StateTint.awake, .asleep, .night] {
             let p = s.palette
             for (name, fg) in [("text", p.text), ("dim", p.dim)] {
                 // the night palette's dim text is the dim of the night look the app has today: 4.1:1, a little under AA on purpose (dimmer is the point)
@@ -77,8 +76,8 @@ import SwiftUI
         TintState.shared.set(.awake, animated: false)
         XCTAssertEqual(TintState.shared.current, .awake)
         XCTAssertEqual(Theme.card, StateTint.awake.palette.card)
-        TintState.shared.set(.stirring, animated: false)
-        XCTAssertEqual(Theme.cardHi, StateTint.stirring.palette.cardHi, "the Theme colours follow the tint")
+        TintState.shared.set(.night, animated: false)
+        XCTAssertEqual(Theme.cardHi, StateTint.night.palette.cardHi, "the Theme colours follow the tint")
     }
 
     // MARK: the stars (the mock's: 46, radius .5 to 1.3, 15 to 60% opacity, in the top 62%)

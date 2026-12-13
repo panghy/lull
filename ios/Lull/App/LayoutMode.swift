@@ -130,6 +130,8 @@ enum PadShortcuts {
                                 Item(title: "Home", key: "1", shift: false), Item(title: "Chat", key: "2", shift: false),
                                 Item(title: "Log list", key: "3", shift: false), Item(title: "Settings", key: "4", shift: false)]
     static func item(titled t: String) -> Item? { items.first { $0.title == t } }
+    /// The title in the ⌘ menu: Awake follows the wake button (Night waking at night, Up for the day near the morning).
+    static func title(_ i: Item, wake: WakeKind) -> String { i.title == "Awake" ? wake.title : i.title }
 
     /// Whether a shortcut may act now: Asleep and Awake follow the state and the 15 s sleep lock like the buttons, and nothing that opens a
     /// sheet replaces a sheet that is already open. The tab shortcuts always work.

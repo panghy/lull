@@ -59,7 +59,8 @@ enum Fmt {
 
 /// What Home shows, derived from the cached events and plan. No network involved.
 struct HomeModel: Equatable {
-    enum Phase: String { case awake, asleep, stirring }
+    /// A stir is a moment, not a phase: he stays asleep (`stirAt` says when).
+    enum Phase: String { case awake, asleep }
     enum ZoneKind { case putDown, wake }
     struct Zone: Equatable {
         var kind: ZoneKind
@@ -91,11 +92,8 @@ struct HomeModel: Equatable {
         switch phase {
         case .awake: "Awake"
         case .asleep: "Asleep"
-        case .stirring: "Stirring"
         }
     }
-    /// The state beside how long it has lasted: stirring is asleep ("Asleep · 46 min").
-    var stateTitle: String { phase == .stirring ? "Asleep" : title }
 
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar = .current) -> HomeModel {
         let live = events.filter { !$0.deleted }

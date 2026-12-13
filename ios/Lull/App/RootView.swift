@@ -122,7 +122,7 @@ struct RootView: View {
         Group {
             Button("Log") { if allowed("Log") { sheet = .log } }.keyboardShortcut(KeyEquivalent("n"), modifiers: .command)
             Button("Asleep") { if allowed("Asleep") { sheet = .asleep } }.keyboardShortcut(KeyEquivalent("s"), modifiers: [.command, .shift])
-            Button("Awake") { if allowed("Awake") { openAwakeSheet() } }.keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
+            Button(PadShortcuts.title(PadShortcuts.item(titled: "Awake")!, wake: WakeKind.of(store.home, now: store.now))) { if allowed("Awake") { openAwakeSheet() } }.keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
             Button("Home") { tabs.select(.home) }.keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
             Button("Chat") { tabs.select(.chat) }.keyboardShortcut(KeyEquivalent("2"), modifiers: .command)
             Button("Log list") { tabs.select(.history) }.keyboardShortcut(KeyEquivalent("3"), modifiers: .command)

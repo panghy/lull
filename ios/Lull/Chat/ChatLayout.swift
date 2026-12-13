@@ -18,7 +18,7 @@ enum ChatScroll {
 enum ChatHeader {
     static func pillText(_ home: HomeModel, now: Date) -> String {
         guard let value = home.centerValue(now: now) else { return home.title }
-        return "\(home.stateTitle) \(value)"
+        return "\(home.title) \(value)"
     }
 }
 

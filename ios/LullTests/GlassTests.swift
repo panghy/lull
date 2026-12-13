@@ -7,17 +7,15 @@ import SwiftUI
     func testTheMainActionIsTheOneThatChangesTheState() {
         XCTAssertEqual(HomeAction.main(for: .awake), .asleep)
         XCTAssertEqual(HomeAction.main(for: .asleep), .awake)
-        XCTAssertEqual(HomeAction.main(for: .stirring), .awake)
     }
 
     func testTheButtonsOfEachPhase() {
         XCTAssertEqual(HomeAction.buttons(for: .awake), [.asleep, .feeding])
         XCTAssertEqual(HomeAction.buttons(for: .asleep), [.stirring, .awake])
-        XCTAssertEqual(HomeAction.buttons(for: .stirring), [.stirring, .awake])
     }
 
     func testOnlyTheMainActionIsTintedAndWithTheColourOfItsMeaning() {
-        for phase in [HomeModel.Phase.awake, .asleep, .stirring] {
+        for phase in [HomeModel.Phase.awake, .asleep] {
             let tinted = HomeAction.buttons(for: phase).filter { $0.isProminent(in: phase) }
             XCTAssertEqual(tinted, [HomeAction.main(for: phase)], "\(phase): one tinted button")
         }
@@ -44,7 +42,7 @@ import SwiftUI
     /// The choice labels sit on a fill over the sand-tinted glass over the backdrop: at least 4.5:1 in every state, with the glass counted
     /// as lightening the backdrop by 25% (a cautious allowance for the system's own highlight).
     func testTheBannerChoiceLabelsAreReadableOnTheirFill() {
-        for tint in [StateTint.awake, .asleep, .stirring, .night] {
+        for tint in [StateTint.awake, .asleep, .night] {
             let p = tint.palette
             let glass = blend([1, 1, 1], 0.25, over: rgb(p.bgTop))
             let tinted = blend(rgb(Theme.sand), 0.4, over: glass)

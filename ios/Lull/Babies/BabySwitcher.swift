@@ -7,7 +7,7 @@ enum BabySwitcher {
     static func stateText(_ h: HomeModel?, now: Date) -> String? {
         guard let h else { return nil }
         guard let value = h.centerValue(now: now) else { return h.title }
-        return "\(h.stateTitle) · \(value)"
+        return "\(h.title) · \(value)"
     }
 
     struct Toast: Equatable {

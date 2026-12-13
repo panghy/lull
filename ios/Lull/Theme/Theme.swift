@@ -1,20 +1,19 @@
 import SwiftUI
 
-/// What the baby is doing, as the app's colour: awake is warm amber, asleep deep indigo with stars, stirring plum dusk, night near-black.
+/// What the baby is doing, as the app's colour: awake is warm amber, asleep deep indigo with stars (a stir too), night near-black.
 enum StateTint: Equatable {
-    case awake, asleep, stirring, night
+    case awake, asleep, night
 
     /// By night every state keeps the night tint (a night feed does too). By day it follows the phase.
     init(home: HomeModel) {
         if home.isNight { self = .night; return }
-        switch home.phase { case .awake: self = .awake; case .asleep: self = .asleep; case .stirring: self = .stirring }
+        self = home.phase == .awake ? .awake : .asleep
     }
 
     var palette: TintPalette {
         switch self {
         case .awake: .awake
         case .asleep: .asleep
-        case .stirring: .stirring
         case .night: .night
         }
     }
@@ -36,9 +35,6 @@ struct TintPalette {
     static let asleep = TintPalette(bgTop: hex(0x22205F), bg: hex(0x0A0B2C), card: hex(0x1D1F55), cardHi: hex(0x292C6A), status: hex(0xB5ABF7, 0.15),
                                     accent: hex(0xB5ABF7), onAccent: hex(0x0E1030), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0),
                                     line: hex(0xFFFFFF, 0.10), stars: 1)
-    static let stirring = TintPalette(bgTop: hex(0x4B2A55), bg: hex(0x150F27), card: hex(0x2B2040), cardHi: hex(0x362A4E), status: hex(0xE6D1A8, 0.14),
-                                      accent: hex(0xE6D1A8), onAccent: hex(0x1E1426), text: hex(0xF6EEF4), dim: hex(0xCDB9D2), faint: hex(0xA592AC),
-                                      line: hex(0xFFE6F0, 0.10), stars: 0.5)
     static let night = TintPalette(bgTop: hex(0x0A0A18), bg: hex(0x05060E), card: hex(0x11111F), cardHi: hex(0x191930), status: hex(0x7A70B8, 0.09),
                                    accent: hex(0x7A70B8), onAccent: hex(0x05060E), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B),
                                    line: hex(0xFFFFFF, 0.06), stars: 0.35)

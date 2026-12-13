@@ -1392,8 +1392,11 @@ final class AppStore {
         let h = home
         switch choice {
         case "waking_now":
-            // A nudge about a specific sleep only ends that sleep, never whatever happens to be open now.
-            if let s = h.openSleep, info["sleepId"] == nil || info["sleepId"]?.lowercased() == s.id { endOpen(s) }
+            // A nudge about a specific sleep only ends that sleep, never whatever happens to be open now. Near the morning (the wake
+            // button's Up for the day) it also starts the day, as the button does.
+            if let s = h.openSleep, info["sleepId"] == nil || info["sleepId"]?.lowercased() == s.id {
+                if WakeKind.of(h, now: now) == .upForTheDay { upForTheDay(at: now) } else { endOpen(s) }
+            }
         case "putting_down": if h.openSleep == nil { log(EventKind.sleep, payload: ["location": "crib"]) }
         case "feeding": if h.openFeed == nil { log(EventKind.breast) }
         default: break
