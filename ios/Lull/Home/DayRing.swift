@@ -362,14 +362,21 @@ struct DayRingCenter: View {
     var baby: BabyRef = .they
     var calendar: Calendar = .current
 
+    /// The plan: the centre counts down to its next event within the hour.
+    var plan: PlanDTO? = nil
+
     var body: some View {
         let w = CGFloat(metrics.side)
+        let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar)
         VStack(spacing: 6) {
-            Text(home.centerLabel).font(Theme.ui(0.043 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel(home.title).accessibilityIdentifier("stateTitle")
-            if let seconds = home.centerSeconds(now: now) {
+            // the label (bold, 5.4% of the box); the countdown's in the accent colour, so "Nap in" reads at a glance
+            Text(centre.label).font(.system(size: 0.054 * w, weight: .bold))
+                .foregroundStyle(centre.isCountdown ? Theme.accent : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel(centre.isCountdown ? centre.label : home.title).accessibilityIdentifier("stateTitle")
+            if let seconds = centre.seconds {
                 let parts = HomeModel.durationParts(seconds)
-                let size = (parts.count > 1 ? 0.132 : 0.17) * w
+                // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 21% of the box, 16% for two parts
+                let size = (parts.count > 1 ? 0.16 : 0.21) * w
                 ViewThatFits(in: .horizontal) {
                     Self.durationText(parts, size: size, color: palette.text).fixedSize()
                     Self.durationText(parts, size: size * 0.82, color: palette.text).fixedSize()
@@ -377,30 +384,32 @@ struct DayRingCenter: View {
                 }
                 .frame(height: size * 1.02)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
+                .accessibilityLabel(centre.isCountdown ? centre.spoken : HomeModel.durationText(seconds)).accessibilityIdentifier("stateTimer")
             } else {
                 Text(HomeModel.firstLogLine(baby)).font(Theme.ui(16)).foregroundStyle(palette.dim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
             }
-            if let chip = home.chip(now: now, calendar: calendar, approximate: stale) {
+            // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
+            if let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale) {
                 // sand while the window is open or the plan is old; no outline
                 Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
                     .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 12).padding(.vertical, 5)
-                    .background(Capsule().fill(palette.chipBg)).accessibilityIdentifier("zoneChip")
+                    .background(Capsule().fill(palette.chipBg))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
             }
         }
         .frame(width: metrics.innerWidth)
     }
 
-    /// "2" in Fraunces and "h" small beside it: the number at the size, its unit at 46% of it.
+    /// "18" heavy and "min" smaller beside it: the number at the size (SF Pro Display Heavy, fixed-width digits), its unit at 42%, bold.
     static func durationText(_ parts: [(number: String, unit: String)], size: CGFloat, color: Color) -> some View {
-        // each number sits on one baseline with its unit (Fraunces at 46%), a gap between them and a wider one between the two parts
-        HStack(alignment: .lastTextBaseline, spacing: 0.20 * size) {
+        // each number sits on one baseline with its unit, a gap between them and a wider one between the two parts
+        HStack(alignment: .lastTextBaseline, spacing: 0.16 * size) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                HStack(alignment: .lastTextBaseline, spacing: 0.13 * size) {
-                    Text(p.number).font(Theme.display(size, weight: .medium)).tracking(-0.02 * size)
-                    Text(p.unit).font(Theme.display(size * 0.46, weight: .medium))
+                HStack(alignment: .lastTextBaseline, spacing: 0.08 * size) {
+                    Text(p.number).font(.system(size: size, weight: .heavy, design: .default).monospacedDigit()).tracking(-0.02 * size)
+                    Text(p.unit).font(.system(size: size * 0.42, weight: .bold, design: .default))
                 }
             }
         }

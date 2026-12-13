@@ -80,7 +80,7 @@ import SwiftUI
                 ZStack {
                     DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
                     if let p = sc.planningProgress { PlanningLightView(boxWidth: CGFloat(metrics.side), mode: .shimmer, palette: palette, fixedProgress: p) }
-                    DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal)
+                    DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal, plan: sc.plan)
                         .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                 }
                 .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
@@ -147,7 +147,7 @@ import SwiftUI
                     backdrop
                     ZStack {
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                        DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal)
+                        DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
                             .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
@@ -159,6 +159,47 @@ import SwiftUI
                 let image = try XCTUnwrap(r.uiImage, sc.name)
                 try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent(sc.name + (light ? "-light" : "-dark") + ".png"))
             }
+        }
+    }
+
+    // MARK: The centre: the countdown within the hour, the elapsed time otherwise (dark, day and night)
+
+    func testRenderTheCentreStates() throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ringref")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let plan = day([nap1(), nap2(), bed()])
+        let s1 = sleep("s1", t(8, 56), t(9, 50)), s2 = sleep("s2", t(11, 4), t(12, 38))
+        let nightBed = PlanRow(id: "nb", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                               gradient: Lull.Gradient(canWakeFrom: t(30, 30), shouldWakeBy: t(30, 50), mustWakeBy: t(31, 0)), sleepEventId: "ns1")
+        let np = PlanDTO(rows: [nightBed], dayStart: t(7, 5), createdAt: t(19, 0))
+        let scenes: [Scene] = [
+            Scene(name: "centre-nap-in", now: t(14, 37), events: [s1, s2], plan: plan),                       // Nap in 18 min
+            Scene(name: "centre-awake-for", now: t(13, 20), events: [s1, s2], plan: plan),                    // Awake for 42 min
+            Scene(name: "centre-wake-in", now: t(15, 20), events: [s1, s2, sleep("s3", t(14, 56), nil)], plan: plan),   // Wake in 25 min
+            Scene(name: "centre-bedtime-in", now: t(18, 18), events: [s1, s2, sleep("s3", t(14, 56), t(15, 50))], plan: plan),
+            Scene(name: "centre-night-asleep-for", now: t(26, 14), events: [sleep("ns1", t(19, 10), t(23, 40)), sleep("ns2", t(24, 5), nil)], plan: np),
+            Scene(name: "centre-night-wake-in", now: t(30, 20), events: [sleep("ns1", t(19, 10), t(23, 40)), sleep("ns2", t(24, 5), nil)], plan: np),
+        ]
+        for sc in scenes {
+            let h = HomeModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal)
+            let ring = DayRingModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+            let palette: RingPalette = h.isNight ? .night : .day
+            let backdrop = h.isNight ? Color(red: 7 / 255, green: 8 / 255, blue: 18 / 255) : Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x3C / 255)
+            let metrics = RingMetrics(width: 402)
+            let view = ZStack(alignment: .topLeading) {
+                backdrop
+                ZStack {
+                    DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                    DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
+                        .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                }
+                .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                .offset(x: 20, y: 20)
+            }
+            .frame(width: 402, height: 382)
+            let r = ImageRenderer(content: view)
+            r.scale = 3
+            try XCTUnwrap(XCTUnwrap(r.uiImage, sc.name).pngData()).write(to: dir.appendingPathComponent(sc.name + ".png"))
         }
     }
 }

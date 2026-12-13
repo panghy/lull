@@ -42,12 +42,12 @@ import SwiftData
         XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Awake")
     }
 
-    func testThePillWhileStirringIsTheStateAlone() {
+    func testThePillWhileStirringIsAsleepAndHowLong() {
         let s = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-52 * 60))
         let stir = EventDTO(type: EventKind.stir, start: clockNow.addingTimeInterval(-60), payload: ["level": "stirring"])
         let h = HomeModel.make(events: [s, stir], plan: nil, now: clockNow, calendar: cal)
         XCTAssertEqual(h.phase, .stirring)
-        XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Stirring")
+        XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Asleep 52 min", "as asleep")
     }
 
     // MARK: Colours follow the state tint
