@@ -843,8 +843,8 @@ final class AppStore {
                 switch outcome {
                 case .stop: return
                 case .skip: skipped.insert(first.eventID); failure = lastFailure
-                case .done(let planGone): if planGone && onScreen { needsPlan = true }
-                case .update(let u): if onScreen { apply(u); needsPlan = false } else { keepPlan(u, forBaby: opBaby) }
+                case .done(let planGone): connectionWorked(); if planGone && onScreen { needsPlan = true }
+                case .update(let u): connectionWorked(); if onScreen { apply(u); needsPlan = false } else { keepPlan(u, forBaby: opBaby) }
                 case .babyGone: await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                 }
                 continue
@@ -900,6 +900,7 @@ final class AppStore {
             inFlightOpIDs = []; inFlightEventIDs = []
             guard sessionEpoch == myEpoch else { return }
             transientFailures = 0
+            connectionWorked()   // the server answered the push
             let results = Dictionary((response?.results ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for b in batch {
                 let id = b.event.id
@@ -1114,12 +1115,23 @@ final class AppStore {
     }
 
     static func blockedMessage(_ e: APIError) -> String {
-        if e.isAppUpdateRequired { return "Update Lull to use more than one baby. Your changes are saved on this phone." }
-        if case .server(let code, _) = e { return "Lull could not reach its server (error \(code)). Your changes are saved on this phone and will be sent later." }
-        return "Lull could not reach its server. Your changes are saved on this phone and will be sent later."
+        if e.isAppUpdateRequired { return "Update Lull to use more than one baby. \(savedOnPhone)." }
+        if case .server(let code, _) = e { return "Lull could not reach its server (error \(code)). \(savedOnPhone) and will be sent later." }
+        return "Lull could not reach its server. \(savedOnPhone) and will be sent later."
     }
 
     // MARK: Retry with back-off
+
+    /// The quiet "Offline" line on Home: shown after two failed pulls or writes in a row, gone at the next one that works.
+    private(set) var offlineLine = OfflineLine()
+    /// The line Home shows: not while the network-blocked message is up, which already says the changes are saved on this phone.
+    var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) }
+    static func isBlockedMessage(_ m: String) -> Bool { m.contains(savedOnPhone) }
+    /// The words every network-blocked message carries.
+    static let savedOnPhone = "Your changes are saved on this phone"
+
+    /// A write or a pull got through.
+    private func connectionWorked() { if offlineLine != OfflineLine() { offlineLine.succeeded() } }
 
     /// How long to wait before a retry; tests replace it.
     var retryWait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
@@ -1153,6 +1165,7 @@ final class AppStore {
     }
 
     private func markSynced() {
+        connectionWorked()
         stopRetries()
         if planNotRefreshed { setStale(false) }
         onSyncOK?()
@@ -1161,6 +1174,7 @@ final class AppStore {
     private func handleFailure(_ error: Error) {
         updating = false
         if let e = error as? APIError, e == .unauthorized { expireSession(); return }
+        offlineLine.failed(error)
         setStale(true)
         onSyncFailed?(plan, events)
         scheduleRetry()
@@ -1520,6 +1534,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
+        offlineLine = OfflineLine()   // a new account does not start offline
         currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast
@@ -1543,4 +1558,15 @@ private final class Once {
     private var k: CheckedContinuation<Void, Never>?
     init(_ k: CheckedContinuation<Void, Never>) { self.k = k }
     func fire() { k?.resume(); k = nil }
+}
+
+/// When Home says "Offline — your changes are saved on this phone": the phone is offline, or the pulls (and writes) have failed at least
+/// twice in a row, so the back-off is retrying. Any pull or write that gets through clears it.
+struct OfflineLine: Equatable {
+    static let text = "Offline — your changes are saved on this phone"
+    /// Pulls and writes that failed in a row, offline or not: a single blip (one failure, then a success) never shows the line.
+    private(set) var failures = 0
+    var isShown: Bool { failures >= 2 }
+    mutating func failed(_ error: Error) { failures += 1 }
+    mutating func succeeded() { failures = 0 }
 }

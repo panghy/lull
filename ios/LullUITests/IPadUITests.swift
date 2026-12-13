@@ -347,4 +347,18 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["addBaby"].waitForExistence(timeout: 5), "Babies, not the pushed Debug page")
         XCTAssertFalse(app.navigationBars["Debug"].exists)
     }
+
+    /// Screenshots of Home offline, portrait and landscape (set TEST_RUNNER_LULL_SHOTS_DIR).
+    @MainActor func testScreenshotsOfTheOfflineLine() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for (o, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
+            XCUIDevice.shared.orientation = o
+            let app = try launch(["LULL_OFFLINE": "1"])
+            XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 10), name)
+            sleep(1)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/ipad-offline-\(name).png"))
+            app.terminate()
+        }
+    }
 }
