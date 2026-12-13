@@ -46,6 +46,8 @@ const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const MAX_FEED_VOLUME_ML = 500;
 const FEED_HORIZON_BACK_MS = 3 * HOUR_MS;
+/** A dueNow feed is kept only while its window opened within this; matches syncOverdueFeeds' 6 h rule. */
+const DUE_NOW_MAX_AGE_MS = 6 * HOUR_MS;
 const FEED_HORIZON_AHEAD_MS = 36 * HOUR_MS;
 const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE_MS;
 
@@ -176,7 +178,12 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       });
       continue;
     }
-    if (likely < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
+    // dueNow rows retain their first-promotion `likely` to avoid churn across turns, so they are
+    // governed by syncOverdueFeeds' 6 h overdue rule rather than the 3 h past horizon.
+    if (
+      (row.dueNow ? earliest < nowMs - DUE_NOW_MAX_AGE_MS : likely < nowMs - FEED_HORIZON_BACK_MS) ||
+      earliest > nowMs + FEED_HORIZON_AHEAD_MS
+    ) {
       feedProblems.push({
         rowId: row.id,
         problem: `${row.id} is outside the plan horizon.`,
