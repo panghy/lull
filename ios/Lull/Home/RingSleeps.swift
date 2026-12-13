@@ -27,7 +27,7 @@ extension DayRingModel {
         for (i, n) in plannedNaps.enumerated() {
             let r = arc(n.start, n.end)
             out.append(RingTarget(id: "planned-\(i)", action: .planned(rowID: n.id), center: mid(r), arc: r,
-                                  label: "Planned nap about \(RingText.time(n.start, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.planned"))
+                                  label: "Planned nap about \(RingText.time(n.at, calendar: calendar))", hint: "Shows the plan for it", identifier: "ring.planned"))
         }
         if let bed = bedtimeRowID {
             out.append(RingTarget(id: "bedtime", action: .planned(rowID: bed), center: l.point(.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep), radius: l.radius),

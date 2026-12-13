@@ -1030,7 +1030,7 @@ final class LullUITests: XCTestCase {
         // the planned nap: a read-only card with the plan's reason, and a message to edit in Chat
         let planned = app.descendants(matching: .any)["ring.planned"].firstMatch
         XCTAssertTrue(planned.waitForExistence(timeout: 5))
-        XCTAssertEqual(planned.label, "Planned nap about 3:45 PM")
+        XCTAssertEqual(planned.label, "Planned nap about 3:35 PM")
         planned.tap()
         XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["ringCard.wakeUp"].exists, "a plan has no sleep actions")

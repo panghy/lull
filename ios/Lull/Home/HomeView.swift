@@ -413,7 +413,7 @@ struct UpcomingSheet: View {
     var body: some View {
         NavigationStack {
             List(rows) { r in
-                HStack { Text(label(r)); Spacer(); Text("~" + Fmt.clock(r.likely)).foregroundStyle(Theme.textDim) }
+                HStack { Text(label(r)); Spacer(); Text("~" + Fmt.clock(r.gradient?.idealDown ?? r.likely)).foregroundStyle(Theme.textDim) }
                     .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden).background(Backdrop())
