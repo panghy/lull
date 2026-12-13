@@ -194,77 +194,90 @@ struct SettingsView: View {
     @Environment(\.layoutMode) private var mode
     @State private var part = SettingsPart.initial
 
-    /// One block of the list: the same sections as ever, in one place whichever way they are shown.
+    /// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
+    /// the switches and the segmented control are the system's Liquid Glass.
     @ViewBuilder private func block(_ b: SettingsPart.Block) -> some View {
         switch b {
         case .babies:
-                // Each baby's he, she or they is in its card.
-                BabiesSection(store: store, card: $babyCard, adding: $addingBaby)
-        case .key:
-                Section("OpenRouter key") {
-                    LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
-                    if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                    // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
-                    Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
-                    Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                    if model.hasUnsavedConnectedKey {
-                        HStack {
-                            Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
+            // Each baby's he, she or they is in its card.
+            BabiesSection(store: store, card: $babyCard, adding: $addingBaby).listRowBackground(SettingsGlass.card)
+        case .modelKey:
+            Section {
+                if let s = model.settings {
+                    // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
+                    Button { showModelPicker = true } label: {
+                        HStack(spacing: 12) {
+                            IconTile(symbol: "sparkles", tint: Theme.lavender)
+                            Text("Model").foregroundStyle(Theme.text)
                             Spacer()
-                            Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
-                                .accessibilityIdentifier("keyWaitingSave")
+                            Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                         }
+                    }.accessibilityIdentifier("modelPicker")
+                    if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
+                    if let note = s.modelNote {
+                        Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
                     }
-                    if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
-                }
-        case .model:
-                Section("Model") {
-                    if let s = model.settings {
-                        // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
-                        Button { showModelPicker = true } label: {
-                            HStack {
-                                Text("Model").foregroundStyle(Theme.text)
-                                Spacer()
-                                Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).lineLimit(1)
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
-                            }
-                        }.accessibilityIdentifier("modelPicker")
-                        if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
-                        if let note = s.modelNote {
-                            Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
-                        }
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
                         Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
                             ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
-                        }.pickerStyle(.segmented).accessibilityIdentifier("reasoning")
-                    } else { ProgressView() }
+                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
+                    }
+                } else { ProgressView() }
+                HStack(spacing: 12) {
+                    IconTile(symbol: "key.fill", tint: Theme.sand)
+                    Text("Key").foregroundStyle(Theme.text)
+                    Spacer()
+                    Text(model.keyStatus).foregroundStyle(Theme.textDim).lineLimit(1).accessibilityIdentifier("keyMasked")
                 }
-        case .cost:
-                Section("Cost") {
-                    LabeledContent("Today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
-                    NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
-                }
-        case .notifications:
-                Section("Notifications") {
-                    switch notificationStatus {
-                    case .authorized, .provisional, .ephemeral:
-                        LabeledContent("Alerts", value: "On").accessibilityIdentifier("notificationsOn")
-                    case .denied:
-                        Button("Open iOS Settings to allow alerts") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }.accessibilityIdentifier("notificationsOpenSettings")
-                    case .notDetermined:
-                        Button("Allow notifications") {
-                            Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
-                        }.accessibilityIdentifier("notificationsAllow")
-                    default: EmptyView()
+                if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
+                LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
+                // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
+                Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
+                Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
+                if model.hasUnsavedConnectedKey {
+                    HStack {
+                        Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
+                        Spacer()
+                        Button("Save again") { Task { await model.retryConnectedKeySave() } }.disabled(model.saving)
+                            .accessibilityIdentifier("keyWaitingSave")
                     }
                 }
-        case .account:
-                Section {
-                    Button("Sign out") { end(deleteAccount: false) }.disabled(ending).accessibilityIdentifier("signOut")
-                    Button("Delete account", role: .destructive) { confirmDelete = true }.disabled(ending).accessibilityIdentifier("deleteAccount")
-                    if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
+                if let e = model.error { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)) }
+                NavigationLink("Debug: last 50 calls") { DebugView(model: model) }.accessibilityIdentifier("debugLink")
+            } header: { SettingsGlass.header("Model & key", id: "modelKey") }
+            .listRowBackground(SettingsGlass.card)
+        case .notifications:
+            Section {
+                switch notificationStatus {
+                case .authorized, .provisional, .ephemeral:
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "bell.fill", tint: Theme.sunset)
+                        Text("Alerts").foregroundStyle(Theme.text); Spacer()
+                        Text("On").foregroundStyle(Theme.textDim)
+                    }.accessibilityElement(children: .combine).accessibilityIdentifier("notificationsOn")
+                case .denied:
+                    Button("Open iOS Settings to allow alerts") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }.accessibilityIdentifier("notificationsOpenSettings")
+                case .notDetermined:
+                    Button("Allow notifications") {
+                        Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
+                    }.accessibilityIdentifier("notificationsAllow")
+                default: EmptyView()
                 }
+            } header: { SettingsGlass.header("Notifications", id: "notifications") }
+            .listRowBackground(SettingsGlass.card)
+        case .account:
+            Section {
+                Button { end(deleteAccount: false) } label: { Text("Sign out").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
+                Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
+                if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
+            } header: { SettingsGlass.header("Account", id: "account") } footer: {
+                Text("Deleting removes every baby, plan, log and chat for everyone on this account.").accessibilityIdentifier("accountFootnote")
+            }
+            .listRowBackground(SettingsGlass.card)
         }
     }
 
@@ -282,19 +295,19 @@ struct SettingsView: View {
         List {
             ForEach(SettingsPart.allCases) { p in
                 Button { part = p } label: {
-                    Label(p.title, systemImage: p.icon).foregroundStyle(part == p ? Theme.accent : Theme.text)
+                    HStack(spacing: 12) { IconTile(symbol: p.icon, tint: p.tint); Text(p.title).foregroundStyle(part == p ? Theme.accent : Theme.text) }
                 }
-                .listRowBackground(part == p ? Theme.accent.opacity(0.14) : Theme.card)
+                .listRowBackground(part == p ? AnyView(Theme.accent.opacity(0.18)) : AnyView(SettingsGlass.card))
                 .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
             }
         }
-        .scrollContentBackground(.hidden).frame(width: 300)
+        .scrollContentBackground(.hidden).frame(width: CGFloat(SettingsPart.sidebarWidth))
     }
 
     /// The title and the Done button belong to the stack the list is in.
     private func titled<V: View>(_ v: V) -> some View {
         // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
-        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }.navigationTitle("Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
     }
 

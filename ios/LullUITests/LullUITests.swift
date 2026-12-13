@@ -1305,6 +1305,28 @@ final class LullUITests: XCTestCase {
     }
 
 
+    // MARK: Settings in glass
+
+    /// The four sections in one list (phone), each with its header, and the account's warning under Delete account.
+    @MainActor func testSettingsHasTheFourSectionsAndTheDeleteWarning() {
+        let app = launch()
+        tap(app, "tab.settings")
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        let heads = ["babies", "modelKey", "notifications", "account"]
+        var seen = Set<String>()
+        for _ in 0..<14 {
+            for h in heads where app.descendants(matching: .any)["settingsSection.\(h)"].exists { seen.insert(h) }
+            if app.staticTexts["How hard it thinks"].exists { seen.insert("reasoningLabel") }
+            app.swipeUp()
+        }
+        for h in heads + ["reasoningLabel"] { XCTAssertTrue(seen.contains(h), "\(h) was in the list") }
+        for _ in 0..<12 { app.swipeUp() }
+        let note = app.staticTexts["accountFootnote"]
+        XCTAssertTrue(note.exists, "the warning is under Delete account")
+        XCTAssertLessThanOrEqual(note.frame.maxY, app.buttons["tab.settings"].frame.minY, "the warning clears the bar too")
+        XCTAssertGreaterThan(note.frame.minY, app.buttons["deleteAccount"].frame.maxY - 1, "and sits under the button")
+    }
+
     // MARK: Settings cleanup
 
     /// No night mode, and no explanatory footer under the babies (it only speaks at the 8-baby limit).
