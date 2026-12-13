@@ -4,6 +4,8 @@ final class LullUITests: XCTestCase {
     override func setUp() async throws { continueAfterFailure = false }
 
     @MainActor func launch(now: String = "2026-12-08T14:10", extra: [String: String] = [:]) -> XCUIApplication {
+        // these tests were written for the phone's portrait: on an iPad they start upright too (the device keeps the last test's orientation)
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": now].merging(extra) { $1 }
         app.launch()
@@ -125,7 +127,11 @@ final class LullUITests: XCTestCase {
         if !app.buttons["editOffered.plus"].isHittable { app.swipeUp() }
         tap(app, "editOffered.plus")
         XCTAssertEqual(app.staticTexts["editOffered.value"].label, "105 ml")
-        app.segmentedControls["milk"].buttons["Breast Milk"].tap()
+        let milk = app.segmentedControls["milk"]
+        // on a short phone the milk control is under the floating Delete button until the form is scrolled
+        var scrolls = 0
+        while milk.frame.maxY > app.windows.firstMatch.frame.height - 150 && scrolls < 4 { app.swipeUp(); scrolls += 1 }
+        milk.buttons["Breast Milk"].tap()
         tap(app, "saveEvent")
         let saved = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '100 ml'")).firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), "the amount was saved")
@@ -436,7 +442,9 @@ final class LullUITests: XCTestCase {
         tap(app, "chatSend")
         XCTAssertTrue(app.descendants(matching: .any)["receipt"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Logged sleep from 2:10"].exists)
-        tap(app, "undo")
+        // the Undo in the chat's own receipt (the iPad keeps Home's saved line in the tree too)
+        let chatUndo = app.scrollViews["chatScroll"].buttons["undo"].firstMatch
+        XCTAssertTrue(chatUndo.waitForExistence(timeout: 5)); chatUndo.tap()
         XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 5))
         app.staticTexts["Undone"].tap()   // a tap on the messages: the keyboard goes, and the bar comes back
         tap(app, "tab.home")
@@ -556,7 +564,8 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.keyboards.buttons["Search"].tap()   // the keyboard's own key closes it
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard goes")
-        app.buttons["Close"].firstMatch.tap()     // the search field's own close button, then the sheet's Cancel
+        // the search field's own close button (the phone shows one; an iPad form sheet may not), then the sheet's Cancel
+        if app.buttons["Close"].firstMatch.waitForExistence(timeout: 2) { app.buttons["Close"].firstMatch.tap() }
         tap(app, "modelPickerCancel")
         XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5), "back on Settings")
         let homeTab = app.buttons["tab.home"]
@@ -566,7 +575,11 @@ final class LullUITests: XCTestCase {
         // The title stays below the status bar, and the bar takes us Home.
         let title = app.navigationBars["Settings"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(title.frame.minY, 40, "the Settings bar runs under the Dynamic Island")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            // a Dynamic Island phone (tall screen) has a 50 pt status area, the SE a 20 pt one; an iPad has neither
+            let statusArea: Double = app.windows.firstMatch.frame.height >= 800 ? 40 : 18
+            XCTAssertGreaterThan(title.frame.minY, statusArea, "the Settings bar runs under the status bar")
+        }
         tap(app, "tab.home")
         XCTAssertTrue(app.descendants(matching: .any)["btn.asleep"].waitForExistence(timeout: 5))
     }
@@ -927,7 +940,9 @@ final class LullUITests: XCTestCase {
         name.tap()                                     // a tap inside the focused field moves the cursor
         XCTAssertTrue(app.keyboards.firstMatch.exists, "a tap inside the field leaves the keyboard up")
         Thread.sleep(forTimeInterval: 1)
-        app.swipeUp()                                  // a scroll closes it too
+        // a scroll closes it too: dragged from above the keyboard (on a short phone it covers the middle of the screen, and the tap in the field leaves an edit menu higher up)
+        let top = app.windows.firstMatch
+        top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(forDuration: 0.05, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "a scroll closes it")
         tap(app, "birthDateChoose")                    // the picker still takes its tap
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
@@ -1123,7 +1138,8 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(older.descendants(matching: .any)["dayRing"].firstMatch.value as? String, "night")
     }
 
-    @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() {
+    @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only: on the iPad the status and the zone bar scroll with the ring (they are not pinned): covered by IPadUITests")
         // 55 minutes before the nap's ideal 3:35: the zone bar shows
         let app = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
@@ -1358,7 +1374,8 @@ final class LullUITests: XCTestCase {
         return false
     }
 
-    @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() {
+    @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only: the iPad's keyboard and bar behave differently: covered by IPadUITests")
         let app = launch()
         tap(app, "tab.chat")
         let input = app.textFields["chatInput"]
