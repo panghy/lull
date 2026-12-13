@@ -1,0 +1,515 @@
+import { randomUUID } from "node:crypto";
+
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { device, family, member, nudge } from "@/lib/db/schema";
+import type { ApnsClient, ApnsResult } from "@/lib/push/apns";
+import type { QStashClient } from "@/lib/qstash";
+
+import { request, setupApi } from "../harness";
+
+interface SentPush {
+  token: string;
+  payload: Record<string, unknown>;
+  pushType: string;
+  priority: number;
+}
+
+function fakeApns() {
+  const sent: SentPush[] = [];
+  const client: ApnsClient = {
+    async send(input): Promise<ApnsResult> {
+      sent.push({
+        token: input.token,
+        payload: input.payload,
+        pushType: input.pushType ?? "alert",
+        priority: input.priority ?? 10,
+      });
+      return { ok: true };
+    },
+  };
+  return { sent, client };
+}
+
+function fakeQStash() {
+  const cancelled: string[] = [];
+  const client: QStashClient = {
+    async schedule() {
+      return `qmsg-${randomUUID()}`;
+    },
+    async cancel(messageId) {
+      cancelled.push(messageId);
+    },
+  };
+  return { cancelled, client };
+}
+
+const apnsTokenFor = (n: number) => n.toString(16).padStart(64, "a");
+
+describe("caregiver invites (QR) and member management", () => {
+  const ctx = setupApi();
+
+  it("creates a 24 h single-use invite (storing only the hash), previews only inviter + baby names, and lets a new user join", async () => {
+    const apns = fakeApns();
+    ctx.useDeps({ apns: apns.client });
+
+    // Parent A signs in, sets displayName, names two babies, and registers an APNs token.
+    const parentA = await ctx.signIn("apple-parent-a", {
+      displayName: "Sam",
+      device: { apnsToken: apnsTokenFor(1), apnsEnvironment: "sandbox" },
+    });
+    const tokenA = parentA.token as string;
+    const babyA1 = parentA.baby.id as string;
+    await request("PATCH", `/api/babies/${babyA1}`, {
+      token: tokenA,
+      body: { name: "Theo" },
+    });
+    const addSecond = await request("POST", "/api/babies", {
+      token: tokenA,
+      body: { name: "Mia" },
+    });
+    expect(addSecond.status).toBe(201);
+    // Clear pushes from baby creation so we only observe join pushes below.
+    await ctx.advance(10_000);
+    apns.sent.length = 0;
+
+    // 1) POST /api/invites creates a 24 h invite and returns token + universal link URL.
+    const created = await request("POST", "/api/invites", { token: tokenA });
+    expect(created.status).toBe(201);
+    const { id: inviteId, token: inviteToken, url, expiresAt } = created.body.invite;
+    expect(typeof inviteId).toBe("string");
+    expect(inviteToken).toMatch(/^lull_inv_[A-Za-z0-9_-]{43}$/);
+    expect(url).toBe(`https://lull.family/join/${inviteToken}`);
+    expect(Date.parse(expiresAt) - ctx.now().getTime()).toBe(24 * 3_600_000);
+
+    // 2) GET /api/invites/:token/preview works without auth and returns ONLY inviterName + babyNames.
+    const preview = await request("GET", `/api/invites/${inviteToken}/preview`);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toEqual({
+      inviterName: "Sam",
+      babyNames: ["Theo", "Mia"],
+    });
+    expect(Object.keys(preview.body).sort()).toEqual(["babyNames", "inviterName"]);
+
+    // 3) Caregiver B signs in with Apple (empty brand-new family) and accepts without leaveAndDelete.
+    const caregiverB = await ctx.signIn("apple-caregiver-b", {
+      displayName: "Alex",
+      device: { apnsToken: apnsTokenFor(2), apnsEnvironment: "sandbox" },
+    });
+    const tokenB = caregiverB.token as string;
+    const oldFamilyB = caregiverB.family.id as string;
+
+    const accepted = await request("POST", `/api/invites/${inviteToken}/accept`, {
+      token: tokenB,
+      body: {},
+    });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.family.id).toBe(parentA.family.id);
+    expect(accepted.body.member).toMatchObject({
+      id: caregiverB.member.id,
+      displayName: "Alex",
+      role: "caregiver",
+    });
+    expect(accepted.body.members.map((m: { displayName: string }) => m.displayName)).toEqual([
+      "Sam",
+      "Alex",
+    ]);
+    expect(accepted.body.babies.map((b: { name: string }) => b.name)).toEqual(["Theo", "Mia"]);
+
+    // Caregiver B's empty orphan family was deleted.
+    const oldFamRows = await ctx.db.select().from(family).where(eq(family.id, oldFamilyB));
+    expect(oldFamRows).toHaveLength(0);
+
+    // Caregiver B's existing token now accesses Parent A's family directly.
+    const bBabies = await request("GET", "/api/babies", { token: tokenB });
+    expect(bBabies.status).toBe(200);
+    expect(bBabies.body.babies.map((b: { name: string }) => b.name)).toEqual(["Theo", "Mia"]);
+
+    // Sync push was sent to Parent A's device (and not Caregiver B's joining device).
+    await ctx.runDeferred();
+    expect(apns.sent).toHaveLength(1);
+    expect(apns.sent[0]).toMatchObject({
+      token: apnsTokenFor(1),
+      pushType: "background",
+      priority: 5,
+      payload: {
+        aps: { "content-available": 1 },
+        kind: "sync",
+        membersChanged: true,
+      },
+    });
+
+    // 4) Single-use: preview and second accept both return 410 invite_used.
+    const usedPreview = await request("GET", `/api/invites/${inviteToken}/preview`);
+    expect(usedPreview.status).toBe(410);
+    expect(usedPreview.body.error.code).toBe("invite_used");
+
+    const caregiverC = await ctx.signIn("apple-caregiver-c");
+    const usedAccept = await request("POST", `/api/invites/${inviteToken}/accept`, {
+      token: caregiverC.token,
+    });
+    expect(usedAccept.status).toBe(410);
+    expect(usedAccept.body.error.code).toBe("invite_used");
+
+    // Deleting an already-used invite returns 409 invite_used.
+    const delUsed = await request("DELETE", `/api/invites/${inviteId}`, { token: tokenA });
+    expect(delUsed.status).toBe(409);
+    expect(delUsed.body.error.code).toBe("invite_used");
+  });
+
+  it("handles expired, unknown, cancelled, wrong-family, and already-in-family invites", async () => {
+    const parentA = await ctx.signIn("apple-a", { displayName: "Parent A" });
+    const parentB = await ctx.signIn("apple-b", { displayName: "Parent B" });
+
+    // Unknown and malformed tokens -> 404 invite_not_found.
+    const badFormat = await request("GET", "/api/invites/not-a-valid-token/preview");
+    expect(badFormat.status).toBe(404);
+    expect(badFormat.body.error.code).toBe("invite_not_found");
+
+    const unknownToken = `lull_inv_${"a".repeat(43)}`;
+    const unknownPreview = await request("GET", `/api/invites/${unknownToken}/preview`);
+    expect(unknownPreview.status).toBe(404);
+    expect(unknownPreview.body.error.code).toBe("invite_not_found");
+
+    const unknownAccept = await request("POST", `/api/invites/${unknownToken}/accept`, {
+      token: parentB.token,
+    });
+    expect(unknownAccept.status).toBe(404);
+    expect(unknownAccept.body.error.code).toBe("invite_not_found");
+
+    // Create two invites for Family A.
+    const inv1 = (await request("POST", "/api/invites", { token: parentA.token })).body.invite;
+    const inv2 = (await request("POST", "/api/invites", { token: parentA.token })).body.invite;
+
+    // Parent A accepting their own family's invite -> 409 already_in_family (invite stays unused).
+    const selfAccept = await request("POST", `/api/invites/${inv1.token}/accept`, {
+      token: parentA.token,
+    });
+    expect(selfAccept.status).toBe(409);
+    expect(selfAccept.body.error.code).toBe("already_in_family");
+    expect((await request("GET", `/api/invites/${inv1.token}/preview`)).status).toBe(200);
+
+    // Parent B (wrong family) cannot cancel Family A's invite -> 404 not_found, invite still valid.
+    const wrongDelete = await request("DELETE", `/api/invites/${inv1.id}`, {
+      token: parentB.token,
+    });
+    expect(wrongDelete.status).toBe(404);
+    expect((await request("GET", `/api/invites/${inv1.token}/preview`)).status).toBe(200);
+
+    // Parent A cancels inv1 -> 204, preview & accept return 404 invite_not_found.
+    const cancelled = await request("DELETE", `/api/invites/${inv1.id}`, { token: parentA.token });
+    expect(cancelled.status).toBe(204);
+    expect((await request("GET", `/api/invites/${inv1.token}/preview`)).status).toBe(404);
+    expect(
+      (await request("POST", `/api/invites/${inv1.token}/accept`, { token: parentB.token })).status,
+    ).toBe(404);
+
+    // Advance 24 h -> inv2 expires (410 invite_expired on preview and accept).
+    await ctx.advance(24 * 3_600_000);
+    const expPreview = await request("GET", `/api/invites/${inv2.token}/preview`);
+    expect(expPreview.status).toBe(410);
+    expect(expPreview.body.error.code).toBe("invite_expired");
+
+    const expAccept = await request("POST", `/api/invites/${inv2.token}/accept`, {
+      token: parentB.token,
+    });
+    expect(expAccept.status).toBe(410);
+    expect(expAccept.body.error.code).toBe("invite_expired");
+  });
+
+  it("enforces the 6-caregiver family limit on create and accept", async () => {
+    const founder = await ctx.signIn("apple-founder", { displayName: "Founder" });
+
+    // Pre-create a 6th-slot invite and an extra invite while still below limit.
+    const extraInvite = (await request("POST", "/api/invites", { token: founder.token })).body
+      .invite;
+
+    for (let i = 2; i <= 6; i += 1) {
+      const inv = (await request("POST", "/api/invites", { token: founder.token })).body.invite;
+      const joiner = await ctx.signIn(`apple-member-${i}`, { displayName: `Member ${i}` });
+      const res = await request("POST", `/api/invites/${inv.token}/accept`, {
+        token: joiner.token,
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // Family now has 6 caregivers: creating a new invite is refused with 409 family_full.
+    const blockedCreate = await request("POST", "/api/invites", { token: founder.token });
+    expect(blockedCreate.status).toBe(409);
+    expect(blockedCreate.body.error.code).toBe("family_full");
+
+    // Accepting the pre-created invite is also refused with 409 family_full (and invite stays unused).
+    const seventh = await ctx.signIn("apple-member-7", { displayName: "Member 7" });
+    const blockedAccept = await request("POST", `/api/invites/${extraInvite.token}/accept`, {
+      token: seventh.token,
+    });
+    expect(blockedAccept.status).toBe(409);
+    expect(blockedAccept.body.error.code).toBe("family_full");
+    expect((await request("GET", `/api/invites/${extraInvite.token}/preview`)).status).toBe(200);
+  });
+
+  it("requires leaveAndDelete when caller's family has data, deleting the old family only if caller was its last member", async () => {
+    const apns = fakeApns();
+    const qstash = fakeQStash();
+    ctx.useDeps({ apns: apns.client, qstash: qstash.client });
+
+    const familyA = await ctx.signIn("apple-fam-a", {
+      displayName: "Parent A",
+      device: { apnsToken: apnsTokenFor(10), apnsEnvironment: "sandbox" },
+    });
+    await request("PATCH", `/api/babies/${familyA.baby.id}`, {
+      token: familyA.token,
+      body: { name: "Milo" },
+    });
+
+    // Case 1: Solo parent B has data (named baby + logged event + pending nudge).
+    const soloB = await ctx.signIn("apple-solo-b", {
+      displayName: "Solo B",
+      authorizationCode: "code-solo-b",
+    });
+    await request("PATCH", `/api/babies/${soloB.baby.id}`, {
+      token: soloB.token,
+      body: { name: "OldBaby" },
+    });
+    await request("POST", "/api/events", {
+      token: soloB.token,
+      body: {
+        events: [
+          {
+            id: randomUUID(),
+            type: "diaper",
+            startAt: ctx.now().toISOString(),
+            payload: { kind: "wet" },
+          },
+        ],
+      },
+    });
+    await ctx.db.insert(nudge).values({
+      babyId: soloB.baby.id,
+      kind: "must_put_down",
+      title: "Put down",
+      text: "Put OldBaby down now.",
+      fireAt: new Date(ctx.now().getTime() + 600_000),
+      status: "pending",
+      qstashId: "qmsg-old-nudge",
+    });
+
+    const invForSolo = (await request("POST", "/api/invites", { token: familyA.token })).body
+      .invite;
+
+    // Without leaveAndDelete -> 409 leave_confirmation_required, willDeleteOldFamily: true.
+    const needsConfirm = await request("POST", `/api/invites/${invForSolo.token}/accept`, {
+      token: soloB.token,
+    });
+    expect(needsConfirm.status).toBe(409);
+    expect(needsConfirm.body.error.code).toBe("leave_confirmation_required");
+    expect(needsConfirm.body.willDeleteOldFamily).toBe(true);
+    // Invite was NOT consumed.
+    expect((await request("GET", `/api/invites/${invForSolo.token}/preview`)).status).toBe(200);
+
+    // With leaveAndDelete: true -> moves Solo B, deletes old family + cancels QStash nudge,
+    // does NOT revoke Solo B's Apple grant (they are still signed in!).
+    const joined = await request("POST", `/api/invites/${invForSolo.token}/accept`, {
+      token: soloB.token,
+      body: { leaveAndDelete: true },
+    });
+    expect(joined.status).toBe(200);
+    expect(joined.body.family.id).toBe(familyA.family.id);
+    expect(await ctx.db.select().from(family).where(eq(family.id, soloB.family.id))).toHaveLength(
+      0,
+    );
+    expect(qstash.cancelled).toContain("qmsg-old-nudge");
+    expect(ctx.appleTokens.revokes).toHaveLength(0);
+
+    // Case 2: Shared family C has two members (C1 and C2) + data. C2 accepts an invite to Family A
+    // with leaveAndDelete: true -> moves C2 ONLY; Family C and C1's data survive, and C1 gets a sync push.
+    const c1 = await ctx.signIn("apple-c1", {
+      displayName: "Parent C1",
+      device: { apnsToken: apnsTokenFor(20), apnsEnvironment: "sandbox" },
+    });
+    await request("PATCH", `/api/babies/${c1.baby.id}`, {
+      token: c1.token,
+      body: { name: "SharedBaby" },
+    });
+    const invC = (await request("POST", "/api/invites", { token: c1.token })).body.invite;
+    const c2 = await ctx.signIn("apple-c2", {
+      displayName: "Parent C2",
+      device: { apnsToken: apnsTokenFor(21), apnsEnvironment: "sandbox" },
+    });
+    expect(
+      (await request("POST", `/api/invites/${invC.token}/accept`, { token: c2.token })).status,
+    ).toBe(200);
+
+    await ctx.advance(10_000);
+    apns.sent.length = 0;
+
+    const invAForC2 = (await request("POST", "/api/invites", { token: familyA.token })).body.invite;
+    const c2NeedsConfirm = await request("POST", `/api/invites/${invAForC2.token}/accept`, {
+      token: c2.token,
+    });
+    expect(c2NeedsConfirm.status).toBe(409);
+    expect(c2NeedsConfirm.body.error.code).toBe("leave_confirmation_required");
+    expect(c2NeedsConfirm.body.willDeleteOldFamily).toBe(false);
+
+    const c2Moved = await request("POST", `/api/invites/${invAForC2.token}/accept`, {
+      token: c2.token,
+      body: { leaveAndDelete: true },
+    });
+    expect(c2Moved.status).toBe(200);
+    expect(c2Moved.body.family.id).toBe(familyA.family.id);
+
+    // Family C and C1's baby survive intact, with only C1 left.
+    const c1Account = await request("GET", "/api/account", { token: c1.token });
+    expect(c1Account.status).toBe(200);
+    expect(c1Account.body.members.map((m: { id: string }) => m.id)).toEqual([c1.member.id]);
+    const c1Babies = await request("GET", "/api/babies", { token: c1.token });
+    expect(c1Babies.body.babies[0].name).toBe("SharedBaby");
+
+    // Both Family A (A's device) and Family C (C1's device) got a membersChanged sync push.
+    await ctx.runDeferred();
+    const pushedTokens = apns.sent.map((p) => p.token);
+    expect(pushedTokens).toContain(apnsTokenFor(10));
+    expect(pushedTokens).toContain(apnsTokenFor(20));
+  });
+
+  it("removes another caregiver (revoking sessions and push tokens), refuses removing self/foreign, and handles leave", async () => {
+    const apns = fakeApns();
+    ctx.useDeps({ apns: apns.client });
+
+    const parentA = await ctx.signIn("apple-mgr-a", {
+      displayName: "Parent A",
+      authorizationCode: "code-mgr-a",
+      device: { apnsToken: apnsTokenFor(30), apnsEnvironment: "sandbox" },
+    });
+    const outsider = await ctx.signIn("apple-outsider", { displayName: "Outsider" });
+
+    // Join Caregiver B (with 2 signed-in devices) and Caregiver C into Family A.
+    const invB = (await request("POST", "/api/invites", { token: parentA.token })).body.invite;
+    const bDev1 = await ctx.signIn("apple-mgr-b", {
+      displayName: "Caregiver B",
+      device: { apnsToken: apnsTokenFor(31), apnsEnvironment: "sandbox" },
+    });
+    expect(
+      (await request("POST", `/api/invites/${invB.token}/accept`, { token: bDev1.token })).status,
+    ).toBe(200);
+    const bDev2 = await ctx.signIn("apple-mgr-b", {
+      device: { apnsToken: apnsTokenFor(32), apnsEnvironment: "sandbox" },
+    });
+
+    const invC = (await request("POST", "/api/invites", { token: parentA.token })).body.invite;
+    const caregiverC = await ctx.signIn("apple-mgr-c", {
+      displayName: "Caregiver C",
+      device: { apnsToken: apnsTokenFor(33), apnsEnvironment: "sandbox" },
+    });
+    expect(
+      (await request("POST", `/api/invites/${invC.token}/accept`, { token: caregiverC.token }))
+        .status,
+    ).toBe(200);
+
+    await ctx.advance(10_000);
+    apns.sent.length = 0;
+
+    // Removing yourself -> 409 cannot_remove_self.
+    const removeSelf = await request("DELETE", `/api/members/${parentA.member.id}`, {
+      token: parentA.token,
+    });
+    expect(removeSelf.status).toBe(409);
+    expect(removeSelf.body.error.code).toBe("cannot_remove_self");
+
+    // Removing a member from another family -> 404 not_found (outsider unaffected).
+    const removeForeign = await request("DELETE", `/api/members/${outsider.member.id}`, {
+      token: parentA.token,
+    });
+    expect(removeForeign.status).toBe(404);
+    expect((await request("GET", "/api/account", { token: outsider.token })).status).toBe(200);
+
+    // Parent A removes Caregiver B -> 204, both of B's sessions & push tokens revoked immediately.
+    const removedB = await request("DELETE", `/api/members/${bDev1.member.id}`, {
+      token: parentA.token,
+    });
+    expect(removedB.status).toBe(204);
+    expect((await request("GET", "/api/account", { token: bDev1.token })).status).toBe(401);
+    expect((await request("GET", "/api/account", { token: bDev2.token })).status).toBe(401);
+    expect(
+      await ctx.db.select().from(device).where(eq(device.memberId, bDev1.member.id)),
+    ).toHaveLength(0);
+
+    // Remaining other member (Caregiver C) receives a sync push; B's revoked tokens do not.
+    await ctx.runDeferred();
+    expect(apns.sent.map((p) => p.token)).toEqual([apnsTokenFor(33)]);
+
+    // Caregiver C leaves the family via POST /api/account/leave -> only C is removed, Family A survives.
+    await ctx.advance(10_000);
+    apns.sent.length = 0;
+    const cLeft = await request("POST", "/api/account/leave", { token: caregiverC.token });
+    expect(cLeft.status).toBe(204);
+    expect((await request("GET", "/api/account", { token: caregiverC.token })).status).toBe(401);
+    expect(await ctx.db.select().from(member).where(eq(member.id, caregiverC.member.id))).toHaveLength(
+      0,
+    );
+
+    const aStillHere = await request("GET", "/api/account", { token: parentA.token });
+    expect(aStillHere.status).toBe(200);
+    expect(aStillHere.body.members.map((m: { id: string }) => m.id)).toEqual([parentA.member.id]);
+    await ctx.runDeferred();
+    expect(apns.sent.map((p) => p.token)).toEqual([apnsTokenFor(30)]);
+
+    // Parent A is now the last member: POST /api/account/leave revokes Apple grant and deletes family.
+    const aLeft = await request("POST", "/api/account/leave", { token: parentA.token });
+    expect(aLeft.status).toBe(204);
+    expect((await request("GET", "/api/account", { token: parentA.token })).status).toBe(401);
+    expect(await ctx.db.select().from(family).where(eq(family.id, parentA.family.id))).toHaveLength(
+      0,
+    );
+    expect(ctx.appleTokens.revokes).toHaveLength(1);
+  });
+
+  it("rate-limits invite creation, preview, and accept", async () => {
+    const parentA = await ctx.signIn("apple-rl-a");
+    const headers = { "x-forwarded-for": "203.0.113.42" };
+
+    // Create limit: 10 per hour per family -> 11th returns 429 rate_limited with Retry-After.
+    let lastToken = "";
+    for (let i = 0; i < 10; i += 1) {
+      const res = await request("POST", "/api/invites", { token: parentA.token, headers });
+      expect(res.status).toBe(201);
+      lastToken = res.body.invite.token as string;
+    }
+    const overCreate = await request("POST", "/api/invites", { token: parentA.token, headers });
+    expect(overCreate.status).toBe(429);
+    expect(overCreate.body.error.code).toBe("rate_limited");
+    expect(Number(overCreate.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // Preview limit: 30 per 15 min per IP -> 31st returns 429.
+    for (let i = 0; i < 30; i += 1) {
+      const res = await request("GET", `/api/invites/${lastToken}/preview`, { headers });
+      expect(res.status).toBe(200);
+    }
+    const overPreview = await request("GET", `/api/invites/${lastToken}/preview`, { headers });
+    expect(overPreview.status).toBe(429);
+    expect(overPreview.body.error.code).toBe("rate_limited");
+
+    // Accept limit: 10 per 15 min per member/IP -> 11th returns 429.
+    const attacker = await ctx.signIn("apple-rl-b");
+    const bogus = `lull_inv_${"b".repeat(43)}`;
+    for (let i = 0; i < 10; i += 1) {
+      const res = await request("POST", `/api/invites/${bogus}/accept`, {
+        token: attacker.token,
+        headers: { "x-forwarded-for": "203.0.113.99" },
+      });
+      expect(res.status).toBe(404);
+    }
+    const overAccept = await request("POST", `/api/invites/${bogus}/accept`, {
+      token: attacker.token,
+      headers: { "x-forwarded-for": "203.0.113.99" },
+    });
+    expect(overAccept.status).toBe(429);
+    expect(overAccept.body.error.code).toBe("rate_limited");
+
+    // Window expiry restores access.
+    await ctx.advance(16 * 60_000);
+    const afterWait = await request("GET", `/api/invites/${lastToken}/preview`, { headers });
+    expect(afterWait.status).toBe(200);
+  });
+});

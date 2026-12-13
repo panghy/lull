@@ -38,6 +38,10 @@ describe("GET /.well-known/apple-app-site-association", () => {
                 "/": "/openrouter/callback",
                 comment: "OpenRouter OAuth PKCE callback",
               },
+              {
+                "/": "/join/*",
+                comment: "Caregiver family invite universal link",
+              },
             ],
           },
         ],
