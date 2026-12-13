@@ -3,7 +3,11 @@ import Foundation
 /// The numbers and words of Home v2, apart from the views so they can be tested.
 
 struct ZoneBarModel: Equatable {
-    struct Mark: Equatable { var label: String; var time: Date }
+    struct Mark: Equatable {
+        var label: String; var time: Date
+        /// Which label this is, whatever its place: its measured width belongs to it.
+        var key: String { "\(label)@\(time.timeIntervalSinceReferenceDate)" }
+    }
     var title: String
     var start: Date
     var end: Date

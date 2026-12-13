@@ -7,11 +7,18 @@ struct ZoneBarView: View {
     var calendar: Calendar = .current
     /// By night the bar wears the night palette (darker, less saturated) instead of being dimmed after the fact.
     var night = false
-    /// Each label's own width once laid out (by mark index); until then a label counts as `labelWidth` wide.
-    @State private var widths: [Int: Double] = [:]
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
+
+    /// Each label's own width once laid out, by mark (`Mark.key`), so new marks never use an old label's width; until then a label
+    /// counts as `labelWidth` wide.
+    @State private var widths: [String: Double] = [:]
+
+    /// The widths to lay the labels out with: each mark's measured width, else `fallback`, never more than `fallback`.
+    static func widths(for marks: [ZoneBarModel.Mark], measured: [String: Double], fallback: Double) -> [Double] {
+        marks.map { min(measured[$0.key] ?? fallback, fallback) }
+    }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -38,8 +45,9 @@ struct ZoneBarView: View {
                 let lw = Self.labelWidth(barWidth: g.size.width, count: bar.marks.count)
                 let last = bar.marks.count - 1
                 let centers = ZoneBarModel.labelCenters(ticks: bar.slots.map { $0 * g.size.width },
-                                                        widths: bar.marks.indices.map { min(widths[$0] ?? lw, lw) }, barWidth: g.size.width)
-                ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
+                                                        widths: Self.widths(for: bar.marks, measured: widths, fallback: lw), barWidth: g.size.width)
+                // one view per mark (not per place), so a new mark is measured as it appears
+                ForEach(Array(bar.marks.enumerated()), id: \.element.key) { i, m in
                     VStack(alignment: i == 0 ? .leading : (i == last ? .trailing : .center), spacing: 1) {
                         Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
                         let z = Fmt.zoneClock(m.time, calendar: calendar)
@@ -48,12 +56,14 @@ struct ZoneBarView: View {
                             .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                             .accessibilityLabel(z.text)
                     }
-                    .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { widths[i] = $0 }
+                    .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { widths[m.key] = $0 }
                     .frame(maxWidth: lw)
                     .position(x: centers[i], y: 20)
                 }
             }.frame(height: 40)
         }
+        // the marks changed: forget the widths of labels that are gone
+        .onChange(of: bar.marks.map(\.key)) { _, keys in widths = widths.filter { keys.contains($0.key) } }
         .accessibilityElement(children: .combine).accessibilityLabel(bar.accessibilityLabel(now: now, calendar: calendar)).accessibilityIdentifier("zoneBar")
     }
 }

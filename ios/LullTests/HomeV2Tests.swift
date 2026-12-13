@@ -692,6 +692,19 @@ import UserNotifications
         XCTAssertGreaterThanOrEqual(tight[0], 20 - 0.001); XCTAssertLessThanOrEqual(tight[3], 160 + 0.001)
     }
 
+    func testALabelsMeasuredWidthBelongsToThatMarkNotToItsPlace() {
+        let a = ZoneBarModel(title: "x", start: t(13), end: t(15), marks: [.init(label: "awake", time: t(13)), .init(label: "sleepy cues", time: t(14))])
+        let measured = Dictionary(uniqueKeysWithValues: zip(a.marks.map(\.key), [44.0, 70.0]))
+        XCTAssertEqual(ZoneBarView.widths(for: a.marks, measured: measured, fallback: 76), [44, 70])
+        // the marks change (asleep now: other labels in the same places): the old widths are not used for them
+        let b = ZoneBarModel(title: "y", start: t(14), end: t(16), marks: [.init(label: "asleep", time: t(14)), .init(label: "can wake", time: t(15))])
+        XCTAssertEqual(ZoneBarView.widths(for: b.marks, measured: measured, fallback: 76), [76, 76], "until measured, the fallback")
+        // a mark that moved to another time is another label
+        XCTAssertNotEqual(ZoneBarModel.Mark(label: "ideal", time: t(14)).key, ZoneBarModel.Mark(label: "ideal", time: t(14, 5)).key)
+        // never wider than the room a label has
+        XCTAssertEqual(ZoneBarView.widths(for: a.marks, measured: [a.marks[0].key: 120], fallback: 76), [76, 76])
+    }
+
     func testTheTicksAtTheEndsAreInsideTheBar() {
         XCTAssertEqual(ZoneBarModel.tickX(slot: 0, width: 362, tickWidth: 1.5), 0)
         XCTAssertEqual(ZoneBarModel.tickX(slot: 1, width: 362, tickWidth: 1.5), 360.5, "its right edge on the bar's end, not 0.75 past it")
