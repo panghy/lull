@@ -189,4 +189,30 @@ import XCTest
         XCTAssertTrue(labels(t(19, 11)).contains { $0.style == .open && $0.text == "7:11" })
         XCTAssertFalse(labels(t(19, 9)).contains { $0.style == .open })
     }
+
+    func testAPlannedNapIsAtItsIdealPutDownTimeOnTheRingAsOnTheChipAndCard() throws {
+        // the planner expects 3:45 but the ideal put-down is 3:35: the pill, its label and VoiceOver say 3:35 like the chip and the card
+        let n = PlanRow(id: "n3", kind: PlanKind.nap, earliest: t(15, 20), likely: t(15, 45), latest: t(16, 0),
+                        gradient: Gradient(cueFrom: t(15, 20), idealDown: t(15, 35), mustDownBy: t(16, 0), canWakeFrom: t(16, 15), shouldWakeBy: t(17, 20)))
+        let p = PlanDTO(rows: [n, PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))], dayStart: t(7, 5), createdAt: t(7))
+        let ev = [sleep("s1", t(12, 5), t(13, 25))]
+        let m = ring(now: t(14, 10), events: ev, plan: p)
+        XCTAssertEqual(m.plannedNaps.first?.start, t(15, 35))
+        XCTAssertEqual(m.plannedNaps.first?.end, t(17, 20), "to should-wake, as before")
+        XCTAssertTrue(m.labels.contains { $0.style == .planned && $0.text == "~3:35" }, "\(m.labels.map(\.text))")
+        let h = HomeModel.make(events: ev, plan: p, now: t(14, 10), calendar: cal)
+        XCTAssertEqual(h.chip(now: t(14, 10), calendar: cal), "next nap about 3:35")
+        let target = try XCTUnwrap(m.targets(layout: DayRingLayout(boxWidth: 360), calendar: cal).first { $0.action == .planned(rowID: "n3") })
+        XCTAssertEqual(target.label, "Planned nap about 3:35 PM")
+        XCTAssertEqual(try XCTUnwrap(PlannedSleepCard(row: n, calendar: cal)).lines.first?.value, "3:35 PM")
+        // bedtime too: the ring ends, its badge says and VoiceOver reads the ideal put-down time
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 40), likely: t(19, 10), latest: t(19, 30),
+                          gradient: Gradient(cueFrom: t(18, 40), idealDown: t(18, 50), mustDownBy: t(19, 30)))
+        let m2 = ring(now: t(14, 10), events: ev, plan: PlanDTO(rows: [n, bed], dayStart: t(7, 5), createdAt: t(7)))
+        XCTAssertEqual(m2.end, t(18, 50)); XCTAssertEqual(m2.endAnchor.text, "~6:50 PM")
+        XCTAssertEqual(m2.targets(layout: DayRingLayout(boxWidth: 360), calendar: cal).last?.label, "Bedtime about 6:50 PM")
+        // a row without a gradient keeps its likely time
+        let plain = PlanRow(id: "n4", kind: PlanKind.nap, earliest: t(15, 30), likely: t(15, 45), latest: t(16))
+        XCTAssertEqual(DayRingGeometry.plannedNaps(plan: PlanDTO(rows: [plain], createdAt: t(7)), now: t(14)).first?.start, t(15, 45))
+    }
 }

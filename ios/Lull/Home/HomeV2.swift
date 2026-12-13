@@ -279,19 +279,22 @@ struct DayRingGeometry: Equatable {
         let firstWake = sleeps.compactMap(\.end).filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
         let dayStart = plan?.dayStart ?? firstWake
         let d0 = dayStart ?? calendar.date(bySettingHour: 6, minute: 30, second: 0, of: now)!
-        let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.likely
+        // the ring ends at bedtime's ideal put-down time (else its likely time): the time the chip and the bedtime card say
+        let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }).map { $0.gradient?.idealDown ?? $0.likely }
         var d1 = bed ?? d0.addingTimeInterval(13 * 3600)
         if d1 <= d0.addingTimeInterval(3600) { d1 = d0.addingTimeInterval(13 * 3600) }
         return DayRingGeometry(start: d0, end: d1, startIsGuess: dayStart == nil, endIsGuess: bed == nil)
     }
 
     struct Capsule: Equatable { var id: String; var start: Date; var end: Date }
-    /// Planned naps still to come: a dotted capsule from the expected start to the should-wake point (else 65 min).
+    /// Planned naps still to come: a dotted capsule from the ideal put-down time (else the expected start) to the should-wake point (else 65 min).
     /// `excluding` is the row of the nap he is already in: it is drawn as the sleep, not as a plan.
     static func plannedNaps(plan: PlanDTO?, now: Date, excluding: String? = nil) -> [Capsule] {
-        (plan?.rows ?? []).filter { $0.kind == PlanKind.nap && $0.likely > now && $0.id != excluding }.sorted { $0.likely < $1.likely }.map {
-            Capsule(id: $0.id, start: $0.likely, end: max($0.likely.addingTimeInterval(20 * 60), $0.gradient?.shouldWakeBy ?? $0.likely.addingTimeInterval(65 * 60)))
-        }
+        // it starts at the ideal put-down time (else the likely one): the time the chip, the headline and the nap's card say
+        (plan?.rows ?? []).filter { $0.kind == PlanKind.nap && $0.likely > now && $0.id != excluding }.map { r -> Capsule in
+            let start = r.gradient?.idealDown ?? r.likely
+            return Capsule(id: r.id, start: start, end: max(start.addingTimeInterval(20 * 60), r.gradient?.shouldWakeBy ?? start.addingTimeInterval(65 * 60)))
+        }.sorted { $0.start < $1.start }
     }
 
     struct FeedMark: Equatable { var id: String; var at: Date; var isBreast: Bool; var tailEnd: Date? }
