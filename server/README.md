@@ -37,7 +37,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
 | `GET /api/debug/calls` | The last 50 model calls. |
 | `GET /.well-known/apple-app-site-association` | Not an API route. Apple App Site Association JSON (`webcredentials` + `applinks` scoped to `/openrouter/callback` for `6947A73B2N.baby.lull.app`, overridable via `APPLE_APP_ID`), also served at `/apple-app-site-association`. Enables `ASWebAuthenticationSession.Callback.https(host: "lull.family", path: "/openrouter/callback")`. |
-| `GET /openrouter/callback` | Not an API route. Callback page for OpenRouter's OAuth PKCE `callback_url`. New iOS builds intercept the HTTPS URL inside `ASWebAuthenticationSession` via Associated Domains before this route is reached. While `OPENROUTER_LEGACY_SCHEME` is enabled (default ON for installed builds), redirects to `lull://openrouter?code=…&state=…` when both `code` and `state` are present, or `lull://openrouter?error=<allow-listed code or denied>&state=…` when `error` arrives with a valid `state` (never reflecting free text or extra params); when disabled (`false`/`0`/`off`/`no`) or params are missing/invalid, serves a static non-cached HTML fallback page. |
+| `GET /openrouter/callback` | Not an API route. Callback page for OpenRouter's OAuth PKCE `callback_url`. iOS intercepts the HTTPS URL inside `ASWebAuthenticationSession` via Associated Domains before this route is reached. If it is reached anyway, it serves a static non-cached HTML page that never redirects and never reflects query parameters. |
 
 `POST /api/events`, `PATCH` and `DELETE /api/events/:id`, and the last page of `GET /api/sync`
 also return `update`. See [Planner](#planner).
@@ -894,7 +894,6 @@ Rules:
 | `APNS_KEY_ID`, `APNS_PRIVATE_KEY` | Optional: a separate APNs key (Key ID and the text of its `.p8` file) of the same team. Set both or neither. |
 | `PUBLIC_BASE_URL` | Optional: the origin QStash calls back (`https://lull.family`). On Vercel production the project's production domain is used. |
 | `APPLE_APP_ID` | Optional: `<TEAM_ID>.<BUNDLE_ID>` served in `/.well-known/apple-app-site-association`. Default `6947A73B2N.baby.lull.app`. |
-| `OPENROUTER_LEGACY_SCHEME` | Optional: keeps the legacy `302` to `lull://openrouter?code=…&state=…` on `GET /openrouter/callback` (only when both `code` and `state` are present) for older iOS builds. Default ON; set to `false` (or `0`) once the iOS build using `.https` callbacks ships so the route serves only the static fallback page. |
 
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `ENCRYPTION_KEY` are optional as a
 group. Without the three Apple key variables, or without `ENCRYPTION_KEY`, sign-in works and
