@@ -887,6 +887,7 @@ describe("the night, decided at the end of a turn", () => {
       expect(through("06:10", "06:12")).toEqual({
         night: { ...night, endedAt: t("06:10", 9) },
         ruledOut: [],
+        closedBy: "wake",
       });
       // Up at 4:59 and still up at 5:02: the night ended with that wake-up.
       expect(through("04:59", "05:02").night).toEqual({ ...night, endedAt: t("04:59", 9) });

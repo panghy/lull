@@ -248,10 +248,16 @@ export const plan = pgTable(
     /** This morning's wake-up, when the log has one. */
     dayStart: timestamptz("day_start"),
     /**
-     * The night: `{ sleepEventId, startedAt, endedAt? }`, open while it has no `endedAt`.
+     * The night: `{ sleepEventId, startedAt, endedAt?, closedBy? }`, open while it has no `endedAt`.
+     * `closedBy` is internal and stripped by `publicNight` before sending over the API.
      * Null: no night has begun. See lib/planner/night.ts.
      */
-    night: jsonb("night").$type<{ sleepEventId: string; startedAt: string; endedAt?: string }>(),
+    night: jsonb("night").$type<{
+      sleepEventId: string;
+      startedAt: string;
+      endedAt?: string;
+      closedBy?: "day_start" | "clock" | "wake";
+    }>(),
     /** The sleeps the model called a nap, so the clock rule does not make them the night. */
     nightRuledOut: jsonb("night_ruled_out").$type<string[]>(),
     /** Highest event `rev` of this baby that the planner turn saw when it prepared (0 for old rows). */

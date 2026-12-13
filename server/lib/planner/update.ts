@@ -6,6 +6,7 @@ import { questionJson } from "../questions";
 
 import { activeStatusKinds, openDecision, type PlanningContext } from "./context";
 import { canonicalizeDecisionActions } from "./guards";
+import { publicNight } from "./night";
 import { nextPlanAt } from "./state";
 import type { PlanRow } from "./types";
 
@@ -15,7 +16,7 @@ export function planJson(row: NonNullable<PlanningContext["plan"]>) {
     rows: row.rows as PlanRow[],
     ...(row.dayStart ? { dayStart: row.dayStart.toISOString() } : {}),
     // Always there: the app shows its night view while `night` has no `endedAt`.
-    night: row.night ?? null,
+    night: publicNight(row.night),
     status: row.status,
     ...(row.note ? { note: row.note } : {}),
     logRev: row.logRev ?? 0,

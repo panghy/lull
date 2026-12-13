@@ -68,7 +68,13 @@ import {
   type BoundsReport,
 } from "./guards";
 import { emitPlanSaved } from "./hooks";
-import { decideNight, sameNight, type NightState } from "./night";
+import {
+  decideNight,
+  sameNight,
+  storedNightState,
+  toStoredNight,
+  type NightState,
+} from "./night";
 import {
   advancePlanLogRev,
   endPutDownOfStarted,
@@ -725,10 +731,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   // The night: the model's word (a sleep it tied to the bedtime row, or to a nap row), or
   // else the clock rule. It is part of the plan, so a change of the night alone saves a plan.
-  const nightBefore: NightState = {
-    night: context.plan?.night ?? null,
-    ruledOut: context.plan?.nightRuledOut ?? [],
-  };
+  const nightBefore: NightState = storedNightState(
+    context.plan?.night,
+    context.plan?.nightRuledOut,
+  );
   const night =
     planRows || inForce
       ? decideNight({
@@ -745,7 +751,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       : nightBefore;
   const resolvedDayStart = dayState(eventsOf(draft), now, context.timeZone, night.night).dayStart;
   // What is remembered about sleeps that are not the night goes along with the next plan.
-  if (!sameNight(night.night, nightBefore.night) && !planRows && inForce && context.plan) {
+  if (
+    (!sameNight(night.night, nightBefore.night) || night.closedBy !== nightBefore.closedBy) &&
+    !planRows &&
+    inForce &&
+    context.plan
+  ) {
     planRows = inForce;
     planStatus = context.plan.status;
     note = context.plan.note;
@@ -912,7 +923,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             model,
             reasoning,
             dayStart: resolvedDayStart,
-            night: night.night,
+            night: toStoredNight(night),
             nightRuledOut: night.ruledOut,
             logRev: planLogRev,
             createdAt: now,

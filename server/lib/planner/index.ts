@@ -29,6 +29,7 @@ import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
 import { decisionPhrase, doctorLine, needsDoctor, stirSummary } from "./guards";
+import { publicNight } from "./night";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
 import {
@@ -583,7 +584,7 @@ async function eventTurn(
   const { context } = prepared;
   const sleeps = context.events.filter((row) => row.type === "sleep");
   const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
-  const night = context.plan?.night ?? null;
+  const night = publicNight(context.plan?.night);
   const byTheClock = nightByTheClock(context)?.night ?? night;
   const lines = changes.map((change) =>
     triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
