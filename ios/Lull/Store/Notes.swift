@@ -49,7 +49,7 @@ enum DisplayName {
     static func problem(_ s: String) -> String? {
         let t = clean(s)
         if t.isEmpty { return "Add your name." }
-        if t.count > maxLength { return "At most \(maxLength) characters." }
+        if t.utf16.count > maxLength { return "At most \(maxLength) characters." }   // the server counts UTF-16 units
         return nil
     }
 }

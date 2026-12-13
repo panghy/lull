@@ -151,4 +151,9 @@ import SwiftData
         XCTAssertEqual(mock.members.first { $0.id == "m-me" }?.displayName, "Alex", "trimmed")
         XCTAssertEqual(family.account?.member.displayName, "Alex")
     }
+
+    func testANameIsCountedAsTheServerCountsIt() {
+        XCTAssertNil(DisplayName.problem(String(repeating: "a", count: 40)))
+        XCTAssertNotNil(DisplayName.problem(String(repeating: "👶", count: 21)), "21 emoji are 42 UTF-16 units")
+    }
 }
