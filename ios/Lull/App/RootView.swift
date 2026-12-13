@@ -91,7 +91,7 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { store.pauseRetries() }
-            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

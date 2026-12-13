@@ -15,6 +15,7 @@ struct FeedKnowledge: Equatable {
     func planSaw(_ e: EventDTO, plan: PlanDTO) -> Bool {
         if unsynced.contains(e.id) { return false }
         if let rev = writeRevs[e.id], let seen = plan.logRev { return rev <= seen }
+        // the writer's clock against the server's: when that clock is behind, a late write can look known, but only until the re-plan
         return e.updatedAt <= plan.createdAt
     }
 }

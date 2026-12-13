@@ -167,6 +167,9 @@ struct SettingsView: View {
     @State private var endError: String?
     @State private var ending = false
     @State private var notificationStatus: UNAuthorizationStatus?
+    /// "Remind me to prepare bottles" and "How early", as saved (the preferences are not observed).
+    @State private var prepareOn = false
+    @State private var prepareLead = PrepareReminders.defaultLead
 
     init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         let m = SettingsModel(api: api)
@@ -267,6 +270,29 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("notificationsAllow")
                 default: EmptyView()
                 }
+                // a reminder before each predicted bottle, with the amount to make
+                Toggle(isOn: Binding(get: { prepareOn }, set: { on in
+                    prepareOn = on; store.prefs.prepareReminders = on
+                    if on, notificationStatus == .notDetermined {
+                        Task { _ = await AppEnvironment.shared.requestNotificationPermission(); await loadNotificationStatus() }
+                    }
+                    AppEnvironment.shared.reschedulePrepareReminders()
+                })) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "waterbottle.fill", tint: RingPalette.day.mint)
+                        Text("Remind me to prepare bottles").foregroundStyle(Theme.text)
+                    }
+                }
+                .tint(Theme.accent).accessibilityIdentifier("prepare.toggle")
+                if prepareOn {
+                    Picker("How early", selection: Binding(get: { prepareLead }, set: { v in
+                        prepareLead = v; store.prefs.prepareLead = v
+                        AppEnvironment.shared.reschedulePrepareReminders()
+                    })) {
+                        ForEach(PrepareReminders.leadOptions, id: \.self) { Text("\($0) min").tag($0) }
+                    }
+                    .foregroundStyle(Theme.text).accessibilityIdentifier("prepare.lead")
+                }
             } header: { SettingsGlass.header("Notifications", id: "notifications") }
             .settingsCard()
         case .account:
@@ -348,7 +374,10 @@ struct SettingsView: View {
                 Button("Sign out and lose them", role: .destructive) { end(deleteAccount: false, force: true) }.accessibilityIdentifier("confirmSignOutUnsynced")
             }
         }
-        .task { await model.load(); await loadNotificationStatus(); await store.refreshBabies() }
+        .task {
+            prepareOn = store.prefs.prepareReminders; prepareLead = store.prefs.prepareLead
+            await model.load(); await loadNotificationStatus(); await store.refreshBabies()
+        }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again

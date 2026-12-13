@@ -25,6 +25,26 @@ import Foundation
         get { defaults.string(forKey: "log.lastMilk") ?? "formula" }
         set { defaults.set(newValue, forKey: "log.lastMilk") }
     }
+    /// Settings → Notifications → "Remind me to prepare bottles": off until turned on.
+    var prepareReminders: Bool {
+        get { defaults.bool(forKey: "notify.prepare") }
+        set { defaults.set(newValue, forKey: "notify.prepare") }
+    }
+    /// "How early": one of `PrepareReminders.leadOptions` minutes, 15 by default.
+    var prepareLead: Int {
+        get { let v = defaults.integer(forKey: "notify.prepareLead"); return PrepareReminders.leadOptions.contains(v) ? v : PrepareReminders.defaultLead }
+        set { defaults.set(newValue, forKey: "notify.prepareLead") }
+    }
+    /// Feeds whose prepare alert was skipped (`FeedPrediction.loggedKey`), the latest 50.
+    var skippedPrepares: Set<String> { Set(defaults.stringArray(forKey: "notify.prepareSkipped") ?? []) }
+    /// Signed out: the next account starts with the reminder off, 15 minutes early, nothing skipped.
+    func resetPrepareReminders() {
+        for k in ["notify.prepare", "notify.prepareLead", "notify.prepareSkipped"] { defaults.removeObject(forKey: k) }
+    }
+    func skipPrepare(_ key: String) {
+        let list = (defaults.stringArray(forKey: "notify.prepareSkipped") ?? []).filter { $0 != key } + [key]
+        defaults.set(Array(list.suffix(50)), forKey: "notify.prepareSkipped")
+    }
     var lastLocation: String {
         get { defaults.string(forKey: "log.lastLocation") ?? "crib" }
         set { defaults.set(newValue, forKey: "log.lastLocation") }

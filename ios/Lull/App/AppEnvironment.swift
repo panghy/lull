@@ -14,6 +14,8 @@ final class AppEnvironment {
     let api: APIClient
     let isMock: Bool
     let nudges = LocalNudges()
+    /// "Remind me to prepare bottles": local alerts before each predicted bottle, from every plan.
+    let prepare = PrepareReminders()
     let registrar: DeviceRegistrar
     /// "Connect with OpenRouter". The mock build answers by itself: there is no OpenRouter to sign in to.
     let connector: OpenRouterConnector
@@ -95,6 +97,10 @@ final class AppEnvironment {
         n.baby = { [store] in store.ref }
         n.babyID = { [store] in store.currentBabyID }
         n.severalBabies = { [store] in store.babies.count > 1 }
+        prepare.baby = { [store] in store.ref }
+        prepare.babyID = { [store] in store.currentBabyID }
+        prepare.severalBabies = { [store] in store.babies.count > 1 }
+        store.onFeedsChanged = { [weak self] in self?.reschedulePrepareReminders() }
         store.onPronounChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
             self?.rescheduleBackupNudges()
@@ -103,6 +109,7 @@ final class AppEnvironment {
         store.onBabyChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
+            self?.reschedulePrepareReminders()
         }
         store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
@@ -142,9 +149,26 @@ final class AppEnvironment {
         nudges.schedule(plan: plan, events: store.events)
     }
 
+    /// The prepare-bottle alerts for the plan on screen, or none when the setting is off. Called on every plan and log change, a baby switch,
+    /// the setting's change and coming back to the app.
+    func reschedulePrepareReminders() {
+        let s = store
+        guard s.signedIn else { prepare.clear(); return }
+        prepare.schedule(feeds: s.feedPredictions, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: s.prefs.skippedPrepares)
+    }
+
+    /// A prepare alert's button: Remind me in 10 min here; Log it now and Skip this feed in the store.
+    func handlePrepareAction(_ id: String, content: UNNotificationContent) async {
+        if id == PrepareCategory.snooze { prepare.snooze(content, now: store.now); return }
+        await store.handlePrepareAction(id, userInfo: content.userInfo)
+        reschedulePrepareReminders()
+        await store.flush()
+    }
+
     /// The phone stops getting this account's nudges: local ones, delivered ones and pushes.
     private func afterSignOut() {
         nudges.clear()
+        prepare.clear()
         registrar.reset()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         if !isMock { UIApplication.shared.unregisterForRemoteNotifications() }

@@ -57,11 +57,12 @@ struct TodayGlance: View {
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
-                    if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions) ?? store.statusLine {
-                        Text(headline).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                    if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
+                        ?? store.statusLine.map(HomeModel.HeadlineLine.init) {
+                        Text(line.text).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.statusCard))
-                            .accessibilityLabel(HomeModel.spoken(headline))
+                            .accessibilityLabel(line.spoken)
                     }
                     // the same buttons as Home, locked the same way while the plan for a sleep change is on its way
                     let locked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)

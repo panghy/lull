@@ -16,6 +16,8 @@ final class MockAPIClient: APIClient {
     var events: [String: EventDTO] { stored.mapValues(\.event) }
     private(set) var chat: [ChatMessageDTO] = []
     private(set) var plan: PlanDTO
+    /// Tests: the plan the next pull returns.
+    func usePlan(_ p: PlanDTO) { plan = p }
     private var statuses: [String] = []
     private var model = "anthropic/claude-sonnet-5.5"
     private var reasoning = "medium"

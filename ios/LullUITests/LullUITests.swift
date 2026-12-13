@@ -570,6 +570,25 @@ final class LullUITests: XCTestCase {
 
     // MARK: The model picker
 
+    @MainActor func testSettingsTurnsOnTheBottleReminderAndChoosesHowEarly() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        tap(app, "tab.settings")
+        let toggle = app.switches["prepare.toggle"]
+        for _ in 0..<5 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+        XCTAssertTrue(toggle.isHittable, "in Notifications")
+        XCTAssertEqual(toggle.value as? String, "0", "off until turned on")
+        XCTAssertFalse(app.buttons["prepare.lead"].exists, "How early shows once it is on")
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        let lead = app.buttons["prepare.lead"]
+        XCTAssertTrue(lead.waitForExistence(timeout: 3))
+        XCTAssertTrue(lead.label.contains("15 min"), "15 minutes by default: \(lead.label)")
+        lead.tap()
+        for m in [5, 10, 15, 20, 30, 45] { XCTAssertTrue(app.buttons["\(m) min"].waitForExistence(timeout: 2), "\(m) min") }
+        app.buttons["30 min"].tap()
+        XCTAssertTrue(app.buttons["prepare.lead"].label.contains("30 min"), app.buttons["prepare.lead"].label)
+    }
+
     @MainActor func testTheModelPickerSearchesChoosesAndSaves() {
         let app = launch()
         tap(app, "tab.settings")
@@ -1298,6 +1317,29 @@ final class LullUITests: XCTestCase {
         // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
         far.scrollViews["homeScroll"].swipeUp()
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
+    }
+
+    @MainActor func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() {
+        let far = launch(now: "2026-12-08T14:30")   // 65 minutes before the nap's ideal 3:35
+        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
+        sleep(1)
+        let farFrame = farRing.frame, farHeadline = far.staticTexts["headline"].frame
+        far.terminate()
+        let near = launch(now: "2026-12-08T14:40")   // 55 minutes: the countdown, the longest case (a nap with its length)
+        let headline = near.staticTexts["headline"]
+        XCTAssertTrue(headline.waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertTrue(headline.label.hasPrefix("Next nap in 55 minutes, around 3:35"), "VoiceOver reads the sentence: \(headline.label)")
+        let ring = near.descendants(matching: .any)["dayRing"].firstMatch.frame
+        if near.windows.firstMatch.frame.width >= 400 {   // a 17 Pro and wider: one line, as the line beyond the hour
+            XCTAssertEqual(headline.frame.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.frame.height) vs \(farHeadline.height)")
+            XCTAssertLessThan(headline.frame.height, 30)
+        }
+        if abs(headline.frame.height - farHeadline.height) < 0.5 {
+            XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
+            XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
+        }
     }
 
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {

@@ -20,6 +20,7 @@ enum NotificationSetup {
             UNNotificationCategory(identifier: NudgeCategory.dreamFeed,
                                    actions: [a("FEEDING", "Feeding"), a("SKIP", "Skip")],
                                    intentIdentifiers: [], options: []),
+            PrepareCategory.category,
         ]
     }
 
@@ -257,6 +258,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()
         let content = response.notification.request.content
+        if content.categoryIdentifier == PrepareCategory.id { await env.handlePrepareAction(id, content: content); return }
         await env.store.handleNotificationAction(id, category: content.categoryIdentifier, userInfo: content.userInfo)
         await env.store.flush()
     }
