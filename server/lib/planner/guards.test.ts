@@ -746,6 +746,7 @@ describe("checkBounds for feed predictions", () => {
     expect(tooFarAhead).toEqual([expect.stringMatching(/feed-far.*horizon/i)]);
 
     // Past horizon is tightened to 3 h (not 24 h): 4 h ago is flagged, 2 h ago is allowed.
+    // dueNow feed rows are exempt from the 3 h past horizon (governed by the 6 h overdue rule).
     const tooFarPast = checkBounds(
       base([
         nap("nap-2", "12:00", "13:00"),
@@ -753,6 +754,14 @@ describe("checkBounds for feed predictions", () => {
       ]),
     );
     expect(tooFarPast).toEqual([expect.stringMatching(/feed-past.*horizon/i)]);
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:00", "13:00"),
+          feed("feed-due-4h", iso("06:45"), iso("07:00"), iso("07:15"), { dueNow: true }),
+        ]),
+      ),
+    ).toEqual([]);
     expect(
       checkBounds(
         base([

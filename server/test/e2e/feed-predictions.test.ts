@@ -746,4 +746,35 @@ describe("planner feed predictions", () => {
       allBad.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-stale"),
     ).toBeUndefined();
   });
+
+  it("exempts dueNow feed rows from the 3 h past horizon so re-sending one 4 h after first promotion needs no retry and is not dropped", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-1", at("06:45"), at("07:00"), at("07:00"), "Overdue since early morning.", {
+            method: "bottle",
+            dueNow: true,
+          }),
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Planned."),
+      ),
+    );
+
+    const res = await push(token, [morning]);
+    expect(res.status).toBe(200);
+    // Single model call: no hidden bounds retry!
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(
+      res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1"),
+    ).toMatchObject({ id: "feed-1", dueNow: true, likely: utc("07:00") });
+  });
 });
