@@ -644,6 +644,8 @@ final class LullUITests: XCTestCase {
         toggle.switches.firstMatch.tap()
         XCTAssertEqual(toggle.value as? String, "1")
         let lead = app.buttons["prepare.lead"]
+        // the list is lazy: the new row may be just below the screen until scrolled to
+        for _ in 0..<3 where !(lead.waitForExistence(timeout: 1) && lead.isHittable) { app.swipeUp() }
         XCTAssertTrue(lead.waitForExistence(timeout: 3))
         XCTAssertTrue(lead.label.contains("15 min"), "15 minutes by default: \(lead.label)")
         lead.tap()
@@ -1097,6 +1099,25 @@ final class LullUITests: XCTestCase {
         name.tap(); XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         tap(app, "hasDueDate")                         // and the toggle takes its own
         XCTAssertTrue(app.descendants(matching: .any)["dueDate"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    /// A tall pinned section (the pronoun card) must not set the layout cycling: the zone bar's height is measured in one place, so whether it
+    /// is pinned cannot change the height that decides it. The card stays clear of the status box, and nothing moves once laid out.
+    @MainActor func testATallPinnedSectionSettlesAndThePronounCardIsNotHidden() {
+        for now in ["2026-12-08T14:40", "2026-12-08T14:10"] {   // the bar shown, and hidden with its room kept
+            let app = launch(now: now, extra: ["LULL_BABY": "1"])
+            let card = app.descendants(matching: .any)["pronounCard"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10), now)
+            let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+            sleep(1)
+            var frames: [CGRect] = []
+            for _ in 0..<3 { frames.append(ring.frame); usleep(400_000) }
+            XCTAssertEqual(Set(frames.map { "\($0)" }).count, 1, "the ring settled at \(now): \(frames)")
+            XCTAssertTrue(card.isHittable, "the pronoun card is not hidden at \(now)")
+            let status = app.staticTexts["headline"]
+            if status.exists { XCTAssertFalse(card.frame.intersects(status.frame), "the card and the status box do not overlap at \(now)") }
+            app.terminate()
+        }
     }
 
     @MainActor func testHomeAsksForAPronounOnceAndTheBabysCardChangesIt() {
