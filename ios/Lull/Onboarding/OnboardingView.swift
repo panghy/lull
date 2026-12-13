@@ -98,7 +98,7 @@ struct PronounChips: View {
                 Button { selection = p } label: {
                     Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
                         .padding(.horizontal, compact ? 12 : 0)
-                        .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
+                        .frame(minWidth: compact ? 44 : nil, maxWidth: compact ? nil : .infinity, minHeight: 44)
                         .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
