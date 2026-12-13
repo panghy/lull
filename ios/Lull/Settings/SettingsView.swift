@@ -170,6 +170,10 @@ struct SettingsView: View {
     @State private var showModelPicker = false
     @State private var babyCard: BabyDTO?
     @State private var addingBaby = false
+    @Bindable private var family = AppEnvironment.shared.family
+    @State private var addingCaregiver = false
+    @State private var confirmLeave = false
+    @State private var needsOwner: MemberDTO?
     @State private var confirmDelete = false
     @State private var unsynced: Int?
     @State private var endError: String?
@@ -331,13 +335,15 @@ struct SettingsView: View {
                 }
             } header: { SettingsGlass.header("Notifications", id: "notifications") }
             .settingsCard()
+        case .caregivers:
+            CaregiversSection(family: family, addCaregiver: { addingCaregiver = true }, leave: { confirmLeave = true })
         case .account:
             Section {
                 Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
                 Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
                 if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
             } header: { SettingsGlass.header("Account", id: "account") } footer: {
-                Text("Deleting removes every baby, plan, log and chat for everyone on this account.").accessibilityIdentifier("accountFootnote")
+                Text(family.deleteFooter).accessibilityIdentifier("accountFootnote")
             }
             .settingsCard()
         }
@@ -414,7 +420,17 @@ struct SettingsView: View {
                 .formSheet()
             }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
-            .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
+            .sheet(isPresented: $addingCaregiver) { AddCaregiverSheet(family: family, familyBabies: store.babies.compactMap(\.name)).formSheet() }
+            .confirmationDialog("Leave this family? You are signed out here and no longer see its babies. The others keep everything.",
+                                isPresented: $confirmLeave, titleVisibility: .visible) {
+                Button("Leave", role: .destructive) { Task { await leaveFamily() } }.accessibilityIdentifier("confirmLeaveFamily")
+            }
+            .confirmationDialog("Make \(needsOwner?.displayName ?? "someone") an owner first? A family always keeps an owner.",
+                                isPresented: Binding(get: { needsOwner != nil }, set: { if !$0 { needsOwner = nil } }), titleVisibility: .visible) {
+                Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await leaveFamily() } } }
+                    .accessibilityIdentifier("makeOwnerThenLeave")
+            }
+            .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }
             .confirmationDialog("\(unsynced ?? 0) change(s) have not reached the server yet. Sign out anyway and lose them?",
@@ -424,7 +440,7 @@ struct SettingsView: View {
         }
         .task {
             prepareOn = store.prefs.prepareReminders; prepareLead = store.prefs.prepareLead
-            await model.load(); await loadNotificationStatus(); await store.refreshBabies()
+            await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
         }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
@@ -434,6 +450,14 @@ struct SettingsView: View {
 
     private func loadNotificationStatus() async {
         notificationStatus = AppEnvironment.shared.isMock ? .authorized : await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func leaveFamily() async {
+        switch await family.leave() {
+        case .left: AppEnvironment.shared.leftFamily()
+        case .needsOwner(let next): needsOwner = next
+        case .failed: break
+        }
     }
 
     private func end(deleteAccount: Bool, force: Bool = false) {

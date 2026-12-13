@@ -5,7 +5,7 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     case babies, modelKey, notifications, account
     var id: String { rawValue }
     /// The single list keeps its order from before the split: the cost row stays between the model and Notifications.
-    static let listBlocks: [Block] = [.babies, .modelKey, .notifications, .account]
+    static let listBlocks: [Block] = [.babies, .modelKey, .notifications, .caregivers, .account]
     static let initial: SettingsPart = .babies
     /// The section list beside the detail in wide landscape.
     static let sidebarWidth = 340.0
@@ -38,13 +38,13 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     }
 
     /// The sections of the single list that make up this part, in the list's order.
-    enum Block: Equatable { case babies, modelKey, notifications, account }
+    enum Block: Equatable { case babies, modelKey, notifications, caregivers, account }
     var blocks: [Block] {
         switch self {
         case .babies: [.babies]
         case .modelKey: [.modelKey]
         case .notifications: [.notifications]
-        case .account: [.account]
+        case .account: [.caregivers, .account]
         }
     }
 }

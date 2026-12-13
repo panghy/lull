@@ -1296,6 +1296,7 @@ final class AppStore {
     @discardableResult
     func handleSyncPush(_ userInfo: [AnyHashable: Any] = [:]) async -> Bool {
         if (userInfo["babiesChanged"] as? Bool) == true || (userInfo["babiesChanged"] as? NSNumber)?.boolValue == true { await refreshBabies() }
+        if (userInfo["membersChanged"] as? Bool) == true || (userInfo["membersChanged"] as? NSNumber)?.boolValue == true { onMembersChanged?() }
         let named = ((userInfo["babyIds"] as? [Any]) ?? []).compactMap { ($0 as? String)?.lowercased() }
         var ok = true
         if named.isEmpty || currentBabyID == nil || named.contains(where: { $0 == currentBabyID }) {
@@ -1549,6 +1550,12 @@ final class AppStore {
         wipeLocal()
         return .done
     }
+
+    /// `POST /api/account/leave` worked: the server ended this phone's sessions, so only the local state goes.
+    func finishLeavingFamily() { session.token = nil; wipeLocal() }
+
+    /// Set by the app: a sync push said the members changed.
+    var onMembersChanged: (() -> Void)?
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
