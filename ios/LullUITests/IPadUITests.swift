@@ -410,10 +410,10 @@ final class IPadUITests: XCTestCase {
             let deadline = Date().addingTimeInterval(16)
             while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
             stirring.tap()
-            XCTAssertTrue(app.navigationBars["Stirring"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.popovers.firstMatch.exists, "not a popover")
             let window = app.windows.firstMatch.frame
-            for id in ["stir.cancel", "start.minus5", "stirDetail.crying", "stirDetail.hungry_cues", "stir.log"] {
+            for id in ["start.minus5", "stirDetail.crying", "stirDetail.hungry_cues", "stir.log"] {
                 let e = app.buttons[id].firstMatch
                 XCTAssertTrue(e.exists, id)
                 XCTAssertTrue(window.contains(e.frame), "\(id) is on screen (\(o.rawValue)): \(e.frame)")
@@ -421,6 +421,29 @@ final class IPadUITests: XCTestCase {
             }
             app.terminate()
         }
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Stirring from Chat's glance on the iPad opens the same card, and −5 then Log records a stir 5 minutes ago.
+    @MainActor func testStirringFromTheGlanceLogsAtThePickedTime() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()   // 2:10 pm
+        app.buttons["btn.asleep"].tap()
+        app.buttons["start.minus5"].tap(); app.buttons["start.minus5"].tap()
+        app.buttons["confirm.asleep"].tap()
+        app.buttons["tab.chat"].tap()
+        let stirring = app.buttons["glance.stirring"]
+        XCTAssertTrue(stirring.waitForExistence(timeout: 8))
+        let deadline = Date().addingTimeInterval(16)
+        while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
+        stirring.tap()
+        XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5))
+        app.buttons["start.minus5"].tap()
+        app.buttons["stir.log"].tap()
+        app.buttons["tab.history"].tap()
+        let row = app.buttons.matching(identifier: "logRow.stir").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("2:05 pm"), row.label)
         XCUIDevice.shared.orientation = .portrait
     }
 }

@@ -10,6 +10,16 @@ final class LullUITests: XCTestCase {
         return app
     }
 
+    /// Closes the open card (Asleep, Awake, Stirring, Feeding) as a person does: a swipe down. The cards have no Cancel.
+    @MainActor func closeCard(_ app: XCUIApplication) {
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'card.'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "a card is open")
+        let id = card.identifier
+        let top = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02))
+        top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 600)))
+        XCTAssertFalse(app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: 2), "the card closed")
+    }
+
     @MainActor func tap(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let el = app.descendants(matching: .any)[id].firstMatch
         XCTAssertTrue(el.waitForExistence(timeout: 8), "\(id) not found", file: file, line: line)
@@ -57,8 +67,8 @@ final class LullUITests: XCTestCase {
         tap(app, "start.minus5"); tap(app, "start.minus5")   // asleep since 2:00
         tap(app, "confirm.asleep")
         tap(app, "btn.stirring")
-        XCTAssertTrue(app.navigationBars["Stirring"].waitForExistence(timeout: 5), "a modal with a title, as the others")
-        XCTAssertTrue(app.buttons["stir.cancel"].exists)
+        XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5), "the shared card, as the others")
+        XCTAssertFalse(app.buttons["stir.cancel"].exists, "no Cancel: a swipe down closes it")
         tap(app, "start.minus5")
         tap(app, "stir.log")
         tap(app, "tab.history")
@@ -75,7 +85,7 @@ final class LullUITests: XCTestCase {
         tap(app, "btn.stirring")
         XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5))
         tap(app, "stirDetail.crying")
-        tap(app, "stir.cancel")
+        closeCard(app)
         XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2), "Cancel logs nothing")
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
         tap(app, "btn.stirring")
@@ -298,6 +308,102 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["logRow.diaper"].exists, "and not today")
     }
 
+    // MARK: One card style (Asleep, Awake, Stirring, Feeding)
+
+    /// A stir logged 5 minutes ago can be undone like any other.
+    @MainActor func testAPastTimeStirCanBeUndone() {
+        let app = launch()
+        tap(app, "btn.asleep")
+        tap(app, "start.minus5"); tap(app, "start.minus5")
+        tap(app, "confirm.asleep")
+        waitEnabled(app.buttons["btn.stirring"]); app.buttons["btn.stirring"].tap()
+        tap(app, "start.minus5")
+        tap(app, "stir.log")
+        XCTAssertTrue(app.staticTexts["savedLine"].waitForExistence(timeout: 5))
+        tap(app, "undo")
+        XCTAssertFalse(app.staticTexts["savedLine"].waitForExistence(timeout: 2))
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.sleep"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["logRow.stir"].exists, "undone")
+    }
+
+    /// Waits out the 15 s lock after a sleep change, as the Home buttons do.
+    @MainActor func waitEnabled(_ e: XCUIElement) {
+        XCTAssertTrue(e.waitForExistence(timeout: 8))
+        let deadline = Date().addingTimeInterval(16)
+        while !e.isEnabled && Date() < deadline { usleep(200_000) }
+    }
+
+    /// Asleep, Awake and Stirring open the same card: the eyebrow with the time, the title, Cancel and the main action side by side.
+    /// Cancel logs nothing; the main button logs at the time picked.
+    @MainActor func testTheSleepCardsAreOneCardAndLogAtThePickedTime() {
+        let app = launch()   // 2:10 pm
+        tap(app, "btn.asleep")
+        XCTAssertTrue(app.otherElements["card.asleep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("ASLEEP · "), app.staticTexts["card.eyebrow"].label)
+        let card = app.otherElements["card.asleep"]
+        XCTAssertFalse(app.buttons["confirm.cancel"].exists, "no Cancel")
+        XCTAssertGreaterThan(app.buttons["confirm.asleep"].frame.width, card.frame.width * 0.8, "one full-width main action")
+        closeCard(app)
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5), "Cancel logs nothing: still awake")
+        tap(app, "btn.asleep")
+        tap(app, "start.minus5"); tap(app, "start.minus5")
+        XCTAssertEqual(app.staticTexts["card.eyebrow"].label, "ASLEEP · 2:00")
+        tap(app, "confirm.asleep")
+        // Stirring, the same card
+        waitEnabled(app.buttons["btn.stirring"]); app.buttons["btn.stirring"].tap()
+        XCTAssertTrue(app.otherElements["card.stir"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("STIRRING · "))
+        // as tall as its content: well under half the screen on an iPhone 17 Pro
+        let stirCard = app.otherElements["card.stir"].frame, screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(stirCard.height, screen.height * 0.45, "the Stirring card is \(stirCard.height) of \(screen.height)")
+        XCTAssertGreaterThan(stirCard.minY, screen.height * 0.5, "it rises from the bottom")
+        closeCard(app)
+        // Awake, the same card, in sun
+        waitEnabled(app.buttons["btn.awake"]); app.buttons["btn.awake"].tap()
+        XCTAssertTrue(app.otherElements["card.awake"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("AWAKE · "))
+        tap(app, "start.minus5")
+        tap(app, "confirm.awake")
+        tap(app, "tab.history")
+        let sleep = app.buttons.matching(identifier: "logRow.sleep").firstMatch
+        XCTAssertTrue(sleep.waitForExistence(timeout: 5))
+        XCTAssertTrue(sleep.label.contains("2:00 pm – 2:05 pm"), sleep.label)
+        XCTAssertFalse(app.buttons["logRow.stir"].exists, "the cancelled stir was not logged")
+    }
+
+    /// Feeding opens the same card: "FEEDING · h:mm", the fields scroll, Cancel and Log feed stay pinned; Log feed records every field.
+    @MainActor func testTheFeedingCardIsTheSharedCardAndLogsEveryField() {
+        let app = launch()
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.otherElements["card.feed"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card.eyebrow"].label.hasPrefix("FEEDING · "), app.staticTexts["card.eyebrow"].label)
+        app.segmentedControls["feedKind"].buttons["Bottle"].tap()
+        tap(app, "ml.90")
+        tap(app, "milk.breast milk")
+        let unfinished = app.switches["didntFinish"]
+        if !unfinished.isHittable { app.swipeUp() }
+        unfinished.switches.firstMatch.exists ? unfinished.switches.firstMatch.tap() : unfinished.tap()
+        if !app.buttons["offered.plus"].isHittable { app.swipeUp() }
+        // Offered starts from the last amount used (remembered between runs): read it, then two steps of 5 ml
+        let start = Int(app.staticTexts["offered.value"].label.replacingOccurrences(of: " ml", with: "")) ?? 0
+        tap(app, "offered.plus"); tap(app, "offered.plus")
+        if !app.buttons["when.minus5"].isHittable { app.swipeDown() }
+        tap(app, "when.minus5")
+        let log = app.buttons["bottle.save"]
+        XCTAssertTrue(log.isHittable, "pinned: visible after scrolling")
+        XCTAssertEqual(log.label, "Log feed")
+        XCTAssertGreaterThan(log.frame.width, app.otherElements["card.feed"].frame.width * 0.8, "one full-width main action")
+        log.tap()
+        tap(app, "tab.history")
+        let row = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '90 ml'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("breast milk") && row.label.contains("2:05 pm"), row.label)
+        row.tap()   // what was offered is in the editor
+        if !app.staticTexts["editOffered.value"].waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertEqual(app.staticTexts["editOffered.value"].label, "\(start + 10) ml")
+    }
+
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")
@@ -343,7 +449,7 @@ final class LullUITests: XCTestCase {
         tap(app, "decision.putting_down")
         XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 5), "the normal sleep sheet opens, nothing is logged yet")
         XCTAssertTrue(app.staticTexts["Awake"].exists || app.buttons["btn.asleep"].exists, "still awake behind the sheet")
-        tap(app, "confirm.cancel")
+        closeCard(app)
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 5), "cancel leaves the banner")
         tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2), "answered once the sleep is confirmed")
@@ -706,7 +812,7 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "btn.feeding")
         XCTAssertTrue(app.buttons["side.left"].waitForExistence(timeout: 5), "the first time: Breast")
-        tap(app, "logCancel")
+        closeCard(app)
         tap(app, "logButton"); tap(app, "tile.feed")
         app.buttons["Bottle"].firstMatch.tap()
         tap(app, "bottle.save")
@@ -737,7 +843,7 @@ final class LullUITests: XCTestCase {
         tap(app, "btn.feeding")
         tap(app, "side.left")
         XCTAssertTrue(app.staticTexts["feed.timer"].waitForExistence(timeout: 5))
-        tap(app, "logCancel")
+        closeCard(app)
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "Home stays Awake: the feed adds its bar")
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
         tap(app, "logButton")
@@ -750,14 +856,14 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "btn.asleep")
         XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 5))
-        tap(app, "confirm.cancel")
+        closeCard(app)
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Awake", "cancel logs nothing")
         tap(app, "btn.asleep")
         tap(app, "start.minus5")
         tap(app, "confirm.asleep")
         XCTAssertTrue(app.staticTexts["Asleep"].waitForExistence(timeout: 5))
         tap(app, "btn.awake")
-        tap(app, "confirm.cancel")
+        closeCard(app)
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep", "cancel logs nothing")
         tap(app, "btn.awake")
         tap(app, "confirm.awake")
@@ -1047,7 +1153,7 @@ final class LullUITests: XCTestCase {
         }
 
         // a running feed adds its bar; the actions stay pinned, and the ring's anchors stay clear of what is pinned
-        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")
+        tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(ring.frame.width, full * 0.75 - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the actions are pinned above the tab bar")
@@ -1087,7 +1193,7 @@ final class LullUITests: XCTestCase {
         XCTAssertLessThan(line.frame.maxY, app.buttons["btn.asleep"].frame.minY, "above the buttons")
         XCTAssertFalse(app.descendants(matching: .any)["planStale"].exists, "no banner")
         // a change made offline is kept, and the line stays
-        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")
+        tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
         XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 5))
     }
 
@@ -1209,7 +1315,7 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "btn.feeding")
         tap(app, "side.left")
-        tap(app, "logCancel")
+        closeCard(app)   // "Close": the timer keeps running
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5), "the bar shows while a feed runs")
         tap(app, "feedBar.switch")
         tap(app, "feedBar.pause")
@@ -1279,7 +1385,7 @@ final class LullUITests: XCTestCase {
         app.terminate()
         app = launch(now: "2026-12-08T10:30")
         shot(app, "home-3-awake-far")
-        tap(app, "btn.feeding"); tap(app, "side.right"); tap(app, "logCancel"); sleep(1)
+        tap(app, "btn.feeding"); tap(app, "side.right"); closeCard(app); sleep(1)
         shot(app, "home-4-running-feed")
         tap(app, "feedBar.pause"); shot(app, "home-5-paused-feed")
         app.terminate()
