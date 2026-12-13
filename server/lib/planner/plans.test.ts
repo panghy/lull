@@ -8,6 +8,8 @@ import {
   keepPlannedStart,
   ladderStep,
   linkOpenSleep,
+  matchPlannedRow,
+  mergePlannedRow,
   promptPoints,
   shiftPlan,
   syncOverdueFeeds,
@@ -783,5 +785,96 @@ describe("syncOverdueFeeds", () => {
 
     const stale = syncOverdueFeeds([feed1], [], null, new Date(t("19:00")));
     expect(stale.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
+  });
+});
+
+describe("sleep plannedRow snapshots", () => {
+  it("matches the nearest unlinked sleep row within 90 min and ignores dream feeds or linked rows", () => {
+    const planRows: PlanRow[] = [
+      row("nap-1", "nap", t("09:30"), { sleepEventId: "already-used" }),
+      row("nap-2", "nap", t("12:30"), {
+        why: "2 h 15 min wake window.",
+        gradient: {
+          cueFrom: t("12:10"),
+          idealDown: t("12:30"),
+          mustDownBy: t("12:45"),
+          ladder: [],
+        },
+      }),
+      row("dream-feed", "dream_feed", t("22:30")),
+    ];
+
+    expect(matchPlannedRow(planRows, new Date(t("12:35")))).toEqual({
+      id: "nap-2",
+      kind: "nap",
+      earliest: t("12:15"),
+      likely: t("12:30"),
+      latest: t("12:45"),
+      why: "2 h 15 min wake window.",
+      gradient: {
+        cueFrom: t("12:10"),
+        idealDown: t("12:30"),
+        mustDownBy: t("12:45"),
+        ladder: [],
+      },
+    });
+    // Already claimed row is skipped.
+    expect(matchPlannedRow(planRows, new Date(t("09:35")))).toBeUndefined();
+    // Dream feed is skipped.
+    expect(matchPlannedRow(planRows, new Date(t("22:30")))).toBeUndefined();
+    // More than 90 min away is skipped.
+    expect(matchPlannedRow(planRows, new Date(t("14:30")))).toBeUndefined();
+  });
+
+  it("merges wake-zone gradient into an existing pre-sleep plannedRow without losing put-down zone or why", () => {
+    const preSleep: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: t("12:15"),
+      likely: t("12:30"),
+      latest: t("12:45"),
+      why: "2 h 15 min wake window.",
+      gradient: {
+        cueFrom: t("12:10"),
+        idealDown: t("12:30"),
+        mustDownBy: t("12:45"),
+        ladder: [],
+      },
+    };
+    const afterStart: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: t("12:15"),
+      likely: t("12:30"),
+      latest: t("12:45"),
+      why: "Nap in progress.",
+      sleepEventId: "s-1",
+      gradient: {
+        canWakeFrom: t("13:15"),
+        shouldWakeBy: t("13:45"),
+        mustWakeBy: t("14:00"),
+        ladder: [],
+      },
+    };
+
+    const merged = mergePlannedRow(preSleep, afterStart);
+    expect(merged).toEqual({
+      id: "nap-2",
+      kind: "nap",
+      earliest: t("12:15"),
+      likely: t("12:30"),
+      latest: t("12:45"),
+      why: "2 h 15 min wake window.",
+      gradient: {
+        cueFrom: t("12:10"),
+        idealDown: t("12:30"),
+        mustDownBy: t("12:45"),
+        canWakeFrom: t("13:15"),
+        shouldWakeBy: t("13:45"),
+        mustWakeBy: t("14:00"),
+        ladder: [],
+      },
+    });
+    expect("sleepEventId" in merged).toBe(false);
   });
 });
