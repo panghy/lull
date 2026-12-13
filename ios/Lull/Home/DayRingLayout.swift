@@ -24,8 +24,6 @@ struct DayRingLayout: Equatable {
     /// of the time labels at 171 u and the window line at 126 u). A "…" group marker is the same size. Outlines and glyph strokes are 1.6 u.
     var badgeRadius: CGFloat { 13 * u }
     var badgeStroke: CGFloat { 1.6 * u }
-    var nowHaloRadius: CGFloat { 10.5 * u }
-    var knobRadius: CGFloat { 6.5 * u }
     var runningFeedWidth: CGFloat { 10 * u }
     /// The centre text block: 62% of the box's width, centred on the ring's centre.
     var centerBlockWidth: CGFloat { 0.62 * boxWidth }
@@ -33,6 +31,12 @@ struct DayRingLayout: Equatable {
     func point(_ a: Angle, radius r: CGFloat) -> CGPoint {
         CGPoint(x: center.x + r * CGFloat(cos(a.radians)), y: center.y + r * CGFloat(sin(a.radians)))
     }
+
+    /// Half a stroke's width along the track, in degrees: what a round cap adds past the end of its arc.
+    func capDegrees(_ width: CGFloat) -> Double { Double((width / 2) / radius) * 180 / .pi }
+    /// Where an arc running up to now ends: now itself (never before its start). cappedArc pulls the spine in by the cap, so the round end
+    /// touches the shading's edge.
+    func arcEndAtNow(start: Double, now: Double) -> Double { max(start, now) }
 
     func arc(from a: Angle, to b: Angle, radius r: CGFloat) -> Path {
         var p = Path()
@@ -98,8 +102,19 @@ struct DayRingLayout: Equatable {
     private func degrees(_ length: CGFloat) -> Double { Double(length / radius) * 180 / .pi }
     /// Two badges touch when their centres are under 2 × 13 + 2 = 28 u apart along the track (11 degrees, about 27 minutes on a 12-hour ring).
     var markerMergeDegrees: Double { degrees(2 * badgeRadius + 2 * u) }
-    /// A due ghost ("Feed now") sits just after the now knob, clear of it and of the last feed before it.
-    var dueGhostOffsetDegrees: Double { degrees(nowHaloRadius + badgeRadius + u) }
+    /// A due ghost ("Feed now") sits just after the shading's edge at now, clear of the last feed before it.
+    var dueGhostOffsetDegrees: Double { degrees(badgeRadius + u) }
+    /// One badge's width along the track.
+    var badgeWidthDegrees: Double { degrees(2 * badgeRadius) }
+
+    /// Where a planned time's label goes: where it is, or, within one badge width of a badge, moved to one width from the nearest badge on
+    /// its own side; nil (hidden) when that spot is near a badge too.
+    static func plannedLabelDegrees(_ d: Double, badges: [Double], width w: Double) -> Double? {
+        let near = badges.filter { abs($0 - d) < w }
+        guard let nearest = near.min(by: { abs($0 - d) < abs($1 - d) }) else { return d }
+        let moved = nearest + (d >= nearest ? w : -w)
+        return badges.allSatisfy({ abs($0 - moved) >= w - 1e-9 }) ? moved : nil
+    }
     /// How far from a ring end a badge's centre must be to clear the anchor badge there.
     var badgeEndClearance: Double { degrees(anchorRadius + badgeRadius + u) }
 
@@ -138,8 +153,8 @@ enum PlanningLight {
 /// The ring's colours, from the mock. The app is dark; night is its own, dimmer set. `light` is the mock's light theme, for reference
 /// renders only (the app has no light appearance yet).
 struct RingPalette: Equatable {
-    var bg: Color, track: Color, trackDone: Color, nap: Color, napNow: Color, lavender: Color, zone: Color, mint: Color
-    var sunInk: Color, sunset: Color, knob: Color, text: Color, dim: Color, faint: Color, sand: Color, chipBg: Color
+    var bg: Color, track: Color, nap: Color, napNow: Color, lavender: Color, zone: Color, mint: Color
+    var sunInk: Color, sunset: Color, text: Color, dim: Color, faint: Color, sand: Color, chipBg: Color
     /// Diapers on the ring: peach.
     var diaper: Color
     /// A "…" marker that mixes feeds and diapers: white by day, dark ink in the light theme, the knob colour at night.
@@ -151,17 +166,17 @@ struct RingPalette: Equatable {
     private static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: a)
     }
-    static let day = RingPalette(bg: hex(0x0E1030), track: hex(0xB5ABF7, 0.11), trackDone: hex(0xB5ABF7, 0.09), nap: hex(0x8F85E6), napNow: hex(0xC3BBFF),
+    static let day = RingPalette(bg: hex(0x0E1030), track: hex(0xB5ABF7, 0.11), nap: hex(0x8F85E6), napNow: hex(0xC3BBFF),
                                  lavender: hex(0xB5ABF7), zone: hex(0xE6D1A8), mint: hex(0x93DCC4), sunInk: hex(0xFCD466), sunset: hex(0xFA9454),
-                                 knob: hex(0xFFFFFF), text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12),
+                                 text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12),
                                  diaper: hex(0xF2B48C), mixedGroup: hex(0xFFFFFF))
-    static let night = RingPalette(bg: hex(0x05060E), track: hex(0x7A70B8, 0.10), trackDone: hex(0x7A70B8, 0.08), nap: hex(0x4F4790), napNow: hex(0x7F74C4),
+    static let night = RingPalette(bg: hex(0x05060E), track: hex(0x7A70B8, 0.10), nap: hex(0x4F4790), napNow: hex(0x7F74C4),
                                    lavender: hex(0x7A70B8), zone: hex(0xA8946F), mint: hex(0x5E9484), sunInk: hex(0xB89648), sunset: hex(0xA8663F),
-                                   knob: hex(0xD9D2E8), text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09),
+                                   text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09),
                                    diaper: hex(0xB08A70), mixedGroup: hex(0xD9D2E8))
-    static let light = RingPalette(bg: hex(0xF4F1FB), track: hex(0x6E61CC, 0.13), trackDone: hex(0x6E61CC, 0.10), nap: hex(0x8E83E0), napNow: hex(0x5B4EC2),
+    static let light = RingPalette(bg: hex(0xF4F1FB), track: hex(0x6E61CC, 0.13), nap: hex(0x8E83E0), napNow: hex(0x5B4EC2),
                                    lavender: hex(0x6E61CC), zone: hex(0xC9973A), mint: hex(0x2E9C7E), sunInk: hex(0xB27C00), sunset: hex(0xE9753A),
-                                   knob: hex(0xFFFFFF), text: hex(0x1B1A3A), dim: hex(0x5E5C86), faint: hex(0x8886AB), sand: hex(0x8A6A2B), chipBg: hex(0x6E61CC, 0.10),
+                                   text: hex(0x1B1A3A), dim: hex(0x5E5C86), faint: hex(0x8886AB), sand: hex(0x8A6A2B), chipBg: hex(0x6E61CC, 0.10),
                                    diaper: hex(0xC46A2F), mixedGroup: hex(0x1B1A3A))
 }
 

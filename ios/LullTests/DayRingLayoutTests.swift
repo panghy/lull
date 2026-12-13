@@ -17,7 +17,7 @@ import SwiftUI
         XCTAssertEqual(l.center.x, 180, accuracy: 0.001); XCTAssertEqual(l.center.y, 180, accuracy: 0.001, "180 from the top, 160 from the bottom")
         XCTAssertEqual(l.radius, 146); XCTAssertEqual(l.trackWidth, 28); XCTAssertEqual(l.pillWidth, 20)
         XCTAssertEqual(l.windowRadius, 126); XCTAssertEqual(l.labelRadius, 171)
-        XCTAssertEqual(l.anchorRadius, 15); XCTAssertEqual(l.badgeRadius, 13); XCTAssertEqual(l.nowHaloRadius, 10.5); XCTAssertEqual(l.knobRadius, 6.5)
+        XCTAssertEqual(l.anchorRadius, 15); XCTAssertEqual(l.badgeRadius, 13)
         let wide = DayRingLayout(boxWidth: 362)   // iPhone 17 Pro: 402 less 40
         XCTAssertEqual(wide.u, 362.0 / 360.0, accuracy: 1e-9)
         XCTAssertEqual(wide.radius, 146 * 362.0 / 360.0, accuracy: 1e-9)

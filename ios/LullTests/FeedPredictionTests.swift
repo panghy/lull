@@ -289,7 +289,7 @@ import SwiftData
 
     // MARK: Where the due ghost goes
 
-    func testADueGhostSitsJustAfterTheNowKnobNotOnIt() throws {
+    func testADueGhostSitsJustAfterTheShadingsEdge() throws {
         let ev = napped(), p = plan(), now = t(14, 50)
         let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
         let m = DayRingModel.make(events: ev, plan: p, now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
@@ -297,7 +297,7 @@ import SwiftData
         let due = try XCTUnwrap(m.predictedTargets(layout: l, calendar: cal).first { $0.action == .predicted(rowID: "feed-1") })
         XCTAssertEqual(due.degrees, m.degrees(at: now) + l.dueGhostOffsetDegrees, accuracy: 1e-9)
         XCTAssertGreaterThan(hypot(due.center.x - l.point(.degrees(m.degrees(at: now)), radius: l.radius).x,
-                                   due.center.y - l.point(.degrees(m.degrees(at: now)), radius: l.radius).y), l.nowHaloRadius + l.badgeRadius, "clear of the knob")
+                                   due.center.y - l.point(.degrees(m.degrees(at: now)), radius: l.radius).y), l.badgeRadius, "just after the shading's edge, not on it")
         let next = try XCTUnwrap(m.predictedTargets(layout: l, calendar: cal).first { $0.action == .predicted(rowID: "feed-2") })
         XCTAssertEqual(next.degrees, m.degrees(at: t(16, 15)), accuracy: 1e-9, "a coming one at its likely time")
     }

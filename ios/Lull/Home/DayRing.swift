@@ -64,6 +64,28 @@ struct DayRingModel: Equatable {
     var predictedFeeds: [FeedPrediction] = []
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
+    /// The elapsed part of the track: from the ring's start to now (all of it once the ring's end has passed); nil before the start. It
+    /// ends square at now: the ring has no now knob.
+    var shading: ClosedRange<Double>? {
+        guard now > start else { return nil }
+        let s = DayRingGeometry.startDegrees, d = degrees(at: min(now, end))
+        return d > s ? s...d : nil
+    }
+    /// A label and where it is drawn, in degrees.
+    struct PlacedLabel: Equatable { var label: Label; var degrees: Double }
+    /// The labels where they are drawn. A planned time within one badge width of a badge (or a ghost) moves aside, or is left out.
+    func placedLabels(layout l: DayRingLayout) -> [PlacedLabel] {
+        let badges = markers(layout: l).map(\.degrees) + predictedFeeds.map { ghostDegrees($0, layout: l) }
+        return labels.compactMap { lab in
+            switch lab.style {
+            case .open: return PlacedLabel(label: lab, degrees: DayRingLayout.openLabelDegrees(timeAtDegrees: degrees(at: lab.time), night: isNight))
+            case .past: return PlacedLabel(label: lab, degrees: degrees(at: lab.time) + DayRingLayout.labelOffset(.past))
+            case .planned:
+                return DayRingLayout.plannedLabelDegrees(degrees(at: lab.time) + DayRingLayout.labelOffset(.planned), badges: badges, width: l.badgeWidthDegrees)
+                    .map { PlacedLabel(label: lab, degrees: $0) }
+            }
+        }
+    }
     /// Where a ghost goes: its likely time, or, due now, just after the now knob.
     func ghostDegrees(_ f: FeedPrediction, layout l: DayRingLayout) -> Double {
         f.isDueNow ? degrees(at: now) + l.dueGhostOffsetDegrees : degrees(at: f.at)
@@ -159,29 +181,63 @@ struct DayRing: View {
             .accessibilityHidden(true)
     }
 
+    /// What the ring draws beyond its shapes: the elapsed shading (lavender 60%, 50% at night, 70% with Increase Contrast), the neon arcs'
+    /// glow (halved at night, none with Increase Contrast), a 2 pt tick at now with Increase Contrast, and never a now knob.
+    struct Style: Equatable {
+        var shadingOpacity: Double
+        /// The arcs' glow strength: 1, 0.5 at night, 0 with Increase Contrast.
+        var glow: Double
+        var drawsTick: Bool
+        let drawsKnob = false
+        init(model m: DayRingModel, increasedContrast: Bool) {
+            shadingOpacity = increasedContrast ? 0.7 : (m.isNight ? 0.5 : 0.6)
+            glow = increasedContrast ? 0 : (m.isNight ? 0.5 : 1)
+            drawsTick = increasedContrast
+        }
+    }
+
+    /// The sleeps as neon tubes: a dark fill with each arc's colour at 28%, a glow from the outline inside and out (a 3.2 u falloff at 45%
+    /// and a 1.1 u core at 90%, times `glow`: two blurred layers for all the tubes), then a crisp 1.8 u outline in the colour mixed half
+    /// with white.
+    static func neonTubes(_ L: inout GraphicsContext, _ tubes: [(pill: Path, color: Color)], backdrop: Color, glow: Double, u: CGFloat) {
+        for t in tubes {
+            L.fill(t.pill, with: .color(backdrop.opacity(0.6)))
+            L.fill(t.pill, with: .color(t.color.opacity(0.28)))
+        }
+        if glow > 0 {
+            for (blur, alpha) in [(3.2 * u, 0.45), (1.1 * u, 0.9)] {
+                L.drawLayer { G in
+                    G.addFilter(.blur(radius: blur))
+                    for t in tubes { G.stroke(t.pill, with: .color(t.color.mix(with: .white, by: 0.5).opacity(alpha * glow)), lineWidth: 1.8 * u) }
+                }
+            }
+        }
+        for t in tubes { L.stroke(t.pill, with: .color(t.color.mix(with: .white, by: 0.5)), lineWidth: 1.8 * u) }
+    }
+
     static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
                      highlight: [String]? = nil) {
         let u = l.u
+        let style = Style(model: m, increasedContrast: increasedContrast)
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
         let nowA = ang(m.now)
-        let capD = { (w: CGFloat) in Angle.degrees(Double((w / 2) / l.radius) * 180 / .pi) }
         let plannedOpacity = m.planIsStale ? 0.45 : 1.0
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
         let entryByID = Dictionary(m.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let badgePoints: [(CGPoint, CGFloat)] =
-            [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius), (l.point(nowA, radius: l.radius), l.nowHaloRadius)]
+        let badgePoints: [(CGPoint, CGFloat)] = [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius)]
         // each badge is cut out of the ring layer like the anchors, so the backdrop shows through it (also over a sleep it covers)
         let markerHoles: [(CGPoint, CGFloat)] = markers.map { (l.point(.degrees($0.degrees), radius: l.radius), l.badgeRadius) }
             + m.predictedFeeds.map { (l.point(.degrees(m.ghostDegrees($0, layout: l)), radius: l.radius), l.badgeRadius) }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
-            // 1, 2: the track and the part already passed
+            // 1, 2: the track, and the part already passed shaded lavender up to a square edge at now (the ring has no now knob)
             L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
-            if nowA.degrees > startA.degrees {
-                L.stroke(l.arc(from: startA, to: nowA, radius: l.radius), with: .color(p.trackDone), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
+            if let sh = m.shading {
+                L.stroke(l.arc(from: .degrees(sh.lowerBound), to: .degrees(sh.upperBound), radius: l.radius), with: .color(p.lavender.opacity(style.shadingOpacity)),
+                         style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
             }
             // the plan's parts: the window line, the planned naps, the open sleep's expected rest (45% when the plan is old)
             L.drawLayer { P in
@@ -204,19 +260,18 @@ struct DayRing: View {
                     P.stroke(pill, with: .color(p.lavender), style: dotted)
                 }
             }
-            // 3, 4: past sleeps, and the open one up to now with its far cap centred on now
-            for s in m.sleeps {
-                if let e = s.end {
-                    L.stroke(l.cappedArc(from: ang(max(s.start, m.start)), to: ang(min(e, m.end)), width: l.pillWidth), with: .color(p.nap),
-                             style: StrokeStyle(lineWidth: l.pillWidth, lineCap: .round))
-                } else {
-                    L.stroke(l.cappedArc(from: ang(max(s.start, m.start)), to: .degrees(nowA.degrees + capD(l.pillWidth).degrees), width: l.pillWidth), with: .color(p.napNow),
-                             style: StrokeStyle(lineWidth: l.pillWidth, lineCap: .round))
-                }
+            // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
+            let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
+            let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
+                let from = ang(max(s.start, m.start))
+                let to: Angle = s.end.map { ang(min($0, m.end)) } ?? .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees))
+                return (l.cappedArc(from: from, to: to, width: l.pillWidth).strokedPath(pillStroke), s.end == nil ? p.napNow : p.nap)
             }
-            // the running feed's arc, far cap centred on now: in the layer so the halo cut-out leaves a clean dark ring around the marker
+            Self.neonTubes(&L, tubes, backdrop: p.bg, glow: style.glow, u: u)
+            // the running feed's arc, its round end at the shading's edge
             if let rf = m.runningFeed, rf.start <= m.now {
-                L.stroke(l.cappedArc(from: ang(rf.start), to: .degrees(nowA.degrees + capD(l.runningFeedWidth).degrees), width: l.runningFeedWidth),
+                let from = ang(rf.start)
+                L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
                          with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
             }
             // a predicted feed's window: a faint mint band across the track (a little stronger while the window is open)
@@ -224,7 +279,7 @@ struct DayRing: View {
                 L.stroke(l.arc(from: ang(f.earliest), to: ang(f.latest), radius: l.radius), with: .color(p.mint.opacity(f.isInWindow(now: m.now) ? 0.2 : 0.13)),
                          style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
             }
-            // the badges and the now halo are cut out, so what is behind the ring shows through them
+            // the badges and the anchors are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
             for (c, r) in badgePoints + markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
         }
@@ -233,7 +288,7 @@ struct DayRing: View {
         // marker in the colour of what it holds: mint, peach, or white (ink in light, the knob colour at night) when it mixes both
         let lw = (increasedContrast ? 2.2 : 1.6) * u
         let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-        // predicted feeds first (the logged badges and the now marker go over them): a ghost badge, never merged, with a dashed mint
+        // predicted feeds first (the logged badges go over them): a ghost badge, never merged, with a dashed mint
         // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph
         for f in m.predictedFeeds {
             let c = l.point(.degrees(m.ghostDegrees(f, layout: l)), radius: l.radius)
@@ -276,12 +331,10 @@ struct DayRing: View {
             }
         }
 
-        // labels follow the ring: turned to the tangent, flipped on the lower half
-        for lab in m.labels {
-            let kind: DayRingLayout.LabelKind = lab.style == .past ? .past : (lab.style == .open ? .open : .planned)
-            let deg = lab.style == .open ? DayRingLayout.openLabelDegrees(timeAtDegrees: m.degrees(at: lab.time), night: m.isNight)
-                                         : m.degrees(at: lab.time) + DayRingLayout.labelOffset(kind)
-            let place = l.labelPlacement(at: .degrees(deg))
+        // labels follow the ring: turned to the tangent, flipped on the lower half; a planned time near a badge moves aside or is left out
+        for placed in m.placedLabels(layout: l) {
+            let lab = placed.label
+            let place = l.labelPlacement(at: .degrees(placed.degrees))
             var c2 = ctx
             if lab.style == .planned { c2.opacity = plannedOpacity }
             c2.translateBy(x: place.point.x, y: place.point.y)
@@ -303,13 +356,13 @@ struct DayRing: View {
             ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 35.5 * u), anchor: .bottom)
         }
 
-        // 7: the now marker: a knob in the cut-out halo; while a feed runs the halo has a mint outline
-        let np = l.point(nowA, radius: l.radius)
-        if m.runningFeed != nil {
-            ctx.stroke(Path(ellipseIn: CGRect(x: np.x - l.nowHaloRadius, y: np.y - l.nowHaloRadius, width: 2 * l.nowHaloRadius, height: 2 * l.nowHaloRadius)),
-                       with: .color(p.mint.opacity(mintOpacity)), lineWidth: 2 * u)
+        // Increase Contrast: a 2 pt tick across the track at the shading's edge, in the text colour (no knob either way)
+        if style.drawsTick, let sh = m.shading {
+            let a = Angle.degrees(sh.upperBound), half = l.trackWidth / 2 + 3 * u
+            var tick = Path()
+            tick.move(to: l.point(a, radius: l.radius - half)); tick.addLine(to: l.point(a, radius: l.radius + half))
+            ctx.stroke(tick, with: .color(p.text), style: StrokeStyle(lineWidth: 2, lineCap: .round))
         }
-        ctx.fill(Path(ellipseIn: CGRect(x: np.x - l.knobRadius, y: np.y - l.knobRadius, width: 2 * l.knobRadius, height: 2 * l.knobRadius)), with: .color(p.knob))
     }
 }
 
@@ -427,7 +480,17 @@ struct DayRingCenter: View {
             }
         }
         .frame(width: metrics.innerWidth)
+        // first for VoiceOver, taking no room: the time
+        .overlay(alignment: .top) {
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement().accessibilityLabel(Self.summary(now: now, calendar: calendar))
+                .accessibilityIdentifier("ringSummary").accessibilitySortPriority(1)
+        }
     }
+
+    /// The ring's summary for VoiceOver: the time, what the now knob used to show ("2:40 PM"). The centre's title, timer and chip read the
+    /// rest, once.
+    static func summary(now: Date, calendar: Calendar) -> String { RingText.time(now, calendar: calendar) }
 
     /// What VoiceOver calls the title: the countdown's or "Feed now" label, else the state ("Asleep" while stirring, as the screen shows).
     static func titleLabel(_ c: RingCentre, home: HomeModel) -> String { c.isCountdown || c.isDue ? c.label : home.stateTitle }
