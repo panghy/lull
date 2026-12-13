@@ -306,17 +306,26 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden).frame(width: 300)
     }
 
+    /// The title and the Done button belong to the stack the list is in.
+    private func titled<V: View>(_ v: V) -> some View {
+        v.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
+    }
+
     var body: some View {
-        NavigationStack {
+        Group {
             Group {
                 if SettingsPart.usesSplit(mode) {
                     HStack(spacing: 0) {
-                        sidebar.padding(.leading, LayoutMode.railWidth)   // the NavigationStack does not take the rail's inset
+                        sidebar.padding(.leading, LayoutMode.railWidth)   // the rail's inset is not applied inside this page
                         Rectangle().fill(Theme.line).frame(width: 1)
-                        form(part.blocks).frame(maxWidth: .infinity)
+                        // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
+                        NavigationStack {
+                            titled(form(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                        }
                     }
                 } else {
-                    form(SettingsPart.listBlocks)
+                    NavigationStack { titled(form(SettingsPart.listBlocks)) }
                 }
             }
             .background(Backdrop())
@@ -331,8 +340,6 @@ struct SettingsView: View {
                 .formSheet()
             }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
             .confirmationDialog("Delete your account and all baby data? This cannot be undone.", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }
