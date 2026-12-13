@@ -45,12 +45,12 @@ final class AppStore {
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
     /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
-    var isPlanning: Bool { foregroundPull || planAwaited || (updating && !planNotRefreshed) }
+    var isPlanning: Bool { foregroundPull || planAwaited || planNotRefreshed || updating }
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
     /// "Plan not refreshed": the last pull failed and none is running now.
-    var planStaleShown: Bool { planNotRefreshed && !foregroundPull }
+    var planStaleShown: Bool { planNotRefreshed && !foregroundPull }   // dims and says 'about'; there is no message any more
     /// True when the last sync failed: the plan on screen may be old.
     private(set) var planNotRefreshed = false
     private(set) var chatBusy = false
@@ -1113,7 +1113,41 @@ final class AppStore {
         return "Lull could not reach its server. Your changes are saved on this phone and will be sent later."
     }
 
+    // MARK: Retry with back-off
+
+    /// How long to wait before a retry; tests replace it.
+    var retryWait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    var retryJitter: () -> Double = { Double.random(in: 0.8...1.2) }
+    private var retryTask: Task<Void, Never>?
+    private var retryAttempt = 0
+    var retryScheduled: Bool { retryTask != nil }
+
+    /// After a failed pull the plan stays old and the planning light stays on; pulls are tried again, 2, 4, 8 ... 60 s apart.
+    private func scheduleRetry() {
+        guard retryTask == nil, signedIn, !inBackground else { return }
+        let delay = Backoff.delay(attempt: retryAttempt, jitter: retryJitter())
+        retryAttempt += 1
+        retryTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.retryWait(delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            self.retryTask = nil
+            await self.refresh()
+        }
+    }
+    private func stopRetries() { retryTask?.cancel(); retryTask = nil; retryAttempt = 0 }
+    private var inBackground = false
+    /// The app leaves the foreground: nothing waits to retry.
+    func pauseRetries() { inBackground = true; retryTask?.cancel(); retryTask = nil }
+    /// The app is back: if a pull is owed (the plan is old), it runs at once, and the back-off starts again.
+    func resumeRetries() async {
+        inBackground = false
+        retryAttempt = 0
+        if planNotRefreshed { await refresh(showPlanning: true) }
+    }
+
     private func markSynced() {
+        stopRetries()
         if planNotRefreshed { setStale(false) }
         onSyncOK?()
     }
@@ -1123,6 +1157,7 @@ final class AppStore {
         if let e = error as? APIError, e == .unauthorized { expireSession(); return }
         setStale(true)
         onSyncFailed?(plan, events)
+        scheduleRetry()
     }
 
     /// A 401: the token is no longer valid. Sign out and wipe, so nothing leaks into the next account.
@@ -1489,6 +1524,7 @@ final class AppStore {
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
         activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
+        stopRetries()   // no retry of the signed-out account's pull, and the back-off starts again
         let hadPronoun = baby?.pronoun != nil
         feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
         if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives

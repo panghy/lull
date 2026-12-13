@@ -516,7 +516,7 @@ and inside a chat turn.
 | Field | Meaning |
 |---|---|
 | `plan` | The plan in force. Absent until the first plan exists. |
-| `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (show "plan not refreshed"). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
+| `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (the app keeps its planning light on and retries, with no message). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
 | `plan.rows[]` | `kind` is `nap`, `bedtime` or `dream_feed`. `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`). Every other field of a row is optional. |
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
 | `rows[].why` | Text: one line the parent can read. |

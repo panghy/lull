@@ -271,20 +271,6 @@ struct HomeView: View {
 
     @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool) -> some View {
         pronounCard
-        if stale {
-            // The model could not be reached: the times above are the last plan's.
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Plan not refreshed").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sand).accessibilityIdentifier("planStale")
-                    Text("Showing the last plan, so the times say about.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
-                }
-                Spacer(minLength: 0)
-                Button("Try again") { Task { await store.refresh() } }
-                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).frame(minHeight: 44).accessibilityIdentifier("planRetry")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.sand.opacity(0.5)))
-        }
         if let c = store.stirCard(home: h, now: now) {
             StirCardView(text: c).transition(.opacity)
         }
