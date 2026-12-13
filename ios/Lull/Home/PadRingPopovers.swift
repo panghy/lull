@@ -51,7 +51,8 @@ struct PadNapDetail: Equatable {
         let g = row?.gradient
         let plannedStart = row.map { g?.idealDown ?? $0.likely }
         if let ps = plannedStart, let pe = g?.shouldWakeBy { lines.append(RingCardLine(label: "Planned", value: span(ps, pe))) }
-        lines.append(RingCardLine(label: "Actual", value: span(s.start, end)))
+        // Actual is worth a line only beside Planned: alone it repeats the subtitle
+        if !lines.isEmpty { lines.append(RingCardLine(label: "Actual", value: span(s.start, end))) }
         func minutes(_ a: Date, _ b: Date) -> Int { Int((b.timeIntervalSince(a) / 60).rounded()) }
         if let ps = plannedStart {
             let d = minutes(ps, s.start)
@@ -123,7 +124,7 @@ struct PadEntryGroup: Equatable {
         return RingEntryText.title(e)
     }
 
-    /// "60 ml formula. Offered 90 ml, took 60 ml.", "Left, 14 min.", "Wet and dirty.": whole sentences, nothing made up.
+    /// "60 ml formula. Offered 90 ml, took 60 ml.", "Left, 14 min.": whole sentences, nothing made up (a diaper's kind is in its heading).
     static func detail(_ e: DayRingModel.Entry, event: EventDTO) -> String {
         var sentences: [String] = []
         switch e.kind {
@@ -136,8 +137,8 @@ struct PadEntryGroup: Equatable {
         case .breast(let sides, let minutes):
             let s = [sides.isEmpty ? nil : sides.joined(separator: " and ").capitalized, minutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: ", ")
             if !s.isEmpty { sentences.append(s) }
-        case .diaper(let k):
-            sentences.append(RingEntryText.diaperWords(k).prefix(1).uppercased() + RingEntryText.diaperWords(k).dropFirst())
+        case .diaper:
+            break   // the heading says it ("Diaper · wet and dirty"); the line is for notes
         }
         return sentences.map { $0 + "." }.joined(separator: " ")
     }
@@ -219,6 +220,7 @@ struct PadNapPopover: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 PadPopoverHeader(title: nap.title, subtitle: nap.subtitle, onClose: onClose)
+                if !nap.lines.isEmpty {
                 Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 10) {
                     ForEach(Array(nap.lines.enumerated()), id: \.offset) { _, line in
                         GridRow {
@@ -229,6 +231,7 @@ struct PadNapPopover: View {
                     }
                 }
                 .accessibilityIdentifier("padNap.lines")
+                }
                 if let why = nap.why {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("WHY THIS NAP").font(Theme.ui(11, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.lavender)

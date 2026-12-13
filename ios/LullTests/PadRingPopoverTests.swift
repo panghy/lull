@@ -48,7 +48,7 @@ import SwiftUI
         let s = sleep("s1", t(8, 56), t(9, 50))
         let d = try XCTUnwrap(PadNapDetail(sleep: s, events: [s], plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7)), isNight: false, calendar: cal))
         XCTAssertEqual(d.title, "Nap 1")
-        XCTAssertEqual(d.lines.map(\.label), ["Actual"], "no plan: nothing to compare, no stirs")
+        XCTAssertEqual(d.lines.map(\.label), [], "no plan: nothing to compare; Actual would only repeat the subtitle")
         XCTAssertNil(d.why)
     }
 
@@ -85,7 +85,7 @@ import SwiftUI
         XCTAssertEqual(g.rows.map(\.heading), ["Bottle", "Diaper · wet and dirty"])
         XCTAssertEqual(g.rows.map(\.time), ["2:12 PM", "2:16 PM"])
         XCTAssertEqual(g.rows[0].detail, "60 ml formula. Offered 90 ml, took 60 ml.")
-        XCTAssertEqual(g.rows[1].detail, "Wet and dirty.")
+        XCTAssertEqual(g.rows[1].detail, "", "the heading already says wet and dirty: nothing repeated (notes will go here)")
         // before any nap, and by night
         XCTAssertEqual(PadEntryGroup(entries: [b, d], events: [b, d], isNight: false, calendar: cal).subtitle, "2:12 – 2:16 PM · before the first nap")
         XCTAssertEqual(PadEntryGroup(entries: [b, d], events: [b, d], isNight: true, calendar: cal).subtitle, "2:12 – 2:16 PM · night waking")
