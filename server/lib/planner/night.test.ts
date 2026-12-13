@@ -1426,4 +1426,203 @@ describe("the night, decided at the end of a turn", () => {
       expect(state.night).toEqual(closed.night);
     });
   });
+
+  describe("closedBy tracking and reopen guard", () => {
+    const dayStartEv = (id: string, at: string): EventRow => ({
+      ...sleep(id, at, null),
+      type: "day_start" as EventRow["type"],
+    });
+    const open: NightState = { night: { sleepEventId: "s1", startedAt: t("19:05") }, ruledOut: [] };
+
+    it("records closedBy as day_start, wake, or clock and clears it on open/reopen", () => {
+      const bedtimeAt6 = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:00", 9), ladder: [] },
+        }),
+      ];
+
+      // 1. Explicit day_start -> closedBy: "day_start"
+      const byDayStart = decide({
+        before: open,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps: [sleep("s1", t("19:05"), t("04:45", 9))],
+        dayStarts: [dayStartEv("ds1", t("04:45", 9))],
+        now: t("04:45", 9),
+      });
+      expect(byDayStart.closedBy).toBe("day_start");
+
+      // Deleting day_start before closeAt reopens and clears closedBy.
+      const reopened = decide({
+        before: byDayStart,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps: [sleep("s1", t("19:05"), t("04:45", 9))],
+        dayStarts: [],
+        now: t("04:50", 9),
+      });
+      expect(reopened.night).toEqual(open.night);
+      expect(reopened.closedBy).toBeUndefined();
+
+      // 2. Wake-up at or after closeAt -> closedBy: "wake"
+      const byWake = decide({
+        before: open,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps: [sleep("s1", t("19:05"), t("06:10", 9))],
+        now: t("06:10", 9),
+      });
+      expect(byWake.night).toEqual({ ...open.night, endedAt: t("06:10", 9) });
+      expect(byWake.closedBy).toBe("wake");
+
+      // 3. Night waking staying awake past closeAt -> closedBy: "clock"
+      const byWindowClock = decide({
+        before: open,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps: [sleep("s1", t("19:05"), t("04:40", 9))],
+        now: t("06:05", 9),
+      });
+      expect(byWindowClock.night).toEqual({ ...open.night, endedAt: t("04:40", 9) });
+      expect(byWindowClock.closedBy).toBe("clock");
+
+      // 4. 18-hour unlogged wake-up timeout -> closedBy: "clock"
+      const byTimeoutClock = decide({
+        before: open,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps: [sleep("s1", t("19:05"))],
+        now: t("13:05", 9),
+      });
+      expect(byTimeoutClock.night).toEqual({ ...open.night, endedAt: t("06:00", 9) });
+      expect(byTimeoutClock.closedBy).toBe("clock");
+
+      // Opening the next night clears closedBy.
+      const nextNight = decide({
+        before: byWake,
+        sleeps: [sleep("s1", t("19:05"), t("06:10", 9)), sleep("s2", t("19:20", 9))],
+        now: t("19:21", 9),
+      });
+      expect(nextNight.night).toEqual({ sleepEventId: "s2", startedAt: t("19:20", 9) });
+      expect(nextNight.closedBy).toBeUndefined();
+    });
+
+    it("does not reopen a clock-closed or wake-closed night when a later turn moves closeAt past now", () => {
+      const movedCloseAt = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:00", 9), ladder: [] },
+        }),
+      ];
+
+      // Closed by clock at 05:10 (default 05:00 window) after a 04:40 waking.
+      const sleepsEarly = [sleep("s1", t("19:05"), t("04:40", 9))];
+      const closedByClock = decide({
+        before: open,
+        sleeps: sleepsEarly,
+        now: t("05:10", 9),
+      });
+      expect(closedByClock.night).toEqual({ ...open.night, endedAt: t("04:40", 9) });
+      expect(closedByClock.closedBy).toBe("clock");
+
+      // Later turn at 05:15 moves canWakeFrom to 06:00 (past now) -> must stay closed!
+      const afterClockShift = decide({
+        before: closedByClock,
+        rows: movedCloseAt,
+        rowsBefore: [],
+        modelCanWake: [t("06:00", 9)],
+        sleeps: sleepsEarly,
+        now: t("05:15", 9),
+      });
+      expect(afterClockShift.night).toEqual(closedByClock.night);
+      expect(afterClockShift.closedBy).toBe("clock");
+
+      // Closed by wake at 05:10 (default 05:00 window).
+      const sleepsWake = [sleep("s1", t("19:05"), t("05:10", 9))];
+      const closedByWake = decide({
+        before: open,
+        sleeps: sleepsWake,
+        now: t("05:10", 9),
+      });
+      expect(closedByWake.night).toEqual({ ...open.night, endedAt: t("05:10", 9) });
+      expect(closedByWake.closedBy).toBe("wake");
+
+      // Later turn at 05:15 moves canWakeFrom to 06:00 (past now and past 05:10) -> must stay closed!
+      const afterWakeShift = decide({
+        before: closedByWake,
+        rows: movedCloseAt,
+        rowsBefore: [],
+        modelCanWake: [t("06:00", 9)],
+        sleeps: sleepsWake,
+        now: t("05:15", 9),
+      });
+      expect(afterWakeShift.night).toEqual(closedByWake.night);
+      expect(afterWakeShift.closedBy).toBe("wake");
+
+      // Legacy closed state (no closedBy stored) also does not reopen on a closeAt shift.
+      const legacyClosed: NightState = {
+        night: { sleepEventId: "s1", startedAt: t("19:05"), endedAt: t("04:40", 9) },
+        ruledOut: [],
+      };
+      const afterLegacyShift = decide({
+        before: legacyClosed,
+        rows: movedCloseAt,
+        rowsBefore: [],
+        modelCanWake: [t("06:00", 9)],
+        sleeps: sleepsEarly,
+        now: t("05:15", 9),
+      });
+      expect(afterLegacyShift.night).toEqual(legacyClosed.night);
+    });
+
+    it("clears day_start ownership when day_start is deleted after closeAt so a later closeAt shift cannot reopen it", () => {
+      const sleeps = [sleep("s1", t("19:05"), t("04:45", 9))];
+      const bedtimeAt6 = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:00", 9), ladder: [] },
+        }),
+      ];
+      const closedByDs = decide({
+        before: open,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps,
+        dayStarts: [dayStartEv("ds1", t("04:45", 9))],
+        now: t("04:45", 9),
+      });
+      expect(closedByDs.closedBy).toBe("day_start");
+
+      // Parent deletes day_start at 06:10 (past closeAt 06:00): stays closed, no longer closedBy day_start.
+      const afterDelete = decide({
+        before: closedByDs,
+        rows: bedtimeAt6,
+        rowsBefore: bedtimeAt6,
+        sleeps,
+        dayStarts: [],
+        now: t("06:10", 9),
+      });
+      expect(afterDelete.night).toEqual({ ...open.night, endedAt: t("04:45", 9) });
+      expect(afterDelete.closedBy).toBe("clock");
+
+      // A later turn at 06:15 moving canWakeFrom to 06:30 cannot reopen it.
+      const bedtimeAt630 = [
+        planRow("bedtime", "bedtime", t("19:15"), {
+          sleepEventId: "s1",
+          gradient: { canWakeFrom: t("06:30", 9), ladder: [] },
+        }),
+      ];
+      const afterShift = decide({
+        before: afterDelete,
+        rows: bedtimeAt630,
+        rowsBefore: bedtimeAt6,
+        modelCanWake: [t("06:30", 9)],
+        sleeps,
+        dayStarts: [],
+        now: t("06:15", 9),
+      });
+      expect(afterShift.night).toEqual(afterDelete.night);
+    });
+  });
 });
