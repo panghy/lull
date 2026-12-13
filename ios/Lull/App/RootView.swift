@@ -140,11 +140,13 @@ struct RootView: View {
                              },
                              openChat: { text in store.chatDraft = text; tabs.select(.chat) },
                              openSettings: { tabs.select(.settings) })
+                .environment(\.tabActive, tabs.isActive(.home))
         case .chat:
             PadChatPage(store: store, openAsleep: { sheet = .asleep }, openAwake: openAwakeSheet, openFeed: { sheet = .feed },
                         openStir: { sheet = .stir(store.home.openSleep?.id) }) {
-                ChatView(store: store).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.chat))
+                ChatView(store: store).environment(\.inTab, true)
             }
+            .environment(\.tabActive, tabs.isActive(.chat))
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))

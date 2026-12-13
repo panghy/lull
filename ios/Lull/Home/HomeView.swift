@@ -14,6 +14,9 @@ struct HomeView: View {
     /// "Now showing Mia" with Undo, after a switch.
     @State private var babyToast: BabySwitcher.Toast?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
+    @Environment(\.tabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
     struct StirCardItem: Identifiable { let id = UUID(); let sleepID: String? }
@@ -122,7 +125,10 @@ struct HomeView: View {
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-            PlanningLightView(boxWidth: CGFloat(metrics.side), mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion), palette: palette)
+            PlanningLightView(boxWidth: CGFloat(metrics.side),
+                              mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                           visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
+                              palette: palette, paused: scenePhase != .active)
             // the centre block is centred on the ring's centre, 10 u below the box's middle
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
                 .position(x: metrics.layout.center.x, y: metrics.layout.center.y)

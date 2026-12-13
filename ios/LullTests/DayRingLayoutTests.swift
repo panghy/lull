@@ -139,4 +139,16 @@ import SwiftUI
         XCTAssertFalse(DayRingLayout.dropsOpenLabel(minutesAfterStart: 11, night: true))
         XCTAssertFalse(DayRingLayout.dropsOpenLabel(minutesAfterStart: 2, night: false), "by day the anchor is the wake-up, not the sleep")
     }
+
+    func testThePlanningLightIsOnlyDrawnWhereItsRingIsShown() {
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: false, visible: true), .shimmer)
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: true, visible: true), .label)
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: false, visible: false), .none, "another tab is showing: nothing drawn")
+        XCTAssertEqual(PlanningIndicator.mode(planning: true, reduceMotion: true, visible: false), .none)
+        XCTAssertEqual(PlanningIndicator.mode(planning: false, reduceMotion: false, visible: true), .none)
+        XCTAssertTrue(PlanningIndicator.isVisible(tabActive: true, scene: .active))
+        XCTAssertFalse(PlanningIndicator.isVisible(tabActive: false, scene: .active), "Home kept alive behind another tab")
+        XCTAssertFalse(PlanningIndicator.isVisible(tabActive: true, scene: .background), "the app is not on screen")
+        XCTAssertTrue(PlanningIndicator.isVisible(tabActive: true, scene: .inactive), "still on screen (Control Centre over it)")
+    }
 }

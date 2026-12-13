@@ -1084,6 +1084,30 @@ final class LullUITests: XCTestCase {
         tap(app, "ringCard.ask"); sleep(2)
         shot(app, "ring-7-ask-prefilled")
     }
+
+    @MainActor func testThePlanningLightShowsOnHomeAndAgainAfterAnotherTab() {
+        let app = launch(extra: ["LULL_SLOW_PULL": "90"])
+        let light = app.descendants(matching: .any)["updating"].firstMatch
+        XCTAssertTrue(light.waitForExistence(timeout: 8), "a pull is running: Home's ring shows the light")
+        tap(app, "tab.chat")
+        XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["updating"].exists, "not on the Chat page")
+        tap(app, "tab.home")
+        XCTAssertTrue(light.waitForExistence(timeout: 5), "back on Home it shows again")
+    }
+
+    /// Screenshots of the planning light: on Home while a pull runs, and the other tabs meanwhile (set TEST_RUNNER_LULL_SHOTS_DIR).
+    @MainActor func testScreenshotsOfThePlanningLight() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        let app = launch(extra: ["LULL_SLOW_PULL": "90"])
+        _ = app.descendants(matching: .any)["updating"].firstMatch.waitForExistence(timeout: 8)
+        shot(app, "planning-1-home")
+        for t in ["chat", "history", "settings"] { tap(app, "tab.\(t)"); usleep(600_000); shot(app, "planning-2-\(t)") }
+        tap(app, "tab.home"); usleep(600_000); shot(app, "planning-3-home-again")
+    }
+
 }
 
 extension XCUIElement {
