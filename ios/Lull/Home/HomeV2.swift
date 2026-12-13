@@ -160,6 +160,47 @@ struct HomeFit: Equatable {
     }
 }
 
+/// What the ring's centre says: within 60 minutes of the next event a countdown ("Nap in" 18 min, "Bedtime in" 42 min, "Wake in" 25 min);
+/// otherwise, or once the event is overdue, the elapsed time as before ("Awake for", "Asleep for", "Stirring at"). Whole minutes, rounded
+/// up, so it never says 0 before the time.
+struct RingCentre: Equatable {
+    var label: String
+    /// Nil when nothing says when the day began (no plan, nothing logged).
+    var seconds: TimeInterval?
+    var isCountdown: Bool
+
+    static let countdownWindow: TimeInterval = 60 * 60
+
+    /// "Nap in 18 min", "Awake for 2 h 12 min": what VoiceOver reads.
+    var spoken: String { seconds.map { "\(label) \(HomeModel.durationText($0))" } ?? label }
+
+    init(label: String, seconds: TimeInterval?, isCountdown: Bool) { self.label = label; self.seconds = seconds; self.isCountdown = isCountdown }
+
+    init(home h: HomeModel, plan: PlanDTO?, now: Date) {
+        if let (label, at) = RingCentre.nextEvent(home: h, plan: plan), at > now, at.timeIntervalSince(now) <= RingCentre.countdownWindow {
+            self.init(label: label, seconds: ceil(at.timeIntervalSince(now) / 60) * 60, isCountdown: true)
+        } else {
+            self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
+        }
+    }
+
+    /// The event the centre counts down to: awake, the next nap or bedtime at its ideal put-down time; asleep, the should-wake time (by
+    /// night, for a later sleep of the night, the bedtime row's morning). Stirring shows the sleep's length when it stirred, not a countdown.
+    static func nextEvent(home h: HomeModel, plan: PlanDTO?) -> (String, Date)? {
+        switch h.phase {
+        case .awake:
+            guard h.sinceKnown, let row = h.sleepRow else { return nil }
+            return (row.kind == PlanKind.bedtime ? "Bedtime in" : "Nap in", row.gradient?.idealDown ?? row.likely)
+        case .asleep:
+            let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
+            let g = own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
+            return (g?.shouldWakeBy ?? g?.mustWakeBy).map { ("Wake in", $0) }
+        case .stirring:
+            return nil
+        }
+    }
+}
+
 extension HomeModel {
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }

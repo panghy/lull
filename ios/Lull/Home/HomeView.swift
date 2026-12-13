@@ -179,7 +179,7 @@ struct HomeView: View {
                                                            visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
                               palette: palette, paused: scenePhase != .active)
             // the centre block is centred on the ring's centre, 10 u below the box's middle
-            DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
+            DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
                 .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }

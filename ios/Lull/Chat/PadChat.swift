@@ -52,7 +52,7 @@ struct TodayGlance: View {
                                           mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                                        visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
                                           palette: palette, paused: scenePhase != .active)
-                        DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
+                        DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
                             .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)

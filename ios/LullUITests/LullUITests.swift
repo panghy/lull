@@ -973,6 +973,21 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
+    @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
+        // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
+        let app = launch(now: "2026-12-08T14:40")
+        let title = app.staticTexts["stateTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Nap in")
+        XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 min")
+        app.terminate()
+        // more than an hour before it: the elapsed time, as before
+        let earlier = launch(now: "2026-12-08T14:10")
+        XCTAssertTrue(earlier.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+        XCTAssertNotEqual(earlier.staticTexts["stateTitle"].label, "Nap in")
+        XCTAssertFalse(earlier.descendants(matching: .any)["stateTimer"].firstMatch.label.hasPrefix("Nap in"))
+    }
+
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
