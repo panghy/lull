@@ -1859,6 +1859,22 @@ final class LullUITests: XCTestCase {
         app.swipeRight()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "back on the ring")
     }
+
+    /// The question card's swipe-to-skip keeps working inside the Home pager: the card skips and the page stays on the ring.
+    @MainActor func testSwipingTheQuestionCardSkipsItAndTheRingStaysOnScreen() {
+        let app = launch(extra: ["LULL_QUESTION": "1"])
+        let card = app.descendants(matching: .any)["questionCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let before = app.staticTexts.matching(NSPredicate(format: "identifier == 'questionCard'")).count
+        let firstText = card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|")
+        // a slow drag, like a thumb (a flick would also turn the page)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.2)))
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the page stays on the ring")
+        XCTAssertFalse(app.descendants(matching: .any)["todayTimeline"].firstMatch.isHittable, "not the feed page")
+        let nowCard = app.descendants(matching: .any)["questionCard"].firstMatch
+        let nowText = nowCard.exists ? nowCard.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") : ""
+        XCTAssertNotEqual(nowText, firstText, "the question was skipped (it moved on or went away); before \(before)")
+    }
 }
 
 extension XCUIElement {

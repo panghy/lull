@@ -657,7 +657,7 @@ struct QuestionCard: View {
         }
         .padding(14).background(RoundedRectangle(cornerRadius: 18).fill(Theme.lavenderSolid))
         .offset(x: drag)
-        .gesture(DragGesture(minimumDistance: 20)
+        .highPriorityGesture(DragGesture(minimumDistance: 20)
             .onChanged { drag = $0.translation.width }
             .onEnded { v in if abs(v.translation.width) > 100 { answer(option: nil) }; withAnimation { drag = 0 } })
         .accessibilityElement(children: .contain).accessibilityIdentifier("questionCard")

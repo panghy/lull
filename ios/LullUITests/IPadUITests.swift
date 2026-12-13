@@ -424,6 +424,7 @@ final class IPadUITests: XCTestCase {
             app.terminate()
         }
         XCUIDevice.shared.orientation = .portrait
+    }
 
     /// iPad portrait: the same two pages as the phone. Landscape keeps the feed in its column and has no dots.
     @MainActor func testPortraitSwipesToTheFeedAndLandscapeKeepsTheColumn() throws {
