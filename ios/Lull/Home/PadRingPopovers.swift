@@ -47,7 +47,8 @@ struct PadNapDetail: Equatable {
         subtitle = ([span(s.start, end)] + [s.text("location")].compactMap { $0 }).joined(separator: " · ")
 
         var lines: [RingCardLine] = []
-        let row = plan.flatMap { HomeModel.row(for: s, rows: $0.rows) }
+        // the row it was planned with (kept on the sleep by the server), else today's plan's row for it
+        let row = s.plannedRow ?? plan.flatMap { HomeModel.row(for: s, rows: $0.rows) }
         let g = row?.gradient
         let plannedStart = row.map { g?.idealDown ?? $0.likely }
         if let ps = plannedStart, let pe = g?.shouldWakeBy { lines.append(RingCardLine(label: "Planned", value: span(ps, pe))) }

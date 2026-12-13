@@ -199,7 +199,9 @@ final class MockAPIClient: APIClient {
             put(EventDTO(id: "seed-last-night", type: EventKind.sleep, start: at(19, 30, dayOffset: -1), end: at(6, 50), payload: ["location": "crib"], source: "tap", updatedAt: now))
         }
         for (i, (a, b)) in [((9, 10), (10, 20)), ((12, 5), (13, 25))].enumerated() {
-            let e = EventDTO(id: "seed-nap\(i)", type: EventKind.sleep, start: at(a.0, a.1), end: at(b.0, b.1), payload: ["location": "crib"], updatedAt: now)
+            var e = EventDTO(id: "seed-nap\(i)", type: EventKind.sleep, start: at(a.0, a.1), end: at(b.0, b.1), payload: ["location": "crib"], updatedAt: now)
+            // as the server keeps it: the row each nap was planned with, though today's plan has dropped it
+            e.plannedRow = napRow(id: "p-n\(i + 1)", likely: at(a.0, a.1).addingTimeInterval(10 * 60))
             if e.start < now { put(e) }
         }
         put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
@@ -317,11 +319,12 @@ final class MockAPIClient: APIClient {
             if let old = stored[e.id]?.event {
                 if Self.sameContent(old, e) { results.append(PushResult(id: e.id, status: .unchanged, event: old)) }
                 else if e.updatedAt > old.updatedAt {
-                    var n = e; n.source = old.source
+                    var n = e; n.source = old.source; n.plannedRow = plannedRow(for: n, old: old)
                     put(n); results.append(PushResult(id: e.id, status: .updated, event: n))
                 } else { results.append(PushResult(id: e.id, status: .stale, event: old)) }
             } else {
-                put(e); results.append(PushResult(id: e.id, status: .created, event: e))
+                var n = e; n.plannedRow = plannedRow(for: e, old: nil)
+                put(n); results.append(PushResult(id: e.id, status: .created, event: n))
             }
         }
         if let o = pushStatusOverride { results = results.map { PushResult(id: $0.id, status: o, event: $0.event, error: $0.error) } }
@@ -351,7 +354,7 @@ final class MockAPIClient: APIClient {
         guard let old = stored[e.id]?.event, !old.deleted else { throw APIError.server(404, #"{"error":{"code":"not_found","message":"There is no such event."}}"#) }
         if let problem = Self.validate(e) { rejectedByValidation.append("\(e.id): \(problem)"); throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(problem)"}}"#) }
         if e.updatedAt <= old.updatedAt { throw APIError.stale(old) }
-        var n = e; n.source = old.source; n.deletedAt = nil
+        var n = e; n.source = old.source; n.deletedAt = nil; n.plannedRow = plannedRow(for: n, old: old)
         put(n)
         plan.status = "fresh"
         return EventResponse(event: n, update: servesPlan ? update() : nil)
@@ -375,6 +378,12 @@ final class MockAPIClient: APIClient {
 
     private static let sources: Set<String> = ["tap", "chat", "watch", "siri", "widget", "import", "model"]
     private static let types: Set<String> = ["sleep", "feed_breast", "feed_bottle", "diaper", "cue", "stir", "decision", "note", "status", "settled", "day_start"]
+
+    /// A sleep keeps the plan row it was planned with (server #102): the stored one, else the plan's row for it when it is first stored.
+    private func plannedRow(for e: EventDTO, old: EventDTO?) -> PlanRow? {
+        guard e.type == EventKind.sleep else { return nil }
+        return old?.plannedRow ?? HomeModel.row(for: e, rows: plan.rows)
+    }
 
     static func sameContent(_ a: EventDTO, _ b: EventDTO) -> Bool {
         a.type == b.type && a.startAt == b.startAt && a.endAt == b.endAt && a.payload == b.payload && a.deletedAt == b.deletedAt
