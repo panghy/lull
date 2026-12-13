@@ -91,9 +91,9 @@ struct StirDetailsSheet: View {
                        store.logStir(sleepID: sleepID, details: Array(picked), at: StirTime.clamp(at, sleepStart: sleepStart, sleepEnd: sleepEnd, now: store.now))
                        dismiss()
                    }) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
                 TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start", compact: true)
-                FlowRow(spacing: 8) {
+                FlowRow(spacing: 6) {
                     ForEach(StirDetail.allCases) { d in chip(d) }
                 }
             }
@@ -107,7 +107,7 @@ struct StirDetailsSheet: View {
             if on { picked.remove(d) } else { picked.insert(d) }
         } label: {
             Text(d.label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
-                .padding(.horizontal, 14).frame(minHeight: 40)
+                .padding(.horizontal, 14).frame(minHeight: 46)   // at least 44 pt on screen (the inset sheet draws slightly smaller)
                 .background(Capsule().fill(on ? Theme.lavender.opacity(0.22) : Theme.card))
                 .overlay(Capsule().stroke(on ? Theme.lavender : Theme.line, lineWidth: on ? 2 : 1))
         }

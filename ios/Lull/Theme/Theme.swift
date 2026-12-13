@@ -140,11 +140,13 @@ struct StarField: View {
 struct BigButtonStyle: ButtonStyle {
     var tint: Color = Theme.lavender
     var filled = true
+    /// 64 pt; the cards' one action is 56 pt, so a short card stays short.
+    var height: CGFloat = 64
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.ui(19, weight: .semibold))
             .foregroundStyle(filled ? Theme.bg : Theme.text)
-            .frame(maxWidth: .infinity, minHeight: 64)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(filled ? tint : Theme.card))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

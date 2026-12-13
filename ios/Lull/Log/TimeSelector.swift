@@ -179,7 +179,7 @@ struct TimeSelector: View {
 
     /// The compact layout: "Fell asleep · 5 min ago   Now" over [−5][−1][ 2:05 AM ][+1][+5]; the time opens the wheel.
     @ViewBuilder private func compactBody(_ s: TimeSelection) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
                 Text("· \(s.hint)").font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)

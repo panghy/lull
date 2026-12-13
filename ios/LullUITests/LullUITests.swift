@@ -378,6 +378,38 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["logRow.stir"].exists, "the cancelled stir was not logged")
     }
 
+    /// Feeding opened from the + Log menu has a way back to the menu; opened from the Feeding button it has none. The card's main action
+    /// sits clear of the home indicator (its height counts the bottom safe area), and the stir signs are 44 pt tap targets.
+    @MainActor func testFeedingFromTheLogMenuGoesBackToTheMenu() {
+        let app = launch()
+        tap(app, "logButton"); tap(app, "tile.feed")
+        XCTAssertTrue(app.otherElements["card.feed"].waitForExistence(timeout: 5))
+        tap(app, "card.back")
+        XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 5), "back on the menu")
+        tap(app, "tile.feed")
+        XCTAssertTrue(app.buttons["card.back"].waitForExistence(timeout: 5))
+        closeCard(app)
+        tap(app, "btn.feeding")
+        XCTAssertTrue(app.otherElements["card.feed"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["card.back"].exists, "from Feeding: no menu to go back to")
+        closeCard(app)
+        tap(app, "btn.asleep")
+        let action = app.buttons["confirm.asleep"], window = app.windows.firstMatch.frame
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        XCTAssertLessThan(action.frame.maxY, window.maxY - 30, "above the home indicator: \(action.frame.maxY) of \(window.maxY)")
+        tap(app, "confirm.asleep")
+        let stirring = app.buttons["btn.stirring"]
+        XCTAssertTrue(stirring.waitForExistence(timeout: 8))
+        let deadline = Date().addingTimeInterval(16)
+        while !stirring.isEnabled && Date() < deadline { usleep(200_000) }
+        stirring.tap()
+        let chip = app.buttons["stirDetail.crying"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        sleep(1)   // the sheet has settled
+        XCTAssertGreaterThanOrEqual(chip.frame.height, 44, "a 44 pt tap target")
+        XCTAssertLessThan(app.buttons["stir.log"].frame.maxY, window.maxY - 30)
+    }
+
     /// Feeding opens the same card: "FEEDING · h:mm", the fields scroll, Cancel and Log feed stay pinned; Log feed records every field.
     @MainActor func testTheFeedingCardIsTheSharedCardAndLogsEveryField() {
         let app = launch()
