@@ -105,6 +105,9 @@ struct HomeView: View {
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
 
+    /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
+    private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
+
     private func openRing(_ a: RingTarget.Action) {
         switch a {
         case .entry(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
@@ -132,7 +135,7 @@ struct HomeView: View {
                                      feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
-            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+            DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
             PlanningLightView(boxWidth: CGFloat(metrics.side),
                               mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                            visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),

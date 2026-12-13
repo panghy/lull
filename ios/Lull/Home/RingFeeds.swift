@@ -48,6 +48,12 @@ extension DayRingModel {
         l.markers(entries.map { DayRingLayout.MarkPoint(id: $0.id, degrees: degrees(at: $0.at)) })
     }
 
+    /// The marker holding exactly these entries (the group whose popover is open), if it is still one.
+    func marker(withIDs ids: [String]?, layout l: DayRingLayout) -> DayRingLayout.Marker? {
+        guard let ids else { return nil }
+        return markers(layout: l).first { $0.ids == ids }
+    }
+
     /// What a "…" marker holds, and so its colour: mint for feeds, peach for diapers, white (ink, or the night knob colour) for both.
     enum GroupTint: Equatable { case feeds, diapers, mixed }
     func tint(of m: DayRingLayout.Marker) -> GroupTint {
@@ -287,16 +293,22 @@ struct RingEntriesPopover: View {
     var body: some View {
         let rows = events.compactMap { e in DayRingModel.Entry(event: e).map { (e, $0) } }
         VStack(alignment: .leading, spacing: 0) {
-            Text(RingEntryText.header(rows.map(\.1), calendar: store.calendar))
-                .font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.textDim)
+            // small caps, as in the mock: "2 ENTRIES · 2:12 PM – 2:16 PM"; VoiceOver reads it in words
+            let header = RingEntryText.header(rows.map(\.1), calendar: store.calendar)
+            Text(header.uppercased())
+                .font(Theme.ui(12, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.textDim)
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+                .accessibilityLabel(header)
                 .accessibilityAddTraits(.isHeader).accessibilityIdentifier("ringEntries.header")
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(rows, id: \.0.id) { e, entry in
                         let r = RingEntryText.row(entry, calendar: store.calendar)
                         Button { onOpen(e) } label: {
+                            // as in the mock: the time, the icon, the kind over the detail, a chevron
                             HStack(spacing: 12) {
+                                Text(r.time).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim).monospacedDigit()
+                                    .frame(minWidth: 64, alignment: .leading)
                                 RingEntryGlyph(kind: entry.kind, palette: palette)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.title).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
@@ -304,7 +316,8 @@ struct RingEntriesPopover: View {
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
-                                Text(r.time).font(Theme.ui(14)).foregroundStyle(Theme.textDim).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
+                                    .accessibilityHidden(true)
                             }
                             .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
                         }

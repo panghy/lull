@@ -123,6 +123,20 @@ import SwiftUI
         XCTAssertEqual(markers.map { m.tint(of: $0) }, [.feeds, .mixed])
     }
 
+    func testTheTappedGroupIsTheMarkerHoldingThoseEntries() {
+        let ev = [bottle("f4", t(14, 12)), diaper("d2", t(14, 16), "both"), diaper("d1", t(13, 40), "wet")]
+        let m = ring(ev, now: t(14, 30))
+        XCTAssertEqual(m.marker(withIDs: ["f4", "d2"], layout: l)?.ids, ["f4", "d2"], "its popover is open: the sand ring goes on it")
+        XCTAssertNil(m.marker(withIDs: ["f4"], layout: l), "not a marker of its own any more")
+        XCTAssertNil(m.marker(withIDs: nil, layout: l))
+    }
+
+    func testThePopoverHeaderIsShownInSmallCapsButReadInWords() {
+        let two = [entry(bottle("b", t(14, 12))), entry(diaper("d", t(14, 16), "both"))]
+        XCTAssertEqual(RingEntryText.header(two, calendar: cal), "2 entries · 2:12 PM – 2:16 PM", "VoiceOver reads it like this")
+        XCTAssertEqual(RingEntryText.header(two, calendar: cal).uppercased(), "2 ENTRIES · 2:12 PM – 2:16 PM", "drawn like this")
+    }
+
     // MARK: Words
 
     func entry(_ e: EventDTO) -> DayRingModel.Entry { DayRingModel.Entry(event: e)! }

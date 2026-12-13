@@ -138,18 +138,21 @@ struct DayRing: View {
     let model: DayRingModel
     var palette: RingPalette
     var boxWidth: CGFloat
+    /// The entries of the "…" marker whose popover is open: that marker gets a sand ring.
+    var highlight: [String]? = nil
     /// Increase Contrast: the badges' outlines and glyphs at 2.2 u instead of 1.6 u.
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         let increased = contrast == .increased
-        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased) }
+        Canvas { ctx, _ in DayRing.draw(&ctx, model: model, palette: palette, layout: l, increasedContrast: increased, highlight: highlight) }
             .frame(width: l.boxSize.width, height: l.boxSize.height)
             .accessibilityHidden(true)
     }
 
-    static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false) {
+    static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
+                     highlight: [String]? = nil) {
         let u = l.u
         func ang(_ t: Date) -> Angle { .degrees(m.degrees(at: t)) }
         let startA = Angle.degrees(DayRingGeometry.startDegrees), endA = Angle.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep)
@@ -220,13 +223,18 @@ struct DayRing: View {
             let c = l.point(.degrees(mk.degrees), radius: l.radius)
             let r = l.badgeRadius - lw / 2
             let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            if mk.ids == highlight {
+                // its popover is open: a sand ring around it
+                let hr = l.badgeRadius + 3 * u
+                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - hr, y: c.y - hr, width: 2 * hr, height: 2 * hr)), with: .color(p.sand), lineWidth: 2 * u)
+            }
             if mk.isGroup {
+                // drawn like a badge: the dark disc (cut out), the tinted outline and three tinted dots, level whatever its angle on the ring
                 let color: Color = switch m.tint(of: mk) { case .feeds: p.mint; case .diapers: p.diaper; case .mixed: p.mixedGroup }
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - l.badgeRadius, y: c.y - l.badgeRadius, width: 2 * l.badgeRadius, height: 2 * l.badgeRadius)), with: .color(color))
-                // three dots across the marker, level whatever its angle on the ring
-                for dx in [-5.0, 0, 5.0] {
-                    let d = CGFloat(dx) * u, dr = 1.8 * u
-                    ctx.fill(Path(ellipseIn: CGRect(x: c.x + d - dr, y: c.y - dr, width: 2 * dr, height: 2 * dr)), with: .color(p.bg))
+                ctx.stroke(circle, with: .color(color), style: line)
+                for dx in [-4.6, 0, 4.6] {
+                    let d = CGFloat(dx) * u, dr = 1.7 * u
+                    ctx.fill(Path(ellipseIn: CGRect(x: c.x + d - dr, y: c.y - dr, width: 2 * dr, height: 2 * dr)), with: .color(color))
                 }
                 continue
             }
