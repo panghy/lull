@@ -323,7 +323,7 @@ struct HomeView: View {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
                     VStack(spacing: 12) {
                         // the one-time pronoun question is pinned with the status, never below the fold under the ring
-                        pronounCard
+                        pronounCard(compact: RingMetrics.isNarrow(width: width))
                         statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar)
                     }
                     .padding(.bottom, 6)
@@ -439,25 +439,45 @@ struct HomeView: View {
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
-    @ViewBuilder private var pronounCard: some View {
+    /// The one-time pronoun question. `compact`, on a narrow phone (an SE): one row, "Which fits?" beside the chips and the close button, so
+    /// the pinned section leaves the ring its anchor times; VoiceOver reads the whole question either way.
+    @ViewBuilder private func pronounCard(compact: Bool = false) -> some View {
         if store.shouldAskPronoun {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Lull says \"they\" for now. Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
-                    Spacer()
-                    Button { store.dismissPronounCard() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44) }
-                        .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
+            let question = "Lull says they for now. Which fits?"
+            let chips = PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard",
+                                     compact: compact).disabled(store.savingPronoun)
+            let close = Button { store.dismissPronounCard() } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 44, height: 44) }
+                .accessibilityLabel("Not now").accessibilityIdentifier("pronounCard.dismiss").foregroundStyle(Theme.textDim)
+            Group {
+                if compact {
+                    HStack(spacing: 6) {
+                        Text("Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+                            .accessibilityLabel(question).accessibilityIdentifier("pronounCard.title")
+                        Spacer(minLength: 4)
+                        chips
+                        close.padding(.trailing, -10)
+                    }
+                    .padding(.vertical, 8).padding(.leading, 14).padding(.trailing, 4)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Lull says \"they\" for now. Which fits?").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                                .accessibilityLabel(question).accessibilityIdentifier("pronounCard.title")
+                            Spacer()
+                            close
+                        }
+                        chips
+                    }
+                    .padding(14)
                 }
-                PronounChips(selection: Binding(get: { nil }, set: { if let p = $0 { Task { await store.choosePronoun(p) } } }), idPrefix: "pronounCard")
-                    .disabled(store.savingPronoun)
             }
-            .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Theme.card)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
             .accessibilityElement(children: .contain).accessibilityIdentifier("pronounCard")
         }
     }
 
     @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true) -> some View {
-        if withPronounCard { pronounCard }
+        if withPronounCard { pronounCard() }
         if let d = store.doctorNotice {
             DoctorLine(text: d.text) { store.dismissDoctorNotice() }
         }

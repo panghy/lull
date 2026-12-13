@@ -1120,6 +1120,26 @@ final class LullUITests: XCTestCase {
         }
     }
 
+    /// On a short phone (an SE) the pronoun question is one row: its title fits on one line beside the chips, and the ring's anchor times
+    /// stay above the card.
+    @MainActor func testOnAShortPhoneThePronounCardIsOneRowAndTheRingsAnchorsStayClear() throws {
+        let app = launch(now: "2026-12-08T14:40", extra: ["LULL_BABY": "1"])
+        let card = app.descendants(matching: .any)["pronounCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        guard app.windows.firstMatch.frame.width < 380 else { throw XCTSkip("a short phone's layout (the SE)") }
+        sleep(1)
+        let title = app.staticTexts["pronounCard.title"], he = app.buttons["pronounCard.he"], they = app.buttons["pronounCard.they"]
+        XCTAssertTrue(title.isHittable)
+        XCTAssertEqual(title.label, "Lull says they for now. Which fits?", "VoiceOver still reads the whole question")
+        XCTAssertLessThan(title.frame.height, 26, "one line")
+        XCTAssertLessThanOrEqual(title.frame.maxX, he.frame.minX, "beside the chips, not under them")
+        XCTAssertEqual(he.frame.midY, title.frame.midY, accuracy: 6, "one row")
+        XCTAssertEqual(they.frame.midY, he.frame.midY, accuracy: 1)
+        XCTAssertLessThan(card.frame.height, 80, "a compact card")
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertLessThanOrEqual(ring.frame.maxY, card.frame.minY + 0.5, "the ring's anchor times are above the card")
+    }
+
     @MainActor func testHomeAsksForAPronounOnceAndTheBabysCardChangesIt() {
         let app = launch(extra: ["LULL_BABY": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["pronounCard"].firstMatch.waitForExistence(timeout: 10))
