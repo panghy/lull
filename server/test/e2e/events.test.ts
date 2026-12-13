@@ -60,6 +60,7 @@ describe("POST /api/events", () => {
             endAt: "2026-12-08T05:40:00.000Z",
             payload: { location: "crib", settled: "pacifier" },
             source: "tap",
+            rev: 1,
             createdAt: "2026-12-08T12:00:00.000Z",
             updatedAt: "2026-12-08T05:41:00.000Z",
             deletedAt: null,

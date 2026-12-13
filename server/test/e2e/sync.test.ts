@@ -72,6 +72,7 @@ describe("GET /api/sync", () => {
       endAt: null,
       payload: { text: "one" },
       source: "tap",
+      rev: 1,
       createdAt: "2026-12-08T12:00:00.000Z",
       updatedAt: "2026-12-08T10:00:00.000Z",
       deletedAt: null,
