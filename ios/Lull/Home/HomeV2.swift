@@ -134,14 +134,14 @@ struct RingMetrics: Equatable {
 
 /// How the iPhone's Home fits the ring above the pinned section (the zone bar, the status or a decision, the buttons) so its anchor times
 /// are never under the soft edge: the ring keeps its size when there is room; with a tall pinned section (a two-line banner) it shrinks, to
-/// 80% at most; if that is not enough (a short phone), the zone bar scrolls under the ring instead of being pinned.
+/// 75% at most; if that is not enough (a short phone), the zone bar scrolls under the ring instead of being pinned.
 struct HomeFit: Equatable {
     var side: Double
     var zoneBarPinned: Bool
     /// The pinned section has been measured. Until then the ring is not shown, so it never appears at one size and jumps to another.
     var measured = true
 
-    static let minScale = 0.8
+    static let minScale = 0.75
     /// Above and below the ring box in the scroll: the top fade (18), the top bar (44 or more) with its spacing (12), the bottom fade (18),
     /// and a little room so the anchor times are fully clear of the fade.
     static let overhead = 100.0
