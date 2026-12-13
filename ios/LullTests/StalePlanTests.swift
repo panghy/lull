@@ -174,4 +174,29 @@ import SwiftData
         s.noteAnswer(eventID: e.id, rev: 10, replanPending: false, planLogRev: 9)
         XCTAssertTrue(s.planAwaited, "the queued write has its own plan coming")
     }
+
+    // MARK: the re-plan pull that does not apply
+
+    func testASkippedPullWhileAWriteIsQueuedKeepsTheLightEvenWhenTheChainGivesUp() async throws {
+        let (s, m) = try makeStore(); start(s)
+        s.replanPullDelay = 0.01; s.maxReplanSpan = 0   // the chain gives up at the first reschedule
+        m.offline = true                                  // the write stays queued
+        let e = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        s.noteWrite(rev: 20, eventID: e.id, baby: s.currentBabyKeyForTesting)
+        s.applyPlanUpdate(plan(15, "too old"))            // dropped: a pull is scheduled
+        try await Task.sleep(for: .milliseconds(300))     // the pull finds a queued write and gives up
+        XCTAssertTrue(s.planAwaited, "the queued write has its own plan coming: the light stays")
+    }
+
+    func testASkippedPullWithNothingQueuedLetsTheLastPlanShowWhenTheChainGivesUp() async throws {
+        let (s, m) = try makeStore(); start(s)
+        s.replanPullDelay = 0.01; s.maxReplanSpan = 0
+        let e = s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush()
+        s.noteWrite(rev: 20, eventID: e.id, baby: s.currentBabyKeyForTesting)
+        m.offline = true   // the pull fails: nothing applies, and nothing is queued
+        s.applyPlanUpdate(plan(15, "too old"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(s.planAwaited, "giving up with no queued write shows the last plan")
+    }
 }

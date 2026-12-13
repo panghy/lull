@@ -522,7 +522,7 @@ final class AppStore {
                 // dropped. If no pull can be scheduled (the chain gave up), there is nothing more to wait for: the last plan shows again.
                 let waiting = u.replanAt != nil ? handleReplan(u, fromReplanPull: fromReplanPull)
                     : (replanTask != nil || scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: fromReplanPull))
-                if !waiting { setBarrier(currentKey) { $0.awaited = false } }
+                if !waiting { let queued = pendingCount(forBaby: currentKey) > 0; setBarrier(currentKey) { $0.awaited = queued } }   // a queued write has its own plan coming
                 return
             }
             if pendingCount(forBaby: currentKey) == 0 { setBarrier(currentKey) { $0.awaited = false } }
