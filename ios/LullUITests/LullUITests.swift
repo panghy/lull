@@ -565,7 +565,13 @@ final class LullUITests: XCTestCase {
         app.keyboards.buttons["Search"].tap()   // the keyboard's own key closes it
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard goes")
         // the search field's own close button (the phone shows one; an iPad form sheet may not), then the sheet's Cancel
-        if app.buttons["Close"].firstMatch.waitForExistence(timeout: 2) { app.buttons["Close"].firstMatch.tap() }
+        let close = app.buttons["Close"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            if close.waitForExistence(timeout: 2) { close.tap() }
+        } else {
+            XCTAssertTrue(close.waitForExistence(timeout: 2), "the phone's sheet has Close")
+            close.tap()
+        }
         tap(app, "modelPickerCancel")
         XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5), "back on Settings")
         let homeTab = app.buttons["tab.home"]
@@ -1375,7 +1381,7 @@ final class LullUITests: XCTestCase {
     }
 
     @MainActor func testChatKeepsItsDraftAndTheBarGoesWithTheKeyboard() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only: the iPad's keyboard and bar behave differently: covered by IPadUITests")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only: not applicable on the iPad, where the keyboard and the bar behave differently (the draft is covered by IPadUITests)")
         let app = launch()
         tap(app, "tab.chat")
         let input = app.textFields["chatInput"]
