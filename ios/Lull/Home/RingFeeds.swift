@@ -34,12 +34,15 @@ extension DayRingModel {
         }
         init(diaper d: Diaper) { id = d.id; at = d.at; kind = .diaper(d.kind) }
         init(stir s: Stir) { id = s.id; at = s.at; kind = .stir(details: s.details, settledAt: s.settledAt) }
-        /// From a logged event; nil for anything that is not a feed or a diaper.
-        init?(event e: EventDTO) {
+        /// From a logged event; nil for anything that is not a feed, a diaper or a stir. A stir is settled by the `events` given (see
+        /// `StirSettle`): none, and it shows unsettled.
+        init?(event e: EventDTO, events: [EventDTO] = [], now: Date = .distantFuture) {
             switch e.type {
             case EventKind.bottle, EventKind.breast: self.init(feed: Feed(event: e))
             case EventKind.diaper: self.init(diaper: Diaper(id: e.id, at: e.start, kind: DiaperKind(rawValue: e.text("kind") ?? "") ?? .wet))
-            case EventKind.stir: self.init(stir: Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue)))
+            case EventKind.stir:
+                self.init(stir: Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue),
+                                     settledAt: StirSettle.at(e, events: events, now: now)))
             default: return nil
             }
         }
@@ -182,7 +185,7 @@ struct RingTarget: Identifiable, Equatable {
     var identifier: String
 
     static let hitSize: CGFloat = 44
-    /// A feed or diaper badge, or a "…" marker (the "Feeds and diapers" rotor's stops).
+    /// A feed, diaper or stir badge, or a "…" marker (the "Feeds, diapers and stirs" rotor's stops).
     var isEntry: Bool { switch action { case .entry, .entries, .predicted, .stir: true; default: false } }
 }
 
@@ -285,8 +288,8 @@ struct DayRingHitLayer: View {
             }
         }
         .frame(width: layout.boxSize.width, height: layout.boxSize.height)
-        // "Feeds and diapers": a rotor that steps through the badges and "…" markers only
-        .accessibilityRotor("Feeds and diapers") {
+        // "Feeds, diapers and stirs": a rotor that steps through the badges and "…" markers only
+        .accessibilityRotor("Feeds, diapers and stirs") {
             ForEach(targets.filter(\.isEntry)) { t in AccessibilityRotorEntry(Text(t.label), id: t.id, in: rotor) }
         }
     }
@@ -338,7 +341,7 @@ struct RingEntriesPopover: View {
     private var events: [EventDTO] { store.events.filter { ids.contains($0.id) && !$0.deleted }.sorted { $0.start < $1.start } }
 
     var body: some View {
-        let rows = events.compactMap { e in DayRingModel.Entry(event: e).map { (e, $0) } }
+        let rows = events.compactMap { e in DayRingModel.Entry(event: e, events: store.events, now: store.now).map { (e, $0) } }
         VStack(alignment: .leading, spacing: 0) {
             // small caps, as in the mock: "2 ENTRIES · 2:12 PM – 2:16 PM"; VoiceOver reads it in words
             let header = RingEntryText.header(rows.map(\.1), calendar: store.calendar)

@@ -27,7 +27,7 @@ struct DayRingModel: Equatable {
     enum DiaperKind: String, Equatable { case wet, dirty, both }
     /// A diaper change: its time and kind (a missing or unknown kind counts as wet, as the log form's default).
     struct Diaper: Equatable { var id: String; var at: Date; var kind: DiaperKind }
-    /// A stir in a sleep: its signs (the slugs) and, once he is back asleep, when (the first `settled` after it).
+    /// A stir in a sleep: its signs (the slugs) and, once he is back asleep, when (`StirSettle`: the first `settled` after it in its sleep).
     struct Stir: Equatable { var id: String; var at: Date; var details: [String] = []; var settledAt: Date? = nil }
     struct RunningFeed: Equatable { var start: Date; var isPaused: Bool }
     struct Label: Equatable {
@@ -136,12 +136,11 @@ struct DayRingModel: Equatable {
         let diapers = events.filter { $0.type == EventKind.diaper && !$0.deleted && $0.start >= g.start && $0.start <= g.end }
             .sorted { $0.start < $1.start }.map { Diaper(id: $0.id, at: $0.start, kind: DiaperKind(rawValue: $0.text("kind") ?? "") ?? .wet) }
         let running = h.openFeed.map { RunningFeed(start: $0.start, isPaused: feedPaused) }
-        // stirs, settled by the first "back asleep" logged after them
-        let settles = events.filter { $0.type == EventKind.settled && !$0.deleted && $0.start <= now }.map(\.start).sorted()
+        // stirs, settled by the first "back asleep" after them in their own sleep
         let stirs = events.filter { $0.type == EventKind.stir && !$0.deleted && $0.start >= g.start && $0.start <= g.end }
             .sorted { $0.start < $1.start }
             .map { e in Stir(id: e.id, at: e.start, details: (e.payload["details"]?.arrayValue ?? []).compactMap(\.stringValue),
-                             settledAt: settles.first { $0 >= e.start }) }
+                             settledAt: StirSettle.at(e, events: events, now: now)) }
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
         var labels: [Label] = []

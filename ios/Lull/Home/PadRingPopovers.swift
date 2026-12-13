@@ -114,7 +114,7 @@ struct PadEntryGroup: Equatable {
         else { context = "before the first nap" }
         subtitle = "\(RingText.spacedRange(first, last, calendar: calendar)) · \(context)"
         rows = es.compactMap { e in
-            guard let entry = DayRingModel.Entry(event: e) else { return nil }
+            guard let entry = DayRingModel.Entry(event: e, events: events) else { return nil }
             return Row(id: e.id, heading: PadEntryGroup.heading(entry), time: RingText.time(e.start, calendar: calendar),
                        detail: PadEntryGroup.detail(entry, event: e), kind: entry.kind)
         }

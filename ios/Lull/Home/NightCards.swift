@@ -96,6 +96,29 @@ enum UpText {
     static let hint = "This ends the night. Lull plans the day from this time."
 }
 
+/// When a stir was settled: the first Back asleep at or after it, up to now, in the stir's own sleep. A settle naming a sleep
+/// (`payload.sleepId`) counts only for that sleep; one without an id counts while the stir's sleep had not ended. So a Back asleep
+/// in a later sleep never puts a check on an earlier stir.
+enum StirSettle {
+    /// The stir's sleep: the one it names, else the latest sleep it falls in.
+    static func sleep(of s: EventDTO, in events: [EventDTO]) -> EventDTO? {
+        let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
+        if let id = s.payload["sleepId"]?.stringValue?.lowercased(), let named = sleeps.first(where: { $0.id == id }) { return named }
+        return sleeps.filter { $0.start <= s.start && ($0.end ?? .distantFuture) >= s.start }.max { $0.start < $1.start }
+    }
+
+    static func at(_ s: EventDTO, events: [EventDTO], now: Date) -> Date? {
+        let sleep = sleep(of: s, in: events)
+        let sleepID = sleep?.id ?? s.payload["sleepId"]?.stringValue?.lowercased()
+        return events.filter { e in
+            guard e.type == EventKind.settled, !e.deleted, e.start >= s.start, e.start <= now else { return false }
+            if let id = e.payload["sleepId"]?.stringValue?.lowercased() { return id == sleepID }
+            guard let sleep else { return false }
+            return e.start <= (sleep.end ?? .distantFuture)
+        }.map(\.start).min()
+    }
+}
+
 /// A stir's card, from its badge on the ring: "Stirred", when (how long ago, how far into the sleep), its signs, whether he is still
 /// counted as asleep, and Edit / Back asleep.
 struct StirCard: Equatable {
@@ -112,9 +135,8 @@ struct StirCard: Equatable {
     init?(stir s: EventDTO, events: [EventDTO], now: Date, calendar: Calendar) {
         guard s.type == EventKind.stir else { return nil }
         stirID = s.id
-        let live = events.filter { !$0.deleted }
-        let sleep = live.filter { $0.type == EventKind.sleep && $0.start <= s.start && ($0.end ?? .distantFuture) >= s.start }.max { $0.start < $1.start }
-        let settled = live.filter { $0.type == EventKind.settled && $0.start >= s.start && $0.start <= now }.map(\.start).min()
+        let sleep = StirSettle.sleep(of: s, in: events)
+        let settled = StirSettle.at(s, events: events, now: now)
         var parts = [RingText.time(s.start, calendar: calendar), "\(Fmt.duration(now.timeIntervalSince(s.start))) ago"]
         if let sl = sleep { parts.append("\(Fmt.duration(s.start.timeIntervalSince(sl.start))) into the sleep") }
         subtitle = parts.joined(separator: " · ")
