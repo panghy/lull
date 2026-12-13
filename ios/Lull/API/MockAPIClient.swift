@@ -757,6 +757,8 @@ final class MockAPIClient: APIClient {
         foreignInvites[token]?.used = true
         let babies = f.babies.enumerated().map { BabyDTO(id: "joined-baby-\($0.offset)", name: $0.element, birthDate: nil, dueDate: nil, feedingTypes: []) }
         members = [MemberDTO(id: "m-owner", displayName: f.inviter, role: .owner), MemberDTO(id: myID, displayName: me.displayName ?? "Clement", role: .caregiver)]
+        // the family's babies are this account's now
+        if let first = babies.first { baby = first; otherBabies = Array(babies.dropFirst()) }
         hasFamilyData = false
         return AcceptInviteResponse(member: me, members: members, babies: babies)
     }

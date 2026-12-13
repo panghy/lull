@@ -49,7 +49,7 @@ struct CaregiversSection: View {
                         .accessibilityIdentifier("cancelInvite")
                 }
                 .contentShape(Rectangle()).onTapGesture { addCaregiver() }
-                .accessibilityIdentifier("pendingInvite")
+                .accessibilityElement(children: .contain).accessibilityIdentifier("pendingInvite")
             }
             if family.canAddCaregiver {
                 Button(action: addCaregiver) {

@@ -21,6 +21,8 @@ final class AppEnvironment {
     let connector: OpenRouterConnector
     /// Members, invites and the one-time "joined" notice.
     let family: FamilyModel
+    /// Joining a family from an invite link or a scanned code.
+    let join: JoinModel
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -80,6 +82,13 @@ final class AppEnvironment {
             case "owners": mock.simulateJoin(name: "Sam"); Task { _ = try? await mock.makeOwner(memberID: mock.members[1].id) }
             default: break
             }
+            // LULL_INVITE=Jordan:Theo,Mia: an invite (token "mocktoken") from Jordan's family, for this phone to join. LULL_HAS_DATA=0: this
+            // phone's own family is empty (no leave question).
+            if let inv = env["LULL_INVITE"] {
+                let parts = inv.split(separator: ":", maxSplits: 1).map(String.init)
+                mock.prepareInvite(token: "mocktoken", inviter: parts.first ?? "Jordan", babies: (parts.count > 1 ? parts[1] : "Theo").split(separator: ",").map(String.init))
+            }
+            if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
             // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             api = mock
@@ -100,6 +109,11 @@ final class AppEnvironment {
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
+        let sessionRef = session
+        join = JoinModel(api: api, signedIn: { sessionRef.token != nil })
+        join.onJoined = { [store] r in store.finishJoining(babies: r.babies) }
+        join.setName = { [family] name in await family.setName(name) }
+        join.onAbandon = { [store] in store.startOnboardingAfterAbandonedJoin() }
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
         store.onMembersChanged = { [family] in Task { await family.load() } }
         if isMock, env["LULL_FAMILY"] == "sam-later", let mock = api as? MockAPIClient {
@@ -134,6 +148,15 @@ final class AppEnvironment {
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
         LegacyDefaults.removeNightMode()
+    }
+
+    /// Sign in with Apple's identity token to the server. `joining`: the account is for a family that is being joined, so no onboarding.
+    func signIn(identityToken: String, nonce: String?, authorizationCode: String?, joining: Bool = false) async throws {
+        let s = try await api.signIn(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: AppleSignIn.timeZoneName())
+        // Before the token: the screen that shows next depends on whether this account is new.
+        store.afterSignIn(baby: s.baby, joining: joining)
+        session.token = s.token
+        store.expiryNotice = nil
     }
 
     func registerPush(token: Data) {

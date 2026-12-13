@@ -136,8 +136,9 @@ final class AppStore {
     // MARK: Onboarding
 
     /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
-    func afterSignIn(baby: BabyDTO?) {
-        setOnboardingPending(baby != nil && baby?.name == nil)
+    func afterSignIn(baby: BabyDTO?, joining: Bool = false) {
+        // Someone who signed in to join a family has no baby to set up: onboarding is for the family they start.
+        setOnboardingPending(!joining && baby != nil && baby?.name == nil)
         if let baby { setBaby(baby) }
     }
 
@@ -1549,6 +1550,15 @@ final class AppStore {
         session.token = nil
         wipeLocal()
         return .done
+    }
+
+    /// The account made while joining never joined: it has no baby, so the first-run setup takes over.
+    func startOnboardingAfterAbandonedJoin() { if babies.isEmpty { setOnboardingPending(true) } }
+
+    /// Joined: the family's babies are this phone's, and there is nothing to set up.
+    func finishJoining(babies list: [BabyDTO]) {
+        setOnboardingPending(false)
+        applyBabies(list)
     }
 
     /// `POST /api/account/leave` worked: the server ended this phone's sessions, so only the local state goes.

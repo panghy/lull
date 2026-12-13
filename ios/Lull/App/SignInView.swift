@@ -26,6 +26,8 @@ struct SignInView: View {
                     Button("Continue without Apple (mock server)") { Task { await signIn(identityToken: "mock") } }
                         .font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("mockSignIn")
                 }
+                Button("Join a family") { env.join.start() }
+                    .font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.accent).frame(minHeight: 44).accessibilityIdentifier("joinFamily")
                 if let notice = env.store.expiryNotice, error == nil {
                     Text(notice).font(Theme.ui(14)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                         .accessibilityIdentifier("expiryNotice")
@@ -48,12 +50,7 @@ struct SignInView: View {
 
     private func signIn(identityToken: String, authorizationCode: String? = nil) async {
         do {
-            let s = try await env.api.signIn(identityToken: identityToken, nonce: rawNonce, authorizationCode: authorizationCode,
-                                             timeZone: AppleSignIn.timeZoneName())
-            // Before the token: the screen that shows next depends on whether this account is new.
-            env.store.afterSignIn(baby: s.baby)
-            env.session.token = s.token
-            env.store.expiryNotice = nil
+            try await env.signIn(identityToken: identityToken, nonce: rawNonce, authorizationCode: authorizationCode)
         } catch { self.error = "Sign-in failed. Try again." }
     }
 }
