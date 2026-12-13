@@ -316,8 +316,9 @@ export const TOOL_NAMES = Object.keys(TOOL_ARGS) as ToolName[];
 export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   update_plan:
     "Replace the plan for the rest of the day and the night. The parent sees only now and next, " +
-    "but plan every sleep (and predicted milk feeds when helpful) until tomorrow morning. Use " +
-    "ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
+    "but plan every sleep and, whenever the baby has feeds in the last 24 h, every regular milk " +
+    "feed (including night feeds) until tomorrow morning. Use ranges: earliest, likely and " +
+    "latest say when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +

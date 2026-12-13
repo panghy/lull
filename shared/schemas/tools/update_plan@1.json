@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lull.family/schemas/tools/update_plan@1.json",
   "title": "update_plan",
-  "description": "Replace the plan for the rest of the day and the night. The parent sees only now and next, but plan every sleep (and predicted milk feeds when helpful) until tomorrow morning. Use ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
+  "description": "Replace the plan for the rest of the day and the night. The parent sees only now and next, but plan every sleep and, whenever the baby has feeds in the last 24 h, every regular milk feed (including night feeds) until tomorrow morning. Use ranges: earliest, likely and latest say when a sleep or feed starts, never when it ends.",
   "type": "object",
   "properties": {
     "rows": {
