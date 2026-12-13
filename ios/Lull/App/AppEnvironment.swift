@@ -107,10 +107,7 @@ final class AppEnvironment {
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
-        // The Sleep Focus switched night mode: plan the backup alerts again.
-        NotificationCenter.default.addObserver(forName: NightMode.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rescheduleBackupNudges() }
-        }
+        LegacyDefaults.removeNightMode()
     }
 
     func registerPush(token: Data) {

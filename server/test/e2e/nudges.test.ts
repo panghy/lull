@@ -577,7 +577,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(nudges.apns.pushes).toHaveLength(1);
   });
 
-  it("does not quiet anything at night: night mode is the app's own", async () => {
+  it("does not quiet anything at night", async () => {
     const { token, familyId } = await parent();
     ctx.setNow("2026-12-09T02:00:00.000Z");
     await log(token, "sleep", "2026-12-09T02:00:00.000Z");

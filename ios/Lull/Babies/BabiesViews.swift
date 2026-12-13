@@ -37,7 +37,7 @@ struct BabiesSection: View {
             }
             .disabled(!BabiesModel.canAdd(store)).accessibilityIdentifier("addBaby")
         } header: { Text("Babies") } footer: {
-            Text(BabiesModel.footnote(store)).accessibilityIdentifier("babiesFootnote")
+            if let note = BabiesModel.footnote(store) { Text(note).accessibilityIdentifier("babiesFootnote") }
         }
     }
 
