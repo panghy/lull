@@ -1,11 +1,21 @@
 import SwiftUI
 import SwiftData
 
+/// An alert's default button is filled with UIKit's tint (system blue unless set), while SwiftUI's tint colours the labels: the app's
+/// lavender on blue was hard to read. Alerts get the app's solid purple for the fill; the view that shows one gives its labels the text
+/// colour while it is up (see the add-baby alert).
+enum AlertTint {
+    static let fill = UIColor(Theme.lavenderSolid)
+    static func apply() { UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = fill }
+}
+
 @main
 struct LullApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
     private let env = AppEnvironment.shared
+
+    init() { AlertTint.apply() }
 
     var body: some Scene {
         WindowGroup {

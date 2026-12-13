@@ -163,6 +163,9 @@ struct AddBabySheet: View {
                     .keyboardShortcut(.defaultAction).accessibilityIdentifier("showNewBaby")
                 Button(model.stayTitle) { model.finishAdding(show: false) }.accessibilityIdentifier("stayWithBaby")
             } message: { Text(model.showNewBabyMessage) }
+            // the alert's labels take this tint: light text on its purple default button (and on the plain one), not lavender on
+            // purple; only while it shows, so the steps keep their lavender
+            .tint(model.askShowNewBaby ? Theme.text : Theme.lavender)
             .onChange(of: model.addFinished) { _, done in if done { dismiss() } }
         }
         .presentationDetents([.large])
