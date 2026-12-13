@@ -5,9 +5,19 @@ struct EventDraft: Equatable {
     var start: Date
     var end: Date?
     var diaper = "wet"
+    /// What was taken (a bottle), in ml as typed; "" for none.
     var ml = "120"
+    /// What was offered, when he did not finish; "" when it is the same as taken.
+    var offered = ""
+    /// He did not finish the bottle: offered is more than taken.
+    var unfinished = false
     var milk = "formula"
+    /// left, right or both (a breast feed).
     var side = "left"
+    /// The side the feed ended on, when both were used: it goes last in `sides`.
+    var endedOn = "right"
+    /// Feeding minutes on each side (`sideSeconds`). Empty for a feed without them (a past feed, another phone): none are invented.
+    var sideMinutes: [String: Int] = [:]
     var text = ""
     var location = "crib"
     var source = "tap"
@@ -23,12 +33,60 @@ struct EventDraft: Equatable {
         diaper = e.text("kind") ?? "wet"; milk = (e.text("milk") ?? "formula").replacingOccurrences(of: "_", with: " ")
         // An event with no amount shows none, so saving it does not invent one.
         if let n = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue { ml = n == n.rounded() ? String(Int(n)) : String(n) } else { ml = "" }
+        if let o = e.payload["offeredMl"]?.doubleValue, let t = e.payload["takenMl"]?.doubleValue, o > t {
+            offered = o == o.rounded() ? String(Int(o)) : String(o); unfinished = true
+        }
         let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
         side = sides.count > 1 ? "both" : (sides.first ?? "left")
+        if sides.count > 1, let last = sides.last { endedOn = last }
+        if let per = e.payload["sideSeconds"]?.objectValue {
+            for (k, v) in per { if let s = v.doubleValue { sideMinutes[k] = Int((s / 60).rounded()) } }
+        }
         text = e.text("text") ?? ""; location = e.text("location") ?? "crib"
     }
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
+
+    // MARK: Feeds
+
+    /// The sides of a breast feed in order, the side it ended on last.
+    var sides: [String] {
+        switch side {
+        case "both": endedOn == "left" ? ["right", "left"] : ["left", "right"]
+        default: [side]
+        }
+    }
+    /// Feeding minutes of the sides used, or nil when the feed has none.
+    var feedingMinutes: Int? {
+        let used = sides.compactMap { sideMinutes[$0] }
+        return used.isEmpty ? nil : used.reduce(0, +)
+    }
+    /// The feed's length less the feeding time: the pauses. Nil when that is not known.
+    var pausedMinutes: Int? {
+        guard let f = feedingMinutes, let end else { return nil }
+        return max(0, Int((end.timeIntervalSince(start) / 60).rounded()) - f)
+    }
+
+    mutating func stepMinutes(_ s: String, by steps: Int) {
+        let v = (sideMinutes[s] ?? 0) + steps
+        sideMinutes[s] = v <= 0 ? nil : min(v, 600)
+    }
+
+    /// The 5 ml stepper of the Log sheet. An odd amount snaps to the grid.
+    mutating func stepTaken(by steps: Int) { ml = String(Self.step(ml, steps)) }
+    mutating func stepOffered(by steps: Int) { offered = String(Self.step(offered.isEmpty ? ml : offered, steps)) }
+    private static func step(_ text: String, _ steps: Int) -> Int {
+        let v = Double(text.trimmingCharacters(in: .whitespaces)) ?? 0
+        let snapped = Int((v / Double(BottleAmount.step)).rounded(steps > 0 ? .down : .up)) * BottleAmount.step
+        return BottleAmount.stepped(snapped, by: steps)
+    }
+
+    /// Breast ↔ bottle. The other type's fields go when saved; a breast feed gets a length, a bottle has none.
+    mutating func setType(_ t: String, now: Date) {
+        type = t
+        if t == EventKind.breast, end == nil || end == start { end = min(start.addingTimeInterval(15 * 60), max(now, start)) }
+        if t == EventKind.bottle { end = nil }
+    }
 
     /// Moves the start. An end that would then be before the start goes along with it.
     mutating func moveStart(to d: Date) {
@@ -43,12 +101,24 @@ struct EventDraft: Equatable {
         switch type {
         case EventKind.diaper: p["kind"] = .string(diaper)
         case EventKind.bottle:
+            for k in ["sides", "sideSeconds", "activeSeconds"] { p[k] = nil }
             p["milk"] = .string(milk.replacingOccurrences(of: " ", with: "_"))
             if let taken = Double(ml.trimmingCharacters(in: .whitespaces)), taken >= 0, taken <= 1000 {
                 p["takenMl"] = .number(taken)
-                p["offeredMl"] = .number(max(taken, p["offeredMl"]?.doubleValue ?? 0))
+                let o = unfinished ? Double(offered.trimmingCharacters(in: .whitespaces)) : nil
+                p["offeredMl"] = .number(max(taken, o ?? taken))
             } else { p["takenMl"] = nil; p["offeredMl"] = nil }
-        case EventKind.breast: p["sides"] = side == "both" ? ["left", "right"] : [.string(side)]
+        case EventKind.breast:
+            for k in ["milk", "takenMl", "offeredMl"] { p[k] = nil }
+            p["sides"] = .array(sides.map { .string($0) })
+            // the minutes per side and the feeding time, for the sides used; a feed without minutes keeps what it had
+            let per = sides.compactMap { s in sideMinutes[s].map { (s, $0) } }
+            if !per.isEmpty {
+                p["sideSeconds"] = .object(Dictionary(uniqueKeysWithValues: per.map { ($0.0, JSONValue.number(Double($0.1 * 60))) }))
+                p["activeSeconds"] = .number(Double(per.map(\.1).reduce(0, +) * 60))
+            } else if p["sideSeconds"] != nil {
+                p["sideSeconds"] = nil; p["activeSeconds"] = nil
+            }
         case EventKind.note: p["text"] = .string(text)
         case EventKind.sleep: p["location"] = .string(location)
         default: break
@@ -64,6 +134,13 @@ struct EventDraft: Equatable {
         if type == EventKind.bottle {
             let amount = ml.trimmingCharacters(in: .whitespaces)
             if !amount.isEmpty, !(Double(amount).map { $0 >= 0 && $0 <= 1000 } ?? false) { return "The amount must be a number from 0 to 1000 ml." }
+            if unfinished, !offered.trimmingCharacters(in: .whitespaces).isEmpty {
+                guard let o = Double(offered.trimmingCharacters(in: .whitespaces)), o >= 0, o <= 1000 else { return "The amount must be a number from 0 to 1000 ml." }
+                if let t = Double(amount), o < t { return "Offered is less than what was taken." }
+            }
+        }
+        if type == EventKind.breast, let f = feedingMinutes, let end, Double(f * 60) > end.timeIntervalSince(start) + 59 {
+            return "The minutes on each side add up to more than the feed."
         }
         if hasEnd, let end {
             if end < start { return "The end is before the start." }
@@ -92,6 +169,7 @@ struct EventForm: View {
     let now: Date
     var allowTypeChange: Bool
     var error: String? = nil
+    static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
 
@@ -109,6 +187,14 @@ struct EventForm: View {
                             }.buttonStyle(.plain).accessibilityIdentifier("type.\(t.0)")
                         } }
                     }
+                }.listRowBackground(Color.clear)
+            }
+            if !allowTypeChange && Self.feedTypes.contains(draft.type) {
+                // a feed can be a bottle or a breast feed: the server takes the type in the edit
+                Section {
+                    Picker("", selection: Binding(get: { draft.type }, set: { draft.setType($0, now: now) })) {
+                        Text("Breast").tag(EventKind.breast); Text("Bottle").tag(EventKind.bottle)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("feedType")
                 }.listRowBackground(Color.clear)
             }
             fields
@@ -140,11 +226,38 @@ struct EventForm: View {
             Section("Diaper") { segmented(["wet", "dirty", "both"], $draft.diaper, id: "diaper") }
         case EventKind.bottle:
             Section("Bottle") {
-                HStack { Text("Amount"); Spacer(); TextField("ml", text: $draft.ml).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 80).accessibilityIdentifier("ml"); Text("ml") }
+                // the Log sheet's stepper: 5 ml a step
+                if draft.ml.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button("Add the amount") { draft.ml = "120" }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
+                } else {
+                    MlStepper(title: draft.unfinished ? "Taken" : "Amount", text: "\(draft.ml) ml", idPrefix: "editTaken") { draft.stepTaken(by: $0) }
+                }
+                Toggle("Did not finish", isOn: Binding(get: { draft.unfinished }, set: { on in
+                    draft.unfinished = on
+                    if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
+                })).tint(Theme.accent).accessibilityIdentifier("editUnfinished")
+                if draft.unfinished {
+                    MlStepper(title: "Offered", text: "\(draft.offered.isEmpty ? draft.ml : draft.offered) ml", idPrefix: "editOffered") { draft.stepOffered(by: $0) }
+                }
                 segmented(["formula", "breast milk"], $draft.milk, id: "milk")
             }
         case EventKind.breast:
-            Section("Side") { segmented(["left", "right", "both"], $draft.side, id: "side") }
+            Section("Side") {
+                segmented(["left", "right", "both"], $draft.side, id: "side")
+                if draft.side == "both" {
+                    HStack {
+                        Text("Ended on").foregroundStyle(Theme.textDim)
+                        segmented(["left", "right"], $draft.endedOn, id: "endedOn")
+                    }
+                }
+            }
+            Section {
+                ForEach(draft.sides, id: \.self) { s in minutesRow(s) }
+                if let f = draft.feedingMinutes {
+                    let paused = draft.pausedMinutes.map { $0 > 0 ? " · paused \($0) min" : "" } ?? ""
+                    Text("Feeding \(f) min\(paused)").font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feedSummary")
+                }
+            } header: { Text("Minutes on each side") }
         case EventKind.sleep:
             Section("Where") { segmented(["crib", "contact", "stroller", "car"], $draft.location, id: "location") }
         case EventKind.note:
@@ -156,6 +269,22 @@ struct EventForm: View {
                     HStack { Text(l.label); Spacer(); Text(l.value).foregroundStyle(Theme.textDim) }
                 }
             }
+        }
+    }
+
+    /// "Left  − 12 min +": the feeding minutes on one side. A side with none shows a dash until + is tapped.
+    private func minutesRow(_ side: String) -> some View {
+        HStack(spacing: 14) {
+            Text(side.capitalized)
+            Spacer()
+            Button { draft.stepMinutes(side, by: -1) } label: { Image(systemName: "minus").frame(width: 44, height: 44) }
+                .buttonStyle(.plain).disabled(draft.sideMinutes[side] == nil)
+                .accessibilityLabel("One minute less on the \(side)").accessibilityIdentifier("minutes.\(side).minus")
+            Text(draft.sideMinutes[side].map { "\($0) min" } ?? "–").font(Theme.ui(17, weight: .semibold).monospacedDigit())
+                .frame(minWidth: 70).accessibilityIdentifier("minutes.\(side).value")
+            Button { draft.stepMinutes(side, by: 1) } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("One minute more on the \(side)").accessibilityIdentifier("minutes.\(side).plus")
         }
     }
 

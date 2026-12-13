@@ -71,6 +71,73 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(row.label.contains("_"), row.label)
     }
 
+    /// Every field of a feed can be edited from History: a bottle's amounts and milk, a breast feed's sides, the side it ended on,
+    /// the minutes on each side and its times.
+    @MainActor func testHistoryEditsEveryFieldOfAFeed() {
+        let app = launch()
+        // a bottle from the Log sheet: 90 ml of formula (the seeded events' ids are not UUIDs, so the mock server refuses edits to them)
+        tap(app, "logButton"); tap(app, "tile.feed")
+        app.buttons["Bottle"].firstMatch.tap(); tap(app, "ml.90")
+        app.buttons["milk.formula"].firstMatch.tap()
+        tap(app, "bottle.save")
+        tap(app, "tab.history")
+        let bottle = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '90 ml'")).firstMatch
+        XCTAssertTrue(bottle.waitForExistence(timeout: 8))
+        bottle.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["feedType"].firstMatch.waitForExistence(timeout: 5), "breast or bottle can be changed")
+        tap(app, "editTaken.plus"); tap(app, "editTaken.plus")
+        XCTAssertEqual(app.staticTexts["editTaken.value"].label, "100 ml")
+        let unfinished = app.switches["editUnfinished"]
+        XCTAssertTrue(unfinished.waitForExistence(timeout: 5))
+        unfinished.switches.firstMatch.exists ? unfinished.switches.firstMatch.tap() : unfinished.tap()
+        XCTAssertEqual(unfinished.value as? String, "1")
+        if !app.buttons["editOffered.plus"].isHittable { app.swipeUp() }
+        tap(app, "editOffered.plus")
+        XCTAssertEqual(app.staticTexts["editOffered.value"].label, "105 ml")
+        app.segmentedControls["milk"].buttons["Breast Milk"].tap()
+        tap(app, "saveEvent")
+        let saved = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '100 ml'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5), "the amount was saved")
+        XCTAssertTrue(saved.label.contains("breast milk"), saved.label)
+        // a past breast feed on the left, from the Log sheet
+        tap(app, "logButton"); tap(app, "tile.feed")
+        app.buttons["Breast"].firstMatch.tap(); tap(app, "feed.past")
+        for _ in 0..<4 { tap(app, "pastStart.minus5") }
+        tap(app, "pastSave")
+        let breast = app.buttons.matching(identifier: "logRow.feed_breast").firstMatch
+        XCTAssertTrue(breast.waitForExistence(timeout: 5))
+        XCTAssertTrue(breast.label.contains("Left"), breast.label)
+        let before = breast.label
+        breast.tap()
+        app.segmentedControls["side"].buttons["Both"].tap()
+        app.segmentedControls["endedOn"].buttons["Left"].tap()
+        for _ in 0..<6 { tap(app, "minutes.right.plus") }
+        for _ in 0..<8 { tap(app, "minutes.left.plus") }
+        XCTAssertTrue(app.staticTexts["feedSummary"].label.hasPrefix("Feeding 14 min"), app.staticTexts["feedSummary"].label)
+        tap(app, "start.minus5")
+        tap(app, "saveEvent")
+        let edited = app.buttons.matching(identifier: "logRow.feed_breast").firstMatch
+        XCTAssertTrue(edited.waitForExistence(timeout: 5))
+        XCTAssertTrue(edited.label.contains("Right + Left"), "it ended on the left: \(edited.label)")
+        XCTAssertNotEqual(edited.label, before, "the start moved")
+    }
+
+    /// A refused edit says why on History, in the server's words (the mock refuses the seeded events: their ids are not UUIDs).
+    @MainActor func testARefusedEditSaysWhyOnHistory() {
+        let app = launch()
+        tap(app, "tab.history")
+        let bottle = app.buttons.matching(identifier: "logRow.feed_bottle").firstMatch
+        XCTAssertTrue(bottle.waitForExistence(timeout: 8))
+        bottle.tap()
+        tap(app, "editTaken.plus")
+        tap(app, "saveEvent")
+        let err = app.descendants(matching: .any)["logError"].firstMatch
+        XCTAssertTrue(err.waitForExistence(timeout: 8))
+        XCTAssertTrue(err.label.contains("Lull could not save that change: id: must be a UUID"), err.label)
+        err.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["logError"].firstMatch.waitForExistence(timeout: 2), "a tap dismisses it")
+    }
+
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")
