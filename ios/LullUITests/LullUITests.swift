@@ -141,6 +141,39 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["logError"].firstMatch.waitForExistence(timeout: 2), "a tap dismisses it")
     }
 
+    /// Chat and History show whose log and chat they are: the same name chip and switcher as Home.
+    /// The chip on the page that shows (a page kept alive behind it can still be in the query).
+    @MainActor func shownChip(_ app: XCUIApplication) -> XCUIElement {
+        let chips = app.buttons.matching(identifier: "babyChip")
+        XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 8))
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if let c = chips.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable }) { return c }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return chips.firstMatch
+    }
+
+    /// Chat and History show whose log and chat they are: the same name chip and switcher as Home.
+    @MainActor func testChatAndHistoryHaveTheBabyChip() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.chat")
+        XCTAssertEqual(shownChip(app).label, "Theo")
+        tap(app, "tab.history")
+        XCTAssertEqual(shownChip(app).label, "Theo")
+        XCTAssertTrue(app.buttons["logRow.feed_bottle"].waitForExistence(timeout: 5), "Theo's bottle")
+        shownChip(app).tap()
+        tap(app, "switchTo.Mia")
+        XCTAssertTrue(app.staticTexts["babyToast"].waitForExistence(timeout: 5))
+        XCTAssertEqual(shownChip(app).label, "Mia")
+        XCTAssertFalse(app.buttons["logRow.feed_bottle"].waitForExistence(timeout: 3), "Mia's log has no bottle")
+        tap(app, "tab.chat")
+        XCTAssertEqual(shownChip(app).label, "Mia", "the same baby everywhere")
+        shownChip(app).tap()
+        tap(app, "manageBabies")
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.waitForExistence(timeout: 8), "Manage babies opens Settings")
+    }
+
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")
@@ -745,6 +778,24 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Ava"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(rows.firstMatch.identifier, "babyRow.Ava", "Ava is current now")
         XCTAssertEqual(rows.count, 3)
+    }
+
+    /// On the iPhone, History's "Now showing" toast sits above the floating tab bar, so its Undo can be tapped.
+    @MainActor func testTheHistoryToastIsAboveTheTabBarAndUndoWorks() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.history")
+        XCTAssertTrue(app.buttons["logRow.sleep"].firstMatch.waitForExistence(timeout: 8))
+        let chip = app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertEqual(chip?.label, "Theo")
+        chip?.tap()
+        tap(app, "switchTo.Mia")
+        let undo = app.buttons["babyToastUndo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.isHittable, "Undo is not behind the tab bar")
+        XCTAssertLessThanOrEqual(undo.frame.maxY, app.buttons["tab.history"].frame.minY, "the toast is above the bar")
+        undo.tap()
+        let back = app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertEqual(back?.label, "Theo", "Undo went back to Theo")
     }
 
     @MainActor func testTheHomeChipSwitchesBabiesWithUndoAndManageOpensSettings() {

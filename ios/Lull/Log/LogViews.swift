@@ -53,6 +53,8 @@ struct LogListView: View {
     @State private var selectedID: String?
     private var selected: EventDTO? { selectedID.flatMap { id in store.events.first { $0.id == id && !$0.deleted } } }
     @Environment(\.layoutMode) private var mode
+    @Environment(\.openBabySettings) private var openBabySettings
+    @State private var babyToast: BabySwitcher.Toast?
 
     struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
 
@@ -74,6 +76,9 @@ struct LogListView: View {
                 Rectangle().fill(Theme.line).frame(width: 1)
                 detailPane.frame(maxWidth: .infinity).background(Backdrop())
             }
+            // A NavigationStack whose edge touches the rail's safe-area inset spreads under the rail and lays out its rows, chip and
+            // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
+            .padding(.leading, 1)
         } else {
             listPane
         }
@@ -133,11 +138,20 @@ struct LogListView: View {
             }
             .scrollContentBackground(.hidden).background(Backdrop())
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
-            .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } } }
+            .toolbar {
+                // whose log this is: the same chip and switcher as Home
+                ToolbarItem(placement: .topBarLeading) {
+                    BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings)
+                        .fixedSize()   // the bar would squeeze the name away
+                }.sharedBackgroundVisibility(.hidden)
+                if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeLogList") } }
+            }
             .sheet(item: $editing) { e in EventEditor(store: store, event: e).formSheet() }
             .sheet(item: $viewingDecision) { e in DecisionDetailView(store: store, event: e).formSheet() }
         }
         .accessibilityIdentifier("logList")
+        // outside the NavigationStack: inside it, the list runs on under the floating tab bar and so did the toast, with its Undo
+        .overlay(alignment: .bottom) { BabyToastSlot(toast: $babyToast, store: store).padding(.bottom, 12) }
     }
 }
 

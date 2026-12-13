@@ -5,6 +5,8 @@ struct ChatView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inTab) private var inTab
     @Environment(\.tabActive) private var tabActive
+    @Environment(\.openBabySettings) private var openBabySettings
+    @State private var babyToast: BabySwitcher.Toast?
     @State private var input = ""
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
@@ -77,9 +79,16 @@ struct ChatView: View {
 
     /// "Ask Lull" and the state pill, as in the mock; Done when the page is a sheet.
     private var header: some View {
+        VStack(spacing: 6) {
         HStack(spacing: 10) {
             Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
+        }
+        // whose chat this is: the same chip and switcher as Home, and the baby's state
+        HStack(spacing: 10) {
+            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings)
             Spacer(minLength: 8)
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 let now = store.now
@@ -91,7 +100,8 @@ struct ChatView: View {
                 .background(Capsule().fill(ChatColors.pill))
                 .accessibilityElement(children: .combine).accessibilityIdentifier("chatStatePill")
             }
-            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
+        }
+        BabyToastSlot(toast: $babyToast, store: store)
         }
         .frame(minHeight: 44).padding(.horizontal, 20).padding(.top, 4)
     }
