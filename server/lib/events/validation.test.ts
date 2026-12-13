@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { EVENT_SOURCES, EVENT_TYPES, parseEventInput, parseEventPatch } from "./validation";
+import {
+  EVENT_SOURCES,
+  EVENT_TYPES,
+  parseEventInput,
+  parseEventPatch,
+  validateEventContent,
+} from "./validation";
 
 const ID = "7b0c4a52-3f0e-4c1b-9a51-0d6f2a1b9c11";
 
@@ -144,12 +150,23 @@ describe("parseEventInput", () => {
     const bad: [string, Record<string, unknown>][] = [
       ["sleep", { location: "moon" }],
       ["sleep", { settled: 5 }],
+      ["sleep", { note: 123 }],
+      ["sleep", { note: "x".repeat(281) }],
+      ["sleep", { note: "line 1\nline 2" }],
+      ["sleep", { note: "tab\there" }],
+      ["sleep", { note: "esc\u001bcode" }],
       ["feed_breast", { sides: ["middle"] }],
+      ["feed_breast", { note: "x".repeat(281) }],
+      ["feed_breast", { note: "bad\rnote" }],
       ["feed_bottle", { milk: "oat" }],
       ["feed_bottle", { takenMl: -5 }],
       ["feed_bottle", { offeredMl: 5000 }],
+      ["feed_bottle", { note: "x".repeat(281) }],
+      ["feed_bottle", { note: "bad\nline" }],
       ["diaper", {}],
       ["diaper", { kind: "dry" }],
+      ["diaper", { kind: "wet", note: "x".repeat(281) }],
+      ["diaper", { kind: "wet", note: "bad\u0007bell" }],
       ["cue", {}],
       ["cue", { kind: "Has Spaces" }],
       ["stir", { level: "screaming" }],
@@ -189,6 +206,40 @@ describe("parseEventInput", () => {
         ok: true,
         value: { payload: { location: "crib", swaddled: true } },
       });
+    });
+
+    it.each([
+      ["feed_bottle", { milk: "formula", takenMl: 120, note: "  spit up a little  " }, "spit up a little"],
+      ["feed_breast", { sides: ["left"], note: "  sleepy latch  " }, "sleepy latch"],
+      ["diaper", { kind: "dirty", note: "  very full  " }, "very full"],
+      ["sleep", { location: "crib", note: `  ${"a".repeat(280)}  ` }, "a".repeat(280)],
+    ] as const)(
+      "accepts and trims optional payload.note on %s (up to 280 chars)",
+      (type, payload, expectedNote) => {
+        const parsed = parseEventInput(input({ type, payload, endAt: null }));
+        expect(parsed.ok).toBe(true);
+        if (parsed.ok) expect(parsed.value.payload.note).toBe(expectedNote);
+
+        const validated = validateEventContent({
+          type,
+          startAt: new Date("2026-12-08T09:00:00Z"),
+          endAt: null,
+          payload,
+        });
+        expect(validated.ok).toBe(true);
+        if (validated.ok) expect(validated.value.payload.note).toBe(expectedNote);
+      },
+    );
+
+    it("omits whitespace-only payload.note after trimming", () => {
+      const parsed = parseEventInput(
+        input({ type: "diaper", payload: { kind: "wet", note: "   " }, endAt: null }),
+      );
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.value.payload).toEqual({ kind: "wet" });
+        expect("note" in parsed.value.payload).toBe(false);
+      }
     });
   });
 });
