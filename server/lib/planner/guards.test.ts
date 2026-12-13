@@ -610,3 +610,177 @@ describe("canonical decision button labels", () => {
     expect(decisionActionLabel("let_sleep", undefined)).toBe("Let them sleep");
   });
 });
+
+describe("checkBounds for feed predictions", () => {
+  const now = new Date("2026-12-08T11:00:00.000Z");
+  const ref = referenceRow(105); // ~3.5 months: napLengthMin [30, 120], wakeWindowMin [75, 110]
+  const iso = (hhmm: string, day = 8) => `2026-12-${String(day).padStart(2, "0")}T${hhmm}:00.000Z`;
+  const nap = (
+    id: string,
+    start: string,
+    end?: string,
+    day = 8,
+  ): PlanRow => ({
+    id,
+    kind: "nap",
+    earliest: iso(start, day),
+    likely: iso(start, day),
+    latest: iso(start, day),
+    why: "Nap.",
+    ...(end ? { gradient: { idealDown: iso(start, day), shouldWakeBy: iso(end, day), ladder: [] } } : {}),
+  });
+  const feed = (
+    id: string,
+    earliest: string,
+    likely: string,
+    latest: string,
+    extra: Partial<PlanRow> = {},
+  ): PlanRow => ({
+    id,
+    kind: "feed" as PlanRow["kind"],
+    earliest,
+    likely,
+    latest,
+    why: "Typical 3-hour feed interval.",
+    ...extra,
+  });
+
+  const base = (rows: PlanRow[]) => ({
+    rows,
+    now,
+    ageDays: 105,
+    reference: ref,
+    lastWakeAt: new Date(iso("10:30")),
+    openSleepId: null,
+    napsLoggedToday: 1,
+  });
+
+  it("allows valid daytime feeds between naps, night feeds after bedtime, and dream feeds", () => {
+    const rows: PlanRow[] = [
+      nap("nap-2", "12:00", "13:30"),
+      feed("feed-1", iso("13:20"), iso("13:30"), iso("13:45"), {
+        volumeMl: { min: 100, max: 130 },
+      }),
+      nap("nap-3", "15:00", "16:00"),
+      feed("feed-2", iso("16:15"), iso("16:30"), iso("16:45"), {
+        volumeMl: { min: 110, max: 140 },
+      }),
+      {
+        id: "bedtime",
+        kind: "bedtime",
+        earliest: iso("18:45"),
+        likely: iso("19:00"),
+        latest: iso("19:15"),
+        why: "Bedtime.",
+        gradient: { idealDown: iso("19:00"), canWakeFrom: iso("06:30", 9), ladder: [] },
+      },
+      {
+        id: "dream-feed",
+        kind: "dream_feed",
+        earliest: iso("22:15"),
+        likely: iso("22:30"),
+        latest: iso("22:45"),
+        volumeMl: { min: 90, max: 120 },
+        why: "Dream feed before parents' bedtime.",
+      },
+      feed("feed-n1", iso("02:15", 9), iso("02:30", 9), iso("03:00", 9), {
+        volumeMl: { min: 90, max: 120 },
+        why: "Typical night feed.",
+      }),
+    ];
+
+    expect(checkBounds(base(rows))).toEqual([]);
+  });
+
+  it("flags a feed row placed strictly inside a planned nap, but never a dream_feed", () => {
+    const insideWithGradient = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:30"),
+        feed("feed-1", iso("12:30"), iso("12:45"), iso("13:00")),
+      ]),
+    );
+    expect(insideWithGradient).toEqual([expect.stringMatching(/feed-1.*nap-2/i)]);
+
+    // Without gradient, falls back to shortest usual nap length (napLengthMin[0] = 30 min).
+    const insideWithoutGradient = checkBounds(
+      base([nap("nap-2", "12:00"), feed("feed-1", iso("12:10"), iso("12:15"), iso("12:25"))]),
+    );
+    expect(insideWithoutGradient).toEqual([expect.stringMatching(/feed-1.*nap-2/i)]);
+
+    // Right at nap start or nap end is fine (pre-nap / post-nap feed).
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:00", "13:30"),
+          feed("feed-before", iso("11:45"), iso("12:00"), iso("12:10")),
+          feed("feed-after", iso("13:20"), iso("13:30"), iso("13:45")),
+        ]),
+      ),
+    ).toEqual([]);
+
+    // dream_feed inside a sleep is explicitly allowed.
+    expect(
+      checkBounds(
+        base([
+          nap("nap-2", "12:00", "13:30"),
+          {
+            id: "dream-feed",
+            kind: "dream_feed",
+            earliest: iso("12:30"),
+            likely: iso("12:45"),
+            latest: iso("13:00"),
+            why: "Dream feed.",
+          },
+        ]),
+      ),
+    ).toEqual([]);
+  });
+
+  it("flags feed rows outside the plan horizon, unordered times, bad volumes, or exceeding max rows", () => {
+    const tooFarAhead = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        feed("feed-far", iso("06:00", 10), iso("06:30", 10), iso("07:00", 10)),
+      ]),
+    );
+    expect(tooFarAhead).toEqual([expect.stringMatching(/feed-far.*horizon/i)]);
+
+    const unordered = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        feed("feed-bad-order", iso("14:30"), iso("14:00"), iso("14:45")),
+      ]),
+    );
+    expect(unordered).toEqual([expect.stringMatching(/feed-bad-order.*order/i)]);
+
+    const badVolHigh = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        feed("feed-vol", iso("14:00"), iso("14:15"), iso("14:30"), {
+          volumeMl: { min: 100, max: 550 },
+        }),
+      ]),
+    );
+    expect(badVolHigh).toEqual([expect.stringMatching(/feed-vol.*volumeMl|0 to 500/i)]);
+
+    const badVolOrder = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        feed("feed-vol-order", iso("14:00"), iso("14:15"), iso("14:30"), {
+          volumeMl: { min: 150, max: 100 },
+        }),
+      ]),
+    );
+    expect(badVolOrder).toEqual([expect.stringMatching(/feed-vol-order.*volumeMl|min/i)]);
+
+    const tooMany = checkBounds(
+      base([
+        nap("nap-2", "12:00", "13:00"),
+        ...Array.from({ length: 24 }, (_, i) =>
+          feed(`feed-${i}`, iso("14:00"), iso("14:00"), iso("14:00")),
+        ),
+      ]),
+    );
+    expect(tooMany).toEqual([expect.stringMatching(/25.*24/)]);
+  });
+});
