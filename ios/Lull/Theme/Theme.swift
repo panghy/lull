@@ -86,7 +86,7 @@ enum Theme {
         let d = UIFontDescriptor(fontAttributes: [.family: "Fraunces", .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]])
         let f = UIFont(descriptor: d, size: 34)
         guard f.familyName == "Fraunces" else { return }
-        UINavigationBar.appearance().largeTitleTextAttributes = [.font: f, .foregroundColor: UIColor.label]
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: f), .foregroundColor: UIColor.label]
     }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
 

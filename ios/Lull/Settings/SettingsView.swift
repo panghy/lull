@@ -27,6 +27,7 @@ final class SettingsModel {
 
     /// "Connected · ··7e2b" for the one-line key row, "Connected" without the end, or "Not set".
     var keyStatusShort: String {
+        if hasUnsavedConnectedKey { return "Not saved" }
         let full = keyStatus
         guard full.hasPrefix("Connected, ends ") else { return full }
         return "Connected · ··" + full.dropFirst("Connected, ends ".count)
@@ -99,7 +100,7 @@ final class SettingsModel {
 
     /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
     /// needs no new sign-in.
-    private var pendingConnectedKey: String?
+    var pendingConnectedKey: String?
     var hasUnsavedConnectedKey: Bool { pendingConnectedKey != nil }
 
     /// "Connect with OpenRouter" replaces the key without copy and paste. The key goes to the server only.
@@ -261,6 +262,8 @@ struct SettingsView: View {
                             ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
                         }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
                     }
+                } else if let e = model.error {
+                    Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")
                 } else { ProgressView() }
                 // One row for the key: it leads to the page with Change key and Debug.
                 NavigationLink {
@@ -274,7 +277,7 @@ struct SettingsView: View {
                         ViewThatFits(in: .horizontal) {
                             Text(model.keyStatusShort).lineLimit(1)
                             Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).lineLimit(1)
-                        }.foregroundStyle(Theme.textDim)
+                        }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim)
                     }
                 }.accessibilityIdentifier("keyRow")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
@@ -304,7 +307,7 @@ struct SettingsView: View {
             .settingsCard()
         case .account:
             Section {
-                Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
+                Button { end(deleteAccount: false) } label: { Text("Sign out").foregroundStyle(ending ? Theme.textDim : Theme.text).frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("signOut")
                 Button(role: .destructive) { confirmDelete = true } label: { Text("Delete account").frame(maxWidth: .infinity) }.disabled(ending).accessibilityIdentifier("deleteAccount")
                 if let endError { Text(endError).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("endSessionError") }
             } header: { SettingsGlass.header("Account", id: "account") } footer: {

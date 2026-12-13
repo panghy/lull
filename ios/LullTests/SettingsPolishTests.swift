@@ -18,4 +18,10 @@ import XCTest
         XCTAssertEqual(model("sk-or-v1-secret").keyStatusShort, "Connected")
         XCTAssertEqual(model(nil).keyStatusShort, "Not set")
     }
+
+    func testAKeyWaitingToBeSavedShowsOnTheRow() {
+        let m = model("sk-or-…7e2b")
+        m.pendingConnectedKey = "sk-or-new"
+        XCTAssertEqual(m.keyStatusShort, "Not saved")
+    }
 }
