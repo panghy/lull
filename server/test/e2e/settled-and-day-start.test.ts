@@ -170,7 +170,50 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     });
     expect(ans1.body.messages.some((m: { kind: string; text: string }) => m.kind === "receipt" && /back asleep/i.test(m.text))).toBe(true);
 
-    // Second stir at 03:00 -> model asks again; parent answers "No, he's up" -> model ends sleep.
+    // Second stir at 02:10 -> parent answers "Yes, just now" at 02:22 -> model logs settled at now.
+    ctx.setNow(utc("02:10", 1));
+    ctx.openrouter.script(
+      calls(
+        tool("ask_question", {
+          questions: [
+            {
+              text: "Did Milo settle after the 2:10 stir?",
+              options: ["Yes, ~10 min later", "Yes, just now", "No, he's up"],
+            },
+          ],
+          expiresInMin: 15,
+        }),
+        reply("Checking in on the 2:10 stir."),
+      ),
+    );
+    const stirMid = await push(token, [
+      event("stir", at("02:10", 1), { level: "stirring", sleepId: nightSleep.id }),
+    ]);
+    const qMid = stirMid.body.update.question;
+
+    ctx.setNow(utc("02:22", 1));
+    ctx.openrouter.script(
+      calls(
+        tool("log_event", {
+          type: "settled",
+          startAt: at("02:22", 1),
+          payload: { sleepId: nightSleep.id },
+        }),
+        reply("Great — logged him back asleep now."),
+      ),
+    );
+    const ansMid = await request("POST", `/api/questions/${qMid.id}/answers`, {
+      token,
+      body: { answers: [{ itemId: qMid.items[0].id, option: "Yes, just now" }] },
+    });
+    expect(ansMid.status).toBe(200);
+    expect(ansMid.body.events[0]).toMatchObject({
+      type: "settled",
+      startAt: utc("02:22", 1),
+      payload: { sleepId: nightSleep.id },
+    });
+
+    // Third stir at 03:00 -> model asks again; parent answers "No, he's up" -> model ends sleep.
     ctx.setNow(utc("03:00", 1));
     ctx.openrouter.script(
       calls(
@@ -189,7 +232,7 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     const stir2 = await push(token, [event("stir", at("03:00", 1), { level: "crying", sleepId: nightSleep.id })]);
     const q2 = stir2.body.update.question;
 
-    ctx.setNow(utc("03:15", 1));
+    ctx.setNow(utc("03:10", 1));
     ctx.openrouter.script(
       calls(
         tool("edit_event", { eventId: nightSleep.id, endAt: at("03:00", 1) }),
@@ -254,9 +297,18 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     expect(call.context.today.morningWake).toBe(at("04:45", 1));
     expect(String(call.last.content)).toContain("Up for the day at 4:45");
     expect(String(call.last.content)).not.toContain("The night is still open");
+
+    // Deleting (undoing) day_start before 05:00 re-opens the night even after the daytime plan ran.
+    ctx.setNow(utc("04:50", 1));
+    ctx.openrouter.script(say("Back to night mode."));
+    const undone = await request("DELETE", `/api/events/${ds.id}`, { token });
+    expect(undone.status).toBe(200);
+    expect(undone.body.replanPending).toBe(false);
+    expect(undone.body.update.plan.logRev).toBe(undone.body.event.rev);
+    expect(undone.body.update.plan.night).toEqual(night);
   });
 
-  it("keeps a night waking open before the morning window, closes on late day_start or when running past the window", async () => {
+  it("keeps a night waking open before the morning window, closes on debounced day_start (and re-opens on Undo), and satisfies logRev", async () => {
     const { token, nightSleep, night } = await openNightAt1905(at("06:00", 1));
 
     // 04:40: night waking (sleep ends before 06:00, no day_start) -> night stays OPEN.
@@ -267,24 +319,44 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     expect(wake.body.update.plan.night).toEqual(night);
     expect(wake.body.update.plan.dayStart).toBeUndefined();
 
-    // 05:15: still awake before 06:00; parent taps "Up for the day" inside a debounce window ->
-    // settleNight immediately closes night at 05:15 while logRev stays below day_start's rev until
-    // the debounced re-plan finishes!
+    // 05:14: still awake before 06:00; parent taps "Up for the day" inside a debounce window ->
+    // settleNight immediately closes night at 05:14:05 while logRev stays below day_start's rev
+    // until the debounced re-plan finishes!
     ctx.setNow(utc("05:14", 1));
     ctx.openrouter.script(say("Diaper noted."));
     expect((await push(token, [event("diaper", at("05:14", 1), { kind: "wet" })])).status).toBe(200);
 
     ctx.setNow("2026-12-09T10:14:05.000Z"); // 05:14:05 EST (5 s inside debounce)
-    const ds = event("day_start", "2026-12-09T05:14:05-05:00", {});
+    const dsAccidental = event("day_start", "2026-12-09T05:14:05-05:00", {});
+    const accPush = await push(token, [dsAccidental]);
+    expect(accPush.status).toBe(200);
+    expect(accPush.body.replanPending).toBe(true);
+    expect(accPush.body.update.plan.night).toEqual({
+      ...night,
+      endedAt: "2026-12-09T10:14:05.000Z",
+    });
+
+    // Undo inside debounce (3 s later, still before 06:00 canWakeFrom): cancels the pending turn
+    // and re-opens the night via settleNight!
+    ctx.setNow("2026-12-09T10:14:08.000Z");
+    const accUndo = await request("DELETE", `/api/events/${dsAccidental.id}`, { token });
+    expect(accUndo.status).toBe(200);
+    expect(accUndo.body.replanPending).toBe(false);
+    expect(accUndo.body.update.plan.night).toEqual(night);
+
+    // Parent taps "Up for the day" for real at 05:14:12 (still inside debounce) -> closes night
+    // immediately with logRev < dsRev, then debounced re-plan satisfies the logRev barrier.
+    ctx.setNow("2026-12-09T10:14:12.000Z");
+    const ds = event("day_start", "2026-12-09T05:14:12-05:00", {});
     const dsPush = await push(token, [ds]);
     expect(dsPush.status).toBe(200);
     expect(dsPush.body.replanPending).toBe(true);
     const dsRev = dsPush.body.results[0].event.rev as number;
     expect(dsPush.body.update.plan.night).toEqual({
       ...night,
-      endedAt: "2026-12-09T10:14:05.000Z",
+      endedAt: "2026-12-09T10:14:12.000Z",
     });
-    expect(dsPush.body.update.plan.dayStart).toBe("2026-12-09T10:14:05.000Z");
+    expect(dsPush.body.update.plan.dayStart).toBe("2026-12-09T10:14:12.000Z");
     expect(dsPush.body.update.plan.logRev).toBeLessThan(dsRev);
 
     // Follow-up re-plan runs after debounce and satisfies the logRev barrier.
@@ -305,12 +377,12 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     expect(afterDebounce.body.plan.logRev).toBeGreaterThanOrEqual(dsRev);
     expect(afterDebounce.body.plan.night).toEqual({
       ...night,
-      endedAt: "2026-12-09T10:14:05.000Z",
+      endedAt: "2026-12-09T10:14:12.000Z",
     });
-    expect(afterDebounce.body.plan.dayStart).toBe("2026-12-09T10:14:05.000Z");
+    expect(afterDebounce.body.plan.dayStart).toBe("2026-12-09T10:14:12.000Z");
+  });
 
-    // Now test the second case on a fresh family: night waking at 04:40 runs past 06:00 with no
-    // new sleep and no day_start -> night closes at 06:00 and day counts from 04:40!
+  it("closes a night waking at the morning window when no new sleep starts and counts the day from the waking time", async () => {
     const second = await openNightAt1905(at("06:00", 1));
     ctx.setNow(utc("04:40", 1));
     ctx.openrouter.script(say("Still night."));

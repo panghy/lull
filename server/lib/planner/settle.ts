@@ -14,6 +14,7 @@ import { loadContext, type PlanningContext } from "./context";
 import { emitPlanSaved } from "./hooks";
 import { decideNight, sameNight, type NightState } from "./night";
 import { insertPlan, latestPlanRow, toSavedPlan } from "./plans";
+import { dayState } from "./summaries";
 import type { PlanRow } from "./types";
 
 /** The night as the stored plan has it. */
@@ -32,6 +33,7 @@ export function nightByTheClock(context: PlanningContext): NightState | undefine
   const after = decideNight({
     before,
     sleeps: context.events.filter((row) => row.type === "sleep"),
+    dayStarts: context.events.filter((row) => row.type === "day_start"),
     rowsBefore: rows,
     rows,
     modelTies: new Map(),
@@ -61,9 +63,19 @@ export async function settleNight(
   const inForce = context.plan;
   if (!settled || !inForce) return context;
   const { now } = context;
+  const nextDayStart = settled.night?.endedAt
+    ? new Date(settled.night.endedAt)
+    : inForce.night?.endedAt !== undefined
+      ? dayState(context.events, now, context.timeZone, settled.night).dayStart
+      : inForce.dayStart;
   const answer = (): PlanningContext => ({
     ...context,
-    plan: { ...inForce, night: settled.night, nightRuledOut: settled.ruledOut },
+    plan: {
+      ...inForce,
+      dayStart: nextDayStart,
+      night: settled.night,
+      nightRuledOut: settled.ruledOut,
+    },
   });
   const saved = await db.transaction(async (tx) => {
     // One step per baby with the save of a turn (see turn.ts).
@@ -90,7 +102,7 @@ export async function settleNight(
       trigger: "night",
       model: inForce.model,
       reasoning: inForce.reasoning,
-      dayStart: inForce.dayStart,
+      dayStart: nextDayStart,
       night: settled.night,
       nightRuledOut: settled.ruledOut,
       logRev: inForce.logRev,

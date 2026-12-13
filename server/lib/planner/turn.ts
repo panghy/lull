@@ -85,6 +85,7 @@ import {
 } from "./plans";
 import { systemPrompt } from "./prompt";
 import { saveStatus } from "./state";
+import { dayState } from "./summaries";
 import "./subscribers";
 import type { PlanRow, PlanStatus, ReplanReason, SavedPlan } from "./types";
 
@@ -733,6 +734,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ? decideNight({
           before: nightBefore,
           sleeps: eventsOf(draft).filter((row) => row.type === "sleep"),
+          dayStarts: eventsOf(draft).filter((row) => row.type === "day_start"),
           rowsBefore: inForce,
           rows: planRows ?? inForce,
           modelTies: draft.modelTies,
@@ -741,6 +743,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           timeZone: context.timeZone,
         })
       : nightBefore;
+  const resolvedDayStart = dayState(eventsOf(draft), now, context.timeZone, night.night).dayStart;
   // What is remembered about sleeps that are not the night goes along with the next plan.
   if (!sameNight(night.night, nightBefore.night) && !planRows && inForce && context.plan) {
     planRows = inForce;
@@ -908,7 +911,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             trigger: input.reason.kind,
             model,
             reasoning,
-            dayStart: context.day.dayStart,
+            dayStart: resolvedDayStart,
             night: night.night,
             nightRuledOut: night.ruledOut,
             logRev: planLogRev,

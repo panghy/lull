@@ -440,6 +440,10 @@ export function describeEvent(row: EventRow, timeZone: string): string {
       return `${String(payload.kind).replaceAll("_", " ")} at ${start}`;
     case "stir":
       return `${stirSummary(payload)} at ${start}`;
+    case "settled":
+      return `back asleep at ${start}`;
+    case "day_start":
+      return `up for the day at ${start}`;
     case "status":
       return `${String(payload.kind)} status from ${start}`;
     case "decision":

@@ -15,7 +15,7 @@ import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../t
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
 import { decisionPhrase, stirDetails } from "./guards";
-import type { Night } from "./night";
+import { decideNight, type Night } from "./night";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -95,6 +95,19 @@ export async function loadContext(
 
   const today = localDate(now, timeZone);
   const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
+  const plan = await latestPlanRow(db, babyRow.id);
+  const effectiveNight = plan
+    ? decideNight({
+        before: { night: plan.night ?? null, ruledOut: plan.nightRuledOut ?? [] },
+        sleeps: events.filter((row) => row.type === "sleep"),
+        dayStarts: events.filter((row) => row.type === "day_start"),
+        rowsBefore: plan.rows as PlanRow[],
+        rows: plan.rows as PlanRow[],
+        modelTies: new Map(),
+        now,
+        timeZone,
+      }).night
+    : null;
 
   return {
     family: familyRow,
@@ -105,12 +118,12 @@ export async function loadContext(
     reference: age ? ageReference(age.referenceAgeDays) : null,
     events,
     logRev: latestRev?.rev ?? 0,
-    day: dayState(events, now, timeZone),
+    day: dayState(events, now, timeZone, effectiveNight),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,
     yesterday: dailySummary(events, addDays(today, -1), timeZone),
     today: dailySummary(events, today, timeZone),
-    plan: await latestPlanRow(db, babyRow.id),
+    plan,
     state: await readState(db, babyRow.id),
     question: await openQuestion(db, babyRow.id, now),
   };
@@ -195,6 +208,26 @@ function nightForModel(night: Night | null, timeZone: string) {
   };
 }
 
+/** The latest stir during `openSleep` that has not been closed by a later `settled` event. */
+function unsettledStirFor(events: EventRow[], openSleep: EventRow, now: Date): EventRow | undefined {
+  const belongsToSleep = (row: EventRow) =>
+    row.deletedAt === null &&
+    row.startAt.getTime() >= openSleep.startAt.getTime() &&
+    row.startAt.getTime() <= now.getTime() &&
+    (typeof row.payload.sleepId !== "string" || row.payload.sleepId === openSleep.id);
+  const lastStir = events
+    .filter((row) => row.type === "stir" && belongsToSleep(row))
+    .at(-1);
+  if (!lastStir) return undefined;
+  const closedBySettled = events.some(
+    (row) =>
+      row.type === "settled" &&
+      belongsToSleep(row) &&
+      row.startAt.getTime() >= lastStir.startAt.getTime(),
+  );
+  return closedBySettled ? undefined : lastStir;
+}
+
 /**
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
@@ -208,6 +241,7 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
   );
   const decision = openDecision(context);
   const question = context.question ? questionJson(context.question, now) : undefined;
+  const openStir = day.openSleep ? unsettledStirFor(context.events, day.openSleep, now) : undefined;
 
   return {
     now: toLocalIso(now, timeZone),
@@ -252,6 +286,14 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
           sleepEventId: day.openSleep.id,
           since: toLocalIso(day.openSleep.startAt, timeZone),
           asleepMin: minutesBetween(day.openSleep.startAt, now),
+          ...(openStir
+            ? {
+                openStir: {
+                  at: toLocalIso(openStir.startAt, timeZone),
+                  minutesAgo: minutesBetween(openStir.startAt, now),
+                },
+              }
+            : {}),
         }
       : {
           asleep: false,
