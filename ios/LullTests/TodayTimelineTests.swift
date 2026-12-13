@@ -20,26 +20,29 @@ import XCTest
         TodayTimeline.entries(events: ev, plan: plan(), now: now, calendar: cal, baby: baby)
     }
 
-    func testTheDayInOrderWithNowAndWhatIsPlanned() {
+    func testComingUpFirstThenNowThenTheDayNewestFirst() {
         let ev = [sleep("s1", t(8, 56), t(9, 50)), bottle("f1", t(7, 40)), sleep("s2", t(11, 4), t(12, 38))]
         let e = build(ev, now: t(13, 20))
-        XCTAssertEqual(e.map(\.kind), [.wake, .feed, .sleep, .sleep, .now, .planned, .planned])
-        XCTAssertEqual(e.map(\.time), [t(7, 5), t(7, 40), t(8, 56), t(11, 4), t(13, 20), t(14, 55), t(19)])
-        XCTAssertEqual(e[0].title, "Woke up")
-        XCTAssertEqual(e[2].title, "Sleep"); XCTAssertEqual(e[2].detail, "8:56 am – 9:50 am · 54 min")
-        XCTAssertEqual(e[4].title, "Now")
-        XCTAssertEqual(e[5].title, "Next nap"); XCTAssertEqual(e[5].detail, "~2:55 pm for ~50 min")
-        XCTAssertEqual(e[6].title, "Bedtime"); XCTAssertEqual(e[6].detail, "~7:00 pm")
-        XCTAssertEqual(e.map(\.isFuture), [false, false, false, false, false, true, true])
+        XCTAssertEqual(e.map(\.kind), [.heading, .planned, .planned, .now, .sleep, .sleep, .feed, .wake])
+        XCTAssertEqual(e.dropFirst().map(\.time), [t(14, 55), t(19), t(13, 20), t(11, 4), t(8, 56), t(7, 40), t(7, 5)])
+        XCTAssertEqual(e[0].title, "Coming up", "no predicted feeds: just what is planned")
+        XCTAssertEqual(e[1].title, "Next nap"); XCTAssertEqual(e[1].detail, "~2:55 pm for ~50 min")
+        XCTAssertEqual(e[2].title, "Bedtime"); XCTAssertEqual(e[2].detail, "~7:00 pm")
+        XCTAssertEqual(e[3].title, "Now")
+        XCTAssertEqual(e[5].title, "Sleep"); XCTAssertEqual(e[5].detail, "8:56 am – 9:50 am · 54 min")
+        XCTAssertEqual(e[7].title, "Woke up")
+        XCTAssertEqual(e.map(\.isFuture), [true, true, true, false, false, false, false, false])
+        XCTAssertFalse(build(ev, now: t(20)).contains { $0.kind == .heading }, "nothing coming up: no heading")
     }
 
     func testFeedsCloseTogetherAreOneEntry() {
         let ev = [bottle("a", t(14, 5)), bottle("b", t(14, 20)), bottle("c", t(14, 40)), bottle("d", t(17, 0), ml: 90)]
         let feeds = build(ev, now: t(18)).filter { $0.kind == .feed }
         XCTAssertEqual(feeds.count, 2)
-        XCTAssertEqual(feeds[0].title, "3 feeds"); XCTAssertEqual(feeds[0].detail, "2:05 pm – 2:40 pm")
-        XCTAssertEqual(feeds[0].eventIDs, ["a", "b", "c"])
-        XCTAssertEqual(feeds[1].title, "Bottle"); XCTAssertEqual(feeds[1].detail, "5:00 pm · 90 ml", "a single feed shows its time")
+        // newest first
+        XCTAssertEqual(feeds[1].title, "3 feeds"); XCTAssertEqual(feeds[1].detail, "2:05 pm – 2:40 pm")
+        XCTAssertEqual(feeds[1].eventIDs, ["a", "b", "c"])
+        XCTAssertEqual(feeds[0].title, "Bottle"); XCTAssertEqual(feeds[0].detail, "5:00 pm · 90 ml", "a single feed shows its time")
     }
 
     func testADecisionReadsQuestionThenAnswer() {

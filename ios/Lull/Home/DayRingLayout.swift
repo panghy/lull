@@ -98,6 +98,8 @@ struct DayRingLayout: Equatable {
     private func degrees(_ length: CGFloat) -> Double { Double(length / radius) * 180 / .pi }
     /// Two badges touch when their centres are under 2 × 13 + 2 = 28 u apart along the track (11 degrees, about 27 minutes on a 12-hour ring).
     var markerMergeDegrees: Double { degrees(2 * badgeRadius + 2 * u) }
+    /// A due ghost ("Feed now") sits just after the now knob, clear of it and of the last feed before it.
+    var dueGhostOffsetDegrees: Double { degrees(nowHaloRadius + badgeRadius + u) }
     /// How far from a ring end a badge's centre must be to clear the anchor badge there.
     var badgeEndClearance: Double { degrees(anchorRadius + badgeRadius + u) }
 

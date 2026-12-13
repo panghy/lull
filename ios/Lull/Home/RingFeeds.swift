@@ -147,6 +147,8 @@ struct RingTarget: Identifiable, Equatable {
         case sleep(id: String, isOpen: Bool)
         /// A planned nap or bedtime: a read-only card from its plan row.
         case planned(rowID: String)
+        /// A predicted feed's ghost: its card, with Log it.
+        case predicted(rowID: String)
     }
     var id: String
     var action: Action
@@ -164,13 +166,24 @@ struct RingTarget: Identifiable, Equatable {
 
     static let hitSize: CGFloat = 44
     /// A feed or diaper badge, or a "…" marker (the "Feeds and diapers" rotor's stops).
-    var isEntry: Bool { switch action { case .entry, .entries: true; default: false } }
+    var isEntry: Bool { switch action { case .entry, .entries, .predicted: true; default: false } }
 }
 
 extension DayRingModel {
     /// The tap targets for one size, in time order (VoiceOver reads them so, with the sleeps).
     func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
-        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar)).sorted { $0.degrees < $1.degrees }
+        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar) + predictedTargets(layout: l, calendar: calendar))
+            .sorted { $0.degrees < $1.degrees }
+    }
+
+    /// A ghost per predicted feed: "Predicted bottle, about 120 millilitres, most likely 2:40 PM, between 2:25 and 2:55 PM".
+    func predictedTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+        predictedFeeds.map { f in
+            let d = ghostDegrees(f, layout: l)
+            return RingTarget(id: "predicted-\(f.id)", action: .predicted(rowID: f.id), center: l.point(.degrees(d), radius: l.radius), degrees: d,
+                              label: PredictedFeedCard(prediction: f, now: now, suggestedSide: nil, calendar: calendar).voiceOver,
+                              hint: "Double-tap for details", identifier: "ring.predicted")
+        }
     }
 
     func entryTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
@@ -215,16 +228,21 @@ struct DayRingHitLayer: View {
     var onTap: (RingTarget) -> Void
     @Namespace private var rotor
 
-    var body: some View {
+    /// Where a tap counts: every target's 44 pt area, unioned (added as subpaths, a badge's circle on a pill's stroked arc winds the other
+    /// way and cut a hole, so a feed on a sleep could not be tapped).
+    static func area(targets: [RingTarget], layout: DayRingLayout) -> Path {
         let r = RingTarget.hitSize / 2
-        let area = targets.reduce(into: Path()) { p, t in
-            if let arc = t.arc {
-                p.addPath(layout.arc(from: .degrees(arc.lowerBound), to: .degrees(arc.upperBound), radius: layout.radius)
-                    .strokedPath(StrokeStyle(lineWidth: RingTarget.hitSize, lineCap: .round)))
-            } else {
-                p.addEllipse(in: CGRect(x: t.center.x - r, y: t.center.y - r, width: 2 * r, height: 2 * r))
-            }
+        return targets.reduce(into: Path()) { p, t in
+            let shape = t.arc.map {
+                layout.arc(from: .degrees($0.lowerBound), to: .degrees($0.upperBound), radius: layout.radius)
+                    .strokedPath(StrokeStyle(lineWidth: RingTarget.hitSize, lineCap: .round))
+            } ?? Path(ellipseIn: CGRect(x: t.center.x - r, y: t.center.y - r, width: 2 * r, height: 2 * r))
+            p = p.union(shape)
         }
+    }
+
+    var body: some View {
+        let area = Self.area(targets: targets, layout: layout)
         ZStack(alignment: .topLeading) {
             Color.clear
                 .contentShape(area)

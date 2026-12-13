@@ -12,6 +12,10 @@ final class AppStore {
     let calendar: Calendar
 
     private(set) var events: [EventDTO] = []
+    /// Predicted feeds Log it was pressed on (this session), with the event it logged: the ghost is covered while that event exists, so
+    /// Undo (or a delete) puts it back.
+    /// Log it presses on predicted feeds: `FeedPrediction.loggedKey` to the event logged. Cleared on a baby switch and a wipe.
+    var loggedPredictions: [String: String] = [:]
     /// A message for Chat's field, started from Home ("Ask about this nap"); Chat takes it once and clears it. Not kept.
     var chatDraft: String?
     private(set) var plan: PlanDTO?
@@ -302,6 +306,7 @@ final class AppStore {
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
         updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false
+        loggedPredictions = [:]   // the other baby's Log it presses
         currentBabyID = id
         saveBlob("currentBaby", id)
         loadBabyState()
@@ -1535,6 +1540,7 @@ final class AppStore {
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
         offlineLine = OfflineLine()   // a new account does not start offline
+        loggedPredictions = [:]
         currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast

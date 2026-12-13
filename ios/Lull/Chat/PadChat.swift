@@ -42,7 +42,7 @@ struct TodayGlance: View {
             let now = store.now, h = store.home, stale = store.planStaleShown
             let metrics = RingMetrics(side: 300)
             let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
+                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions)
             let palette: RingPalette = h.isNight ? .night : .day
             ScrollView {
                 VStack(spacing: 14) {
@@ -57,7 +57,7 @@ struct TodayGlance: View {
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
                     .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
-                    if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref) ?? store.statusLine {
+                    if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions) ?? store.statusLine {
                         Text(headline).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.statusCard))

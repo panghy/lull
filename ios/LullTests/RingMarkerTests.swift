@@ -171,4 +171,12 @@ import SwiftUI
         XCTAssertEqual(RingEntryText.row(entry(bottle("m", t(9), ml: 90, milk: "breast_milk")), calendar: cal).detail, "90 ml breast milk")
         XCTAssertEqual(RingEntryText.row(entry(bottle("n", t(9), ml: nil, milk: nil)), calendar: cal).detail, "", "nothing made up")
     }
+
+    func testEveryTargetCanBeTappedEvenABadgeOnASleepPill() {
+        // a bottle at 9:20 sits on the 8:56–9:50 nap's pill: the tap area must hold its centre (overlapping shapes once cancelled out)
+        let m = ring([sleep("s1", t(8, 56), t(9, 50)), bottle("f", t(9, 20)), diaper("d", t(12), "wet")], now: t(13))
+        let ts = m.targets(layout: l, calendar: cal)
+        let area = DayRingHitLayer.area(targets: ts, layout: l)
+        for t in ts { XCTAssertTrue(area.contains(t.center), "\(t.id) at \(t.center)") }
+    }
 }

@@ -1098,20 +1098,31 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
-    @MainActor func testMoreThanAnHourFromItsEventTheZoneBarIsHiddenAndTheRingHasItsRoom() {
-        let near = launch(now: "2026-12-08T14:40")
+    @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxMovesUpUnderIt() {
+        // the status box is the decision banner, the same text at both times (the countdown headline is longer than the other one, and a
+        // taller status box shrinks the ring on its own)
+        let near = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])   // 55 minutes before the nap's ideal 3:35: the bar
         let ring = near.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 8))
-        XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists, "55 minutes before the nap: the bar")
-        let withBar = ring.frame.width
+        sleep(1)
+        XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists)
+        let withBar = ring.frame, buttonsY = near.buttons["btn.asleep"].frame.minY
         near.terminate()
-        let far = launch(now: "2026-12-08T14:10")   // 85 minutes before it
+        let far = launch(now: "2026-12-08T14:10", extra: ["LULL_DECISION": "1"])   // 85 minutes before it: no bar
         let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(farRing.waitForExistence(timeout: 8))
         sleep(1)
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists, "no bar")
-        XCTAssertGreaterThanOrEqual(farRing.frame.width, withBar - 0.5, "its room goes to the ring")
-        // and none below the fold either (a short phone scrolls it under the ring when it shows)
+        let f = farRing.frame
+        XCTAssertEqual(f.minX, withBar.minX, accuracy: 0.5); XCTAssertEqual(f.minY, withBar.minY, accuracy: 0.5)
+        XCTAssertEqual(f.width, withBar.width, accuracy: 0.5, "the ring does not jump"); XCTAssertEqual(f.height, withBar.height, accuracy: 0.5)
+        // the status box sits right under the ring, and the buttons stay where they were
+        let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
+        XCTAssertTrue(box.exists)
+        XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
+        XCTAssertLessThanOrEqual(box.frame.minY - f.maxY, 40, "right under the ring (past its soft edge), where the bar was: \(box.frame.minY - f.maxY)")
+        XCTAssertEqual(far.buttons["btn.asleep"].frame.minY, buttonsY, accuracy: 0.5, "the buttons do not move")
+        // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
         far.scrollViews["homeScroll"].swipeUp()
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
     }
@@ -1123,7 +1134,6 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertEqual(title.label, "Nap in")
         XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 minutes, ideal time 3:35, down by 4:00")
-        XCTAssertEqual(app.descendants(matching: .any)["zoneChip"].firstMatch.label, "ideal 3:35 · down by 4:00", "the chip is the window")
         XCTAssertTrue(app.staticTexts["headline"].label.hasPrefix("Next nap in 55 minutes, around 3:35"), app.staticTexts["headline"].label)
         app.terminate()
         // more than an hour before it: the elapsed time, as before
@@ -1131,6 +1141,51 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(earlier.staticTexts["stateTitle"].waitForExistence(timeout: 8))
         XCTAssertNotEqual(earlier.staticTexts["stateTitle"].label, "Nap in")
         XCTAssertFalse(earlier.descendants(matching: .any)["stateTimer"].firstMatch.label.hasPrefix("Nap in"))
+    }
+
+    @MainActor func testAPredictedBottleIsAGhostAndLogItLogsItThenOpensItsEditor() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        let ghosts = app.descendants(matching: .any).matching(identifier: "ring.predicted")
+        XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(ghosts.count, 2, "the bottle and the breast feed")
+        let bottle = ghosts.element(boundBy: 0)
+        XCTAssertTrue(bottle.label.hasPrefix("Predicted bottle, about 120 millilitres, most likely 2:35 PM"), bottle.label)
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Feed in", "no nap within the hour: the centre counts down to the feed")
+        bottle.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label, "Bottle, in about 25 min")
+        XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.why"].firstMatch.exists)
+        let log = app.buttons["predictedFeed.log"]
+        XCTAssertEqual(log.label, "Log this bottle now")
+        log.tap()
+        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the new bottle's editor opens")
+        app.buttons["Cancel"].firstMatch.tap()
+        // logged: the bottle's ghost is gone (the feed covers it), a real badge is there
+        XCTAssertTrue(NSPredicate(format: "count == 1").evaluate(with: ghosts) || ghosts.count == 1)
+        XCTAssertTrue(app.descendants(matching: .any)["ring.entry"].firstMatch.waitForExistence(timeout: 3) || app.descendants(matching: .any)["ring.entries"].firstMatch.exists)
+    }
+
+    @MainActor func testAnOverdueFeedSaysFeedNow() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "due"])
+        let title = app.staticTexts["stateTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "Feed now")
+        let ghost = app.descendants(matching: .any).matching(identifier: "ring.predicted").firstMatch
+        XCTAssertTrue(ghost.label.hasPrefix("Feed now: bottle"), ghost.label)
+        ghost.tap()
+        XCTAssertEqual(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5) ? app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label : "", "Bottle, now")
+    }
+
+    @MainActor func testLogItOnAPredictedBreastFeedOpensTheFeedSheet() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        let ghosts = app.descendants(matching: .any).matching(identifier: "ring.predicted")
+        XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
+        ghosts.element(boundBy: 1).tap()   // it sits on the planned nap: the badge takes the tap
+        XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label.hasPrefix("Breast feed, in about"))
+        XCTAssertEqual(app.buttons["predictedFeed.log"].label, "Start this breast feed")
+        app.buttons["predictedFeed.log"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["feedKind"].waitForExistence(timeout: 5), "the feed sheet, to start the timer")
     }
 
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {

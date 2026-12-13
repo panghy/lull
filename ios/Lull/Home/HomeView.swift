@@ -36,6 +36,8 @@ struct HomeView: View {
         case planned(PlannedSleepCard)
         /// A past nap in full (the iPad; the iPhone opens the editor).
         case pastNap(PadNapDetail)
+        /// A predicted feed's card (a popover at its ghost, on the iPhone too).
+        case predicted(FeedPrediction)
         case decision(EventDTO)
         var id: String {
             switch self {
@@ -44,6 +46,7 @@ struct HomeView: View {
             case .current(let c): "current-\(c.sleepID)"
             case .planned(let c): "planned-\(c.rowID)"
             case .pastNap(let n): "nap-\(n.sleepID)"
+            case .predicted(let p): "predicted-\(p.id)"
             case .decision(let e): "decision-\(e.id)"
             }
         }
@@ -101,6 +104,14 @@ struct HomeView: View {
                     closeRingSheet { ringSheet = .edit(e) }
                 }
             }
+        case .predicted(let p):
+            PredictedFeedPopover(card: PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar),
+                                 width: RingPopover.usesPopover(mode) ? 440 : 340,
+                                 onLog: {
+                                     // a bottle is logged at once (with Undo) and its editor opens; a breast feed opens the feed sheet
+                                     if let e = store.logPredicted(p) { closeRingSheet { ringSheet = .edit(e) } } else { closeRingSheet { openFeed() } }
+                                 },
+                                 onClose: { ringSheet = nil })
         case .pastNap(let n):
             PadNapPopover(nap: n,
                           onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
@@ -131,7 +142,7 @@ struct HomeView: View {
         switch s {
         case .edit, .decision: PadPopover.width(.editor)
         case .current, .planned: PadPopover.width(.card)
-        case .pastNap, .entries: nil   // they size themselves
+        case .pastNap, .entries, .predicted: nil   // they size themselves
         }
     }
     /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
@@ -154,6 +165,8 @@ struct HomeView: View {
             if let c = CurrentSleepCard(home: store.home, plan: store.plan, now: store.now, calendar: store.calendar) { ringSheet = .current(c) }
         case .planned(let rowID):
             if let row = store.plan?.rows.first(where: { $0.id == rowID }), let c = PlannedSleepCard(row: row, calendar: store.calendar) { ringSheet = .planned(c) }
+        case .predicted(let rowID):
+            if let p = store.feedPredictions.first(where: { $0.id == rowID }) { ringSheet = .predicted(p) }
         }
     }
 
@@ -170,7 +183,7 @@ struct HomeView: View {
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale)
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions)
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
@@ -188,7 +201,8 @@ struct HomeView: View {
         .popover(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? $0 : nil } }, set: { ringSheet = $0 }),
                  attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
             Group {
-                if case .entries = s {
+                // the lists and cards that stay popovers on the iPhone too: a group's entries, a predicted feed
+                if RingPopover.presentsAsPopover(s, mode: .compact) {
                     // a group's list stays a popover at the marker even on the iPhone (Liquid Glass), sized to its rows
                     // on the iPhone the system's glass; on the iPad the darker backing of its larger popovers
                     if RingPopover.usesPopover(mode) {
@@ -209,11 +223,18 @@ struct HomeView: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
 
-    /// The zone bar, the one thing to read or answer, the buttons and the running feed.
-    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true) -> some View {
+    /// The zone bar, the one thing to read or answer, the buttons and the running feed. `keptBar`: the hidden bar's room, under the status
+    /// box and above the buttons (the status box moves up under the ring; the ring and the buttons stay where they are).
+    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, keptBar: ZoneBarModel? = nil) -> some View {
         if withZoneBar { zoneBar(h, now: now, stale: stale) }
         pinnedStatus(h, now: now)
         offlineLine
+        if let kept = keptBar {
+            // the bar, invisible: exactly its room, and measured as it would be
+            ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
+                .hidden().accessibilityHidden(true).accessibilityIdentifier("zoneBarRoom")
+                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
+        }
         buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
@@ -239,11 +260,14 @@ struct HomeView: View {
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless a tall pinned section (a two-line banner) would hide its anchor times; then it shrinks a little,
         // and on a short phone the zone bar scrolls under it (HomeFit)
+        // the bar shows only within the hour; its room is kept either way, so the ring never jumps
+        let window = h.zoneBar(now: now, approximate: stale)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
-        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height, zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight),
-                              restHeight: pinnedRestHeight)
+        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height,
+                              zoneBarHeight: HomeFit.zoneBarHeight(hasWindow: window != nil, measured: zoneBarHeight), restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
+        let keptBar = pinned && barPinned && !hasBar ? window : nil
         return VStack(spacing: 0) {
             // The page scrolls: the ring keeps one size whatever shows under it.
             ScrollView {
@@ -269,12 +293,16 @@ struct HomeView: View {
                 VStack(spacing: 12) {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
                     VStack(spacing: 12) {
-                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false)
+                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar)
                     }
                     .padding(.bottom, 6)
-                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { pinnedRestHeight = $0 }
+                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: {
+                        pinnedRestHeight = HomeFit.restHeight(measured: $0, keptBarRoom: keptBar == nil ? 0 : zoneBarHeight)
+                    }
                 }
                 .padding(.horizontal, 20)
+                // the bar comes and goes (on the hour before its event) with a short ease: the status box slides between the two places
+                .animation(.easeInOut(duration: 0.25), value: hasBar)
                 // the toast sits above the buttons, so they do not move under the thumb
                 .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }
             }
@@ -402,7 +430,7 @@ struct HomeView: View {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
                 .id("\(q.id)-\(store.answerAttempt)")
-        } else if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref) ?? store.visibleStatusLine {
+        } else if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions) ?? store.visibleStatusLine {
             VStack(alignment: .leading, spacing: 4) {
                 Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityLabel(HomeModel.spoken(headline)).accessibilityIdentifier("headline")
                 // the planner's own line, when it says more than the headline

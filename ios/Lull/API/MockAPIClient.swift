@@ -162,6 +162,21 @@ final class MockAPIClient: APIClient {
                                           shouldWakeBy: m(95), mustWakeBy: m(110)))
     }
 
+    /// LULL_FEED_PREDICTIONS=1: a predicted bottle in about 25 minutes (110–130 ml) and a breast feed in about 2 hours; `=due`: the bottle
+    /// was due 10 minutes ago and nothing was logged ("Feed now").
+    static func feedRows(now: Date) -> [PlanRow] {
+        let mode = ProcessInfo.processInfo.environment["LULL_FEED_PREDICTIONS"]
+        guard mode == "1" || mode == "due" else { return [] }
+        let m: (Double) -> Date = { now.addingTimeInterval($0 * 60) }
+        let likely = mode == "due" ? -10.0 : 25
+        var bottle = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: m(likely - 15), likely: m(likely), latest: m(likely + 15),
+                             why: "About 3 hours since the last bottle.")
+        bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" ? true : nil
+        var breast = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: m(105), likely: m(120), latest: m(135), why: "After the nap.")
+        breast.method = "breast"
+        return [bottle, breast]
+    }
+
     /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.
     private var seedsLastNight = false
 
@@ -195,7 +210,7 @@ final class MockAPIClient: APIClient {
             put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: now))
             put(EventDTO(id: "seed-diaper-d", type: EventKind.diaper, start: at(11, 5), end: at(11, 5), payload: ["kind": "both"], updatedAt: now))
         }
-        plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
+        plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
                        dayStart: at(6, 50), createdAt: now)
     }
 
