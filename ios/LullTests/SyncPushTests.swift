@@ -76,12 +76,11 @@ import SwiftData
         XCTAssertFalse(store.isPlanning); XCTAssertFalse(store.planStaleShown); XCTAssertFalse(store.planNotRefreshed)
     }
 
-    func testIfThePullFailsTheStaleMessageComesBack() async throws {
+    func testIfThePullFailsTheLightStaysOn() async throws {
         let (store, mock) = try await staleStore()
         mock.offline = true
         await store.refresh(showPlanning: true)
-        XCTAssertTrue(store.planStaleShown)
-        XCTAssertFalse(store.isPlanning)
+        XCTAssertTrue(store.isPlanning, "no message: the planning light stays while the plan is old")
     }
 
     func testASyncPushPullIsSilent() async throws {
@@ -90,7 +89,6 @@ import SwiftData
         mock.onSnapshot = { await gate.wait() }
         let pull = Task { await store.handleSyncPush() }
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertFalse(store.isPlanning, "pushes show no animation")
         XCTAssertTrue(store.planStaleShown, "and do not hide the message")
         await gate.open()
         _ = await pull.value

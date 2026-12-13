@@ -146,6 +146,15 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["planStale"].exists)
     }
 
+    @MainActor func testWhenTheBackendFailsThePlanningLightStaysAndThereIsNoMessage() {
+        let app = launch(extra: ["LULL_START_STALE": "1", "LULL_OFFLINE": "1"])
+        XCTAssertTrue(app.descendants(matching: .any)["updating"].waitForExistence(timeout: 8), "the light while the plan is old")
+        sleep(4)
+        XCTAssertTrue(app.descendants(matching: .any)["updating"].exists, "still there after the pull failed")
+        XCTAssertFalse(app.staticTexts["planStale"].exists, "no 'plan not refreshed' message")
+        XCTAssertFalse(app.buttons["planRetry"].exists)
+    }
+
     @MainActor func testDecisionBannerAndSettings() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))
@@ -834,12 +843,6 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
         tap(app, "tab.chat")
         XCTAssertEqual(app.textFields["chatInput"].value as? String, "a half written message", "the draft survived the switch")
-    }
-
-    @MainActor func testThePlanNotRefreshedCardHasTryAgain() {
-        let app = launch(extra: ["LULL_OFFLINE": "1"])
-        XCTAssertTrue(app.descendants(matching: .any)["planStale"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["planRetry"].exists)
     }
 
     /// Screenshots of every Home state (set TEST_RUNNER_LULL_SHOTS_DIR); does nothing otherwise.
