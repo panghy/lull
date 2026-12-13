@@ -25,17 +25,17 @@ import SwiftData
         return URLSession(configuration: cfg)
     }
 
-    func connector(web: @escaping (URL, String) async throws -> URL) -> OpenRouterConnector {
+    func connector(web: @escaping (URL, OpenRouterConnector.Callback) async throws -> URL) -> OpenRouterConnector {
         OpenRouterConnector(session: stubSession(), webAuth: web)
     }
 
     /// A browser that signs in and comes back with `code`, echoing the state of the request.
-    func approving(code: String = "the-code", capture: ((URL) -> Void)? = nil) -> (URL, String) async throws -> URL {
-        { url, scheme in
+    func approving(code: String = "the-code", capture: ((URL) -> Void)? = nil) -> (URL, OpenRouterConnector.Callback) async throws -> URL {
+        { url, callback in
             capture?(url)
-            XCTAssertEqual(scheme, "lull")
+            XCTAssertEqual(callback, OpenRouterConnector.Callback(host: "lull.family", path: "/openrouter/callback"), "the https callback, not a URL scheme")
             let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
-            return URL(string: "lull://openrouter?code=\(code)&state=\(state)")!
+            return URL(string: "https://lull.family/openrouter/callback?code=\(code)&state=\(state)")!
         }
     }
 
@@ -69,38 +69,81 @@ import SwiftData
         XCTAssertEqual(q.count, 5)
     }
 
-    // MARK: The callback
+    // MARK: The callback (https://lull.family/openrouter/callback, a universal link the sign-in sheet hands back)
+
+    let cb = "https://lull.family/openrouter/callback"
 
     func testCallbackGivesTheCode() throws {
-        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=ST")!, state: "ST"), "abc")
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "\(cb)?code=abc&state=ST")!, state: "ST"), "abc")
     }
 
-    func testCallbackWithTheSlashAfterTheHostIsAccepted() throws {
-        // Production answers with lull://openrouter/?code=… (Next.js adds the slash).
-        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter/?code=c&state=s")!, state: "s"), "c")
-        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=c&state=s")!, state: "s"), "c")
+    func testCallbackWithATrailingSlashIsAccepted() throws {
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "\(cb)/?code=c&state=s")!, state: "s"), "c")
+    }
+
+    func testTheOldAppSchemeCallbackIsRefused() {
+        for s in ["lull://openrouter?code=abc&state=ST", "lull://openrouter/?code=abc&state=ST"] {
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) { XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s) }
+        }
+    }
+
+    func testOnlyHttpsLullFamilyAndTheCallbackPathAreAccepted() {
+        for s in ["http://lull.family/openrouter/callback?code=abc&state=ST",          // not https
+                  "https://evil.example/openrouter/callback?code=abc&state=ST",       // another host
+                  "https://lull.family.evil.example/openrouter/callback?code=abc&state=ST",
+                  "https://sub.lull.family/openrouter/callback?code=abc&state=ST",
+                  "https://lull.family/openrouter/callbackx?code=abc&state=ST",       // another path
+                  "https://lull.family/openrouter?code=abc&state=ST",
+                  "https://lull.family/openrouter/callback/extra?code=abc&state=ST",
+                  "https://lull.family:8443/openrouter/callback?code=abc&state=ST",   // another port
+                  "https://user@lull.family/openrouter/callback?code=abc&state=ST"] { // a user part
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) { XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s) }
+        }
+    }
+
+    func testAnEncodedSlashOrEncodedHostIsNotTheCallbackPath() {
+        for s in ["https://lull.family/openrouter%2Fcallback?code=abc&state=ST", "https://lull.family/openrouter%2fcallback/?code=abc&state=ST",
+                  "https://lull.family/%6Fpenrouter/callback?code=abc&state=ST", "https://lull%2Efamily/openrouter/callback?code=abc&state=ST"] {
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) { XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s) }
+        }
+    }
+
+    func testAnUppercaseHostIsTheSameHost() throws {
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "https://LULL.Family/openrouter/callback?code=abc&state=ST")!, state: "ST"), "abc")
+    }
+
+    func testACodeOnlyInTheFragmentIsDenied() {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)#code=abc&state=ST")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+        }
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)?state=ST#code=abc")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+        }
     }
 
     func testCallbackWithAnotherStateIsRefused() {
-        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc&state=OTHER")!, state: "ST")) {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)?code=abc&state=OTHER")!, state: "ST")) {
             XCTAssertEqual($0 as? OpenRouterConnectError, .badState)
         }
-        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://openrouter?code=abc")!, state: "ST")) {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)?code=abc")!, state: "ST")) {
             XCTAssertEqual($0 as? OpenRouterConnectError, .badState)
         }
     }
 
     func testCallbackWithoutACodeOrWithAnErrorIsDenied() {
-        for s in ["lull://openrouter?state=ST", "lull://openrouter?error=missing_code&state=ST", "lull://openrouter?code=&state=ST"] {
+        for s in ["\(cb)?state=ST", "\(cb)?error=missing_code&state=ST", "\(cb)?code=&state=ST", "\(cb)?code=abc&error=&state=ST"] {
             XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) {
                 XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s)
             }
         }
     }
 
-    func testCallbackForAnotherHostIsRefused() {
-        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "lull://evil?code=abc&state=ST")!, state: "ST")) {
-            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+    func testCallbackWithARepeatedCodeStateOrErrorIsDenied() {
+        for s in ["\(cb)?code=abc&code=xyz&state=ST", "\(cb)?code=abc&state=ST&state=ST", "\(cb)?code=abc&state=OTHER&state=ST",
+                  "\(cb)?code=abc&state=ST&error=x&error=y"] {
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) {
+                XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s)
+            }
         }
     }
 
@@ -152,7 +195,7 @@ import SwiftData
     }
 
     func testADeniedSignInDoesNotExchange() async {
-        let c = connector { _, _ in URL(string: "lull://openrouter?error=missing_code")! }
+        let c = connector { _, _ in URL(string: "https://lull.family/openrouter/callback?error=missing_code")! }
         do { _ = try await c.connect(); XCTFail() } catch { XCTAssertEqual(error as? OpenRouterConnectError, .denied) }
         XCTAssertTrue(HTTPStub.requests.isEmpty)
     }
@@ -219,7 +262,7 @@ import SwiftData
     func testFailuresSayWhatHappenedAndKeepPasteAsAWayOut() async throws {
         let (store, mock) = try makeStore()
         let m = onboarding(store, mock)
-        m.connector = connector { _, _ in URL(string: "lull://openrouter?code=c&state=wrong")! }
+        m.connector = connector { _, _ in URL(string: "https://lull.family/openrouter/callback?code=c&state=wrong")! }
         var ok = await m.connectOpenRouter()
         XCTAssertFalse(ok)
         XCTAssertNotNil(m.error); XCTAssertEqual(m.step, .key)

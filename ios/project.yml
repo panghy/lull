@@ -61,6 +61,8 @@ targets:
       properties:
         aps-environment: development
         com.apple.developer.applesignin: [Default]
+        # the OpenRouter sign-in's https callback (lull.family serves the apple-app-site-association)
+        com.apple.developer.associated-domains: ["webcredentials:lull.family", "applinks:lull.family"]
   LullTests:
     type: bundle.unit-test
     platform: iOS

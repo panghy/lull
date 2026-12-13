@@ -77,7 +77,7 @@ final class AppEnvironment {
         if isMock {
             var c = OpenRouterConnector(webAuth: { url, _ in
                 let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
-                return URL(string: "lull://openrouter?code=mock&state=\(state)")!
+                return URL(string: "https://lull.family/openrouter/callback?code=mock&state=\(state)")!
             })
             c.exchangeOverride = { _, _ in "sk-or-mock-connected" }
             connector = c

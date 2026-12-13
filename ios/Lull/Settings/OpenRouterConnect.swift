@@ -31,20 +31,22 @@ extension OpenRouterConnectError {
 /// "Connect with OpenRouter": OpenRouter's OAuth PKCE flow (https://openrouter.ai/docs/guides/overview/auth/oauth).
 ///
 /// 1. The app opens `openrouter.ai/auth?callback_url=https://lull.family/openrouter/callback&code_challenge=…` in a sign-in
-///    sheet. OpenRouter documents https and localhost callbacks, so the callback is an https page on Lull's server that
-///    redirects to `lull://openrouter?code=…`, which the sheet hands back to the app.
+///    sheet. OpenRouter sends the browser back to that https URL; lull.family's apple-app-site-association names it (applinks,
+///    webcredentials), so the sheet itself hands it back to the app (`ASWebAuthenticationSession`'s https callback). Only that
+///    in-sheet callback completes a sign-in: the app does not handle the URL as a universal link anywhere else.
 /// 2. The app swaps the code and the verifier for a key at `POST openrouter.ai/api/v1/auth/keys`.
 /// 3. The caller sends the key to Lull's server (`PUT /api/settings/key`). It is never stored on the phone.
 struct OpenRouterConnector {
     static let callbackURL = "https://lull.family/openrouter/callback"
-    static let appScheme = "lull"
-    static let appHost = "openrouter"
+    /// Where the sign-in sheet hands the callback back: an https host and path (associated domains), not a URL scheme.
+    struct Callback: Equatable, Sendable { var host: String; var path: String }
+    static let callback = Callback(host: "lull.family", path: "/openrouter/callback")
     static let exchangeURL = URL(string: "https://openrouter.ai/api/v1/auth/keys")!
 
     /// Ephemeral: nothing of the exchange, the key included, is written to disk by URLSession.
     var session: URLSession = URLSession(configuration: .ephemeral)
-    /// Shows the sign-in sheet for the URL and returns the URL the sheet was sent back to (scheme `lull`).
-    var webAuth: (_ url: URL, _ callbackScheme: String) async throws -> URL
+    /// Shows the sign-in sheet for the URL and returns the URL the sheet was sent back to (the https callback).
+    var webAuth: (_ url: URL, _ callback: Callback) async throws -> URL
     /// Replaces the exchange with OpenRouter. For the mock build, where there is no OpenRouter.
     var exchangeOverride: ((_ code: String, _ verifier: String) async throws -> String)?
 
@@ -78,13 +80,19 @@ struct OpenRouterConnector {
         return c.url!
     }
 
-    /// The code in the callback. A callback for another host, with an error, or without a code is `denied`; a `state` that is
-    /// not this sign-in's is `badState`.
+    /// The code in the callback, from its query (never its fragment). Only `https://lull.family/openrouter/callback` as written (a
+    /// trailing slash allowed, the host in any case; no percent-encoding, no port, no user) is ours: anything else, an error, a missing or empty code, or a `code`, `state` or `error` given twice is `denied`; a `state`
+    /// that is not this sign-in's is `badState`.
     static func code(from url: URL, state: String) throws -> String {
-        guard url.scheme == appScheme, url.host == appHost,
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { throw OpenRouterConnectError.denied }
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              // compared as written (percent-encoded), so /openrouter%2Fcallback or lull%2Efamily is not taken for the real thing
+              c.scheme?.lowercased() == "https", c.encodedHost?.lowercased() == callback.host, c.port == nil,
+              c.percentEncodedUser == nil, c.percentEncodedPassword == nil,
+              c.percentEncodedPath == callback.path || c.percentEncodedPath == callback.path + "/" else { throw OpenRouterConnectError.denied }
+        let items = c.queryItems ?? []
+        for name in ["code", "state", "error"] where items.filter({ $0.name == name }).count > 1 { throw OpenRouterConnectError.denied }
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        guard value("error") == nil, let code = value("code"), !code.isEmpty else { throw OpenRouterConnectError.denied }
+        guard !items.contains(where: { $0.name == "error" }), let code = value("code"), !code.isEmpty else { throw OpenRouterConnectError.denied }
         guard value("state") == state else { throw OpenRouterConnectError.badState }
         return code
     }
@@ -122,7 +130,7 @@ struct OpenRouterConnector {
         let verifier = Self.makeVerifier(), state = Self.makeState()
         let callback: URL
         do {
-            callback = try await webAuth(Self.authURL(challenge: Self.challenge(for: verifier), state: state), Self.appScheme)
+            callback = try await webAuth(Self.authURL(challenge: Self.challenge(for: verifier), state: state), Self.callback)
         } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
             throw OpenRouterConnectError.cancelled
         } catch is URLError {
@@ -137,11 +145,11 @@ struct OpenRouterConnector {
     // MARK: The real sign-in sheet
 
     /// ASWebAuthenticationSession, with OpenRouter's sign-in kept between uses (not ephemeral).
-    @MainActor static func systemWebAuth(_ url: URL, _ scheme: String) async throws -> URL {
+    @MainActor static func systemWebAuth(_ url: URL, _ callback: Callback) async throws -> URL {
         let once = ResumeOnce<URL>()
         return try await withCheckedThrowingContinuation { (k: CheckedContinuation<URL, any Error>) in
             once.set(k)
-            let session = ASWebAuthenticationSession(url: url, callback: .customScheme(scheme)) { @Sendable callback, error in
+            let session = ASWebAuthenticationSession(url: url, callback: .https(host: callback.host, path: callback.path)) { @Sendable callback, error in
                 if let callback { once.resume(callback) } else { once.fail(error ?? OpenRouterConnectError.denied) }
                 Task { @MainActor in webAuthKeepAlive = nil } // the sheet is closed: let the session and its presenter go
             }
