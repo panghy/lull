@@ -68,6 +68,9 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
     var source: String = "tap"
     var updatedAt: Date
     var deletedAt: Date?
+    /// A sleep's plan row as it was when the sleep started (or was linked), kept by the server after later plans drop the row. Read
+    /// only: the server's field, never sent in a write.
+    var plannedRow: PlanRow? = nil
 
     var start: Date { get { startAt } set { startAt = newValue } }
     var end: Date? { get { endAt } set { endAt = newValue } }
@@ -83,7 +86,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         self.deletedAt = deleted ? updatedAt : nil
     }
 
-    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt }
+    private enum CodingKeys: String, CodingKey { case id, type, startAt, endAt, payload, source, updatedAt, deletedAt, plannedRow }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -95,6 +98,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "tap"
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? startAt
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
+        plannedRow = try? c.decodeIfPresent(PlanRow.self, forKey: .plannedRow)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -136,7 +140,7 @@ nonisolated struct EventDTO: Codable, Identifiable, Hashable {
     }
 }
 
-struct LadderStep: Codable, Hashable {
+nonisolated struct LadderStep: Codable, Hashable {
     var fromMin: Int
     var toMin: Int?
     var effort: String
@@ -145,7 +149,7 @@ struct LadderStep: Codable, Hashable {
     var then: String
 }
 
-struct Gradient: Codable, Hashable {
+nonisolated struct Gradient: Codable, Hashable {
     var cueFrom: Date?
     var idealDown: Date?
     var mustDownBy: Date?
@@ -179,13 +183,13 @@ struct Gradient: Codable, Hashable {
     }
 }
 
-enum PlanKind {
+nonisolated enum PlanKind {
     static let nap = "nap", bedtime = "bedtime", dreamFeed = "dream_feed"
     /// A predicted milk feed (day or night).
     static let feed = "feed"
 }
 
-struct PlanRow: Codable, Identifiable, Hashable {
+nonisolated struct PlanRow: Codable, Identifiable, Hashable {
     var id: String
     var kind: String
     var earliest: Date
@@ -220,7 +224,7 @@ struct PlanRow: Codable, Identifiable, Hashable {
 }
 
 /// `volumeMl` of a plan row: `{ min, max }` in millilitres.
-struct VolumeRange: Codable, Hashable {
+nonisolated struct VolumeRange: Codable, Hashable {
     var min: Double
     var max: Double
 
@@ -236,7 +240,7 @@ struct VolumeRange: Codable, Hashable {
     private enum CodingKeys: String, CodingKey { case min, max }
 }
 
-extension PlanRow {
+nonisolated extension PlanRow {
     /// The times and the kind must be there. Every other field is optional and read leniently: a field with an
     /// unexpected shape is dropped, not an error, so one odd field never loses a whole update.
     init(from decoder: Decoder) throws {

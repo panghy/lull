@@ -52,6 +52,30 @@ import SwiftUI
         XCTAssertNil(d.why)
     }
 
+    // MARK: The plan row it was planned with (the event's plannedRow)
+
+    func testAPastNapKeepsThePlanItWasPlannedWithAfterThePlanDropsIt() throws {
+        var s2 = sleep("s2", t(11, 4), t(12, 38))
+        s2.plannedRow = plan().rows[0]
+        // the plan in force now has moved on: no row for this nap
+        let later = PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(13))
+        let d = try XCTUnwrap(PadNapDetail(sleep: s2, events: [s2], plan: later, isNight: false, calendar: cal))
+        XCTAssertEqual(d.lines.map(\.label), ["Planned", "Actual", "Fell asleep", "Woke up"])
+        XCTAssertEqual(d.lines[0].value, "11:00 AM – 12:30 PM · 1 h 30 min")
+        XCTAssertEqual(d.lines[2].value, "4 min after the plan, in the window (10:45 – 11:10 AM)")
+        XCTAssertEqual(d.why, "Nap 1 was short (54 min), so a longer middle nap.")
+    }
+
+    func testThePlanItWasPlannedWithWinsOverTodaysRow() throws {
+        // the plan in force still has a row by that name, but shifted since the nap: the card compares with what was planned then
+        var s2 = sleep("s2", t(11, 4), t(12, 38))
+        s2.plannedRow = plan().rows[0]
+        var now = plan(); now.rows[0] = now.rows[0].shifted(by: 3600); now.rows[0].why = "Moved after a long nap."
+        let d = try XCTUnwrap(PadNapDetail(sleep: s2, events: [s2], plan: now, isNight: false, calendar: cal))
+        XCTAssertEqual(d.lines[0].value, "11:00 AM – 12:30 PM · 1 h 30 min")
+        XCTAssertEqual(d.why, "Nap 1 was short (54 min), so a longer middle nap.")
+    }
+
     func testEarlyAndLateAgainstThePlanAndTheWindow() throws {
         let early = sleep("s2", t(10, 40), t(12, 20))
         let d = try XCTUnwrap(PadNapDetail(sleep: early, events: [early], plan: plan(), isNight: false, calendar: cal))

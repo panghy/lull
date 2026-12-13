@@ -20,6 +20,8 @@ final class CachedEvent {
     /// The baby this event belongs to. "" for a row cached before there were several babies (or before the baby is
     /// known): it is given the account's first baby as soon as the app knows it.
     var babyId: String = ""
+    /// A sleep's plan row as it was planned (`EventDTO.plannedRow`), as JSON. Nil for rows cached before this field existed.
+    var plannedRowData: Data? = nil
 
     init(_ e: EventDTO, localOnly: Bool = false, babyId: String = "") {
         self.babyId = babyId
@@ -27,12 +29,15 @@ final class CachedEvent {
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
         self.localOnly = localOnly
+        plannedRowData = e.plannedRow.flatMap { try? JSONEncoder().encode($0) }
     }
 
     func apply(_ e: EventDTO) {
         type = e.type; start = e.start; end = e.end
         payloadData = (try? JSONEncoder().encode(e.payload)) ?? Data()
         source = e.source; updatedAt = e.updatedAt; tombstone = e.deleted
+        // an edit made on this phone carries no snapshot: keep the server's
+        if let r = e.plannedRow { plannedRowData = try? JSONEncoder().encode(r) }
     }
 
     var dto: EventDTO {
@@ -40,6 +45,7 @@ final class CachedEvent {
         let p = (try? JSONDecoder().decode([String: JSONValue].self, from: payloadData)) ?? [:]
         var e = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: updatedAt)
         e.deletedAt = tombstone ? updatedAt : nil
+        e.plannedRow = plannedRowData.flatMap { try? JSONDecoder().decode(PlanRow.self, from: $0) }
         return e
     }
 }

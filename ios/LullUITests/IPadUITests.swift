@@ -120,7 +120,11 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(pop.waitForExistence(timeout: 5))
         XCTAssertEqual(pop.frame.width, 500, accuracy: 24, "500 wide")
         XCTAssertTrue(app.staticTexts["Nap 1"].exists, "the day's first nap")
-        XCTAssertFalse(app.staticTexts["Actual"].exists, "the mock's plan has no row for this nap: no Actual line repeating the subtitle")
+        // today's plan has dropped this nap's row; the nap keeps the row it was planned with (plannedRow), so it is compared with it
+        let planned = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Planned'")).firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout: 3), "Planned, from the row it was planned with")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Actual'")).firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Fell asleep'")).firstMatch.exists)
         XCTAssertTrue(app.buttons["padNap.ask"].waitForExistence(timeout: 3))
         tap(app, "padNap.edit")
         XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5))
