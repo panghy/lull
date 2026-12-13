@@ -250,7 +250,7 @@ The server adds `babyId`, `memberId`, `rev` (the monotonic revision integer used
 | `status` | `kind`: `teething`, `sick`, `travel`, `regression`. Required. `details`: an object. |
 
 **Push.** `POST /api/events` with `{ "events": [ … ] }`, 1 to 500 events. The answer is
-`{ "results": [ … ] }`, one result per event in the same order:
+`{ "results": [ … ], "update": …, "replanPending": true | false }`, one result per event in the same order:
 
 | `status` | Meaning |
 |---|---|
@@ -524,7 +524,7 @@ and inside a chat turn.
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
 | `rows[].gradient` | The app's headline shows the next sleep at `idealDown`, or at `likely` when the row has none; the model is told to say that same time, in the prompt and in the result of the call that sets it. The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
-| `plan.logRev` | Non-negative integer (`0` on older rows): the highest `event.rev` for this baby (including edits and deletions) that the planner turn saw when it prepared (plus any events written by the model in that same chat turn). Clock-only night updates preserve the previous `logRev`. |
+| `plan.logRev` | Non-negative integer (`0` on older rows): the highest `event.rev` for this baby (including edits and deletions) that the planner turn saw when it prepared (read before loading events, plus any events written by the model in that same chat turn). When a planner turn keeps the plan unchanged (for example, a diaper or cue), it advances the in-force plan's `logRev` in place. Clock-only night updates preserve the previous `logRev`. |
 | `plan.night` | The night: `{ "sleepEventId", "startedAt", "endedAt"? }` or `null`. Always present. The night is open while it has no `endedAt`: the app shows its night view exactly then. See "The night" below. |
 | `statusLine` | The model's one line for the Home status card. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |

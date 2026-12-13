@@ -79,6 +79,7 @@ describe("POST /api/events", () => {
       ],
       // No key yet: there is no plan to send.
       update: { activeStatuses: [] },
+      replanPending: false,
     });
     expect(await countRows(ctx.db)).toMatchObject({ event: 2 });
   });

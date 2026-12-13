@@ -417,8 +417,8 @@ function triggerLine(
 interface ActiveEventTurn {
   /** Live event ids that triggered this turn (created or updated). */
   triggerIds: Set<string>;
-  /** Subset of `triggerIds` that were newly created (not already in a prior plan). */
-  createdIds: Set<string>;
+  /** Subset of `triggerIds` that were newly created (not already in a prior plan), mapped to their rev. */
+  createdRevs: Map<string, number>;
   /** All event ids (cleared pending + live triggers) that would be re-queued if this turn cancels. */
   candidateIds: Set<string>;
   /** True when `claimCall` cleared an empty-ids `pending_since` that must be restored on cancel. */
@@ -434,14 +434,14 @@ const activeEventTurns = new Map<string, Set<ActiveEventTurn>>();
 async function withActiveEventTurn<T>(
   babyId: string,
   triggerIds: string[],
-  createdIds: string[],
+  createdRevs: Map<string, number>,
   cleared: { pendingIds: string[]; pendingSince: Date | null },
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<{ value: T; aborted: boolean; skippedDeletedIds: string[] }> {
   const controller = new AbortController();
   const entry: ActiveEventTurn = {
     triggerIds: new Set(triggerIds),
-    createdIds: new Set(createdIds),
+    createdRevs,
     candidateIds: new Set([...cleared.pendingIds, ...triggerIds]),
     hasEmptyPendingSince: cleared.pendingIds.length === 0 && cleared.pendingSince !== null,
     skippedDeletedIds: new Set(),
@@ -634,11 +634,14 @@ export interface PlanAfterEventsOutcome {
   cancelledInFlight: boolean;
   /** True when the aborted turn still has surviving events that will be re-queued on cancel. */
   hasSurvivingOnCancel: boolean;
+  /** Revision pairs for each newly created event whose delete aborted an in-flight turn. */
+  cancelledPairs: Array<{ createdRev: number; deleteRev: number }>;
 }
 
 const NO_IN_FLIGHT_CANCEL: PlanAfterEventsOutcome = {
   cancelledInFlight: false,
   hasSurvivingOnCancel: false,
+  cancelledPairs: [],
 };
 
 /**
@@ -665,6 +668,7 @@ export async function planAfterEvents(
   const cancelledNewIds = new Set<string>();
   let cancelledInFlight = false;
   let hasSurvivingOnCancel = false;
+  const cancelledPairs: Array<{ createdRev: number; deleteRev: number }> = [];
   if (deletedChanges.length > 0) {
     const deletedIdSet = new Set(deletedChanges.map((change) => change.event.id));
     const running = activeEventTurns.get(babyId);
@@ -675,9 +679,11 @@ export async function planAfterEvents(
         for (const change of deletedChanges) {
           if (!active.triggerIds.has(change.event.id)) continue;
           hit = true;
-          if (active.createdIds.has(change.event.id)) {
+          const createdRev = active.createdRevs.get(change.event.id);
+          if (createdRev !== undefined) {
             cancelledNewIds.add(change.event.id);
             active.skippedDeletedIds.add(change.event.id);
+            cancelledPairs.push({ createdRev, deleteRev: change.event.rev });
             cancelledNew = true;
           }
         }
@@ -714,7 +720,7 @@ export async function planAfterEvents(
   const effective = changes.filter(
     (change) => !(change.change === "deleted" && cancelledNewIds.has(change.event.id)),
   );
-  if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel };
+  if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel, cancelledPairs };
 
   // A new sleep state or an answer makes the open decision card stale.
   if (effective.some((change) => change.event.type === "sleep" || change.event.type === "decision")) {
@@ -728,9 +734,11 @@ export async function planAfterEvents(
   const liveTriggerIds = effective
     .filter((change) => change.change !== "deleted")
     .map((change) => change.event.id);
-  const createdTriggerIds = effective
-    .filter((change) => change.change === "created")
-    .map((change) => change.event.id);
+  const createdTriggerRevs = new Map(
+    effective
+      .filter((change) => change.change === "created")
+      .map((change) => [change.event.id, change.event.rev] as const),
+  );
   // Claim first (atomically capturing any cleared pending batch), then read the plan and log.
   const at = now();
   const claim = await claimCall(db, babyId, at, false);
@@ -749,7 +757,7 @@ export async function planAfterEvents(
   const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
   let abortedBeforeTurn = false;
   const activeResult = await withLease(babyId, true, () =>
-    withActiveEventTurn(babyId, liveTriggerIds, createdTriggerIds, clearedPending, async (signal) => {
+    withActiveEventTurn(babyId, liveTriggerIds, createdTriggerRevs, clearedPending, async (signal) => {
       const prepared = await prepareClaimed(familyId, babyId, deviceId, claimedEventIds, at);
       if (!prepared) return null;
       if (signal.aborted) {
@@ -855,17 +863,19 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
         : [];
     const changes = [...liveChanges, ...deletedChanges];
     liveTriggerIds = liveChanges.map((change) => change.event.id);
-    const createdTriggerIds = liveChanges
-      .filter(
-        (change) =>
-          previousLastCallMs === null || change.event.createdAt.getTime() >= previousLastCallMs,
-      )
-      .map((change) => change.event.id);
+    const createdTriggerRevs = new Map(
+      liveChanges
+        .filter(
+          (change) =>
+            previousLastCallMs === null || change.event.createdAt.getTime() >= previousLastCallMs,
+        )
+        .map((change) => [change.event.id, change.event.rev] as const),
+    );
     if (changes.length > 0) {
       const result = await withActiveEventTurn(
         resolvedBabyId,
         liveTriggerIds,
-        createdTriggerIds,
+        createdTriggerRevs,
         clearedPending,
         async (signal) => {
           if (signal.aborted) {
@@ -960,12 +970,16 @@ export async function planAfterEventChange(
   // 3. the aborted turn had already committed a plan that saw the undone event (`beforeRev`)
   //    before this delete (`afterRev`), so `scheduleLateUndoReplan` will queue a follow-up.
   const state = await readState(getDeps().db, babyId);
+  const planLogRev = update.plan?.logRev;
   const sawUndoneEvent =
-    options.beforeRev != null &&
-    options.afterRev !== undefined &&
-    update.plan !== undefined &&
-    update.plan.logRev >= options.beforeRev &&
-    update.plan.logRev < options.afterRev;
+    planLogRev !== undefined &&
+    ((options.beforeRev != null &&
+      options.afterRev !== undefined &&
+      planLogRev >= options.beforeRev &&
+      planLogRev < options.afterRev) ||
+      outcome.cancelledPairs.some(
+        ({ createdRev, deleteRev }) => planLogRev >= createdRev && planLogRev < deleteRev,
+      ));
   const replanPending =
     Boolean(state?.pendingSince) || outcome.hasSurvivingOnCancel || sawUndoneEvent;
   if (!replanPending && update.replanAt !== undefined) {

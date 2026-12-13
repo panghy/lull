@@ -58,6 +58,14 @@ export async function loadContext(
   const timeZone = familyRow.timeZone;
   const since = new Date(now.getTime() - LOAD_HOURS * 3_600_000);
 
+  // Read max(rev) BEFORE reading events so `logRev` can never overclaim a concurrent write
+  // that committed after the events query ran (at worst it errs on the safe side, never higher).
+  const [latestRev] = await db
+    .select({ rev: event.rev })
+    .from(event)
+    .where(eq(event.babyId, babyRow.id))
+    .orderBy(desc(event.rev))
+    .limit(1);
   const events = await db
     .select()
     .from(event)
@@ -84,12 +92,6 @@ export async function loadContext(
     )
     .orderBy(asc(event.startAt));
   const factRows = await db.select().from(profileFact).where(eq(profileFact.babyId, babyRow.id));
-  const [latestRev] = await db
-    .select({ rev: event.rev })
-    .from(event)
-    .where(eq(event.babyId, babyRow.id))
-    .orderBy(desc(event.rev))
-    .limit(1);
 
   const today = localDate(now, timeZone);
   const age = babyRow.birthDate ? babyAge(babyRow.birthDate, babyRow.dueDate, today) : null;
