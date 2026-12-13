@@ -254,4 +254,265 @@ describe("sleep plannedRow snapshots", () => {
     expect(fetched?.length).toBeGreaterThan(0);
     expect(fetched!.every((e) => !("plannedRow" in e))).toBe(true);
   });
+
+  it("never overclaims concurrent writes when snapshotLinkedSleepRows bumps family.rev during save", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+
+    // 10:15: initial plan with nap-2 put-down zone (rev 1, logRev 1).
+    ctx.setNow(utc("10:15"));
+    const morning = event("sleep", at("08:30"), { location: "crib" }, at("09:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          cueFrom: at("12:10"),
+          idealDown: at("12:30"),
+          mustDownBy: at("12:45"),
+        }),
+        reply("Planned."),
+      ),
+    );
+    const init = await push(token, [morning]);
+    expect(init.status).toBe(200);
+    expect(init.body.results[0].event.rev).toBe(1);
+    expect(init.body.update.plan.logRev).toBe(1);
+
+    // 12:35: phone A logs nap2 (rev 2). Between loadContext (logRev 2) and save, phone B logs a
+    // concurrent event (rev 3). Phone A's save merges the wake zone into nap2.plannedRow (bumping
+    // nap2's DB rev to 4). The saved plan must keep logRev = 2 (< phone B's rev 3), never 4.
+    ctx.setNow(utc("12:35"));
+    const nap2 = event("sleep", at("12:35"), { location: "crib" });
+    const phoneBEvent = event("diaper", at("12:35"), { kind: "wet" });
+    let phoneBRev = 0;
+
+    ctx.openrouter.script({
+      ...calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Nap 2 in progress.", {
+            sleepEventId: nap2.id,
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          canWakeFrom: at("13:15"),
+          shouldWakeBy: at("13:45"),
+          mustWakeBy: at("14:00"),
+        }),
+        reply("Nap 2 started."),
+      ),
+      during: async () => {
+        ctx.setNow("2026-12-08T17:35:02.000Z");
+        const concurrent = await push(token, [phoneBEvent]);
+        expect(concurrent.status).toBe(200);
+        expect(concurrent.body.replanPending).toBe(true);
+        phoneBRev = concurrent.body.results[0].event.rev as number;
+      },
+    });
+
+    const phoneARes = await push(token, [nap2]);
+    expect(phoneARes.status).toBe(200);
+    expect(phoneBRev).toBe(3);
+
+    // Phone A's plan saw up to rev 2 — must stay strictly below phone B's concurrent write (3).
+    expect(phoneARes.body.update.plan.logRev).toBe(2);
+    expect(phoneARes.body.update.plan.logRev).toBeLessThan(phoneBRev);
+    // Phone A's write response returns its own write rev (2), while carrying the enriched snapshot.
+    expect(phoneARes.body.results[0].event.rev).toBe(2);
+    expect(phoneARes.body.results[0].event.plannedRow).toMatchObject({
+      id: "nap-2",
+      gradient: {
+        cueFrom: utc("12:10"),
+        idealDown: utc("12:30"),
+        mustDownBy: utc("12:45"),
+        canWakeFrom: utc("13:15"),
+        shouldWakeBy: utc("13:45"),
+        mustWakeBy: utc("14:00"),
+      },
+    });
+
+    // Incremental sync after phone B's write (rev 3) still delivers nap2's enriched snapshot at DB rev 4.
+    const syncAfter = await request("GET", `/api/sync?since=${phoneBRev}`, { token });
+    expect(syncAfter.status).toBe(200);
+    const syncedNap2 = syncAfter.body.events.find((e: { id: string }) => e.id === nap2.id);
+    expect(syncedNap2).toBeDefined();
+    expect(syncedNap2.rev).toBe(4);
+    expect(syncedNap2.plannedRow).toEqual(phoneARes.body.results[0].event.plannedRow);
+
+    // Once the follow-up re-plan for phone B runs, plan.logRev advances past phone B's barrier.
+    ctx.openrouter.script(calls(reply("Diaper noted.")));
+    await ctx.advance(25_000);
+    const afterFollowUp = await request("GET", "/api/plan", { token });
+    expect(afterFollowUp.status).toBe(200);
+    expect(afterFollowUp.body.plan.logRev).toBeGreaterThanOrEqual(phoneBRev);
+  });
+
+  it("returns the write's own rev (not the snapshot bump) on POST and PATCH so plans satisfy the app barrier", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+
+    // 10:15: initial plan with nap-2 and nap-3 put-down zones (rev 1, logRev 1).
+    ctx.setNow(utc("10:15"));
+    const morning = event("sleep", at("08:30"), { location: "crib" }, at("09:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          cueFrom: at("12:10"),
+          idealDown: at("12:30"),
+          mustDownBy: at("12:45"),
+        }),
+        gradient("nap-3", {
+          cueFrom: at("15:20"),
+          idealDown: at("15:35"),
+          mustDownBy: at("15:50"),
+        }),
+        reply("Planned."),
+      ),
+    );
+    expect((await push(token, [morning])).status).toBe(200);
+
+    // 1) Synchronous POST of a sleep that gets snapshot-bumped: write rev is 2, DB snapshot rev is 3.
+    //    Response returns rev = 2 (matching plan.logRev = 2) plus the enriched plannedRow.
+    ctx.setNow(utc("12:35"));
+    const nap2 = event("sleep", at("12:35"), { location: "crib" });
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Nap 2 in progress.", {
+            sleepEventId: nap2.id,
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          canWakeFrom: at("13:15"),
+          shouldWakeBy: at("13:45"),
+          mustWakeBy: at("14:00"),
+        }),
+        gradient("nap-3", {
+          cueFrom: at("15:20"),
+          idealDown: at("15:35"),
+          mustDownBy: at("15:50"),
+        }),
+        reply("Nap 2 started."),
+      ),
+    );
+    const posted = await push(token, [nap2]);
+    expect(posted.status).toBe(200);
+    expect(posted.body.replanPending).toBe(false);
+    expect(posted.body.results[0].event.rev).toBe(2);
+    expect(posted.body.update.plan.logRev).toBe(2);
+    expect(posted.body.update.plan.logRev).toBeGreaterThanOrEqual(
+      posted.body.results[0].event.rev,
+    );
+    expect(posted.body.results[0].event.plannedRow.gradient).toMatchObject({
+      cueFrom: utc("12:10"),
+      canWakeFrom: utc("13:15"),
+      mustWakeBy: utc("14:00"),
+    });
+
+    // 2) PATCH on the open sleep that causes a new snapshot bump (updated wake zone):
+    //    write rev is 4 (DB snapshot bump is 5). Response returns rev = 4 and plan.logRev = 4.
+    ctx.setNow(utc("12:40"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Nap 2 in progress.", {
+            sleepEventId: nap2.id,
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-2", {
+          canWakeFrom: at("13:20"),
+          shouldWakeBy: at("13:50"),
+          mustWakeBy: at("14:05"),
+        }),
+        gradient("nap-3", {
+          cueFrom: at("15:20"),
+          idealDown: at("15:35"),
+          mustDownBy: at("15:50"),
+        }),
+        reply("Adjusted start time."),
+      ),
+    );
+    const patched = await request("PATCH", `/api/events/${nap2.id}`, {
+      token,
+      body: { startAt: at("12:38") },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.replanPending).toBe(false);
+    expect(patched.body.event.rev).toBe(4);
+    expect(patched.body.update.plan.logRev).toBe(4);
+    expect(patched.body.update.plan.logRev).toBeGreaterThanOrEqual(patched.body.event.rev);
+    expect(patched.body.event.plannedRow.gradient).toMatchObject({
+      cueFrom: utc("12:10"),
+      canWakeFrom: utc("13:20"),
+      mustWakeBy: utc("14:05"),
+    });
+
+    // 3) Debounced POST of a sleep followed by a later plan that snapshot-bumps it:
+    //    POST answers with the write's rev, and the following plan satisfies that barrier.
+    ctx.setNow(utc("13:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-3", {
+          cueFrom: at("15:20"),
+          idealDown: at("15:35"),
+          mustDownBy: at("15:50"),
+        }),
+        reply("Awake."),
+      ),
+    );
+    await request("PATCH", `/api/events/${nap2.id}`, { token, body: { endAt: at("13:45") } });
+
+    // Start debounce window with a diaper at 15:35, then POST nap3 5 s later.
+    ctx.setNow(utc("15:35"));
+    ctx.openrouter.script(calls(reply("Diaper noted.")));
+    expect((await push(token, [event("diaper", at("15:34"), { kind: "wet" })])).status).toBe(200);
+
+    ctx.setNow("2026-12-08T20:35:05.000Z");
+    const nap3 = event("sleep", "2026-12-08T15:35:05-05:00", { location: "crib" });
+    const debounced = await push(token, [nap3]);
+    expect(debounced.status).toBe(200);
+    expect(debounced.body.replanPending).toBe(true);
+    const nap3WriteRev = debounced.body.results[0].event.rev as number;
+
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Nap 3 in progress.", {
+            sleepEventId: nap3.id,
+          }),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        gradient("nap-3", {
+          canWakeFrom: at("16:15"),
+          shouldWakeBy: at("16:35"),
+          mustWakeBy: at("16:45"),
+        }),
+        reply("Nap 3 started."),
+      ),
+    );
+    await ctx.advance(25_000);
+    const afterDebounced = await request("GET", "/api/plan", { token });
+    expect(afterDebounced.status).toBe(200);
+    // Plan saw up to nap3WriteRev (not the snapshot bump nap3WriteRev + 1) and satisfies the barrier.
+    expect(afterDebounced.body.plan.logRev).toBe(nap3WriteRev);
+    expect(afterDebounced.body.plan.logRev).toBeGreaterThanOrEqual(nap3WriteRev);
+  });
 });
