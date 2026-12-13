@@ -97,6 +97,8 @@ struct TimeSelector: View {
     var earliest: Date?
     /// Accessibility id prefix: `<id>.readout`, `<id>.minus5`, `<id>.minus1`, `<id>.now`, `<id>.plus1`, `<id>.plus5`, `<id>.hint`.
     var id: String = "time"
+    /// One row (−5 −1 the time +1 +5) under a small label line with Now: for the short cards (Stirring, Asleep, Awake, Back asleep).
+    var compact = false
 
     @State private var limitAt: Date?
     @State private var wheelOpen = false
@@ -125,6 +127,7 @@ struct TimeSelector: View {
         // Redrawn every 30 s, so the hint and the + buttons follow the clock in a sheet that stays open.
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let s = selection(at: now())
+            if compact { compactBody(s) } else {
             VStack(spacing: 10) {
                 Button { wheelValue = min(date, now()); wheelOpen = true } label: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -169,8 +172,52 @@ struct TimeSelector: View {
                     NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
                 }
             }
+            }
         }
         .sheet(isPresented: $wheelOpen) { wheelSheet }
+    }
+
+    /// The compact layout: "Fell asleep · 5 min ago   Now" over [−5][−1][ 2:05 AM ][+1][+5]; the time opens the wheel.
+    @ViewBuilder private func compactBody(_ s: TimeSelection) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+                Text("· \(s.hint)").font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
+                    .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
+                Spacer(minLength: 4)
+                if s.canAdd {
+                    Button("Now") { var x = selection(at: now()); x.setNow(); apply(x) }
+                        .font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("\(id).now")
+                }
+            }
+            HStack(spacing: 6) {
+                NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }.frame(width: 52)
+                NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }.frame(width: 52)
+                Button { wheelValue = min(date, now()); wheelOpen = true } label: {
+                    HStack(spacing: 4) {
+                        if let day = s.dayLabel { Text(day).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.sun) }
+                        Text(s.readout).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
+                            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
+                .accessibilityHint("Opens a wheel to pick a time. Swipe up or down to change it by a minute.")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: _ = nudge(1)
+                    case .decrement: _ = nudge(-1)
+                    @unknown default: break
+                    }
+                }
+                .accessibilityIdentifier("\(id).open")
+                NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }.frame(width: 52)
+                NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }.frame(width: 52)
+            }
+        }
     }
 
     /// One step. False when nothing moved, which stops a held button.

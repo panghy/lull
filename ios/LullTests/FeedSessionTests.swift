@@ -409,6 +409,16 @@ import SwiftData
         XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(-minutes(60)), sleepStart: nil, now: now), now.addingTimeInterval(-minutes(60)))
     }
 
+    func testAStirIsHeldBeforeTheSleepsEndWhenTheWakeIsLoggedMeanwhile() throws {
+        let now = clockNow!, start = now.addingTimeInterval(-minutes(40)), end = now.addingTimeInterval(-minutes(10))
+        XCTAssertEqual(StirTime.clamp(now, sleepStart: start, sleepEnd: end, now: now), end, "another phone logged the wake: not after it")
+        XCTAssertEqual(StirTime.clamp(now.addingTimeInterval(-minutes(20)), sleepStart: start, sleepEnd: end, now: now), now.addingTimeInterval(-minutes(20)))
+        let (store, _, _) = try makeStore()
+        let sleep = store.logSleep(start: start, end: nil, location: "crib")
+        var woke = store.event(id: sleep.id)!; woke.end = end; store.update(woke)   // the wake, from the other phone
+        XCTAssertEqual(store.logStir(sleepID: sleep.id, at: now).start, end)
+    }
+
     func testAStirLogsAtThePickedPastTimeWithinTheSleep() throws {
         let (store, _, _) = try makeStore()
         let sleep = store.logSleep(start: clockNow.addingTimeInterval(-minutes(40)), end: nil, location: "crib")

@@ -53,10 +53,11 @@ enum StirDetail: String, CaseIterable, Identifiable {
     static func question(_ b: BabyRef) -> String { b.pronoun == .they ? "What are they doing?" : "What is \(b.subject) doing?" }
 }
 
-/// When a stir happened: from the sleep's start to now (a parent can log one from 10 minutes ago, not before he fell asleep).
+/// When a stir happened: from the sleep's start to now, or to its end when the wake was logged meanwhile (on another phone, while the
+/// card was open). A parent can log one from 10 minutes ago, not before he fell asleep.
 enum StirTime {
-    static func clamp(_ t: Date, sleepStart: Date?, now: Date) -> Date {
-        let capped = min(t, now)
+    static func clamp(_ t: Date, sleepStart: Date?, sleepEnd: Date? = nil, now: Date) -> Date {
+        let capped = min(t, min(sleepEnd ?? now, now))
         guard let s = sleepStart else { return capped }
         return max(capped, min(s, now))
     }
@@ -78,35 +79,25 @@ struct StirDetailsSheet: View {
     }
 
     private var sleepStart: Date? { sleepID.flatMap { store.event(id: $0)?.start } }
+    private var sleepEnd: Date? { sleepID.flatMap { store.event(id: $0)?.end } }
+    /// The latest the time can go: now, or the wake if another phone logged it while the card is open.
+    private var latest: Date { min(sleepEnd ?? store.now, store.now) }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    TimeSelector(label: "When", date: $at, now: { store.now }, earliest: sleepStart, id: "start")
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(StirDetail.question(store.ref)).font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text)
-                            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("stir.question")
-                        Text("Pick any. Nothing is logged until you tap Log.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
-                    }
-                    FlowRow(spacing: 10) {
-                        ForEach(StirDetail.allCases) { d in chip(d) }
-                    }
+        ActionCard(kind: "stir", eyebrow: ActionCard<EmptyView>.eyebrow("Stirring", at, calendar: store.calendar),
+                   title: StirDetail.question(store.ref), titleID: "stir.question",
+                   actionTitle: "Log stirring", actionID: "stir.log",
+                   onAction: {
+                       store.logStir(sleepID: sleepID, details: Array(picked), at: StirTime.clamp(at, sleepStart: sleepStart, sleepEnd: sleepEnd, now: store.now))
+                       dismiss()
+                   }) {
+            VStack(alignment: .leading, spacing: 12) {
+                TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start", compact: true)
+                FlowRow(spacing: 8) {
+                    ForEach(StirDetail.allCases) { d in chip(d) }
                 }
-                .padding(20)
             }
-            .safeAreaBar(edge: .bottom) {
-                BigAction(title: "Log stirring", tint: Theme.lavender, id: "stir.log") {
-                    Haptics.ok()
-                    store.logStir(sleepID: sleepID, details: Array(picked), at: StirTime.clamp(at, sleepStart: sleepStart, now: store.now))
-                    dismiss()
-                }
-                .padding(.horizontal, 20).padding(.bottom, 12)
-            }
-            .navigationTitle("Stirring").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("stir.cancel") } }
         }
-        .presentationDetents([.large])
     }
 
     private func chip(_ d: StirDetail) -> some View {
@@ -115,8 +106,8 @@ struct StirDetailsSheet: View {
             Haptics.tap()
             if on { picked.remove(d) } else { picked.insert(d) }
         } label: {
-            Text(d.label).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-                .padding(.horizontal, 16).frame(minHeight: 46)
+            Text(d.label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 14).frame(minHeight: 40)
                 .background(Capsule().fill(on ? Theme.lavender.opacity(0.22) : Theme.card))
                 .overlay(Capsule().stroke(on ? Theme.lavender : Theme.line, lineWidth: on ? 2 : 1))
         }

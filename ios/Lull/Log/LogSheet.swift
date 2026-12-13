@@ -21,17 +21,32 @@ struct LogSheet: View {
     }
 
     var body: some View {
+        Group {
+            if route == .feed {
+                // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
+                FeedEntry(store: store, close: { dismiss() }, at: at)
+            } else {
+                entries
+            }
+        }
+        .onChange(of: route) { _, r in detent = r == .tiles ? .medium : .large }
+    }
+
+    private var entries: some View {
+        entriesStack.presentationDetents([.medium, .large], selection: $detent)
+    }
+
+    private var entriesStack: some View {
         NavigationStack {
             Group {
                 switch route {
                 case .tiles: tiles
-                case .feed: FeedEntry(store: store, close: { dismiss() }, at: at)
+                case .feed: EmptyView()
                 case .sleep: SleepEntry(store: store, close: { dismiss() }, at: at)
                 case .diaper: DiaperEntry(store: store, close: { dismiss() }, at: at)
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .onChange(of: route) { _, r in detent = r == .tiles ? .medium : .large }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if route != .tiles && startRoute == .tiles {
@@ -42,7 +57,6 @@ struct LogSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large], selection: $detent)
     }
 
     private var title: String {
@@ -135,6 +149,9 @@ struct FeedEntry: View {
     @State private var milk: String
     @State private var unfinished = false
     @State private var offered: Int
+    /// A running feed that ended before now: when ("It ended earlier").
+    @State private var endedEarlier = false
+    @State private var ended = Date()
 
     init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
         self.store = store; self.close = close
@@ -148,34 +165,62 @@ struct FeedEntry: View {
     }
 
     var body: some View {
-        ScrollView {
+        let running = kind == .breast ? store.feed : nil
+        ActionCard(kind: "feed", eyebrow: ActionCard<EmptyView>.eyebrow("Feeding", running?.startedAt ?? start, calendar: store.calendar),
+                   title: title(running: running != nil),
+                   actionTitle: action.title, actionTint: action.tint, actionID: action.id, actionEnabled: action.enabled,
+                   onAction: action.run) {
             VStack(spacing: 18) {
-                Picker("", selection: $kind) {
-                    Text("Breast").tag(LogPrefs.FeedKind.breast); Text("Bottle").tag(LogPrefs.FeedKind.bottle)
-                }.pickerStyle(.segmented).accessibilityIdentifier("feedKind")
+                if running == nil {
+                    Picker("", selection: $kind) {
+                        Text("Breast").tag(LogPrefs.FeedKind.breast); Text("Bottle").tag(LogPrefs.FeedKind.bottle)
+                    }.pickerStyle(.segmented).accessibilityIdentifier("feedKind")
+                }
                 if kind == .breast { breast } else { bottle }
             }
-            .padding(20)
         }
-        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func title(running: Bool) -> String {
+        if kind == .bottle { return "Bottle" }
+        if running { return "Feeding now" }
+        return past ? "A past feed" : "Breast feed"
+    }
+
+    /// The pinned main action, for the form on show: Log feed (a bottle, a past feed), Start (the timer, on the suggested side) or Done
+    /// (the running feed). The ids are the ones each had before.
+    private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
+        if kind == .bottle {
+            return ("Log feed", Theme.lavender, "bottle.save", true, {
+                store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : nil, at: min(start, store.now))
+                close()
+            })
+        }
+        if store.feed != nil {
+            return ("Done", Theme.sand, "feed.done", true, { store.finishFeed(at: endedEarlier ? ended : nil); close() })
+        }
+        if past {
+            return ("Log feed", Theme.lavender, "pastSave", end > start, {
+                let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
+                store.prefs.feedKind = .breast; store.prefs.used(.feed)
+                store.log(EventKind.breast, start: start, end: end, payload: ["sides": .array(sides)])
+                close()
+            })
+        }
+        let side = store.suggestedSide ?? "left"
+        return ("Start \(side)", Theme.lavender, "feed.start", true, { store.startFeed(side: side, at: min(start, store.now)) })
     }
 
     // MARK: Breast
 
     @ViewBuilder private var breast: some View {
         if let f = store.feed {
-            RunningFeed(store: store, feed: f, close: close)
+            RunningFeed(store: store, feed: f, endedEarlier: $endedEarlier, ended: $ended)
         } else if past {
             VStack(spacing: 14) {
                 TimeSelector(label: "Started", date: $start, now: { store.now }, id: "pastStart")
                 TimeSelector(label: "Ended", date: $end, now: { store.now }, earliest: start, id: "pastEnd")
                 SegmentRow(options: [("left", "Left"), ("right", "Right"), ("both", "Both")], selection: $pastSide, idPrefix: "pastSide")
-                BigAction(title: "Save", id: "pastSave", enabled: end > start) {
-                    let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
-                    store.prefs.feedKind = .breast; store.prefs.used(.feed)
-                    store.log(EventKind.breast, start: start, end: end, payload: ["sides": .array(sides)])
-                    Haptics.ok(); close()
-                }
                 Button("Timer instead") { past = false }.font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.timerMode")
             }
         } else {
@@ -219,10 +264,6 @@ struct FeedEntry: View {
             Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
                 .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
             if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
-            BigAction(title: "Save", id: "bottle.save") {
-                store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : nil, at: min(start, store.now))
-                Haptics.ok(); close()
-            }
         }
     }
 
@@ -262,9 +303,9 @@ struct MlStepper: View {
 struct RunningFeed: View {
     @Bindable var store: AppStore
     let feed: FeedSession
-    let close: () -> Void
-    @State private var endedEarlier = false
-    @State private var ended = Date()
+    /// "It ended earlier" and when: the card's Done reads them.
+    @Binding var endedEarlier: Bool
+    @Binding var ended: Date
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -283,7 +324,6 @@ struct RunningFeed: View {
                     Button("It ended earlier") { ended = store.now; endedEarlier = true }
                         .font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.endedEarlier")
                 }
-                BigAction(title: "Done", tint: Theme.sand, id: "feed.done") { Haptics.ok(); store.finishFeed(at: endedEarlier ? ended : nil); close() }
             }
         }
     }
@@ -413,22 +453,19 @@ struct AsleepConfirmSheet: View {
     init(store: AppStore) { self.store = store; _confirm = State(initialValue: .asleep(now: store.now, location: store.prefs.lastLocation, lastWake: store.lastWake)) }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
+        ActionCard(kind: "asleep", eyebrow: ActionCard<EmptyView>.eyebrow("Asleep", confirm.start, calendar: store.calendar),
+                   title: SleepCardText.asleepTitle(store.ref),
+                   actionTitle: LogText.asleepButton(store.ref), actionID: "confirm.asleep",
+                   onAction: {
+                       if store.confirm(confirm) != nil { dismiss() }
+                       else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
+                   }) {
+            VStack(alignment: .leading, spacing: 16) {
+                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start", compact: true)
                 LocationChips(location: $confirm.location)
                 if let refused { Text(refused).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("confirm.refused") }
-                Spacer()
-                BigAction(title: LogText.asleepButton(store.ref), id: "confirm.asleep") {
-                    if store.confirm(confirm) != nil { Haptics.ok(); dismiss() }
-                    else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
-                }
             }
-            .padding(20)
-            .navigationTitle("Asleep").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("confirm.cancel") } }
         }
-        .presentationDetents([.fraction(0.62)])
     }
 }
 
@@ -441,16 +478,17 @@ struct AwakeConfirmSheet: View {
     init(store: AppStore, confirm: SleepConfirm) { self.store = store; _confirm = State(initialValue: confirm) }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
-                Spacer()
-                BigAction(title: LogText.awakeButton(store.ref), tint: Theme.sun, id: "confirm.awake") { Haptics.ok(); store.confirm(confirm); dismiss() }
-            }
-            .padding(20)
-            .navigationTitle("Awake").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("confirm.cancel") } }
+        ActionCard(kind: "awake", eyebrow: ActionCard<EmptyView>.eyebrow("Awake", confirm.start, calendar: store.calendar),
+                   title: SleepCardText.awakeTitle(store.ref),
+                   actionTitle: LogText.awakeButton(store.ref), actionTint: Theme.sun, actionID: "confirm.awake",
+                   onAction: { store.confirm(confirm); dismiss() }) {
+            TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start", compact: true)
         }
-        .presentationDetents([.fraction(0.5)])
     }
+}
+
+/// The sleep cards' titles, pronoun-aware.
+enum SleepCardText {
+    static func asleepTitle(_ b: BabyRef) -> String { b.pronoun == .they ? "When did they fall asleep?" : "When did \(b.subject) fall asleep?" }
+    static func awakeTitle(_ b: BabyRef) -> String { b.pronoun == .they ? "When did they wake up?" : "When did \(b.subject) wake up?" }
 }

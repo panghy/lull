@@ -287,7 +287,8 @@ extension AppStore {
         if let sleepID { p["sleepId"] = .string(sleepID) }
         let slugs = StirDetail.slugs(details)
         if !slugs.isEmpty { p["details"] = .array(slugs.map { .string($0) }) }
-        let at = StirTime.clamp(start ?? now, sleepStart: sleepID.flatMap { event(id: $0)?.start }, now: now)
+        let sleep = sleepID.flatMap { event(id: $0) }
+        let at = StirTime.clamp(start ?? now, sleepStart: sleep?.start, sleepEnd: sleep?.end, now: now)
         let e = log(EventKind.stir, start: at, payload: p)
         saved("Stirring saved", [e.id])
         sleepStateChanged()
