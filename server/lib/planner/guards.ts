@@ -146,13 +146,17 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   const napSpans = plannedNaps
     .map((nap) => {
       const rawStart = Date.parse(nap.gradient?.idealDown ?? nap.likely);
+      const inProgress =
+        input.openSleepId !== null && nap.sleepEventId === input.openSleepId;
       // An unstarted overdue nap has not put the baby to sleep yet, so its span does not
       // start in the past (a dueNow feed at now is allowed alongside an overdue nap).
       const start = nap.sleepEventId ? rawStart : Math.max(nowMs, rawStart);
-      // Prefer canWakeFrom ("long enough from here") over shouldWakeBy so a post-nap feed
-      // scheduled after the baby can reasonably wake is not falsely flagged as mid-nap.
-      const endIso =
-        nap.gradient?.canWakeFrom ?? nap.gradient?.shouldWakeBy ?? nap.gradient?.mustWakeBy;
+      // For the nap actually in progress, keep shouldWakeBy so no regular feed lands while the
+      // baby is still asleep and not due to wake; for planned unstarted naps, prefer canWakeFrom
+      // ("long enough from here") so a post-nap feed after canWakeFrom isn't falsely flagged.
+      const endIso = inProgress
+        ? (nap.gradient?.shouldWakeBy ?? nap.gradient?.canWakeFrom ?? nap.gradient?.mustWakeBy)
+        : (nap.gradient?.canWakeFrom ?? nap.gradient?.shouldWakeBy ?? nap.gradient?.mustWakeBy);
       const end = endIso ? Date.parse(endIso) : rawStart + input.reference.napLengthMin[0] * 60_000;
       return { id: nap.id, start, end };
     })

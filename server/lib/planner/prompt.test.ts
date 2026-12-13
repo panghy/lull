@@ -156,6 +156,9 @@ describe("the system prompt", () => {
     expect(prompt).toMatch(/MUST include predicted milk feeds \(kind "feed"\)/);
     expect(prompt).toMatch(/every regular feed from now until tomorrow morning, including expected night feeds/i);
     expect(prompt).toMatch(/optional only when the baby has no feed history/i);
+    expect(prompt).toContain(
+      "Don't add a feed row at the dream feed's time; the dream feed counts as that feed.",
+    );
     expect(TOOL_DESCRIPTIONS.update_plan).not.toContain("when helpful");
     expect(TOOL_DESCRIPTIONS.update_plan).toMatch(/feeds in the last 24 h/i);
   });

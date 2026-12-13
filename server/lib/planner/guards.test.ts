@@ -742,6 +742,28 @@ describe("checkBounds for feed predictions", () => {
       checkBounds(base([napWithWakeZone, feed("feed-mid-nap", iso("12:20"), iso("12:30"), iso("12:40"))])),
     ).toEqual([expect.stringMatching(/feed-mid-nap.*nap-2/i)]);
 
+    // For the nap actually in progress (sleepEventId === openSleepId), keep shouldWakeBy as the
+    // end of the blocking span so no feed lands while the baby is still asleep and not due to wake.
+    const openNapWithWakeZone: PlanRow = { ...napWithWakeZone, sleepEventId: "s-open" };
+    expect(
+      checkBounds({
+        ...base([
+          openNapWithWakeZone,
+          feed("feed-during-open", iso("12:50"), iso("13:00"), iso("13:15")),
+        ]),
+        openSleepId: "s-open",
+      }),
+    ).toEqual([expect.stringMatching(/feed-during-open.*nap-2/i)]);
+    expect(
+      checkBounds({
+        ...base([
+          openNapWithWakeZone,
+          feed("feed-at-should-wake", iso("13:20"), iso("13:30"), iso("13:45")),
+        ]),
+        openSleepId: "s-open",
+      }),
+    ).toEqual([]);
+
     // dream_feed inside a sleep is explicitly allowed.
     expect(
       checkBounds(

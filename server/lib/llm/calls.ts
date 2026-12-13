@@ -29,8 +29,8 @@ export interface CallRecord {
   at: Date;
 }
 
-/** Saves one call. A failure to save is logged and never fails the request. */
-export async function logCall(db: Db, record: CallRecord): Promise<void> {
+/** Saves one call and returns its row id (or null on failure). Never fails the request. */
+export async function logCall(db: Db, record: CallRecord): Promise<string | null> {
   try {
     let costUsd = record.usage?.costUsd ?? null;
     let estimated = false;
@@ -39,26 +39,52 @@ export async function logCall(db: Db, record: CallRecord): Promise<void> {
       costUsd = estimateCostUsd(price, record.usage.promptTokens, record.usage.completionTokens);
       estimated = costUsd !== null;
     }
-    await db.insert(llmCall).values({
-      familyId: record.familyId,
-      memberId: record.memberId,
-      purpose: record.purpose,
-      model: record.model,
-      reasoning: record.reasoning,
-      promptTokens: record.usage?.promptTokens ?? null,
-      completionTokens: record.usage?.completionTokens ?? null,
-      reasoningTokens: record.usage?.reasoningTokens ?? null,
-      costUsd: costUsd === null ? null : costUsd.toFixed(6),
-      estimated,
-      latencyMs: Math.round(record.latencyMs),
-      outcome: record.outcome,
-      generationId: record.generationId,
-      toolCalls: record.toolCalls,
-      validation: record.validation,
-      createdAt: record.at,
-    });
+    const [inserted] = await db
+      .insert(llmCall)
+      .values({
+        familyId: record.familyId,
+        memberId: record.memberId,
+        purpose: record.purpose,
+        model: record.model,
+        reasoning: record.reasoning,
+        promptTokens: record.usage?.promptTokens ?? null,
+        completionTokens: record.usage?.completionTokens ?? null,
+        reasoningTokens: record.usage?.reasoningTokens ?? null,
+        costUsd: costUsd === null ? null : costUsd.toFixed(6),
+        estimated,
+        latencyMs: Math.round(record.latencyMs),
+        outcome: record.outcome,
+        generationId: record.generationId,
+        toolCalls: record.toolCalls,
+        validation: record.validation,
+        createdAt: record.at,
+      })
+      .returning({ id: llmCall.id });
+    return inserted?.id ?? null;
   } catch (error) {
     console.error("a model call could not be logged", error);
+    return null;
+  }
+}
+
+/** Appends a validation detail (for example, dropped feed rows) onto a logged `llm_call`. Never throws. */
+export async function appendCallValidation(
+  db: Db,
+  callId: string | null,
+  detail: string,
+): Promise<void> {
+  if (!callId) return;
+  try {
+    const [row] = await db
+      .select({ validation: llmCall.validation })
+      .from(llmCall)
+      .where(eq(llmCall.id, callId))
+      .limit(1);
+    if (!row) return;
+    const next = !row.validation || row.validation === "ok" ? detail : `${row.validation}; ${detail}`;
+    await db.update(llmCall).set({ validation: next }).where(eq(llmCall.id, callId));
+  } catch (error) {
+    console.error("a model call validation note could not be updated", error);
   }
 }
 

@@ -39,6 +39,7 @@ describe("multi-baby scoping across events, sync, planner, chat, and questions",
   function samplePlan(why: string) {
     return plan([
       row("nap-2", "nap", at("14:00"), at("14:15"), at("14:30"), why),
+      row("feed-1", "feed", at("15:00"), at("15:15"), at("15:30"), why),
       row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), why),
     ]);
   }
