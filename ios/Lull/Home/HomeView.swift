@@ -143,16 +143,8 @@ struct HomeView: View {
         if withZoneBar, let bar = h.zoneBar(now: now, approximate: stale) {
             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
         }
-        if mode.statusBesideButtons {
-            // iPad portrait: the status card beside the buttons
-            HStack(alignment: .top, spacing: 12) {
-                pinnedStatus(h, now: now).frame(maxWidth: .infinity)
-                buttons(h).frame(maxWidth: .infinity)
-            }
-        } else {
-            pinnedStatus(h, now: now)
-            buttons(h)
-        }
+        pinnedStatus(h, now: now)
+        buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
 

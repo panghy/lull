@@ -20,8 +20,6 @@ enum LayoutMode: Equatable {
     var barWidth: Double? { self == .compact ? nil : 500 }
     /// Labels under the icons of the floating bar when there is room (iPad portrait).
     var barShowsLabels: Bool { self == .portrait }
-    /// The status card and the buttons side by side under the ring (iPad portrait); wide has its own column.
-    var statusBesideButtons: Bool { self == .portrait }
     static let railWidth = 92.0
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 420.0

@@ -19,12 +19,9 @@ import SwiftUI
         XCTAssertEqual(PadSettings.width(.wide), 720)
     }
 
-    func testThePortraitBarHasLabelsAndThePortraitStatusSitsBesideTheButtons() {
+    func testOnlyThePortraitBarHasLabels() {
         XCTAssertFalse(LayoutMode.compact.barShowsLabels)
         XCTAssertTrue(LayoutMode.portrait.barShowsLabels)
-        XCTAssertFalse(LayoutMode.compact.statusBesideButtons)
-        XCTAssertTrue(LayoutMode.portrait.statusBesideButtons)
-        XCTAssertFalse(LayoutMode.wide.statusBesideButtons, "wide has its own column")
     }
 
     func testTheKeyboardShortcuts() {

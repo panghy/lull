@@ -169,14 +169,15 @@ final class IPadUITests: XCTestCase {
         XCTAssertLessThanOrEqual(app.buttons["keyCardOpen"].frame.width, 725, "a column at most 720 points wide, not the whole page")
     }
 
-    @MainActor func testPortraitPutsTheStatusBesideTheButtons() throws {
+    @MainActor func testPortraitPutsTheStatusOnItsOwnRowAboveTheButtons() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         let asleep = app.buttons["btn.asleep"], status = app.descendants(matching: .any)["statusCard"].firstMatch
         XCTAssertTrue(asleep.waitForExistence(timeout: 8))
         let headline = app.staticTexts["headline"]
         XCTAssertTrue(headline.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(asleep.frame.minX, headline.frame.minX + 100, "the buttons are to the right of the status")
+        XCTAssertGreaterThan(asleep.frame.minY, headline.frame.maxY - 1, "the buttons are on their own row below the status")
+        XCTAssertLessThan(asleep.frame.minX, headline.frame.minX + 60, "not beside it")
         _ = status
     }
 
