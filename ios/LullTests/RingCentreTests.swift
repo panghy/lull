@@ -18,14 +18,24 @@ import XCTest
     }
     func centre(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil) -> RingCentre {
         let p = p ?? plan()
-        return RingCentre(home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), plan: p, now: now)
+        return RingCentre(home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), plan: p, now: now, calendar: cal)
     }
+    func shows(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil) -> Bool {
+        let p = p ?? plan()
+        return RingCentre.showsZoneBar(home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), plan: p, now: now)
+    }
+    func stir(_ at: Date) -> EventDTO { EventDTO(id: "st", type: EventKind.stir, start: at, end: nil, payload: ["level": "stirring"], updatedAt: at) }
+    func triple(_ c: RingCentre) -> String { "\(c.label) \(c.seconds.map { Int($0 / 60) } ?? -1) \(c.isCountdown)" }
+    override func setUp() { Fmt.use24hOverride = false }
+    override func tearDown() { Fmt.use24hOverride = nil }
     func napped() -> [EventDTO] { [sleep("s1", t(8, 56), t(9, 50)), sleep("s2", t(11, 4), t(12, 38))] }
 
     func testWithinAnHourOfTheNextNapItCountsDown() {
         let c = centre(napped(), now: t(14, 37))
-        XCTAssertEqual(c, RingCentre(label: "Nap in", seconds: 18 * 60, isCountdown: true))
-        XCTAssertEqual(c.spoken, "Nap in 18 min")
+        XCTAssertEqual(triple(c), "Nap in 18 true")
+        // the chip under the number is the window, and VoiceOver reads it with the countdown
+        XCTAssertEqual(c.chip, "ideal 2:55 · down by 3:10")
+        XCTAssertEqual(c.spoken, "Nap in 18 minutes, ideal time 2:55, down by 3:10")
     }
 
     func testWithinAnHourOfBedtimeItCountsDownToBedtime() {
@@ -33,12 +43,14 @@ import XCTest
         let ev = napped() + [sleep("s3", t(14, 55), t(16, 5))]
         let c = centre(ev, now: t(18, 18))
         XCTAssertEqual(c.label, "Bedtime in"); XCTAssertEqual(c.seconds, 42 * 60); XCTAssertTrue(c.isCountdown)
+        XCTAssertEqual(c.chip, "ideal 7:00 · down by 7:20")
     }
 
     func testMoreThanAnHourAwayItShowsTheElapsedTime() {
         let c = centre(napped(), now: t(13, 50))   // 65 minutes before 2:55
         XCTAssertFalse(c.isCountdown)
         XCTAssertEqual(c.label, "Awake for"); XCTAssertEqual(c.seconds, 72 * 60, "since 12:38")
+        XCTAssertNil(c.chip, "no countdown: the usual chip")
         XCTAssertEqual(centre(napped(), now: t(13, 55)).label, "Nap in", "exactly 60 minutes: counting")
     }
 
@@ -51,7 +63,10 @@ import XCTest
 
     func testAsleepItCountsDownToTheShouldWakeTime() {
         let ev = napped() + [sleep("s3", t(14, 55), nil)]
-        XCTAssertEqual(centre(ev, now: t(15, 20)), RingCentre(label: "Wake in", seconds: 25 * 60, isCountdown: true))
+        let c = centre(ev, now: t(15, 20))
+        XCTAssertEqual(triple(c), "Wake in 25 true")
+        XCTAssertEqual(c.chip, "must wake by 4:00")
+        XCTAssertEqual(c.spoken, "Wake in 25 minutes, must wake by 4:00")
         let early = centre(ev, now: t(14, 59))   // 46 minutes to 3:45
         XCTAssertEqual(early.label, "Wake in")
         XCTAssertEqual(centre(ev, now: t(15, 50)).label, "Asleep for", "past should-wake: elapsed again")
@@ -63,7 +78,8 @@ import XCTest
         let mid = centre(ev, now: t(26, 14), plan: p)
         XCTAssertEqual(mid.label, "Asleep for"); XCTAssertFalse(mid.isCountdown)
         let late = centre(ev, now: t(30, 20), plan: p)   // 6:20 AM, should wake 6:50
-        XCTAssertEqual(late, RingCentre(label: "Wake in", seconds: 30 * 60, isCountdown: true))
+        XCTAssertEqual(triple(late), "Wake in 30 true")
+        XCTAssertEqual(late.chip, "must wake by 7:00")
     }
 
     func testWholeMinutesRoundedUpSoItNeverSaysZeroBeforeTheTime() {
@@ -72,11 +88,62 @@ import XCTest
         XCTAssertEqual(centre(napped(), now: t(14, 54, 45)).seconds, 60, "15 s left: 1 min")
     }
 
-    func testWithNoPlanItIsTheElapsedTimeAndStirringIsUnchanged() {
+    func testWithNoPlanItIsTheElapsedTime() {
         let none = centre(napped(), now: t(14, 37), plan: PlanDTO(rows: [], dayStart: t(7, 5), createdAt: t(7)))
         XCTAssertFalse(none.isCountdown); XCTAssertEqual(none.label, "Awake for")
-        let stir = EventDTO(id: "st", type: EventKind.stir, start: t(15, 10), end: nil, updatedAt: t(15, 10))
-        let c = centre(napped() + [sleep("s3", t(14, 55), nil), stir], now: t(15, 20))
-        XCTAssertEqual(c.label, "Stirring at"); XCTAssertFalse(c.isCountdown)
+    }
+
+    // MARK: Stirring is asleep
+
+    func testStirringCountsDownToTheWakeWithinTheHour() {
+        let c = centre(napped() + [sleep("s3", t(14, 55), nil), stir(t(15, 10))], now: t(15, 20))
+        XCTAssertEqual(triple(c), "Wake in 25 true")
+        XCTAssertEqual(c.chip, "must wake by 4:00")
+    }
+
+    func testStirringFarFromAnyEventSaysAsleepForSinceTheSleepBegan() {
+        let p = PlanDTO(rows: [plan().rows[1]], dayStart: t(7, 5), createdAt: t(19))
+        let c = centre([sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil), stir(t(26, 0))], now: t(26, 14), plan: p)
+        XCTAssertEqual(triple(c), "Asleep for 129 false", "never 'Stirring at': the time since 12:05, still counting")
+        XCTAssertNotEqual(HomeModel.make(events: [sleep("n2", t(24, 5), nil), stir(t(26, 0))], plan: p, now: t(26, 14), calendar: cal).centerLabel, "Stirring at")
+    }
+
+    // MARK: The dream feed
+
+    func dreamFeedPlan() -> PlanDTO {
+        let df = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: t(22), likely: t(22, 30), latest: t(23))
+        return PlanDTO(rows: [df, plan().rows[1]], dayStart: t(7, 5), createdAt: t(19))
+    }
+
+    func testAsleepTheDreamFeedCountsDownWithinTheHour() {
+        let ev = [sleep("n1", t(19, 10), nil)]
+        let c = centre(ev, now: t(22, 10), plan: dreamFeedPlan())
+        XCTAssertEqual(triple(c), "Dream feed in 20 true")
+        XCTAssertEqual(c.spoken, "Dream feed in 20 minutes")
+        XCTAssertEqual(triple(centre(ev + [stir(t(22, 5))], now: t(22, 10), plan: dreamFeedPlan())), "Dream feed in 20 true", "stirring too")
+        XCTAssertEqual(triple(centre(ev, now: t(21, 20), plan: dreamFeedPlan())), "Asleep for 130 false", "70 minutes before it")
+        XCTAssertEqual(centre(ev, now: t(22, 40), plan: dreamFeedPlan()).label, "Asleep for", "once its time has passed")
+    }
+
+    // MARK: The zone bar shows only within the hour
+
+    func testTheZoneBarShowsOnlyWhenItsEventIsWithinTheHour() {
+        XCTAssertFalse(shows(napped(), now: t(13, 50)), "65 minutes before the ideal 2:55")
+        XCTAssertTrue(shows(napped(), now: t(13, 55)), "60 minutes")
+        XCTAssertTrue(shows(napped(), now: t(15, 2)), "past the ideal time, still in the window")
+        let asleep = napped() + [sleep("s3", t(14, 55), nil)]
+        XCTAssertTrue(shows(asleep, now: t(14, 59)), "46 minutes before should-wake")
+        XCTAssertTrue(shows(asleep + [stir(t(15, 10))], now: t(15, 20)), "stirring before the wake")
+        let p = PlanDTO(rows: [plan().rows[1]], dayStart: t(7, 5), createdAt: t(19))
+        XCTAssertFalse(shows([sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)], now: t(26, 14), plan: p), "the middle of the night")
+        XCTAssertTrue(shows([sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)], now: t(30, 20), plan: p), "its last hour")
+    }
+
+    func testHomeFitHasNoBarHeightWhenTheBarIsHidden() {
+        XCTAssertEqual(HomeFit.zoneBarHeight(shown: false, measured: 96), 0)
+        XCTAssertEqual(HomeFit.zoneBarHeight(shown: true, measured: 96), 96)
+        let hidden = HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: HomeFit.zoneBarHeight(shown: false, measured: 96), restHeight: 200)
+        let shown = HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: HomeFit.zoneBarHeight(shown: true, measured: 96), restHeight: 200)
+        XCTAssertGreaterThan(hidden.side, shown.side, "the ring gets the bar's room back")
     }
 }

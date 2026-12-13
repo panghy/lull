@@ -103,7 +103,8 @@ import UserNotifications
     // MARK: The status line
 
     func testAsleepInANapHeadlineIsJustTheWakeTime() {
-        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
+        XCTAssertEqual(asleepHome(now: t(11, 20)).headline(now: t(11, 20), calendar: cal), "Wake by 1:10pm.", "75 minutes before should-wake")
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake in 45 min, by 1:10pm.", "within the hour: how long")
     }
 
     func testAwakeHeadlineInTheWindowSaysWhenToPutHimDown() {
@@ -215,13 +216,13 @@ import UserNotifications
         XCTAssertEqual(try XCTUnwrap(h.zoneBar(now: t(11, 50), approximate: true)).title, "Wake window · last plan")
     }
 
-    func testStirringShowsWhenItStirred() {
+    func testStirringIsAsleepForSinceTheSleepBegan() {
         let sleep = EventDTO(id: "s1", type: EventKind.sleep, start: t(11, 4), end: nil, updatedAt: t(11, 4))
         let stir = EventDTO(id: "st", type: EventKind.stir, start: t(11, 46), end: t(11, 46), payload: ["level": "stirring"], updatedAt: t(11, 46))
         let h = HomeModel.make(events: [sleep, stir], plan: plan(), now: t(11, 50), calendar: cal)
         XCTAssertEqual(h.phase, .stirring)
-        XCTAssertEqual(h.centerLabel, "Stirring at")
-        XCTAssertEqual(h.centerValue(now: t(11, 50)), "42 min")
+        XCTAssertEqual(h.centerLabel, "Asleep for", "never 'Stirring at'")
+        XCTAssertEqual(h.centerValue(now: t(11, 50)), "46 min", "since 11:04, still counting")
     }
 
     func testNothingLoggedShowsNoAwakeFor14Hours() {
@@ -416,7 +417,7 @@ import UserNotifications
         // awake, in the nap's window
         XCTAssertEqual(awakeHome(now: t(14, 50)).headline(now: t(14, 50), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 3:10pm.")
         // asleep in a nap
-        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
+        XCTAssertEqual(asleepHome(now: t(11, 50)).headline(now: t(11, 50), calendar: cal), "Wake in 45 min, by 1:10pm.")
     }
 
     func testStirringInANapSaysJustTheWakeTime() {
@@ -424,7 +425,7 @@ import UserNotifications
         let stir = EventDTO(id: "st", type: EventKind.stir, start: t(11, 45), end: nil, updatedAt: t(11, 45))
         let h = HomeModel.make(events: [sleep, stir], plan: plan(), now: t(11, 50), calendar: cal)
         XCTAssertEqual(h.phase, .stirring)
-        XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake by 1:10pm.")
+        XCTAssertEqual(h.headline(now: t(11, 50), calendar: cal), "Wake in 45 min, by 1:10pm.", "as asleep")
     }
 
     func testBedtimeIsNamedBeforeItsWindowAndThePutDownTimeInIt() {
@@ -772,6 +773,31 @@ import UserNotifications
         // unknown: left out; bedtime has no length
         XCTAssertEqual(home(Gradient(cueFrom: t(17, 5), idealDown: t(17, 25), mustDownBy: t(17, 40))).headline(now: t(16, 0), calendar: cal), "Next nap around 5:25pm.")
         XCTAssertEqual(home(ideal, kind: PlanKind.bedtime).headline(now: t(16, 0), calendar: cal), "Bedtime around 5:25pm.")
+    }
+
+    func testWithinTheHourTheHeadlineSaysHowLongUntilTheNapOrBedtime() {
+        func home(_ g: Gradient?, kind: String = PlanKind.nap, now: Date) -> HomeModel {
+            let row = PlanRow(id: "r", kind: kind, earliest: t(17, 20), likely: t(17, 25), latest: t(17, 40), gradient: g)
+            return HomeModel.make(events: [], plan: PlanDTO(rows: [row], dayStart: t(7), createdAt: t(7)), now: now, calendar: cal)
+        }
+        let g = Gradient(cueFrom: t(17, 15), idealDown: t(17, 25), mustDownBy: t(17, 40), canWakeFrom: t(17, 45), shouldWakeBy: t(17, 50), mustWakeBy: t(18, 5))
+        XCTAssertEqual(home(g, now: t(17, 7)).headline(now: t(17, 7), calendar: cal), "Next nap in 18 min, around 5:25pm, for ~25 minutes.")
+        XCTAssertEqual(home(g, kind: PlanKind.bedtime, now: t(16, 43)).headline(now: t(16, 43), calendar: cal), "Bedtime in 42 min, around 5:25pm.")
+        // the same rule as the ring's centre: 60 minutes counts, 65 does not; whole minutes rounded up
+        XCTAssertEqual(home(g, now: t(16, 25)).headline(now: t(16, 25), calendar: cal), "Next nap in 1 h, around 5:25pm, for ~25 minutes.")
+        XCTAssertEqual(home(g, now: t(16, 20)).headline(now: t(16, 20), calendar: cal), "Next nap around 5:25pm for ~25 minutes.")
+        let half = t(17, 6).addingTimeInterval(30)
+        XCTAssertEqual(home(g, now: half).headline(now: half, calendar: cal), "Next nap in 19 min, around 5:25pm, for ~25 minutes.")
+        // in the window it says what to do, as before
+        XCTAssertEqual(home(g, now: t(17, 16)).headline(now: t(17, 16), calendar: cal, baby: BabyRef(name: "Arden", pronoun: .they)), "Put Arden down by 5:40pm.")
+    }
+
+    func testTheCountdownHeadlineTicksWithTheMinute() {
+        let a = awakeHome(now: t(14, 10)), b = awakeHome(now: t(14, 11))
+        XCTAssertEqual(a.headline(now: t(14, 10), calendar: cal), "Next nap in 45 min, around 2:55pm, for ~1 h 5 min.")
+        XCTAssertEqual(b.headline(now: t(14, 11), calendar: cal), "Next nap in 44 min, around 2:55pm, for ~1 h 5 min.")
+        XCTAssertEqual(asleepHome(now: t(11, 51)).headline(now: t(11, 51), calendar: cal), "Wake in 44 min, by 1:10pm.")
+        XCTAssertEqual(HomeModel.spoken("Wake in 44 min, by 1:10pm."), "Wake in 44 minutes, by 1:10pm.")
     }
 
     func testTheSpokenHeadlineReadsTildeAndUnitsAsWords() {

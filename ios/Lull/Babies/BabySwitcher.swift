@@ -2,12 +2,12 @@ import SwiftUI
 
 /// Switching babies outside Settings: the state each baby is in, and "Now showing Mia" with Undo.
 enum BabySwitcher {
-    /// "Asleep · 46 min", "Awake · 42 min", "Stirring", or the state alone when the start is not known. Nil for a baby
+    /// "Asleep · 46 min", "Awake · 42 min" (stirring is asleep), or the state alone when the start is not known. Nil for a baby
     /// this phone has never pulled.
     static func stateText(_ h: HomeModel?, now: Date) -> String? {
         guard let h else { return nil }
-        guard h.phase != .stirring, let value = h.centerValue(now: now) else { return h.title }
-        return "\(h.title) · \(value)"
+        guard let value = h.centerValue(now: now) else { return h.title }
+        return "\(h.stateTitle) · \(value)"
     }
 
     struct Toast: Equatable {

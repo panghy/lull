@@ -94,6 +94,8 @@ struct HomeModel: Equatable {
         case .stirring: "Stirring"
         }
     }
+    /// The state beside how long it has lasted: stirring is asleep ("Asleep · 46 min").
+    var stateTitle: String { phase == .stirring ? "Asleep" : title }
 
     static func make(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar = .current) -> HomeModel {
         let live = events.filter { !$0.deleted }

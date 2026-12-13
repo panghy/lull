@@ -218,8 +218,13 @@ struct HomeView: View {
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
 
+    /// The zone bar, only within the hour of its event (as the ring's centre counts down); hidden, the ring gets its room (HomeFit).
+    private func visibleZoneBar(_ h: HomeModel, now: Date, stale: Bool) -> ZoneBarModel? {
+        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale) : nil
+    }
+
     @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
-        if let bar = h.zoneBar(now: now, approximate: stale) {
+        if let bar = visibleZoneBar(h, now: now, stale: stale) {
             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
                 .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
         }
@@ -234,8 +239,8 @@ struct HomeView: View {
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless a tall pinned section (a two-line banner) would hide its anchor times; then it shrinks a little,
         // and on a short phone the zone bar scrolls under it (HomeFit)
-        let hasBar = h.zoneBar(now: now, approximate: stale) != nil
-        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height, zoneBarHeight: hasBar ? zoneBarHeight : 0,
+        let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
+        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height, zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight),
                               restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
@@ -301,7 +306,7 @@ struct HomeView: View {
                 topBar
                 Spacer(minLength: 0)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
-                if let bar = h.zoneBar(now: now, approximate: stale) {
+                if let bar = visibleZoneBar(h, now: now, stale: stale) {
                     ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                 }
                 Spacer(minLength: 0)

@@ -894,7 +894,8 @@ final class LullUITests: XCTestCase {
     }
 
     @MainActor func testTheRingKeepsItsSizeAndTheActionsStayPinned() {
-        let app = launch(extra: ["LULL_DECISION": "1"])
+        // 55 minutes before the nap's ideal 3:35: the zone bar shows
+        let app = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 8))
         let full = min(Double(app.windows.firstMatch.frame.width) - 40, 380)   // the ring's own size: the screen less 20 each side
@@ -973,13 +974,33 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
+    @MainActor func testMoreThanAnHourFromItsEventTheZoneBarIsHiddenAndTheRingHasItsRoom() {
+        let near = launch(now: "2026-12-08T14:40")
+        let ring = near.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 8))
+        XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists, "55 minutes before the nap: the bar")
+        let withBar = ring.frame.width
+        near.terminate()
+        let far = launch(now: "2026-12-08T14:10")   // 85 minutes before it
+        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists, "no bar")
+        XCTAssertGreaterThanOrEqual(farRing.frame.width, withBar - 0.5, "its room goes to the ring")
+        // and none below the fold either (a short phone scrolls it under the ring when it shows)
+        far.scrollViews["homeScroll"].swipeUp()
+        XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
+    }
+
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
         // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
         let app = launch(now: "2026-12-08T14:40")
         let title = app.staticTexts["stateTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertEqual(title.label, "Nap in")
-        XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 min")
+        XCTAssertEqual(app.descendants(matching: .any)["stateTimer"].firstMatch.label, "Nap in 55 minutes, ideal time 3:35, down by 4:00")
+        XCTAssertEqual(app.descendants(matching: .any)["zoneChip"].firstMatch.label, "ideal 3:35 · down by 4:00", "the chip is the window")
+        XCTAssertTrue(app.staticTexts["headline"].label.hasPrefix("Next nap in 55 minutes, around 3:35"), app.staticTexts["headline"].label)
         app.terminate()
         // more than an hour before it: the elapsed time, as before
         let earlier = launch(now: "2026-12-08T14:10")
@@ -989,12 +1010,13 @@ final class LullUITests: XCTestCase {
     }
 
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
-        let app = launch()
+        // asleep at 4:30, the wake at 5:20 is within the hour: the bar shows
+        let app = launch(now: "2026-12-08T16:30")
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
-        XCTAssertTrue(app.staticTexts["stateTimer"].label.hasSuffix("min") || app.staticTexts["stateTimer"].label == "0 min", app.staticTexts["stateTimer"].label)
-        XCTAssertFalse(app.staticTexts["stateTimer"].label.contains(":"), "no seconds")
+        XCTAssertEqual(app.staticTexts["stateTitle"].label, "Wake in", "50 minutes to the wake: a countdown")
+        XCTAssertTrue(app.staticTexts["stateTimer"].label.hasPrefix("Wake in 50 minutes, must wake by"), app.staticTexts["stateTimer"].label)
+        XCTAssertNil(app.staticTexts["stateTimer"].label.range(of: #"^Wake in \d+:"#, options: .regularExpression), "whole minutes, no seconds")
         XCTAssertTrue(exists(app, "headline"))
         let zoneLabel = app.descendants(matching: .any).matching(identifier: "zoneBar").firstMatch.label
         XCTAssertTrue(zoneLabel.contains("window"), "VoiceOver names the window: \(zoneLabel)")

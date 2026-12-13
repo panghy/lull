@@ -367,16 +367,16 @@ struct DayRingCenter: View {
 
     var body: some View {
         let w = CGFloat(metrics.side)
-        let centre = RingCentre(home: home, plan: plan, now: now)
+        let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar)
         VStack(spacing: 6) {
-            // the label (bold, 5.6% of the box); the countdown's in the accent colour, so "Nap in" reads at a glance
-            Text(centre.label).font(.system(size: 0.056 * w, weight: .bold))
+            // the label (bold, 5.4% of the box); the countdown's in the accent colour, so "Nap in" reads at a glance
+            Text(centre.label).font(.system(size: 0.054 * w, weight: .bold))
                 .foregroundStyle(centre.isCountdown ? Theme.accent : palette.text).lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel(centre.isCountdown ? centre.label : home.title).accessibilityIdentifier("stateTitle")
             if let seconds = centre.seconds {
                 let parts = HomeModel.durationParts(seconds)
-                // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 22% of the box, 16.5% for two parts
-                let size = (parts.count > 1 ? 0.165 : 0.22) * w
+                // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 21% of the box, 16% for two parts
+                let size = (parts.count > 1 ? 0.16 : 0.21) * w
                 ViewThatFits(in: .horizontal) {
                     Self.durationText(parts, size: size, color: palette.text).fixedSize()
                     Self.durationText(parts, size: size * 0.82, color: palette.text).fixedSize()
@@ -389,12 +389,14 @@ struct DayRingCenter: View {
                 Text(HomeModel.firstLogLine(baby)).font(Theme.ui(16)).foregroundStyle(palette.dim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
             }
-            if let chip = home.chip(now: now, calendar: calendar, approximate: stale) {
+            // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
+            if let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale) {
                 // sand while the window is open or the plan is old; no outline
                 Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
                     .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 12).padding(.vertical, 5)
-                    .background(Capsule().fill(palette.chipBg)).accessibilityIdentifier("zoneChip")
+                    .background(Capsule().fill(palette.chipBg))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
             }
         }
         .frame(width: metrics.innerWidth)

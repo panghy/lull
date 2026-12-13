@@ -149,6 +149,9 @@ struct HomeFit: Equatable {
     static let pinnedSpacing = 12.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
+    /// The bar's height for the fit: none while it is hidden (more than an hour from its event), so the ring gets the room back.
+    static func zoneBarHeight(shown: Bool, measured: Double) -> Double { shown ? measured : 0 }
+
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
         let floor = widthSide * minScale
@@ -160,44 +163,89 @@ struct HomeFit: Equatable {
     }
 }
 
-/// What the ring's centre says: within 60 minutes of the next event a countdown ("Nap in" 18 min, "Bedtime in" 42 min, "Wake in" 25 min);
-/// otherwise, or once the event is overdue, the elapsed time as before ("Awake for", "Asleep for", "Stirring at"). Whole minutes, rounded
-/// up, so it never says 0 before the time.
+/// What the ring's centre says: within 60 minutes of the next event a countdown ("Nap in" 18 min, "Bedtime in" 42 min, "Wake in" 25 min,
+/// "Dream feed in" 20 min), with the window in the chip under it; otherwise, or once the event is overdue, the elapsed time as before
+/// ("Awake for", "Asleep for"; stirring is asleep). Whole minutes, rounded up, so it never says 0 before the time.
 struct RingCentre: Equatable {
     var label: String
     /// Nil when nothing says when the day began (no plan, nothing logged).
     var seconds: TimeInterval?
     var isCountdown: Bool
+    /// While counting down to a nap or bedtime, "ideal 2:55 · down by 3:10"; to the wake, "must wake by 1:10". Nil: the usual chip.
+    var chip: String? = nil
+    /// The chip as VoiceOver reads it after the countdown: "ideal time 2:55, down by 3:10".
+    var chipSpoken: String? = nil
 
     static let countdownWindow: TimeInterval = 60 * 60
 
-    /// "Nap in 18 min", "Awake for 2 h 12 min": what VoiceOver reads.
-    var spoken: String { seconds.map { "\(label) \(HomeModel.durationText($0))" } ?? label }
+    /// The time left to `at`, in whole minutes rounded up, when it is ahead and at most an hour away; else nil. The centre, the headline
+    /// and the zone bar share it.
+    static func countdown(to at: Date, now: Date) -> TimeInterval? {
+        guard at > now, at.timeIntervalSince(now) <= countdownWindow else { return nil }
+        return ceil(at.timeIntervalSince(now) / 60) * 60
+    }
 
-    init(label: String, seconds: TimeInterval?, isCountdown: Bool) { self.label = label; self.seconds = seconds; self.isCountdown = isCountdown }
+    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min": what VoiceOver reads.
+    var spoken: String {
+        let base = seconds.map { "\(label) \(HomeModel.durationText($0))" } ?? label
+        guard isCountdown else { return base }
+        return HomeModel.spoken(base) + (chipSpoken.map { ", \($0)" } ?? "")
+    }
 
-    init(home h: HomeModel, plan: PlanDTO?, now: Date) {
-        if let (label, at) = RingCentre.nextEvent(home: h, plan: plan), at > now, at.timeIntervalSince(now) <= RingCentre.countdownWindow {
-            self.init(label: label, seconds: ceil(at.timeIntervalSince(now) / 60) * 60, isCountdown: true)
+    init(label: String, seconds: TimeInterval?, isCountdown: Bool, chip: String? = nil, chipSpoken: String? = nil) {
+        self.label = label; self.seconds = seconds; self.isCountdown = isCountdown; self.chip = chip; self.chipSpoken = chipSpoken
+    }
+
+    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current) {
+        let next = RingCentre.events(home: h, plan: plan, calendar: calendar)
+            .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
+            .min { $0.0.at < $1.0.at }
+        if let (e, left) = next {
+            self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
         } else {
             self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
         }
     }
 
-    /// The event the centre counts down to: awake, the next nap or bedtime at its ideal put-down time; asleep, the should-wake time (by
-    /// night, for a later sleep of the night, the bedtime row's morning). Stirring shows the sleep's length when it stirred, not a countdown.
-    static func nextEvent(home h: HomeModel, plan: PlanDTO?) -> (String, Date)? {
+    /// An event the centre can count down to.
+    struct Event: Equatable {
+        var label: String
+        var at: Date
+        var chip: String?
+        var chipSpoken: String?
+        /// The event the zone bar is the window of: the nap or bedtime put-down, or the wake.
+        var isWindow: Bool
+    }
+
+    /// Awake, the next nap or bedtime at its ideal put-down time. Asleep (or stirring), the should-wake time (by night, for a later sleep of
+    /// the night, the bedtime row's morning), and the dream feed.
+    static func events(home h: HomeModel, plan: PlanDTO?, calendar: Calendar = .current) -> [Event] {
+        func clock(_ d: Date) -> String { Fmt.clock(d, calendar: calendar) }
         switch h.phase {
         case .awake:
-            guard h.sinceKnown, let row = h.sleepRow else { return nil }
-            return (row.kind == PlanKind.bedtime ? "Bedtime in" : "Nap in", row.gradient?.idealDown ?? row.likely)
-        case .asleep:
+            guard h.sinceKnown, let row = h.sleepRow else { return [] }
+            let g = row.gradient, ideal = g?.idealDown ?? row.likely
+            let window = g?.mustDownBy.map { ("ideal \(clock(ideal)) · down by \(clock($0))", "ideal time \(clock(ideal)), down by \(clock($0))") }
+            return [Event(label: row.kind == PlanKind.bedtime ? "Bedtime in" : "Nap in", at: ideal, chip: window?.0, chipSpoken: window?.1, isWindow: true)]
+        case .asleep, .stirring:
             let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
             let g = own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
-            return (g?.shouldWakeBy ?? g?.mustWakeBy).map { ("Wake in", $0) }
-        case .stirring:
-            return nil
+            var out: [Event] = []
+            if let wake = g?.shouldWakeBy ?? g?.mustWakeBy {
+                let must = g?.mustWakeBy.map { "must wake by \(clock($0))" }
+                out.append(Event(label: "Wake in", at: wake, chip: must, chipSpoken: must, isWindow: true))
+            }
+            for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed {
+                out.append(Event(label: "Dream feed in", at: r.likely, chip: nil, chipSpoken: nil, isWindow: false))
+            }
+            return out
         }
+    }
+
+    /// The zone bar shows only when its event is within the hour (or has passed: the window is still running), as the countdown counts.
+    static func showsZoneBar(home h: HomeModel, plan: PlanDTO?, now: Date) -> Bool {
+        guard let e = events(home: h, plan: plan).first(where: \.isWindow) else { return true }
+        return e.at.timeIntervalSince(now) <= countdownWindow
     }
 }
 
@@ -232,8 +280,7 @@ extension HomeModel {
 
     var centerLabel: String {
         switch phase {
-        case .asleep: "Asleep for"
-        case .stirring: "Stirring at"
+        case .asleep, .stirring: "Asleep for"   // stirring is asleep: never "Stirring at"
         case .awake: sinceKnown ? "Awake for" : "Awake"
         }
     }
@@ -242,7 +289,6 @@ extension HomeModel {
     func centerValue(now: Date) -> String? { centerSeconds(now: now).map(Self.durationText) }
     func centerSeconds(now: Date) -> TimeInterval? {
         guard sinceKnown else { return nil }
-        if phase == .stirring, let stirAt { return stirAt.timeIntervalSince(since) }
         return now.timeIntervalSince(since)
     }
 
@@ -303,6 +349,10 @@ extension HomeModel {
         switch phase {
         case .asleep, .stirring:
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
+            // within the hour of the wake (the time the centre counts to): how long
+            if let left = (g.shouldWakeBy ?? g.mustWakeBy).flatMap({ RingCentre.countdown(to: $0, now: now) }) {
+                return "Wake in \(Self.durationText(left)), by \(clock(by))."
+            }
             return "Wake by \(clock(by))."
         case .awake:
             guard sinceKnown, let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
@@ -312,15 +362,18 @@ extension HomeModel {
                 let who = baby.nameOr(baby.object)
                 return "Put \(who) down by \(clock(down))."
             }
-            // the same time the chip says: the ideal put-down time
-            let at = clock(next.gradient?.idealDown ?? next.likely)
-            guard next.kind == PlanKind.nap else { return "Bedtime around \(at)." }
+            // the same time the chip says: the ideal put-down time; within the hour, how long until it (as the centre counts)
+            let ideal = next.gradient?.idealDown ?? next.likely
+            let at = clock(ideal)
+            let left = RingCentre.countdown(to: ideal, now: now).map { Self.durationText($0) }
+            guard next.kind == PlanKind.nap else { return left.map { "Bedtime in \($0), around \(at)." } ?? "Bedtime around \(at)." }
+            let lead = left.map { "Next nap in \($0), around \(at)," } ?? "Next nap around \(at)"
             // how long the nap should be: ideal wake minus ideal down, to 5 minutes; left out when the plan does not say
             if let g, let down = g.idealDown, let wake = g.shouldWakeBy, wake > down {
                 let minutes = Int((wake.timeIntervalSince(down) / 60 / 5).rounded()) * 5
-                if minutes > 0 { return "Next nap around \(at) for ~\(Self.durationText(TimeInterval(minutes * 60)).replacingOccurrences(of: "min", with: minutes < 60 ? "minutes" : "min"))." }
+                if minutes > 0 { return "\(lead) for ~\(Self.durationText(TimeInterval(minutes * 60)).replacingOccurrences(of: "min", with: minutes < 60 ? "minutes" : "min"))." }
             }
-            return "Next nap around \(at)."
+            return left == nil ? "\(lead)." : String(lead.dropLast()) + "."
         }
     }
 }

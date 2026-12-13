@@ -44,7 +44,7 @@ import SwiftData
         XCTAssertEqual(BabySwitcher.stateText(asleep, now: clockNow), "Asleep · 46 min")
         let stir = EventDTO(type: EventKind.stir, start: clockNow.addingTimeInterval(-60), payload: ["level": "stirring"])
         let stirring = HomeModel.make(events: [EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-50 * 60)), stir], plan: nil, now: clockNow, calendar: cal)
-        XCTAssertEqual(BabySwitcher.stateText(stirring, now: clockNow), "Stirring")
+        XCTAssertEqual(BabySwitcher.stateText(stirring, now: clockNow), "Asleep · 50 min", "stirring is asleep: how long since the sleep began")
         XCTAssertNil(BabySwitcher.stateText(nil, now: clockNow), "never pulled: nothing said")
         let unknown = HomeModel.make(events: [], plan: nil, now: clockNow, calendar: cal)
         XCTAssertEqual(BabySwitcher.stateText(unknown, now: clockNow), "Awake")

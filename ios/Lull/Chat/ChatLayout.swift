@@ -17,8 +17,8 @@ enum ChatScroll {
 /// The header's state pill: "Asleep 46 min", "Awake 2 h 12 min", or the state alone when there is no start to count from.
 enum ChatHeader {
     static func pillText(_ home: HomeModel, now: Date) -> String {
-        guard home.phase != .stirring, let value = home.centerValue(now: now) else { return home.title }
-        return "\(home.title) \(value)"
+        guard let value = home.centerValue(now: now) else { return home.title }
+        return "\(home.stateTitle) \(value)"
     }
 }
 
