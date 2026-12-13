@@ -7,6 +7,8 @@ struct ZoneBarView: View {
     var calendar: Calendar = .current
     /// By night the bar wears the night palette (darker, less saturated) instead of being dimmed after the fact.
     var night = false
+    /// Each label's own width once laid out (by mark index); until then a label counts as `labelWidth` wide.
+    @State private var widths: [Int: Double] = [:]
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
@@ -24,19 +26,21 @@ struct ZoneBarView: View {
                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
                     // ticks and labels share the same fixed places; the knob moves between them by time
                     ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in
-                        Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: w * bar.slots[i] - 0.75)
+                        Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: ZoneBarModel.tickX(slot: bar.slots[i], width: w, tickWidth: 1.5))
                     }
                     Circle().fill(.white).frame(width: 20, height: 20).overlay(Circle().stroke(Theme.bg, lineWidth: 3))
                         .offset(x: min(max(w * bar.position(of: now) - 10, 0), w - 20))
                 }
                 .frame(height: 20)
             }.frame(height: 20)
-            // each label is centred under its tick (kept inside the bar at the two ends)
+            // each label is centred under its tick, the end ones aligned with the bar's ends; labels move only when they would touch
             GeometryReader { g in
                 let lw = Self.labelWidth(barWidth: g.size.width, count: bar.marks.count)
-                let centers = bar.labelCenters(width: g.size.width, labelWidth: lw)
+                let last = bar.marks.count - 1
+                let centers = ZoneBarModel.labelCenters(ticks: bar.slots.map { $0 * g.size.width },
+                                                        widths: bar.marks.indices.map { min(widths[$0] ?? lw, lw) }, barWidth: g.size.width)
                 ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, m in
-                    VStack(spacing: 1) {
+                    VStack(alignment: i == 0 ? .leading : (i == last ? .trailing : .center), spacing: 1) {
                         Text(m.label).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
                         let z = Fmt.zoneClock(m.time, calendar: calendar)
                         // "1:10" with a smaller "PM": the suffix is a different size, so one Text of two runs
@@ -44,7 +48,8 @@ struct ZoneBarView: View {
                             .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                             .accessibilityLabel(z.text)
                     }
-                    .frame(width: lw)
+                    .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { widths[i] = $0 }
+                    .frame(maxWidth: lw)
                     .position(x: centers[i], y: 20)
                 }
             }.frame(height: 40)
