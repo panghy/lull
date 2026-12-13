@@ -59,6 +59,42 @@ import SwiftData
         XCTAssertEqual(BabyLook.initial(nil), "?")
     }
 
+    func testTheServersColourSlotWinsOverThePlaceInTheList() {
+        var a = BabyDTO(id: "a", name: "A", birthDate: nil, dueDate: nil, feedingTypes: []); a.colorIndex = 0
+        var c = BabyDTO(id: "c", name: "C", birthDate: nil, dueDate: nil, feedingTypes: []); c.colorIndex = 2
+        // b (slot 1) was removed: c keeps slot 2, it does not move up to b's colour
+        XCTAssertEqual(BabyLook.colourIndex(of: "c", in: [a, c]), 2)
+        XCTAssertEqual(BabyLook.colourIndex(of: "a", in: [a, c]), 0)
+    }
+
+    func testABabyWithoutAValidSlotFallsBackToItsPlace() {
+        var a = BabyDTO(id: "a", name: "A", birthDate: nil, dueDate: nil, feedingTypes: [])
+        var b = BabyDTO(id: "b", name: "B", birthDate: nil, dueDate: nil, feedingTypes: [])
+        XCTAssertEqual(BabyLook.colourIndex(of: "b", in: [a, b]), 1, "an older server sends no colorIndex")
+        b.colorIndex = 8; a.colorIndex = -1
+        XCTAssertEqual(BabyLook.colourIndex(of: "b", in: [a, b]), 1, "out of range: the place")
+        XCTAssertEqual(BabyLook.colourIndex(of: "a", in: [a, b]), 0)
+    }
+
+    func testColorIndexIsReadFromTheServerAndOptional() throws {
+        let with = try JSONDecoder().decode(BabyDTO.self, from: Data(#"{"id":"a","name":"A","feedingTypes":[],"colorIndex":5}"#.utf8))
+        XCTAssertEqual(with.colorIndex, 5)
+        let without = try JSONDecoder().decode(BabyDTO.self, from: Data(#"{"id":"a","name":"A","feedingTypes":[]}"#.utf8))
+        XCTAssertNil(without.colorIndex)
+        let again = try JSONDecoder().decode(BabyDTO.self, from: JSONEncoder().encode(with))
+        XCTAssertEqual(again.colorIndex, 5, "the cached list keeps it")
+    }
+
+    func testTheMockGivesANewBabyTheLowestFreeSlotLikeTheServer() async throws {
+        let (store, mock) = try await make()   // Theo 0, Mia 1
+        XCTAssertEqual(store.babies.map(\.colorIndex), [0, 1])
+        let m = addModel(store, mock); fill(m); _ = await m.saveBaby()
+        XCTAssertEqual(m.addedBaby?.colorIndex, 2)
+        try await mock.deleteBaby(id: mia.id)
+        let m2 = addModel(store, mock); fill(m2, name: "Noah"); _ = await m2.saveBaby()
+        XCTAssertEqual(m2.addedBaby?.colorIndex, 1, "Mia's slot is free again")
+    }
+
     // MARK: The rows
 
     func testTheCurrentBabyIsFirstThenTheMostRecentlyShown() async throws {

@@ -23,7 +23,10 @@ final class MockAPIClient: APIClient {
     private var hasDecision = false
     private var hasQuestion = false
     /// The baby's profile on the server: empty for a new account.
-    var baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [])
+    /// The oldest baby: colour slot 0, as the server gives the account's first baby.
+    var baby = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: nil, birthDate: nil, dueDate: nil, feedingTypes: [], colorIndex: 0) {
+        didSet { if baby.colorIndex == nil { baby.colorIndex = 0 } }
+    }
     /// The last key the app sent (a real server stores it encrypted and never shows it again).
     private(set) var keyReceived: String?
     private(set) var lastSettingsUpdate: (model: String?, reasoning: String?)?
@@ -711,7 +714,12 @@ final class MockAPIClient: APIClient {
     }
 
     /// Tests and the mock build: another baby, with its own day. `awakeDay` seeds a day where the baby is awake.
+    /// The lowest colour slot no baby has, as the server picks it.
+    private var freeColorIndex: Int { (0..<8).first { i in !allBabies.contains { $0.colorIndex == i } } ?? 0 }
+
     func addBaby(_ b: BabyDTO, awakeDay: Bool = false) {
+        var b = b
+        if b.colorIndex == nil { b.colorIndex = freeColorIndex }
         otherBabies.append(b)
         guard awakeDay else { return }
         let back = activeID ?? baby.id
@@ -754,7 +762,8 @@ final class MockAPIClient: APIClient {
         try gate("createBaby")
         if let b = allBabies.first(where: { $0.id == n.id }) { return b }   // a retry: the stored baby
         guard allBabies.count < 8 else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most 8 babies."}}"#) }
-        let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue)
+        let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue,
+                        colorIndex: freeColorIndex)
         otherBabies.append(b)
         if let e = createStoredThenFail { createStoredThenFail = nil; throw e }
         return b
