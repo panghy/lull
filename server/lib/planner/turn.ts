@@ -659,16 +659,24 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const liveEvents = eventsOf(draft);
   if (draft.planChanged && draft.rows) {
     // Surviving feed-only problems drop the offending feed rows instead of flagging the whole
-    // plan or exposing internal row ids (such as "feed-1", "nap-2") in plan.note.
+    // plan or exposing internal row ids (such as "feed-1", "nap-2") in plan.note. If dropping
+    // bad/satisfied feeds leaves no rows at all, keep the previous plan instead of saving them.
     let keptRows = draft.rows;
+    let allDropped = false;
     if (boundsReport.feedProblems.length > 0) {
       const badFeedIds = new Set(boundsReport.feedProblems.map((entry) => entry.rowId));
       const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
       if (filtered.length > 0) keptRows = filtered;
+      else allDropped = true;
     }
-    planRows = syncOverdueFeeds(keptRows, liveEvents, openSleep, now, { mode: "model" });
-    planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
-    note = boundsReport.sleepProblems.length > 0 ? boundsReport.sleepProblems.join(" ") : null;
+    if (!allDropped) {
+      const synced = syncOverdueFeeds(keptRows, liveEvents, openSleep, now);
+      if (synced.length > 0) {
+        planRows = synced;
+        planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
+        note = boundsReport.sleepProblems.length > 0 ? boundsReport.sleepProblems.join(" ") : null;
+      }
+    }
   } else if (inForce && context.plan) {
     // The model left the plan as it is, or could not be reached. Read again: this turn may
     // itself have ended or deleted the sleep a row was tied to.

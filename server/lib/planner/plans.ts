@@ -176,17 +176,20 @@ const isFeedEvent = (row: EventRow) =>
   row.deletedAt === null && (row.type === "feed_bottle" || row.type === "feed_breast");
 
 /**
- * Keeps overdue predicted feeds pointing at `now` (`dueNow: true`) until a feed is logged,
- * and clears overdue feeds once a feed has been logged.
+ * Keeps overdue predicted feeds marked `dueNow: true` until a feed is logged, and clears
+ * overdue feeds once a feed has been logged. Applies the same rules to both model-produced
+ * plans and unchanged/fallback plans:
  *
- * - `mode: "carry"` (default, when the model left the plan unchanged or on time-shift):
- *   drops overdue feeds satisfied by a logged feed; pauses `dueNow` while a sleep is in
- *   progress; otherwise pins the latest unsatisfied overdue feed (within 6 h of `earliest`)
- *   to `likely = now`, `latest = max(latest, now)`, `dueNow = true`.
- * - `mode: "model"` (when the model explicitly called `update_plan`):
- *   respects rows the model omitted or marked `dueNow`; if the model included a `feed` row
- *   with `likely <= now` while awake and unsatisfied (and omitted `dueNow`), normalizes it
- *   to `dueNow: true` with `latest >= now`.
+ * - Drops any overdue/`dueNow` feed satisfied by a live feed event at or after
+ *   `earliest - 60 min`.
+ * - Caps overdue feeds to at most one (the latest unsatisfied overdue feed within 6 h of
+ *   `earliest`), dropping superseded earlier overdue rows and clearing `dueNow` on rows
+ *   older than 6 h.
+ * - Pauses `dueNow` while a sleep is in progress (`openSleep !== null`) while keeping the
+ *   row so waking up re-promotes it.
+ * - While awake, promotes a newly overdue feed once (`likely = now`, `latest = max(latest, now)`,
+ *   `dueNow = true`) and leaves an already-`dueNow` row untouched so unchanged turns do not
+ *   save a new plan or trigger sync pushes.
  *
  * Returns `rows` itself when nothing changes.
  */
@@ -195,9 +198,7 @@ export function syncOverdueFeeds(
   events: EventRow[],
   openSleep: EventRow | null,
   now: Date,
-  options?: { mode?: "carry" | "model" },
 ): PlanRow[] {
-  const mode = options?.mode ?? "carry";
   if (!rows.some((row) => row.kind === "feed")) return rows;
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
@@ -210,28 +211,6 @@ export function syncOverdueFeeds(
 
   const satisfied = (row: PlanRow) =>
     lastFeedMs !== null && lastFeedMs >= Date.parse(row.earliest) - FEED_SATISFIED_SLACK_MS;
-
-  if (mode === "model") {
-    let changed = false;
-    const next = rows.map((row) => {
-      if (row.kind !== "feed") return row;
-      const likelyMs = Date.parse(row.likely);
-      const earliestMs = Date.parse(row.earliest);
-      if (
-        row.dueNow === undefined &&
-        openSleep === null &&
-        likelyMs <= nowMs &&
-        nowMs - earliestMs <= OVERDUE_FEED_MAX_AGE_MS &&
-        !satisfied(row)
-      ) {
-        changed = true;
-        const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
-        return { ...row, likely: nowIso, latest: latestIso, dueNow: true };
-      }
-      return row;
-    });
-    return changed ? next : rows;
-  }
 
   let latestActiveOverdueId: string | null = null;
   let latestActiveEarliest = -Infinity;
@@ -290,13 +269,14 @@ export function syncOverdueFeeds(
       }
       continue;
     }
-    const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
-    if (row.dueNow === true && row.likely === nowIso && row.latest === latestIso) {
+    // Already marked dueNow: leave unchanged so unchanged turns do not churn plan saves.
+    if (row.dueNow === true) {
       out.push(row);
-    } else {
-      changed = true;
-      out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true });
+      continue;
     }
+    const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
+    changed = true;
+    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true });
   }
   return changed ? out : rows;
 }

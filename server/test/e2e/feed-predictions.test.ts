@@ -736,8 +736,8 @@ describe("planner feed predictions", () => {
       feedRow("feed-stale", at("08:00"), at("08:15"), at("08:30"), "Stale feed."),
     ];
     ctx.openrouter.script(
-      calls(plan(onlyBadFeed)),
       calls(plan(onlyBadFeed), reply("Only stale feed.")),
+      calls(plan(onlyBadFeed), reply("Still only stale feed.")),
     );
     const allBad = await push(token, [event("note", at("12:49"), { text: "Just checking in." })]);
     expect(allBad.status).toBe(200);
