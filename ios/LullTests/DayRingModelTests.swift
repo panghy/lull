@@ -57,8 +57,10 @@ import XCTest
 
     func testStirringLooksLikeAsleepOnTheRing() {
         var ev = events(open: true); ev.append(EventDTO(id: "st", type: EventKind.stir, start: t(11, 45), end: nil, updatedAt: t(11, 45)))
-        let asleep = ring(now: t(11, 50), events: events(open: true)), stirring = ring(now: t(11, 50), events: ev)
-        XCTAssertEqual(stirring, asleep)
+        let asleep = ring(now: t(11, 50), events: events(open: true)); var stirring = ring(now: t(11, 50), events: ev)
+        XCTAssertEqual(stirring.stirs.map(\.id), ["st"], "the stir has its badge")
+        stirring.stirs = []
+        XCTAssertEqual(stirring, asleep, "and nothing else changes: still asleep")
     }
 
     func testAPastSleepNearTheRingsStartHasNoLabel() {

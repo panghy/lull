@@ -72,7 +72,7 @@ struct TodayGlance: View {
                             case .awake:
                                 GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: locked, id: "glance.asleep") { Haptics.tap(); openAsleep() }
                                 GlassActionButton(title: "Feeding", action: .feeding, phase: h.phase, id: "glance.feeding") { Haptics.tap(); openFeed() }
-                            case .asleep, .stirring:
+                            case .asleep:
                                 GlassActionButton(title: "Stirring", action: .stirring, phase: h.phase, locked: locked, id: "glance.stirring") { Haptics.tap(); openStir() }
                                 GlassActionButton(title: WakeKind.of(h, now: store.now).title, action: .awake, phase: h.phase, locked: locked, id: "glance.awake") { Haptics.tap(); openAwake() }
                             }

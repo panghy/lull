@@ -246,7 +246,7 @@ struct RingCentre: Equatable {
             let g = row.gradient, ideal = g?.idealDown ?? row.likely
             let window = g?.mustDownBy.map { ("ideal \(clock(ideal)) · down by \(clock($0))", "ideal time \(clock(ideal)), down by \(clock($0))") }
             return [Event(label: row.kind == PlanKind.bedtime ? "Bedtime in" : "Nap in", at: ideal, chip: window?.0, chipSpoken: window?.1, isWindow: true)]
-        case .asleep, .stirring:
+        case .asleep:
             let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
             let g = own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
             var out: [Event] = []
@@ -299,7 +299,7 @@ extension HomeModel {
 
     var centerLabel: String {
         switch phase {
-        case .asleep, .stirring: "Asleep for"   // stirring is asleep: never "Stirring at"
+        case .asleep: "Asleep for"
         case .awake: sinceKnown ? "Awake for" : "Awake"
         }
     }
@@ -339,7 +339,7 @@ extension HomeModel {
         }
         let suffix = approximate ? " · last plan" : ""
         switch phase {
-        case .asleep, .stirring:
+        case .asleep:
             guard let s = openSleep, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
             let m = marks([("asleep", s.start), ("can wake", g.canWakeFrom), ("should wake", g.shouldWakeBy), ("must wake", g.mustWakeBy)])
             return ZoneBarModel(title: zoneBarTitle(base: "Wake window") + suffix, start: s.start, end: end, marks: m)
@@ -391,7 +391,7 @@ extension HomeModel {
         if isNight, let close = nightCloseAt, now < close { return HeadlineLine("Before \(clock(close)) it's still night.") }
         // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
-        case .asleep, .stirring:
+        case .asleep:
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
             // within the hour of the wake (the time the centre counts to): how long
             if let left = (g.shouldWakeBy ?? g.mustWakeBy).flatMap({ RingCentre.countdown(to: $0, now: now) }) {

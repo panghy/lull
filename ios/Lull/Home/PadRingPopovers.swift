@@ -114,7 +114,7 @@ struct PadEntryGroup: Equatable {
         else { context = "before the first nap" }
         subtitle = "\(RingText.spacedRange(first, last, calendar: calendar)) · \(context)"
         rows = es.compactMap { e in
-            guard let entry = DayRingModel.Entry(event: e) else { return nil }
+            guard let entry = DayRingModel.Entry(event: e, events: events) else { return nil }
             return Row(id: e.id, heading: PadEntryGroup.heading(entry), time: RingText.time(e.start, calendar: calendar),
                        detail: PadEntryGroup.detail(entry, event: e), kind: entry.kind)
         }
@@ -140,6 +140,9 @@ struct PadEntryGroup: Equatable {
             if !s.isEmpty { sentences.append(s) }
         case .diaper:
             break   // the heading says it ("Diaper · wet and dirty"); the line is for notes
+        case .stir(let details, _):
+            let words = StirDetail.plainWords(.array(details.map { .string($0) }))
+            if !words.isEmpty { sentences.append(words.prefix(1).uppercased() + words.dropFirst()) }
         }
         return sentences.map { $0 + "." }.joined(separator: " ")
     }
@@ -172,6 +175,8 @@ private struct PadPopoverHeader: View {
 struct PadEntryGroupPopover: View {
     let group: PadEntryGroup
     var palette: RingPalette = .day
+    /// Back asleep at the bottom, when one of the entries is a stir he can still settle from.
+    var onBackAsleep: (() -> Void)? = nil
     var onEdit: (String) -> Void
     var onClose: () -> Void
 
@@ -200,6 +205,9 @@ struct PadEntryGroupPopover: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityAction(named: "Edit") { onEdit(r.id) }
                     .accessibilityIdentifier("padGroup.row")
+                }
+                if let onBackAsleep {
+                    Button("Back asleep", action: onBackAsleep).buttonStyle(BigButtonStyle(height: 48)).accessibilityIdentifier("padGroup.backAsleep")
                 }
             }
             .padding(20)

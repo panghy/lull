@@ -91,7 +91,7 @@ enum RingPopover {
     static func usesPopover(_ mode: LayoutMode) -> Bool { mode != .compact }
     /// A ring sheet shown as a popover at the tap: everything on the iPad; on the iPhone the list behind a "…" marker.
     static func presentsAsPopover(_ s: HomeView.RingSheet, mode: LayoutMode) -> Bool {
-        switch s { case .entries, .predicted: return true; default: break }
+        switch s { case .entries, .predicted, .stir: return true; default: break }
         return usesPopover(mode)
     }
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
@@ -130,6 +130,8 @@ enum PadShortcuts {
                                 Item(title: "Home", key: "1", shift: false), Item(title: "Chat", key: "2", shift: false),
                                 Item(title: "Log list", key: "3", shift: false), Item(title: "Settings", key: "4", shift: false)]
     static func item(titled t: String) -> Item? { items.first { $0.title == t } }
+    /// The title in the ⌘ menu: Awake follows the wake button (Night waking at night, Up for the day near the morning).
+    static func title(_ i: Item, wake: WakeKind) -> String { i.title == "Awake" ? wake.title : i.title }
 
     /// Whether a shortcut may act now: Asleep and Awake follow the state and the 15 s sleep lock like the buttons, and nothing that opens a
     /// sheet replaces a sheet that is already open. The tab shortcuts always work.

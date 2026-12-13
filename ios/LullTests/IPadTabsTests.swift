@@ -29,6 +29,12 @@ import SwiftUI
         XCTAssertEqual(PadShortcuts.items.map(\.key), ["n", "s", "w", "1", "2", "3", "4"])
         XCTAssertEqual(Set(PadShortcuts.items.map { "\($0.key)\($0.shift)" }).count, PadShortcuts.items.count, "no two share a key")
         XCTAssertTrue(PadShortcuts.item(titled: "Asleep")!.shift, "⌘⇧S, so it is not mistaken for Save")
+        // ⌘⇧W's menu item says what the wake button says: Night waking at night, Up for the day near the morning
+        let w = PadShortcuts.item(titled: "Awake")!
+        XCTAssertEqual(PadShortcuts.title(w, wake: .awake), "Awake")
+        XCTAssertEqual(PadShortcuts.title(w, wake: .nightWaking), "Night waking")
+        XCTAssertEqual(PadShortcuts.title(w, wake: .upForTheDay), "Up for the day")
+        XCTAssertEqual(PadShortcuts.title(PadShortcuts.item(titled: "Asleep")!, wake: .nightWaking), "Asleep")
     }
 
     // MARK: the shortcuts respect the sleep lock and an open sheet
@@ -39,9 +45,8 @@ import SwiftUI
         XCTAssertFalse(PadShortcuts.allows("Asleep", phase: .awake, sheetOpen: false, locked: true), "the 15 s lock")
         XCTAssertFalse(PadShortcuts.allows("Asleep", phase: .awake, sheetOpen: true, locked: false), "a sheet is open")
         XCTAssertFalse(PadShortcuts.allows("Asleep", phase: .asleep, sheetOpen: false, locked: false), "already asleep")
-        // Awake: only while asleep or stirring
+        // Awake: only while asleep
         XCTAssertTrue(PadShortcuts.allows("Awake", phase: .asleep, sheetOpen: false, locked: false))
-        XCTAssertTrue(PadShortcuts.allows("Awake", phase: .stirring, sheetOpen: false, locked: false))
         XCTAssertFalse(PadShortcuts.allows("Awake", phase: .asleep, sheetOpen: false, locked: true))
         XCTAssertFalse(PadShortcuts.allows("Awake", phase: .asleep, sheetOpen: true, locked: false))
         XCTAssertFalse(PadShortcuts.allows("Awake", phase: .awake, sheetOpen: false, locked: false))
@@ -54,7 +59,6 @@ import SwiftUI
     func testTheGlanceHasTheSameButtonsAsHome() {
         XCTAssertEqual(HomeAction.buttons(for: .awake), [.asleep, .feeding])
         XCTAssertEqual(HomeAction.buttons(for: .asleep), [.stirring, .awake])
-        XCTAssertEqual(HomeAction.buttons(for: .stirring), [.stirring, .awake])
         XCTAssertTrue(HomeAction.stirring.isSleepControl); XCTAssertTrue(HomeAction.asleep.isSleepControl); XCTAssertTrue(HomeAction.awake.isSleepControl)
         XCTAssertFalse(HomeAction.feeding.isSleepControl, "Feeding is never locked")
     }

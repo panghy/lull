@@ -41,7 +41,7 @@ import SwiftData
         let h = home([night(), ev(EventKind.stir, t(1, 20), payload: ["level": "stirring"])], now: t(1, 26))
         XCTAssertEqual(h.phase, .asleep, "a stir is a moment, not a mode")
         XCTAssertEqual(h.stirAt, t(1, 20))
-        XCTAssertEqual(h.stateTitle, "Asleep")
+        XCTAssertEqual(h.title, "Asleep")
     }
 
     func testTheStirLineNamesOneTwoOrManyStirs() {
@@ -103,9 +103,9 @@ import SwiftData
 
     // MARK: Logging
 
-    func makeStore() throws -> AppStore {
+    func makeStore(offline: Bool = false) throws -> AppStore {
         let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
-        mock.calendar = cal
+        mock.calendar = cal; mock.offline = offline
         let c = try LullSchema.container(inMemory: true); containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
         let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
@@ -142,5 +142,31 @@ import SwiftData
         store2.upForTheDay(at: t(4, 50))
         XCTAssertEqual(store2.events.filter { $0.type == EventKind.dayStart }.map(\.start), [t(4, 50)])
         XCTAssertEqual(store2.events.filter { $0.type == EventKind.sleep }.count, 1)
+    }
+
+    func testTheWakeNotificationsButtonIsUpForTheDayNearTheMorningLikeTheButton() async throws {
+        // 2:10, a night waking: Wake now only ends the sleep
+        let early = try makeStore(offline: true)
+        clockNow = t(2, 10)
+        let s1 = early.logSleep(start: t(19, 30), end: nil, location: "crib")
+        await early.handleNotificationAction("WAKING_NOW", category: NudgeCategory.wake, userInfo: ["sleepId": s1.id])
+        XCTAssertEqual(early.event(id: s1.id)?.end, t(2, 10))
+        XCTAssertTrue(early.events.filter { $0.type == EventKind.dayStart }.isEmpty, "a night waking does not start the day")
+        // 3:40, inside the 90 min before 5:00: it is Up for the day, the sleep ended and the day started
+        let late = try makeStore(offline: true)
+        clockNow = t(3, 40)
+        let s2 = late.logSleep(start: t(19, 30), end: nil, location: "crib")
+        XCTAssertEqual(WakeKind.of(late.home, now: late.now), .upForTheDay)
+        await late.handleNotificationAction("WAKING_NOW", category: NudgeCategory.wake, userInfo: ["sleepId": s2.id])
+        XCTAssertEqual(late.event(id: s2.id)?.end, t(3, 40))
+        XCTAssertEqual(late.events.filter { $0.type == EventKind.dayStart }.map(\.start), [t(3, 40)])
+        XCTAssertFalse(late.home.isNight)
+        XCTAssertEqual(late.events.filter { $0.type == EventKind.decision }.first?.payload["choice"]?.stringValue, "waking_now")
+        // a nudge about another sleep still does nothing
+        let other = try makeStore(offline: true)
+        _ = other.logSleep(start: t(19, 30), end: nil, location: "crib")
+        await other.handleNotificationAction("WAKING_NOW", category: NudgeCategory.wake, userInfo: ["sleepId": "some-other-sleep"])
+        XCTAssertNotNil(other.home.openSleep)
+        XCTAssertTrue(other.events.filter { $0.type == EventKind.dayStart }.isEmpty)
     }
 }
