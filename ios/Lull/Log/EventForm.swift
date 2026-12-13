@@ -64,9 +64,9 @@ struct EventDraft: Equatable {
         let used = sides.compactMap { sideMinutes[$0] }
         return used.isEmpty ? nil : used.reduce(0, +)
     }
-    /// The feed's length less the feeding time: the pauses. Nil when that is not known.
+    /// The feed's length less the feeding time: the pauses. Nil when that is not known, also while a used side is untimed.
     var pausedMinutes: Int? {
-        guard let f = feedingMinutes, let end else { return nil }
+        guard let f = feedingMinutes, let end, sides.allSatisfy({ sideMinutes[$0] != nil }) else { return nil }
         return max(0, Int((end.timeIntervalSince(start) / 60).rounded()) - f)
     }
 

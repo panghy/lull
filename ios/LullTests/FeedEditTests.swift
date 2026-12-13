@@ -196,6 +196,8 @@ import SwiftData
         XCTAssertNil(e.payload["sideSeconds"]); XCTAssertNil(e.payload["activeSeconds"])
         d.stepMinutes("right", by: 1)
         XCTAssertEqual(d.sideMinutes, ["right": 1])
+        XCTAssertNil(d.pausedMinutes, "an untimed side is not a pause")
+        XCTAssertEqual(d.feedingMinutes, 1)
     }
 
     // MARK: Breast ↔ bottle
