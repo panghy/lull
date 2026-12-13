@@ -59,6 +59,15 @@ enum SettingsGlass {
     }
 }
 
+extension View {
+    /// A Settings row on its card. Every divider starts at the row's leading inset, so a row that leads with an icon tile or a
+    /// centred label (Sign out) does not move its divider to where its text starts.
+    func settingsCard() -> some View {
+        listRowBackground(SettingsGlass.card)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+}
+
 struct IconTile: View {
     let symbol: String
     let tint: Color
