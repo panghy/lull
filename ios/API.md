@@ -42,7 +42,11 @@ The app uses the server's event: `id` (lower-case UUID), `type`, `startAt`, `end
 `memberId` (UUID of the family member who logged the event, or `null` when created without a member; match against `GET /account` `members[]` to display "Logged by …"),
 `rev` (monotonic integer revision bumped on every create, edit, and delete — the same revision `GET /sync`'s `cursor`
 uses, returned on every event write response and sync/chat event so the app can compare it against `plan.logRev`),
-`updatedAt`, `deletedAt?`. The server also adds `babyId` and `createdAt`. Ids are lower-cased
+`updatedAt`, `deletedAt?`, and for `sleep` events `plannedRow?` (a snapshot of the `PlanRow` — including `id`, `kind`,
+`earliest`, `likely`, `latest`, `hardLimit?`, `why?`, `confidence?`, and `gradient` with both the pre-sleep put-down
+zone and the wake zone — that was in force when the sleep started or was linked, preserved on the event after the sleep
+ends and later plans drop its row; omitted on non-sleep events or sleeps logged with no matching plan row). The server
+also adds `babyId` and `createdAt`. Ids are lower-cased
 on the phone everywhere; a cache written by an older build is migrated when the app starts.
 
 | Type | Payload the app writes |

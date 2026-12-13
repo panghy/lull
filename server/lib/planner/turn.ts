@@ -74,10 +74,12 @@ import {
   endPutDownOfStarted,
   freeFailedStarts,
   insertPlan,
+  isSleepRow,
   lastModelRows,
   latestPlanRow,
   linkOpenSleep,
   shiftPlan,
+  snapshotLinkedSleepRows,
   syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
@@ -820,6 +822,27 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // ran, this plan is built on a state that is gone: it is not saved, and the caller
     // schedules one more call. The lock makes the check and the insert one step per baby.
     const checkDeleted = (input.cancelIfDeleted?.length ?? 0) > 0;
+    // Lock parent family before baby whenever linked sleep rows may update event.planned_row
+    // (matches family -> baby -> event lock order in store.ts and account.ts).
+    const hasLinkedSleep = Boolean(
+      planRows?.some((row) => isSleepRow(row) && typeof row.sleepEventId === "string"),
+    );
+    if (hasLinkedSleep) {
+      const [fam] = await tx
+        .select({ id: family.id })
+        .from(family)
+        .where(eq(family.id, familyId))
+        .for("no key update");
+      if (!fam) {
+        return {
+          planRow: undefined,
+          set: undefined,
+          rows: [],
+          superseded: false,
+          cancelled: true,
+        };
+      }
+    }
     // Lock the baby row (in lock order before child writes): if the baby was deleted while this
     // turn ran, discard the turn cleanly instead of failing on a foreign-key constraint.
     const [stillExists] = await tx
@@ -869,6 +892,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         };
       }
     }
+    let effectivePlanLogRev = planLogRev;
+    if (planRows && !superseded) {
+      const snap = await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce);
+      if (snap.maxRev !== null) effectivePlanLogRev = Math.max(effectivePlanLogRev, snap.maxRev);
+      for (const updated of snap.updatedEvents) {
+        if (draft.events.has(updated.id)) draft.events.set(updated.id, updated);
+      }
+    }
     const planRow =
       planRows && !superseded
         ? await insertPlan(tx, {
@@ -882,7 +913,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: context.day.dayStart,
             night: night.night,
             nightRuledOut: night.ruledOut,
-            logRev: planLogRev,
+            logRev: effectivePlanLogRev,
             createdAt: now,
           })
         : undefined;

@@ -7,12 +7,14 @@
  * "after rev N" can never miss a write. (A plain sequence or a timestamp can: a slow
  * transaction may commit a lower value after a reader has already seen a higher one.)
  */
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { babyNotFound, findBabyById } from "../account";
 import type { Db, Tx } from "../db/client";
-import { baby, event, family } from "../db/schema";
+import { baby, event, family, plan } from "../db/schema";
 import { HttpError, notFound, unauthorized } from "../http";
+import { matchPlannedRow } from "../planner/plans";
+import type { PlanRow } from "../planner/types";
 import { eventJson, type EventRow } from "../serialize";
 
 import {
@@ -174,6 +176,26 @@ export async function upsertEvents(
       else foreign.add(row.id);
     }
 
+    const needsPlanSnapshot = parsed.some(
+      ({ id, input }) =>
+        input.ok &&
+        !foreign.has(id) &&
+        !state.has(id) &&
+        input.value.type === "sleep" &&
+        input.value.deletedAt === null,
+    );
+    let latestPlanRows: PlanRow[] = [];
+    if (needsPlanSnapshot) {
+      const [latestPlan] = await tx
+        .select({ rows: plan.rows })
+        .from(plan)
+        .where(eq(plan.babyId, babyRow.id))
+        .orderBy(desc(plan.seq))
+        .limit(1);
+      if (latestPlan) latestPlanRows = latestPlan.rows as PlanRow[];
+    }
+    const claimedRowIds = new Set<string>();
+
     const dirty = new Set<string>();
     const outcomes: { id: string; status: UpsertResult["status"]; message?: string }[] = [];
     for (const { id, input } of parsed) {
@@ -187,7 +209,15 @@ export async function upsertEvents(
       }
       // `state` holds what this push has applied so far, so a second version of one event in
       // the same push is compared with the first one, not with the row in the database.
-      const status = applyInput(state, input.value, babyRow.id, session.memberId, now);
+      const status = applyInput(
+        state,
+        input.value,
+        babyRow.id,
+        session.memberId,
+        now,
+        latestPlanRows,
+        claimedRowIds,
+      );
       if (status === "created" || status === "updated") dirty.add(id);
       outcomes.push({ id, status });
     }
@@ -208,6 +238,7 @@ export async function upsertEvents(
             updatedAt: sql.raw("excluded.updated_at"),
             clientUpdatedAt: sql.raw("excluded.client_updated_at"),
             deletedAt: sql.raw("excluded.deleted_at"),
+            plannedRow: sql.raw("excluded.planned_row"),
             rev: sql.raw("excluded.rev"),
           },
           // Never overwrite a row of another family, even if it appeared after the read above.
@@ -240,11 +271,18 @@ function applyInput(
   babyId: string,
   memberId: string | null,
   now: Date,
+  latestPlanRows: PlanRow[],
+  claimedRowIds: Set<string>,
 ): "created" | "updated" | "unchanged" | "stale" {
   const current = state.get(input.id);
   const time = writeTime(input.updatedAt, now);
 
   if (!current) {
+    const matched =
+      input.type === "sleep" && input.deletedAt === null
+        ? matchPlannedRow(latestPlanRows, input.startAt, claimedRowIds)
+        : undefined;
+    if (matched) claimedRowIds.add(matched.id);
     state.set(input.id, {
       id: input.id,
       babyId,
@@ -258,6 +296,7 @@ function applyInput(
       createdAt: now,
       ...wonTimes(time, undefined),
       deletedAt: input.deletedAt,
+      plannedRow: matched ?? null,
       rev: 0,
     });
     return "created";
@@ -273,6 +312,7 @@ function applyInput(
     payload: input.payload,
     ...wonTimes(time, current),
     deletedAt: input.deletedAt,
+    plannedRow: input.type === "sleep" ? current.plannedRow : null,
   });
   return "updated";
 }
@@ -338,8 +378,26 @@ export async function patchEvent(
 
     const time = writeTime(patch.updatedAt, now);
     if (isStale(time, current, now)) throw staleError(current);
-    return writeEvent(tx, session, rev, id, { ...next.value, ...wonTimes(time, current) });
+    return writeEvent(tx, session, rev, id, {
+      ...next.value,
+      ...(next.value.type !== "sleep" && current.plannedRow !== null ? { plannedRow: null } : {}),
+      ...wonTimes(time, current),
+    });
   });
+}
+
+/** Reloads a small set of events by id for a baby (e.g. after a turn enriches plannedRow). */
+export async function reloadEvents(
+  db: Db,
+  babyId: string,
+  ids: string[],
+): Promise<Map<string, EventRow>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select()
+    .from(event)
+    .where(and(eq(event.babyId, babyId), inArray(event.id, ids)));
+  return new Map(rows.map((row) => [row.id, row]));
 }
 
 function staleError(current: EventRow): HttpError {

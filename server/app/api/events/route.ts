@@ -1,7 +1,7 @@
 import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { emitEventsWritten } from "@/lib/events/hooks";
-import { upsertEvents, type UpsertResult } from "@/lib/events/store";
+import { reloadEvents, upsertEvents, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
 import { changedEvents, planAfterEventChange } from "@/lib/planner";
@@ -57,8 +57,24 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     changedEvents(results),
     { sourceDevice: session.deviceHeader },
   );
+  // If the planner turn enriched any newly logged/updated sleep with a plannedRow snapshot,
+  // return the refreshed row (with its updated plannedRow and rev).
+  const sleepIds = results.flatMap((result) =>
+    (result.status === "created" || result.status === "updated") && result.event.type === "sleep"
+      ? [result.id]
+      : [],
+  );
+  const refreshed = await reloadEvents(db, babyRow.id, sleepIds);
+  const finalResults =
+    refreshed.size === 0
+      ? results
+      : results.map((result) => {
+          if (result.status === "rejected") return result;
+          const latest = refreshed.get(result.id);
+          return latest ? { ...result, event: latest } : result;
+        });
   return json({
-    results: results.map(resultJson),
+    results: finalResults.map(resultJson),
     ...(update ? { update } : {}),
     replanPending,
   });

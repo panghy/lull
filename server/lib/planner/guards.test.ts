@@ -522,6 +522,7 @@ describe("internal identifiers in parent-facing text", () => {
       updatedAt: new Date("2026-12-08T15:10:00Z"),
       clientUpdatedAt: null,
       deletedAt: null,
+      plannedRow: null,
       rev: 1,
     };
 

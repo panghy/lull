@@ -30,6 +30,7 @@ function sleep(id: string, start: string, end: string | null = null): EventRow {
     updatedAt: new Date(start),
     clientUpdatedAt: null,
     deletedAt: null,
+    plannedRow: null,
     rev: 1,
   };
 }

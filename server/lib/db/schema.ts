@@ -29,6 +29,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import type { PlanRow } from "../planner/types";
 import type { Pronoun } from "../pronoun";
 
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
@@ -195,6 +196,12 @@ export const event = pgTable(
     clientUpdatedAt: timestamptz("client_updated_at"),
     /** Set on delete. The row stays so sync can tell the app. */
     deletedAt: timestamptz("deleted_at"),
+    /**
+     * Snapshot of the plan row (with its gradient and why) in force when a sleep started.
+     * Preserved after the sleep ends and future plans drop its row. Null for non-sleep events
+     * or sleeps logged without a matching plan row.
+     */
+    plannedRow: jsonb("planned_row").$type<PlanRow>(),
     /**
      * The family's `rev` at the last write to this row. No default on purpose: code that
      * inserts an event without going through lib/events/store.ts does not compile.

@@ -30,6 +30,7 @@ function ev(
     updatedAt: start,
     clientUpdatedAt: null,
     deletedAt: null,
+    plannedRow: null,
     rev: counter,
   };
 }
