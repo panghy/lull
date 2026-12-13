@@ -196,4 +196,18 @@ final class IPadUITests: XCTestCase {
         stirring.tap()
         XCTAssertTrue(app.staticTexts["stir.question"].waitForExistence(timeout: 5), "the stirring card opens from the glance")
     }
+
+    /// Screenshot of Chat in landscape while a pull runs: the glance ring has the planning light (set TEST_RUNNER_LULL_SHOTS_DIR).
+    @MainActor func testScreenshotOfTheGlancePlanningLight() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"] else { throw XCTSkip("no LULL_SHOTS_DIR") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_SLOW_PULL": "90"])
+        XCTAssertTrue(app.buttons["tab.chat"].waitForExistence(timeout: 8))
+        app.buttons["tab.chat"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chatGlance"].waitForExistence(timeout: 5))
+        sleep(1)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/planning-ipad-glance.png"))
+        sleep(12)   // time for a screenshot from outside (simctl io), which keeps the landscape frame
+    }
 }

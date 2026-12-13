@@ -70,7 +70,11 @@ struct ZoneBarModel: Equatable {
 /// "A plan is being made": a soft light that travels along the ring, or (Reduce Motion) a still label.
 enum PlanningIndicator {
     enum Mode: Equatable { case none, shimmer, label }
-    static func mode(planning: Bool, reduceMotion: Bool) -> Mode { planning ? (reduceMotion ? .label : .shimmer) : .none }
+    /// `visible`: the ring it belongs to is on screen. Home is kept alive behind the other tabs, where the light must not draw or run.
+    static func mode(planning: Bool, reduceMotion: Bool, visible: Bool = true) -> Mode {
+        guard planning, visible else { return .none }
+        return reduceMotion ? .label : .shimmer
+    }
     static let labelText = "Updating plan…"
     /// Seconds for one trip around the ring.
     static let period = 3.2

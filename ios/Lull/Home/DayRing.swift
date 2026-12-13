@@ -247,11 +247,18 @@ struct DayRing: View {
     }
 }
 
+extension PlanningIndicator {
+    /// A ring's light can show: its page is the one showing (`tabActive`) and the app is on screen.
+    static func isVisible(tabActive: Bool, scene: ScenePhase) -> Bool { tabActive && scene != .background }
+}
+
 /// The planning light, in its own small canvas so the ring is not redrawn every frame; under Reduce Motion a still label instead.
 struct PlanningLightView: View {
     let boxWidth: CGFloat
     let mode: PlanningIndicator.Mode
     var palette: RingPalette
+    /// Holds the light still (the app is not active).
+    var paused = false
     /// A still frame (for reference renders); nil runs the animation.
     var fixedProgress: Double?
     @State private var began = Date()
@@ -291,7 +298,7 @@ struct PlanningLightView: View {
                 if let p = fixedProgress {
                     Canvas { ctx, _ in Self.draw(&ctx, layout: l, palette: palette, progress: p) }
                 } else {
-                    TimelineView(.animation) { tl in
+                    TimelineView(.animation(minimumInterval: nil, paused: paused)) { tl in
                         Canvas { ctx, _ in Self.draw(&ctx, layout: l, palette: palette, progress: PlanningIndicator.progress(at: tl.date, since: began)) }
                     }
                 }

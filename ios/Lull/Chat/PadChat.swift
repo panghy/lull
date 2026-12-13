@@ -32,6 +32,10 @@ struct TodayGlance: View {
     var openAwake: () -> Void
     var openFeed: () -> Void
     var openStir: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The glance is on the Chat page: its planning light runs only while Chat is showing.
+    @Environment(\.tabActive) private var tabActive
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { _ in
@@ -44,6 +48,10 @@ struct TodayGlance: View {
                 VStack(spacing: 14) {
                     ZStack {
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                        PlanningLightView(boxWidth: CGFloat(metrics.side),
+                                          mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                                       visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
+                                          palette: palette, paused: scenePhase != .active)
                         DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar)
                             .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
                     }
