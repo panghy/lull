@@ -45,9 +45,16 @@ const isFeedRow = (row: PlanRow) => row.kind === "feed" || row.kind === "dream_f
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const MAX_FEED_VOLUME_ML = 500;
-const FEED_HORIZON_BACK_MS = 24 * HOUR_MS;
+const FEED_HORIZON_BACK_MS = 3 * HOUR_MS;
 const FEED_HORIZON_AHEAD_MS = 36 * HOUR_MS;
 const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE_MS;
+
+export interface BoundsReport {
+  /** Plan-wide or sleep problems that flag the plan if they survive retry. */
+  sleepProblems: string[];
+  /** Per-row feed problems; retried once, then offending feed rows are dropped on save. */
+  feedProblems: { rowId: string; problem: string }[];
+}
 
 /**
  * When the plan expects a sleep to end: the wake zone, if the model set one. For the sleep in
@@ -72,14 +79,17 @@ function expectedWake(
 }
 
 /**
- * The wide bounds of a plan. Returns one sentence per problem; an empty list means the plan
- * is inside the bounds. The bounds are wide on purpose: they catch a broken plan, not an
- * unusual day.
+ * Checks the wide bounds of a plan and separates plan/sleep problems (which flag the plan)
+ * from per-row feed problems (which trigger a retry, then drop only the offending feed row
+ * so a feed mistake never flags the whole plan or exposes internal row ids in `plan.note`).
  */
-export function checkBounds(input: BoundsInput): string[] {
-  const problems: string[] = [];
+export function inspectBounds(input: BoundsInput): BoundsReport {
+  const sleepProblems: string[] = [];
+  const feedProblems: { rowId: string; problem: string }[] = [];
   if (input.rows.length > MAX_PLAN_ROWS) {
-    problems.push(`The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`);
+    sleepProblems.push(
+      `The plan has ${input.rows.length} rows; keep it to at most ${MAX_PLAN_ROWS}.`,
+    );
   }
   const limit = input.reference.wakeWindowMin[1] * 2;
   const sleeps = input.rows
@@ -92,7 +102,7 @@ export function checkBounds(input: BoundsInput): string[] {
   const tooLong = (from: Date, row: PlanRow) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
-      problems.push(
+      sleepProblems.push(
         `The wake window before ${row.id} is ${duration(awake)}. That is more than twice the ` +
           `top of the usual range at this age (${duration(input.reference.wakeWindowMin[1])}).`,
       );
@@ -122,13 +132,14 @@ export function checkBounds(input: BoundsInput): string[] {
     input.napsLoggedToday === 0 &&
     input.rows.some((row) => row.kind === "bedtime")
   ) {
-    problems.push(
+    sleepProblems.push(
       "The plan has no day sleep, and none is logged today. Under 15 months a day needs naps.",
     );
   }
 
-  // Feed rows: sane volume, ordered times inside the plan horizon, and never placed strictly
-  // inside a planned nap (a dream_feed is meant for sleep; night feeds happen after bedtime).
+  // Feed rows: sane volume, ordered times inside the plan horizon (3 h back to 36 h ahead),
+  // and never placed strictly inside a planned nap (a dream_feed is meant for sleep; night
+  // feeds happen after bedtime).
   const nowMs = input.now.getTime();
   const napSpans = plannedNaps
     .map((nap) => {
@@ -148,9 +159,10 @@ export function checkBounds(input: BoundsInput): string[] {
     if (row.volumeMl) {
       const { min, max } = row.volumeMl;
       if (min < 0 || max > MAX_FEED_VOLUME_ML || min > max) {
-        problems.push(
-          `${row.id} has volumeMl ${min}–${max} ml; keep volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
-        );
+        feedProblems.push({
+          rowId: row.id,
+          problem: `${row.id} has volumeMl ${min}–${max} ml; keep volumeMl within 0–${MAX_FEED_VOLUME_ML} ml with min <= max.`,
+        });
       }
     }
     if (row.kind !== "feed") continue;
@@ -158,23 +170,43 @@ export function checkBounds(input: BoundsInput): string[] {
     const likely = Date.parse(row.likely);
     const latest = Date.parse(row.latest);
     if (!(earliest <= likely && likely <= latest)) {
-      problems.push(`${row.id} times are out of order (need earliest <= likely <= latest).`);
+      feedProblems.push({
+        rowId: row.id,
+        problem: `${row.id} times are out of order (need earliest <= likely <= latest).`,
+      });
       continue;
     }
-    if (latest < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
-      problems.push(`${row.id} is outside the plan horizon.`);
+    if (likely < nowMs - FEED_HORIZON_BACK_MS || earliest > nowMs + FEED_HORIZON_AHEAD_MS) {
+      feedProblems.push({
+        rowId: row.id,
+        problem: `${row.id} is outside the plan horizon.`,
+      });
     }
     if (row.dueNow && likely > nowMs + DUE_NOW_MAX_AHEAD_MS) {
-      problems.push(`${row.id} is marked dueNow, so its likely time must be at or near now.`);
+      feedProblems.push({
+        rowId: row.id,
+        problem: `${row.id} is marked dueNow, so its likely time must be at or near now.`,
+      });
     }
     const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);
     if (overlappingNap) {
-      problems.push(
-        `${row.id} falls inside planned nap ${overlappingNap.id}; place regular feeds before or after a nap (use dream_feed for a feed during sleep).`,
-      );
+      feedProblems.push({
+        rowId: row.id,
+        problem: `${row.id} falls inside planned nap ${overlappingNap.id}; place regular feeds before or after a nap (use dream_feed for a feed during sleep).`,
+      });
     }
   }
-  return problems;
+  return { sleepProblems, feedProblems };
+}
+
+/**
+ * The wide bounds of a plan. Returns one sentence per problem; an empty list means the plan
+ * is inside the bounds. The bounds are wide on purpose: they catch a broken plan, not an
+ * unusual day.
+ */
+export function checkBounds(input: BoundsInput): string[] {
+  const { sleepProblems, feedProblems } = inspectBounds(input);
+  return [...sleepProblems, ...feedProblems.map((entry) => entry.problem)];
 }
 
 /* ------------------------------------------------------------------------------------------ */
