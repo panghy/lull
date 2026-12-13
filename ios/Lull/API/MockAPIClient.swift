@@ -680,6 +680,108 @@ final class MockAPIClient: APIClient {
     func signOut() async throws { try gate("signOut"); signedOut = true }
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
 
+    // MARK: Family (members, invites, roles)
+
+    private(set) var members: [MemberDTO] = [MemberDTO(id: "m-me", displayName: "Clement", role: .owner)]
+    private let myID = "m-me"
+    private var invites: [String: (invite: InviteDTO, used: Bool)] = [:]
+    private var foreignInvites: [String: (inviter: String, babies: [String], expiresAt: Date, used: Bool)] = [:]
+    private(set) var leftFamily = false
+    /// A family has data when this phone has babies; joining another family then asks first.
+    var hasFamilyData = true
+    private var me: MemberDTO { members.first { $0.id == myID }! }
+    private func requireOwner() throws { if me.role != .owner { throw Self.familyError(403, "owner_required") } }
+    static func familyError(_ status: Int, _ code: String, _ extra: String = "") -> APIError {
+        .server(status, #"{"error":{"code":"\#(code)","message":"\#(code)"\#(extra)}}"#)
+    }
+    /// The test clock moves on (invites expire).
+    private var clockSkew: TimeInterval = 0
+    func advance(by s: TimeInterval) { clockSkew += s }
+    private var now: Date { clock().addingTimeInterval(clockSkew) }
+
+    /// This phone is a caregiver in someone else's family (a joined account).
+    func becomeCaregiver(owner: String = "Jordan") {
+        members = [MemberDTO(id: "m-owner", displayName: owner, role: .owner), MemberDTO(id: myID, displayName: "Clement", role: .caregiver)]
+    }
+    /// Another person scans my newest invite and joins (a caregiver, named).
+    func simulateJoin(name: String?) {
+        if let key = invites.keys.sorted(by: { invites[$0]!.invite.expiresAt < invites[$1]!.invite.expiresAt }).last { invites[key]?.used = true }
+        members.append(MemberDTO(id: "m-" + UUID().uuidString.prefix(8).lowercased(), displayName: name, role: .caregiver))
+    }
+    /// An invite from another family, for this phone to accept.
+    func prepareInvite(token: String, inviter: String, babies: [String]) {
+        foreignInvites[token] = (inviter, babies, now.addingTimeInterval(86_400), false)
+    }
+    func expireForeignInvite(token: String) { foreignInvites[token]?.expiresAt = now.addingTimeInterval(-1) }
+
+    func account() async throws -> AccountDTO { try gate("account"); return AccountDTO(member: me, members: members) }
+    func setDisplayName(_ name: String) async throws -> AccountDTO {
+        try gate("setDisplayName")
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...40).contains(n.count) else { throw Self.familyError(400, "invalid_name") }
+        if let i = members.firstIndex(where: { $0.id == myID }) { members[i].displayName = n }
+        return AccountDTO(member: me, members: members)
+    }
+    func createInvite() async throws -> InviteDTO {
+        try gate("createInvite"); try requireOwner()
+        guard members.count < 7 else { throw Self.familyError(409, "family_full") }
+        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let inv = InviteDTO(id: "inv-" + token.prefix(6), token: token, url: URL(string: "https://lull.family/join/" + token)!, expiresAt: now.addingTimeInterval(86_400))
+        invites[inv.id] = (inv, false)
+        return inv
+    }
+    func cancelInvite(id: String) async throws {
+        try gate("cancelInvite"); try requireOwner()
+        guard let i = invites[id] else { throw Self.familyError(404, "not_found") }
+        if i.used { throw Self.familyError(409, "invite_used") }
+        invites[id] = nil
+    }
+    func previewInvite(token: String) async throws -> InvitePreviewDTO {
+        try gate("previewInvite")
+        if let f = foreignInvites[token] {
+            if f.used { throw Self.familyError(410, "invite_used") }
+            if f.expiresAt < now { throw Self.familyError(410, "invite_expired") }
+            return InvitePreviewDTO(inviterName: f.inviter, babyNames: f.babies)
+        }
+        guard let i = invites.values.first(where: { $0.invite.token == token }) else { throw Self.familyError(404, "invite_not_found") }
+        if i.used { throw Self.familyError(410, "invite_used") }
+        if i.invite.expiresAt < now { throw Self.familyError(410, "invite_expired") }
+        return InvitePreviewDTO(inviterName: me.displayName, babyNames: allBabies.map { $0.name ?? "Baby" })
+    }
+    func acceptInvite(token: String, leaveAndDelete: Bool) async throws -> AcceptInviteResponse {
+        try gate("acceptInvite")
+        guard let f = foreignInvites[token] else { throw Self.familyError(404, "invite_not_found") }
+        if f.used { throw Self.familyError(410, "invite_used") }
+        if f.expiresAt < now { throw Self.familyError(410, "invite_expired") }
+        if hasFamilyData && !leaveAndDelete { throw Self.familyError(409, "leave_confirmation_required", #","willDeleteOldFamily":true"#) }
+        foreignInvites[token]?.used = true
+        let babies = f.babies.enumerated().map { BabyDTO(id: "joined-baby-\($0.offset)", name: $0.element, birthDate: nil, dueDate: nil, feedingTypes: []) }
+        members = [MemberDTO(id: "m-owner", displayName: f.inviter, role: .owner), MemberDTO(id: myID, displayName: me.displayName ?? "Clement", role: .caregiver)]
+        // the family's babies are this account's now
+        if let first = babies.first { baby = first; otherBabies = Array(babies.dropFirst()) }
+        hasFamilyData = false
+        return AcceptInviteResponse(member: me, members: members, babies: babies)
+    }
+    func makeOwner(memberID: String) async throws -> AccountDTO {
+        try gate("makeOwner"); try requireOwner()
+        guard let i = members.firstIndex(where: { $0.id == memberID }) else { throw Self.familyError(404, "not_found") }
+        members[i].role = .owner
+        return AccountDTO(member: me, members: members)
+    }
+    func removeMember(id: String) async throws {
+        try gate("removeMember"); try requireOwner()
+        if id == myID { throw Self.familyError(409, "cannot_remove_self") }
+        guard members.contains(where: { $0.id == id }) else { throw Self.familyError(404, "not_found") }
+        members.removeAll { $0.id == id }
+    }
+    func leaveFamily() async throws {
+        try gate("leaveFamily")
+        let others = members.filter { $0.id != myID }
+        if me.role == .owner, !others.isEmpty, !others.contains(where: { $0.role == .owner }) { throw Self.familyError(409, "owner_must_transfer") }
+        members = [MemberDTO(id: myID, displayName: me.displayName, role: .owner)]
+        leftFamily = true
+    }
+
     // MARK: Babies (server/lib/account.ts, ported)
 
     /// One baby's data on the server. The baby whose data is in the fields above is `active`; the others wait here.

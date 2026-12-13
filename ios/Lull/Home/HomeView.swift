@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @Bindable var store: AppStore
+    @Bindable private var family = AppEnvironment.shared.family
     var openFeed: () -> Void
     var openAsleep: () -> Void
     var openAwake: () -> Void
@@ -88,6 +89,13 @@ struct HomeView: View {
         }
         .overlay(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
+        }
+        // someone joined the family: a quiet one-time banner under the header
+        .overlay(alignment: .top) {
+            if let n = family.joinNotice {
+                FamilyNoticeBanner(notice: n, initial: String(n.title.first ?? "?")) { withAnimation { family.dismissJoinNotice() } }
+                    .padding(.horizontal, 20).padding(.top, 56).transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .sheet(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? nil : $0 } }, set: { ringSheet = $0 }),
                onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }

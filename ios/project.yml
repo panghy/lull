@@ -53,6 +53,7 @@ targets:
         UIRequiresFullScreen: false
         UIUserInterfaceStyle: Dark
         UIBackgroundModes: [remote-notification]
+        NSCameraUsageDescription: Lull reads the QR code of a family invite with the camera.
         ITSAppUsesNonExemptEncryption: false
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

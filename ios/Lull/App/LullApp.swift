@@ -17,6 +17,13 @@ struct LullApp: App {
 
     init() { AlertTint.apply(); Theme.applyNavigationFonts() }
 
+    /// LULL_OPEN_URL: the invite link a tap would open (a UI test cannot tap a universal link).
+    private func openTestLink() async {
+        #if DEBUG
+        if env.isMock, let s = ProcessInfo.processInfo.environment["LULL_OPEN_URL"], let url = URL(string: s) { _ = await env.join.open(url: url) }
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -29,6 +36,11 @@ struct LullApp: App {
                     SignInView(env: env)
                 }
             }
+            .sheet(isPresented: Binding(get: { env.join.presented }, set: { if !$0 && env.join.presented { env.join.finish() } })) {
+                JoinSheet(join: env.join, env: env)
+            }
+            .onOpenURL { url in Task { _ = await env.join.open(url: url) } }
+            .task { await openTestLink() }
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
         }

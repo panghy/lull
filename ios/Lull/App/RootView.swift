@@ -87,6 +87,7 @@ struct RootView: View {
             // A backstop: the sign-in already sent the manifest, but a failed or older registration must not leave the
             // planner without tools.
             await AppEnvironment.shared.registrar.registerManifest()
+            await AppEnvironment.shared.family.load()   // the baseline for the joined notice
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in

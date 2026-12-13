@@ -27,6 +27,8 @@
 		<string>Fraunces.ttf</string>
 		<string>Inter.ttf</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Lull reads the QR code of a family invite with the camera.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
