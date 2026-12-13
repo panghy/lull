@@ -386,7 +386,7 @@ struct HomeView: View {
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
     /// One quiet line under the status while offline (or the pulls keep failing): no icon, no button. The planning light goes on as it is.
     @ViewBuilder private var offlineLine: some View {
-        if store.offlineLine.isShown {
+        if store.offlineLineShown {
             Text(OfflineLine.text).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 .accessibilityIdentifier("offlineLine")

@@ -26,7 +26,9 @@ import SwiftData
         var l = OfflineLine()
         XCTAssertFalse(l.isShown, "nothing has failed")
         l.failed(APIError.offline)
-        XCTAssertTrue(l.isShown, "offline: at once")
+        XCTAssertFalse(l.isShown, "one offline blip: not yet, the retry may well work")
+        l.failed(APIError.offline)
+        XCTAssertTrue(l.isShown, "offline twice in a row")
         l.succeeded()
         XCTAssertFalse(l.isShown, "a pull or a write got through")
         l.failed(APIError.server(500, ""))
@@ -38,6 +40,15 @@ import SwiftData
         XCTAssertEqual(OfflineLine.text, "Offline — your changes are saved on this phone")
     }
 
+    func testASingleOfflineBlipThenASuccessNeverShowsTheLine() {
+        var l = OfflineLine()
+        l.failed(APIError.offline)
+        XCTAssertFalse(l.isShown)
+        l.succeeded()
+        l.failed(APIError.offline)
+        XCTAssertFalse(l.isShown, "a success in between starts the count again")
+    }
+
     // MARK: In the store
 
     func testOfflinePullsShowTheLineAndAPullThatWorksHidesIt() async throws {
@@ -45,7 +56,9 @@ import SwiftData
         XCTAssertFalse(s.offlineLine.isShown)
         m.offline = true
         await s.refresh()
-        XCTAssertTrue(s.offlineLine.isShown)
+        XCTAssertFalse(s.offlineLine.isShown, "one failed pull")
+        await s.refresh()
+        XCTAssertTrue(s.offlineLine.isShown, "two in a row")
         XCTAssertTrue(s.isPlanning, "the planning light is unchanged")
         m.offline = false
         await s.refresh()
@@ -69,6 +82,7 @@ import SwiftData
         m.offline = true
         s.log(EventKind.diaper, payload: ["kind": "wet"])
         await s.flush()
+        await s.flush()
         XCTAssertTrue(s.offlineLine.isShown)
         XCTAssertEqual(s.pendingCount, 1, "the change is kept on the phone")
         m.offline = false
@@ -77,5 +91,27 @@ import SwiftData
         await s.flush()
         XCTAssertEqual(s.pendingCount, 0)
         XCTAssertFalse(s.offlineLine.isShown)
+    }
+
+    func testSigningOutForgetsTheLine() async throws {
+        let (s, m) = try makeStore()
+        m.offline = true
+        await s.refresh(); await s.refresh()
+        XCTAssertTrue(s.offlineLine.isShown)
+        s.wipeLocal()
+        XCTAssertFalse(s.offlineLine.isShown, "a new account does not start offline")
+    }
+
+    func testTheLineHidesWhileTheNetworkBlockedMessageShows() async throws {
+        let (s, m) = try makeStore()
+        m.offline = true
+        await s.refresh(); await s.refresh()
+        XCTAssertTrue(s.offlineLineShown)
+        s.lastError = AppStore.blockedMessage(.server(403, "<html>"))
+        XCTAssertFalse(s.offlineLineShown, "that message already says the changes are saved: one is enough")
+        s.lastError = "Something else went wrong."
+        XCTAssertTrue(s.offlineLineShown)
+        s.lastError = nil
+        XCTAssertTrue(s.offlineLineShown)
     }
 }
