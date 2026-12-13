@@ -1,3 +1,4 @@
+ALTER TABLE "member" ALTER COLUMN "role" SET DEFAULT 'owner';--> statement-breakpoint
 UPDATE "member" AS m
 SET "role" = 'owner'
 FROM (

@@ -23,8 +23,8 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/events/:id` | Edits one event. |
 | `DELETE /api/events/:id` | Deletes one event. |
 | `GET /api/sync` | Pulls the family, the baby and the events that changed. |
-| `DELETE /api/account` | Leaves the family (revoking the caller's Apple grant); deletes the family only when the caller is the last member (`409 owner_must_transfer` for the last owner with other members). `204`. |
-| `POST /api/account/leave` | Same behavior as `DELETE /api/account`. `204`. |
+| `DELETE /api/account` | Leaves the family (revoking the caller's Apple grant); if the last owner with others remaining, promotes the oldest remaining member to `owner` (never blocked); deletes the family only when last member. `204`. |
+| `POST /api/account/leave` | Leaves the family (`409 owner_must_transfer` if the last owner with others remaining); deletes the family only when last member. `204`. |
 | `POST /api/invites` | Owner only. Creates a 24-hour single-use QR/universal-link invite (`409 family_full` at 6 members, `429 rate_limited`). `201`. |
 | `DELETE /api/invites/:id` | Owner only. Cancels an unused invite. `204`. |
 | `GET /api/invites/:token/preview` | Unauthenticated. Returns only `{ inviterName, babyNames }` (`429 rate_limited`). |
@@ -338,8 +338,8 @@ The server reads that space as `+`, but a client library may not send it as you 
 - **Rate limits & log hygiene:** invite creation (10/h per family), preview (30/15 min per IP), and accept (10/15 min per member & IP) are enforced by an **in-memory per-instance** sliding-window limiter (`lib/rate-limit.ts`). On multi-instance serverless deployments each warm instance enforces its own window. Unexpected route error logs redact `/api/invites/<token>/...`, `/join/<token>`, and raw `lull_inv_*` tokens via `redactLogPath` (`lib/http.ts`).
 - `DELETE /api/account` and `POST /api/account/leave` share the same path and answer `204` (cannot be undone):
 
-1. If other members remain and the caller is the only `"owner"`, the request is refused with `409 owner_must_transfer` before touching Apple or Postgres.
-2. The server revokes the caller's stored Apple refresh token at `https://appleid.apple.com/auth/revoke` (ending their Sign in with Apple authorization; a failed revoke is logged without the token and does not stop the removal).
+1. On `POST /api/account/leave`, if other members remain and the caller is the only `"owner"`, the request is refused with `409 owner_must_transfer` before touching Apple or Postgres. On `DELETE /api/account` (App Store 5.1.1(v): deletion is never blocked), the oldest remaining member (`createdAt`, then `id`) is automatically promoted to `"owner"` instead.
+2. The server revokes the caller's stored Apple refresh token at `https://appleid.apple.com/auth/revoke` (ending their Sign in with Apple authorization; a failed revoke is logged without the token and does not stop the removal; a successful revoke clears the stored column so no dead token stays persisted).
 3. If other members remain, only the caller's member row and devices are removed, their references in the family are nulled, and a `membersChanged: true` sync push notifies remaining devices. If the caller is the last member, pending QStash nudges are cancelled and the family and every row that belongs to it are deleted.
 
 ## Nudges

@@ -19,14 +19,15 @@ export const PATCH = authedRoute(async (request, { db, session }) => {
 });
 
 /**
- * Deletes the caller's account. Shares `leaveFamily`:
- * - When other members remain, revokes only the caller's Apple grant, removes only their member
- *   row and devices, nulls their references, and pushes a `membersChanged` sync (refusing with
- *   `409 owner_must_transfer` if the caller is the last owner).
- * - When the caller is the last member, revokes their Apple grant and deletes the family and all
- *   its data. There is no undo.
+ * Deletes the caller's account. Shares `leaveFamily` with `autoPromoteLastOwner: true` (App Store
+ * 5.1.1(v): deletion is never blocked):
+ * - When other members remain, if the caller is the last owner the oldest remaining member is
+ *   promoted to `owner`; then only the caller's Apple grant is revoked, their member row and
+ *   devices are removed, their references are nulled, and a `membersChanged` sync push is sent.
+ * - When the caller is the last member, their Apple grant is revoked and the family and all its
+ *   data are deleted. There is no undo.
  */
 export const DELETE = authedRoute(async (_request, { db, session }) => {
-  await leaveFamily(db, session, getDeps());
+  await leaveFamily(db, session, getDeps(), { autoPromoteLastOwner: true });
   return noContent();
 });

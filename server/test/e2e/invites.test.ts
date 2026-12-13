@@ -690,14 +690,10 @@ describe("caregiver invites (QR) and member management", () => {
     expect(bPromote.status).toBe(403);
     expect(bPromote.body.error.code).toBe("owner_required");
 
-    // Last owner A cannot leave, delete account, or jump to another family while others remain.
+    // Last owner A cannot leave or jump to another family while others remain.
     const aLeaveRefused = await request("POST", "/api/account/leave", { token: ownerA.token });
     expect(aLeaveRefused.status).toBe(409);
     expect(aLeaveRefused.body.error.code).toBe("owner_must_transfer");
-
-    const aDeleteRefused = await request("DELETE", "/api/account", { token: ownerA.token });
-    expect(aDeleteRefused.status).toBe(409);
-    expect(aDeleteRefused.body.error.code).toBe("owner_must_transfer");
     expect(ctx.appleTokens.revokes).toHaveLength(0);
 
     const otherFamilyOwner = await ctx.signIn("apple-role-other");
@@ -777,7 +773,10 @@ describe("caregiver invites (QR) and member management", () => {
       resolve(process.cwd(), "drizzle/0013_member_owner_role.sql"),
       "utf8",
     );
-    await ctx.db.execute(sql.raw(migrationSql));
+    for (const stmt of migrationSql.split("--> statement-breakpoint")) {
+      const trimmed = stmt.trim();
+      if (trimmed) await ctx.db.execute(sql.raw(trimmed));
+    }
 
     const updated = await ctx.db
       .select({ id: member.id, role: member.role })
@@ -785,5 +784,133 @@ describe("caregiver invites (QR) and member management", () => {
       .where(eq(member.familyId, legacyFamily!.id));
     expect(updated.find((m) => m.id === older!.id)?.role).toBe("owner");
     expect(updated.find((m) => m.id === newer!.id)?.role).toBe("caregiver");
+
+    // Inserting a member without an explicit role defaults to "owner" (deploy-window safety).
+    const [defaultFamily] = await ctx.db
+      .insert(family)
+      .values({ timeZone: "UTC", createdAt: new Date("2026-10-03T00:00:00Z") })
+      .returning();
+    const [insertedWithoutRole] = await ctx.db
+      .insert(member)
+      .values({
+        familyId: defaultFamily!.id,
+        appleSub: "deploy-window-signup",
+        createdAt: new Date("2026-10-03T00:00:00Z"),
+      })
+      .returning();
+    expect(insertedWithoutRole?.role).toBe("owner");
+  });
+
+  it("DELETE /api/account by the last owner promotes the oldest remaining member to owner instead of blocking", async () => {
+    const apns = fakeApns();
+    ctx.useDeps({ apns: apns.client });
+
+    const ownerA = await ctx.signIn("apple-del-owner-a", {
+      displayName: "Owner A",
+      authorizationCode: "code-del-owner-a",
+      device: { apnsToken: apnsTokenFor(60), apnsEnvironment: "sandbox" },
+    });
+    await request("PATCH", "/api/baby", { token: ownerA.token, body: { name: "Luna" } });
+    const evId = randomUUID();
+    expect(
+      (
+        await request("POST", "/api/events", {
+          token: ownerA.token,
+          body: {
+            events: [{ id: evId, type: "diaper", startAt: "2026-12-08T10:00:00Z", payload: { kind: "wet" } }],
+          },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Caregiver B joins before Caregiver C.
+    const invB = (await request("POST", "/api/invites", { token: ownerA.token })).body.invite;
+    await ctx.advance(1_000);
+    const caregiverB = await ctx.signIn("apple-del-owner-b", {
+      displayName: "Caregiver B",
+      device: { apnsToken: apnsTokenFor(61), apnsEnvironment: "sandbox" },
+    });
+    expect(
+      (await request("POST", `/api/invites/${invB.token}/accept`, { token: caregiverB.token }))
+        .status,
+    ).toBe(200);
+
+    const invC = (await request("POST", "/api/invites", { token: ownerA.token })).body.invite;
+    await ctx.advance(1_000);
+    const caregiverC = await ctx.signIn("apple-del-owner-c", {
+      displayName: "Caregiver C",
+      device: { apnsToken: apnsTokenFor(62), apnsEnvironment: "sandbox" },
+    });
+    expect(
+      (await request("POST", `/api/invites/${invC.token}/accept`, { token: caregiverC.token }))
+        .status,
+    ).toBe(200);
+
+    await ctx.runDeferred();
+    await ctx.advance(6_000);
+    await ctx.advance(6_000);
+    apns.sent.length = 0;
+
+    // Last owner A deletes their account -> 204 (App Store 5.1.1(v): never blocked).
+    const delA = await request("DELETE", "/api/account", { token: ownerA.token });
+    expect(delA.status).toBe(204);
+    expect((await request("GET", "/api/account", { token: ownerA.token })).status).toBe(401);
+    expect(ctx.appleTokens.revokes).toHaveLength(1);
+    expect(ctx.appleTokens.revokes[0]!.refreshToken).toContain("code-del-owner-a");
+
+    // Oldest remaining member (B) was promoted to owner; C stays caregiver; family & data survive.
+    const acctB = await request("GET", "/api/account", { token: caregiverB.token });
+    expect(acctB.status).toBe(200);
+    expect(acctB.body.member.role).toBe("owner");
+    expect(acctB.body.members).toEqual([
+      { id: caregiverB.member.id, displayName: "Caregiver B", role: "owner" },
+      { id: caregiverC.member.id, displayName: "Caregiver C", role: "caregiver" },
+    ]);
+    const syncB = await request("GET", "/api/sync", { token: caregiverB.token });
+    expect(syncB.body.baby.name).toBe("Luna");
+    expect(syncB.body.events.map((e: { id: string }) => e.id)).toEqual([evId]);
+
+    // Promoted owner B can now create invites.
+    expect((await request("POST", "/api/invites", { token: caregiverB.token })).status).toBe(201);
+
+    // Remaining devices got the membersChanged push.
+    await ctx.runDeferred();
+    expect(apns.sent.map((p) => p.token).sort()).toEqual([apnsTokenFor(61), apnsTokenFor(62)].sort());
+  });
+
+  it("clears appleRefreshTokenEncrypted after a successful revoke even if leave is then refused in a race", async () => {
+    const ownerA = await ctx.signIn("apple-race-a", {
+      displayName: "Owner A",
+      authorizationCode: "code-race-a",
+    });
+    const invB = (await request("POST", "/api/invites", { token: ownerA.token })).body.invite;
+    await ctx.advance(1_000);
+    const ownerB = await ctx.signIn("apple-race-b", { displayName: "Owner B" });
+    expect(
+      (await request("POST", `/api/invites/${invB.token}/accept`, { token: ownerB.token })).status,
+    ).toBe(200);
+    expect(
+      (await request("POST", `/api/members/${ownerB.member.id}/owner`, { token: ownerA.token }))
+        .status,
+    ).toBe(200);
+
+    // Simulate a race where the other owner leaves/demotes during A's Apple revoke call.
+    ctx.appleTokens.onRevoke = async () => {
+      await ctx.db
+        .update(member)
+        .set({ role: "caregiver" })
+        .where(eq(member.id, ownerB.member.id));
+    };
+
+    const res = await request("POST", "/api/account/leave", { token: ownerA.token });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("owner_must_transfer");
+
+    // The revoked Apple refresh token must be cleared so no dead token stays stored.
+    const [stillA] = await ctx.db
+      .select({ token: member.appleRefreshTokenEncrypted })
+      .from(member)
+      .where(eq(member.id, ownerA.member.id));
+    expect(stillA?.token).toBeNull();
   });
 });

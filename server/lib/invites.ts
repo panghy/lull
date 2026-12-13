@@ -648,8 +648,11 @@ export async function promoteMemberToOwner(
 
 /**
  * Leaves the caller's current family (shared by `POST /api/account/leave` and `DELETE /api/account`):
- * - Refuses with `409 owner_must_transfer` if the caller is the only owner while other members
- *   remain (before revoking their Apple grant).
+ * - When `options.autoPromoteLastOwner` is false (default, `POST /api/account/leave`), refuses
+ *   with `409 owner_must_transfer` if the caller is the only owner while other members remain.
+ * - When `options.autoPromoteLastOwner` is true (`DELETE /api/account`, App Store 5.1.1(v)),
+ *   automatically promotes the oldest remaining member (`createdAt`, then `id`) to `owner` before
+ *   removing the caller so account deletion is never blocked.
  * - Revokes the caller's Sign in with Apple grant before mutating Postgres (as Apple requires;
  *   a failed revoke does not stop the removal).
  * - If other members remain, nulls the caller's references, deletes only the caller's devices and
@@ -661,7 +664,10 @@ export async function leaveFamily(
   db: Db,
   session: Session,
   deps: AppleGrantDeps & { qstash?: QStashClient },
+  options: { autoPromoteLastOwner?: boolean } = {},
 ): Promise<void> {
+  const autoPromote = options.autoPromoteLastOwner === true;
+
   // Pre-check before contacting Apple so a refused 409 never revokes the caller's Apple grant.
   const preMembers = await db
     .select({
@@ -674,6 +680,7 @@ export async function leaveFamily(
   const preSelf = preMembers.find((row) => row.id === session.memberId);
   if (!preSelf) throw unauthorized();
   if (
+    !autoPromote &&
     preMembers.length > 1 &&
     preSelf.role === "owner" &&
     !preMembers.some((row) => row.id !== session.memberId && row.role === "owner")
@@ -681,7 +688,26 @@ export async function leaveFamily(
     throw ownerMustTransfer();
   }
 
-  await revokeSealedAppleGrant(deps, session.memberId, preSelf.appleRefreshTokenEncrypted);
+  // The Apple revoke runs before the locked transaction so we never hold Postgres row locks across
+  // an external network call and so a crash mid-revoke leaves the account retryable. If a race
+  // then refuses the leave (`owner_must_transfer`) or the transaction fails, clearing the column
+  // after a successful revoke ensures no dead refresh token stays stored.
+  const revoked = await revokeSealedAppleGrant(
+    deps,
+    session.memberId,
+    preSelf.appleRefreshTokenEncrypted,
+  );
+  if (revoked && preSelf.appleRefreshTokenEncrypted) {
+    await db
+      .update(member)
+      .set({ appleRefreshTokenEncrypted: null })
+      .where(
+        and(
+          eq(member.id, session.memberId),
+          eq(member.appleRefreshTokenEncrypted, preSelf.appleRefreshTokenEncrypted),
+        ),
+      );
+  }
 
   const outcome = await db.transaction(async (tx) => {
     const [fam] = await tx
@@ -692,7 +718,7 @@ export async function leaveFamily(
     if (!fam) throw unauthorized();
 
     const members = await tx
-      .select({ id: member.id, role: member.role })
+      .select({ id: member.id, role: member.role, createdAt: member.createdAt })
       .from(member)
       .where(eq(member.familyId, session.familyId))
       .orderBy(asc(member.id))
@@ -701,11 +727,19 @@ export async function leaveFamily(
     if (!self) throw unauthorized();
 
     if (members.length > 1) {
-      if (
-        self.role === "owner" &&
-        !members.some((row) => row.id !== session.memberId && row.role === "owner")
-      ) {
-        throw ownerMustTransfer();
+      const others = members.filter((row) => row.id !== session.memberId);
+      const hasOtherOwner = others.some((row) => row.role === "owner");
+      if (self.role === "owner" && !hasOtherOwner) {
+        if (!autoPromote) {
+          throw ownerMustTransfer();
+        }
+        const oldestRemaining = [...others].sort(
+          (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+        )[0]!;
+        await tx
+          .update(member)
+          .set({ role: "owner" })
+          .where(and(eq(member.id, oldestRemaining.id), eq(member.familyId, session.familyId)));
       }
       await detachMemberFromFamily(tx, session.familyId, session.memberId);
       await tx

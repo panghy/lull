@@ -85,7 +85,7 @@ export const member = pgTable(
      * Kept only to revoke the authorization when the account is deleted. Never sent to the app.
      */
     appleRefreshTokenEncrypted: text("apple_refresh_token_encrypted"),
-    role: text("role").$type<MemberRole>().notNull().default("caregiver"),
+    role: text("role").$type<MemberRole>().notNull().default("owner"),
     createdAt: createdAt(),
   },
   (t) => [

@@ -97,13 +97,14 @@ export async function storeAppleRefreshToken(
 
 /**
  * Revokes a single member's already-read sealed Apple refresh token. Never throws.
+ * Returns `true` when Apple accepted the revoke, `false` when skipped or failed.
  */
 export async function revokeSealedAppleGrant(
   deps: AppleGrantDeps,
   memberId: string,
   sealed: string | null,
-): Promise<void> {
-  if (!sealed) return;
+): Promise<boolean> {
+  if (!sealed) return false;
   const skipped = !deps.secrets
     ? NO_ENCRYPTION_KEY
     : !deps.appleTokens
@@ -111,18 +112,20 @@ export async function revokeSealedAppleGrant(
       : undefined;
   if (skipped) {
     console.warn(`apple: the refresh token was not revoked at delete account: ${skipped}`);
-    return;
+    return false;
   }
   try {
     const { refreshToken, clientId } = JSON.parse(
       deps.secrets!.decrypt(sealed, sealContext(memberId)),
     ) as { refreshToken: string; clientId: string };
     await deps.appleTokens!.revoke(refreshToken, clientId);
+    return true;
   } catch (error) {
     console.warn(
       "apple: the refresh token was not revoked at delete account: the revoke failed",
       safeDetail(error),
     );
+    return false;
   }
 }
 

@@ -1126,7 +1126,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'caregiver'"
+          "default": "'owner'"
         },
         "created_at": {
           "name": "created_at",
