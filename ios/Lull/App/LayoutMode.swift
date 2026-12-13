@@ -113,7 +113,7 @@ enum PadChat {
 
 /// Settings on the iPad: one grouped list in a readable column.
 enum PadSettings {
-    static func width(_ mode: LayoutMode) -> Double? { mode == .compact ? nil : 720 }
+    static func width(_ mode: LayoutMode) -> Double? { mode == .portrait ? 720 : nil }   // wide has its own sections-and-detail split
 }
 
 /// Keyboard shortcuts of the iPad (an external keyboard): Command plus the key; Asleep and Awake use Shift as well.

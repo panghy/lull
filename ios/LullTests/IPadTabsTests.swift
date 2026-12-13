@@ -16,7 +16,7 @@ import SwiftUI
     func testSettingsIsAReadableColumnOnTheIPad() {
         XCTAssertNil(PadSettings.width(.compact))
         XCTAssertEqual(PadSettings.width(.portrait), 720)
-        XCTAssertEqual(PadSettings.width(.wide), 720)
+        XCTAssertNil(PadSettings.width(.wide), "wide is a split view that fills the page")
     }
 
     func testOnlyThePortraitBarHasLabels() {

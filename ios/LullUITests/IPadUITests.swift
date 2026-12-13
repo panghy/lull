@@ -229,4 +229,51 @@ final class IPadUITests: XCTestCase {
     }
 
     func XUIDeviceReset() { XCUIDevice.shared.orientation = .portrait }
+
+    /// Wide landscape: sections on the left, the selected one's detail on the right.
+    @MainActor func testSettingsIsASplitViewInWideLandscape() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.settings"].tap()
+        let babies = app.buttons["settingsPart.babies"]
+        XCTAssertTrue(babies.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settingsPart.modelKey"].exists && app.buttons["settingsPart.night"].exists
+                      && app.buttons["settingsPart.notifications"].exists && app.buttons["settingsPart.account"].exists)
+        XCTAssertFalse(app.buttons["signOut"].exists, "only the selected section's detail shows")
+        app.buttons["settingsPart.modelKey"].tap()
+        let key = app.buttons["keyCardOpen"]
+        XCTAssertTrue(key.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(key.frame.minX, babies.frame.maxX - 1, "the detail is to the right of the sections")
+        app.buttons["settingsPart.night"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["nightMode"].waitForExistence(timeout: 5))
+        app.buttons["settingsPart.account"].tap()
+        XCTAssertTrue(app.buttons["signOut"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testPortraitSettingsKeepsTheSingleList() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["settingsPart.babies"].exists, "no sidebar")
+    }
+
+    /// A page pushed from the detail (Debug: last 50 calls) stays in the detail column; the sections stay on the left. The detail form is at most 720 pt wide.
+    @MainActor func testPushedPagesStayInTheDetailColumnAndTheFormIsCapped() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        app.buttons["tab.settings"].tap()
+        app.buttons["settingsPart.modelKey"].tap()
+        let key = app.buttons["keyCardOpen"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertLessThanOrEqual(key.frame.width, 725, "the detail form is capped at 720 pt")
+        let sidebar = app.buttons["settingsPart.babies"]
+        app.buttons["debugLink"].tap()
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebar.exists && sidebar.isHittable, "the sections are still there: the push did not cover them")
+        XCTAssertFalse(key.exists, "the detail now shows the pushed page")
+        sidebar.tap()   // switching sections drops the pushed page: the babies list shows
+        XCTAssertTrue(app.buttons["addBaby"].waitForExistence(timeout: 5), "Babies, not the pushed Debug page")
+        XCTAssertFalse(app.navigationBars["Debug"].exists)
+    }
 }
