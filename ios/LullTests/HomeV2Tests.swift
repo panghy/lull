@@ -787,7 +787,7 @@ import UserNotifications
     func testTheRingKeepsItsSizeWhenThePinnedSectionLeavesRoom() {
         // iPhone 17 Pro Max: 440 wide, a short banner
         let f = HomeFit.fit(widthSide: 380, pageHeight: 830, zoneBarHeight: 96, restHeight: 190)
-        XCTAssertEqual(f, HomeFit(side: 380, zoneBarPinned: true))
+        XCTAssertEqual(f, HomeFit(side: 380, zoneBarPinned: true, measured: true))
     }
 
     func testATallBannerShrinksTheRingJustEnoughForItsAnchorTimes() {
@@ -811,8 +811,11 @@ import UserNotifications
 
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {
         let tiny = HomeFit.fit(widthSide: 335, pageHeight: 400, zoneBarHeight: 96, restHeight: 300)
-        XCTAssertEqual(tiny, HomeFit(side: 335 * HomeFit.minScale, zoneBarPinned: false), "too little room: the smallest ring, and the page scrolls")
+        XCTAssertEqual(tiny, HomeFit(side: 335 * HomeFit.minScale, zoneBarPinned: false, measured: true), "too little room: the smallest ring, and the page scrolls")
         XCTAssertEqual(HomeFit.fit(widthSide: 335, pageHeight: 2000, zoneBarHeight: 96, restHeight: 100).side, 335)
         XCTAssertEqual(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 0, restHeight: 0).side, 335, "before anything is measured")
+        XCTAssertFalse(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 0, restHeight: 0).measured,
+                       "the ring waits for the pinned section's size, so it never shows at one size and jumps to another")
+        XCTAssertTrue(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 96, restHeight: 150).measured)
     }
 }

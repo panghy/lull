@@ -156,9 +156,9 @@ struct HomeView: View {
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
 
-    @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool) -> some View {
+    @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
         if let bar = h.zoneBar(now: now, approximate: stale) {
-            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight)
+            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight, showsTimeLeft: showsTimeLeft)
                 .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
         }
     }
@@ -183,7 +183,11 @@ struct HomeView: View {
                 VStack(spacing: 12) {
                     topBar
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
-                    if !barPinned { zoneBar(h, now: now, stale: stale) }
+                        // shown once the pinned section is measured, and resized without animation: no visible jump in size
+                        .opacity(!pinned || fit.measured ? 1 : 0)
+                        .animation(nil, value: metrics.side)
+                    // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
+                    if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.overhead - 74) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     scrollingCards(h, now: now, stale: stale)
                     if !pinned { TodayTimelineView(store: store, open: openTimeline) }

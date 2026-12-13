@@ -7,6 +7,9 @@ struct ZoneBarView: View {
     var calendar: Calendar = .current
     /// By night the bar wears the night palette (darker, less saturated) instead of being dimmed after the fact.
     var night = false
+    /// "opens in 44 min" above the bar. Off where the bar scrolls under the ring (a short phone with a tall banner): it would peek
+    /// half-faded above the pinned section. VoiceOver still hears it in the bar's label.
+    var showsTimeLeft = true
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
@@ -22,9 +25,11 @@ struct ZoneBarView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack {
-                Spacer()
-                Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("zoneLeft")
+            if showsTimeLeft {
+                HStack {
+                    Spacer()
+                    Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("zoneLeft")
+                }
             }
             GeometryReader { g in
                 let w = g.size.width

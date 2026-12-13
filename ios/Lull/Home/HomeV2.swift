@@ -138,6 +138,8 @@ struct RingMetrics: Equatable {
 struct HomeFit: Equatable {
     var side: Double
     var zoneBarPinned: Bool
+    /// The pinned section has been measured. Until then the ring is not shown, so it never appears at one size and jumps to another.
+    var measured = true
 
     static let minScale = 0.8
     /// Above and below the ring box in the scroll: the top fade (18), the top bar (44 or more) with its spacing (12), the bottom fade (18),
@@ -151,9 +153,10 @@ struct HomeFit: Equatable {
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
         let floor = widthSide * minScale
         let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
-        if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true) }
-        if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true) }
-        return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false)
+        let measured = restHeight > 0
+        if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true, measured: measured) }
+        if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true, measured: measured) }
+        return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false, measured: measured)
     }
 }
 
