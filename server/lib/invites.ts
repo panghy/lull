@@ -89,6 +89,18 @@ function familyFull(): HttpError {
   );
 }
 
+function ownerRequired(): HttpError {
+  return new HttpError(403, "owner_required", "Only a family owner can do this.");
+}
+
+function ownerMustTransfer(): HttpError {
+  return new HttpError(
+    409,
+    "owner_must_transfer",
+    "Make another member an owner before leaving the family.",
+  );
+}
+
 async function cancelPendingNudges(
   qstash: QStashClient | undefined,
   qstashIds: string[],
@@ -230,7 +242,7 @@ async function detachMemberFromFamily(tx: Tx, oldFamilyId: string, memberId: str
     .where(and(eq(invite.familyId, oldFamilyId), eq(invite.usedBy, memberId)));
 }
 
-/** Creates a 24-hour single-use invite for the caller's family. */
+/** Creates a 24-hour single-use invite for the caller's family (owner only). */
 export async function createInvite(
   db: Db,
   session: Session,
@@ -245,9 +257,12 @@ export async function createInvite(
     if (!fam) throw unauthorized();
 
     const members = await tx
-      .select({ id: member.id })
+      .select({ id: member.id, role: member.role })
       .from(member)
       .where(eq(member.familyId, session.familyId));
+    const caller = members.find((row) => row.id === session.memberId);
+    if (!caller) throw unauthorized();
+    if (caller.role !== "owner") throw ownerRequired();
     if (members.length >= MAX_MEMBERS_PER_FAMILY) throw familyFull();
 
     const { token, tokenHash } = newInviteToken();
@@ -271,12 +286,20 @@ export async function createInvite(
   });
 }
 
-/** Cancels an unused invite belonging to the caller's family. */
+/** Cancels an unused invite belonging to the caller's family (owner only). */
 export async function cancelInvite(db: Db, session: Session, inviteId: string): Promise<void> {
   const id = parseEventId(inviteId);
   if (!id) throw badRequest("The invite id must be a UUID.");
 
   await db.transaction(async (tx) => {
+    const [caller] = await tx
+      .select({ id: member.id, role: member.role })
+      .from(member)
+      .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+      .limit(1);
+    if (!caller) throw unauthorized();
+    if (caller.role !== "owner") throw ownerRequired();
+
     const [row] = await tx
       .select({ id: invite.id, usedAt: invite.usedAt })
       .from(invite)
@@ -410,10 +433,18 @@ export async function acceptInvite(
     if (targetMembers.length >= MAX_MEMBERS_PER_FAMILY) throw familyFull();
 
     const oldMembers = await tx
-      .select({ id: member.id })
+      .select({ id: member.id, role: member.role })
       .from(member)
       .where(eq(member.familyId, oldFamilyId));
     const isLastMemberOfOldFamily = oldMembers.length <= 1;
+
+    if (
+      !isLastMemberOfOldFamily &&
+      caller.role === "owner" &&
+      !oldMembers.some((row) => row.id !== session.memberId && row.role === "owner")
+    ) {
+      throw ownerMustTransfer();
+    }
 
     const hasData = await familyHasData(tx, oldFamilyId);
     if (hasData && !options.leaveAndDelete) {
@@ -444,7 +475,7 @@ export async function acceptInvite(
 
     const [moved] = await tx
       .update(member)
-      .set({ familyId: targetFamilyId })
+      .set({ familyId: targetFamilyId, role: "caregiver" })
       .where(eq(member.id, session.memberId))
       .returning();
     if (!moved) throw unauthorized();
@@ -493,8 +524,9 @@ export async function acceptInvite(
 }
 
 /**
- * Removes another caregiver from the caller's family, revoking all of their sessions and push
- * tokens immediately and notifying the remaining family devices.
+ * Removes another member from the caller's family (owner only), revoking all of their sessions and
+ * push tokens immediately and notifying the remaining family devices. A family always keeps at
+ * least one owner.
  */
 export async function removeMember(
   db: Db,
@@ -503,9 +535,6 @@ export async function removeMember(
 ): Promise<void> {
   const id = parseEventId(targetMemberId);
   if (!id) throw badRequest("The member id must be a UUID.");
-  if (id === session.memberId) {
-    throw new HttpError(409, "cannot_remove_self", "Use Leave family to remove yourself.");
-  }
 
   await db.transaction(async (tx) => {
     const [fam] = await tx
@@ -515,13 +544,30 @@ export async function removeMember(
       .for("no key update");
     if (!fam) throw unauthorized();
 
-    const [target] = await tx
-      .select({ id: member.id })
+    const members = await tx
+      .select({ id: member.id, role: member.role })
       .from(member)
-      .where(and(eq(member.id, id), eq(member.familyId, session.familyId)))
+      .where(eq(member.familyId, session.familyId))
+      .orderBy(asc(member.id))
       .for("update");
-    if (!target) throw notFound("There is no such family member.");
+    const caller = members.find((row) => row.id === session.memberId);
+    if (!caller) throw unauthorized();
+    if (caller.role !== "owner") throw ownerRequired();
 
+    if (id === session.memberId) {
+      throw new HttpError(409, "cannot_remove_self", "Use Leave family to remove yourself.");
+    }
+
+    const target = members.find((row) => row.id === id);
+    if (!target) throw notFound("There is no such family member.");
+    if (
+      target.role === "owner" &&
+      !members.some((row) => row.id !== id && row.role === "owner")
+    ) {
+      throw ownerMustTransfer();
+    }
+
+    await detachMemberFromFamily(tx, session.familyId, id);
     // Revoke all sessions and clear push tokens before deleting the member row.
     await tx
       .update(device)
@@ -539,17 +585,104 @@ export async function removeMember(
 }
 
 /**
- * Leaves the caller's current family:
- * - If other caregivers remain, deletes only the caller's member row and devices (revoking all
- *   their sessions and push tokens) and pushes a sync to the remaining family devices.
- * - If the caller is the last remaining member, revokes their Apple grant, cancels pending QStash
- *   nudges, and deletes the family and all its data (as account deletion does).
+ * Promotes another member of the caller's family to `owner` (owner only). Idempotent when the
+ * target is already an owner.
+ */
+export async function promoteMemberToOwner(
+  db: Db,
+  session: Session,
+  targetMemberId: string,
+): Promise<{ member: typeof member.$inferSelect; members: (typeof member.$inferSelect)[] }> {
+  const id = parseEventId(targetMemberId);
+  if (!id) throw badRequest("The member id must be a UUID.");
+
+  const outcome = await db.transaction(async (tx) => {
+    const [fam] = await tx
+      .select({ id: family.id })
+      .from(family)
+      .where(eq(family.id, session.familyId))
+      .for("no key update");
+    if (!fam) throw unauthorized();
+
+    const [caller] = await tx
+      .select({ id: member.id, role: member.role })
+      .from(member)
+      .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+      .limit(1);
+    if (!caller) throw unauthorized();
+    if (caller.role !== "owner") throw ownerRequired();
+
+    const [target] = await tx
+      .select()
+      .from(member)
+      .where(and(eq(member.id, id), eq(member.familyId, session.familyId)))
+      .for("update");
+    if (!target) throw notFound("There is no such family member.");
+
+    let updated = target;
+    let changed = false;
+    if (target.role !== "owner") {
+      const [row] = await tx
+        .update(member)
+        .set({ role: "owner" })
+        .where(and(eq(member.id, id), eq(member.familyId, session.familyId)))
+        .returning();
+      updated = row!;
+      changed = true;
+    }
+
+    const members = await listMembers(tx, session.familyId);
+    return { member: updated, members, changed };
+  });
+
+  if (outcome.changed) {
+    scheduleSyncPush(session.familyId, {
+      excludeDevice: session.deviceHeader,
+      excludeDeviceId: session.deviceId,
+      membersChanged: true,
+    });
+  }
+
+  return { member: outcome.member, members: outcome.members };
+}
+
+/**
+ * Leaves the caller's current family (shared by `POST /api/account/leave` and `DELETE /api/account`):
+ * - Refuses with `409 owner_must_transfer` if the caller is the only owner while other members
+ *   remain (before revoking their Apple grant).
+ * - Revokes the caller's Sign in with Apple grant before mutating Postgres (as Apple requires;
+ *   a failed revoke does not stop the removal).
+ * - If other members remain, nulls the caller's references, deletes only the caller's devices and
+ *   member row, and sends a `membersChanged` sync push to the remaining family devices.
+ * - If the caller is the last remaining member, cancels pending QStash nudges and deletes the
+ *   family and all its data.
  */
 export async function leaveFamily(
   db: Db,
   session: Session,
   deps: AppleGrantDeps & { qstash?: QStashClient },
 ): Promise<void> {
+  // Pre-check before contacting Apple so a refused 409 never revokes the caller's Apple grant.
+  const preMembers = await db
+    .select({
+      id: member.id,
+      role: member.role,
+      appleRefreshTokenEncrypted: member.appleRefreshTokenEncrypted,
+    })
+    .from(member)
+    .where(eq(member.familyId, session.familyId));
+  const preSelf = preMembers.find((row) => row.id === session.memberId);
+  if (!preSelf) throw unauthorized();
+  if (
+    preMembers.length > 1 &&
+    preSelf.role === "owner" &&
+    !preMembers.some((row) => row.id !== session.memberId && row.role === "owner")
+  ) {
+    throw ownerMustTransfer();
+  }
+
+  await revokeSealedAppleGrant(deps, session.memberId, preSelf.appleRefreshTokenEncrypted);
+
   const outcome = await db.transaction(async (tx) => {
     const [fam] = await tx
       .select({ id: family.id })
@@ -559,16 +692,22 @@ export async function leaveFamily(
     if (!fam) throw unauthorized();
 
     const members = await tx
-      .select({
-        id: member.id,
-        appleRefreshTokenEncrypted: member.appleRefreshTokenEncrypted,
-      })
+      .select({ id: member.id, role: member.role })
       .from(member)
-      .where(eq(member.familyId, session.familyId));
+      .where(eq(member.familyId, session.familyId))
+      .orderBy(asc(member.id))
+      .for("update");
     const self = members.find((row) => row.id === session.memberId);
     if (!self) throw unauthorized();
 
     if (members.length > 1) {
+      if (
+        self.role === "owner" &&
+        !members.some((row) => row.id !== session.memberId && row.role === "owner")
+      ) {
+        throw ownerMustTransfer();
+      }
+      await detachMemberFromFamily(tx, session.familyId, session.memberId);
       await tx
         .update(device)
         .set({ apnsToken: null, liveActivityStartToken: null })
@@ -579,7 +718,6 @@ export async function leaveFamily(
         .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)));
       return {
         deletedFamily: false as const,
-        sealedAppleToken: null as string | null,
         cancelledNudgeIds: [] as string[],
       };
     }
@@ -588,13 +726,11 @@ export async function leaveFamily(
     await tx.delete(family).where(eq(family.id, session.familyId));
     return {
       deletedFamily: true as const,
-      sealedAppleToken: self.appleRefreshTokenEncrypted,
       cancelledNudgeIds,
     };
   });
 
   if (outcome.deletedFamily) {
-    await revokeSealedAppleGrant(deps, session.memberId, outcome.sealedAppleToken);
     await cancelPendingNudges(deps.qstash, outcome.cancelledNudgeIds, {
       familyId: session.familyId,
     });

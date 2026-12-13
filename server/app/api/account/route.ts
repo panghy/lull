@@ -1,11 +1,11 @@
-import { accountPatchSchema, deleteAccount, getAccount, patchAccount } from "@/lib/account";
-import { revokeAppleGrants } from "@/lib/auth/apple-grant";
+import { accountPatchSchema, getAccount, patchAccount } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, noContent, parse, readJson } from "@/lib/http";
+import { leaveFamily } from "@/lib/invites";
 import { memberJson } from "@/lib/serialize";
 
-/** Returns the signed-in member and all members of the family (for "Logged by"). */
+/** Returns the signed-in member and all members of the family (for "Logged by" and roles). */
 export const GET = authedRoute(async (_request, { db, session }) => {
   const { member, members } = await getAccount(db, session);
   return json({ member: memberJson(member), members: members.map(memberJson) });
@@ -19,13 +19,14 @@ export const PATCH = authedRoute(async (request, { db, session }) => {
 });
 
 /**
- * Deletes the account: the family and every row that belongs to it. There is no undo.
- *
- * First the server gives the Sign in with Apple authorization back to Apple, as Apple
- * requires of apps that offer account deletion. A failed revoke does not stop the deletion.
+ * Deletes the caller's account. Shares `leaveFamily`:
+ * - When other members remain, revokes only the caller's Apple grant, removes only their member
+ *   row and devices, nulls their references, and pushes a `membersChanged` sync (refusing with
+ *   `409 owner_must_transfer` if the caller is the last owner).
+ * - When the caller is the last member, revokes their Apple grant and deletes the family and all
+ *   its data. There is no undo.
  */
 export const DELETE = authedRoute(async (_request, { db, session }) => {
-  await revokeAppleGrants(getDeps(), session.familyId);
-  await deleteAccount(db, session);
+  await leaveFamily(db, session, getDeps());
   return noContent();
 });

@@ -629,6 +629,7 @@ describe("caregiver invites (QR) and member management", () => {
 
     // Invite Caregiver B and Caregiver C -> invitees join as "caregiver".
     const invB = (await request("POST", "/api/invites", { token: ownerA.token })).body.invite;
+    await ctx.advance(1_000);
     const caregiverB = await ctx.signIn("apple-role-b", {
       displayName: "Caregiver B",
       device: { apnsToken: apnsTokenFor(51), apnsEnvironment: "sandbox" },
@@ -640,6 +641,7 @@ describe("caregiver invites (QR) and member management", () => {
     expect(acceptB.body.member.role).toBe("caregiver");
 
     const invC = (await request("POST", "/api/invites", { token: ownerA.token })).body.invite;
+    await ctx.advance(1_000);
     const caregiverC = await ctx.signIn("apple-role-c", {
       displayName: "Caregiver C",
       device: { apnsToken: apnsTokenFor(52), apnsEnvironment: "sandbox" },

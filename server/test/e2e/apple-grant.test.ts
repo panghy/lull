@@ -1,8 +1,10 @@
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { revokeAppleGrants } from "@/lib/auth/apple-grant";
 import { createSecretBox } from "@/lib/crypto";
 import { family, member } from "@/lib/db/schema";
+import { getDeps } from "@/lib/deps";
 
 import { countRows, refreshTokenFor, request, setupApi, TEST_AUDIENCE } from "../harness";
 
@@ -325,8 +327,7 @@ describe("DELETE /api/account: revoking the Apple authorization", () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain(refreshTokenFor(CODE));
   });
 
-  it("goes on to the next member when one revoke fails", async () => {
-    // One member per family today. This pins the rule for when a family has more.
+  it("revokeAppleGrants goes on to the next member when one revoke fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const session = await ctx.signIn("apple-sub-1", { authorizationCode: CODE });
     const [second] = await ctx.db
@@ -348,14 +349,12 @@ describe("DELETE /api/account: revoking the Apple authorization", () => {
       if (calls === 1) throw new Error("the first revoke fails");
     };
 
-    const res = await remove(session.token);
+    await revokeAppleGrants(getDeps(), session.family.id);
 
-    expect(res.status).toBe(204);
     expect(ctx.appleTokens.revokes.map((r) => r.refreshToken).sort()).toEqual(
       [refreshTokenFor(CODE), "r.second-member"].sort(),
     );
     expect(warn).toHaveBeenCalledOnce();
-    await allGone();
   });
 
   it("asks Apple for nothing when no refresh token is stored", async () => {

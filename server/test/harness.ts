@@ -247,6 +247,11 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     load: () => import("@/app/api/invites/[id]/accept/route"),
   },
   {
+    pattern: /^\/api\/members\/([^/]+)\/owner$/,
+    params: ["id"],
+    load: () => import("@/app/api/members/[id]/owner/route"),
+  },
+  {
     pattern: /^\/api\/members\/([^/]+)$/,
     params: ["id"],
     load: () => import("@/app/api/members/[id]/route"),

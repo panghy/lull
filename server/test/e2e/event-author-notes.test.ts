@@ -48,9 +48,9 @@ describe("event author (memberId), family members, display name, and event notes
     const acc1 = await request("GET", "/api/account", { token: first.token });
     expect(acc1.status).toBe(200);
     expect(acc1.body).toEqual({
-      member: { id: first.member.id, displayName: "Alex", role: "caregiver" },
+      member: { id: first.member.id, displayName: "Alex", role: "owner" },
       members: [
-        { id: first.member.id, displayName: "Alex", role: "caregiver" },
+        { id: first.member.id, displayName: "Alex", role: "owner" },
         { id: secondMember!.id, displayName: null, role: "caregiver" },
       ],
     });
@@ -82,7 +82,7 @@ describe("event author (memberId), family members, display name, and event notes
     expect(patched.body).toEqual({
       member: { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
       members: [
-        { id: first.member.id, displayName: "Alex", role: "caregiver" },
+        { id: first.member.id, displayName: "Alex", role: "owner" },
         { id: secondMember!.id, displayName: "Sam", role: "caregiver" },
       ],
     });

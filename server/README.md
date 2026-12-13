@@ -23,7 +23,14 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/events/:id` | Edits one event. |
 | `DELETE /api/events/:id` | Deletes one event. |
 | `GET /api/sync` | Pulls the family, the baby and the events that changed. |
-| `DELETE /api/account` | Revokes the Sign in with Apple authorization, then deletes the account and all its data. `204`. |
+| `DELETE /api/account` | Leaves the family (revoking the caller's Apple grant); deletes the family only when the caller is the last member (`409 owner_must_transfer` for the last owner with other members). `204`. |
+| `POST /api/account/leave` | Same behavior as `DELETE /api/account`. `204`. |
+| `POST /api/invites` | Owner only. Creates a 24-hour single-use QR/universal-link invite (`409 family_full` at 6 members, `429 rate_limited`). `201`. |
+| `DELETE /api/invites/:id` | Owner only. Cancels an unused invite. `204`. |
+| `GET /api/invites/:token/preview` | Unauthenticated. Returns only `{ inviterName, babyNames }` (`429 rate_limited`). |
+| `POST /api/invites/:token/accept` | Moves the signed-in caller into the invited family as `caregiver` (`409 leave_confirmation_required`, `409 owner_must_transfer`, `429 rate_limited`). |
+| `POST /api/members/:id/owner` | Owner only. Promotes another member to `owner`. |
+| `DELETE /api/members/:id` | Owner only. Removes another member and revokes their sessions and push tokens. `204`. |
 | `POST /api/jobs/nudge` | Called by QStash at a nudge's time, not by the app. See [Nudges](#nudges). |
 | `GET /api/plan` | The current `update`: plan, status line, open decision and question. |
 | `POST /api/plan` | Makes a plan now. For the first plan of onboarding, or on request. |
@@ -97,7 +104,7 @@ Only `identityToken` is required.
   "token": "lull_dt_…",
   "created": true,
   "family": { "id": "…", "timeZone": "Europe/Amsterdam", "model": null, "reasoningLevel": "medium", "hasOpenRouterKey": false },
-  "member": { "id": "…", "displayName": "Sam", "role": "caregiver" },
+  "member": { "id": "…", "displayName": "Sam", "role": "owner" },
   "device": { "id": "…", "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"], "apnsToken": "…", "apnsEnvironment": "production" },
   "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [], "colorIndex": 0 }
 }
@@ -322,19 +329,18 @@ The server reads that space as `+`, but a client library may not send it as you 
 6. `update` (see [Planner](#planner)) comes with the last page only (`hasMore: false`).
    `serverTime` is on every page.
 
-### Account & family members
+### Account, roles & caregiver invites
 
-- `GET /api/account` (family-scoped): returns `{ "member": { id, displayName, role }, "members": [ … ] }` with the signed-in member and all members of the family ordered oldest first (`createdAt`, then `id`), so the app can resolve `event.memberId` into "Logged by …" labels.
+- `GET /api/account` (family-scoped): returns `{ "member": { id, displayName, role }, "members": [ … ] }` with the signed-in member and all members of the family ordered oldest first (`createdAt`, then `id`). `role` is `"owner"` (family creator or promoted member) or `"caregiver"` (joined via invite).
 - `PATCH /api/account` with `{ "displayName": "Sam" }`: updates only the signed-in member's own `displayName` (plain text, trimmed, 1–40 chars, no control chars) and returns `{ "member", "members" }`.
-- `DELETE /api/account` answers `204` and cannot be undone. In this order:
+- `POST /api/invites` (owner only, `403 owner_required`) creates a 24-hour single-use invite (`https://lull.family/join/<token>`); only the SHA-256 hash is stored and verified with `timingSafeEqual`. `DELETE /api/invites/:id` (owner only) cancels an unused invite. `GET /api/invites/:token/preview` (unauthenticated) returns only `{ inviterName, babyNames }`. `POST /api/invites/:token/accept` moves the signed-in caller into the family as `"caregiver"` (max 6 members; requires `leaveAndDelete: true` if their old family has data, deleting it only if they were its last member; refuses with `409 owner_must_transfer` if they are the last owner of a multi-member family).
+- `POST /api/members/:id/owner` (owner only) promotes another member to `"owner"`. `DELETE /api/members/:id` (owner only) removes another member and revokes their sessions and push tokens (`409 cannot_remove_self` for self). A family always keeps at least one owner.
+- **Rate limits & log hygiene:** invite creation (10/h per family), preview (30/15 min per IP), and accept (10/15 min per member & IP) are enforced by an **in-memory per-instance** sliding-window limiter (`lib/rate-limit.ts`). On multi-instance serverless deployments each warm instance enforces its own window. Unexpected route error logs redact `/api/invites/<token>/...`, `/join/<token>`, and raw `lull_inv_*` tokens via `redactLogPath` (`lib/http.ts`).
+- `DELETE /api/account` and `POST /api/account/leave` share the same path and answer `204` (cannot be undone):
 
-1. For each member with a stored Apple refresh token, the server revokes it at
-   `https://appleid.apple.com/auth/revoke`. That ends the user's Sign in with Apple
-   authorization for the app, as Apple requires of apps that offer account deletion.
-2. The server deletes the family and every row that belongs to it.
-
-A revoke that fails (Apple refuses, the network fails, a key is missing) is logged without
-the token, and the account is deleted all the same.
+1. If other members remain and the caller is the only `"owner"`, the request is refused with `409 owner_must_transfer` before touching Apple or Postgres.
+2. The server revokes the caller's stored Apple refresh token at `https://appleid.apple.com/auth/revoke` (ending their Sign in with Apple authorization; a failed revoke is logged without the token and does not stop the removal).
+3. If other members remain, only the caller's member row and devices are removed, their references in the family are nulled, and a `membersChanged: true` sync push notifies remaining devices. If the caller is the last member, pending QStash nudges are cancelled and the family and every row that belongs to it are deleted.
 
 ## Nudges
 
