@@ -89,13 +89,16 @@ struct ErrorLine: View {
 struct PronounChips: View {
     @Binding var selection: Pronoun?
     var idPrefix: String
+    /// Sized to their words, for a one-row card on a narrow phone; else they share the width.
+    var compact = false
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: compact ? 6 : 10) {
             ForEach(Pronoun.allCases) { p in
                 let on = selection == p
                 Button { selection = p } label: {
-                    Text(p.title).font(Theme.ui(15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
+                        .padding(.horizontal, compact ? 12 : 0)
+                        .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
                         .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
