@@ -87,12 +87,11 @@ struct RootView: View {
             // A backstop: the sign-in already sent the manifest, but a failed or older registration must not leave the
             // planner without tools.
             await AppEnvironment.shared.registrar.registerManifest()
-            await NightMode.syncFromSystem() // at launch too: the Sleep Focus may have changed while the app was closed
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { store.pauseRetries() }
-            if p == .active { Task { await NightMode.syncFromSystem() /* a missed Focus call corrects itself */; AppEnvironment.shared.rescheduleBackupNudges() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

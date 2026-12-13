@@ -237,15 +237,13 @@ final class IPadUITests: XCTestCase {
         app.buttons["tab.settings"].tap()
         let babies = app.buttons["settingsPart.babies"]
         XCTAssertTrue(babies.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["settingsPart.modelKey"].exists && app.buttons["settingsPart.night"].exists
-                      && app.buttons["settingsPart.notifications"].exists && app.buttons["settingsPart.account"].exists)
+        XCTAssertTrue(app.buttons["settingsPart.modelKey"].exists && app.buttons["settingsPart.notifications"].exists && app.buttons["settingsPart.account"].exists)
         XCTAssertFalse(app.buttons["signOut"].exists, "only the selected section's detail shows")
         app.buttons["settingsPart.modelKey"].tap()
         let key = app.buttons["keyCardOpen"]
         XCTAssertTrue(key.waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["modelPicker"].waitForExistence(timeout: 5))
         XCTAssertGreaterThan(key.frame.minX, babies.frame.maxX - 1, "the detail is to the right of the sections")
-        app.buttons["settingsPart.night"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["nightMode"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["settingsPart.night"].exists, "night mode is gone")
         app.buttons["settingsPart.account"].tap()
         XCTAssertTrue(app.buttons["signOut"].waitForExistence(timeout: 5))
     }

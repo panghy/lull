@@ -345,7 +345,7 @@ The server pushes four alerts from the plan (spec 8.1), also while the app is cl
 Levels map to the push's `interruption-level`: act and attention are `active` (info would be
 `passive`; the MVP has no info nudge). No push is `time-sensitive`: a parent who wants Lull's
 alerts during a Focus allows Lull in that Focus. The server does not quiet anything at
-night: night mode is the app's own.
+night.
 
 **How it works.** Code: [`lib/nudges/`](lib/nudges).
 

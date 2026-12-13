@@ -75,7 +75,7 @@ import SwiftData
     func testAddBabyIsOffAtEight() async throws {
         let (store, mock) = try await make()
         XCTAssertTrue(BabiesModel.canAdd(store))
-        XCTAssertEqual(BabiesModel.footnote(store), "Each baby has a separate plan, log and chat. Up to 8 babies.")
+        XCTAssertNil(BabiesModel.footnote(store), "no footer until the limit is reached")
         for i in 3...8 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
         await store.refreshBabies()
         XCTAssertEqual(store.babies.count, 8)

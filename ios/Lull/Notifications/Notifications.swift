@@ -55,7 +55,6 @@ final class SystemNudgeCenter: NudgeCenter {
 final class LocalNudges {
     static let prefix = "local."
     let center: NudgeCenter
-    var nightModeEnabled: () -> Bool = { NightMode.isOn }
     var calendar = Calendar.current
     /// How the alerts refer to the baby: him, her or them.
     var baby: () -> BabyRef = { .they }
@@ -114,25 +113,16 @@ final class LocalNudges {
         return out.filter { $0.date > now }.sorted { $0.date < $1.date }
     }
 
-    func isNight(_ d: Date) -> Bool {
-        let h = calendar.component(.hour, from: d)
-        return h >= 19 || h < 7
-    }
-
     func requests(plan: PlanDTO, events: [EventDTO], now: Date) -> [UNNotificationRequest] {
-        let night = nightModeEnabled()
         var out: [UNNotificationRequest] = []
         for p in points(plan: plan, events: events, now: now).prefix(30) {
-            let isNightPoint = night && isNight(p.date)
-            if isNightPoint && !(p.act || p.category == NudgeCategory.dreamFeed) { continue }
             let c = UNMutableNotificationContent()
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
             if let id = babyID() { c.userInfo = ["babyId": id] }
-            // Always .active, never time-sensitive. At night the alerts that remain (must act, dream feed) are active, not passive,
-            // so they come through when the parent has allowed Lull in the Sleep Focus; a passive one would wait in Notification Center.
+            // Always .active, never time-sensitive: they come through when the parent has allowed Lull in a Focus.
             c.interruptionLevel = .active
-            c.sound = isNightPoint ? nil : .default
+            c.sound = .default
             let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: p.date)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
             out.append(UNNotificationRequest(identifier: Self.prefix + p.id, content: c, trigger: trigger))

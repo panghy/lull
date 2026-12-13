@@ -68,9 +68,8 @@ enum BabiesModel {
     static func canAdd(_ store: AppStore) -> Bool { store.babies.count < maxBabies }
 
     static let limitMessage = "You have \(maxBabies) babies, the most Lull allows. Remove one to add another."
-    static func footnote(_ store: AppStore) -> String {
-        canAdd(store) ? "Each baby has a separate plan, log and chat. Up to \(maxBabies) babies." : limitMessage
-    }
+    /// Only the limit has something to say.
+    static func footnote(_ store: AppStore) -> String? { canAdd(store) ? nil : limitMessage }
 
     /// "6 months · he/him"
     static func subtitle(_ b: BabyDTO, now: Date, calendar: Calendar) -> String {

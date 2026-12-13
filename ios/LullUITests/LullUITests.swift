@@ -1276,6 +1276,34 @@ final class LullUITests: XCTestCase {
         tap(app, "tab.home"); usleep(600_000); shot(app, "planning-3-home-again")
     }
 
+
+    // MARK: Settings cleanup
+
+    /// No night mode, and no explanatory footer under the babies (it only speaks at the 8-baby limit).
+    @MainActor func testSettingsHasNoNightModeAndNoBabiesFootnote() {
+        let app = launch()
+        tap(app, "tab.settings")
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["nightMode"].exists, "no night mode picker")
+        XCTAssertFalse(app.staticTexts["Night"].exists, "no Night section")
+        XCTAssertFalse(app.descendants(matching: .any)["babiesFootnote"].exists, "no footer under the babies")
+        XCTAssertFalse(app.staticTexts["Each baby has a separate plan, log and chat. Up to 8 babies."].exists)
+    }
+
+    /// Delete account can be scrolled fully above the floating tab bar (the SE's short screen is the hard case).
+    @MainActor func testDeleteAccountScrollsAboveTheTabBar() {
+        let app = launch()
+        tap(app, "tab.settings")
+        let del = app.buttons["deleteAccount"]
+        XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 8))
+        var n = 0
+        while !del.isHittable && n < 12 { app.swipeUp(); n += 1 }
+        XCTAssertTrue(del.isHittable, "Delete account can be reached")
+        let bar = app.buttons["tab.settings"].frame
+        // at the end of the list the row clears the bar; scroll again to settle
+        app.swipeUp(); app.swipeUp()
+        XCTAssertLessThanOrEqual(del.frame.maxY, bar.minY, "Delete account is fully above the tab bar: row \(del.frame), bar \(bar)")
+    }
 }
 
 extension XCUIElement {

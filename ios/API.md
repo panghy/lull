@@ -215,7 +215,7 @@ The server's nudges are built ([`server/README.md`](../server/README.md), "Nudge
 | `sleepId` | Only in `WAKE` pushes: the sleep event in progress. |
 | `kind` | `must_put_down`, `should_wake`, `must_wake` or `dream_feed`. For logs; the app can ignore it. |
 
-The server does not quiet pushes at night; night mode is the app's. The server acts on the `decision` event the app
+The server does not quiet pushes at night. The server acts on the `decision` event the app
 writes: `ten_more` re-fires the prompt once, 10 minutes after the event's `startAt`; `let_sleep` stops the should-wake
 prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one more "put him down". Send `promptId`
 (the push's `decisionId`), `sleepId` and `category` as the app does now: the server uses them to find the prompt.
