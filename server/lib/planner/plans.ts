@@ -173,12 +173,12 @@ export async function snapshotLinkedSleepRows(
   babyId: string,
   rows: PlanRow[],
   preTurnRows: PlanRow[] | null,
-): Promise<{ maxRev: number | null; updatedEvents: EventRow[] }> {
+): Promise<void> {
   const linked = rows.filter(
     (row): row is PlanRow & { sleepEventId: string } =>
       isSleepRow(row) && typeof row.sleepEventId === "string",
   );
-  if (linked.length === 0) return { maxRev: null, updatedEvents: [] };
+  if (linked.length === 0) return;
 
   const sleepIds = [...new Set(linked.map((row) => row.sleepEventId))];
   const existingEvents = await tx
@@ -200,28 +200,24 @@ export async function snapshotLinkedSleepRows(
     if (ev.plannedRow && stableJson(ev.plannedRow) === stableJson(merged)) continue;
     changes.push({ id: ev.id, plannedRow: merged });
   }
-  if (changes.length === 0) return { maxRev: null, updatedEvents: [] };
+  if (changes.length === 0) return;
 
   const [fam] = await tx
     .select({ rev: family.rev })
     .from(family)
     .where(eq(family.id, familyId))
     .for("no key update");
-  if (!fam) return { maxRev: null, updatedEvents: [] };
+  if (!fam) return;
 
   let rev = fam.rev;
-  const updatedEvents: EventRow[] = [];
   for (const change of changes) {
     rev += 1;
-    const [updated] = await tx
+    await tx
       .update(event)
       .set({ plannedRow: change.plannedRow, rev })
-      .where(and(eq(event.id, change.id), eq(event.babyId, babyId)))
-      .returning();
-    if (updated) updatedEvents.push(updated);
+      .where(and(eq(event.id, change.id), eq(event.babyId, babyId)));
   }
   await tx.update(family).set({ rev }).where(eq(family.id, familyId));
-  return { maxRev: rev, updatedEvents };
 }
 
 /** A sleep that started further than this from a row's time is not that row's sleep. */

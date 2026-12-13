@@ -892,13 +892,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         };
       }
     }
-    let effectivePlanLogRev = planLogRev;
+    // Snapshot bumps are server-side enrichments for sync, never app writes: keep
+    // plan.logRev = planLogRev so a concurrent write committed during the model call is never
+    // overclaimed via a post-model family.rev bump.
     if (planRows && !superseded) {
-      const snap = await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce);
-      if (snap.maxRev !== null) effectivePlanLogRev = Math.max(effectivePlanLogRev, snap.maxRev);
-      for (const updated of snap.updatedEvents) {
-        if (draft.events.has(updated.id)) draft.events.set(updated.id, updated);
-      }
+      await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce);
     }
     const planRow =
       planRows && !superseded
@@ -913,7 +911,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: context.day.dayStart,
             night: night.night,
             nightRuledOut: night.ruledOut,
-            logRev: effectivePlanLogRev,
+            logRev: planLogRev,
             createdAt: now,
           })
         : undefined;
@@ -1001,12 +999,18 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     });
   }
 
-  // The model's event ids, re-read so the answer holds what is stored now.
+  // The model's event ids, re-read so the answer carries any plannedRow snapshot merged when
+  // the plan was saved while keeping each write's own rev (never a server-only snapshot bump).
   const written = draft.events.size
-    ? await db
-        .select()
-        .from(event)
-        .where(and(inArray(event.id, [...draft.events.keys()]), eq(event.babyId, babyId)))
+    ? (
+        await db
+          .select()
+          .from(event)
+          .where(and(inArray(event.id, [...draft.events.keys()]), eq(event.babyId, babyId)))
+      ).map((row) => {
+        const writeRev = draft.events.get(row.id)?.rev;
+        return writeRev === undefined ? row : { ...row, rev: writeRev };
+      })
     : [];
 
   return {

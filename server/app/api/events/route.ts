@@ -58,7 +58,8 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     { sourceDevice: session.deviceHeader },
   );
   // If the planner turn enriched any newly logged/updated sleep with a plannedRow snapshot,
-  // return the refreshed row (with its updated plannedRow and rev).
+  // merge only plannedRow onto the write response while keeping the write's own rev (never the
+  // server-only snapshot bump, so the app's write barrier matches plan.logRev).
   const sleepIds = results.flatMap((result) =>
     (result.status === "created" || result.status === "updated") && result.event.type === "sleep"
       ? [result.id]
@@ -71,7 +72,9 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
       : results.map((result) => {
           if (result.status === "rejected") return result;
           const latest = refreshed.get(result.id);
-          return latest ? { ...result, event: latest } : result;
+          return latest
+            ? { ...result, event: { ...result.event, plannedRow: latest.plannedRow } }
+            : result;
         });
   return json({
     results: finalResults.map(resultJson),

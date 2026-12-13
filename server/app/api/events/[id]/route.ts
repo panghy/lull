@@ -54,10 +54,13 @@ async function answer(
     changed ? [{ event: row, change }] : [],
     { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
   );
-  const finalRow =
+  // Merge only plannedRow from the post-plan reload so the response keeps this write's own rev
+  // (never a server-only snapshot bump, so the app's write barrier matches plan.logRev).
+  const reloaded =
     change === "updated" && row.type === "sleep"
-      ? ((await reloadEvents(db, babyId, [row.id])).get(row.id) ?? row)
-      : row;
+      ? (await reloadEvents(db, babyId, [row.id])).get(row.id)
+      : undefined;
+  const finalRow = reloaded ? { ...row, plannedRow: reloaded.plannedRow } : row;
   return json({
     event: eventJson(finalRow),
     ...(update ? { update } : {}),
