@@ -15,7 +15,7 @@ import { addDays, localDate, localParts, minutesBetween, toLocalIso } from "../t
 
 import { ageReference, babyAge, type AgeReferenceRow, type BabyAge } from "./age";
 import { decisionPhrase, stirDetails } from "./guards";
-import { decideNight, type Night } from "./night";
+import { decideNight, publicNight, storedNightState, type Night } from "./night";
 import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
@@ -98,7 +98,7 @@ export async function loadContext(
   const plan = await latestPlanRow(db, babyRow.id);
   const effectiveNight = plan
     ? decideNight({
-        before: { night: plan.night ?? null, ruledOut: plan.nightRuledOut ?? [] },
+        before: storedNightState(plan.night, plan.nightRuledOut),
         sleeps: events.filter((row) => row.type === "sleep"),
         dayStarts: events.filter((row) => row.type === "day_start"),
         rowsBefore: plan.rows as PlanRow[],
@@ -305,7 +305,7 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
             : {}),
         },
     // What the app shows as the night: see "The night" in the prompt.
-    night: nightForModel(context.plan?.night ?? null, timeZone),
+    night: nightForModel(publicNight(context.plan?.night), timeZone),
     today: {
       ...(day.dayStart ? { morningWake: toLocalIso(day.dayStart, timeZone) } : {}),
       napsSoFar: day.napsToday.length,

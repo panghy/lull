@@ -23,6 +23,8 @@ import { addDays, instantOfLocal, localParts } from "../time";
 
 import type { PlanRow } from "./types";
 
+export type NightClosedBy = "day_start" | "clock" | "wake";
+
 export interface Night {
   /** The sleep that opened the night. It stays the same through wake-ups in the night. */
   sleepEventId: string;
@@ -32,10 +34,56 @@ export interface Night {
   endedAt?: string;
 }
 
+/** What is persisted in `plan.night` JSONB: the public `Night` plus internal `closedBy`. */
+export interface StoredNight extends Night {
+  closedBy?: NightClosedBy;
+}
+
 export interface NightState {
   night: Night | null;
   /** The sleeps the model called a nap: the clock rule does not make them the night. */
   ruledOut: string[];
+  /** How a closed night was closed. Absent while open or on rows saved before this was recorded. */
+  closedBy?: NightClosedBy;
+}
+
+/** Reconstruct a `NightState` from the `plan.night` and `plan.night_ruled_out` columns. */
+export function storedNightState(
+  stored: StoredNight | null | undefined,
+  ruledOut: string[] | null | undefined,
+): NightState {
+  if (!stored) return { night: null, ruledOut: ruledOut ?? [] };
+  const night: Night = {
+    sleepEventId: stored.sleepEventId,
+    startedAt: stored.startedAt,
+    ...(stored.endedAt !== undefined ? { endedAt: stored.endedAt } : {}),
+  };
+  return {
+    night,
+    ruledOut: ruledOut ?? [],
+    ...(stored.endedAt !== undefined && stored.closedBy ? { closedBy: stored.closedBy } : {}),
+  };
+}
+
+/** Encode a `NightState` for the `plan.night` JSONB column (persists `closedBy` without a migration). */
+export function toStoredNight(state: NightState): StoredNight | null {
+  if (!state.night) return null;
+  return {
+    sleepEventId: state.night.sleepEventId,
+    startedAt: state.night.startedAt,
+    ...(state.night.endedAt !== undefined ? { endedAt: state.night.endedAt } : {}),
+    ...(state.night.endedAt !== undefined && state.closedBy ? { closedBy: state.closedBy } : {}),
+  };
+}
+
+/** Strip internal fields (`closedBy`) before sending `plan.night` over the API. */
+export function publicNight(stored: StoredNight | null | undefined): Night | null {
+  if (!stored) return null;
+  return {
+    sleepEventId: stored.sleepEventId,
+    startedAt: stored.startedAt,
+    ...(stored.endedAt !== undefined ? { endedAt: stored.endedAt } : {}),
+  };
 }
 
 export interface NightInput {
@@ -299,6 +347,7 @@ export function decideNight(input: NightInput): NightState {
   const ranInto = open !== undefined && wentPastBedtime(open, now);
 
   let night = before.night;
+  let closedBy: NightClosedBy | undefined = before.night?.endedAt ? before.closedBy : undefined;
 
   // The model's word: every sleep it tied to a nap row, in this turn or an earlier one, is
   // not the night. Sleeps that are gone or a day old are forgotten.
@@ -311,7 +360,10 @@ export function decideNight(input: NightInput): NightState {
   for (const [sleepId, kind] of modelTies) {
     if (kind !== "nap") continue;
     if (recent.has(sleepId)) ruledOut.add(sleepId);
-    if (night && !night.endedAt && night.sleepEventId === sleepId) night = null;
+    if (night && !night.endedAt && night.sleepEventId === sleepId) {
+      night = null;
+      closedBy = undefined;
+    }
   }
 
   if (night && !night.endedAt) {
@@ -321,6 +373,7 @@ export function decideNight(input: NightInput): NightState {
     if (!first || failedStart) {
       // Deleted, or over in a few minutes: there was no night yet.
       night = null;
+      closedBy = undefined;
     } else if (night.startedAt !== first.startAt.toISOString()) {
       // The parent corrected the start of the sleep.
       night = { ...night, startedAt: first.startAt.toISOString() };
@@ -333,6 +386,7 @@ export function decideNight(input: NightInput): NightState {
     const started = Date.parse(night.startedAt);
     const ds = dayStartFor(started);
     if (ds) {
+      closedBy = "day_start";
       if (ds.startAt.toISOString() !== night.endedAt) {
         night = { ...night, endedAt: ds.startAt.toISOString() };
       }
@@ -353,18 +407,34 @@ export function decideNight(input: NightInput): NightState {
         // night is 18 hours old: then it was closed because nobody logged the wake-up.
         if (now.getTime() - started < NIGHT_LASTS_MS) {
           night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+          closedBy = undefined;
         }
-      } else if (
-        now.getTime() < closeAt &&
-        now.getTime() - started < NIGHT_LASTS_MS &&
-        (!last?.endAt || last.endAt.getTime() < closeAt)
-      ) {
-        // A day_start that closed this night early was deleted before the morning window:
-        // the night is open again.
-        night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+      } else if (closedBy === "day_start") {
+        if (
+          now.getTime() < closeAt &&
+          now.getTime() - started < NIGHT_LASTS_MS &&
+          (!last?.endAt || last.endAt.getTime() < closeAt)
+        ) {
+          // A day_start that closed this night early was deleted before the morning window:
+          // the night is open again.
+          night = { sleepEventId: night.sleepEventId, startedAt: night.startedAt };
+          closedBy = undefined;
+        } else if (last?.endAt) {
+          // day_start was deleted after closeAt (or after 18 h): keep closed, and transfer
+          // closure ownership to wake/clock so a later closeAt shift cannot reopen it.
+          if (last.endAt.toISOString() !== night.endedAt) {
+            night = { ...night, endedAt: last.endAt.toISOString() };
+          }
+          closedBy = last.endAt.getTime() >= closeAt ? "wake" : "clock";
+        } else {
+          closedBy = "clock";
+        }
       } else if (last && last.endAt!.toISOString() !== night.endedAt) {
         // The parent corrected the wake-up, or logged it at last.
         night = { ...night, endedAt: last.endAt!.toISOString() };
+        if (closedBy === "clock") {
+          closedBy = last.endAt!.getTime() >= closeAt ? "wake" : "clock";
+        }
       }
     }
   }
@@ -392,6 +462,7 @@ export function decideNight(input: NightInput): NightState {
       ranInto;
     if (isNight) {
       night = { sleepEventId: open.id, startedAt: open.startAt.toISOString() };
+      closedBy = undefined;
       ruledOut.delete(open.id);
     } else if (recent.has(open.id)) {
       // Judged by its start, once.
@@ -418,6 +489,7 @@ export function decideNight(input: NightInput): NightState {
         wentPastBedtime(last, last.endAt));
     if (isNight) {
       night = { sleepEventId: last.id, startedAt: last.startAt.toISOString() };
+      closedBy = undefined;
       ruledOut.delete(last.id);
     }
   }
@@ -429,6 +501,7 @@ export function decideNight(input: NightInput): NightState {
     const ds = dayStartFor(started);
     if (ds) {
       night = { ...night, endedAt: ds.startAt.toISOString() };
+      closedBy = "day_start";
     } else if (!open) {
       const last = sleeps
         .filter((sleep) => sleep.endAt !== null && sleep.startAt.getTime() >= started)
@@ -445,6 +518,7 @@ export function decideNight(input: NightInput): NightState {
       // still up. Either way the night ended with that wake-up.
       if (last && now.getTime() >= closeAt) {
         night = { ...night, endedAt: last.endAt!.toISOString() };
+        closedBy = last.endAt!.getTime() >= closeAt ? "wake" : "clock";
       }
     }
   }
@@ -461,10 +535,13 @@ export function decideNight(input: NightInput): NightState {
       input.modelCanWake,
     );
     night = { ...night, endedAt: closeAt.toISOString() };
+    closedBy = "clock";
   }
 
   const ruled = [...ruledOut];
-  return sameNight(night, before.night) && sameSet(ruled, before.ruledOut)
+  return sameNight(night, before.night) &&
+    sameSet(ruled, before.ruledOut) &&
+    closedBy === before.closedBy
     ? before
-    : { night, ruledOut: ruled };
+    : { night, ruledOut: ruled, ...(closedBy ? { closedBy } : {}) };
 }

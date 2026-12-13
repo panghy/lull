@@ -12,14 +12,20 @@ import { baby, plannerState } from "../db/schema";
 
 import { loadContext, type PlanningContext } from "./context";
 import { emitPlanSaved } from "./hooks";
-import { decideNight, sameNight, type NightState } from "./night";
+import {
+  decideNight,
+  sameNight,
+  storedNightState,
+  toStoredNight,
+  type NightState,
+} from "./night";
 import { insertPlan, latestPlanRow, toSavedPlan } from "./plans";
 import { dayState } from "./summaries";
 import type { PlanRow } from "./types";
 
 /** The night as the stored plan has it. */
 function storedNight(plan: NonNullable<PlanningContext["plan"]>): NightState {
-  return { night: plan.night ?? null, ruledOut: plan.nightRuledOut ?? [] };
+  return storedNightState(plan.night, plan.nightRuledOut);
 }
 
 /**
@@ -40,7 +46,9 @@ export function nightByTheClock(context: PlanningContext): NightState | undefine
     now: context.now,
     timeZone: context.timeZone,
   });
-  return sameNight(after.night, before.night) ? undefined : after;
+  return sameNight(after.night, before.night) && after.closedBy === before.closedBy
+    ? undefined
+    : after;
 }
 
 /**
@@ -73,7 +81,7 @@ export async function settleNight(
     plan: {
       ...inForce,
       dayStart: nextDayStart,
-      night: settled.night,
+      night: toStoredNight(settled),
       nightRuledOut: settled.ruledOut,
     },
   });
@@ -103,7 +111,7 @@ export async function settleNight(
       model: inForce.model,
       reasoning: inForce.reasoning,
       dayStart: nextDayStart,
-      night: settled.night,
+      night: toStoredNight(settled),
       nightRuledOut: settled.ruledOut,
       logRev: inForce.logRev,
       createdAt: now,

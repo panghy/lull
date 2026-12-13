@@ -9,7 +9,7 @@ import { event, family, plan, type ReasoningLevel } from "../db/schema";
 import type { EventRow } from "../serialize";
 import { addMinutes } from "../time";
 
-import type { Night } from "./night";
+import type { StoredNight } from "./night";
 import type {
   Gradient,
   GradientPoint,
@@ -872,7 +872,7 @@ export interface NewPlan {
   model: string | null;
   reasoning: ReasoningLevel | null;
   dayStart: Date | null;
-  night: Night | null;
+  night: StoredNight | null;
   nightRuledOut: string[];
   logRev: number;
   createdAt: Date;

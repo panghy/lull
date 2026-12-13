@@ -428,4 +428,44 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
     expect(ctx.openrouter.chats.at(-1)!.context.today.morningWake).toBe(at("04:40", 1));
     expect(replanned.body.plan.dayStart).toBe(utc("04:40", 1));
   });
+
+  it("does not reopen a clock-closed night when a later turn moves canWakeFrom past now, and keeps closedBy internal", async () => {
+    // Open a night with canWakeFrom = 05:00.
+    const { token, nightSleep, night } = await openNightAt1905(at("05:00", 1));
+
+    // 04:40: early waking (before 05:00 canWakeFrom) -> night stays open.
+    ctx.setNow(utc("04:40", 1));
+    ctx.openrouter.script(say("Still night."));
+    const wake = await push(token, [ended(nightSleep, at("04:40", 1))]);
+    expect(wake.status).toBe(200);
+    expect(wake.body.update.plan.night).toEqual(night);
+
+    // 05:05: pull past 05:00 -> settleNight closes the night by the clock at 04:40.
+    ctx.setNow(utc("05:05", 1));
+    const closedPull = await request("GET", "/api/plan", { token });
+    expect(closedPull.status).toBe(200);
+    expect(closedPull.body.plan.night).toEqual({ ...night, endedAt: utc("04:40", 1) });
+    expect("closedBy" in closedPull.body.plan.night).toBe(false);
+
+    // 05:10: a later turn sets canWakeFrom = 06:00 (past now) -> must NOT reopen the night!
+    ctx.setNow(utc("05:10", 1));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime.", {
+            sleepEventId: nightSleep.id,
+          }),
+          row("nap-1", "nap", at("06:30", 1), at("06:45", 1), at("07:00", 1), "First nap."),
+          row("nap-2", "nap", at("09:45", 1), at("10:00", 1), at("10:15", 1), "Second nap."),
+          row("nap-3", "nap", at("13:00", 1), at("13:15", 1), at("13:30", 1), "Third nap."),
+        ]),
+        gradient("bedtime", { sleepEventId: nightSleep.id, canWakeFrom: at("06:00", 1) }),
+        reply("Noted the diaper."),
+      ),
+    );
+    const afterShift = await push(token, [event("diaper", at("05:10", 1), { kind: "wet" })]);
+    expect(afterShift.status).toBe(200);
+    expect(afterShift.body.update.plan.night).toEqual({ ...night, endedAt: utc("04:40", 1) });
+    expect("closedBy" in afterShift.body.update.plan.night).toBe(false);
+  });
 });
