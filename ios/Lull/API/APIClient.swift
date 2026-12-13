@@ -107,6 +107,26 @@ protocol APIClient: AnyObject {
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
+    // Family: members, invites and roles (ios/API.md).
+    /// `GET /api/account`.
+    func account() async throws -> AccountDTO
+    /// `PATCH /api/account` `{ displayName }`: only your own name.
+    func setDisplayName(_ name: String) async throws -> AccountDTO
+    /// `POST /api/invites`: owners only (403 `owner_required`). 409 `family_full` at 6 caregivers; 429 `rate_limited`.
+    func createInvite() async throws -> InviteDTO
+    /// `DELETE /api/invites/:id`: owners only. 409 `invite_used`.
+    func cancelInvite(id: String) async throws
+    /// `GET /api/invites/:token/preview` (no sign-in): 404 `invite_not_found`, 410 `invite_expired` / `invite_used`.
+    func previewInvite(token: String) async throws -> InvitePreviewDTO
+    /// `POST /api/invites/:token/accept`: 409 `leave_confirmation_required` (with `willDeleteOldFamily`) unless `leaveAndDelete`;
+    /// 409 `owner_must_transfer`, `already_in_family`, `family_full`.
+    func acceptInvite(token: String, leaveAndDelete: Bool) async throws -> AcceptInviteResponse
+    /// `POST /api/members/:id/owner`: owners only.
+    func makeOwner(memberID: String) async throws -> AccountDTO
+    /// `DELETE /api/members/:id`: owners only. 409 `cannot_remove_self`.
+    func removeMember(id: String) async throws
+    /// `POST /api/account/leave`: 409 `owner_must_transfer` for the last owner while others remain.
+    func leaveFamily() async throws
     // Babies (family routes: no `X-Lull-Baby`).
     /// `GET /api/babies`: every baby in the family, oldest first.
     func babies() async throws -> [BabyDTO]
@@ -252,6 +272,29 @@ final class HTTPAPIClient: APIClient {
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
+
+    // Family routes: no `X-Lull-Baby`.
+    func account() async throws -> AccountDTO { try await BabyScope.$current.withValue(nil) { try await get("account") } }
+    func setDisplayName(_ name: String) async throws -> AccountDTO {
+        try await BabyScope.$current.withValue(nil) { try await send("PATCH", "account", ["displayName": name]) }
+    }
+    func createInvite() async throws -> InviteDTO {
+        let r: InviteResponse = try await BabyScope.$current.withValue(nil) { try await send("POST", "invites", [String: String]()) }
+        return r.invite
+    }
+    func cancelInvite(id: String) async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "invites/\(id)") } }
+    func previewInvite(token: String) async throws -> InvitePreviewDTO {
+        try await BabyScope.$current.withValue(nil) { try await get("invites/\(token)/preview") }
+    }
+    func acceptInvite(token: String, leaveAndDelete: Bool) async throws -> AcceptInviteResponse {
+        struct Body: Encodable { var leaveAndDelete: Bool }
+        return try await BabyScope.$current.withValue(nil) { try await send("POST", "invites/\(token)/accept", Body(leaveAndDelete: leaveAndDelete)) }
+    }
+    func makeOwner(memberID: String) async throws -> AccountDTO {
+        try await BabyScope.$current.withValue(nil) { try await send("POST", "members/\(memberID)/owner", [String: String]()) }
+    }
+    func removeMember(id: String) async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "members/\(id)") } }
+    func leaveFamily() async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("POST", "account/leave") } }
 
     // Proposed routes.
     func chatHistory() async throws -> [ChatMessageDTO] { try await get("chat") }
