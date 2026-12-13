@@ -9,6 +9,7 @@
 /** `<DEVELOPMENT_TEAM>.<PRODUCT_BUNDLE_IDENTIFIER>` from `ios/project.yml`. */
 export const DEFAULT_APPLE_APP_ID = "6947A73B2N.baby.lull.app";
 export const OPENROUTER_CALLBACK_PATH = "/openrouter/callback";
+export const INVITE_JOIN_PATH = "/join/*";
 
 const APPLE_APP_ID_RE = /^[A-Z0-9]{10}\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
@@ -32,6 +33,10 @@ export function aasaDocument() {
             {
               "/": OPENROUTER_CALLBACK_PATH,
               comment: "OpenRouter OAuth PKCE callback",
+            },
+            {
+              "/": INVITE_JOIN_PATH,
+              comment: "Caregiver family invite universal link",
             },
           ],
         },

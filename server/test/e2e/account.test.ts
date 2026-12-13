@@ -98,6 +98,7 @@ async function fillEveryTable(db: Db, session: Session): Promise<void> {
     .values({ babyId, memberId, kind: "parent", visible: true, content: "hello" });
   await db.insert(llmCall).values({ familyId, memberId, purpose: "plan", model: "test/model" });
   await db.insert(plannerState).values({ babyId, statusLine: "Next nap around 1:40." });
+  await request("POST", "/api/invites", { token: session.token });
 }
 
 describe("DELETE /api/account", () => {

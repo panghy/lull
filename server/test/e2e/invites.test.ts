@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { device, family, member, nudge } from "@/lib/db/schema";
+import { device, family, invite, member, nudge } from "@/lib/db/schema";
+import { GET as joinFallbackGet } from "@/app/join/[token]/route";
+import { hashInviteToken } from "@/lib/invites";
 import type { ApnsClient, ApnsResult } from "@/lib/push/apns";
 import type { QStashClient } from "@/lib/qstash";
 
@@ -21,7 +23,7 @@ function fakeApns() {
   const client: ApnsClient = {
     async send(input): Promise<ApnsResult> {
       sent.push({
-        token: input.token,
+        token: input.deviceToken,
         payload: input.payload,
         pushType: input.pushType ?? "alert",
         priority: input.priority ?? 10,
@@ -35,11 +37,14 @@ function fakeApns() {
 function fakeQStash() {
   const cancelled: string[] = [];
   const client: QStashClient = {
-    async schedule() {
+    async publish() {
       return `qmsg-${randomUUID()}`;
     },
     async cancel(messageId) {
       cancelled.push(messageId);
+    },
+    async verify() {
+      return true;
     },
   };
   return { cancelled, client };
@@ -65,13 +70,15 @@ describe("caregiver invites (QR) and member management", () => {
       token: tokenA,
       body: { name: "Theo" },
     });
+    await ctx.advance(1_000);
     const addSecond = await request("POST", "/api/babies", {
       token: tokenA,
       body: { name: "Mia" },
     });
     expect(addSecond.status).toBe(201);
     // Clear pushes from baby creation so we only observe join pushes below.
-    await ctx.advance(10_000);
+    await ctx.runDeferred();
+    await ctx.advance(6_000);
     apns.sent.length = 0;
 
     // 1) POST /api/invites creates a 24 h invite and returns token + universal link URL.
@@ -82,6 +89,19 @@ describe("caregiver invites (QR) and member management", () => {
     expect(inviteToken).toMatch(/^lull_inv_[A-Za-z0-9_-]{43}$/);
     expect(url).toBe(`https://lull.family/join/${inviteToken}`);
     expect(Date.parse(expiresAt) - ctx.now().getTime()).toBe(24 * 3_600_000);
+
+    // Only the SHA-256 hash is stored in Postgres (never the plaintext token).
+    const [storedInvite] = await ctx.db.select().from(invite).where(eq(invite.id, inviteId));
+    expect(storedInvite?.tokenHash).toBe(hashInviteToken(inviteToken));
+    expect(storedInvite?.tokenHash).not.toBe(inviteToken);
+
+    // Static /join/<token> fallback page never reflects the token and sends no-store / no-referrer.
+    const fallbackRes = joinFallbackGet(new Request(`https://lull.family/join/${inviteToken}`));
+    expect(fallbackRes.status).toBe(200);
+    expect(fallbackRes.headers.get("cache-control")).toBe("no-store");
+    expect(fallbackRes.headers.get("referrer-policy")).toBe("no-referrer");
+    const fallbackHtml = await fallbackRes.text();
+    expect(fallbackHtml).not.toContain(inviteToken);
 
     // 2) GET /api/invites/:token/preview works without auth and returns ONLY inviterName + babyNames.
     const preview = await request("GET", `/api/invites/${inviteToken}/preview`);
@@ -341,7 +361,9 @@ describe("caregiver invites (QR) and member management", () => {
       (await request("POST", `/api/invites/${invC.token}/accept`, { token: c2.token })).status,
     ).toBe(200);
 
-    await ctx.advance(10_000);
+    await ctx.runDeferred();
+    await ctx.advance(6_000);
+    await ctx.advance(6_000);
     apns.sent.length = 0;
 
     const invAForC2 = (await request("POST", "/api/invites", { token: familyA.token })).body.invite;
@@ -407,7 +429,9 @@ describe("caregiver invites (QR) and member management", () => {
         .status,
     ).toBe(200);
 
-    await ctx.advance(10_000);
+    await ctx.runDeferred();
+    await ctx.advance(6_000);
+    await ctx.advance(6_000);
     apns.sent.length = 0;
 
     // Removing yourself -> 409 cannot_remove_self.
@@ -440,7 +464,9 @@ describe("caregiver invites (QR) and member management", () => {
     expect(apns.sent.map((p) => p.token)).toEqual([apnsTokenFor(33)]);
 
     // Caregiver C leaves the family via POST /api/account/leave -> only C is removed, Family A survives.
-    await ctx.advance(10_000);
+    await ctx.runDeferred();
+    await ctx.advance(6_000);
+    await ctx.advance(6_000);
     apns.sent.length = 0;
     const cLeft = await request("POST", "/api/account/leave", { token: caregiverC.token });
     expect(cLeft.status).toBe(204);
