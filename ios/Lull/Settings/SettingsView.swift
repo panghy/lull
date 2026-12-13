@@ -308,7 +308,8 @@ struct SettingsView: View {
 
     /// The title and the Done button belong to the stack the list is in.
     private func titled<V: View>(_ v: V) -> some View {
-        v.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+        // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
+        v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
     }
 
@@ -323,6 +324,7 @@ struct SettingsView: View {
                         NavigationStack {
                             titled(form(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
                         }
+                        .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
                 } else {
                     NavigationStack { titled(form(SettingsPart.listBlocks)) }

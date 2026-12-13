@@ -272,7 +272,8 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(sidebar.exists && sidebar.isHittable, "the sections are still there: the push did not cover them")
         XCTAssertFalse(key.exists, "the detail now shows the pushed page")
-        sidebar.tap()   // switching sections still works
-        XCTAssertTrue(app.descendants(matching: .any)["settingsPart.night"].exists)
+        sidebar.tap()   // switching sections drops the pushed page: the babies list shows
+        XCTAssertTrue(app.buttons["addBaby"].waitForExistence(timeout: 5), "Babies, not the pushed Debug page")
+        XCTAssertFalse(app.navigationBars["Debug"].exists)
     }
 }
