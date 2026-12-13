@@ -23,8 +23,8 @@ import SwiftUI
         XCTAssertFalse(LayoutMode.compact.barShowsLabels)
         XCTAssertTrue(LayoutMode.portrait.barShowsLabels)
         XCTAssertFalse(LayoutMode.compact.statusBesideButtons)
-        XCTAssertTrue(LayoutMode.portrait.statusBesideButtons)
-        XCTAssertFalse(LayoutMode.wide.statusBesideButtons, "wide has its own column")
+        XCTAssertFalse(LayoutMode.portrait.statusBesideButtons, "the status is a full-width row, the buttons their own row below it")
+        XCTAssertFalse(LayoutMode.wide.statusBesideButtons)
     }
 
     func testTheKeyboardShortcuts() {
