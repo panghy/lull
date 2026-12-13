@@ -361,4 +361,41 @@ final class IPadUITests: XCTestCase {
             app.terminate()
         }
     }
+
+    /// History's week row on the iPad: the day chips, the calendar as a 380 pt popover on its button, and an empty day's add, in both orientations.
+    @MainActor func testTheWeekRowAndCalendarPopoverInBothOrientations() throws {
+        for o in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = o
+            let app = try launch()
+            app.buttons["tab.history"].tap()
+            let title = app.staticTexts["dayTitle"]
+            XCTAssertTrue(title.waitForExistence(timeout: 8))
+            XCTAssertEqual(title.label, "Tuesday 8 December")
+            if o == .portrait {
+                // a centred column at most 760 pt wide
+                let row = app.otherElements["weekRow"].firstMatch
+                XCTAssertLessThanOrEqual(row.frame.width, 760)
+                XCTAssertEqual(row.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2)
+            }
+            let button = app.buttons["weekCalendar"]
+            button.tap()
+            let today = app.buttons["calDay.2026-12-08"]
+            XCTAssertTrue(today.waitForExistence(timeout: 5))
+            let popover = app.popovers.firstMatch
+            XCTAssertTrue(popover.exists, "a popover, not a sheet (\(o.rawValue))")
+            XCTAssertEqual(popover.frame.width, 380, accuracy: 30)
+            XCTAssertLessThan(abs(popover.frame.midX - button.frame.midX), popover.frame.width / 2, "on its button")
+            XCTAssertGreaterThan(popover.frame.minY, button.frame.minY, "under it")
+            app.buttons["calDay.2026-12-03"].tap()
+            XCTAssertEqual(app.staticTexts["dayTitle"].label, "Thursday 3 December")
+            let add = app.buttons["addForDay"]
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            add.tap()
+            XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 5), "the Log sheet opens")
+            app.buttons["tile.diaper"].tap(); app.buttons["diaper.wet"].tap()
+            XCTAssertTrue(app.buttons["logRow.diaper"].waitForExistence(timeout: 5), "logged on Thursday")
+            app.terminate()
+        }
+        XCUIDevice.shared.orientation = .portrait
+    }
 }

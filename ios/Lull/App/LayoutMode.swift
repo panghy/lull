@@ -16,6 +16,8 @@ enum LayoutMode: Equatable {
     var usesRail: Bool { self == .wide }
     /// The widest the page's content gets, centred; nil on the iPhone, where it fills the screen.
     var contentWidth: Double? { self == .portrait ? 680 : nil }
+    /// History's column on the iPad (portrait; wide landscape has its list pane): the week row and the day, centred.
+    var historyWidth: Double? { self == .portrait ? 760 : nil }
     /// The floating bar's widest.
     var barWidth: Double? { self == .compact ? nil : 500 }
     /// Labels under the icons of the floating bar when there is room (iPad portrait).

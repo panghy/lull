@@ -10,10 +10,12 @@ struct LogSheet: View {
     @State private var route: Route
     /// The tiles sit in a half sheet (glass, inset); an entry (feed, sleep, diaper) opens at the large height.
     @State private var detent: PresentationDetent
+    /// When the entries start: now, or a day History picked ("Add an entry for 4 December"), at the time it is now.
+    let at: Date?
     /// The first open of the Feed entry from the + tile: on the kind used last. From Feeding: on Breast.
 
-    init(store: AppStore, startRoute: Route = .tiles) {
-        self.store = store; self.startRoute = startRoute
+    init(store: AppStore, startRoute: Route = .tiles, at: Date? = nil) {
+        self.store = store; self.startRoute = startRoute; self.at = at
         _route = State(initialValue: startRoute)
         _detent = State(initialValue: startRoute == .tiles ? .medium : .large)
     }
@@ -23,9 +25,9 @@ struct LogSheet: View {
             Group {
                 switch route {
                 case .tiles: tiles
-                case .feed: FeedEntry(store: store, close: { dismiss() })
-                case .sleep: SleepEntry(store: store, close: { dismiss() })
-                case .diaper: DiaperEntry(store: store, close: { dismiss() })
+                case .feed: FeedEntry(store: store, close: { dismiss() }, at: at)
+                case .sleep: SleepEntry(store: store, close: { dismiss() }, at: at)
+                case .diaper: DiaperEntry(store: store, close: { dismiss() }, at: at)
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
@@ -134,10 +136,13 @@ struct FeedEntry: View {
     @State private var unfinished = false
     @State private var offered: Int
 
-    init(store: AppStore, close: @escaping () -> Void) {
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
         self.store = store; self.close = close
         _kind = State(initialValue: LogPrefs.openingKind(feedRunning: store.feed != nil, last: store.prefs.feedKind))
-        _start = State(initialValue: store.now); _end = State(initialValue: store.now)
+        // on an earlier day a timer cannot run: the past feed's form, 15 minutes long
+        let begin = min(at ?? store.now, store.now)
+        _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
+        _past = State(initialValue: begin < store.now.addingTimeInterval(-60))
         _ml = State(initialValue: store.prefs.lastMl); _milk = State(initialValue: store.prefs.lastMilk)
         _offered = State(initialValue: store.prefs.lastMl)
     }
@@ -328,9 +333,13 @@ struct SleepEntry: View {
     @State private var still = true
     @State private var location: String
 
-    init(store: AppStore, close: @escaping () -> Void) {
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
         self.store = store; self.close = close
-        _start = State(initialValue: store.now); _end = State(initialValue: store.now); _location = State(initialValue: store.prefs.lastLocation)
+        // on an earlier day the sleep is over: an hour from that time, unless it is still going now
+        let begin = min(at ?? store.now, store.now)
+        let earlier = begin < store.now.addingTimeInterval(-60)
+        _start = State(initialValue: begin); _end = State(initialValue: earlier ? min(begin.addingTimeInterval(3600), store.now) : store.now)
+        _still = State(initialValue: !earlier); _location = State(initialValue: store.prefs.lastLocation)
     }
 
     private var overlap: SleepOverlap.Found? { SleepOverlap.find(start: start, end: still ? nil : end, among: store.events) }
@@ -372,7 +381,9 @@ struct DiaperEntry: View {
     let close: () -> Void
     @State private var when: Date
 
-    init(store: AppStore, close: @escaping () -> Void) { self.store = store; self.close = close; _when = State(initialValue: store.now) }
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
+        self.store = store; self.close = close; _when = State(initialValue: min(at ?? store.now, store.now))
+    }
 
     var body: some View {
         VStack(spacing: 14) {

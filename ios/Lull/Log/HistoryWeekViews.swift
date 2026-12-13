@@ -1,0 +1,241 @@
+import SwiftUI
+
+/// What History shows: one day, picked on the week row (or the calendar). It opens on today.
+@Observable final class HistorySelection {
+    var day: Date
+    var weekStart: Date
+    init(today: Date, calendar: Calendar) {
+        day = calendar.startOfDay(for: today)
+        weekStart = HistoryWeek.start(of: today, calendar: calendar)
+    }
+    /// Picks `d` and shows its week.
+    func select(_ d: Date, calendar: Calendar) {
+        day = calendar.startOfDay(for: d)
+        weekStart = HistoryWeek.start(of: d, calendar: calendar)
+    }
+    /// The arrows and the swipe: the week before or after, on the same weekday (today at the latest).
+    func move(weeks: Int, today: Date, calendar: Calendar) {
+        if weeks > 0 && !HistoryWeek.canGoForward(weekStart, today: today, calendar: calendar) { return }
+        let moved = calendar.date(byAdding: .weekOfYear, value: weeks, to: day) ?? day
+        select(min(moved, calendar.startOfDay(for: today)), calendar: calendar)
+    }
+}
+
+enum HistoryID {
+    static func day(_ d: Date, calendar: Calendar) -> String { HistoryWeek.format("yyyy-MM-dd", d, calendar) }
+}
+
+/// The week label, ‹ › and the calendar button, over the frosted row of seven day chips. The row swipes to other weeks.
+struct HistoryWeekRow<CalendarContent: View>: View {
+    @Bindable var selection: HistorySelection
+    let today: Date
+    let calendar: Calendar
+    let marked: Set<Date>
+    @Binding var showCalendar: Bool
+    /// On the iPad the calendar is a 380 pt popover on its button; on the iPhone the page shows it as a sheet.
+    let calendarIsPopover: Bool
+    @ViewBuilder let calendarContent: () -> CalendarContent
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Text(HistoryWeek.label(selection.weekStart, calendar: calendar))
+                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("weekLabel")
+                Spacer()
+                roundButton("chevron.left", label: "Previous week", id: "weekPrev") { move(-1) }
+                roundButton("chevron.right", label: "Next week", id: "weekNext") { move(1) }
+                    .disabled(!HistoryWeek.canGoForward(selection.weekStart, today: today, calendar: calendar))
+                roundButton("calendar", label: "Go to a day", id: "weekCalendar") { showCalendar = true }
+                    .popover(isPresented: Binding(get: { showCalendar && calendarIsPopover }, set: { showCalendar = $0 }), arrowEdge: .top) {
+                        calendarContent().frame(width: 380).presentationCompactAdaptation(.popover)
+                    }
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(zip(HistoryWeek.days(from: selection.weekStart, calendar: calendar),
+                                  HistoryWeek.letters(from: selection.weekStart, calendar: calendar))), id: \.0) { d, letter in
+                    chip(d, letter: letter)
+                }
+            }
+            .padding(6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.line.opacity(0.6), lineWidth: 0.5))
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 24).onEnded { g in
+                guard abs(g.translation.width) > abs(g.translation.height), abs(g.translation.width) > 40 else { return }
+                move(g.translation.width > 0 ? -1 : 1)
+            })
+            .accessibilityElement(children: .contain).accessibilityIdentifier("weekRow")
+        }
+    }
+
+    private func move(_ weeks: Int) {
+        Haptics.tap()
+        withAnimation(.snappy) { selection.move(weeks: weeks, today: today, calendar: calendar) }
+    }
+
+    private func chip(_ d: Date, letter: String) -> some View {
+        let picked = calendar.isDate(d, inSameDayAs: selection.day)
+        let isToday = calendar.isDate(d, inSameDayAs: today)
+        let future = d > calendar.startOfDay(for: today)
+        let has = marked.contains(d)
+        return Button {
+            Haptics.tap(); withAnimation(.snappy) { selection.select(d, calendar: calendar) }
+        } label: {
+            VStack(spacing: 3) {
+                Text(letter).font(Theme.ui(11, weight: .semibold))
+                    .foregroundStyle(picked ? Theme.onAccent.opacity(0.8) : Theme.textDim)
+                Text("\(calendar.component(.day, from: d))").font(Theme.ui(19, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(picked ? Theme.onAccent : (isToday ? Theme.sun : Theme.text))
+                Circle().fill(picked ? Theme.onAccent : Theme.textDim).frame(width: 4, height: 4).opacity(has ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background {
+                if picked {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.sun.opacity(0.85))
+                        .glassEffect(.regular.tint(Theme.sun.opacity(0.5)), in: .rect(cornerRadius: 16))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(future).opacity(future ? 0.35 : 1)
+        .accessibilityLabel(HistoryDay.title(d, calendar: calendar) + (isToday ? ", today" : "") + (has ? ", has entries" : ""))
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("dayChip.\(HistoryID.day(d, calendar: calendar))")
+    }
+
+    private func roundButton(_ icon: String, label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(Theme.text)
+        .accessibilityLabel(label).accessibilityIdentifier(id)
+    }
+}
+
+/// "Saturday 12 December" and what the day holds.
+struct HistoryDayHeading: View {
+    let day: Date
+    let events: [EventDTO]
+    let calendar: Calendar
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) { title; Spacer(minLength: 8); counts }
+            VStack(alignment: .leading, spacing: 2) { title; counts }
+        }
+    }
+    private var title: some View {
+        Text(HistoryDay.title(day, calendar: calendar)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+            .accessibilityIdentifier("dayTitle")
+    }
+    private var counts: some View {
+        Text(HistoryDay.counts(events, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1)
+            .accessibilityIdentifier("dayCounts")
+    }
+}
+
+/// A day without entries: say so, and offer to add one on that day.
+struct HistoryEmptyDay: View {
+    let day: Date
+    let calendar: Calendar
+    let add: () -> Void
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "calendar.badge.exclamationmark").font(.system(size: 24)).foregroundStyle(Theme.textDim)
+                .frame(width: 56, height: 56).background(Circle().fill(Theme.cardHi))
+            Text("Nothing logged this day").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("emptyDay")
+            Text("If you forgot something, you can still add it. It goes in at the time you pick.")
+                .font(Theme.ui(14)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+            Button(action: add) {
+                Label(HistoryDay.addTitle(day, calendar: calendar), systemImage: "plus").font(Theme.ui(15, weight: .semibold))
+                    .padding(.horizontal, 6).frame(minHeight: 36)
+            }
+            .buttonStyle(.glass).foregroundStyle(Theme.text).accessibilityIdentifier("addForDay")
+        }
+        .padding(.vertical, 24).padding(.horizontal, 16).frame(maxWidth: .infinity)
+    }
+}
+
+/// "Go to a day": a month grid. A dot marks a day with entries, a ring today, the picked day is filled; days to come are dimmed.
+struct HistoryCalendar: View {
+    let selected: Date
+    let today: Date
+    let calendar: Calendar
+    let marked: Set<Date>
+    /// The first day with an entry: nothing is marked before it.
+    let firstEntry: Date?
+    let pick: (Date) -> Void
+    @State private var month: Date
+
+    init(selected: Date, today: Date, calendar: Calendar, marked: Set<Date>, firstEntry: Date?, pick: @escaping (Date) -> Void) {
+        self.selected = selected; self.today = today; self.calendar = calendar; self.marked = marked; self.firstEntry = firstEntry; self.pick = pick
+        _month = State(initialValue: selected)
+    }
+
+    private var canGoForward: Bool {
+        HistoryMonth.shifted(month, months: 1, calendar: calendar) <= calendar.startOfDay(for: today)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Go to a day").font(Theme.display(26, weight: .medium)).foregroundStyle(Theme.text)
+            HStack {
+                arrow("chevron.left", "Previous month", "calPrev") { month = HistoryMonth.shifted(month, months: -1, calendar: calendar) }
+                Spacer()
+                Text(HistoryMonth.title(month, calendar: calendar)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("calTitle")
+                Spacer()
+                arrow("chevron.right", "Next month", "calNext") { month = HistoryMonth.shifted(month, months: 1, calendar: calendar) }
+                    .disabled(!canGoForward).opacity(canGoForward ? 1 : 0.35)
+            }
+            let cols = Array(repeating: GridItem(.flexible(), spacing: 2), count: 7)
+            LazyVGrid(columns: cols, spacing: 6) {
+                ForEach(Array(HistoryWeek.letters(from: HistoryWeek.start(of: month, calendar: calendar), calendar: calendar).enumerated()), id: \.offset) { _, l in
+                    Text(l).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.textDim)
+                }
+                ForEach(HistoryMonth.grid(for: month, calendar: calendar), id: \.date) { cell(for: $0) }
+            }
+            HStack(spacing: 6) {
+                Circle().fill(Theme.sun).frame(width: 5, height: 5)
+                Text(footnote).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            }
+        }
+        .padding(20)
+    }
+
+    private var footnote: String {
+        guard let f = firstEntry else { return "days with entries" }
+        return "days with entries · Lull started on \(HistoryWeek.format("d MMMM", f, calendar))"
+    }
+
+    private func cell(for c: HistoryMonth.Cell) -> some View {
+        let d = c.date
+        let future = d > calendar.startOfDay(for: today)
+        let picked = calendar.isDate(d, inSameDayAs: selected)
+        let isToday = calendar.isDate(d, inSameDayAs: today)
+        let has = marked.contains(d)
+        return Button { Haptics.tap(); pick(d) } label: {
+            VStack(spacing: 2) {
+                Text("\(calendar.component(.day, from: d))").font(Theme.ui(17, weight: picked || isToday ? .semibold : .regular).monospacedDigit())
+                    .foregroundStyle(picked ? Theme.onAccent : (c.inMonth && !future ? Theme.text : Theme.textDim.opacity(0.6)))
+                Circle().fill(picked ? Theme.onAccent : Theme.sun).frame(width: 4, height: 4).opacity(has ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background {
+                if picked { Capsule().fill(Theme.sun) }
+                else if isToday { Capsule().stroke(Theme.sun, lineWidth: 1.5) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(future)
+        .accessibilityLabel(HistoryDay.title(d, calendar: calendar) + (isToday ? ", today" : "") + (has ? ", has entries" : ""))
+        .accessibilityAddTraits(picked ? .isSelected : [])
+        .accessibilityIdentifier("calDay.\(HistoryID.day(d, calendar: calendar))")
+    }
+
+    private func arrow(_ icon: String, _ label: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36) }
+            .buttonStyle(.glass).buttonBorderShape(.circle).foregroundStyle(Theme.text).accessibilityLabel(label).accessibilityIdentifier(id)
+    }
+}

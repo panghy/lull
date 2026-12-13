@@ -41,7 +41,7 @@ struct EventEditor: View {
     }
 }
 
-/// Today and the past 7 days, grouped by the day each entry started.
+/// History: one day at a time, picked on the week row (or the calendar), newest entry first. It opens on today.
 struct LogListView: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -55,18 +55,28 @@ struct LogListView: View {
     @Environment(\.layoutMode) private var mode
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
+    @State private var selection: HistorySelection
+    @State private var showCalendar = false
+    /// The day "Add an entry for …" opened the Log sheet on.
+    @State private var addingOn: AddDay?
+    struct AddDay: Identifiable { var day: Date; var id: Date { day } }
 
-    struct Section: Identifiable { var id: Date; var title: String; var events: [EventDTO] }
+    init(store: AppStore) {
+        self.store = store
+        _selection = State(initialValue: HistorySelection(today: store.now, calendar: store.calendar))
+    }
 
-    var sections: [Section] {
-        let cal = store.calendar, now = store.now
-        let today = cal.startOfDay(for: now)
-        let from = cal.date(byAdding: .day, value: -7, to: today)!
-        let groups = Dictionary(grouping: store.events.filter { $0.start >= from }) { cal.startOfDay(for: $0.start) }
-        var days = Set(groups.keys); days.insert(today)
-        return days.sorted(by: >).map { d in
-            Section(id: d, title: Fmt.dayTitle(d, now: now, calendar: cal), events: (groups[d] ?? []).sorted { $0.start > $1.start })
-        }
+    private var dayEvents: [EventDTO] { HistoryDay.events(on: selection.day, in: store.events, calendar: store.calendar) }
+    private var marked: Set<Date> { HistoryDay.daysWithEntries(store.events, calendar: store.calendar) }
+    /// The calendar is a sheet on the iPhone and a popover on the iPad.
+    private var calendarIsPopover: Bool { mode != .compact }
+
+    private var calendarView: some View {
+        HistoryCalendar(selected: selection.day, today: store.now, calendar: store.calendar, marked: marked,
+                        firstEntry: store.events.map(\.start).min(), pick: { d in
+            withAnimation(.snappy) { selection.select(d, calendar: store.calendar) }
+            showCalendar = false
+        })
     }
 
     var body: some View {
@@ -110,10 +120,14 @@ struct LogListView: View {
                     .buttonStyle(.plain).listRowBackground(Theme.card)
                     .accessibilityIdentifier("logError").accessibilityHint("Dismiss")
                 }
-                ForEach(sections) { s in
-                    SwiftUI.Section {
-                        if s.events.isEmpty { Text("Nothing logged").foregroundStyle(Theme.textDim).listRowBackground(Theme.card) }
-                        ForEach(s.events) { e in
+                SwiftUI.Section {
+                    if dayEvents.isEmpty {
+                        HistoryEmptyDay(day: selection.day, calendar: store.calendar) {
+                            addingOn = AddDay(day: HistoryDay.entryTime(for: selection.day, now: store.now, calendar: store.calendar))
+                        }
+                        .listRowBackground(Theme.card)
+                    }
+                        ForEach(dayEvents) { e in
                             Button {
                                 if LogDetail.usesSplit(mode) { selectedID = e.id }
                                 else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
@@ -133,10 +147,25 @@ struct LogListView: View {
                             .accessibilityIdentifier("logRow.\(e.type)")
                             .listRowBackground(Theme.card)
                         }
-                    } header: { Text(s.title).accessibilityIdentifier("day.\(s.title)") }
+                } header: {
+                    HistoryDayHeading(day: selection.day, events: dayEvents, calendar: store.calendar).textCase(nil)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }
-            .scrollContentBackground(.hidden).background(Backdrop())
+            .scrollContentBackground(.hidden)
+            .frame(maxWidth: mode.historyWidth.map { CGFloat($0) }).frame(maxWidth: .infinity)
+            .background(Backdrop())
+            // the week row stays under the title; the list fades out under it
+            .safeAreaBar(edge: .top) {
+                HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,
+                               showCalendar: $showCalendar, calendarIsPopover: calendarIsPopover) { calendarView }
+                    .padding(.horizontal, 16).padding(.bottom, 6)
+                    .frame(maxWidth: mode.historyWidth.map { CGFloat($0) + 32 }).frame(maxWidth: .infinity)
+            }
+            .sheet(isPresented: Binding(get: { showCalendar && !calendarIsPopover }, set: { showCalendar = $0 })) {
+                calendarView.presentationDetents([.medium, .large]).presentationBackground(.regularMaterial)
+            }
+            .sheet(item: $addingOn) { a in LogSheet(store: store, at: a.day).formSheet() }
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // whose log this is: the same chip and switcher as Home
