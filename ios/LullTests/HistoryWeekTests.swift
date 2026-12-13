@@ -1,0 +1,165 @@
+import XCTest
+@testable import Lull
+
+/// History's week row and day list: which week a day is in (the phone's region decides the first day), the label, the arrows,
+/// the month grid, and one day's entries, newest first, with their counts.
+@MainActor final class HistoryWeekTests: XCTestCase {
+    func cal(firstWeekday: Int, tz: String = "UTC") -> Calendar {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: tz)!; c.firstWeekday = firstWeekday; return c
+    }
+    func day(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12, _ min: Int = 0, _ c: Calendar) -> Date {
+        c.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+    }
+    func ev(_ type: String, _ start: Date, end: Date? = nil, id: String = UUID().uuidString) -> EventDTO {
+        EventDTO(id: id, type: type, start: start, end: end ?? start, payload: [:], updatedAt: start)
+    }
+
+    // MARK: The week
+
+    func testTheWeekStartsOnTheRegionsFirstDay() {
+        let us = cal(firstWeekday: 1), uk = cal(firstWeekday: 2)
+        let sat = day(2026, 12, 12, 14, 0, us)   // Saturday 12 December
+        XCTAssertEqual(HistoryWeek.start(of: sat, calendar: us), day(2026, 12, 6, 0, 0, us), "Sunday first: 6 December")
+        XCTAssertEqual(HistoryWeek.start(of: sat, calendar: uk), day(2026, 12, 7, 0, 0, uk), "Monday first: 7 December")
+        XCTAssertEqual(HistoryWeek.days(from: HistoryWeek.start(of: sat, calendar: uk), calendar: uk).map { uk.component(.day, from: $0) },
+                       [7, 8, 9, 10, 11, 12, 13])
+        XCTAssertEqual(HistoryWeek.letters(from: HistoryWeek.start(of: sat, calendar: us), calendar: us), ["S", "M", "T", "W", "T", "F", "S"])
+        XCTAssertEqual(HistoryWeek.letters(from: HistoryWeek.start(of: sat, calendar: uk), calendar: uk), ["M", "T", "W", "T", "F", "S", "S"])
+    }
+
+    func testTheLabelReadsOneMonthTwoMonthsOrTwoYears() {
+        let c = cal(firstWeekday: 1)
+        XCTAssertEqual(HistoryWeek.label(day(2026, 12, 7, 0, 0, c), calendar: c), "7 – 13 December")
+        XCTAssertEqual(HistoryWeek.label(day(2026, 11, 30, 0, 0, c), calendar: c), "30 Nov – 6 Dec")
+        XCTAssertEqual(HistoryWeek.label(day(2026, 12, 27, 0, 0, c), calendar: c), "27 Dec 2026 – 2 Jan 2027")
+    }
+
+    func testTheArrowsMoveAWeekAndForwardStopsAtThisWeek() {
+        let c = cal(firstWeekday: 2)
+        let today = day(2026, 12, 13, 14, 0, c)   // Sunday 13 December: the last day of a Monday-first week
+        let this = HistoryWeek.start(of: today, calendar: c)
+        XCTAssertEqual(this, day(2026, 12, 7, 0, 0, c))
+        XCTAssertFalse(HistoryWeek.canGoForward(this, today: today, calendar: c))
+        let back = HistoryWeek.shifted(this, weeks: -1, calendar: c)
+        XCTAssertEqual(back, day(2026, 11, 30, 0, 0, c))
+        XCTAssertTrue(HistoryWeek.canGoForward(back, today: today, calendar: c))
+        // across a year, and a month
+        let jan = HistoryWeek.start(of: day(2027, 1, 2, 9, 0, c), calendar: c)
+        XCTAssertEqual(jan, day(2026, 12, 28, 0, 0, c))
+        XCTAssertEqual(HistoryWeek.shifted(jan, weeks: 1, calendar: c), day(2027, 1, 4, 0, 0, c))
+    }
+
+    func testAWeekAcrossTheClockChangeHasSevenDays() {
+        let c = cal(firstWeekday: 1, tz: "America/New_York")   // the clocks go back on Sunday 1 November 2026
+        let start = HistoryWeek.start(of: day(2026, 11, 3, 12, 0, c), calendar: c)
+        let days = HistoryWeek.days(from: start, calendar: c)
+        XCTAssertEqual(days.count, 7)
+        XCTAssertEqual(days.map { c.component(.day, from: $0) }, [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertTrue(days.allSatisfy { c.component(.hour, from: $0) == 0 }, "each day starts at midnight")
+    }
+
+    // MARK: The month grid
+
+    func testTheMonthGridStartsOnTheRegionsFirstDayAndHasWholeWeeks() {
+        let us = cal(firstWeekday: 1)
+        let g = HistoryMonth.grid(for: day(2026, 12, 13, 12, 0, us), calendar: us)
+        XCTAssertEqual(g.count % 7, 0)
+        XCTAssertEqual(us.component(.day, from: g.first!.date), 29, "Sunday 29 November leads December 2026")
+        XCTAssertFalse(g.first!.inMonth)
+        XCTAssertEqual(g.filter(\.inMonth).count, 31)
+        let uk = cal(firstWeekday: 2)
+        XCTAssertEqual(uk.component(.day, from: HistoryMonth.grid(for: day(2026, 12, 13, 12, 0, uk), calendar: uk).first!.date), 30)
+        XCTAssertEqual(HistoryMonth.title(day(2026, 12, 13, 12, 0, us), calendar: us), "December 2026")
+    }
+
+    // MARK: One day
+
+    func testADaysEntriesAreThatDaysNewestFirst() {
+        let c = cal(firstWeekday: 1)
+        let d = day(2026, 12, 13, 0, 0, c)
+        let all = [ev(EventKind.diaper, day(2026, 12, 13, 9, 0, c), id: "a"), ev(EventKind.bottle, day(2026, 12, 13, 14, 12, c), id: "b"),
+                   ev(EventKind.sleep, day(2026, 12, 12, 19, 0, c), end: day(2026, 12, 13, 6, 0, c), id: "night"),
+                   ev(EventKind.breast, day(2026, 12, 14, 0, 5, c), id: "next"), ev(EventKind.sleep, day(2026, 12, 13, 11, 4, c), id: "nap")]
+        XCTAssertEqual(HistoryDay.events(on: d, in: all, calendar: c).map(\.id), ["b", "nap", "a"],
+                       "by the day each entry started; the night that began the evening before is that evening's")
+    }
+
+    func testTheHeadingCountsNapsNightsFeedsAndDiapers() {
+        let c = cal(firstWeekday: 1)
+        func at(_ h: Int) -> Date { day(2026, 12, 13, h, 0, c) }
+        let es = [ev(EventKind.sleep, at(9)), ev(EventKind.sleep, at(13)), ev(EventKind.sleep, at(19)),
+                  ev(EventKind.bottle, at(7)), ev(EventKind.breast, at(10)), ev(EventKind.diaper, at(8)), ev(EventKind.decision, at(12))]
+        XCTAssertEqual(HistoryDay.counts(es, plan: nil, calendar: c), "2 naps · 1 night · 2 feeds · 1 diaper")
+        XCTAssertEqual(HistoryDay.counts([ev(EventKind.bottle, at(7))], plan: nil, calendar: c), "1 feed")
+        XCTAssertEqual(HistoryDay.counts([], plan: nil, calendar: c), "")
+        XCTAssertEqual(HistoryDay.title(day(2026, 12, 12, 0, 0, c), calendar: c), "Saturday 12 December")
+        XCTAssertEqual(HistoryDay.addTitle(day(2026, 12, 4, 0, 0, c), calendar: c), "Add an entry for 4 December")
+    }
+
+    func testANightIsWhatHomeCallsANightThePlansBedtimeDecides() {
+        let c = cal(firstWeekday: 1)
+        let early = ev(EventKind.sleep, day(2026, 12, 12, 18, 40, c))
+        XCTAssertEqual(HistoryDay.counts([early], plan: nil, calendar: c), "1 night", "from 6:30 PM without a plan, as on Home")
+        let bed = PlanRow(id: "b", kind: "bedtime", earliest: day(2026, 12, 12, 20, 30, c), likely: day(2026, 12, 12, 20, 30, c), latest: day(2026, 12, 12, 20, 45, c))
+        let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: day(2026, 12, 12, 7, 0, c))
+        XCTAssertEqual(HistoryDay.counts([early], plan: plan, calendar: c), "1 nap", "a late nap with bedtime at 8:30")
+        XCTAssertEqual(HistoryDay.counts([ev(EventKind.sleep, day(2026, 12, 12, 19, 20, c))], plan: plan, calendar: c), "1 night")
+    }
+
+    func testTheLabelsAreGregorianWhateverCalendarThePhoneUses() {
+        var b = Calendar(identifier: .buddhist); b.timeZone = TimeZone(identifier: "UTC")!; b.firstWeekday = 2
+        let g = cal(firstWeekday: 2)
+        let start = HistoryWeek.start(of: day(2026, 12, 30, 12, 0, g), calendar: b)
+        XCTAssertEqual(start, day(2026, 12, 28, 0, 0, g), "the week still starts on the region's Monday")
+        XCTAssertEqual(HistoryWeek.label(start, calendar: b), "28 Dec 2026 – 3 Jan 2027")
+        XCTAssertEqual(HistoryDay.title(day(2026, 12, 12, 0, 0, g), calendar: b), "Saturday 12 December")
+        XCTAssertEqual(HistoryMonth.title(day(2026, 12, 12, 0, 0, g), calendar: b), "December 2026")
+        XCTAssertEqual(HistoryWeek.letters(from: start, calendar: b), ["M", "T", "W", "T", "F", "S", "S"])
+    }
+
+    // MARK: A sleep still going
+
+    func testASleepStillGoingFromLastEveningShowsOnToday() {
+        let c = cal(firstWeekday: 1)
+        let now = day(2026, 12, 8, 2, 0, c)
+        var night = ev(EventKind.sleep, day(2026, 12, 7, 19, 10, c), id: "night"); night.end = nil
+        let today = day(2026, 12, 8, 0, 0, c)
+        XCTAssertEqual(HistoryDay.ongoing(on: today, in: [night], now: now, calendar: c)?.id, "night")
+        XCTAssertNil(HistoryDay.ongoing(on: day(2026, 12, 7, 0, 0, c), in: [night], now: now, calendar: c), "on its own day it is an ordinary row")
+        XCTAssertNil(HistoryDay.ongoing(on: day(2026, 12, 6, 0, 0, c), in: [night], now: now, calendar: c))
+        var over = night; over.end = day(2026, 12, 8, 1, 0, c)
+        XCTAssertNil(HistoryDay.ongoing(on: today, in: [over], now: now, calendar: c), "over: it stays on the evening it began")
+        var started = ev(EventKind.sleep, day(2026, 12, 8, 1, 30, c)); started.end = nil
+        XCTAssertNil(HistoryDay.ongoing(on: today, in: [started], now: now, calendar: c), "began today: already in today's list")
+        XCTAssertEqual(HistoryRowText.ongoingTitle(night, calendar: c), "Asleep since 7:10 pm")
+        night.payload["location"] = "crib"
+        XCTAssertEqual(HistoryRowText.ongoingDetail(night, baby: .they, now: now, calendar: c), "Started yesterday · Crib")
+    }
+
+    // MARK: The rows
+
+    func testARowHasItsTimeAndASleepItsSpanAndDuration() {
+        let c = cal(firstWeekday: 1)
+        let now = day(2026, 12, 8, 14, 10, c)
+        var nap = ev(EventKind.sleep, day(2026, 12, 8, 11, 4, c), end: day(2026, 12, 8, 12, 38, c)); nap.payload["location"] = "crib"
+        XCTAssertEqual(HistoryRowText.time(nap, calendar: c), "11:04 am")
+        XCTAssertEqual(HistoryRowText.detail(nap, baby: .they, calendar: c), "11:04 am – 12:38 pm · Crib")
+        XCTAssertEqual(HistoryRowText.duration(nap, now: now), "1 h 34")
+        var open = nap; open.end = nil
+        XCTAssertEqual(HistoryRowText.duration(open, now: now), "3 h 06", "still going: until now")
+        XCTAssertNil(HistoryRowText.duration(ev(EventKind.bottle, day(2026, 12, 8, 13, 40, c)), now: now), "only sleeps have one")
+    }
+
+    func testDaysWithEntriesAreMarked() {
+        let c = cal(firstWeekday: 1)
+        let es = [ev(EventKind.diaper, day(2026, 12, 13, 9, 0, c)), ev(EventKind.bottle, day(2026, 12, 13, 14, 0, c)), ev(EventKind.sleep, day(2026, 12, 10, 23, 30, c))]
+        XCTAssertEqual(HistoryDay.daysWithEntries(es, calendar: c), [day(2026, 12, 13, 0, 0, c), day(2026, 12, 10, 0, 0, c)])
+    }
+
+    func testAnEntryAddedForAPastDayGetsThatDayAtTheSameTime() {
+        let c = cal(firstWeekday: 1)
+        let now = day(2026, 12, 13, 14, 10, c)
+        XCTAssertEqual(HistoryDay.entryTime(for: day(2026, 12, 4, 0, 0, c), now: now, calendar: c), day(2026, 12, 4, 14, 10, c))
+        XCTAssertEqual(HistoryDay.entryTime(for: day(2026, 12, 13, 0, 0, c), now: now, calendar: c), now, "today: now")
+    }
+}
