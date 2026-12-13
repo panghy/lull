@@ -93,6 +93,7 @@ export async function settleNight(
       dayStart: inForce.dayStart,
       night: settled.night,
       nightRuledOut: settled.ruledOut,
+      logRev: inForce.logRev,
       createdAt: now,
     });
   });

@@ -1,0 +1,1 @@
+ALTER TABLE "plan" ADD COLUMN "log_rev" bigint DEFAULT 0 NOT NULL;

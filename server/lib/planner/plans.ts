@@ -2,7 +2,7 @@
  * Plan rows: reading and saving them, the prompt points for nudges, the stir ladder, and the
  * time-shift fallback.
  */
-import { and, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, plan, type ReasoningLevel } from "../db/schema";
@@ -606,10 +606,26 @@ export interface NewPlan {
   dayStart: Date | null;
   night: Night | null;
   nightRuledOut: string[];
+  logRev: number;
   createdAt: Date;
 }
 
 export async function insertPlan(tx: Db | Tx, values: NewPlan): Promise<PlanDbRow> {
   const [row] = await tx.insert(plan).values(values).returning();
   return row!;
+}
+
+/**
+ * Advances `log_rev` on the in-force plan row in place when a planner turn saw newer log
+ * revisions (for example, a diaper or cue) and deliberately kept the plan unchanged.
+ */
+export async function advancePlanLogRev(
+  tx: Db | Tx,
+  planId: string,
+  logRev: number,
+): Promise<void> {
+  await tx
+    .update(plan)
+    .set({ logRev: sql`GREATEST(${plan.logRev}, ${logRev})` })
+    .where(eq(plan.id, planId));
 }

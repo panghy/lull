@@ -3,7 +3,7 @@
  * 24 hours in full, yesterday's summary and the current plan. The model pulls older data
  * with the read tools.
  */
-import { and, asc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
 
 import { babyNotFound, findBabyById, findFamily } from "../account";
 import type { Db } from "../db/client";
@@ -34,6 +34,8 @@ export interface PlanningContext {
   reference: { row: AgeReferenceRow; next4Weeks: AgeReferenceRow[] } | null;
   /** Events of the last days, deleted ones left out, oldest first. */
   events: EventRow[];
+  /** Highest event `rev` of this baby (including edits and deletions) when this context was read. */
+  logRev: number;
   day: DayState;
   facts: Record<string, unknown>;
   activeStatuses: EventRow[];
@@ -56,6 +58,14 @@ export async function loadContext(
   const timeZone = familyRow.timeZone;
   const since = new Date(now.getTime() - LOAD_HOURS * 3_600_000);
 
+  // Read max(rev) BEFORE reading events so `logRev` can never overclaim a concurrent write
+  // that committed after the events query ran (at worst it errs on the safe side, never higher).
+  const [latestRev] = await db
+    .select({ rev: event.rev })
+    .from(event)
+    .where(eq(event.babyId, babyRow.id))
+    .orderBy(desc(event.rev))
+    .limit(1);
   const events = await db
     .select()
     .from(event)
@@ -94,6 +104,7 @@ export async function loadContext(
     age,
     reference: age ? ageReference(age.referenceAgeDays) : null,
     events,
+    logRev: latestRev?.rev ?? 0,
     day: dayState(events, now, timeZone),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,

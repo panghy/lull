@@ -54,6 +54,7 @@ export function eventJson(row: EventRow) {
     endAt: row.endAt?.toISOString() ?? null,
     payload: row.payload,
     source: row.source,
+    rev: row.rev,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     deletedAt: row.deletedAt?.toISOString() ?? null,

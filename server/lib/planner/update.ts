@@ -18,6 +18,7 @@ export function planJson(row: NonNullable<PlanningContext["plan"]>) {
     night: row.night ?? null,
     status: row.status,
     ...(row.note ? { note: row.note } : {}),
+    logRev: row.logRev ?? 0,
     createdAt: row.createdAt.toISOString(),
   };
 }

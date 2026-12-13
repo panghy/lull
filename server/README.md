@@ -225,7 +225,7 @@ An event:
 }
 ```
 
-The server adds `babyId`, `memberId` and `createdAt` in its answers.
+The server adds `babyId`, `memberId`, `rev` (the monotonic revision integer used by the sync cursor, bumped on every create, edit, and delete) and `createdAt` in its answers.
 
 | Field | Rule |
 |---|---|
@@ -250,7 +250,7 @@ The server adds `babyId`, `memberId` and `createdAt` in its answers.
 | `status` | `kind`: `teething`, `sick`, `travel`, `regression`. Required. `details`: an object. |
 
 **Push.** `POST /api/events` with `{ "events": [ … ] }`, 1 to 500 events. The answer is
-`{ "results": [ … ] }`, one result per event in the same order:
+`{ "results": [ … ], "update": …, "replanPending": true | false }`, one result per event in the same order:
 
 | `status` | Meaning |
 |---|---|
@@ -269,11 +269,9 @@ To delete from the offline queue, push the event with `deletedAt` set. To undo a
 push it with `deletedAt: null` and a newer `updatedAt`.
 
 **Edit.** `PATCH /api/events/:id` with any of `type`, `startAt`, `endAt`, `payload` and an
-optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": … }`.
+optional `updatedAt`. `payload` replaces the whole payload. The answer is `{ "event": …, "update": …, "replanPending": true | false }`, where `event.rev` is the new revision and `replanPending` indicates whether a debounced follow-up re-plan is pending.
 
-**Delete.** `DELETE /api/events/:id`, with an optional `?updatedAt=<time>`. The answer is the
-event with `deletedAt` set. Deleting again changes nothing. Write the time with `Z`, or
-percent-encode the `+` of an offset (`%2B01:00`): in a query string a bare `+` means a space.
+**Delete.** `DELETE /api/events/:id`, with an optional `?updatedAt=<time>`. The answer is `{ "event": …, "update": …, "replanPending": true | false }`, where `event` has `deletedAt` set and the new `rev`, and `replanPending` indicates whether a follow-up re-plan is pending (`false` when a synchronous re-plan already ran or when the Undo cancelled a debounced/in-flight turn before saving any plan). Deleting again changes nothing. Write the time with `Z`, or percent-encode the `+` of an offset (`%2B01:00`): in a query string a bare `+` means a space.
 The server reads that space as `+`, but a client library may not send it as you wrote it.
 
 **Clocks.** The last write wins, by `updatedAt`:
@@ -482,7 +480,7 @@ and inside a chat turn.
 ```json
 {
   "plan": {
-    "id": "…", "status": "fresh", "createdAt": "…", "dayStart": "…",
+    "id": "…", "status": "fresh", "logRev": 42, "createdAt": "…", "dayStart": "…",
     "night": { "sleepEventId": "…", "startedAt": "…" },
     "rows": [
       {
@@ -526,6 +524,7 @@ and inside a chat turn.
 | `rows[].sleepEventId` | The logged sleep event this row is, once it has started. The server sets it when the model does not. |
 | `rows[].gradient` | The app's headline shows the next sleep at `idealDown`, or at `likely` when the row has none; the model is told to say that same time, in the prompt and in the result of the call that sets it. The zones of the sleep (spec 5.6): `cueFrom`, `idealDown`, `mustDownBy`, then `canWakeFrom`, `shouldWakeBy`, `mustWakeBy`; `stirPoints`; and the stir `ladder`. Each is optional. A row whose sleep has started (it has a `sleepEventId`) has no `cueFrom`, `idealDown` or `mustDownBy` any more: they are taken off every plan just before it is saved, also a time-shifted one. No "put him down" prompt comes from such a row; the nudges skip it too. A sleep of under 20 minutes, or one that is deleted, is a failed attempt: its row is untied again and is what it was in the last plan before the attempt, put-down zone included, so the next try gets its prompt. The app picks the ladder step by minutes asleep, without waiting for the model. |
 | `plan.dayStart` | This morning's wake-up, when the log has one. |
+| `plan.logRev` | Non-negative integer (`0` on older rows): the highest `event.rev` for this baby (including edits and deletions) that the planner turn saw when it prepared (read before loading events, plus any events written by the model in that same chat turn). When a planner turn keeps the plan unchanged (for example, a diaper or cue), it advances the in-force plan's `logRev` in place. Clock-only night updates preserve the previous `logRev`. |
 | `plan.night` | The night: `{ "sleepEventId", "startedAt", "endedAt"? }` or `null`. Always present. The night is open while it has no `endedAt`: the app shows its night view exactly then. See "The night" below. |
 | `statusLine` | The model's one line for the Home status card. |
 | `decision` | The open decision card. Absent when none is open: the app clears its card. Its `id` is `<rowId>:<point>` when it is about a gradient point, the same id a push for that point carries. It closes when a `decision` or `sleep` event arrives or its `deadline` passes. |

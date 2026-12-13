@@ -4,7 +4,7 @@ import { emitEventsWritten } from "@/lib/events/hooks";
 import { upsertEvents, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
-import { changedEvents, planAfterEventsSafely } from "@/lib/planner";
+import { changedEvents, planAfterEventChange } from "@/lib/planner";
 import { eventJson } from "@/lib/serialize";
 
 /**
@@ -49,15 +49,19 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     sourceDevice: session.deviceHeader,
     sourceDeviceId: session.deviceId,
   });
-  const update = await planAfterEventsSafely(
+  const { update, replanPending } = await planAfterEventChange(
     session.familyId,
     babyRow.id,
     session.deviceId,
     session.memberId,
     changedEvents(results),
-    session.deviceHeader,
+    { sourceDevice: session.deviceHeader },
   );
-  return json({ results: results.map(resultJson), ...(update ? { update } : {}) });
+  return json({
+    results: results.map(resultJson),
+    ...(update ? { update } : {}),
+    replanPending,
+  });
 });
 
 function resultJson(result: UpsertResult) {

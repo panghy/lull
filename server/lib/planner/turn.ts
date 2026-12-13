@@ -69,6 +69,7 @@ import {
 import { emitPlanSaved } from "./hooks";
 import { decideNight, sameNight, type NightState } from "./night";
 import {
+  advancePlanLogRev,
   endPutDownOfStarted,
   freeFailedStarts,
   insertPlan,
@@ -758,6 +759,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     content: { text: receipt.text, undo: receipt.undo },
   }));
 
+  const turnLogRev = Math.max(
+    context.logRev,
+    ...[...draft.events.values()].map((row) => row.rev),
+  );
+  // A finished planner turn (or a chat/answers turn with no pending re-plan and no unplanned
+  // log/fact mutations) has accounted for the log up to `turnLogRev`, even when it keeps the
+  // current plan unchanged (e.g., a diaper or cue). A chat turn that logged a sleep without
+  // updating the plan or ran while an earlier event was still debounced does NOT claim it.
+  const plannerAccountedForLog =
+    failure === undefined &&
+    (input.purpose === "plan" ||
+      (input.purpose !== "onboarding_questions" &&
+        !draft.planMayChange &&
+        !context.state?.pendingSince));
+  const planLogRev =
+    draft.planChanged || planStatus === "shifted" || plannerAccountedForLog
+      ? turnLogRev
+      : (context.plan?.logRev ?? turnLogRev);
+
   const save = async (tx: Tx) => {
     const toAdd = [...rowsToAdd];
     // A plan is made from the plan before it. If another turn saved a plan while this one
@@ -781,8 +801,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       };
     }
     let superseded = false;
+    const latest =
+      planRows || (plannerAccountedForLog && context.plan)
+        ? await latestPlanRow(tx, babyId)
+        : undefined;
     if (planRows) {
-      const latest = await latestPlanRow(tx, babyId);
       superseded = (latest?.id ?? null) !== (context.plan?.id ?? null);
     }
     if (checkDeleted && !superseded) {
@@ -823,9 +846,19 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             dayStart: context.day.dayStart,
             night: night.night,
             nightRuledOut: night.ruledOut,
+            logRev: planLogRev,
             createdAt: now,
           })
         : undefined;
+    if (
+      !planRow &&
+      plannerAccountedForLog &&
+      latest &&
+      latest.id === context.plan?.id &&
+      turnLogRev > latest.logRev
+    ) {
+      await advancePlanLogRev(tx, latest.id, turnLogRev);
+    }
     const set = draft.question
       ? await createQuestionSet(
           tx,

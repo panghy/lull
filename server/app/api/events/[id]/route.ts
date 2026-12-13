@@ -8,7 +8,7 @@ import { emitEventsWritten } from "@/lib/events/hooks";
 import { deleteEvent, patchEvent } from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
-import { planAfterEventsSafely } from "@/lib/planner";
+import { planAfterEventChange } from "@/lib/planner";
 import { eventJson, type EventRow } from "@/lib/serialize";
 
 /**
@@ -45,15 +45,19 @@ async function answer(
       sourceDeviceId: session.deviceId,
     });
   }
-  const update = await planAfterEventsSafely(
+  const { update, replanPending } = await planAfterEventChange(
     session.familyId,
     babyId,
     session.deviceId,
     session.memberId,
     changed ? [{ event: row, change }] : [],
-    session.deviceHeader,
+    { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
   );
-  return json({ event: eventJson(row), ...(update ? { update } : {}) });
+  return json({
+    event: eventJson(row),
+    ...(update ? { update } : {}),
+    replanPending,
+  });
 }
 
 /** The stored event's revision before the change, or null when there is no such event. */
