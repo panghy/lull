@@ -265,6 +265,8 @@ struct PlanDTO: Codable, Hashable {
     /// that does not send the field (it is always present, as an object or null, on a server that does).
     var night: NightDTO?
     var nightKnown = false
+    /// The event-log revision the planner had seen when it made this plan; nil from a server that does not send it.
+    var logRev: Int?
 
     init(rows: [PlanRow], dayStart: Date? = nil, status: String = "fresh", note: String? = nil, createdAt: Date = Date(),
          night: NightDTO? = nil, nightKnown: Bool = false) {
@@ -272,7 +274,7 @@ struct PlanDTO: Codable, Hashable {
         self.night = night; self.nightKnown = nightKnown || night != nil
     }
 
-    private enum CodingKeys: String, CodingKey { case rows, dayStart, status, note, createdAt, night, nightKnown }
+    private enum CodingKeys: String, CodingKey { case rows, dayStart, status, note, createdAt, night, nightKnown, logRev }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -284,6 +286,7 @@ struct PlanDTO: Codable, Hashable {
         // present (an object or null) on a server that has the night; the phone's own copy also says so with `nightKnown`
         night = try? c.decodeIfPresent(NightDTO.self, forKey: .night)
         let nullNight = c.contains(.night) && ((try? c.decodeNil(forKey: .night)) ?? false)   // an unreadable object is not a statement
+        logRev = try? c.decodeIfPresent(Int.self, forKey: .logRev)
         nightKnown = night != nil || nullNight || ((try? c.decodeIfPresent(Bool.self, forKey: .nightKnown)) ?? false)
     }
 }
@@ -402,9 +405,22 @@ struct PushResult: Decodable {
     /// The stored event, for every status except `rejected`.
     var event: EventDTO?
     var error: Failure?
+    /// The event-log revision this write produced.
+    var rev: Int?
 
-    init(id: String, status: Status, event: EventDTO? = nil, error: Failure? = nil) {
-        self.id = id.lowercased(); self.status = status; self.event = event; self.error = error
+    init(id: String, status: Status, event: EventDTO? = nil, error: Failure? = nil, rev: Int? = nil) {
+        self.id = id.lowercased(); self.status = status; self.event = event; self.error = error; self.rev = rev
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, status, event, error }
+    private struct Rev: Decodable { var rev: Int? }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id).lowercased()
+        status = try c.decode(Status.self, forKey: .status)
+        event = try? c.decodeIfPresent(EventDTO.self, forKey: .event)
+        error = try? c.decodeIfPresent(Failure.self, forKey: .error)
+        rev = (try? c.decode(Rev.self, forKey: .event))?.rev
     }
 }
 
@@ -412,12 +428,31 @@ struct PushResponse: Decodable {
     var results: [PushResult]
     /// The planner's proposed addition: the plan after these events.
     var update: PlanUpdate?
+    /// Whether a follow-up re-plan is still pending.
+    var replanPending: Bool?
 }
 
 /// `DELETE /api/events/:id` and `PATCH /api/events/:id` answer `{ event }`.
 struct EventResponse: Decodable {
     var event: EventDTO
     var update: PlanUpdate?
+    /// The event-log revision this write produced: `event.rev` (absent from a server that does not send it).
+    var rev: Int?
+    /// PATCH and DELETE: whether a follow-up re-plan is still pending.
+    var replanPending: Bool?
+
+    init(event: EventDTO, update: PlanUpdate? = nil, rev: Int? = nil, replanPending: Bool? = nil) {
+        self.event = event; self.update = update; self.rev = rev; self.replanPending = replanPending
+    }
+    private enum CodingKeys: String, CodingKey { case event, update, replanPending }
+    private struct Rev: Decodable { var rev: Int? }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        event = try c.decode(EventDTO.self, forKey: .event)
+        update = try c.decodeIfPresent(PlanUpdate.self, forKey: .update)
+        replanPending = try? c.decodeIfPresent(Bool.self, forKey: .replanPending)
+        rev = (try? c.decode(Rev.self, forKey: .event))?.rev
+    }
 }
 typealias DeleteResponse = EventResponse
 

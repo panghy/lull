@@ -23,10 +23,29 @@ final class AppStore {
     private(set) var activeStatuses: [String] = []
     private(set) var chat: [ChatMessageDTO] = []
     private(set) var pendingCount = 0
+    /// The highest event-log revision that one of this phone's writes produced. A plan whose `logRev` is below it was made without seeing
+    /// that write, so it is not shown (an Undo, an edit or a new entry is never answered by a plan that does not know about it).
+    /// Per baby (the key is the baby's id, "" before it is known): writes for a baby that is not on screen only touch that baby's barrier.
+    struct Barrier: Equatable { var minRev = 0; var awaited = false }
+    private var barriers: [String: Barrier] = [:]
+    func barrier(forBaby id: String) -> Barrier { barriers[id] ?? Barrier() }
+    private func setBarrier(_ id: String, _ f: (inout Barrier) -> Void) { var b = barriers[id] ?? Barrier(); f(&b); barriers[id] = b }
+    func forgetBarrier(forBaby id: String) { barriers[id] = nil }
+    #if DEBUG
+    var currentBabyKeyForTesting: String { currentKey }
+    func markAwaitedForTesting(baby: String) { setBarrier(baby) { $0.awaited = true } }
+    func adoptForTesting(_ id: String) { adopt(id) }
+    #endif
+    /// This baby's barrier (the one on screen).
+    var minLogRev: Int { barrier(forBaby: currentKey).minRev }
+    /// A write of this phone is waiting for the plan that knows it: the old plan's status and decision are hidden and the planning light shows.
+    var planAwaited: Bool { barrier(forBaby: currentKey).awaited }
+    /// True once the server has sent a `logRev` (an older server never does, and nothing is held back then).
+    private var logRevKnown = false
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
     /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
-    var isPlanning: Bool { foregroundPull || (updating && !planNotRefreshed) }
+    var isPlanning: Bool { foregroundPull || planAwaited || (updating && !planNotRefreshed) }
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
@@ -154,6 +173,8 @@ final class AppStore {
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { c.babyId = id }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == "" }))) ?? [] { o.babyId = id }
         try? context.save()
+        // a barrier kept before the baby was known now belongs to it
+        if let early = barriers[""] { barriers[""] = nil; setBarrier(id) { $0.minRev = max($0.minRev, early.minRev); $0.awaited = $0.awaited || early.awaited } }
         currentBabyID = id
         saveBlob("currentBaby", id)
     }
@@ -293,6 +314,7 @@ final class AppStore {
     /// writes and sync cursor go. If it was on screen, the first remaining baby shows, with a short notice.
     func forgetBaby(_ id: String, name: String?) {
         let id = id.lowercased()
+        forgetBarrier(forBaby: id)
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(c) }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }
         let suffix = "@\(id)"
@@ -493,6 +515,18 @@ final class AppStore {
     /// brings the real answer. An answer without `replanAt` ends the wait only if it is newer than the plan that
     /// started it: an unrelated or older answer leaves the pending pull alone.
     private func apply(_ u: PlanUpdate, fromReplanPull: Bool = false) {
+        if let rev = u.plan?.logRev {
+            logRevKnown = true
+            // a plan that did not see all of this phone's writes is dropped: it is not shown and not kept as the plan
+            if rev < minLogRev {
+                // dropped. If no pull can be scheduled (the chain gave up), there is nothing more to wait for: the last plan shows again.
+                let waiting = u.replanAt != nil ? handleReplan(u, fromReplanPull: fromReplanPull)
+                    : (replanTask != nil || scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: fromReplanPull))
+                if !waiting { let queued = pendingCount(forBaby: currentKey) > 0; setBarrier(currentKey) { $0.awaited = queued } }   // a queued write has its own plan coming
+                return
+            }
+            if pendingCount(forBaby: currentKey) == 0 { setBarrier(currentKey) { $0.awaited = false } }
+        } else if u.plan != nil, pendingCount(forBaby: currentKey) == 0 { setBarrier(currentKey) { $0.awaited = false } }
         let interim = u.replanAt != nil
         if let p = u.plan {
             let local = plan != basePlan || (plan.map { p.createdAt < $0.createdAt } ?? false)
@@ -562,7 +596,7 @@ final class AppStore {
     private func pullReplan(epoch myEpoch: Int) async {
         replanTask = nil
         // Unsent events are not in the server's plan: it must not replace the phone's. The write's own answer has it.
-        guard pendingCount == 0 else { return }
+        guard pendingCount == 0 else { rescheduleWhileAwaited(); return }
         replanPulls += 1
         let seq = writeSeq, stamp = plan?.createdAt
         pullInFlight = true
@@ -570,7 +604,10 @@ final class AppStore {
         do {
             let u = try await scoped { try await api.fetchPlan() }
             // Checked again after the wait: a write queued or accepted meanwhile, or a newer plan, make this one old.
-            guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else { return }
+            guard epoch == myEpoch, !Task.isCancelled, pendingCount == 0, writeSeq == seq, plan?.createdAt == stamp else {
+                if epoch == myEpoch, !Task.isCancelled { rescheduleWhileAwaited() }
+                return
+            }
             pullInFlight = false
             apply(u, fromReplanPull: true)
         } catch {
@@ -579,6 +616,13 @@ final class AppStore {
             if let e = error as? APIError, e == .unauthorized { handleUnauthorized(epoch: myEpoch); return }
             if replanTask == nil, pendingCount == 0 { updating = false }
         }
+    }
+
+    /// A pull that did not apply (a write was queued or came in meanwhile) while a plan is awaited: try again, until the chain gives up, then
+    /// the last plan shows.
+    private func rescheduleWhileAwaited() {
+        guard planAwaited, replanTask == nil else { return }
+        if !scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: true) { let queued = pendingCount(forBaby: currentKey) > 0; setBarrier(currentKey) { $0.awaited = queued } }
     }
 
     // MARK: The doctor line
@@ -604,8 +648,36 @@ final class AppStore {
     var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
 
     /// The decision banner to show: none once its deadline has passed.
+    /// The planner's own status line, hidden while a newer plan is awaited.
+    var visibleStatusLine: String? { planAwaited ? nil : statusLine }
+
+    private func pendingCount(forBaby id: String) -> Int {
+        (try? context.fetchCount(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? 0
+    }
+
+    /// A write of this phone was answered with the revision it produced.
+    func noteWrite(rev: Int?, eventID: String, baby: String? = nil) {
+        guard let rev else { return }
+        setBarrier(baby ?? currentKey) { $0.minRev = max($0.minRev, rev) }
+    }
+
+    /// The answer to a write (POST, PATCH or DELETE): `replanPending` false with an answer plan older than the write means the turn ended
+    /// without a plan that saw it (Undo cancelled it, or it failed): the earlier plan stands, the barrier goes back to its `logRev`, and the
+    /// light goes out.
+    func noteAnswer(eventID: String, rev: Int?, replanPending: Bool?, planLogRev: Int?, baby: String? = nil) {
+        noteWrite(rev: rev, eventID: eventID, baby: baby)
+        guard replanPending == false, let rev, let planLogRev, planLogRev < rev else { return }
+        let key = baby ?? currentKey
+        // the light goes out only when no write of this baby is still queued (a queued one has its own plan coming)
+        let queued = pendingCount(forBaby: key) > 0
+        setBarrier(key) { $0.minRev = planLogRev; $0.awaited = queued }
+    }
+    func noteDelete(eventID: String, rev: Int?, replanPending: Bool?, planLogRev: Int? = nil, baby: String? = nil) {
+        noteAnswer(eventID: eventID, rev: rev, replanPending: replanPending, planLogRev: planLogRev, baby: baby)
+    }
+
     func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
-        guard let d else { return nil }
+        guard let d, !planAwaited else { return nil }
         if let deadline = d.deadline, deadline <= now { return nil }
         return d
     }
@@ -701,6 +773,7 @@ final class AppStore {
 
     private func enqueue(_ kind: String, _ id: String, clock: Date? = nil) {
         writeSeq += 1; touchedSeq[id] = writeSeq
+        if logRevKnown { setBarrier(cached(id)?.babyId ?? currentKey) { $0.awaited = true } }
         // An op reads the latest cached copy when it is sent, so one waiting op per event and kind is enough.
         // The op on the wire right now does not count: it may carry an older copy.
         let waiting = ops(for: id).contains { $0.kind == kind && !inFlightOpIDs.contains($0.id) }
@@ -837,7 +910,7 @@ final class AppStore {
                     continue
                 }
                 switch r.status {
-                case .created, .unchanged, .updated: finishPut(b.opID, id)
+                case .created, .unchanged, .updated: noteWrite(rev: r.rev, eventID: id, baby: opBaby); finishPut(b.opID, id)
                 case .stale:
                     // The server has a newer version of this event: it wins.
                     if let o = op(withID: b.opID) { context.delete(o) }
@@ -854,6 +927,10 @@ final class AppStore {
             try? context.save()
             refreshPendingCount()
             writeSeq += 1
+            // the answer to the push: a re-plan that is not pending, with a plan older than the newest write, is a way out of the wait
+            if let top = batch.compactMap({ results[$0.event.id]?.rev }).max() {
+                noteAnswer(eventID: batch.last!.event.id, rev: top, replanPending: response?.replanPending, planLogRev: response?.update?.plan?.logRev, baby: opBaby)
+            }
             if onScreen { if let u = response?.update { apply(u); needsPlan = false } else if response == nil { needsPlan = true } }
             else if let u = response?.update { keepPlan(u, forBaby: opBaby) }
             markSynced()
@@ -875,6 +952,7 @@ final class AppStore {
     /// The plan in the answer to another baby's write: kept in that baby's cache, for the switcher and for when it is shown.
     private func keepPlan(_ u: PlanUpdate, forBaby id: String) {
         guard let p = u.plan, let b = Self.header(id) else { return }
+        if let rev = p.logRev, rev < barrier(forBaby: id).minRev { return }   // that baby's plan that has not seen its writes
         saveBlob("plan", p, baby: b); saveBlob("basePlan", p, baby: b)
     }
 
@@ -903,6 +981,7 @@ final class AppStore {
             let r = try await api.deleteEvent(id: eventID, updatedAt: at)
             guard sessionEpoch == myEpoch else { return .stop }
             remove(); writeSeq += 1; markSynced()
+            noteDelete(eventID: eventID, rev: r.rev, replanPending: r.replanPending, planLogRev: r.update?.plan?.logRev, baby: op.babyId)
             if let u = r.update { return .update(u) }
             return .done(needsPlan: false)
         } catch let e as APIError {
@@ -946,6 +1025,7 @@ final class AppStore {
         do {
             let r = try await api.patchEvent(event)
             guard sessionEpoch == myEpoch else { return .stop }
+            noteAnswer(eventID: event.id, rev: r.rev, replanPending: r.replanPending, planLogRev: r.update?.plan?.logRev, baby: op.babyId)
             cached(eventID)?.localOnly = false
             removeOp(); writeSeq += 1; markSynced()
             if let u = r.update { return .update(u) }
