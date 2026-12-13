@@ -357,46 +357,71 @@ extension HomeModel {
         return t
     }
 
-    /// `plan`, `feeds`: when the ring's centre is about a predicted feed ("Feed in", "Feed now"), so is the headline.
+    /// The status box's line and what VoiceOver reads. Within the hour, as the centre counts, a short line that fits on one line of a
+    /// phone ("Nap in 55 min · 3:35pm · ~1 h 45 min"), so the status box never grows and the ring never shrinks for it; VoiceOver reads the
+    /// sentence ("Next nap in 55 minutes, around 3:35pm, for about 1 hour 45 minutes."). Beyond the hour, the sentence itself.
+    struct HeadlineLine: Equatable {
+        var text: String
+        var spoken: String
+        init(_ text: String) { self.text = text; spoken = HomeModel.spoken(text) }
+        init(_ text: String, sentence: String) { self.text = text; spoken = HomeModel.spoken(sentence) }
+    }
+
     func headline(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> String? {
+        headlineLine(now: now, calendar: calendar, baby: baby, plan: plan, feeds: feeds)?.text
+    }
+
+    /// `plan`, `feeds`: when the ring's centre is about a predicted feed ("Feed in", "Feed now"), so is the headline.
+    func headlineLine(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> HeadlineLine? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
+        func dur(_ s: TimeInterval) -> String { Self.durationText(s) }
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
-            if c.isDue, let f = feeds.first(where: \.isDueNow) { return "Feed now, predicted for \(clock(f.likely))." }
+            if c.isDue, let f = feeds.first(where: \.isDueNow) {
+                return HeadlineLine("Feed now · was due \(clock(f.likely))", sentence: "Feed now. It was due at \(clock(f.likely)).")
+            }
             if c.isCountdown, c.label == "Feed in", let left = c.seconds, let f = feeds.first(where: { !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }) {
-                return "Feed in \(Self.durationText(left)), around \(clock(f.likely))."
+                return HeadlineLine("Feed in \(dur(left)) · \(clock(f.likely))", sentence: "Feed in \(dur(left)), around \(clock(f.likely)).")
             }
         }
-        if isNight, let close = nightCloseAt, now < close { return "Before \(clock(close)) it's still night." }
+        if isNight, let close = nightCloseAt, now < close { return HeadlineLine("Before \(clock(close)) it's still night.") }
         // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
         case .asleep, .stirring:
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
             // within the hour of the wake (the time the centre counts to): how long
             if let left = (g.shouldWakeBy ?? g.mustWakeBy).flatMap({ RingCentre.countdown(to: $0, now: now) }) {
-                return "Wake in \(Self.durationText(left)), by \(clock(by))."
+                return HeadlineLine("Wake in \(dur(left)) · by \(clock(by))", sentence: "Wake in \(dur(left)), by \(clock(by)).")
             }
-            return "Wake by \(clock(by))."
+            return HeadlineLine("Wake by \(clock(by)).")
         case .awake:
             guard sinceKnown, let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
             let g = next.gradient
             let inWindow = g?.cueFrom.map { now >= $0 } ?? false
             if inWindow, let down = g?.mustDownBy {
                 let who = baby.nameOr(baby.object)
-                return "Put \(who) down by \(clock(down))."
+                return HeadlineLine("Put \(who) down by \(clock(down)).")
             }
             // the same time the chip says: the ideal put-down time; within the hour, how long until it (as the centre counts)
             let ideal = next.gradient?.idealDown ?? next.likely
             let at = clock(ideal)
-            let left = RingCentre.countdown(to: ideal, now: now).map { Self.durationText($0) }
-            guard next.kind == PlanKind.nap else { return left.map { "Bedtime in \($0), around \(at)." } ?? "Bedtime around \(at)." }
-            let lead = left.map { "Next nap in \($0), around \(at)," } ?? "Next nap around \(at)"
+            let left = RingCentre.countdown(to: ideal, now: now)
+            guard next.kind == PlanKind.nap else {
+                return left.map { HeadlineLine("Bedtime in \(dur($0)) · \(at)", sentence: "Bedtime in \(dur($0)), around \(at).") } ?? HeadlineLine("Bedtime around \(at).")
+            }
             // how long the nap should be: ideal wake minus ideal down, to 5 minutes; left out when the plan does not say
+            var length: TimeInterval?
             if let g, let down = g.idealDown, let wake = g.shouldWakeBy, wake > down {
                 let minutes = Int((wake.timeIntervalSince(down) / 60 / 5).rounded()) * 5
-                if minutes > 0 { return "\(lead) for ~\(Self.durationText(TimeInterval(minutes * 60)).replacingOccurrences(of: "min", with: minutes < 60 ? "minutes" : "min"))." }
+                if minutes > 0 { length = TimeInterval(minutes * 60) }
             }
-            return left == nil ? "\(lead)." : String(lead.dropLast()) + "."
+            // the sentence's length: "25 minutes" under an hour, "1 h 10 min" from it
+            let long = length.map { dur($0).replacingOccurrences(of: "min", with: $0 < 3600 ? "minutes" : "min") }
+            if let left {
+                return HeadlineLine("Nap in \(dur(left)) · \(at)" + (length.map { " · ~\(dur($0))" } ?? ""),
+                                    sentence: "Next nap in \(dur(left)), around \(at)" + (long.map { ", for ~\($0)" } ?? "") + ".")
+            }
+            return HeadlineLine("Next nap around \(at)" + (long.map { " for ~\($0)" } ?? "") + ".")
         }
     }
 }

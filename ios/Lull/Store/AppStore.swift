@@ -315,7 +315,7 @@ final class AppStore {
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
         updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false
-        loggedPredictions = [:]   // the other baby's Log it presses
+        loggedPredictions = [:]; writeRevs = [:]   // the other baby's Log it presses and writes
         currentBabyID = id
         saveBlob("currentBaby", id)
         loadBabyState()

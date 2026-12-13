@@ -439,9 +439,11 @@ struct HomeView: View {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
                 .id("\(q.id)-\(store.answerAttempt)")
-        } else if let headline = h.headline(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions) ?? store.visibleStatusLine {
+        } else if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
+                    ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {
+            let headline = line.text
             VStack(alignment: .leading, spacing: 4) {
-                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityLabel(HomeModel.spoken(headline)).accessibilityIdentifier("headline")
+                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityLabel(line.spoken).accessibilityIdentifier("headline")
                 // the planner's own line, when it says more than the headline
                 if let line = store.visibleStatusLine, line != headline {
                     Text(line).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")

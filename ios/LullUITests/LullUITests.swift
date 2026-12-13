@@ -1319,6 +1319,29 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
     }
 
+    @MainActor func testTheCountdownHeadlineIsOneLineAndTheRingDoesNotShrinkForIt() {
+        let far = launch(now: "2026-12-08T14:30")   // 65 minutes before the nap's ideal 3:35
+        let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(farRing.waitForExistence(timeout: 8))
+        sleep(1)
+        let farFrame = farRing.frame, farHeadline = far.staticTexts["headline"].frame
+        far.terminate()
+        let near = launch(now: "2026-12-08T14:40")   // 55 minutes: the countdown, the longest case (a nap with its length)
+        let headline = near.staticTexts["headline"]
+        XCTAssertTrue(headline.waitForExistence(timeout: 8))
+        sleep(1)
+        XCTAssertTrue(headline.label.hasPrefix("Next nap in 55 minutes, around 3:35"), "VoiceOver reads the sentence: \(headline.label)")
+        let ring = near.descendants(matching: .any)["dayRing"].firstMatch.frame
+        if near.windows.firstMatch.frame.width >= 400 {   // a 17 Pro and wider: one line, as the line beyond the hour
+            XCTAssertEqual(headline.frame.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.frame.height) vs \(farHeadline.height)")
+            XCTAssertLessThan(headline.frame.height, 30)
+        }
+        if abs(headline.frame.height - farHeadline.height) < 0.5 {
+            XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
+            XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
+        }
+    }
+
     @MainActor func testWithinAnHourOfTheNextNapTheCentreCountsDownAndVoiceOverReadsIt() {
         // the mock's next nap: ideal put-down 3:35; at 2:40 that is 55 minutes away
         let app = launch(now: "2026-12-08T14:40")
