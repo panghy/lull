@@ -843,8 +843,8 @@ final class AppStore {
                 switch outcome {
                 case .stop: return
                 case .skip: skipped.insert(first.eventID); failure = lastFailure
-                case .done(let planGone): if planGone && onScreen { needsPlan = true }
-                case .update(let u): if onScreen { apply(u); needsPlan = false } else { keepPlan(u, forBaby: opBaby) }
+                case .done(let planGone): connectionWorked(); if planGone && onScreen { needsPlan = true }
+                case .update(let u): connectionWorked(); if onScreen { apply(u); needsPlan = false } else { keepPlan(u, forBaby: opBaby) }
                 case .babyGone: await babyNotFound(Self.header(opBaby)); dropOps(ofBaby: opBaby)
                 }
                 continue
@@ -900,6 +900,7 @@ final class AppStore {
             inFlightOpIDs = []; inFlightEventIDs = []
             guard sessionEpoch == myEpoch else { return }
             transientFailures = 0
+            connectionWorked()   // the server answered the push
             let results = Dictionary((response?.results ?? []).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             for b in batch {
                 let id = b.event.id
@@ -1121,6 +1122,11 @@ final class AppStore {
 
     // MARK: Retry with back-off
 
+    /// The quiet "Offline" line on Home: shown while offline or after repeated failures, gone at the next pull or write that works.
+    private(set) var offlineLine = OfflineLine()
+    /// A write or a pull got through.
+    private func connectionWorked() { if offlineLine != OfflineLine() { offlineLine.succeeded() } }
+
     /// How long to wait before a retry; tests replace it.
     var retryWait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     var retryJitter: () -> Double = { Double.random(in: 0.8...1.2) }
@@ -1153,6 +1159,7 @@ final class AppStore {
     }
 
     private func markSynced() {
+        connectionWorked()
         stopRetries()
         if planNotRefreshed { setStale(false) }
         onSyncOK?()
@@ -1161,6 +1168,7 @@ final class AppStore {
     private func handleFailure(_ error: Error) {
         updating = false
         if let e = error as? APIError, e == .unauthorized { expireSession(); return }
+        offlineLine.failed(error)
         setStale(true)
         onSyncFailed?(plan, events)
         scheduleRetry()
@@ -1543,4 +1551,15 @@ private final class Once {
     private var k: CheckedContinuation<Void, Never>?
     init(_ k: CheckedContinuation<Void, Never>) { self.k = k }
     func fire() { k?.resume(); k = nil }
+}
+
+/// When Home says "Offline — your changes are saved on this phone": the phone is offline, or the pulls (and writes) have failed at least
+/// twice in a row, so the back-off is retrying. Any pull or write that gets through clears it.
+struct OfflineLine: Equatable {
+    static let text = "Offline — your changes are saved on this phone"
+    private(set) var failures = 0
+    private(set) var offline = false
+    var isShown: Bool { offline || failures >= 2 }
+    mutating func failed(_ error: Error) { failures += 1; offline = (error as? APIError) == .offline }
+    mutating func succeeded() { failures = 0; offline = false }
 }

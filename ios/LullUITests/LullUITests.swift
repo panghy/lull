@@ -951,6 +951,28 @@ final class LullUITests: XCTestCase {
         }
     }
 
+    @MainActor func testOfflineHomeHasOneQuietLineUnderTheStatus() {
+        let app = launch(extra: ["LULL_OFFLINE": "1"])
+        let line = app.staticTexts["offlineLine"]
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        XCTAssertEqual(line.label, "Offline — your changes are saved on this phone", "VoiceOver reads it")
+        // under the status (the mock offline has no plan, so no status card: under the ring) and above the buttons
+        let status = app.descendants(matching: .any)["headline"].firstMatch
+        XCTAssertGreaterThan(line.frame.minY, status.exists ? status.frame.maxY - 1 : app.descendants(matching: .any)["dayRing"].firstMatch.frame.minY)
+        XCTAssertLessThan(line.frame.maxY, app.buttons["btn.asleep"].frame.minY, "above the buttons")
+        XCTAssertFalse(app.descendants(matching: .any)["planStale"].exists, "no banner")
+        // a change made offline is kept, and the line stays
+        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")
+        XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor func testOnlineHomeHasNoOfflineLine() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 8))
+        sleep(2)
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
+    }
+
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")

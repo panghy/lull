@@ -213,6 +213,7 @@ struct HomeView: View {
     @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true) -> some View {
         if withZoneBar { zoneBar(h, now: now, stale: stale) }
         pinnedStatus(h, now: now)
+        offlineLine
         buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
     }
@@ -383,6 +384,15 @@ struct HomeView: View {
     }
 
     /// The one most urgent thing, kept above the buttons: a decision, else a question, else the plan's status line.
+    /// One quiet line under the status while offline (or the pulls keep failing): no icon, no button. The planning light goes on as it is.
+    @ViewBuilder private var offlineLine: some View {
+        if store.offlineLine.isShown {
+            Text(OfflineLine.text).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                .accessibilityIdentifier("offlineLine")
+        }
+    }
+
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
         if let d = store.visibleDecision(store.decision, now: now) {
             DecisionBanner(decision: d, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) { if let follow = store.choose($0) { openDecision(follow) } }
