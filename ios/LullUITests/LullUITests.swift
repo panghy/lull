@@ -621,6 +621,8 @@ final class LullUITests: XCTestCase {
         toggle.switches.firstMatch.tap()
         XCTAssertEqual(toggle.value as? String, "1")
         let lead = app.buttons["prepare.lead"]
+        // the list is lazy: the new row may be just below the screen until scrolled to
+        for _ in 0..<3 where !(lead.waitForExistence(timeout: 1) && lead.isHittable) { app.swipeUp() }
         XCTAssertTrue(lead.waitForExistence(timeout: 3))
         XCTAssertTrue(lead.label.contains("15 min"), "15 minutes by default: \(lead.label)")
         lead.tap()
