@@ -215,4 +215,20 @@ import XCTest
         let plain = PlanRow(id: "n4", kind: PlanKind.nap, earliest: t(15, 30), likely: t(15, 45), latest: t(16))
         XCTAssertEqual(DayRingGeometry.plannedNaps(plan: PlanDTO(rows: [plain], createdAt: t(7)), now: t(14)).first?.start, t(15, 45))
     }
+
+    func testAPlannedNapWhoseIdealTimeHasPassedStartsAtNowButKeepsItsTime() throws {
+        // ideal 2:00, likely 2:20, now 2:10: the pill starts at the now dot, not behind it; its label and VoiceOver still say ~2:00
+        let n = PlanRow(id: "n3", kind: PlanKind.nap, earliest: t(13, 50), likely: t(14, 20), latest: t(14, 40),
+                        gradient: Gradient(cueFrom: t(13, 45), idealDown: t(14, 0), mustDownBy: t(14, 40), shouldWakeBy: t(15, 30)))
+        let p = PlanDTO(rows: [n, PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))], dayStart: t(7, 5), createdAt: t(7))
+        let m = ring(now: t(14, 10), events: [sleep("s1", t(12, 5), t(13, 25))], plan: p)
+        let pill = try XCTUnwrap(m.plannedNaps.first)
+        XCTAssertEqual(pill.start, t(14, 10), "from now")
+        XCTAssertEqual(pill.at, t(14, 0), "its time is still the ideal put-down time")
+        XCTAssertEqual(pill.end, t(15, 30))
+        XCTAssertTrue(m.labels.contains { $0.style == .planned && $0.text == "~2:00" }, "\(m.labels.map(\.text))")
+        let target = try XCTUnwrap(m.targets(layout: DayRingLayout(boxWidth: 360), calendar: cal).first { $0.action == .planned(rowID: "n3") })
+        XCTAssertEqual(target.label, "Planned nap about 2:00 PM")
+        XCTAssertEqual(try XCTUnwrap(target.arc).lowerBound, m.degrees(at: t(14, 10)), accuracy: 1e-9)
+    }
 }

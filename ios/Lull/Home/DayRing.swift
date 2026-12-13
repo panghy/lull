@@ -3,7 +3,8 @@ import SwiftUI
 /// What is on the ring, as plain values: built from the events, the plan and now. No drawing, no colours.
 struct DayRingModel: Equatable {
     struct Sleep: Equatable { var id: String; var start: Date; var end: Date? }
-    struct Planned: Equatable { var id: String; var start: Date; var end: Date }
+    /// `at` is the nap's time (label, VoiceOver); `start` is where its pill begins (never before now).
+    struct Planned: Equatable { var id: String; var start: Date; var end: Date; var at: Date }
     struct Window: Equatable {
         enum Kind: Equatable { case putDown, wake }
         var kind: Kind
@@ -64,7 +65,7 @@ struct DayRingModel: Equatable {
         let open = sleepEvents.last(where: { $0.end == nil && $0.start <= now })
         let wakeBy = open != nil && !g.isNight ? h.sleepRow?.gradient?.shouldWakeBy : nil
         let planned = DayRingGeometry.plannedNaps(plan: plan, now: now, excluding: open == nil ? nil : h.sleepRow?.id).filter { $0.start < g.end }
-            .map { Planned(id: $0.id, start: $0.start, end: $0.end) }
+            .map { Planned(id: $0.id, start: $0.start, end: $0.end, at: $0.at) }
 
         // the window lines: the wake window while asleep or stirring, and the put-down window of the next sleep
         var windows: [Window] = []
@@ -94,7 +95,7 @@ struct DayRingModel: Equatable {
 
         // labels: a start time near each sleep and planned nap, never two within 40 minutes, a past one not near the ring's start
         var labels: [Label] = []
-        for p in planned { labels.append(Label(time: p.start, text: "~" + Fmt.clock(p.start, calendar: calendar), style: .planned)) }
+        for p in planned { labels.append(Label(time: p.at, text: "~" + Fmt.clock(p.at, calendar: calendar), style: .planned)) }
         for e in sleepEvents {
             if e.end == nil {
                 // by night an open sleep that began within minutes of the ring's start has the anchor's time already
