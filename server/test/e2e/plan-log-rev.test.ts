@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { plan as planTable } from "@/lib/db/schema";
+import { event as eventTable, plan as planTable } from "@/lib/db/schema";
+import { upsertEvents } from "@/lib/events/store";
 import { onPlanSaved } from "@/lib/planner";
+import { loadContext } from "@/lib/planner/context";
 
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
@@ -344,5 +346,145 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(delSync.status).toBe(200);
     expect(delSync.body.replanPending).toBe(false);
     expect(delSync.body.update.plan.logRev).toBeGreaterThanOrEqual(delSync.body.event.rev);
+  });
+
+  it("advances the in-force plan's logRev when a turn leaves the plan unchanged and reports replanPending on POST /api/events", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+    ctx.openrouter.script(calls(plan(DAY("Initial plan.")), reply("Initial.")));
+    const initial = await push(token, [morning]);
+    expect(initial.status).toBe(200);
+    expect(initial.body.replanPending).toBe(false);
+    const planId = initial.body.update.plan.id as string;
+    expect(initial.body.update.plan.logRev).toBe(1);
+
+    // 1) Outside debounce: diaper write where the model only replies (no update_plan).
+    //    No new plan row is created, yet the in-force plan's logRev advances to diaper.rev.
+    ctx.setNow(utc("11:10"));
+    ctx.openrouter.script(calls(reply("Noted the wet diaper.")));
+    const diaperRes = await push(token, [event("diaper", at("11:10"), { kind: "wet" })]);
+    expect(diaperRes.status).toBe(200);
+    expect(diaperRes.body.results[0].event.rev).toBe(2);
+    expect(diaperRes.body.replanPending).toBe(false);
+    expect(diaperRes.body.update.replanAt).toBeUndefined();
+    expect(diaperRes.body.update.plan.id).toBe(planId);
+    expect(diaperRes.body.update.plan.logRev).toBe(2);
+
+    const readAfterDiaper = await request("GET", "/api/plan", { token });
+    expect(readAfterDiaper.body.plan.id).toBe(planId);
+    expect(readAfterDiaper.body.plan.logRev).toBe(2);
+
+    // 2) Inside debounce: POST /api/events returns replanPending: true, and once the pending
+    //    replan runs and only replies, logRev reaches the cue's rev without creating a new plan.
+    ctx.setNow(new Date(Date.parse(utc("11:10")) + 5_000).toISOString());
+    const cueRes = await push(token, [event("cue", at("11:10"), { kind: "yawning" })]);
+    expect(cueRes.status).toBe(200);
+    expect(cueRes.body.results[0].event.rev).toBe(3);
+    expect(cueRes.body.replanPending).toBe(true);
+    expect(cueRes.body.update.replanAt).toBeDefined();
+    expect(cueRes.body.update.plan.logRev).toBe(2);
+
+    ctx.openrouter.script(calls(reply("Noted the yawning cue.")));
+    await ctx.advance(25_000);
+    const readAfterCue = await request("GET", "/api/plan", { token });
+    expect(readAfterCue.body.plan.id).toBe(planId);
+    expect(readAfterCue.body.plan.logRev).toBe(3);
+    expect(readAfterCue.body.replanAt).toBeUndefined();
+
+    // 3) Chat reply while an unplanned debounced sleep is pending must NOT advance logRev over
+    //    that pending sleep.
+    ctx.setNow(new Date(ctx.now().getTime() + 5_000).toISOString());
+    const pendingSleep = await push(token, [event("sleep", at("11:11"), { location: "crib" })]);
+    expect(pendingSleep.status).toBe(200);
+    expect(pendingSleep.body.results[0].event.rev).toBe(4);
+    expect(pendingSleep.body.replanPending).toBe(true);
+
+    ctx.openrouter.script(calls(reply("You're welcome!")));
+    const chatRes = await request("POST", "/api/chat", { token, body: { text: "Thanks!" } });
+    expect(chatRes.status).toBe(200);
+    expect(chatRes.body.update.plan.logRev).toBe(3);
+  });
+
+  it("never overclaims an unseen write committed between loadContext queries", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morning = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+    ctx.openrouter.script(calls(plan(DAY("Initial.")), reply("Initial.")));
+    const initial = await push(token, [morning]);
+    expect(initial.body.results[0].event.rev).toBe(1);
+
+    // Wrap `ctx.db.select` so that right after the first query against `event` finishes, a
+    // concurrent write commits rev 2 before the remaining queries in `loadContext` execute.
+    let eventQueries = 0;
+    let injectedRev: number | null = null;
+    const injectConcurrentWrite = async () => {
+      const [inserted] = await upsertEvents(
+        ctx.db,
+        { familyId: session.family.id, babyId: session.baby.id, memberId: session.member.id },
+        [event("diaper", at("11:01"), { kind: "wet" })],
+        ctx.now(),
+      );
+      expect(inserted!.status).toBe("created");
+      if (inserted!.status === "created") injectedRev = inserted!.event.rev;
+    };
+
+    const wrapQuery = (query: any, onResolve: () => Promise<void>): any =>
+      new Proxy(query, {
+        get(target, prop, receiver) {
+          if (prop === "then") {
+            return (onFulfilled: any, onRejected: any) =>
+              Promise.resolve(target).then(async (value) => {
+                await onResolve();
+                return onFulfilled ? onFulfilled(value) : value;
+              }, onRejected);
+          }
+          const value = Reflect.get(target, prop, receiver);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            const next = value.apply(target, args);
+            return next && typeof next === "object" ? wrapQuery(next, onResolve) : next;
+          };
+        },
+      });
+
+    const racingDb = new Proxy(ctx.db, {
+      get(target, prop, receiver) {
+        if (prop === "select") {
+          return (...selectArgs: unknown[]) => {
+            const builder = (target.select as (...args: unknown[]) => any)(...selectArgs);
+            return new Proxy(builder, {
+              get(bTarget, bProp, bReceiver) {
+                if (bProp === "from") {
+                  return (table: unknown) => {
+                    const q = bTarget.from(table);
+                    if (table === eventTable) {
+                      eventQueries += 1;
+                      if (eventQueries === 1) {
+                        return wrapQuery(q, injectConcurrentWrite);
+                      }
+                    }
+                    return q;
+                  };
+                }
+                return Reflect.get(bTarget, bProp, bReceiver);
+              },
+            });
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+
+    const loaded = await loadContext(racingDb, session.family.id, ctx.now(), session.baby.id);
+    expect(injectedRev).toBe(2);
+    const maxSeenRev = Math.max(0, ...loaded.events.map((row) => row.rev));
+    expect(loaded.logRev).toBeLessThanOrEqual(maxSeenRev);
+    // Reading max(rev) first means logRev captures 1 (never overclaiming the concurrent rev 2).
+    expect(loaded.logRev).toBe(1);
   });
 });
