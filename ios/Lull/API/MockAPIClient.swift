@@ -141,7 +141,7 @@ final class MockAPIClient: APIClient {
         // LULL_PLAN_NIGHT=open|none: the plan carries `night` (open from the seeded night sleep, or null), like the server that has the field.
         if let planNight, seed {
             self.plan.nightKnown = true
-            if planNight == "open" { self.plan.night = NightDTO(sleepEventId: "seed-night", startedAt: at(19, 45, dayOffset: -1)) }
+            if planNight == "open" { self.plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: at(19, 45, dayOffset: -1)) }
         }
     }
 
@@ -185,7 +185,7 @@ final class MockAPIClient: APIClient {
         if calendar.component(.hour, from: now) < 6 {
             // LULL_OPEN_NIGHT=1: the night is still going (he has not woken since 7:45 PM)
             let open = ProcessInfo.processInfo.environment["LULL_OPEN_NIGHT"] == "1"
-            let s = EventDTO(id: "seed-night", type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: open ? nil : at(0, 10),
+            let s = EventDTO(id: Self.seedNightID, type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: open ? nil : at(0, 10),
                              payload: ["location": "crib"], source: "tap", updatedAt: now)
             put(s)
             plan = PlanDTO(rows: [PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil, why: nil, gradient: nil),
@@ -213,6 +213,9 @@ final class MockAPIClient: APIClient {
         plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
                        dayStart: at(6, 50), createdAt: now)
     }
+
+    /// The seeded night (before 6 AM): a real UUID, so ending it (Night waking, Up for the day) is an edit the mock takes.
+    static let seedNightID = "9b1d2c3e-0000-4000-8000-00000000a7e1"
 
     /// LULL_DECISION=putdown: the overdue-nap prompt (Putting down / 10 more min / Not tired) instead of the wake one.
     var decisionIsPutDown = false
@@ -369,7 +372,7 @@ final class MockAPIClient: APIClient {
     // MARK: The server's rules for an event (server/lib/events/validation.ts), ported
 
     private static let sources: Set<String> = ["tap", "chat", "watch", "siri", "widget", "import", "model"]
-    private static let types: Set<String> = ["sleep", "feed_breast", "feed_bottle", "diaper", "cue", "stir", "decision", "note", "status"]
+    private static let types: Set<String> = ["sleep", "feed_breast", "feed_bottle", "diaper", "cue", "stir", "decision", "note", "status", "settled", "day_start"]
 
     static func sameContent(_ a: EventDTO, _ b: EventDTO) -> Bool {
         a.type == b.type && a.startAt == b.startAt && a.endAt == b.endAt && a.payload == b.payload && a.deletedAt == b.deletedAt

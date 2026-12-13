@@ -305,7 +305,7 @@ import SwiftData
     func testTheCentresTitleReadsWhatItShowsAndTheWindowIsReadOnce() {
         let s = sleep("s3", t(14, 0), nil)
         let stirring = HomeModel.make(events: napped() + [s, stir(t(14, 20))], plan: plan(), now: t(14, 30), calendar: cal)
-        XCTAssertEqual(stirring.phase, .stirring)
+        XCTAssertEqual(stirring.phase, .asleep, "a stir is a moment")
         let c = RingCentre(home: stirring, plan: plan(), now: t(14, 30), calendar: cal)
         XCTAssertEqual(DayRingCenter.titleLabel(c, home: stirring), "Asleep", "the screen says Asleep for: never Stirring")
         let counting = RingCentre(label: "Nap in", seconds: 300, isCountdown: true, chip: "ideal 2:55 · down by 3:10", chipSpoken: "ideal time 2:55, down by 3:10")

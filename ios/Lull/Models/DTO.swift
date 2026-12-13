@@ -4,6 +4,8 @@ import Foundation
 nonisolated enum EventKind {
     static let sleep = "sleep", breast = "feed_breast", bottle = "feed_bottle", diaper = "diaper", cue = "cue"
     static let stir = "stir", decision = "decision", note = "note", status = "status"
+    /// Back asleep after a stir (optional `sleepId`), and Up for the day: the parent ended the night (ios/API.md).
+    static let settled = "settled", dayStart = "day_start"
 }
 
 /// A JSON value: event payloads are typed (numbers, lists, objects), not strings.

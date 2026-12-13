@@ -295,6 +295,37 @@ extension AppStore {
         return e
     }
 
+    /// Back asleep after a stir (`settled`, for the open sleep): not before the last stir, not after now.
+    @discardableResult
+    func logSettled(at t: Date) -> EventDTO {
+        let sleep = home.openSleep
+        let lastStir = StirLine.make(events: events, now: now, calendar: calendar)?.lastStir
+            ?? events.filter { $0.type == EventKind.stir && !$0.deleted && $0.start >= (sleep?.start ?? .distantPast) && $0.start <= now }.map(\.start).max()
+        let at = max(min(t, now), lastStir ?? sleep?.start ?? .distantPast)
+        var p: [String: JSONValue] = [:]
+        if let id = sleep?.id { p["sleepId"] = .string(id) }
+        let e = log(EventKind.settled, start: at, end: at, payload: p)
+        saved("Back asleep saved", [e.id])
+        sleepStateChanged()
+        return e
+    }
+
+    /// Up for the day: ends the open sleep (if he was asleep) and starts the day (`day_start`) at `t`. The night closes on this phone at
+    /// once; the server closes it too and re-plans the day.
+    @discardableResult
+    func upForTheDay(at t: Date) -> EventDTO {
+        var at = min(t, now)
+        if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: at) {
+            at = max(at, s.start.addingTimeInterval(60))
+            _ = confirm(SleepConfirm(kind: .awake, start: at, earliest: c.earliest, location: c.location, sleepID: s.id))
+        }
+        let e = log(EventKind.dayStart, start: at, end: at, payload: [:])
+        // Undo takes the day start back; the sleep stays ended, as after Awake
+        saved("Up for the day saved", [e.id])
+        sleepStateChanged()
+        return e
+    }
+
     /// When the last sleep ended: he cannot fall asleep before that.
     var lastWake: Date? {
         events.filter { $0.type == EventKind.sleep && !$0.deleted }.compactMap(\.end).filter { $0 <= now }.max()

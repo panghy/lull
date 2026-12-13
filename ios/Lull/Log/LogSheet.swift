@@ -478,10 +478,16 @@ struct AwakeConfirmSheet: View {
     init(store: AppStore, confirm: SleepConfirm) { self.store = store; _confirm = State(initialValue: confirm) }
 
     var body: some View {
-        ActionCard(kind: "awake", eyebrow: ActionCard<EmptyView>.eyebrow("Awake", confirm.start, calendar: store.calendar),
-                   title: SleepCardText.awakeTitle(store.ref),
-                   actionTitle: LogText.awakeButton(store.ref), actionTint: Theme.sun, actionID: "confirm.awake",
-                   onAction: { store.confirm(confirm); dismiss() }) {
+        // at night this is Night waking (it ends the sleep, not the night), or Up for the day late in the night (it ends both)
+        let kind = WakeKind.of(store.home, now: store.now)
+        ActionCard(kind: "awake", eyebrow: ActionCard<EmptyView>.eyebrow(kind == .awake ? "Awake" : kind.title, confirm.start, calendar: store.calendar),
+                   title: kind == .upForTheDay ? UpText.title(store.ref) : SleepCardText.awakeTitle(store.ref),
+                   hint: kind == .upForTheDay ? UpText.hint : nil,
+                   actionTitle: kind == .awake ? LogText.awakeButton(store.ref) : kind.title, actionTint: Theme.sun, actionID: "confirm.awake",
+                   onAction: {
+                       if kind == .upForTheDay { store.upForTheDay(at: confirm.start) } else { store.confirm(confirm) }
+                       dismiss()
+                   }) {
             TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start", compact: true)
         }
     }

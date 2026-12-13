@@ -18,7 +18,7 @@ import SwiftUI
         XCTAssertEqual(tint([sleep("a", t(9), t(10))], now: t(13)), .awake)
         XCTAssertEqual(tint([sleep("a", t(11), nil)], now: t(11, 50)), .asleep)
         let stirred = [sleep("a", t(11), nil), EventDTO(id: "s", type: EventKind.stir, start: t(11, 40), payload: ["level": "stirring"], updatedAt: t(11, 40))]
-        XCTAssertEqual(tint(stirred, now: t(11, 50)), .stirring)
+        XCTAssertEqual(tint(stirred, now: t(11, 50)), .asleep, "a stir is a moment: still the asleep tint")
     }
 
     func testAtNightEveryStateKeepsTheNightTint() {
