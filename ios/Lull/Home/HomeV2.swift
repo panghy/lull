@@ -146,6 +146,9 @@ struct HomeFit: Equatable {
     /// Above and below the ring box in the page: the pinned header (40) above the pages, the page dots (14) below them, the scroll's top
     /// padding (6) and bottom fade (18), and a little room so the anchor times are fully clear of the fade.
     static let overhead = 86.0
+    /// The gap above the zone bar when it scrolls below the ring on a short phone: it stays 26 pt however much room the page has around the
+    /// ring (it was `overhead - 74` before the header left the scroll).
+    static let belowFoldGap = 26.0
     /// Between the zone bar and the rest of the pinned section.
     static let pinnedSpacing = 12.0
 

@@ -478,4 +478,31 @@ final class IPadUITests: XCTestCase {
             XCTAssertTrue(app.images["settingsChevron.\(p)"].exists, "chevron on \(p)")
         }
     }
+
+    /// Wide landscape has no pager: a drag on the question card still skips it (the SwiftUI drag is the fallback).
+    @MainActor func testSwipingTheQuestionCardSkipsItInWideLandscape() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_QUESTION": "1"])
+        let card = app.descendants(matching: .any)["questionCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let first = card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|")
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2)))
+        let now = app.descendants(matching: .any)["questionCard"].firstMatch
+        let nowText = now.exists ? now.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") : ""
+        XCTAssertNotEqual(nowText, first, "the question was skipped")
+    }
+
+    /// Two cards one after the other (the first answered) still skip by a drag: the pager's pan is not stacked per card.
+    @MainActor func testTheQuestionCardStillSwipesAfterItHasBeenAnsweredOnce() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["LULL_QUESTION": "1"])
+        let card = app.descendants(matching: .any)["questionCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        for _ in 0..<2 {
+            guard card.exists else { break }
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2)))
+            sleep(1)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.frame.minX >= -1, "the page never turned")
+    }
 }

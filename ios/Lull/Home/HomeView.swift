@@ -285,7 +285,7 @@ struct HomeView: View {
                         .opacity(!pinned || fit.measured ? 1 : 0)
                         .animation(nil, value: metrics.side)
                     // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
-                    if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.overhead - 74) }
+                    if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
                     scrollingCards(h, now: now, stale: stale)
                 }
@@ -623,6 +623,8 @@ struct QuestionCard: View {
     var onDone: ([QuestionAnswer]) -> Void
     @State private var answers: [QuestionAnswer] = []
     @State private var drag: CGFloat = 0
+    /// A pager above the card hosts the swipe (`CardSwipe`); otherwise the SwiftUI drag is used.
+    @State private var hosted = false
 
     private var index: Int { answers.count }
 
@@ -659,11 +661,19 @@ struct QuestionCard: View {
         .offset(x: drag)
         // A horizontal drag on the card skips the question. It is a UIKit pan the pager's own pan waits for, so inside the Home pager the
         // drag is the card's and never turns the page (a SwiftUI gesture, even a high priority one, only sometimes won against it).
-        .background(CardSwipe(onChanged: { drag = $0 }, onEnded: { w in
-            if abs(w) > 100 { answer(option: nil) }
-            withAnimation { drag = 0 }
+        .background(CardSwipe(hosted: $hosted, onChanged: { drag = $0 }, onEnded: { w in
+            finishDrag(w)
         }))
+        // no pager above the card (wide iPad): the plain SwiftUI drag does it
+        .gesture(DragGesture(minimumDistance: 20)
+            .onChanged { drag = $0.translation.width }
+            .onEnded { finishDrag($0.translation.width) }, including: hosted ? .subviews : .all)
         .accessibilityElement(children: .contain).accessibilityIdentifier("questionCard")
+    }
+
+    private func finishDrag(_ w: CGFloat) {
+        if abs(w) > 100 { answer(option: nil) }
+        withAnimation { drag = 0 }
     }
 
     private func answer(option: String?) {
@@ -674,76 +684,99 @@ struct QuestionCard: View {
     }
 }
 
-/// A horizontal pan on the view it backs (the question card). Every horizontal scroll view above it waits for this pan to fail, so a
-/// horizontal drag that starts on the card is the card's; a vertical one fails it at once and scrolls as usual.
+/// The card's horizontal swipe as a UIKit pan hosted on the horizontal scroll view above it (the Home pager), which that scroll view's own
+/// pan waits for: a horizontal drag that starts on the card is the card's and never turns the page; a vertical one fails it and scrolls.
+/// One pan per pager, shared by every card (`PagerSwipe`); a card finds its pager when it joins the window and again at each layout until
+/// it has. `hosted` tells the card whether to leave the swipe to this (else it uses a SwiftUI drag).
 struct CardSwipe: UIViewRepresentable {
+    @Binding var hosted: Bool
     var onChanged: (CGFloat) -> Void
     var onEnded: (CGFloat) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
-        context.coordinator.anchor = v
+    func makeUIView(context: Context) -> AnchorView {
+        let v = AnchorView(); v.isUserInteractionEnabled = false; v.backgroundColor = .clear
         return v
     }
-    func updateUIView(_ v: UIView, context: Context) {
-        context.coordinator.onChanged = onChanged; context.coordinator.onEnded = onEnded
-        DispatchQueue.main.async { context.coordinator.attachIfNeeded() }
+    func updateUIView(_ v: AnchorView, context: Context) {
+        v.onChanged = onChanged; v.onEnded = onEnded
+        v.onHosted = { h in if hosted != h { DispatchQueue.main.async { hosted = h } } }
+        v.attachIfNeeded()
     }
-    static func dismantleUIView(_ v: UIView, coordinator: Coordinator) { coordinator.detach() }
+    static func dismantleUIView(_ v: AnchorView, coordinator: ()) { v.detach() }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        weak var anchor: UIView?
+    final class AnchorView: UIView {
         var onChanged: (CGFloat) -> Void = { _ in }
         var onEnded: (CGFloat) -> Void = { _ in }
-        private var pan: UIPanGestureRecognizer?
-        private weak var host: UIScrollView?
+        var onHosted: (Bool) -> Void = { _ in }
+        private weak var pager: PagerSwipe?
+
+        override func didMoveToWindow() { super.didMoveToWindow(); attachIfNeeded() }
+        override func layoutSubviews() { super.layoutSubviews(); attachIfNeeded() }
 
         func attachIfNeeded() {
-            guard pan == nil, let anchor, anchor.window != nil else { return }
-            // the horizontal scroll views above the card (the Home pager); the first one that scrolls sideways hosts the pan
-            var view = anchor.superview
-            var found: UIScrollView?
+            guard pager == nil, window != nil else { return }
+            // the nearest scroll view above that scrolls sideways (the pager): it has laid out once its content is wider than it is
+            var view = superview
             while let v = view {
-                if let s = v as? UIScrollView, s.contentSize.width > s.bounds.width + 1 { found = s; break }
+                if let s = v as? UIScrollView, s.contentSize.width > s.bounds.width + 1 {
+                    let p = PagerSwipe.shared(for: s)
+                    p.register(self); pager = p
+                    onHosted(true)
+                    return
+                }
                 view = v.superview
             }
-            guard let scroll = found else { return }
-            let p = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            p.delegate = self
-            scroll.addGestureRecognizer(p)
-            scroll.panGestureRecognizer.require(toFail: p)
-            pan = p; host = scroll
         }
-
-        func detach() {
-            if let pan { pan.view?.removeGestureRecognizer(pan) }
-            pan = nil
-        }
-
-        @objc private func handle(_ g: UIPanGestureRecognizer) {
-            let x = g.translation(in: g.view).x
-            switch g.state {
-            case .changed: onChanged(x)
-            case .ended, .cancelled, .failed: onEnded(g.state == .ended ? x : 0)
-            default: break
-            }
-        }
-
-        // only a touch that starts on the card, and only a horizontal move
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let p = g as? UIPanGestureRecognizer, let anchor else { return false }
-            let v = p.velocity(in: p.view)
-            guard abs(v.x) > abs(v.y) else { return false }
-            let start = p.location(in: anchor)
-            return anchor.bounds.insetBy(dx: -4, dy: -4).contains(start) || startedOnAnchor
-        }
-        private var startedOnAnchor = false
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let anchor else { return false }
-            startedOnAnchor = anchor.bounds.contains(touch.location(in: anchor))
-            return startedOnAnchor
-        }
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
+        func detach() { pager?.unregister(self); pager = nil }
     }
+}
+
+/// The one pan of a pager. The pager's own pan waits for it to fail; it begins only for a horizontal drag that starts on a registered card.
+final class PagerSwipe: NSObject, UIGestureRecognizerDelegate {
+    private static var key = 0
+    private let pan = UIPanGestureRecognizer()
+    private let cards = NSHashTable<CardSwipe.AnchorView>.weakObjects()
+    private weak var active: CardSwipe.AnchorView?
+
+    static func shared(for scroll: UIScrollView) -> PagerSwipe {
+        if let p = objc_getAssociatedObject(scroll, &key) as? PagerSwipe { return p }
+        let p = PagerSwipe(scroll)
+        objc_setAssociatedObject(scroll, &key, p, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return p
+    }
+
+    private init(_ scroll: UIScrollView) {
+        super.init()
+        pan.addTarget(self, action: #selector(handle(_:)))
+        pan.delegate = self
+        scroll.addGestureRecognizer(pan)
+        scroll.panGestureRecognizer.require(toFail: pan)
+    }
+
+    func register(_ c: CardSwipe.AnchorView) { cards.add(c) }
+    func unregister(_ c: CardSwipe.AnchorView) { cards.remove(c); if active === c { active = nil } }
+    var cardCount: Int { cards.allObjects.count }
+
+    @objc private func handle(_ g: UIPanGestureRecognizer) {
+        guard let c = active else { return }
+        let x = g.translation(in: g.view).x
+        switch g.state {
+        case .changed: c.onChanged(x)
+        case .ended: c.onEnded(x); active = nil
+        case .cancelled, .failed: c.onEnded(0); active = nil
+        default: break
+        }
+    }
+
+    // the touch must start on a card, and the move must be horizontal
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        active = cards.allObjects.first { $0.window != nil && $0.bounds.contains(touch.location(in: $0)) }
+        return active != nil
+    }
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard active != nil, let p = g as? UIPanGestureRecognizer else { return false }
+        let v = p.velocity(in: p.view)
+        return abs(v.x) > abs(v.y)
+    }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
