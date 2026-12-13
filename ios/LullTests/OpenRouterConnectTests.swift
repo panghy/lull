@@ -101,6 +101,26 @@ import SwiftData
         }
     }
 
+    func testAnEncodedSlashOrEncodedHostIsNotTheCallbackPath() {
+        for s in ["https://lull.family/openrouter%2Fcallback?code=abc&state=ST", "https://lull.family/openrouter%2fcallback/?code=abc&state=ST",
+                  "https://lull.family/%6Fpenrouter/callback?code=abc&state=ST", "https://lull%2Efamily/openrouter/callback?code=abc&state=ST"] {
+            XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: s)!, state: "ST"), s) { XCTAssertEqual($0 as? OpenRouterConnectError, .denied, s) }
+        }
+    }
+
+    func testAnUppercaseHostIsTheSameHost() throws {
+        XCTAssertEqual(try OpenRouterConnector.code(from: URL(string: "https://LULL.Family/openrouter/callback?code=abc&state=ST")!, state: "ST"), "abc")
+    }
+
+    func testACodeOnlyInTheFragmentIsDenied() {
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)#code=abc&state=ST")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+        }
+        XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)?state=ST#code=abc")!, state: "ST")) {
+            XCTAssertEqual($0 as? OpenRouterConnectError, .denied)
+        }
+    }
+
     func testCallbackWithAnotherStateIsRefused() {
         XCTAssertThrowsError(try OpenRouterConnector.code(from: URL(string: "\(cb)?code=abc&state=OTHER")!, state: "ST")) {
             XCTAssertEqual($0 as? OpenRouterConnectError, .badState)

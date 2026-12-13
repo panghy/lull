@@ -80,13 +80,15 @@ struct OpenRouterConnector {
         return c.url!
     }
 
-    /// The code in the callback. Only `https://lull.family/openrouter/callback` (a trailing slash allowed; no port, no user) is
-    /// ours: anything else, an error, a missing or empty code, or a `code`, `state` or `error` given twice is `denied`; a `state`
+    /// The code in the callback, from its query (never its fragment). Only `https://lull.family/openrouter/callback` as written (a
+    /// trailing slash allowed, the host in any case; no percent-encoding, no port, no user) is ours: anything else, an error, a missing or empty code, or a `code`, `state` or `error` given twice is `denied`; a `state`
     /// that is not this sign-in's is `badState`.
     static func code(from url: URL, state: String) throws -> String {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              c.scheme?.lowercased() == "https", c.host?.lowercased() == callback.host, c.port == nil, c.user == nil, c.password == nil,
-              c.path == callback.path || c.path == callback.path + "/" else { throw OpenRouterConnectError.denied }
+              // compared as written (percent-encoded), so /openrouter%2Fcallback or lull%2Efamily is not taken for the real thing
+              c.scheme?.lowercased() == "https", c.percentEncodedHost?.lowercased() == callback.host, c.port == nil,
+              c.percentEncodedUser == nil, c.percentEncodedPassword == nil,
+              c.percentEncodedPath == callback.path || c.percentEncodedPath == callback.path + "/" else { throw OpenRouterConnectError.denied }
         let items = c.queryItems ?? []
         for name in ["code", "state", "error"] where items.filter({ $0.name == name }).count > 1 { throw OpenRouterConnectError.denied }
         func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
