@@ -725,7 +725,7 @@ describe("syncOverdueFeeds", () => {
   });
   const nap2 = row("nap-2", "nap", t("13:00"));
 
-  it("promotes a past-due feed to dueNow at now when no feed was logged, and advances it on later turns", () => {
+  it("promotes a past-due feed to dueNow at now once, and returns the same rows on subsequent calls a minute apart (no churn)", () => {
     const earlierFeed = ev("feed_bottle", t("09:00"), null, { takenMl: 120 }, "f0");
     const at1235 = syncOverdueFeeds([feed1, nap2, feed2], [earlierFeed], null, new Date(t("12:35")));
     expect(at1235.find((r) => r.id === "feed-1")).toMatchObject({
@@ -736,14 +736,9 @@ describe("syncOverdueFeeds", () => {
     });
     expect(at1235.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
 
-    // Another turn 15 min later keeps it pinned at now.
-    const at1250 = syncOverdueFeeds(at1235, [earlierFeed], null, new Date(t("12:50")));
-    expect(at1250.find((r) => r.id === "feed-1")).toMatchObject({
-      earliest: t("11:45"),
-      likely: t("12:50"),
-      latest: t("12:50"),
-      dueNow: true,
-    });
+    // A minute later: already dueNow -> exact same reference, no new plan save.
+    const at1236 = syncOverdueFeeds(at1235, [earlierFeed], null, new Date(t("12:36")));
+    expect(at1236).toBe(at1235);
   });
 
   it("clears the overdue feed once a bottle or breast feed is logged, ignoring deleted feeds", () => {

@@ -634,4 +634,116 @@ describe("planner feed predictions", () => {
       "bedtime",
     ]);
   });
+
+  it("drops satisfied dueNow feeds and caps to one overdue feed in model mode, avoids churn on unchanged turns, and keeps the previous plan if every row is dropped", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+
+    // 10:00: initial plan with feed-1 at 12:00 and naps/bedtime.
+    ctx.setNow(utc("10:00"));
+    const morningFeed = event("feed_bottle", at("09:00"), { milk: "formula", takenMl: 120 });
+    const nap1 = event("sleep", at("08:30"), { location: "crib" }, at("09:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-1", at("11:45"), at("12:00"), at("12:15"), "Morning feed.", {
+            method: "bottle",
+          }),
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Planned."),
+      ),
+    );
+    const initial = await push(token, [nap1, morningFeed]);
+    expect(initial.status).toBe(200);
+
+    // 12:35: diaper logged, model leaves plan untouched -> feed-1 becomes dueNow once.
+    ctx.setNow(utc("12:35"));
+    ctx.openrouter.script(calls(reply("Noted wet diaper.")));
+    const firstOverdue = await push(token, [event("diaper", at("12:34"), { kind: "wet" })]);
+    expect(firstOverdue.status).toBe(200);
+    const overduePlanId = firstOverdue.body.update.plan.id as string;
+    expect(
+      firstOverdue.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1")?.dueNow,
+    ).toBe(true);
+
+    // 12:36 (1 min later): another diaper logged, model leaves plan untouched -> NO new plan saved!
+    ctx.setNow(utc("12:36"));
+    ctx.openrouter.script(calls(reply("Noted second diaper.")));
+    const secondOverdue = await push(token, [event("diaper", at("12:35"), { kind: "wet" })]);
+    expect(secondOverdue.status).toBe(200);
+    expect(secondOverdue.body.update.plan.id).toBe(overduePlanId);
+    expect(secondOverdue.body.update.plan.rows).toEqual(firstOverdue.body.update.plan.rows);
+
+    // 12:40: model calls update_plan with TWO past feed rows -> capped to one dueNow (the latest).
+    ctx.setNow(utc("12:40"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-a", at("11:00"), at("11:15"), at("11:30"), "Earlier overdue feed."),
+          feedRow("feed-b", at("12:00"), at("12:15"), at("12:30"), "Latest overdue feed."),
+          row("nap-2", "nap", at("12:45"), at("13:00"), at("13:15"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Updated."),
+      ),
+    );
+    const twoOverdue = await push(token, [event("cue", at("12:39"), { kind: "hungry" })]);
+    expect(twoOverdue.status).toBe(200);
+    const dueRows = twoOverdue.body.update.plan.rows.filter(
+      (r: { dueNow?: boolean }) => r.dueNow === true,
+    );
+    expect(dueRows.map((r: { id: string }) => r.id)).toEqual(["feed-b"]);
+    expect(
+      twoOverdue.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-a"),
+    ).toBeUndefined();
+
+    // 12:45: a feed is logged, and the model STILL re-sends feed-b with dueNow: true -> dropped!
+    ctx.setNow(utc("12:45"));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          feedRow("feed-b", at("12:00"), at("12:45"), at("13:00"), "Still showing due now.", {
+            dueNow: true,
+          }),
+          feedRow("feed-next", at("15:30"), at("15:45"), at("16:00"), "Next bottle."),
+          row("nap-2", "nap", at("12:50"), at("13:00"), at("13:15"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+        ]),
+        reply("Logged feed."),
+      ),
+    );
+    const afterFeed = await push(token, [
+      event("feed_bottle", at("12:44"), { milk: "formula", takenMl: 120 }),
+    ]);
+    expect(afterFeed.status).toBe(200);
+    expect(
+      afterFeed.body.update.plan.rows.some((r: { dueNow?: boolean }) => r.dueNow === true),
+    ).toBe(false);
+    expect(
+      afterFeed.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-b"),
+    ).toBeUndefined();
+    const goodPlanId = afterFeed.body.update.plan.id as string;
+
+    // 12:50: model sends a plan containing ONLY an invalid feed row (4 h in the past), twice ->
+    // filtered is empty, so the previous plan stays in force instead of saving the invalid feed.
+    ctx.setNow(utc("12:50"));
+    const onlyBadFeed = [
+      feedRow("feed-stale", at("08:00"), at("08:15"), at("08:30"), "Stale feed."),
+    ];
+    ctx.openrouter.script(
+      calls(plan(onlyBadFeed)),
+      calls(plan(onlyBadFeed), reply("Only stale feed.")),
+    );
+    const allBad = await push(token, [event("note", at("12:49"), { text: "Just checking in." })]);
+    expect(allBad.status).toBe(200);
+    expect(allBad.body.update.plan.id).toBe(goodPlanId);
+    expect(
+      allBad.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-stale"),
+    ).toBeUndefined();
+  });
 });
