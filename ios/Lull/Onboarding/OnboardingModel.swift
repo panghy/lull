@@ -200,14 +200,11 @@ struct BackfillDraft: Equatable {
     var askShowNewBaby = false
     private(set) var addFinished = false
 
-    private var addedName: String { addedBaby?.name ?? baby.name }
-    var showNewBabyTitle: String { planState == .ready ? "\(addedName)’s first plan is ready" : "\(addedName) is added" }
-    var showNewBabyMessage: String {
-        let cur = store.ref
-        let who = cur.name ?? "The other baby"
-        return "Show \(addedName) on Home now? \(who)’s plan keeps running, and \(cur.possessive) alerts still come."
-    }
-    var stayTitle: String { "Stay with \(store.ref.name ?? "this baby")" }
+    private var addedName: String? { BabyLook.name(addedBaby?.name) ?? BabyLook.name(baby.name) }
+    var showNewBabyTitle: String { AddBabyText.title(newName: addedName, planReady: planState == .ready) }
+    var showNewBabyMessage: String { AddBabyText.message(newName: addedName, current: store.ref) }
+    var showNewBabyButton: String { AddBabyText.show(newName: addedName) }
+    var stayTitle: String { AddBabyText.stay(current: store.ref) }
 
     /// Show the new baby on Home now, or stay with the one on screen.
     func finishAdding(show: Bool) {
@@ -220,7 +217,7 @@ struct BackfillDraft: Equatable {
     func afterPlan() { if adding { askShowNewBaby = true } else { step = .notifications } }
 
     /// How the steps say the baby: the new one while adding, else the one on screen.
-    var babyRef: BabyRef { adding ? BabyRef(name: baby.name.isEmpty ? nil : baby.name, pronoun: baby.pronoun ?? .they) : store.ref }
+    var babyRef: BabyRef { adding ? BabyRef(name: BabyLook.name(baby.name), pronoun: baby.pronoun ?? .they) : store.ref }
 
     /// The baby the requests are about: the new one while adding, else the one on screen.
     private var scopeID: String? { adding ? addedBaby?.id : store.currentBabyID }

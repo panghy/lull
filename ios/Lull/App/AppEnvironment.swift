@@ -68,6 +68,8 @@ final class AppEnvironment {
                 mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08", feedingTypes: ["formula", "solids"], pronoun: "she"),
                              awakeDay: true)
             }
+            // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
+            if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             api = mock
         } else {
             let s = session

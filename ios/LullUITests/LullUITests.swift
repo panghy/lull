@@ -798,6 +798,34 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(back?.label, "Theo", "Undo went back to Theo")
     }
 
+    /// A baby without a name reads as "Baby" on the chip and as "the other baby" when another one is added: no empty gaps.
+    @MainActor func testAddingABabyNextToOneWithNoNameHasNoGaps() {
+        let app = launch(extra: ["LULL_BABIES": "2", "LULL_UNNAMED": "1"])
+        let chip = app.buttons["babyChip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertEqual(chip.label, "Baby")
+        tap(app, "tab.settings")
+        tap(app, "addBaby")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap(); name.typeText("Ava\n")
+        tap(app, "pronoun.she"); tap(app, "birthDateChoose"); tap(app, "feeding.breast")
+        tap(app, "addBabyNext")
+        XCTAssertTrue(app.buttons["q.skip"].waitForExistence(timeout: 10))
+        while app.buttons["q.skip"].waitForExistence(timeout: 3) { app.buttons["q.skip"].tap() }
+        tap(app, "backfillContinue")
+        tap(app, "planContinue")
+        XCTAssertTrue(app.buttons["Show Ava"].firstMatch.waitForExistence(timeout: 10))
+        let stay = app.buttons["Stay with the other baby"].firstMatch   // an alert's buttons match twice
+        XCTAssertTrue(stay.exists)
+        let message = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Show Ava on Home now?'")).firstMatch
+        XCTAssertTrue(message.exists)
+        XCTAssertTrue(message.label.contains("The other baby’s plan keeps running"), message.label)
+        XCTAssertFalse(message.label.contains(" ’"), message.label)
+        stay.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Ava"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     @MainActor func testTheHomeChipSwitchesBabiesWithUndoAndManageOpensSettings() {
         let app = launch(extra: ["LULL_BABIES": "2"])
         let chip = app.buttons["babyChip"]

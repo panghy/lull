@@ -26,8 +26,10 @@ enum BabySwitcher {
         let id = id.lowercased()
         guard let from = store.currentBabyID, from != id, let b = store.babies.first(where: { $0.id == id }) else { return nil }
         store.switchBaby(to: id)
-        return Toast(from: from, to: id, text: "Now showing \(b.name ?? "your other baby")", at: store.now)
+        return Toast(from: from, to: id, text: toastText(to: b.name), at: store.now)
     }
+
+    static func toastText(to name: String?) -> String { "Now showing \(BabyLook.name(name) ?? "your other baby")" }
 }
 
 /// Home's name chip, top left: the baby's initial and name with a ▾. It opens the switcher.
@@ -42,7 +44,7 @@ struct BabyChip: View {
             Button { open = true } label: {
                 HStack(spacing: 6) {
                     BabyAvatar(baby: b, babies: store.babies, size: 24)
-                    Text(b.name ?? "Baby").font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
                 }
                 .padding(.leading, 4).padding(.trailing, 10).frame(height: 32)
@@ -50,7 +52,7 @@ struct BabyChip: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(b.name ?? "Baby").accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
+            .accessibilityLabel(BabyLook.label(b.name)).accessibilityHint("Switch baby").accessibilityIdentifier("babyChip")
             .popover(isPresented: $open, arrowEdge: .top) {
                 BabyMenu(store: store, onPick: { id in
                     open = false
@@ -93,7 +95,7 @@ struct BabyMenu: View {
         return HStack(spacing: 12) {
             BabyAvatar(baby: b, babies: store.babies, size: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(b.name ?? "Baby").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                Text(BabyLook.label(b.name)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                 if let state {
                     HStack(spacing: 5) {
                         Circle().fill(h?.phase == .awake ? Theme.sun : Theme.lavender).frame(width: 6, height: 6)

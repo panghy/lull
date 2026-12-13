@@ -20,6 +20,14 @@ enum BabyLook {
     }
     static func colour(of id: String, in babies: [BabyDTO]) -> Color { colours[colourIndex(of: id, in: babies)] }
 
+    /// The baby's name, or nil when there is none or it is blank (the server's name is optional).
+    static func name(_ raw: String?) -> String? {
+        let n = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? nil : n
+    }
+    /// The name where a label must show something (the chip, a row, a title): "Baby" when there is none.
+    static func label(_ raw: String?) -> String { name(raw) ?? "Baby" }
+
     static func initial(_ name: String?) -> String {
         guard let c = name?.trimmingCharacters(in: .whitespaces).first else { return "?" }
         return String(c).uppercased()
@@ -114,7 +122,7 @@ extension BabyDraft {
     var changed: Bool { draft.fields(calendar: calendar) != original.fields(calendar: calendar) }
 
     private var ref: BabyRef { BabyRef(name: draft.name.isEmpty ? baby.name : draft.name, pronoun: draft.pronoun ?? Pronoun(raw: baby.pronoun) ?? .they) }
-    var name: String { baby.name ?? "this baby" }
+    var name: String { BabyLook.name(baby.name) ?? "this baby" }
     var removeTitle: String { "Remove \(name)?" }
     var removeMessage: String { "\(ref.Possessive) plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone." }
     var currentNote: String { "Lull says \(ref.subject) about \(name) in its lines and alerts. To remove \(name), make another baby current first." }

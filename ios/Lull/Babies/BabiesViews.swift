@@ -45,7 +45,7 @@ struct BabiesSection: View {
         HStack(spacing: 12) {
             BabyAvatar(baby: b, babies: store.babies)
             VStack(alignment: .leading, spacing: 2) {
-                Text(b.name ?? "Baby").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+                Text(BabyLook.label(b.name)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                 Text(BabiesModel.subtitle(b, now: store.now, calendar: store.calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
             }
             Spacer(minLength: 8)
@@ -73,7 +73,7 @@ struct BabyCardSheet: View {
                     HStack(spacing: 14) {
                         BabyAvatar(baby: model.baby, babies: model.store.babies, size: 60)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(model.baby.name ?? "Baby").font(Theme.display(30, weight: .medium)).foregroundStyle(Theme.text)
+                            Text(BabyLook.label(model.baby.name)).font(Theme.display(30, weight: .medium)).foregroundStyle(Theme.text)
                             Text(model.subtitle).font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                         }
                     }
@@ -99,7 +99,7 @@ struct BabyCardSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Backdrop())
-            .navigationTitle(model.baby.name ?? "Baby").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(BabyLook.label(model.baby.name)).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("babyCancel") }
                 ToolbarItem(placement: .confirmationAction) {
@@ -159,7 +159,7 @@ struct AddBabySheet: View {
                 }
             }
             .alert(model.showNewBabyTitle, isPresented: $model.askShowNewBaby) {
-                Button("Show \(model.addedBaby?.name ?? "the baby")") { model.finishAdding(show: true) }
+                Button(model.showNewBabyButton) { model.finishAdding(show: true) }
                     .keyboardShortcut(.defaultAction).accessibilityIdentifier("showNewBaby")
                 Button(model.stayTitle) { model.finishAdding(show: false) }.accessibilityIdentifier("stayWithBaby")
             } message: { Text(model.showNewBabyMessage) }
