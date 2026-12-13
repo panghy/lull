@@ -84,6 +84,8 @@ struct RootView: View {
         .task {
             // The first .active phase change also refreshes; refresh() shares one pull between callers.
             await store.refresh(showPlanning: true)
+            // The members known at launch are the baseline: a caregiver who joins later is news, one who was there is not.
+            await AppEnvironment.shared.family.load()
             // A backstop: the sign-in already sent the manifest, but a failed or older registration must not leave the
             // planner without tools.
             await AppEnvironment.shared.registrar.registerManifest()

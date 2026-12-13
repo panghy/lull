@@ -123,6 +123,35 @@ final class CaregiverUITests: XCTestCase {
     }
 }
 
+extension CaregiverUITests {
+    /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
+    @MainActor func testShots() throws {
+        let dir = try XCTUnwrap(ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }, "LULL_SHOT_DIR not set")
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
+        func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        var app = openSettings(["LULL_FAMILY": "sam"])
+        scrollTo(app, "addCaregiver"); shot(app, "1-owner-caregivers")
+        tap(app, "addCaregiver"); XCTAssertTrue(el(app, "caregiverQR").waitForExistence(timeout: 8)); shot(app, "2-add-a-caregiver")
+        app.terminate()
+        app = openSettings(["LULL_FAMILY": "caregiver"])
+        scrollTo(app, "leaveFamily"); shot(app, "3-caregiver-view")
+        app.terminate()
+        app = launch(["LULL_ONBOARDING": "1", "LULL_INVITE": "Jordan:Theo,Mia"])
+        tap(app, "joinFamily"); XCTAssertTrue(el(app, "joinScanner").waitForExistence(timeout: 8)); shot(app, "4-scanner")
+        let field = app.textFields["joinLinkField"]; field.tap(); field.typeText(link("mocktoken")); tap(app, "joinLinkGo")
+        XCTAssertTrue(el(app, "joinHeadline").waitForExistence(timeout: 8)); shot(app, "5-join-confirmation")
+        tap(app, "joinMockSignIn")
+        XCTAssertTrue(app.textFields["joinNameField"].waitForExistence(timeout: 10)); shot(app, "6-your-name")
+        app.terminate()
+        app = launch(["LULL_INVITE": "Jordan:Theo,Mia", "LULL_OPEN_URL": link("mocktoken")])
+        tap(app, "joinConfirm"); XCTAssertTrue(el(app, "joinLeaveTitle").waitForExistence(timeout: 8)); shot(app, "7-leave-question")
+        app.terminate()
+        app = launch(["LULL_FAMILY": "sam-later"])
+        XCTAssertTrue(el(app, "joinNotice").waitForExistence(timeout: 15)); shot(app, "8-sam-joined-banner")
+    }
+}
+
 extension XCUIElement {
     func clearAndType(_ text: String) {
         guard let current = value as? String, !current.isEmpty else { typeText(text); return }
