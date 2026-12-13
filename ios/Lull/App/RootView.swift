@@ -133,6 +133,10 @@ struct RootView: View {
     }
 
     @ViewBuilder private func pageView(_ t: Tab) -> some View {
+        pageContent(t).environment(\.openBabySettings, { tabs.select(.settings) })
+    }
+
+    @ViewBuilder private func pageContent(_ t: Tab) -> some View {
         switch t {
         case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
                              openAwake: openAwakeSheet,

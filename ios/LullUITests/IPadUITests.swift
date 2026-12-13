@@ -211,4 +211,22 @@ final class IPadUITests: XCTestCase {
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/planning-ipad-glance.png"))
         sleep(12)   // time for a screenshot from outside (simctl io), which keeps the landscape frame
     }
+
+    /// In wide landscape the Log's list sits beside the rail, not under it: its chip, its rows and the switch toast are all clear of it.
+    @MainActor func testTheLogListAndItsChipAreBesideTheRail() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_BABIES": "2"])
+        app.buttons["tab.history"].tap()
+        let row = app.buttons["logRow.sleep"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let railEdge = app.buttons["tab.home"].frame.maxX
+        XCTAssertGreaterThanOrEqual(row.frame.minX, railEdge - 1, "the rows are beside the rail")
+        XCTAssertLessThan(row.frame.minX, railEdge + 60, "and not far from it: row \(row.frame.minX), rail \(railEdge)")
+        let chip = app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(chip)
+        XCTAssertGreaterThanOrEqual(chip?.frame.minX ?? 0, railEdge - 1, "the chip is beside the rail")
+        XUIDeviceReset()
+    }
+
+    func XUIDeviceReset() { XCUIDevice.shared.orientation = .portrait }
 }

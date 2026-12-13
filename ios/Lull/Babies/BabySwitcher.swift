@@ -131,3 +131,26 @@ struct BabyToastView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 }
+
+/// Manage babies, from a switcher outside Home: the Babies section of Settings. Set by the root for its pages.
+private struct OpenBabySettingsKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
+extension EnvironmentValues {
+    var openBabySettings: () -> Void {
+        get { self[OpenBabySettingsKey.self] }
+        set { self[OpenBabySettingsKey.self] = newValue }
+    }
+}
+
+/// "Now showing Mia" with Undo for 5 seconds, for a page that is not Home (Chat, History).
+struct BabyToastSlot: View {
+    @Binding var toast: BabySwitcher.Toast?
+    @Bindable var store: AppStore
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if let t = toast, t.visible(at: store.now) {
+                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { toast = nil } }
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+}
