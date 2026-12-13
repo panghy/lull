@@ -206,7 +206,7 @@ async function signInOnce(
       .onConflictDoNothing({ target: member.appleSub })
       .returning();
     if (!memberRow) throw new SignInRaced();
-    await tx.insert(baby).values({ familyId: familyRow!.id, createdAt: now });
+    await tx.insert(baby).values({ familyId: familyRow!.id, colorIndex: 0, createdAt: now });
   }
 
   const fields = input.device ?? {};
@@ -449,7 +449,7 @@ export async function createBaby(
     }
 
     const existing = await tx
-      .select({ id: baby.id })
+      .select({ id: baby.id, colorIndex: baby.colorIndex })
       .from(baby)
       .where(eq(baby.familyId, session.familyId));
     if (existing.length >= MAX_BABIES_PER_FAMILY) {
@@ -459,6 +459,10 @@ export async function createBaby(
         `A family can have at most ${MAX_BABIES_PER_FAMILY} babies.`,
       );
     }
+
+    const usedColors = new Set(existing.map((row) => row.colorIndex));
+    let colorIndex = 0;
+    while (colorIndex < MAX_BABIES_PER_FAMILY && usedColors.has(colorIndex)) colorIndex += 1;
 
     const [created] = await tx
       .insert(baby)
@@ -470,6 +474,7 @@ export async function createBaby(
         birthDate: fields.birthDate ?? null,
         dueDate: fields.dueDate ?? null,
         feedingTypes: fields.feedingTypes ?? [],
+        colorIndex,
         createdAt: now,
       })
       .onConflictDoNothing({ target: baby.id })

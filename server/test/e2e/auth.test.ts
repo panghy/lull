@@ -47,6 +47,7 @@ describe("POST /api/auth/apple", () => {
         birthDate: null,
         dueDate: null,
         feedingTypes: [],
+        colorIndex: 0,
       },
     });
     expect(await countRows(ctx.db)).toMatchObject({ family: 1, member: 1, baby: 1, device: 1 });

@@ -87,6 +87,7 @@ describe("baby colorIndex", () => {
     ]);
 
     // Adding a new baby reuses the lowest unused slot (1).
+    await ctx.advance(1_000);
     const reuseId = randomUUID();
     const reused = await request("POST", "/api/babies", {
       token: familyA.token,
