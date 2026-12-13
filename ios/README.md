@@ -17,7 +17,7 @@ xcodegen generate
 xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
 ```
 
-`LullTests` holds unit tests (home state, time-shift, stir ladder, offline queue, notification actions, chat receipts).
+`LullTests` holds unit tests (home state, time-shift, stirs, offline queue, notification actions, chat receipts).
 `ReviewFixTests` holds regression tests for the review fixes (rejected writes, sign-out safety, stale notification actions, backup nudges).
 `LullUITests` holds the XCUITest smoke flows (log, cue, edit across midnight, chat with receipt and Undo).
 
@@ -70,7 +70,7 @@ Other switches: `LULL_NOW=2026-12-08T14:10` (fixed clock), `LULL_DECISION=1`, `L
 |---|---|
 | `Lull/Models` | Wire types (`DTO.swift`) and the SwiftData cache (events, queued writes, blobs) |
 | `Lull/API` | `APIClient` protocol, HTTP client, mock client, Keychain session |
-| `Lull/Store` | `AppStore` (cache, offline queue, sync) and domain logic (home state, time-shift, stir ladder) |
+| `Lull/Store` | `AppStore` (cache, offline queue, sync) and domain logic (home state, time-shift) |
 | `Lull/Home`, `Log`, `Chat`, `Settings` | Screens |
 | `Lull/Notifications` | Actionable categories, local backup nudges, APNs registration |
 

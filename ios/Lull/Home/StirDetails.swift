@@ -53,47 +53,60 @@ enum StirDetail: String, CaseIterable, Identifiable {
     static func question(_ b: BabyRef) -> String { b.pronoun == .they ? "What are they doing?" : "What is \(b.subject) doing?" }
 }
 
-/// Tapping Stirring opens this card first: pick any details, then Log stirring. Nothing is logged (and the plan does not run) until then.
+/// When a stir happened: from the sleep's start to now (a parent can log one from 10 minutes ago, not before he fell asleep).
+enum StirTime {
+    static func clamp(_ t: Date, sleepStart: Date?, now: Date) -> Date {
+        let capped = min(t, now)
+        guard let s = sleepStart else { return capped }
+        return max(capped, min(s, now))
+    }
+}
+
+/// Tapping Stirring opens this modal, the same as Feeding, Awake and Asleep: when (Now, −1, −5, +1, +5 or the wheel, from the sleep's
+/// start to now), the signs (any of them), then Log stirring. Nothing is logged (and the plan does not run) until then.
 struct StirDetailsSheet: View {
     @Bindable var store: AppStore
     /// The sleep that was open when the card opened.
     let sleepID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var picked: Set<StirDetail> = []
-    @State private var openedAt: Date
+    @State private var at: Date
 
     init(store: AppStore, sleepID: String?) {
         self.store = store; self.sleepID = sleepID
-        _openedAt = State(initialValue: store.now)
+        _at = State(initialValue: store.now)
     }
 
+    private var sleepStart: Date? { sleepID.flatMap { store.event(id: $0)?.start } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("STIRRING · \(Fmt.clock(openedAt, calendar: store.calendar))").font(Theme.ui(13, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.textDim)
-                Text(StirDetail.question(store.ref)).font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("stir.question")
-                Text("Pick any. Nothing is logged until you tap Log.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    TimeSelector(label: "When", date: $at, now: { store.now }, earliest: sleepStart, id: "start")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(StirDetail.question(store.ref)).font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text)
+                            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("stir.question")
+                        Text("Pick any. Nothing is logged until you tap Log.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
+                    }
+                    FlowRow(spacing: 10) {
+                        ForEach(StirDetail.allCases) { d in chip(d) }
+                    }
+                }
+                .padding(20)
             }
-            FlowRow(spacing: 10) {
-                ForEach(StirDetail.allCases) { d in chip(d) }
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 12) {
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(BigButtonStyle(filled: false)).accessibilityIdentifier("stir.cancel")
-                Button("Log stirring") {
+            .safeAreaBar(edge: .bottom) {
+                BigAction(title: "Log stirring", tint: Theme.lavender, id: "stir.log") {
                     Haptics.ok()
-                    store.logStir(sleepID: sleepID, details: Array(picked), at: openedAt)   // the time the card shows
+                    store.logStir(sleepID: sleepID, details: Array(picked), at: StirTime.clamp(at, sleepStart: sleepStart, now: store.now))
                     dismiss()
                 }
-                .buttonStyle(BigButtonStyle()).accessibilityIdentifier("stir.log")
+                .padding(.horizontal, 20).padding(.bottom, 12)
             }
+            .navigationTitle("Stirring").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("stir.cancel") } }
         }
-        .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 12)
-        .background(Backdrop())
-        .presentationDetents([.height(370)])
-        .presentationDragIndicator(.visible)
+        .presentationDetents([.large])
     }
 
     private func chip(_ d: StirDetail) -> some View {
