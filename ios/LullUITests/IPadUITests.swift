@@ -430,6 +430,21 @@ final class IPadUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
+    /// iPad portrait: the same two pages as the phone. Landscape keeps the feed in its column and has no dots.
+    @MainActor func testPortraitSwipesToTheFeedAndLandscapeKeepsTheColumn() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        XCTAssertTrue(app.descendants(matching: .any)["pageDots"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Today"].exists, "no Today heading")
+        app.swipeLeft()
+        let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
+        XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable, "feed frame \(feed.frame) window \(app.windows.firstMatch.frame)")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.descendants(matching: .any)["todayTimeline"].firstMatch.waitForExistence(timeout: 8), "the column shows the feed")
+        XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists, "one page in wide landscape")
+        XCTAssertFalse(app.staticTexts["Today"].exists)
+    }
+
     /// Stirring from Chat's glance on the iPad opens the same card, and −5 then Log records a stir 5 minutes ago.
     @MainActor func testStirringFromTheGlanceLogsAtThePickedTime() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -466,5 +481,32 @@ final class IPadUITests: XCTestCase {
         for p in ["babies", "modelKey", "notifications", "account"] {
             XCTAssertTrue(app.images["settingsChevron.\(p)"].exists, "chevron on \(p)")
         }
+    }
+
+    /// Wide landscape has no pager: a drag on the question card still skips it (the SwiftUI drag is the fallback).
+    @MainActor func testSwipingTheQuestionCardSkipsItInWideLandscape() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["LULL_QUESTION": "1"])
+        let card = app.descendants(matching: .any)["questionCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let first = card.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|")
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2)))
+        let now = app.descendants(matching: .any)["questionCard"].firstMatch
+        let nowText = now.exists ? now.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: "|") : ""
+        XCTAssertNotEqual(nowText, first, "the question was skipped")
+    }
+
+    /// Two cards one after the other (the first answered) still skip by a drag: the pager's pan is not stacked per card.
+    @MainActor func testTheQuestionCardStillSwipesAfterItHasBeenAnsweredOnce() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["LULL_QUESTION": "1"])
+        let card = app.descendants(matching: .any)["questionCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        for _ in 0..<2 {
+            guard card.exists else { break }
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2)).press(forDuration: 0.1, thenDragTo: card.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2)))
+            sleep(1)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.frame.minX >= -1, "the page never turned")
     }
 }

@@ -37,7 +37,7 @@ import XCTest
 
     func testFeedsCloseTogetherAreOneEntry() {
         let ev = [bottle("a", t(14, 5)), bottle("b", t(14, 20)), bottle("c", t(14, 40)), bottle("d", t(17, 0), ml: 90)]
-        let feeds = build(ev, now: t(18)).filter { $0.kind == .feed }
+        let feeds = build(ev, now: t(18)).filter { $0.kind == .feed }   // newest first
         XCTAssertEqual(feeds.count, 2)
         // newest first
         XCTAssertEqual(feeds[1].title, "3 feeds"); XCTAssertEqual(feeds[1].detail, "2:05 pm – 2:40 pm")
@@ -63,5 +63,14 @@ import XCTest
     func testPastPlanRowsAreNotShownAsPlanned() {
         let e = build([], now: t(16))
         XCTAssertEqual(e.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is in the past")
+    }
+
+    func testWhatWasLoggedIsNewestFirstAndFollowsNow() {
+        let ev = [sleep("s1", t(8, 56), t(9, 50)), bottle("f1", t(7, 40)), bottle("f2", t(12, 40))]
+        let e = build(ev, now: t(13, 20))
+        let nowIndex = e.firstIndex { $0.kind == .now }!
+        let logged = e[(nowIndex + 1)...]
+        XCTAssertEqual(logged.map(\.time), logged.map(\.time).sorted(by: >), "the day so far runs newest first")
+        XCTAssertEqual(logged.last?.kind, .wake, "the wake-up is last")
     }
 }
