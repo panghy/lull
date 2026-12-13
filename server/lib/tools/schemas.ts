@@ -70,8 +70,10 @@ const payload = () =>
     .record(z.string(), z.unknown())
     .describe(
       "Fields by type. sleep: location (crib, contact, stroller, car), settled (pacifier, " +
-        "rocked, fed, own). feed_breast: sides (left, right). feed_bottle: milk (breast_milk, " +
-        "formula), offeredMl, takenMl. diaper: kind (wet, dirty, both). cue: kind (a lower-case " +
+        "rocked, fed, own), note (optional plain text, <=280 chars). feed_breast: sides (left, " +
+        "right), note (optional plain text, <=280 chars). feed_bottle: milk (breast_milk, " +
+        "formula), offeredMl, takenMl, note (optional plain text, <=280 chars). diaper: kind " +
+        "(wet, dirty, both), note (optional plain text, <=280 chars). cue: kind (a lower-case " +
         "name such as yawning), note. stir: level (stirring, fussing, crying, awake), sleepId. " +
         "note: text. status: kind (teething, sick, travel, regression), details (the answers " +
         "of the check-in).",
@@ -271,7 +273,11 @@ export const TOOL_ARGS = {
     type: eventType().optional(),
     startAt: time().optional(),
     endAt: time("null removes the end").nullable().optional(),
-    payload: payload().optional().describe("Replaces the whole payload"),
+    payload: payload()
+      .optional()
+      .describe(
+        "Replaces the whole payload. Same fields by type as log_event (including optional note, <=280 chars, on sleep, feed_breast, feed_bottle, diaper)",
+      ),
   }),
 
   delete_event: z.strictObject({ eventId: eventId() }),

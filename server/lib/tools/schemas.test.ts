@@ -293,6 +293,18 @@ describe("tool arguments", () => {
     expect(ok("log_event", logged("bath"))).toBe(false);
   });
 
+  it("documents optional note on sleep, feed_breast, feed_bottle, and diaper in log_event and edit_event schemas", () => {
+    const logSchema = jsonSchemaOf("log_event") as { properties: { payload: { description: string } } };
+    const editSchema = jsonSchemaOf("edit_event") as {
+      properties: { payload: { description: string } };
+    };
+    expect(logSchema.properties.payload.description).toMatch(/sleep:.*note/);
+    expect(logSchema.properties.payload.description).toMatch(/feed_breast:.*note/);
+    expect(logSchema.properties.payload.description).toMatch(/feed_bottle:.*note/);
+    expect(logSchema.properties.payload.description).toMatch(/diaper:.*note/);
+    expect(editSchema.properties.payload.description).toMatch(/note/);
+  });
+
   it("takes no arguments for get_profile", () => {
     expect(ok("get_profile", {})).toBe(true);
     expect(ok("get_profile", { anything: 1 })).toBe(false);

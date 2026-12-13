@@ -240,10 +240,10 @@ The server adds `babyId`, `memberId`, `rev` (the monotonic revision integer used
 
 | Type | Payload |
 |---|---|
-| `sleep` | `location`: `crib`, `contact`, `stroller`, `car`. `settled`: `pacifier`, `rocked`, `fed`, `own`. Both optional. |
-| `feed_breast` | `sides`: list of `left`, `right`. Optional. |
-| `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. All optional. |
-| `diaper` | `kind`: `wet`, `dirty`, `both`. Required. |
+| `sleep` | `location`: `crib`, `contact`, `stroller`, `car`. `settled`: `pacifier`, `rocked`, `fed`, `own`. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). All optional. |
+| `feed_breast` | `sides`: list of `left`, `right`. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). Both optional. |
+| `feed_bottle` | `milk`: `breast_milk`, `formula`. `offeredMl`, `takenMl`: 0 to 1000. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). All optional. |
+| `diaper` | `kind`: `wet`, `dirty`, `both`. Required. `note`: optional plain text (trimmed, ≤280 chars, no control chars; whitespace-only omitted). |
 | `cue` | `kind`: a lower-case name such as `yawning`, `rubbing_eyes`, `grumpy`, `hungry`, `happy_alert`. Required. `note` optional. |
 | `stir` | `level`: `stirring`, `fussing`, `crying`, `awake`. Required. `details`: optional list of up to 8 lower-case slugs (`[a-z][a-z0-9_]*`, max 32 chars each, owned by the app; for example `["crying", "rolling", "eyes_open", "talking", "hungry_cues", "fussing"]`), shown to the model in plain words. `sleepId`: the sleep it belongs to. |
 | `decision` | `choice`: a lower-case name. The app's list is `waking_now`, `ten_more`, `let_sleep`, `putting_down`, `not_tired`, `feeding`, `skip`. Required. `promptId` optional: the `decisionId` of the push or card that was answered. `sleepId`, `category`, `question` and `answer` (plain banner text shown to the parent) are kept when the app sends them; the planner context uses only the plain phrase for `choice`. |
@@ -319,9 +319,11 @@ The server reads that space as `+`, but a client library may not send it as you 
 6. `update` (see [Planner](#planner)) comes with the last page only (`hasMore: false`).
    `serverTime` is on every page.
 
-### Delete account
+### Account & family members
 
-`DELETE /api/account` answers `204` and cannot be undone. In this order:
+- `GET /api/account` (family-scoped): returns `{ "member": { id, displayName, role }, "members": [ … ] }` with the signed-in member and all members of the family ordered oldest first (`createdAt`, then `id`), so the app can resolve `event.memberId` into "Logged by …" labels.
+- `PATCH /api/account` with `{ "displayName": "Sam" }`: updates only the signed-in member's own `displayName` (plain text, trimmed, 1–40 chars, no control chars) and returns `{ "member", "members" }`.
+- `DELETE /api/account` answers `204` and cannot be undone. In this order:
 
 1. For each member with a stored Apple refresh token, the server revokes it at
    `https://appleid.apple.com/auth/revoke`. That ends the user's Sign in with Apple
