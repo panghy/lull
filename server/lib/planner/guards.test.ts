@@ -719,6 +719,29 @@ describe("checkBounds for feed predictions", () => {
       ),
     ).toEqual([]);
 
+    // Post-nap feed after canWakeFrom (when nap may already have ended) is allowed even before shouldWakeBy,
+    // while a feed before canWakeFrom is still flagged as inside the nap.
+    const napWithWakeZone: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: iso("11:45"),
+      likely: iso("12:00"),
+      latest: iso("12:15"),
+      why: "Midday nap.",
+      gradient: {
+        idealDown: iso("12:00"),
+        canWakeFrom: iso("12:45"),
+        shouldWakeBy: iso("13:30"),
+        ladder: [],
+      },
+    };
+    expect(
+      checkBounds(base([napWithWakeZone, feed("feed-after-wake", iso("12:50"), iso("13:00"), iso("13:15"))])),
+    ).toEqual([]);
+    expect(
+      checkBounds(base([napWithWakeZone, feed("feed-mid-nap", iso("12:20"), iso("12:30"), iso("12:40"))])),
+    ).toEqual([expect.stringMatching(/feed-mid-nap.*nap-2/i)]);
+
     // dream_feed inside a sleep is explicitly allowed.
     expect(
       checkBounds(

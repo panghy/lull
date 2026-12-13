@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { TOOL_DESCRIPTIONS } from "../tools/schemas";
+
 import { ONBOARDING_QUESTIONS_PROMPT, systemPrompt } from "./prompt";
 
 const MALE = /\b(?:he|him|his|he's|himself)\b/i;
@@ -146,6 +148,16 @@ describe("the system prompt", () => {
       expect(prompt).toContain("# Feeds");
       expect(prompt).toContain("Predict milk feeds only — never solids or meals.");
     }
+  });
+
+  it("requires feed predictions whenever the baby has feeds in the last 24 h, optional only with no feed history", () => {
+    const prompt = systemPrompt(milo);
+    expect(prompt).not.toMatch(/You may also predict upcoming milk feeds/i);
+    expect(prompt).toMatch(/MUST include predicted milk feeds \(kind "feed"\)/);
+    expect(prompt).toMatch(/every regular feed from now until tomorrow morning, including expected night feeds/i);
+    expect(prompt).toMatch(/optional only when the baby has no feed history/i);
+    expect(TOOL_DESCRIPTIONS.update_plan).not.toContain("when helpful");
+    expect(TOOL_DESCRIPTIONS.update_plan).toMatch(/feeds in the last 24 h/i);
   });
 
   it("keeps the rules that do not depend on the baby", () => {
