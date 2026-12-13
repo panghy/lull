@@ -143,9 +143,9 @@ struct HomeFit: Equatable {
     var measured = true
 
     static let minScale = 0.75
-    /// Above and below the ring box in the scroll: the top fade (18), the top bar (44 or more) with its spacing (12), the bottom fade (18),
-    /// and a little room so the anchor times are fully clear of the fade.
-    static let overhead = 100.0
+    /// Above and below the ring box in the page: the pinned header (40) above the pages, the page dots (14) below them, the scroll's top
+    /// padding (6) and bottom fade (18), and a little room so the anchor times are fully clear of the fade.
+    static let overhead = 86.0
     /// Between the zone bar and the rest of the pinned section.
     static let pinnedSpacing = 12.0
 
