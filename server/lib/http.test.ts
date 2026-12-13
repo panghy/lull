@@ -4,7 +4,7 @@ import { getDb, type Db } from "@/lib/db/client";
 import { setDepsForTests } from "@/lib/deps";
 import { createFakeApple, request } from "@/test/harness";
 
-import { HttpError, MAX_BODY_BYTES, readJson, route } from "./http";
+import { HttpError, MAX_BODY_BYTES, readJson, redactLogPath, route } from "./http";
 
 describe("route", () => {
   afterEach(() => {
@@ -41,6 +41,34 @@ describe("route", () => {
       error: { code: "internal", message: "Something went wrong." },
     });
     expect(log).toHaveBeenCalledOnce();
+  });
+
+  it("redacts invite token path segments and raw invite tokens in error logs", async () => {
+    const token = `lull_inv_${"A".repeat(43)}`;
+    expect(redactLogPath(`https://lull.family/api/invites/${token}/preview`)).toBe(
+      "/api/invites/[redacted]/preview",
+    );
+    expect(redactLogPath(`https://lull.family/api/invites/${token}/accept`)).toBe(
+      "/api/invites/[redacted]/accept",
+    );
+    expect(redactLogPath(`https://lull.family/join/${token}`)).toBe("/join/[redacted]");
+    expect(redactLogPath("https://lull.family/api/invites/not-a-prefixed-token/preview")).toBe(
+      "/api/invites/[redacted]/preview",
+    );
+    expect(redactLogPath("https://lull.family/api/sync?since=4")).toBe("/api/sync");
+
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await route(async () => {
+      throw new Error(`boom handling ${token}`);
+    })(new Request(`https://lull.family/api/invites/${token}/accept`, { method: "POST" }), {
+      params: Promise.resolve({}),
+    });
+
+    expect(res.status).toBe(500);
+    expect(log).toHaveBeenCalledOnce();
+    const logged = JSON.stringify(log.mock.calls);
+    expect(logged).toContain("/api/invites/[redacted]/accept");
+    expect(logged).not.toContain(token);
   });
 
   it("answers 503 on a data route while the server has no database", async () => {
