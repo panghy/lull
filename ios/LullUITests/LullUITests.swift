@@ -739,23 +739,31 @@ final class LullUITests: XCTestCase {
         let app = launch(extra: ["LULL_DECISION": "1"])
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 8))
-        let withDecision = ring.frame
-        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")   // a running feed adds its bar
-        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(ring.frame.size.width, withDecision.size.width, accuracy: 0.5, "the ring does not shrink")
-        XCTAssertEqual(ring.frame.size.height, withDecision.size.height, accuracy: 0.5)
+        let full = min(Double(app.windows.firstMatch.frame.width) - 40, 380)   // the ring's own size: the screen less 20 each side
         // the zone bar, with its time marks, is shown once and is pinned with the status: it stays in place when the page scrolls
         let bars = app.descendants(matching: .any).matching(identifier: "zoneBar")
         XCTAssertEqual(bars.count, 1, "one zone bar")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "zoneBarCompact").count, 0, "no second, compact one")
         XCTAssertTrue(bars.firstMatch.isHittable)
+        // a banner may shrink the ring a little (never below 80%) so its anchor times stay above the pinned section and its soft edge
+        XCTAssertGreaterThanOrEqual(ring.frame.width, full * 0.8 - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
+        XCTAssertLessThanOrEqual(ring.frame.maxY, bars.firstMatch.frame.minY - 12, "the anchors' times are clear of the pinned section")
         let barY = bars.firstMatch.frame.minY
+        app.scrollViews["homeScroll"].swipeUp()
+        XCTAssertEqual(bars.firstMatch.frame.minY, barY, accuracy: 1, "the zone bar did not move with the scroll")
+        app.scrollViews["homeScroll"].swipeDown()
+
+        // a running feed adds its bar; the actions stay pinned, and the ring's anchors stay clear of what is pinned
+        tap(app, "btn.feeding"); tap(app, "side.left"); tap(app, "logCancel")
+        XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(ring.frame.width, full * 0.8 - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the actions are pinned above the tab bar")
         XCTAssertTrue(app.buttons["feedBar.stop"].isHittable)
+        let pinnedTop = [app.descendants(matching: .any)["decisionBanner"].firstMatch, app.descendants(matching: .any)["headline"].firstMatch]
+            .filter(\.exists).map(\.frame.minY).min() ?? app.buttons["btn.asleep"].frame.minY
+        XCTAssertLessThanOrEqual(ring.frame.maxY, pinnedTop, "the anchors are above the pinned section")
         app.scrollViews["homeScroll"].swipeUp()
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "still there after a scroll")
-        XCTAssertEqual(bars.firstMatch.frame.minY, barY, accuracy: 1, "the zone bar did not move with the scroll")
-        XCTAssertGreaterThanOrEqual(ring.frame.size.width, 280)
     }
 
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {

@@ -132,6 +132,31 @@ struct RingMetrics: Equatable {
     var innerWidth: Double { Double(layout.centerBlockWidth) }
 }
 
+/// How the iPhone's Home fits the ring above the pinned section (the zone bar, the status or a decision, the buttons) so its anchor times
+/// are never under the soft edge: the ring keeps its size when there is room; with a tall pinned section (a two-line banner) it shrinks, to
+/// 80% at most; if that is not enough (a short phone), the zone bar scrolls under the ring instead of being pinned.
+struct HomeFit: Equatable {
+    var side: Double
+    var zoneBarPinned: Bool
+
+    static let minScale = 0.8
+    /// Above and below the ring box in the scroll: the top fade (18), the top bar (44 or more) with its spacing (12), the bottom fade (18),
+    /// and a little room so the anchor times are fully clear of the fade.
+    static let overhead = 100.0
+    /// Between the zone bar and the rest of the pinned section.
+    static let pinnedSpacing = 12.0
+
+    /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
+    static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
+        func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
+        let floor = widthSide * minScale
+        let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
+        if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true) }
+        if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true) }
+        return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false)
+    }
+}
+
 extension HomeModel {
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
