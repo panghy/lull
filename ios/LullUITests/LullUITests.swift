@@ -570,6 +570,25 @@ final class LullUITests: XCTestCase {
 
     // MARK: The model picker
 
+    @MainActor func testSettingsTurnsOnTheBottleReminderAndChoosesHowEarly() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        tap(app, "tab.settings")
+        let toggle = app.switches["prepare.toggle"]
+        for _ in 0..<5 where !(toggle.exists && toggle.isHittable) { app.swipeUp() }
+        XCTAssertTrue(toggle.isHittable, "in Notifications")
+        XCTAssertEqual(toggle.value as? String, "0", "off until turned on")
+        XCTAssertFalse(app.buttons["prepare.lead"].exists, "How early shows once it is on")
+        toggle.switches.firstMatch.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        let lead = app.buttons["prepare.lead"]
+        XCTAssertTrue(lead.waitForExistence(timeout: 3))
+        XCTAssertTrue(lead.label.contains("15 min"), "15 minutes by default: \(lead.label)")
+        lead.tap()
+        for m in [5, 10, 15, 20, 30, 45] { XCTAssertTrue(app.buttons["\(m) min"].waitForExistence(timeout: 2), "\(m) min") }
+        app.buttons["30 min"].tap()
+        XCTAssertTrue(app.buttons["prepare.lead"].label.contains("30 min"), app.buttons["prepare.lead"].label)
+    }
+
     @MainActor func testTheModelPickerSearchesChoosesAndSaves() {
         let app = launch()
         tap(app, "tab.settings")

@@ -11,7 +11,7 @@ final class AppStore {
     let clock: () -> Date
     let calendar: Calendar
 
-    private(set) var events: [EventDTO] = []
+    private(set) var events: [EventDTO] = [] { didSet { onFeedsChanged?() } }
     /// Predicted feeds Log it was pressed on (this session), with the event it logged: the ghost is covered while that event exists, so
     /// Undo (or a delete) puts it back.
     /// Log it presses on predicted feeds: `FeedPrediction.loggedKey` to the event logged. Cleared on a baby switch and a wipe.
@@ -25,7 +25,9 @@ final class AppStore {
     }
     /// A message for Chat's field, started from Home ("Ask about this nap"); Chat takes it once and clears it. Not kept.
     var chatDraft: String?
-    private(set) var plan: PlanDTO?
+    private(set) var plan: PlanDTO? { didSet { onFeedsChanged?() } }
+    /// The plan or the log changed: the predicted feeds may have (the prepare-bottle alerts follow them).
+    @ObservationIgnored var onFeedsChanged: (() -> Void)?
     private(set) var statusLine: String?
     private(set) var decision: DecisionDTO?
     /// The choice on the banner that opened a sheet: logged (with the sheet's time) when the sheet is confirmed, dropped when it is cancelled.
@@ -129,7 +131,7 @@ final class AppStore {
 
     var now: Date { clock() }
     var home: HomeModel { HomeModel.make(events: events, plan: plan, now: now, calendar: calendar) }
-    private var signedIn: Bool { session.token != nil }
+    var signedIn: Bool { session.token != nil }
 
     // MARK: Onboarding
 
