@@ -363,13 +363,18 @@ struct RingEntriesPopover: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.title).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
                                     if !r.detail.isEmpty { Text(r.detail).font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
+                                    if let n = EventText.note(e) {
+                                        Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(2)
+                                            .accessibilityLabel("Note: \(n)")
+                                    }
+                                    if let by = store.loggedBy(e) { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
                                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                                     .accessibilityHidden(true)
                             }
-                            .padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
+                            .padding(.horizontal, 16).padding(.vertical, 6).frame(minHeight: 52).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityElement(children: .combine)

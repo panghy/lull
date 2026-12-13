@@ -319,11 +319,11 @@ final class MockAPIClient: APIClient {
             if let old = stored[e.id]?.event {
                 if Self.sameContent(old, e) { results.append(PushResult(id: e.id, status: .unchanged, event: old)) }
                 else if e.updatedAt > old.updatedAt {
-                    var n = e; n.source = old.source; n.plannedRow = plannedRow(for: n, old: old)
+                    var n = e; n.source = old.source; n.memberId = old.memberId; n.plannedRow = plannedRow(for: n, old: old)
                     put(n); results.append(PushResult(id: e.id, status: .updated, event: n))
                 } else { results.append(PushResult(id: e.id, status: .stale, event: old)) }
             } else {
-                var n = e; n.plannedRow = plannedRow(for: e, old: nil)
+                var n = e; n.plannedRow = plannedRow(for: e, old: nil); n.memberId = memberForWrites   // the server stamps who wrote it
                 put(n); results.append(PushResult(id: e.id, status: .created, event: n))
             }
         }
@@ -354,7 +354,7 @@ final class MockAPIClient: APIClient {
         guard let old = stored[e.id]?.event, !old.deleted else { throw APIError.server(404, #"{"error":{"code":"not_found","message":"There is no such event."}}"#) }
         if let problem = Self.validate(e) { rejectedByValidation.append("\(e.id): \(problem)"); throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(problem)"}}"#) }
         if e.updatedAt <= old.updatedAt { throw APIError.stale(old) }
-        var n = e; n.source = old.source; n.deletedAt = nil; n.plannedRow = plannedRow(for: n, old: old)
+        var n = e; n.source = old.source; n.deletedAt = nil; n.memberId = old.memberId; n.plannedRow = plannedRow(for: n, old: old)
         put(n)
         plan.status = "fresh"
         return EventResponse(event: n, update: servesPlan ? update() : nil)
@@ -397,6 +397,12 @@ final class MockAPIClient: APIClient {
         if !sources.contains(e.source) { return "source: unknown source" }
         if let end = e.endAt, end < e.startAt { return "endAt: must not be before startAt" }
         let p = e.payload
+        // the note on a feed, a diaper or a sleep, as the server checks it
+        if let n = p["note"] {
+            guard [EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.sleep].contains(e.type), let s = n.stringValue else { return "payload.note: not allowed" }
+            if s.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { return "payload.note: must not contain control characters" }
+            if s.trimmingCharacters(in: .whitespaces).utf16.count > 280 { return "payload.note: must be at most 280 characters" }
+        }
         func oneOf(_ k: String, _ options: [String], required: Bool = false) -> String? {
             guard let v = p[k] else { return required ? "payload.\(k): required" : nil }
             guard let s = v.stringValue, options.contains(s) else { return "payload.\(k): must be one of \(options)" }
@@ -681,6 +687,21 @@ final class MockAPIClient: APIClient {
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
 
     // MARK: Family (members, invites, roles)
+
+    /// Who the server says wrote an event this phone sends: the signed-in member.
+    var memberForWrites: String? = "m-me"
+    /// LULL_PARTNER=1: Sam is a caregiver in the family and logged the 10:58 bottle (with a note); the diaper after it is yours.
+    func addPartner() {
+        let sam = MemberDTO(id: "m-sam", displayName: "Sam", role: .caregiver)
+        if !members.contains(where: { $0.id == sam.id }) { members.append(sam) }
+        for (id, member, note) in [("seed-feed-c", sam.id, "Took it slowly, burped twice"), ("seed-diaper-d", myID, nil as String?)] {
+            guard var e = stored[id]?.event else { continue }
+            e.memberId = member
+            if let note { e.payload["note"] = .string(note) }
+            put(e)
+        }
+    }
+
 
     private(set) var members: [MemberDTO] = [MemberDTO(id: "m-me", displayName: "Clement", role: .owner)]
     private let myID = "m-me"

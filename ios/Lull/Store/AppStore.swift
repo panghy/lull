@@ -29,6 +29,8 @@ final class AppStore {
     /// The plan or the log changed: the predicted feeds may have (the prepare-bottle alerts follow them).
     @ObservationIgnored var onFeedsChanged: (() -> Void)?
     private(set) var statusLine: String?
+    /// The signed-in member and the family's members, for "Logged by": the family model's (set by the app). Nil until they are known.
+    @ObservationIgnored var familyAccount: () -> AccountDTO? = { nil }
     private(set) var decision: DecisionDTO?
     /// The choice on the banner that opened a sheet: logged (with the sheet's time) when the sheet is confirmed, dropped when it is cancelled.
     var pendingDecision: DecisionPick?
@@ -926,7 +928,10 @@ final class AppStore {
                     continue
                 }
                 switch r.status {
-                case .created, .unchanged, .updated: noteWrite(rev: r.rev, eventID: id, baby: opBaby); finishPut(b.opID, id)
+                case .created, .unchanged, .updated:
+                    // the phone's copy stays as it is; only who logged it comes from the server
+                    if let m = r.event?.memberId, let c = cached(id), c.memberId != m { c.memberId = m }
+                    noteWrite(rev: r.rev, eventID: id, baby: opBaby); finishPut(b.opID, id)
                 case .stale:
                     // The server has a newer version of this event: it wins.
                     if let o = op(withID: b.opID) { context.delete(o) }
@@ -1609,4 +1614,11 @@ struct OfflineLine: Equatable {
     var isShown: Bool { failures >= 2 }
     mutating func failed(_ error: Error) { failures += 1 }
     mutating func succeeded() { failures = 0 }
+}
+
+// MARK: "Logged by"
+
+extension AppStore {
+    /// "Logged by you", "Logged by Sam", or nil, from the family's members (`FamilyModel`, through `familyAccount`).
+    func loggedBy(_ e: EventDTO) -> String? { LoggedBy.text(memberId: e.memberId, account: familyAccount()) }
 }

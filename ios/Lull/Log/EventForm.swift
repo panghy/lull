@@ -22,6 +22,8 @@ struct EventDraft: Equatable {
     /// rounded minutes.
     private(set) var openedSideSeconds: [String: Double] = [:]
     var text = ""
+    /// The note on a feed, a diaper or a sleep (`payload.note`), as typed.
+    var note = ""
     var location = "crib"
     var source = "tap"
     var extra: [String: JSONValue] = [:]
@@ -46,9 +48,13 @@ struct EventDraft: Equatable {
             for (k, v) in per { if let s = v.doubleValue { sideMinutes[k] = Self.minutes(s); openedSideSeconds[k] = s } }
         }
         text = e.text("text") ?? ""; location = e.text("location") ?? "crib"
+        note = e.text("note") ?? ""
     }
 
     var hasEnd: Bool { Self.typesWithEnd.contains(type) }
+
+    /// The types that carry a note.
+    static func takesNote(_ type: String) -> Bool { [EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.sleep].contains(type) }
 
     // MARK: Feeds
 
@@ -150,6 +156,7 @@ struct EventDraft: Equatable {
         case EventKind.sleep: p["location"] = .string(location)
         default: break
         }
+        if Self.takesNote(type) { p["note"] = NoteText.clean(note).map { .string($0) } }
         return p
     }
 
@@ -196,6 +203,8 @@ struct EventForm: View {
     let now: Date
     var allowTypeChange: Bool
     var error: String? = nil
+    /// "Logged by you" / "Logged by Sam", under the note; nil when not known.
+    var loggedBy: String? = nil
     static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
@@ -239,6 +248,16 @@ struct EventForm: View {
                             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     }
                 }
+            }
+            if EventDraft.takesNote(draft.type) {
+                Section {
+                    NoteField(text: $draft.note, id: "editNote")
+                        .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                } footer: {
+                    if let loggedBy { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("loggedBy") }
+                }
+            } else if let loggedBy {
+                Section { } footer: { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("loggedBy") }
             }
             if let error {
                 Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }

@@ -91,6 +91,8 @@ final class AppEnvironment {
             if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
             // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
+            // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
+            if env["LULL_PARTNER"] == "1" { mock.addPartner() }
             api = mock
         } else {
             let s = session
@@ -115,6 +117,7 @@ final class AppEnvironment {
         join.setName = { [family] name in await family.setName(name) }
         join.onAbandon = { [store] in store.startOnboardingAfterAbandonedJoin() }
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
+        store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
         if isMock, env["LULL_FAMILY"] == "sam-later", let mock = api as? MockAPIClient {
             let family = family
