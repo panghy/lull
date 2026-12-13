@@ -283,11 +283,6 @@ struct DayRing: View {
                 L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
                          with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
             }
-            // a predicted feed's window: a faint mint band across the track (a little stronger while the window is open)
-            for f in m.predictedFeeds where !f.isDueNow {
-                L.stroke(l.arc(from: ang(f.earliest), to: ang(f.latest), radius: l.radius), with: .color(p.mint.opacity(f.isInWindow(now: m.now) ? 0.2 : 0.13)),
-                         style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
-            }
             // the badges and the anchors are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
             for (c, r) in badgePoints + markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
