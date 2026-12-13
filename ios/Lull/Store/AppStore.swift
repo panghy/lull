@@ -23,10 +23,18 @@ final class AppStore {
     private(set) var activeStatuses: [String] = []
     private(set) var chat: [ChatMessageDTO] = []
     private(set) var pendingCount = 0
+    /// The highest event-log revision that one of this phone's writes produced. A plan whose `logRev` is below it was made without seeing
+    /// that write, so it is not shown (an Undo, an edit or a new entry is never answered by a plan that does not know about it).
+    private(set) var minLogRev = 0
+    /// A write of this phone is waiting for the plan that knows it: the old plan's status and decision are hidden and the planning light shows.
+    private(set) var planAwaited = false
+    /// True once the server has sent a `logRev` (an older server never does, and nothing is held back then).
+    private var logRevKnown = false
+    private var eventRevs: [String: Int] = [:]
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
     /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
-    var isPlanning: Bool { foregroundPull || (updating && !planNotRefreshed) }
+    var isPlanning: Bool { foregroundPull || planAwaited || (updating && !planNotRefreshed) }
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
@@ -493,6 +501,16 @@ final class AppStore {
     /// brings the real answer. An answer without `replanAt` ends the wait only if it is newer than the plan that
     /// started it: an unrelated or older answer leaves the pending pull alone.
     private func apply(_ u: PlanUpdate, fromReplanPull: Bool = false) {
+        if let rev = u.plan?.logRev {
+            logRevKnown = true
+            // a plan that did not see all of this phone's writes is dropped: it is not shown and not kept as the plan
+            if rev < minLogRev {
+                if let at = u.replanAt { _ = handleReplan(u, fromReplanPull: fromReplanPull); _ = at }
+                else if replanTask == nil { _ = scheduleReplanPull(now.addingTimeInterval(replanPullDelay), chained: fromReplanPull) }
+                return
+            }
+            if pendingCount == 0 { planAwaited = false }
+        } else if u.plan != nil, pendingCount == 0 { planAwaited = false }
         let interim = u.replanAt != nil
         if let p = u.plan {
             let local = plan != basePlan || (plan.map { p.createdAt < $0.createdAt } ?? false)
@@ -604,8 +622,27 @@ final class AppStore {
     var planNote: String? { plan?.status == "flagged" ? plan?.note : nil }
 
     /// The decision banner to show: none once its deadline has passed.
+    /// The planner's own status line, hidden while a newer plan is awaited.
+    var visibleStatusLine: String? { planAwaited ? nil : statusLine }
+
+    /// A write of this phone was answered with the revision it produced.
+    func noteWrite(rev: Int?, eventID: String) {
+        guard let rev else { return }
+        eventRevs[eventID] = rev
+        minLogRev = max(minLogRev, rev)
+    }
+
+    /// A delete (an Undo) was answered. With `replanPending` false and an answer plan older than the delete, the server cancelled the re-plan
+    /// before it saved anything: the earlier plan never saw the undone entry and stands, so the barrier goes back to its `logRev`.
+    func noteDelete(eventID: String, rev: Int?, replanPending: Bool?, planLogRev: Int? = nil) {
+        noteWrite(rev: rev, eventID: eventID)
+        guard replanPending == false, let rev, let planLogRev, planLogRev < rev else { return }
+        minLogRev = planLogRev
+        planAwaited = pendingCount > 0
+    }
+
     func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
-        guard let d else { return nil }
+        guard let d, !planAwaited else { return nil }
         if let deadline = d.deadline, deadline <= now { return nil }
         return d
     }
@@ -701,6 +738,7 @@ final class AppStore {
 
     private func enqueue(_ kind: String, _ id: String, clock: Date? = nil) {
         writeSeq += 1; touchedSeq[id] = writeSeq
+        if logRevKnown { planAwaited = true }
         // An op reads the latest cached copy when it is sent, so one waiting op per event and kind is enough.
         // The op on the wire right now does not count: it may carry an older copy.
         let waiting = ops(for: id).contains { $0.kind == kind && !inFlightOpIDs.contains($0.id) }
@@ -837,7 +875,7 @@ final class AppStore {
                     continue
                 }
                 switch r.status {
-                case .created, .unchanged, .updated: finishPut(b.opID, id)
+                case .created, .unchanged, .updated: noteWrite(rev: r.rev, eventID: id); finishPut(b.opID, id)
                 case .stale:
                     // The server has a newer version of this event: it wins.
                     if let o = op(withID: b.opID) { context.delete(o) }
@@ -903,6 +941,7 @@ final class AppStore {
             let r = try await api.deleteEvent(id: eventID, updatedAt: at)
             guard sessionEpoch == myEpoch else { return .stop }
             remove(); writeSeq += 1; markSynced()
+            noteDelete(eventID: eventID, rev: r.rev, replanPending: r.replanPending, planLogRev: r.update?.plan?.logRev)
             if let u = r.update { return .update(u) }
             return .done(needsPlan: false)
         } catch let e as APIError {
@@ -945,6 +984,7 @@ final class AppStore {
         defer { inFlightOpIDs = []; inFlightEventIDs = [] }
         do {
             let r = try await api.patchEvent(event)
+            noteWrite(rev: r.rev, eventID: event.id)
             guard sessionEpoch == myEpoch else { return .stop }
             cached(eventID)?.localOnly = false
             removeOp(); writeSeq += 1; markSynced()
