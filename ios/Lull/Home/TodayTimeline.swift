@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The day as a list, for the iPad's right column: on top, what is coming up (predicted feeds, the next nap, bedtime), soonest first under
-/// "Coming up · predicted"; then now; then the day so far, newest first (the feeds, close ones as one, the sleeps, the decisions as question
+/// "Coming up"; then now; then the day so far, newest first (the feeds, close ones as one, the sleeps, the decisions as question
 /// and answer, the wake-up). Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
@@ -15,7 +15,7 @@ enum TodayTimeline {
         var isFuture: Bool
         /// The logged events behind the entry (to open them).
         var eventIDs: [String] = []
-        /// What VoiceOver reads, when it is not the title and the detail ("Predicted bottle, ~2:40 pm, …").
+        /// What VoiceOver reads, when it is not the title and the detail ("Bottle, around 2:40 pm, about 120 ml").
         var spoken: String? = nil
     }
 
@@ -81,22 +81,22 @@ enum TodayTimeline {
                 out.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Bedtime", detail: "~\(clock(at))", icon: "moon.stars", isFuture: true))
             }
         }
-        // predicted feeds: quieter rows, "~2:40 pm · predicted · 2:25 – 2:55 · offer about 120 ml"
+        // predicted feeds: quieter rows, "~2:40 pm for ~120 ml" (the window and the reason are on the ring's card)
         for f in feeds {
             let name = f.method == .breast ? "Breast feed" : (f.method == .bottle ? "Bottle" : "Feed")
-            let window = "\(Fmt.clock(f.earliest, calendar: calendar)) – \(Fmt.clock(f.latest, calendar: calendar))"
-            let offer = f.method != .breast ? f.amountMl.map { "offer about \($0) ml" } : nil
+            let amount = f.method != .breast ? f.amountMl : nil
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
-            let parts = [when, "predicted", window] + [offer].compactMap { $0 }
-            out.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? "\(name) · feed now" : name, detail: parts.joined(separator: " · "),
+            let detail = when + (amount.map { " for ~\($0) ml" } ?? "")
+            let spokenWhen = f.isDueNow ? "now" : "around " + clock(f.likely)
+            out.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? "\(name) · feed now" : name, detail: detail,
                              icon: f.method == .breast ? "drop" : "waterbottle", isFuture: true,
-                             spoken: "Predicted \(name.lowercased()), " + ([when, window] + [offer].compactMap { $0 }).joined(separator: ", ")))
+                             spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? "")))
         }
         // coming up first (soonest first) under its heading, then now, then the day so far, newest first
         let future = out.filter { $0.isFuture }.sorted { $0.time < $1.time }
         let nowRows = out.filter { $0.kind == .now }
         let past = out.filter { !$0.isFuture && $0.kind != .now }.sorted { $0.time > $1.time }
-        let heading = future.isEmpty ? [] : [Entry(id: "heading-coming", kind: .heading, time: now, title: feeds.isEmpty ? "Coming up" : "Coming up · predicted",
+        let heading = future.isEmpty ? [] : [Entry(id: "heading-coming", kind: .heading, time: now, title: "Coming up",
                                                    detail: "", icon: "", isFuture: true)]
         return heading + future + nowRows + past
     }
