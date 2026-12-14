@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { request, setupApi } from "../harness";
-import { calls, tool } from "../openrouter-mock";
+import { calls, say, tool } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
 
 describe("sleep plannedRow snapshots", () => {
@@ -236,7 +236,7 @@ describe("sleep plannedRow snapshots", () => {
         }),
         tool("get_events", { from: at("15:00"), to: at("18:00") }),
       ),
-      calls(reply("Logged nap 3.")),
+      say("Logged nap 3."),
     );
     // Reset open sleep first by ending earlyBed
     await request("PATCH", `/api/events/${earlyBed.id}`, { token, body: { endAt: at("17:16") } });

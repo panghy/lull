@@ -726,6 +726,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (gate && draft.reply === undefined) emitGate(gate.reset());
       break;
     }
+    // In chat turns (where replies stream as plain text in the next step), check plan bounds
+    // immediately after the tool step so an out-of-bounds plan is repaired before streaming text.
+    if (input.purpose === "chat" && !mustContinue && retryForBounds()) {
+      if (gate) emitGate(gate.reset());
+      continue;
+    }
     if (gate) emitGate(gate.reset());
   }
   if (cancelled) return cancelledResult();

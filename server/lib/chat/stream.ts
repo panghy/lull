@@ -25,6 +25,8 @@ export const SSE_HEADERS: Record<string, string> = {
   "x-accel-buffering": "no",
 };
 
+/** Initial SSE comment frame sent on stream open so HTTP 200 headers flush immediately. */
+export const SSE_OPEN_FRAME = ": open\n\n";
 /** Interval between SSE heartbeat comment frames while a streamed chat turn is running. */
 export const SSE_HEARTBEAT_MS = 15_000;
 /** Standard SSE comment frame ignored by SSE parsers, keeping proxies and URLSession alive. */

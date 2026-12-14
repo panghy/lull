@@ -186,6 +186,9 @@ describe("the system prompt", () => {
       expect(prompt).toContain("You are Lull, a calm planner for one baby's day.");
       expect(prompt).toContain("update the plan in the same turn");
       expect(prompt).toContain("No medical advice.");
+      expect(prompt).toMatch(/Answer in the same thread in plain text/i);
+      expect(prompt).toMatch(/write plain text directly \(do not call the reply tool\)/i);
+      expect(prompt).toMatch(/call them without preamble text first/i);
     }
   });
 

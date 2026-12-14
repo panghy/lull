@@ -729,7 +729,7 @@ when the two differ.
 | `show_decision` | Opens the decision card. | every turn |
 | `ask_question` | Opens a question set of 1 to 3 items (3 to 6 in onboarding). Expiry 5 to 15 min, clamped, default 15. One open set per baby. | every turn |
 | `set_profile_fact` | Saves a lasting fact (`profile_fact`). | every turn |
-| `reply` | Text for the parent: the chat reply, or the status line after an event. | every turn |
+| `reply` | Text for the parent: the status line after an event or closing reply after onboarding answers. Chat turns write their reply as plain assistant text instead (so every provider streams incrementally). | re-plans and onboarding answers |
 | `log_event`, `edit_event`, `delete_event` | Change the log. Events carry `source: "model"`. Each change is a receipt with Undo. The model cannot log a `decision`. | chat turns only |
 | `get_events`, `get_daily_summaries`, `get_profile`, `get_age_reference` | Read tools, no side effects. | every turn |
 
@@ -752,10 +752,19 @@ when the two differ.
 
 `POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ] }`:
 the new rows without the parent's own message, the update, and the events the model wrote.
+Chat turns omit the `reply` tool and take the model's reply as plain assistant text (calling
+tools first without preamble when changes are needed) so every provider streams tokens
+incrementally even when tool-call arguments arrive in one chunk. A pure Q&A chat turn stays
+one model call; a tool-calling chat turn takes one extra model call for the plain-text reply
+after tool results return.
 When the model cannot be reached, `messages` holds one short line that says so, or says what
-is wrong with the key or the model. With `Accept: text/event-stream`, it streams Server-Sent
+is wrong with the key or the model. With `Accept: text/event-stream`, the stream opens
+immediately with a `: open` comment frame to flush headers, streams Server-Sent
 Events (`delta`, `work`, `reset`, `done`, `error`) using OpenRouter streaming gated through a
-leak-safe hold-back buffer, and still finishes and saves the turn if the client disconnects
+leak-safe hold-back buffer (holding text co-located with tool calls, including a brief
+200 ms / 48-character opening hold on tool-enabled steps so short split-packet preambles never
+flash and reset, and checking plan bounds after tool steps before the reply streams), and still
+finishes and saves the turn if the client disconnects
 (see [`ios/API.md`](../ios/API.md#streaming-chat-post-chat)).
 
 The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model

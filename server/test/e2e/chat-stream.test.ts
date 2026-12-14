@@ -124,8 +124,15 @@ describe("POST /api/chat streaming (SSE)", () => {
     expect(raw.status).toBe(200);
     expect(raw.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
 
-    const events = await readAllSse(raw);
+    const rawText = await raw.text();
+    // Immediate `: open` comment frame flushes HTTP 200 SSE headers before the first model token.
+    expect(rawText.startsWith(": open\n\n")).toBe(true);
+    const events = parseSse(rawText);
     expect(ctx.openrouter.chats[1]!.body.stream).toBe(true);
+    // Pure Q&A chat turn stays 1 LLM call and does not offer the reply tool.
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats[0]!.tools).not.toContain("reply");
+    expect(ctx.openrouter.chats[1]!.tools).not.toContain("reply");
     const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
     expect(deltas.length).toBeGreaterThan(1);
     expect(deltas.join("")).toBe(replyText);
@@ -137,9 +144,10 @@ describe("POST /api/chat streaming (SSE)", () => {
     expect(normalizeTurn(done.data.turn)).toEqual(normalizeTurn(plain.body));
   });
 
-  it("emits reset when streamed preamble text is followed by a tool call, then streams work + final reply", async () => {
+  it("holds short split-packet preamble text before a tool call (zero flash/reset), and still resets if a long preamble crosses the release cap", async () => {
     const jsonSession = await ctx.signInReady({ sub: "apple-tool-json" });
     const sseSession = await ctx.signInReady({ sub: "apple-tool-sse" });
+    const longPreambleSession = await ctx.signInReady({ sub: "apple-tool-long" });
     ctx.setNow(utc("15:30"));
 
     const napCall = tool("log_event", {
@@ -171,11 +179,15 @@ describe("POST /api/chat streaming (SSE)", () => {
       body: { text: "he napped in the stroller from 2:10 to 3:05" },
     });
 
-    // Streaming: model starts talking ("Let me log that for you. "), then calls log_event!
+    // 1) Short split-packet preamble ("Let me log that for you. ") across separate read batches
+    //    before log_event: held by the opening grace window -> zero flash, zero reset!
     ctx.openrouter.script(
       {
         text: "Let me log that for you. ",
         chunks: ["Let me ", "log that ", "for you. "],
+        onChunk: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        },
         calls: [napCall],
       },
       { calls: [planCall] },
@@ -193,56 +205,200 @@ describe("POST /api/chat streaming (SSE)", () => {
 
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
-    const names = events.map((e) => e.event);
-
-    // Saw preamble delta, then reset before tool work, then work, then final deltas, then done.
-    const firstReset = names.indexOf("reset");
-    const workIdx = names.indexOf("work");
-    const doneIdx = names.indexOf("done");
-    expect(firstReset).toBeGreaterThan(0);
-    expect(names.slice(0, firstReset)).toContain("delta");
-    expect(workIdx).toBeGreaterThan(firstReset);
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    const workIdx = events.findIndex((e) => e.event === "work");
+    const firstDeltaIdx = events.findIndex((e) => e.event === "delta");
+    const doneIdx = events.findIndex((e) => e.event === "done");
+    expect(workIdx).toBeGreaterThanOrEqual(0);
+    expect(firstDeltaIdx).toBeGreaterThan(workIdx);
     expect(events[workIdx]!.data).toEqual({ text: WORK_TEXT });
     expect(doneIdx).toBe(events.length - 1);
 
     const finalDeltas = events
-      .slice(firstReset + 1)
       .filter((e) => e.event === "delta")
       .map((e) => e.data.text);
     expect(finalDeltas.join("")).toBe(finalReply);
+    expect(finalDeltas.join("")).not.toContain("Let me");
 
     const doneTurn = events[doneIdx]!.data.turn;
     expect(normalizeTurn(doneTurn)).toEqual(normalizeTurn(baseline.body));
     expect(doneTurn.update.plan.logRev).toBeGreaterThanOrEqual(doneTurn.events[0].rev);
+
+    // 2) Safety net: if a model writes a long preamble (> release cap) before calling a tool,
+    //    it still resets cleanly before tool work + final reply.
+    const longPreamble =
+      "Let me take a look at Milo's afternoon naps and log that stroller nap right away. ";
+    ctx.openrouter.script(
+      {
+        text: longPreamble,
+        chunks: [
+          "Let me take a look at Milo's afternoon naps ",
+          "and log that stroller nap right away. ",
+        ],
+        onChunk: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        },
+        calls: [napCall],
+      },
+      { calls: [planCall] },
+      {
+        text: finalReply,
+        chunks: ["Logged the stroller nap. ", "Milo's next nap is around 4:55."],
+      },
+    );
+
+    const longRaw = await rawRequest("POST", "/api/chat", {
+      token: longPreambleSession.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "he napped in the stroller from 2:10 to 3:05" },
+    });
+    expect(longRaw.status).toBe(200);
+    const longEvents = await readAllSse(longRaw);
+    const longNames = longEvents.map((e) => e.event);
+    const resetIdx = longNames.indexOf("reset");
+    expect(resetIdx).toBeGreaterThan(0);
+    expect(longNames.slice(0, resetIdx)).toContain("delta");
+    expect(longNames.indexOf("work")).toBeGreaterThan(resetIdx);
+    const afterReset = longEvents
+      .slice(resetIdx + 1)
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text)
+      .join("");
+    expect(afterReset).toBe(finalReply);
   });
 
-  it("streams text from the reply tool alongside update_plan", async () => {
+  it("holds co-located text when a step also calls tools so nothing flashes or resets before the final reply", async () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
 
-    ctx.openrouter.script({
-      calls: [
-        plan([row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap.")]),
-        reply("Updated. Milo's next nap is around 4:55."),
-      ],
-    });
+    const planCall = plan([
+      row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap."),
+    ]);
+    const finalReply = "Updated. Milo's next nap is around 4:55.";
+
+    ctx.openrouter.script(
+      {
+        text: "Let me update the plan for you.",
+        calls: [planCall],
+        combinedTextAndCalls: true,
+      },
+      {
+        text: finalReply,
+        chunks: ["Updated. ", "Milo's ", "next nap is around 4:55."],
+      },
+    );
 
     const raw = await rawRequest("POST", "/api/chat", {
       token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "Refresh the plan" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
+    expect(deltas.join("")).toBe(finalReply);
+    expect(deltas.join("")).not.toContain("Let me update");
+    expect(events).toContainEqual({ event: "work", data: { text: WORK_TEXT } });
+    expect(events.at(-1)!.event).toBe("done");
+  });
+
+  it("streams plain-text chat replies incrementally even when tool calls arrive in one atomic chunk (Gemini), without offering reply", async () => {
+    const jsonSession = await ctx.signInReady({ sub: "apple-gemini-json" });
+    const sseSession = await ctx.signInReady({ sub: "apple-gemini-sse" });
+    ctx.setNow(utc("15:30"));
+
+    const planCall = plan([
+      row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap."),
+    ]);
+    const finalReply = "Updated. Milo's next nap is around 4:55.";
+
+    // Non-streaming baseline: tool step, then plain assistant text reply.
+    ctx.openrouter.script(
+      { calls: [planCall], atomicToolCalls: true },
+      { text: finalReply },
+    );
+    const baseline = await request("POST", "/api/chat", {
+      token: jsonSession.token,
+      body: { text: "Can you refresh the plan?" },
+    });
+    expect(baseline.status).toBe(200);
+    expect(ctx.openrouter.chats[0]!.tools).not.toContain("reply");
+
+    // Streaming with atomicToolCalls (Gemini sends tool-call JSON in 1 chunk, plain text token-by-token).
+    ctx.openrouter.script(
+      { calls: [planCall], atomicToolCalls: true },
+      {
+        text: finalReply,
+        chunks: ["Updated. ", "Milo's ", "next nap ", "is around 4:55."],
+      },
+    );
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: sseSession.token,
       headers: { accept: "text/event-stream" },
       body: { text: "Can you refresh the plan?" },
     });
 
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
+    const workIdx = events.findIndex((e) => e.event === "work");
+    const firstDeltaIdx = events.findIndex((e) => e.event === "delta");
+    expect(workIdx).toBeGreaterThanOrEqual(0);
+    expect(firstDeltaIdx).toBeGreaterThan(workIdx);
     const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
-    expect(deltas.join("")).toBe("Updated. Milo's next nap is around 4:55.");
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join("")).toBe(finalReply);
     expect(events).toContainEqual({ event: "work", data: { text: WORK_TEXT } });
     expect(events.some((e) => e.event === "reset")).toBe(false);
     expect(events.at(-1)!.event).toBe("done");
-    expect(events.at(-1)!.data.turn.messages.at(-1).text).toBe(
-      "Updated. Milo's next nap is around 4:55.",
+    expect(normalizeTurn(events.at(-1)!.data.turn)).toEqual(normalizeTurn(baseline.body));
+  });
+
+  it("retries an out-of-bounds plan after the tool step before the plain-text reply streams (no reset)", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    const badPlan = plan([
+      row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap."),
+      // Out-of-bounds: regular feed placed strictly inside planned nap-4.
+      row("feed-1", "feed", at("16:55"), at("17:05"), at("17:15"), "Feed inside nap."),
+    ]);
+    const fixedPlan = plan([
+      row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap."),
+      row("feed-1", "feed", at("17:30"), at("17:45"), at("18:00"), "Post-nap feed."),
+    ]);
+    const finalReply = "Updated the plan. Nap around 4:55, then feed around 5:45.";
+
+    // Step 1: out-of-bounds update_plan -> server triggers bounds retry immediately BEFORE Step 3's reply.
+    // Step 2: fixed update_plan.
+    // Step 3: plain-text reply streams cleanly with zero resets.
+    ctx.openrouter.script(
+      { calls: [badPlan], atomicToolCalls: true },
+      { calls: [fixedPlan], atomicToolCalls: true },
+      {
+        text: finalReply,
+        chunks: ["Updated the plan. ", "Nap around 4:55, ", "then feed around 5:45."],
+      },
     );
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "Refresh the plan please" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(ctx.openrouter.chats).toHaveLength(3);
+    expect(String(ctx.openrouter.chats[1]!.last.content)).toContain("Server check: the plan is out of bounds.");
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join("")).toBe(finalReply);
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.update.plan.status).toBe("fresh");
   });
 
   it("never streams leaked ids or keys, resets prefix, and streams the clean retry", async () => {
@@ -358,10 +514,17 @@ describe("POST /api/chat streaming (SSE)", () => {
 
     const reader = raw.body!.getReader();
     const decoder = new TextDecoder();
-    await firstChunkReady;
     const firstRead = await reader.read();
     expect(firstRead.done).toBe(false);
-    expect(decoder.decode(firstRead.value)).toContain("event: delta");
+    expect(decoder.decode(firstRead.value)).toBe(": open\n\n");
+
+    await firstChunkReady;
+    let sawDelta = false;
+    while (!sawDelta) {
+      const nextRead = await reader.read();
+      expect(nextRead.done).toBe(false);
+      if (decoder.decode(nextRead.value).includes("event: delta")) sawDelta = true;
+    }
 
     // Client disconnects mid-stream.
     await reader.cancel();
@@ -436,8 +599,11 @@ describe("POST /api/chat streaming (SSE)", () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
     ctx.openrouter.script({
-      text: "Starting to answer ",
-      chunks: ["Starting to answer "],
+      text: "Starting to answer with enough text to cross the opening hold cap before failing ",
+      chunks: [
+        "Starting to answer with enough text to cross the opening ",
+        "hold cap before failing ",
+      ],
       streamError: { code: 502, message: "provider dropped" },
     });
 
@@ -449,8 +615,10 @@ describe("POST /api/chat streaming (SSE)", () => {
 
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
-    expect(events.map((e) => e.event)).toEqual(["delta", "reset", "done"]);
-    expect(events[2]!.data.turn.messages).toMatchObject([
+    expect(events.some((e) => e.event === "delta")).toBe(true);
+    expect(events.at(-2)!.event).toBe("reset");
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.messages).toMatchObject([
       { kind: "model", text: CHAT_FAILED_TEXT },
     ]);
   });

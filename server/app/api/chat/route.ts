@@ -10,6 +10,7 @@ import {
   SSE_HEADERS,
   SSE_HEARTBEAT_FRAME,
   SSE_HEARTBEAT_MS,
+  SSE_OPEN_FRAME,
   type ChatStreamEvent,
 } from "@/lib/chat/stream";
 import { json, parse, readJson, sseErrorPayload } from "@/lib/http";
@@ -98,6 +99,8 @@ export const POST = authedRoute(async (request, { db, session }) => {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controllerRef = controller;
+      // Flush HTTP 200 SSE headers immediately so proxies and URLSession don't wait for the first token.
+      enqueueFrame(SSE_OPEN_FRAME);
       heartbeat = setInterval(() => {
         enqueueFrame(SSE_HEARTBEAT_FRAME);
       }, SSE_HEARTBEAT_MS);

@@ -19,7 +19,8 @@ export type TurnPurpose = "plan" | "chat" | "onboarding_questions" | "onboarding
 const ALLOWED: Record<TurnPurpose, ToolName[]> = {
   // A re-plan the parent did not ask for never changes the log.
   plan: TOOL_NAMES.filter((name) => !WRITE_TOOLS.includes(name)),
-  chat: TOOL_NAMES,
+  // Chat turns reply in plain assistant text so every provider streams tokens incrementally.
+  chat: TOOL_NAMES.filter((name) => name !== "reply"),
   onboarding_questions: ["ask_question"],
   onboarding_answers: ["set_profile_fact", "reply"],
 };

@@ -10,6 +10,14 @@ export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const CHAT_TIMEOUT_MS = 30_000;
 /** Key, credit and model list calls are small; do not let them hold a request for long. */
 const LOOKUP_TIMEOUT_MS = 8_000;
+/**
+ * When a streamed step offers tools, briefly hold the opening words before releasing them to
+ * `onTextDelta` so short split-packet preambles ("Let me check.") followed by a tool call
+ * never flash and reset. Releases as soon as this grace window passes, enough text accumulates,
+ * or the stream ends cleanly.
+ */
+const TOOL_STEP_TEXT_HOLD_MS = 200;
+const TOOL_STEP_TEXT_HOLD_CHARS = 48;
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -318,16 +326,13 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     timeout: AbortSignal,
     signal: AbortSignal,
     callerSignal: AbortSignal | undefined,
+    holdOpeningText: boolean,
   ): Promise<ChatResult> {
     if (!response.body) {
       throw new OpenRouterError("unavailable", "OpenRouter's stream had no body");
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
-    const onAbort = () => {
-      void reader.cancel().catch(() => undefined);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
 
     let id: string | null = null;
     let model: string | null = null;
@@ -345,7 +350,58 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
 
     let lineBuf = "";
     let dataLines: string[] = [];
+    let pendingTextDeltas: string[] = [];
+    let pendingTextChars = 0;
+    let textReleased = !holdOpeningText;
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
     let streamDone = false;
+
+    const clearHoldTimer = () => {
+      if (holdTimer !== undefined) {
+        clearTimeout(holdTimer);
+        holdTimer = undefined;
+      }
+    };
+
+    const onAbort = () => {
+      clearHoldTimer();
+      void reader.cancel().catch(() => undefined);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    const flushPendingText = (force = false) => {
+      if (sawToolCall) {
+        clearHoldTimer();
+        pendingTextDeltas = [];
+        pendingTextChars = 0;
+        return;
+      }
+      if (!force && !textReleased) {
+        if (pendingTextChars >= TOOL_STEP_TEXT_HOLD_CHARS) {
+          textReleased = true;
+          clearHoldTimer();
+        } else {
+          if (pendingTextDeltas.length > 0 && holdTimer === undefined) {
+            holdTimer = setTimeout(() => {
+              holdTimer = undefined;
+              if (sawToolCall || streamDone) return;
+              textReleased = true;
+              flushPendingText(true);
+            }, TOOL_STEP_TEXT_HOLD_MS);
+          }
+          return;
+        }
+      }
+      if (force) {
+        textReleased = true;
+        clearHoldTimer();
+      }
+      if (pendingTextDeltas.length === 0) return;
+      const batch = pendingTextDeltas;
+      pendingTextDeltas = [];
+      pendingTextChars = 0;
+      for (const text of batch) callbacks.onTextDelta?.(text);
+    };
 
     const handlePayload = (rawPayload: string) => {
       const payload = rawPayload.trim();
@@ -401,12 +457,8 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         : undefined) as Record<string, unknown> | undefined;
       if (!delta) return;
 
-      if (typeof delta.content === "string" && delta.content.length > 0) {
-        content = (content ?? "") + delta.content;
-        if (!sawToolCall) callbacks.onTextDelta?.(delta.content);
-      }
-
-      if (Array.isArray(delta.tool_calls)) {
+      // Process tool_calls before content so a chunk carrying both holds its text without emitting.
+      if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
         for (const rawTc of delta.tool_calls) {
           if (!rawTc || typeof rawTc !== "object") continue;
           const tc = rawTc as {
@@ -416,6 +468,9 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
           };
           if (!sawToolCall) {
             sawToolCall = true;
+            clearHoldTimer();
+            pendingTextDeltas = [];
+            pendingTextChars = 0;
             callbacks.onToolCallStart?.();
           }
           const index = typeof tc.index === "number" && Number.isInteger(tc.index) ? tc.index : 0;
@@ -440,6 +495,14 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
             ...(entry.name ? { name: entry.name } : {}),
             ...(argumentsDelta !== undefined ? { argumentsDelta } : {}),
           });
+        }
+      }
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        content = (content ?? "") + delta.content;
+        if (!sawToolCall) {
+          pendingTextDeltas.push(delta.content);
+          pendingTextChars += delta.content.length;
         }
       }
     };
@@ -483,12 +546,14 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
           processLine(line);
           if (streamDone) break;
         }
+        flushPendingText(streamDone);
       }
       if (!streamDone) {
         lineBuf += decoder.decode();
         if (lineBuf.length > 0) processLine(lineBuf);
         flushEvent();
       }
+      flushPendingText(true);
     } catch (error) {
       if (error instanceof OpenRouterError) throw error;
       if (callerSignal?.aborted) {
@@ -499,6 +564,9 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       }
       throw new OpenRouterError("unavailable", "OpenRouter's stream could not be read");
     } finally {
+      clearHoldTimer();
+      pendingTextDeltas = [];
+      pendingTextChars = 0;
       signal.removeEventListener("abort", onAbort);
       await reader.cancel().catch(() => undefined);
     }
@@ -558,6 +626,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
             timeout,
             signal,
             callOptions.signal,
+            Boolean(request.tools && request.tools.length > 0),
           );
         }
         const body = await readJsonRecord(response, key, callOptions.signal);

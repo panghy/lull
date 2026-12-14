@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createOpenRouterClient, OpenRouterError } from "./openrouter";
 
@@ -428,6 +428,249 @@ describe("the OpenRouter client", () => {
         ],
       });
       expect(result.finishReason).toBe("tool_calls");
+    });
+
+    it("holds text without emitting onTextDelta when a chunk or read batch also carries tool_calls", async () => {
+      // Same chunk carries both delta.content and delta.tool_calls.
+      const deltas1: string[] = [];
+      let toolStarts1 = 0;
+      const sameChunk = client(() =>
+        sseResponse([
+          'data: {"id":"gen-mix1","model":"a/b","choices":[{"delta":{"content":"Let me check.","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":\\"sleep\\"}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      );
+      const res1 = await sameChunk.openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        {
+          stream: {
+            onTextDelta: (text) => deltas1.push(text),
+            onToolCallStart: () => {
+              toolStarts1 += 1;
+            },
+          },
+        },
+      );
+      expect(deltas1).toEqual([]);
+      expect(toolStarts1).toBe(1);
+      expect(res1.message.tool_calls).toHaveLength(1);
+
+      // Same read buffer carries a text SSE event followed immediately by a tool_calls SSE event.
+      const deltas2: string[] = [];
+      const sameBuffer = client(() =>
+        sseResponse([
+          'data: {"id":"gen-mix2","model":"a/b","choices":[{"delta":{"content":"Checking now."}}]}\n\n' +
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":\\"sleep\\"}"}}]}}]}\n\n' +
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n' +
+            "data: [DONE]\n\n",
+        ]),
+      );
+      const res2 = await sameBuffer.openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        { stream: { onTextDelta: (text) => deltas2.push(text) } },
+      );
+      expect(deltas2).toEqual([]);
+      expect(res2.message.tool_calls).toHaveLength(1);
+    });
+
+    it("holds short opening text across separate read batches when tools are offered so a split-packet tool call never flashes", async () => {
+      const dummyTools = [
+        {
+          type: "function" as const,
+          function: { name: "log_event", description: "Log", parameters: { type: "object" } },
+        },
+      ];
+      const deltas: string[] = [];
+      let toolStarts = 0;
+      const encoder = new TextEncoder();
+      const splitStream = client(() => {
+        const body = new ReadableStream<Uint8Array>({
+          async start(c) {
+            c.enqueue(
+              encoder.encode(
+                'data: {"id":"gen-split","model":"a/b","choices":[{"delta":{"content":"Let me "}}]}\n\n',
+              ),
+            );
+            await new Promise((r) => setTimeout(r, 15));
+            c.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{"content":"log that."}}]}\n\n',
+              ),
+            );
+            await new Promise((r) => setTimeout(r, 15));
+            c.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":\\"sleep\\"}"}}]}}]}\n\n',
+              ),
+            );
+            c.enqueue(
+              encoder.encode(
+                'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+              ),
+            );
+            c.enqueue(encoder.encode("data: [DONE]\n\n"));
+            c.close();
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      });
+
+      const res = await splitStream.openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }], tools: dummyTools },
+        {
+          stream: {
+            onTextDelta: (text) => deltas.push(text),
+            onToolCallStart: () => {
+              toolStarts += 1;
+            },
+          },
+        },
+      );
+
+      expect(deltas).toEqual([]);
+      expect(toolStarts).toBe(1);
+      expect(res.message.tool_calls).toHaveLength(1);
+    });
+
+    it("releases held opening text once the grace window (~200 ms) passes or enough chars accumulate, and clears timers", async () => {
+      const dummyTools = [
+        {
+          type: "function" as const,
+          function: { name: "log_event", description: "Log", parameters: { type: "object" } },
+        },
+      ];
+      const encoder = new TextEncoder();
+
+      // 1) Short opening chunk pauses: released once the grace window (< 300 ms) passes.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const deltas: string[] = [];
+        let releaseRest!: () => void;
+        const restGate = new Promise<void>((r) => {
+          releaseRest = r;
+        });
+        let firstEnqueued!: () => void;
+        const firstReady = new Promise<void>((r) => {
+          firstEnqueued = r;
+        });
+        const slowStream = client(() => {
+          const body = new ReadableStream<Uint8Array>({
+            async start(c) {
+              c.enqueue(
+                encoder.encode(
+                  'data: {"id":"gen-grace","model":"a/b","choices":[{"delta":{"content":"Milo is "}}]}\n\n',
+                ),
+              );
+              firstEnqueued();
+              await restGate;
+              c.enqueue(
+                encoder.encode(
+                  'data: {"choices":[{"delta":{"content":"asleep now."}}]}\n\n',
+                ),
+              );
+              c.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'));
+              c.enqueue(encoder.encode("data: [DONE]\n\n"));
+              c.close();
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        });
+
+        const chatPromise = slowStream.openrouter.chat(
+          KEY,
+          { model: "a/b", messages: [{ role: "user", content: "hi" }], tools: dummyTools },
+          { stream: { onTextDelta: (text) => deltas.push(text) } },
+        );
+
+        await firstReady;
+        // Let read loop ingest the first chunk; still held before grace window expires.
+        await vi.advanceTimersByTimeAsync(50);
+        expect(deltas).toEqual([]);
+
+        // By 250 ms (< 300 ms), opening text has been released even before the next chunk arrives.
+        await vi.advanceTimersByTimeAsync(200);
+        expect(deltas).toEqual(["Milo is "]);
+
+        releaseRest();
+        const res = await chatPromise;
+        expect(deltas).toEqual(["Milo is ", "asleep now."]);
+        expect(res.message.content).toBe("Milo is asleep now.");
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 2) Enough opening chars (>= 48) release immediately without waiting for the 200 ms timer.
+        const longDeltas: string[] = [];
+        let releaseTail!: () => void;
+        const tailGate = new Promise<void>((r) => {
+          releaseTail = r;
+        });
+        let headEnqueued!: () => void;
+        const headReady = new Promise<void>((r) => {
+          headEnqueued = r;
+        });
+        const longText = "Milo's next nap should be around 4:15 after a full wake window. ";
+        const fastLong = client(() => {
+          const body = new ReadableStream<Uint8Array>({
+            async start(c) {
+              c.enqueue(
+                encoder.encode(
+                  `data: {"id":"gen-long","model":"a/b","choices":[{"delta":{"content":${JSON.stringify(longText)}}}]}\n\n`,
+                ),
+              );
+              headEnqueued();
+              await tailGate;
+              c.enqueue(encoder.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'));
+              c.enqueue(encoder.encode("data: [DONE]\n\n"));
+              c.close();
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        });
+
+        const longPromise = fastLong.openrouter.chat(
+          KEY,
+          { model: "a/b", messages: [{ role: "user", content: "hi" }], tools: dummyTools },
+          { stream: { onTextDelta: (text) => longDeltas.push(text) } },
+        );
+        await headReady;
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(longDeltas).toEqual([longText]);
+        expect(vi.getTimerCount()).toBe(0);
+        releaseTail();
+        await longPromise;
+
+        // 3) A short reply ending cleanly with [DONE] flushes immediately without waiting for the timer.
+        const shortDeltas: string[] = [];
+        const shortDone = client(() =>
+          sseResponse([
+            'data: {"id":"gen-short","model":"a/b","choices":[{"delta":{"content":"All set."}}]}\n\n',
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            "data: [DONE]\n\n",
+          ]),
+        );
+        await shortDone.openrouter.chat(
+          KEY,
+          { model: "a/b", messages: [{ role: "user", content: "hi" }], tools: dummyTools },
+          { stream: { onTextDelta: (text) => shortDeltas.push(text) } },
+        );
+        expect(shortDeltas).toEqual(["All set."]);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("turns a mid-stream error frame into an OpenRouterError without leaking the key", async () => {

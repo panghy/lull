@@ -202,7 +202,7 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
       ],
     });
     // Both attempts leak -> second attempt strips while preserving enum choice & point.
-    ctx.openrouter.script(calls(leakingDecision), calls(leakingDecision, reply("Checked in.")));
+    ctx.openrouter.script(calls(leakingDecision), calls(leakingDecision), say("Checked in."));
 
     const res = await chat(token, "Should I wake him?");
     expect(res.status).toBe(200);
@@ -229,7 +229,7 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
         },
       ],
     });
-    ctx.openrouter.script(calls(leakingQuestion), calls(leakingQuestion, reply("Quick question.")));
+    ctx.openrouter.script(calls(leakingQuestion), calls(leakingQuestion), say("Quick question."));
 
     const res = await chat(token, "He seems fussy.");
     expect(res.status).toBe(200);
@@ -242,14 +242,14 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     const { token } = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
 
-    // 1) reply tool: rewrites cleanly on the second try.
+    // 1) reply tool (re-plan turn): rewrites cleanly on the second try.
     ctx.openrouter.script(
       calls(reply(`I logged that with sleepId ${SAMPLE_UUID}.`)),
       calls(reply("I logged Milo's nap.")),
     );
-    const res1 = await chat(token, "He fell asleep at 10:30.");
+    const res1 = await push(token, [event("diaper", at("10:55"), { kind: "wet" })]);
     expect(res1.status).toBe(200);
-    expect(res1.body.messages.at(-1).text).toBe("I logged Milo's nap.");
+    expect(res1.body.update.statusLine).toBe("I logged Milo's nap.");
 
     // 2) Plain assistant text: gets one rewrite turn; if still leaking, strips.
     ctx.setNow(utc("11:05"));
@@ -272,7 +272,7 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
     const replyText =
       "Read https://example.org/guide?utm_source=lull&utm_medium=app, " +
       "email care_team@clinic.org, or ask about covid_19.";
-    ctx.openrouter.script(calls(reply(replyText)));
+    ctx.openrouter.script(say(replyText));
 
     const res = await chat(token, "Where can I read more?");
     expect(res.status).toBe(200);

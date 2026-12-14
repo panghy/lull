@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { plannerState } from "@/lib/db/schema";
 
 import { request, setupApi } from "../harness";
-import { calls, tool } from "../openrouter-mock";
-import { reply, utc } from "../planner-helpers";
+import { calls, say, tool } from "../openrouter-mock";
+import { utc } from "../planner-helpers";
 
 describe("canonical decision banner button labels", () => {
   const ctx = setupApi();
@@ -25,8 +25,8 @@ describe("canonical decision banner button labels", () => {
             { label: "Let Arden sleep", choice: "let_sleep" },
           ],
         }),
-        reply("Wake Arden soon."),
       ),
+      say("Wake Arden soon."),
     );
     const wake = await request("POST", "/api/chat", {
       token: session.token,
@@ -61,8 +61,8 @@ describe("canonical decision banner button labels", () => {
             { label: "Arden is not tired", choice: "not_tired" },
           ],
         }),
-        reply("Time for a nap."),
       ),
+      say("Time for a nap."),
     );
     const putDown = await request("POST", "/api/chat", {
       token: session.token,
@@ -85,8 +85,8 @@ describe("canonical decision banner button labels", () => {
             { label: "Skip Arden's feed", choice: "skip" },
           ],
         }),
-        reply("Dream feed window."),
       ),
+      say("Dream feed window."),
     );
     const feed = await request("POST", "/api/chat", {
       token: session.token,
@@ -117,8 +117,8 @@ describe("canonical decision banner button labels", () => {
             { label: "Let Arden-Bartholomew sleep", choice: "let_sleep" },
           ],
         }),
-        reply("Checking in."),
       ),
+      say("Checking in."),
     );
     const res = await request("POST", "/api/chat", {
       token: session.token,

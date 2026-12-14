@@ -207,7 +207,7 @@ describe("event author (memberId), family members, display name, and event notes
           to: at("12:00"),
         }),
       ),
-      calls(reply("Logged the 130 ml bottle and updated the nap note.")),
+      { text: "Logged the 130 ml bottle and updated the nap note." },
     );
 
     const chat = await request("POST", "/api/chat", {

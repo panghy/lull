@@ -154,8 +154,8 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
           startAt: at("01:30", 1),
           payload: { sleepId: nightSleep.id },
         }),
-        reply("Glad he settled at 1:30."),
       ),
+      say("Glad he settled at 1:30."),
     );
     const ans1 = await request("POST", `/api/questions/${q1.id}/answers`, {
       token,
@@ -199,8 +199,8 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
           startAt: at("02:22", 1),
           payload: { sleepId: nightSleep.id },
         }),
-        reply("Great — logged him back asleep now."),
       ),
+      say("Great — logged him back asleep now."),
     );
     const ansMid = await request("POST", `/api/questions/${qMid.id}/answers`, {
       token,
@@ -234,10 +234,8 @@ describe("settled and day_start events (night waking and Up for the day)", () =>
 
     ctx.setNow(utc("03:10", 1));
     ctx.openrouter.script(
-      calls(
-        tool("edit_event", { eventId: nightSleep.id, endAt: at("03:00", 1) }),
-        reply("Got it — logged him awake at 3:00."),
-      ),
+      calls(tool("edit_event", { eventId: nightSleep.id, endAt: at("03:00", 1) })),
+      say("Got it — logged him awake at 3:00."),
     );
     const ans2 = await request("POST", `/api/questions/${q2.id}/answers`, {
       token,

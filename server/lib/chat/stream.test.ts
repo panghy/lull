@@ -7,6 +7,7 @@ import {
   formatSseFrame,
   JsonStringFieldExtractor,
   SSE_HEADERS,
+  SSE_OPEN_FRAME,
 } from "./stream";
 
 describe("SSE encoder", () => {
@@ -44,6 +45,7 @@ describe("SSE encoder", () => {
     expect(formatSseFrame("delta\r\ninjected", { text: "ok" })).toBe(
       'event: deltainjected\ndata: {"text":"ok"}\n\n',
     );
+    expect(SSE_OPEN_FRAME).toBe(": open\n\n");
   });
 
   it("exposes no-cache, no-transform SSE headers", () => {

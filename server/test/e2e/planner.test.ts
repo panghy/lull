@@ -92,8 +92,10 @@ describe("the tool manifest", () => {
     expect(replan!.tools).toEqual(
       FULL_MANIFEST.map((ref) => ref.replace("@1", "")).filter((name) => !name.endsWith("_event")),
     );
-    expect(chat!.tools).toEqual(FULL_MANIFEST.map((ref) => ref.replace("@1", "")));
-    expect(chat!.tools).toHaveLength(13);
+    expect(chat!.tools).toEqual(
+      FULL_MANIFEST.map((ref) => ref.replace("@1", "")).filter((name) => name !== "reply"),
+    );
+    expect(chat!.tools).toHaveLength(12);
   });
 
   it("sends each tool with its description and JSON Schema", async () => {
@@ -299,10 +301,8 @@ describe("the planner call", () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(
-      calls(
-        tool("set_profile_fact", { key: "target_bedtime", value: "19:15" }),
-        reply("Noted: bedtime 7:15."),
-      ),
+      calls(tool("set_profile_fact", { key: "target_bedtime", value: "19:15" })),
+      say("Noted: bedtime 7:15."),
       say("ok"),
     );
 
@@ -312,7 +312,7 @@ describe("the planner call", () => {
     });
     await request("POST", "/api/chat", { token: session.token, body: { text: "thanks" } });
 
-    expect(ctx.openrouter.chats[1]!.context.profile.facts).toEqual({ target_bedtime: "19:15" });
+    expect(ctx.openrouter.chats[2]!.context.profile.facts).toEqual({ target_bedtime: "19:15" });
   });
 });
 
@@ -627,17 +627,12 @@ describe("the safety filter", () => {
       calls(reply("I can't advise on medicines. Your doctor can.")),
     );
 
-    const res = await request("POST", "/api/chat", {
-      token: session.token,
-      body: { text: "his gums hurt, what can I give?" },
-    });
+    const res = await push(session.token, [event("note", at("11:00"), { text: "gums hurt" })]);
 
     expect(JSON.parse(ctx.openrouter.chats[1]!.last.content!).error).toContain(
       "advice Lull never gives (dosing)",
     );
-    expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      "I can't advise on medicines. Your doctor can.",
-    ]);
+    expect(res.body.update.statusLine).toBe("I can't advise on medicines. Your doctor can.");
   });
 
   it("replaces unsafe plain text the model sends without a tool", async () => {

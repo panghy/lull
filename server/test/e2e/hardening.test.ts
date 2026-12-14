@@ -99,10 +99,8 @@ describe("hardening", () => {
     const token = session.token;
     ctx.setNow(utc("15:30"));
     ctx.openrouter.script(
-      calls(
-        tool("log_event", { type: "sleep", startAt: at("14:10"), endAt: at("15:05") }),
-        reply("Logged."),
-      ),
+      calls(tool("log_event", { type: "sleep", startAt: at("14:10"), endAt: at("15:05") })),
+      say("Logged."),
     );
     const turn = await request("POST", "/api/chat", { token, body: { text: "nap 2:10 to 3:05" } });
     const logged = turn.body.events[0];
@@ -111,7 +109,7 @@ describe("hardening", () => {
     // debounce window.
     ctx.openrouter.script(say("Planned around the nap."));
     await ctx.advance(60_000);
-    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats).toHaveLength(3);
     await ctx.advance(60_000);
     ctx.openrouter.script(say("A shorter nap then."));
     const edited = await request("PATCH", `/api/events/${logged.id}`, {

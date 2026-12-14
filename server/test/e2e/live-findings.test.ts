@@ -158,8 +158,8 @@ describe("2: the re-plan after a chat turn", () => {
           eventId: bottle.id,
           payload: { milk: "formula", offeredMl: 150, takenMl: 130 },
         }),
-        reply("Fixed: 130 ml at 1:05. The plan stays the same."),
       ),
+      say("Fixed: 130 ml at 1:05. The plan stays the same."),
     );
 
     const said = await chat(token, "he took 130 at 1:05, not 120");
@@ -168,7 +168,7 @@ describe("2: the re-plan after a chat turn", () => {
     expect(said.body.update.replanAt).toBeUndefined();
     // Nothing is waiting: no model call follows, whatever time passes.
     await ctx.advance(60_000);
-    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats).toHaveLength(3);
     expect((await request("GET", "/api/plan", { token })).body.replanAt).toBeUndefined();
   });
 
@@ -182,15 +182,15 @@ describe("2: the re-plan after a chat turn", () => {
           endAt: at("15:10"),
           payload: { location: "crib" },
         }),
-        reply("Noted: that nap was in the crib."),
       ),
+      say("Noted: that nap was in the crib."),
     );
 
     const said = await chat(token, "that nap was in the crib");
 
     expect(said.body.update.replanAt).toBeUndefined();
     await ctx.advance(60_000);
-    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats).toHaveLength(3);
   });
 
   it.each([
@@ -215,7 +215,7 @@ describe("2: the re-plan after a chat turn", () => {
     ["saved a fact", () => tool("set_profile_fact", { key: "target_bedtime", value: "19:30" })],
   ])("still runs when the chat turn %s and left the plan alone", async (_what, change) => {
     const { token, bottle, nap } = await afternoon();
-    ctx.openrouter.script(calls(change({ nap: nap.id, bottle: bottle.id }), reply("Done.")));
+    ctx.openrouter.script(calls(change({ nap: nap.id, bottle: bottle.id })), say("Done."));
 
     const said = await chat(token, "please change that");
 
@@ -224,7 +224,7 @@ describe("2: the re-plan after a chat turn", () => {
     );
     ctx.openrouter.script(calls(plan(NAP), reply("Planned around it.")));
     await ctx.advance(20_000);
-    expect(ctx.openrouter.chats).toHaveLength(3);
+    expect(ctx.openrouter.chats).toHaveLength(4);
     expect((await request("GET", "/api/plan", { token })).body.replanAt).toBeUndefined();
   });
 
@@ -246,15 +246,15 @@ describe("2: the re-plan after a chat turn", () => {
           eventId: teething.id,
           payload: { kind: "sick", details: { temperature: "38 or higher", feeding: "much less" } },
         }),
-        reply("Call your doctor now."),
       ),
+      say("Call your doctor now."),
     );
     const said = await chat(token, "he is ill: 38.5 and feeding much less");
 
     expect(said.body.update.replanAt).toEqual(expect.any(String));
     ctx.openrouter.script(calls(plan(NAP), reply("A loose plan for a sick day.")));
     await ctx.advance(20_000);
-    expect(ctx.openrouter.chats).toHaveLength(before + 2);
+    expect(ctx.openrouter.chats).toHaveLength(before + 3);
   });
 
   it.each([
@@ -272,17 +272,17 @@ describe("2: the re-plan after a chat turn", () => {
     // Review of #10, O3.
     const { token } = await afternoon();
     for (const call of earlier) {
-      ctx.openrouter.script(calls(call, plan(NAP), reply("Saved.")));
+      ctx.openrouter.script(calls(call, plan(NAP)), say("Saved."));
       await chat(token, "bedtime is 7:30");
     }
     const before = ctx.openrouter.chats.length;
-    ctx.openrouter.script(calls(saved, reply("Saved.")));
+    ctx.openrouter.script(calls(saved), say("Saved."));
 
     const said = await chat(token, "please remember that");
 
     expect(said.body.update.replanAt).toBeUndefined();
     await ctx.advance(60_000);
-    expect(ctx.openrouter.chats).toHaveLength(before + 1);
+    expect(ctx.openrouter.chats).toHaveLength(before + 2);
   });
 
   it("tells the model to change the plan in the chat turn itself", async () => {
@@ -490,8 +490,8 @@ describe("3: the row of a sleep that has started", () => {
           row("nap-4", "nap", at("17:20"), at("17:30"), at("17:55"), "Try again."),
           bedtimeRow,
         ]),
-        reply("No nap yet. Try again around 5:30."),
       ),
+      say("No nap yet. Try again around 5:30."),
     );
     const said = await chat(token, "false alarm, he is awake");
 
@@ -520,7 +520,8 @@ describe("3: the row of a sleep that has started", () => {
       ]);
     ctx.openrouter.script(
       calls(tool("delete_event", { eventId: nap.id }), again({ sleepEventId: nap.id })),
-      calls(again({}), reply("No nap yet. Try again around 5:30.")),
+      calls(again({})),
+      say("No nap yet. Try again around 5:30."),
     );
     const said = await chat(token, "false alarm, he is awake");
 
@@ -543,8 +544,8 @@ describe("3: the row of a sleep that has started", () => {
       calls(
         plan([row("nap-4", "nap", at("17:02"), at("17:02"), at("17:02"), "Asleep."), bedtimeRow]),
         gradient("nap-4", { canWakeFrom: at("17:30"), shouldWakeBy: at("17:45") }),
-        reply("Logged: asleep at 5:02."),
       ),
+      say("Logged: asleep at 5:02."),
     );
 
     const said = await chat(token, "he fell asleep 2 minutes ago");
@@ -603,8 +604,8 @@ describe("3: the row of a sleep that has started", () => {
           row("bedtime", "bedtime", at("21:10"), at("21:30"), at("21:50"), "Later tonight."),
         ]),
         gradient("nap-4", { shouldWakeBy: at("17:45"), mustWakeBy: at("18:00") }),
-        reply("Logged. Wake him now; bedtime moves to about 9:30."),
       ),
+      say("Logged. Wake him now; bedtime moves to about 9:30."),
     );
 
     const said = await chat(token, "he has been asleep since 5:02");
@@ -612,8 +613,8 @@ describe("3: the row of a sleep that has started", () => {
     // He is asleep, so the time awake before bedtime counts from now: 3 h 10 min. In bounds.
     expect(said.body.update.plan).toMatchObject({ status: "fresh" });
     expect(said.body.update.plan.note).toBeUndefined();
-    // No retry was asked for: the first plan, then the two steps of this turn.
-    expect(ctx.openrouter.chats).toHaveLength(3);
+    // No retry was asked for: the first plan, then the three steps of this turn (log, plan, reply).
+    expect(ctx.openrouter.chats).toHaveLength(4);
   });
 
   it("does not take a put-down zone for a sleep that has started, and says so", async () => {
@@ -941,7 +942,8 @@ describe("3: a false start", () => {
     ctx.setNow(utc("19:08"));
     ctx.openrouter.script(
       calls(tool("delete_event", { eventId: attempt.id })),
-      calls(gradient("bedtime", { mustDownBy: at("19:40") }), reply("No sleep yet. Down by 7:40.")),
+      calls(gradient("bedtime", { mustDownBy: at("19:40") })),
+      say("No sleep yet. Down by 7:40."),
     );
     const said = await chat(token, "false alarm, he is awake");
 
@@ -961,7 +963,8 @@ describe("3: a false start", () => {
     ctx.setNow(utc("19:16"));
     ctx.openrouter.script(
       calls(tool("edit_event", { eventId: attempt.id, endAt: at("19:15") })),
-      calls(gradient("bedtime", { mustDownBy: at("19:45") }), reply("Logged. Down by 7:45.")),
+      calls(gradient("bedtime", { mustDownBy: at("19:45") })),
+      say("Logged. Down by 7:45."),
     );
     const said = await chat(token, "he woke up a minute ago");
 
