@@ -384,10 +384,11 @@ final class AppStore {
         if currentBabyID == nil { adopt(b.id) }
         if let i = babies.firstIndex(where: { $0.id == b.id.lowercased() }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
         guard b != baby else { return }
-        let pronounChanged = b.pronoun != baby?.pronoun
+        let pronounChanged = b.pronoun != baby?.pronoun, dreamFeedChanged = b.dreamFeed != baby?.dreamFeed
         baby = b
         saveBlob("baby", b)
         if pronounChanged { onPronounChanged?() }
+        if dreamFeedChanged { onFeedsChanged?() }   // the Dream feed switch: its ghost, alerts and nudge follow at once
     }
     /// Set by the app: the notification buttons and the backup alerts say him, her or them.
     var onPronounChanged: (() -> Void)?

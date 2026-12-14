@@ -68,8 +68,11 @@ enum TodayTimeline {
             let amount = f.method != .breast ? f.amountMl : nil
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
             let spokenWhen = f.isDueNow ? "now" : "around " + clock(f.likely)
-            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? (f.isDreamFeed ? "\(name) · now" : "\(name) · feed now") : name,
-                            detail: when + (amount.map { " for ~\($0) ml" } ?? ""),
+            // a due dream feed: "Dream feed now", "~120 ml · was due 10:30 pm"
+            let detail = f.isDueNow && f.isDreamFeed ? (amount.map { "~\($0) ml · " } ?? "") + "was due " + clock(f.likely)
+                                                     : when + (amount.map { " for ~\($0) ml" } ?? "")
+            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? (f.isDreamFeed ? f.dueLabel : "\(name) · feed now") : name,
+                            detail: detail,
                             symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
                             spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? "")))
         }

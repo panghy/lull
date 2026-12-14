@@ -1706,6 +1706,18 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(row.label, "Dream feed, around 3:30 am, about 120 ml")
     }
 
+    /// The Dream feed switch was turned off after the plan was made: its stale dream feed row shows nowhere (no ghost, no countdown, no
+    /// Coming up row), without waiting for a re-plan.
+    @MainActor func testWithTheDreamFeedSwitchOffTheStaleRowShowsNowhere() {
+        let app = launch(now: "2026-12-08T02:50", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1", "LULL_DREAM_FEED": "off"])
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["stateTitle"].label.hasPrefix("Dream feed"), app.staticTexts["stateTitle"].label)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "ring.predicted").count, 0, "no ghost")
+        app.swipeLeft()
+        XCTAssertFalse(app.descendants(matching: .any)["timeline.predicted-p-df"].firstMatch.waitForExistence(timeout: 3), "no Coming up row")
+    }
+
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
         // asleep at 4:30, the wake at 5:20 is within the hour: the bar shows
         let app = launch(now: "2026-12-08T16:30")

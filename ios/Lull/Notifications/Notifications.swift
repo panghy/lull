@@ -84,7 +84,9 @@ final class LocalNudges {
 
     /// Points from the plan, minus the ones the logged events have made moot: no "put him down" for a row
     /// whose sleep has started, and no wake nudges for a row whose sleep has ended.
-    func points(plan: PlanDTO, events: [EventDTO], now: Date) -> [Point] {
+    /// `dreamFeeds`: the dream feeds still predicted (`AppStore.dreamFeedIDs`); a dream feed row not among them (fed, or the switch is
+    /// off) has no Dream feed window nudge. Nil: not known, every dream feed row has one.
+    func points(plan: PlanDTO, events: [EventDTO], now: Date, dreamFeeds: Set<String>? = nil) -> [Point] {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
         var slept: [String: EventDTO] = [:]
         for s in events where s.type == EventKind.sleep && !s.deleted {
@@ -102,6 +104,7 @@ final class LocalNudges {
             let g = row.gradient
             switch row.kind {
             case PlanKind.dreamFeed:
+                if let dreamFeeds, !dreamFeeds.contains(row.id) { continue }
                 out.append(Point(id: "\(row.id).dream", date: row.likely, title: title("Dream feed window"), body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
             default:
                 let sleep = slept[row.id]
@@ -114,9 +117,9 @@ final class LocalNudges {
         return out.filter { $0.date > now }.sorted { $0.date < $1.date }
     }
 
-    func requests(plan: PlanDTO, events: [EventDTO], now: Date) -> [UNNotificationRequest] {
+    func requests(plan: PlanDTO, events: [EventDTO], now: Date, dreamFeeds: Set<String>? = nil) -> [UNNotificationRequest] {
         var out: [UNNotificationRequest] = []
-        for p in points(plan: plan, events: events, now: now).prefix(30) {
+        for p in points(plan: plan, events: events, now: now, dreamFeeds: dreamFeeds).prefix(30) {
             let c = UNMutableNotificationContent()
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
@@ -132,10 +135,10 @@ final class LocalNudges {
     }
 
     /// Replaces the pending backup nudges. The old ones are removed before the new ones are added.
-    func schedule(plan: PlanDTO, events: [EventDTO], now: Date = Date()) {
+    func schedule(plan: PlanDTO, events: [EventDTO], now: Date = Date(), dreamFeeds: Set<String>? = nil) {
         generation += 1
         let gen = generation
-        let reqs = requests(plan: plan, events: events, now: now)
+        let reqs = requests(plan: plan, events: events, now: now, dreamFeeds: dreamFeeds)
         center.pendingIDs { [weak self] ids in
             guard let self, gen == self.generation else { return }
             let stale = Set(ids.filter { $0.hasPrefix(Self.prefix) }).union(self.scheduledIDs)

@@ -37,6 +37,9 @@ struct FeedPrediction: Equatable, Identifiable {
     /// The plan's dream feed (a "dream_feed" row): a feed like the others, with a moon on its ghost and its own name.
     var isDreamFeed = false
 
+    /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now".
+    var dueLabel: String { isDreamFeed ? "Dream feed now" : "Feed now" }
+
     func isInWindow(now: Date) -> Bool { now >= earliest && now <= latest }
     /// Log it logs at the predicted time, or now when that is still ahead.
     func logTime(now: Date) -> Date { likely <= now ? likely : now }
@@ -58,14 +61,17 @@ struct FeedPrediction: Equatable, Identifiable {
     ///   has its feed.
     /// - A row whose likely time has passed (or the server marked `dueNow`) is due now ("Feed now", at now), awake or asleep (a night feed),
     ///   unless a feed the plan did not see started from an hour before its window: it was fed, early, late or as the next one.
+    /// - A dream feed is optional, never overdue: due only inside its window (from its likely time to its latest), gone after it.
+    /// - `dreamFeedOn`: the baby's Dream feed switch is on. Off, the plan's dream feed rows show nowhere (the plan made before the switch
+    ///   changed keeps its row until the next re-plan).
     /// - `logged`: predictions this phone pressed Log it on (`loggedKey`), with the event logged: that row is covered while the event exists.
     /// At most one is due at a time.
     static func list(plan: PlanDTO?, events: [EventDTO], home: HomeModel, now: Date, logged: [String: String] = [:],
-                     knowledge: FeedKnowledge = FeedKnowledge()) -> [FeedPrediction] {
+                     knowledge: FeedKnowledge = FeedKnowledge(), dreamFeedOn: Bool = true) -> [FeedPrediction] {
         guard let plan else { return [] }
         var feeds = events.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && !$0.deleted && $0.start <= now }
             .sorted { $0.start < $1.start }
-        let rows = plan.rows.filter { $0.kind == PlanKind.feed || $0.kind == PlanKind.dreamFeed }.sorted { $0.likely < $1.likely }
+        let rows = plan.rows.filter { $0.kind == PlanKind.feed || ($0.kind == PlanKind.dreamFeed && dreamFeedOn) }.sorted { $0.likely < $1.likely }
         var taken = Set<String>()
         for r in rows {
             if let e = logged[loggedKey(r)], let i = feeds.firstIndex(where: { $0.id == e }) { feeds.remove(at: i); taken.insert(r.id) }
@@ -81,7 +87,9 @@ struct FeedPrediction: Equatable, Identifiable {
         }
         var out: [FeedPrediction] = []
         for r in rows where !taken.contains(r.id) {
-            let overdue = r.dueNow == true || r.likely <= now
+            let dream = r.kind == PlanKind.dreamFeed
+            if dream, now > r.latest { continue }   // skipped: a dream feed never nags
+            let overdue = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
             // fed since an hour before its window (a feed the plan did not see): superseded, never "Feed now" right after a feed
             if overdue, allFeeds.contains(where: { $0.start >= r.earliest.addingTimeInterval(-earlyLead) }) { continue }
             let method: Method = r.method == "bottle" ? .bottle : (r.method == "breast" ? .breast : .unknown)
@@ -119,7 +127,7 @@ struct PredictedFeedCard: Equatable {
 
     init(prediction p: FeedPrediction, now: Date, suggestedSide: String?, calendar: Calendar) {
         let name = p.name
-        kicker = p.isDueNow ? "Feed now" : (p.isDreamFeed ? "Dream feed" : "Predicted feed")
+        kicker = p.isDueNow ? p.dueLabel : (p.isDreamFeed ? "Dream feed" : "Predicted feed")
         title = p.isDueNow ? "\(name), now" : "\(name), in about \(HomeModel.durationText(max(60, ceil(p.likely.timeIntervalSince(now) / 60) * 60)))"
         isBottle = p.method == .bottle || (p.method == .unknown && p.amountMl != nil)
         let at = Fmt.clockAmPm(p.likely, calendar: calendar)
@@ -131,7 +139,7 @@ struct PredictedFeedCard: Equatable {
         logLabel = p.isDreamFeed ? "Log this dream feed" : (p.method == .bottle ? "Log this bottle" : (p.method == .breast ? "Log this breast feed" : "Log this feed"))
         let spokenAmount = isBottle ? p.amountMl.map { ", about \($0) millilitres" } ?? "" : ""
         voiceOver = p.isDueNow
-            ? "Feed now: \(name.lowercased())\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
+            ? (p.isDreamFeed ? "Dream feed now" : "Feed now: \(name.lowercased())") + "\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
             : "Predicted \(name.lowercased())\(spokenAmount), most likely \(RingText.time(p.likely, calendar: calendar))"
     }
 }
@@ -173,8 +181,15 @@ extension AppStore {
 
     /// The predicted feeds for now, as the ring, the centre and the headline show them.
     var feedPredictions: [FeedPrediction] {
-        FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: loggedPredictions, knowledge: feedKnowledge)
+        FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: loggedPredictions, knowledge: feedKnowledge,
+                            dreamFeedOn: dreamFeedOn)
     }
+
+    /// The baby's Dream feed switch: on only when set to open (not set is off, as on the server).
+    var dreamFeedOn: Bool { baby?.dreamFeed == .open }
+
+    /// The plan's dream feeds still predicted (switch on, not fed, not past): the Dream feed window nudge is kept only for these.
+    var dreamFeedIDs: Set<String> { Set(feedPredictions.filter(\.isDreamFeed).map(\.id)) }
 
     /// Log it: a predicted bottle is logged at its predicted time (or now, when that is still ahead), offered and taken both the amount
     /// to offer, in the milk used last, with Undo. Nil for a breast feed (the feed sheet opens instead: its sides and length are not known).

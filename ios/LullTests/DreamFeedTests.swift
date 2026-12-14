@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 @testable import Lull
 
 /// The plan's dream feed is a predicted feed like the others: a ghost on the night ring (with a moon), the ring card with Log it, a Coming up
@@ -30,9 +31,9 @@ import XCTest
     }
     /// Asleep since 7:05 pm.
     func night() -> [EventDTO] { [sleep("s1", t(8, 56), t(9, 50)), sleep("n1", t(19, 5), nil)] }
-    func list(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil) -> [FeedPrediction] {
+    func list(_ ev: [EventDTO], now: Date, plan p: PlanDTO? = nil, dreamFeedOn: Bool = true) -> [FeedPrediction] {
         let p = p ?? plan()
-        return FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now)
+        return FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now, dreamFeedOn: dreamFeedOn)
     }
 
     // MARK: A predicted feed
@@ -67,6 +68,20 @@ import XCTest
         XCTAssertTrue(due.isDueNow)
         XCTAssertEqual(due.at, t(22, 45), "at now")
         XCTAssertFalse(list(night() + [bottle("b", t(21, 30))], now: t(22, 45)).contains { $0.id == "df" })
+    }
+
+    /// A dream feed is optional: due only inside its window, gone after it, never "Feed now" for hours.
+    func testADreamFeedIsNeverOverdueItGoesAfterItsWindow() {
+        XCTAssertTrue(list(night(), now: t(23)).contains { $0.id == "df" && $0.isDueNow }, "at the end of its window: still due")
+        XCTAssertFalse(list(night(), now: t(23, 30)).contains { $0.id == "df" }, "11:30 pm, nothing logged: gone")
+        XCTAssertFalse(list(night(), now: t(26)).contains { $0.id == "df" }, "2 am: still gone")
+        var stale = dreamRow(); stale.dueNow = true
+        XCTAssertFalse(list(night(), now: t(23, 30), plan: plan(stale)).contains { $0.id == "df" }, "even if marked dueNow")
+        let c = centre(night(), now: t(23, 30))
+        XCTAssertFalse(c.isDue); XCTAssertEqual(c.label, "Asleep for", "not Feed now")
+        let h = HomeModel.make(events: night(), plan: plan(), now: t(23, 30), calendar: cal)
+        let line = h.headlineLine(now: t(23, 30), calendar: cal, plan: plan(), feeds: list(night(), now: t(23, 30)))?.text ?? ""
+        XCTAssertFalse(line.contains("now"), line)
     }
 
     // MARK: The ring
@@ -119,10 +134,10 @@ import XCTest
     func testAnOverdueDreamFeedsCardSaysNow() throws {
         let df = try XCTUnwrap(list(night(), now: t(22, 45)).first { $0.id == "df" })
         let c = PredictedFeedCard(prediction: df, now: t(22, 45), suggestedSide: nil, calendar: cal)
-        XCTAssertEqual(c.kicker, "Feed now")
+        XCTAssertEqual(c.kicker, "Dream feed now")
         XCTAssertEqual(c.title, "Dream feed, now")
         XCTAssertEqual(c.summary, "Now for ~120 ml · was due 10:30 pm")
-        XCTAssertEqual(c.voiceOver, "Feed now: dream feed, about 120 millilitres, predicted for 10:30 PM")
+        XCTAssertEqual(c.voiceOver, "Dream feed now, about 120 millilitres, predicted for 10:30 PM")
     }
 
     func testWithoutAVolumeTheCardGivesOnlyTheTime() throws {
@@ -150,12 +165,12 @@ import XCTest
         return RingCentre(home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), plan: p, now: now, calendar: cal, feeds: list(ev, now: now, plan: p))
     }
 
-    func testTheCentreCountsDownToTheDreamFeedOnceNotWhenCoveredAndSaysFeedNowWhenDue() {
+    func testTheCentreCountsDownToTheDreamFeedOnceNotWhenCoveredAndSaysDreamFeedNowWhenDue() {
         XCTAssertEqual(centre(night(), now: t(22, 10)).label, "Dream feed in")
         XCTAssertEqual(centre(night(), now: t(22, 10)).seconds.map { Int($0 / 60) }, 20)
         XCTAssertEqual(centre(night() + [bottle("b", t(22, 0))], now: t(22, 10)).label, "Asleep for", "fed: nothing to count down to")
         let due = centre(night(), now: t(22, 45))
-        XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue)
+        XCTAssertEqual(due.label, "Dream feed now"); XCTAssertTrue(due.isDue)
         let h = HomeModel.make(events: night(), plan: plan(), now: t(22, 45), calendar: cal)
         let line = h.headlineLine(now: t(22, 45), calendar: cal, plan: plan(), feeds: list(night(), now: t(22, 45)))
         XCTAssertEqual(line?.text, "Dream feed now · was due 10:30pm")
@@ -164,5 +179,70 @@ import XCTest
     func testAwakeInTheNightTheDreamFeedCountsDownAsADreamFeed() {
         let ev = [sleep("s1", t(8, 56), t(9, 50)), sleep("n1", t(19, 5), t(21, 50))]
         XCTAssertEqual(centre(ev, now: t(22, 0)).label, "Dream feed in")
+    }
+
+    // MARK: One wording for the due dream feed
+
+    func testADueDreamFeedSaysDreamFeedNowEverywhere() throws {
+        let ev = night(), now = t(22, 45), fs = list(ev, now: now)
+        XCTAssertEqual(centre(ev, now: now).label, "Dream feed now")
+        let df = try XCTUnwrap(fs.first { $0.id == "df" })
+        XCTAssertEqual(PredictedFeedCard(prediction: df, now: now, suggestedSide: nil, calendar: cal).kicker, "Dream feed now")
+        let h = HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal)
+        XCTAssertTrue(h.headlineLine(now: now, calendar: cal, plan: plan(), feeds: fs)!.text.hasPrefix("Dream feed now"))
+        let s = TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: .they, feeds: fs)
+        let row = try XCTUnwrap(s.flatMap(\.entries).first { $0.kind == .predicted })
+        XCTAssertEqual(row.title, "Dream feed now")
+        XCTAssertEqual(row.detail, "~120 ml · was due 10:30 pm")
+    }
+
+    // MARK: The Dream feed switch
+
+    func testWithTheSwitchOffAStaleDreamFeedRowShowsNowhere() throws {
+        let ev = night(), p = plan(nightFeed: true)
+        for now in [t(22, 10), t(22, 45)] {
+            let fs = list(ev, now: now, plan: p, dreamFeedOn: false)
+            XCTAssertFalse(fs.contains { $0.id == "df" }, "no ghost, card or Coming up row")
+            let c = RingCentre(home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), plan: p, now: now, calendar: cal, feeds: fs)
+            XCTAssertFalse(c.label.hasPrefix("Dream feed"), "no countdown or due state: \(c.label)")
+            XCTAssertFalse(c.isDue)
+            let s = TodayTimeline.sections(events: ev, plan: p, now: now, calendar: cal, baby: .they, feeds: fs)
+            XCTAssertFalse(s.flatMap(\.entries).contains { $0.title.hasPrefix("Dream feed") })
+        }
+        XCTAssertTrue(list(ev, now: t(22, 10), plan: p, dreamFeedOn: false).contains { $0.id == "feed-1" }, "other feeds stay")
+    }
+
+    static var containers: [ModelContainer] = []
+
+    func testTheStoreFollowsTheBabysDreamFeedSwitchAtOnce() async throws {
+        let now = t(22, 10)
+        let mock = MockAPIClient(clock: { now }, seed: false); mock.calendar = cal
+        mock.usePlan(plan())
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { now }, calendar: cal)
+        await s.refresh()
+        var b = try XCTUnwrap(s.baby)
+        b.dreamFeed = .open; s.setBabyFromEdit(b)
+        XCTAssertTrue(s.feedPredictions.contains { $0.id == "df" }, "on: the plan's dream feed")
+        XCTAssertEqual(s.dreamFeedIDs, ["df"])
+        b.dreamFeed = .off; s.setBabyFromEdit(b)
+        XCTAssertFalse(s.feedPredictions.contains { $0.id == "df" }, "off: gone at once, before any re-plan")
+        XCTAssertEqual(s.dreamFeedIDs, [])
+        b.dreamFeed = nil; s.setBabyFromEdit(b)
+        XCTAssertFalse(s.feedPredictions.contains { $0.id == "df" }, "not set is off, as on the server")
+    }
+
+    // MARK: The Dream feed window nudge
+
+    func testTheDreamFeedNudgeGoesOnceAFeedCoversItOrTheSwitchIsOff() {
+        let n = LocalNudges(); n.calendar = cal
+        let p = plan()
+        XCTAssertTrue(n.points(plan: p, events: [], now: t(21)).contains { $0.id == "df.dream" }, "not known: as before")
+        XCTAssertTrue(n.points(plan: p, events: [], now: t(21), dreamFeeds: ["df"]).contains { $0.id == "df.dream" }, "still predicted")
+        XCTAssertFalse(n.points(plan: p, events: [], now: t(21, 20), dreamFeeds: []).contains { $0.id == "df.dream" }, "covered or off: no nudge")
+        let fed = night() + [bottle("b", t(21, 15))]
+        let ids = Set(list(fed, now: t(21, 20)).filter(\.isDreamFeed).map(\.id))
+        XCTAssertFalse(n.points(plan: p, events: fed, now: t(21, 20), dreamFeeds: ids).contains { $0.id == "df.dream" }, "fed at 9:15: no nudge")
     }
 }

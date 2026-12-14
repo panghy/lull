@@ -195,6 +195,8 @@ final class MockAPIClient: APIClient {
             var df = PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil,
                              why: "A top-up before the long stretch to morning.", gradient: nil)
             df.method = "bottle"; df.volumeMl = VolumeRange(min: 110, max: 130)
+            // the switch is on, as for a baby the server plans a dream feed for; LULL_DREAM_FEED=off: switched off after this plan was made
+            if baby.dreamFeed == nil { baby.dreamFeed = ProcessInfo.processInfo.environment["LULL_DREAM_FEED"] == "off" ? .off : .open }
             plan = PlanDTO(rows: [df,
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
