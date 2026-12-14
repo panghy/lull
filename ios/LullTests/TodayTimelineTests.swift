@@ -55,9 +55,9 @@ import XCTest
     func testTheSummaryAddsUpTheBottlesAndCountsTheDiapers() {
         let ev = [sleep("s1", t(8, 56), t(9, 50)), bottle("f1", t(7, 40)), sleep("s2", t(11, 4), t(12, 38)), diaper("d1", t(13)), diaper("d2", t(10)),
                   bottle("f2", t(10, 30)), bottle("f3", t(12, 50))]
-        XCTAssertEqual(build(ev, now: t(13, 20)).last?.summary, "360 ml taken · formula 360 · 2 diapers")
-        XCTAssertEqual(build([bottle("f1", t(7, 40)), sleep("s1", t(8, 56), t(9, 50)), diaper("d1", t(10))], now: t(13)).last?.summary, "120 ml taken · formula 120 · 1 diaper")
-        XCTAssertEqual(build([bottle("f1", t(7, 40)), bottle("f2", t(9))], now: t(13)).last?.summary, "240 ml taken · formula 240", "no diapers, no breastfeeding: left out")
+        XCTAssertEqual(build(ev, now: t(13, 20)).last?.summary, "360 ml taken · 2 diapers")
+        XCTAssertEqual(build([bottle("f1", t(7, 40)), sleep("s1", t(8, 56), t(9, 50)), diaper("d1", t(10))], now: t(13)).last?.summary, "120 ml taken · 1 diaper")
+        XCTAssertEqual(build([bottle("f1", t(7, 40)), bottle("f2", t(9))], now: t(13)).last?.summary, "240 ml taken", "no diapers, no breastfeeding: left out")
         XCTAssertNil(build([], now: t(13)).last?.summary, "only the wake-up: no summary")
     }
 
@@ -86,16 +86,16 @@ import XCTest
                   breast("m", t(10), minutes: 14),                                             // no sides: its length, 14 min
                   diaper("d1", t(10, 30)), diaper("d2", t(13))]
         let tot = TodayTimeline.Totals(ev.filter { !$0.deleted })
-        XCTAssertEqual(tot.formulaMl, 360); XCTAssertEqual(tot.breastMilkMl, 240); XCTAssertEqual(tot.takenMl, 630)
+        XCTAssertEqual(tot.takenMl, 630, "taken, else offered; every kind and no kind together")
         XCTAssertEqual(tot.breastSeconds, 49 * 60); XCTAssertEqual(tot.diapers, 2)
-        XCTAssertEqual(TodayTimeline.summary(tot), "630 ml taken · formula 360 · breast milk 240 · breast 49 min · 2 diapers")
-        XCTAssertEqual(build(ev, now: t(14)).last?.summary, "630 ml taken · formula 360 · breast milk 240 · breast 49 min · 2 diapers",
+        XCTAssertEqual(TodayTimeline.summary(tot), "630 ml taken · breast 49 min · 2 diapers")
+        XCTAssertEqual(build(ev, now: t(14)).last?.summary, "630 ml taken · breast 49 min · 2 diapers",
                        "the section adds up its own window, without the deleted bottle")
     }
 
     func testTheSummaryLeavesOutWhatIsZero() {
         func sum(_ ev: [EventDTO]) -> String? { TodayTimeline.summary(TodayTimeline.Totals(ev)) }
-        XCTAssertEqual(sum([milkBottle("c", t(11), milk: "breast_milk", taken: 240, offered: nil)]), "240 ml taken · breast milk 240", "no formula: left out")
+        XCTAssertEqual(sum([milkBottle("c", t(11), milk: "breast_milk", taken: 240, offered: nil)]), "240 ml taken", "only the total, no breakdown by kind")
         XCTAssertEqual(sum([breast("m", t(10), minutes: 65), diaper("d", t(11))]), "breast 1 h 5 min · 1 diaper", "no bottles: no ml part")
         XCTAssertEqual(sum([diaper("d", t(11)), diaper("e", t(12))]), "2 diapers")
         XCTAssertNil(sum([sleep("s", t(9), t(10))]), "naps are not counted any more")
@@ -130,14 +130,14 @@ import XCTest
         let s = build(ev, now: t(2, 14), usePlan: false)
         XCTAssertEqual(s.map(\.id), [.earlier, .day], "nothing coming up at night: no Coming up section; then the day before")
         XCTAssertEqual(s[0].title, "Earlier tonight")
-        XCTAssertEqual(s[0].summary, "120 ml taken · formula 120 · 1 diaper", "the afternoon's bottle is in the day's section")
+        XCTAssertEqual(s[0].summary, "120 ml taken · 1 diaper", "the afternoon's bottle is in the day's section")
         let e = s[0].entries
         XCTAssertEqual(e.map(\.id), ["sleep-again", "diaper-d", "sleep-night", "feed-dream"])
         XCTAssertEqual(e[0].title, "Asleep"); XCTAssertEqual(e[0].detail, "since 12:05 am"); XCTAssertEqual(e[0].trailing, "2 h 9 so far")
         XCTAssertEqual(e[2].title, "Night sleep"); XCTAssertEqual(e[2].detail, "7:10 pm – 11:40 pm · crib"); XCTAssertEqual(e[2].trailing, "4 h 30")
         XCTAssertFalse(e.contains { $0.kind == .wake }, "no wake-up in the night's section")
         XCTAssertEqual(s[1].title, "Yesterday", "after midnight the evening's day is yesterday")
-        XCTAssertEqual(s[1].entries.map(\.id), ["feed-day"]); XCTAssertEqual(s[1].summary, "90 ml taken · formula 90")
+        XCTAssertEqual(s[1].entries.map(\.id), ["feed-day"]); XCTAssertEqual(s[1].summary, "90 ml taken")
     }
 
     /// A full day, then the night: 6:50 am wake, naps at 9:10 and 12:05, feeds and diapers, down at 7:10 pm, a dream feed at 8:30 pm.
@@ -153,9 +153,9 @@ import XCTest
         XCTAssertEqual(s.map(\.id), [.earlier, .day])
         XCTAssertEqual(s.map(\.title), ["Earlier tonight", "Earlier today"], "before midnight the evening's day is today")
         XCTAssertEqual(s[0].entries.map(\.id), ["sleep-night", "feed-dream"], "tonight, newest first (the open sleep at the top)")
-        XCTAssertEqual(s[0].summary, "120 ml taken · formula 120")
+        XCTAssertEqual(s[0].summary, "120 ml taken")
         XCTAssertEqual(s[1].entries.map(\.id), dayIDs, "the day, newest first, the wake-up last")
-        XCTAssertEqual(s[1].summary, "240 ml taken · formula 240 · 2 diapers")
+        XCTAssertEqual(s[1].summary, "240 ml taken · 2 diapers")
         XCTAssertEqual(s[1].entries.last?.detail, "6:50 am")
         XCTAssertEqual(s[1].entries.first { $0.id == "sleep-nap2" }?.title, "Nap 2")
         // the day's range: from its midnight to the night's start; last night's sleep is in neither
@@ -174,9 +174,9 @@ import XCTest
         XCTAssertEqual(s.map(\.id), [.earlier, .day])
         XCTAssertEqual(s.map(\.title), ["Earlier tonight", "Yesterday"])
         XCTAssertEqual(s[0].entries.map(\.id), ["sleep-again", "diaper-d3", "sleep-night", "feed-dream"])
-        XCTAssertEqual(s[0].summary, "120 ml taken · formula 120 · 1 diaper")
+        XCTAssertEqual(s[0].summary, "120 ml taken · 1 diaper")
         XCTAssertEqual(s[1].entries.map(\.id), dayIDs)
-        XCTAssertEqual(s[1].summary, "240 ml taken · formula 240 · 2 diapers")
+        XCTAssertEqual(s[1].summary, "240 ml taken · 2 diapers")
         let ids = s.flatMap(\.entries).map(\.id)
         XCTAssertEqual(ids.count, Set(ids).count, "no entry in two sections")
     }
@@ -205,7 +205,7 @@ import XCTest
         XCTAssertEqual(s[0].entries.map(\.id), ["sleep-night"])
         XCTAssertEqual(s[1].title, "Yesterday")
         XCTAssertEqual(s[1].entries.map(\.id), ids, "the whole 10th, its evening too")
-        XCTAssertEqual(s[1].summary, "360 ml taken · formula 360 · 3 diapers")
+        XCTAssertEqual(s[1].summary, "360 ml taken · 3 diapers")
         // with a plan: anchored on its day start
         let p = PlanDTO(rows: [], dayStart: t(6, 50, day: 10), createdAt: t(6, 50, day: 10))
         let withPlan = TodayTimeline.sections(events: ev, plan: p, now: t(2, 14), calendar: cal, baby: baby, account: account)
@@ -219,7 +219,7 @@ import XCTest
         let ev = [bottle("f1", t(7, 40)), milkBottle("x", t(9), milk: "formula", taken: 200, offered: 200, deleted: true), gone, diaper("d1", t(12))]
         let tot = TodayTimeline.Totals(ev)
         XCTAssertEqual(tot.takenMl, 120); XCTAssertEqual(tot.diapers, 1)
-        XCTAssertEqual(build(ev, now: t(13)).last?.summary, "120 ml taken · formula 120 · 1 diaper")
+        XCTAssertEqual(build(ev, now: t(13)).last?.summary, "120 ml taken · 1 diaper")
     }
 
     func testARunningBreastFeedAddsNoMinutes() {
@@ -229,14 +229,12 @@ import XCTest
         XCTAssertNil(TodayTimeline.summary(TodayTimeline.Totals([running])))
     }
 
-    func testABottleWithOnlyOfferedAndOneOfNoKindAreInTheTotalNotSplit() {
+    func testABottleWithOnlyOfferedAndOneOfNoKindAreInTheTotal() {
         let offeredOnly = milkBottle("o", t(9), milk: "breast_milk", taken: nil, offered: 150)
         let noKind = milkBottle("n", t(10), milk: nil, taken: 40, offered: 60)
         let tot = TodayTimeline.Totals([offeredOnly, noKind])
-        XCTAssertEqual(tot.breastMilkMl, 150, "offered, as nothing was taken")
-        XCTAssertEqual(tot.formulaMl, 0)
-        XCTAssertEqual(tot.takenMl, 190, "the bottle of no kind is in the total only")
-        XCTAssertEqual(TodayTimeline.summary(tot), "190 ml taken · breast milk 150")
+        XCTAssertEqual(tot.takenMl, 190, "the offered 150 (nothing taken) and the 40 of no kind")
+        XCTAssertEqual(TodayTimeline.summary(tot), "190 ml taken")
     }
 
     // MARK: Daylight saving
@@ -304,7 +302,7 @@ import XCTest
 
     func testADeletedFeedIsNotCounted() {
         var gone = bottle("f2", t(9)); gone.deletedAt = t(9, 5)
-        XCTAssertEqual(build([bottle("f1", t(7, 40)), gone], now: t(13)).last?.summary, "120 ml taken · formula 120")
+        XCTAssertEqual(build([bottle("f1", t(7, 40)), gone], now: t(13)).last?.summary, "120 ml taken")
     }
 
     func testPastPlanRowsAreNotComingUp() {

@@ -2149,7 +2149,7 @@ final class LullUITests: XCTestCase {
             XCTAssertTrue(day.exists, "the day before the night"); XCTAssertEqual(day.label.uppercased(), dayTitle)
             XCTAssertLessThan(tonight.frame.minY, day.frame.minY, "tonight first")
             let summaries = app.staticTexts.matching(identifier: "timeline.summary").allElementsBoundByIndex.map(\.label)
-            XCTAssertTrue(summaries.contains("210 ml taken · formula 120 · breast milk 90 · breast 15 min · 2 diapers"), "\(summaries)")
+            XCTAssertTrue(summaries.contains("210 ml taken · breast 15 min · 2 diapers"), "\(summaries)")
             XCTAssertFalse(app.descendants(matching: .any)["timeline.heading.comingUp"].exists, "nothing before the morning")
             app.terminate()
         }

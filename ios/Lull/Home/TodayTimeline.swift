@@ -4,7 +4,7 @@ import SwiftUI
 /// - "Coming up": predicted feeds, the next nap and bedtime, soonest first ("~2:40 pm for ~120 ml").
 /// - "Earlier today" ("Earlier tonight" at night), newest first (an ended sleep where it ended): each feed and diaper with who logged it and its note, the sleeps with
 ///   their times and length, the decisions as question → answer, and the wake-up last. A quiet summary on its heading
-///   ("600 ml taken · formula 360 · breast milk 240 · breast 35 min · 2 diapers").
+///   ("600 ml taken · breast 35 min · 2 diapers").
 /// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
 /// "Earlier today" before midnight, "Yesterday" after, with its own summary.
 /// No Now row; an empty section is left out. Plain words only.
@@ -37,7 +37,7 @@ enum TodayTimeline {
         enum ID: String { case comingUp, earlier, day }
         var id: ID
         var title: String
-        /// "600 ml taken · formula 360 · … · 2 diapers" (not on Coming up), nil when there is nothing to add up.
+        /// "600 ml taken · breast 35 min · 2 diapers" (not on Coming up), nil when there is nothing to add up.
         var summary: String?
         var entries: [Entry]
     }
@@ -166,12 +166,10 @@ enum TodayTimeline {
         return calendar.startOfDay(for: nightStart.addingTimeInterval(-6 * 3600))
     }
 
-    /// What a section adds up: the milk taken from bottles (each bottle's takenMl, else its offeredMl), by kind; the time at the breast;
-    /// the diaper changes. Deleted events are left out.
+    /// What a section adds up: the milk taken from bottles (each bottle's takenMl, else its offeredMl), whatever its kind; the time at
+    /// the breast; the diaper changes. Deleted events are left out.
     struct Totals: Equatable {
-        var formulaMl: Double = 0
-        var breastMilkMl: Double = 0
-        /// Every bottle, a bottle of no known kind too.
+        /// Every bottle: formula, breast milk, or of no known kind.
         var takenMl: Double = 0
         /// The breast feeds' time: each side's seconds when logged, else the feed's length (a feed still running is not counted).
         var breastSeconds: Double = 0
@@ -181,9 +179,7 @@ enum TodayTimeline {
             for e in events where !e.deleted {
                 switch e.type {
                 case EventKind.bottle:
-                    let ml = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
-                    takenMl += ml
-                    switch e.text("milk") { case "formula": formulaMl += ml; case "breast_milk": breastMilkMl += ml; default: break }
+                    takenMl += (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
                 case EventKind.breast:
                     if let per = e.payload["sideSeconds"]?.objectValue, !per.isEmpty {
                         breastSeconds += per.values.compactMap(\.doubleValue).reduce(0, +)
@@ -197,16 +193,12 @@ enum TodayTimeline {
         }
     }
 
-    /// "600 ml taken · formula 360 · breast milk 240 · breast 35 min · 2 diapers": what was taken from bottles and of each kind, the time at
-    /// the breast, the diaper changes. Anything that is zero is left out; nil when nothing is left.
+    /// "600 ml taken · breast 35 min · 2 diapers": what was taken from bottles, the time at the breast, the diaper changes. Anything that
+    /// is zero is left out; nil when nothing is left.
     static func summary(_ t: Totals) -> String? {
         func ml(_ v: Double) -> String { String(Int(v.rounded())) }
         var parts: [String] = []
-        if t.takenMl.rounded() > 0 {
-            parts.append("\(ml(t.takenMl)) ml taken")
-            if t.formulaMl.rounded() > 0 { parts.append("formula \(ml(t.formulaMl))") }
-            if t.breastMilkMl.rounded() > 0 { parts.append("breast milk \(ml(t.breastMilkMl))") }
-        }
+        if t.takenMl.rounded() > 0 { parts.append("\(ml(t.takenMl)) ml taken") }
         let minutes = Int((t.breastSeconds / 60).rounded())
         if minutes > 0 { parts.append("breast " + HomeModel.durationText(TimeInterval(minutes * 60))) }
         if t.diapers > 0 { parts.append("\(t.diapers) diaper\(t.diapers == 1 ? "" : "s")") }
