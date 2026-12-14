@@ -19,6 +19,14 @@ export type Step =
   | {
       calls?: MockToolCall[];
       text?: string;
+      /** When called with `stream: true`, emit `text` in these exact SSE chunks. */
+      chunks?: string[];
+      /** Optional reasoning text sent as `delta.reasoning` in stream mode (must never leak). */
+      reasoning?: string;
+      /** Hook awaited before each streamed text chunk index (lets tests disconnect mid-stream). */
+      onChunk?: (index: number) => Promise<void> | void;
+      /** Emits a mid-stream OpenRouter error frame after sending `chunks` / `text`. */
+      streamError?: { code: number; message: string };
       usage?: Partial<MockUsage>;
       /** Runs while the model "thinks": lets a test do something during a slow call. */
       during?: () => Promise<void>;
@@ -41,6 +49,7 @@ export interface ChatCall {
     messages: ChatMessage[];
     tools?: ToolDefinition[];
     reasoning?: { effort: string };
+    stream?: boolean;
   };
   /** The names of the tools offered in this request. */
   tools: string[];
@@ -269,8 +278,110 @@ export function createOpenRouterMock(): OpenRouterMock {
         },
       };
       mock.chats.push({ ...call, response });
+      if (body.stream === true) {
+        const genId = response.id;
+        const modelId = response.model;
+        const textChunks = step.chunks ?? (step.text ? splitForStream(step.text) : []);
+        const encoder = new TextEncoder();
+        const streamBody = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const push = (frame: string) => {
+              try {
+                controller.enqueue(encoder.encode(frame));
+              } catch {
+                // Stream cancelled.
+              }
+            };
+            push(": OPENROUTER PROCESSING\n\n");
+            if (step.reasoning) {
+              push(
+                `data: ${JSON.stringify({
+                  id: genId,
+                  model: modelId,
+                  choices: [{ delta: { role: "assistant", reasoning: step.reasoning } }],
+                })}\n\n`,
+              );
+            }
+            for (let i = 0; i < textChunks.length; i += 1) {
+              if (step.onChunk) await step.onChunk(i);
+              push(
+                `data: ${JSON.stringify({
+                  id: genId,
+                  model: modelId,
+                  choices: [{ delta: { role: "assistant", content: textChunks[i] } }],
+                })}\n\n`,
+              );
+            }
+            if (step.streamError) {
+              push(`data: ${JSON.stringify({ error: step.streamError })}\n\n`);
+              try {
+                controller.close();
+              } catch {
+                // Already closed.
+              }
+              return;
+            }
+            for (const [index, tc] of toolCalls.entries()) {
+              const argChunks = splitForStream(tc.function.arguments);
+              for (const [partIdx, argPart] of argChunks.entries()) {
+                push(
+                  `data: ${JSON.stringify({
+                    id: genId,
+                    model: modelId,
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            {
+                              index,
+                              ...(partIdx === 0
+                                ? {
+                                    id: tc.id,
+                                    type: "function",
+                                    function: { name: tc.function.name, arguments: argPart },
+                                  }
+                                : { function: { arguments: argPart } }),
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  })}\n\n`,
+                );
+              }
+            }
+            push(
+              `data: ${JSON.stringify({
+                id: genId,
+                model: modelId,
+                choices: [{ delta: {}, finish_reason: response.choices[0]!.finish_reason }],
+                usage: response.usage,
+              })}\n\n`,
+            );
+            push("data: [DONE]\n\n");
+            try {
+              controller.close();
+            } catch {
+              // Already closed.
+            }
+          },
+        });
+        return new Response(streamBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        });
+      }
       return jsonResponse(response);
     },
   };
   return mock;
+}
+
+function splitForStream(text: string): string[] {
+  if (text.length <= 12) return [text];
+  const parts: string[] = [];
+  for (let i = 0; i < text.length; i += 12) {
+    parts.push(text.slice(i, i + 12));
+  }
+  return parts;
 }

@@ -321,4 +321,179 @@ describe("the OpenRouter client", () => {
     // The model list is public: no key is sent.
     expect(new Headers(seen[0]!.init.headers).get("authorization")).toBeNull();
   });
+
+  describe("streaming chat completions", () => {
+    const sseResponse = (chunks: (string | Uint8Array)[], status = 200) => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(typeof chunk === "string" ? encoder.encode(chunk) : chunk);
+          }
+          controller.close();
+        },
+      });
+      return new Response(body, {
+        status,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+    };
+
+    it("streams content deltas, ignores reasoning and comments, and assembles usage", async () => {
+      const deltas: string[] = [];
+      const euro = new TextEncoder().encode("€");
+      const { openrouter, seen } = client(() =>
+        sseResponse([
+          ": OPENROUTER PROCESSING\n\n",
+          'data: {"id":"gen-s1","model":"a/b","choices":[{"delta":{"role":"assistant","reasoning":"secret thought"}}]}\n\n',
+          'data: {"id":"gen-s1","model":"a/b","choices":[{"delta":{"content":"Next "}}]}\n\n',
+          // Split both an SSE line and a multi-byte UTF-8 character across chunks.
+          new Uint8Array([
+            ...new TextEncoder().encode('data: {"choices":[{"delta":{"content":"nap '),
+            euro[0]!,
+          ]),
+          new Uint8Array([
+            euro[1]!,
+            euro[2]!,
+            ...new TextEncoder().encode(' soon."}}]}\n\n'),
+          ]),
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":8,"cost":0.002,"completion_tokens_details":{"reasoning_tokens":3}}}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      );
+
+      const result = await openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        { stream: { onTextDelta: (text) => deltas.push(text) } },
+      );
+
+      expect(JSON.parse(String(seen[0]!.init.body))).toMatchObject({
+        model: "a/b",
+        stream: true,
+      });
+      expect(deltas).toEqual(["Next ", "nap € soon."]);
+      expect(result).toEqual({
+        id: "gen-s1",
+        model: "a/b",
+        message: { role: "assistant", content: "Next nap € soon." },
+        finishReason: "stop",
+        usage: { promptTokens: 20, completionTokens: 8, reasoningTokens: 3, costUsd: 0.002 },
+      });
+    });
+
+    it("reassembles streamed tool_calls and fires onToolCallStart once", async () => {
+      const deltas: string[] = [];
+      let toolStarts = 0;
+      const toolDeltas: { index: number; name?: string; argumentsDelta?: string }[] = [];
+      const { openrouter } = client(() =>
+        sseResponse([
+          'data: {"id":"gen-t1","model":"a/b","choices":[{"delta":{"content":"Let me check."}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"sleep\\"}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      );
+
+      const result = await openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        {
+          stream: {
+            onTextDelta: (text) => deltas.push(text),
+            onToolCallStart: () => {
+              toolStarts += 1;
+            },
+            onToolCallDelta: (d) => toolDeltas.push(d),
+          },
+        },
+      );
+
+      expect(deltas).toEqual(["Let me check."]);
+      expect(toolStarts).toBe(1);
+      expect(toolDeltas).toEqual([
+        { index: 0, name: "log_event", argumentsDelta: '{"type":' },
+        { index: 0, name: "log_event", argumentsDelta: '"sleep"}' },
+      ]);
+      expect(result.message).toEqual({
+        role: "assistant",
+        content: "Let me check.",
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "log_event", arguments: '{"type":"sleep"}' },
+          },
+        ],
+      });
+      expect(result.finishReason).toBe("tool_calls");
+    });
+
+    it("turns a mid-stream error frame into an OpenRouterError without leaking the key", async () => {
+      const { openrouter } = client(() =>
+        sseResponse([
+          'data: {"id":"gen-e1","model":"a/b","choices":[{"delta":{"content":"Hi "}}]}\n\n',
+          `data: {"error":{"code":502,"message":"upstream failed for ${KEY}"}}\n\n`,
+        ]),
+      );
+
+      const error = await failure(
+        openrouter.chat(
+          KEY,
+          { model: "a/b", messages: [] },
+          { stream: { onTextDelta: () => undefined } },
+        ),
+      );
+      expect(error.kind).toBe("unavailable");
+      expect(error.message).toContain("[key]");
+      expect(error.message).not.toContain(KEY);
+    });
+
+    it("treats an empty stream as unavailable and honors cancellation mid-stream", async () => {
+      const empty = client(() => sseResponse([": keepalive\n\n", "data: [DONE]\n\n"]));
+      expect(
+        (
+          await failure(
+            empty.openrouter.chat(
+              KEY,
+              { model: "a/b", messages: [] },
+              { stream: { onTextDelta: () => undefined } },
+            ),
+          )
+        ).kind,
+      ).toBe("unavailable");
+
+      const controller = new AbortController();
+      const stalled = client(() => {
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(
+              new TextEncoder().encode(
+                'data: {"id":"g","choices":[{"delta":{"content":"Hi"}}]}\n\n',
+              ),
+            );
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      });
+      const err = await failure(
+        stalled.openrouter.chat(
+          KEY,
+          { model: "a/b", messages: [] },
+          {
+            timeoutMs: 2_000,
+            signal: controller.signal,
+            stream: {
+              onTextDelta: () => controller.abort(),
+            },
+          },
+        ),
+      );
+      expect(err.kind).toBe("cancelled");
+    });
+  });
 });

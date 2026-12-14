@@ -1,0 +1,238 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  acceptsEventStream,
+  createStreamTextGate,
+  encodeSseEvent,
+  formatSseFrame,
+  JsonStringFieldExtractor,
+  SSE_HEADERS,
+} from "./stream";
+
+describe("SSE encoder", () => {
+  it("encodes every ChatStreamEvent variant with event and JSON data lines", () => {
+    expect(encodeSseEvent({ type: "delta", text: "Next nap is at 2:30." })).toBe(
+      'event: delta\ndata: {"text":"Next nap is at 2:30."}\n\n',
+    );
+    expect(encodeSseEvent({ type: "work", text: "Lull updated the plan" })).toBe(
+      'event: work\ndata: {"text":"Lull updated the plan"}\n\n',
+    );
+    expect(encodeSseEvent({ type: "reset" })).toBe("event: reset\ndata: {}\n\n");
+    expect(
+      encodeSseEvent({
+        type: "done",
+        turn: { messages: [], update: { plan: null } },
+      }),
+    ).toBe('event: done\ndata: {"turn":{"messages":[],"update":{"plan":null}}}\n\n');
+    expect(
+      encodeSseEvent({ type: "error", code: "internal", message: "Something went wrong." }),
+    ).toBe('event: error\ndata: {"code":"internal","message":"Something went wrong."}\n\n');
+  });
+
+  it("keeps newlines, quotes and unicode inside a single valid JSON data line", () => {
+    const encoded = encodeSseEvent({ type: "delta", text: 'Line 1\n"Line 2" — Milo’s nap' });
+    const lines = encoded.trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe("event: delta");
+    expect(lines[1]!.startsWith("data: ")).toBe(true);
+    expect(JSON.parse(lines[1]!.slice("data: ".length))).toEqual({
+      text: 'Line 1\n"Line 2" — Milo’s nap',
+    });
+  });
+
+  it("strips control line breaks from event names in formatSseFrame", () => {
+    expect(formatSseFrame("delta\r\ninjected", { text: "ok" })).toBe(
+      'event: deltainjected\ndata: {"text":"ok"}\n\n',
+    );
+  });
+
+  it("exposes no-cache, no-transform SSE headers", () => {
+    expect(SSE_HEADERS["content-type"]).toBe("text/event-stream; charset=utf-8");
+    expect(SSE_HEADERS["cache-control"]).toContain("no-cache");
+    expect(SSE_HEADERS["cache-control"]).toContain("no-transform");
+  });
+});
+
+describe("acceptsEventStream", () => {
+  const req = (accept?: string) =>
+    new Request("http://lull.test/api/chat", {
+      method: "POST",
+      headers: accept === undefined ? {} : { accept },
+    });
+
+  it("matches text/event-stream with positive quality", () => {
+    expect(acceptsEventStream(req("text/event-stream"))).toBe(true);
+    expect(acceptsEventStream(req("TEXT/EVENT-STREAM; charset=utf-8"))).toBe(true);
+    expect(acceptsEventStream(req("text/event-stream, application/json;q=0.9"))).toBe(true);
+    expect(acceptsEventStream(req("application/json;q=0.8, text/event-stream;q=0.5"))).toBe(true);
+  });
+
+  it("rejects missing, json, wildcard, or q=0 Accept headers", () => {
+    expect(acceptsEventStream(req())).toBe(false);
+    expect(acceptsEventStream(req("application/json"))).toBe(false);
+    expect(acceptsEventStream(req("*/*"))).toBe(false);
+    expect(acceptsEventStream(req("text/event-stream;q=0"))).toBe(false);
+    expect(acceptsEventStream(req("text/event-stream;q=0.000"))).toBe(false);
+  });
+});
+
+describe("StreamTextGate (leak-safe release)", () => {
+  const collect = (gate: ReturnType<typeof createStreamTextGate>, chunks: string[]) => {
+    const out = [];
+    for (const chunk of chunks) out.push(...gate.push(chunk));
+    out.push(...gate.flush());
+    return out;
+  };
+
+  it("holds back incomplete trailing tokens and releases clean words incrementally", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    expect(gate.push("Milo's")).toEqual([]);
+    expect(gate.push(" next")).toEqual([{ type: "delta", text: "Milo's " }]);
+    expect(gate.push(" nap is at 2:30.")).toEqual([{ type: "delta", text: "next nap is at " }]);
+    expect(gate.flush()).toEqual([{ type: "delta", text: "2:30." }]);
+    expect(gate.emittedText).toBe("Milo's next nap is at 2:30.");
+  });
+
+  it("strips leading whitespace before the first word so dots stay until real text arrives", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    expect(gate.push("  \n\t ")).toEqual([]);
+    expect(gate.hasEmitted).toBe(false);
+    expect(gate.push("  Logged ")).toEqual([{ type: "delta", text: "Logged " }]);
+    expect(gate.push("it.  ")).toEqual([{ type: "delta", text: "it.  " }]);
+    expect(gate.flush()).toEqual([]);
+    expect(gate.emittedText.trim()).toBe("Logged it.");
+  });
+
+  it("never streams any part of a UUID split across chunks and resets prior clean text", () => {
+    const uuid = "550e8400-e29b-41d4-a716-446655440000";
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, [
+      "Logged nap ",
+      "550e8400",
+      "-e29b-",
+      "41d4-a716-",
+      "446655440000.",
+      " Next nap is at 3:00.",
+    ]);
+
+    const deltas = events.filter((e) => e.type === "delta").map((e) => e.text);
+    expect(deltas.join("")).not.toContain("550e8400");
+    expect(deltas.join("")).not.toContain(uuid);
+    expect(events).toContainEqual({ type: "reset" });
+    expect(gate.isBlocked).toBe(true);
+    expect(gate.hasEmitted).toBe(false);
+  });
+
+  it("never streams an internal camelCase field split across chunks", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["Checked ", "sleep", "Event", "Id", " for today."]);
+
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).not.toContain("sleep");
+    expect(streamed).not.toContain("EventId");
+    expect(events).toEqual([{ type: "delta", text: "Checked " }, { type: "reset" }]);
+  });
+
+  it("never streams a known snake_case key split across chunks", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["Next step: ", "putting", "_down", " soon."]);
+
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).not.toContain("putting_down");
+    expect(events).toEqual([{ type: "delta", text: "Next step: " }, { type: "reset" }]);
+  });
+
+  it("never streams an OpenRouter key or secret token", () => {
+    const secret = "sk-or-v1-abc123def456ghi789jkl012";
+    const gate = createStreamTextGate({ babyName: "Milo", secretKey: secret });
+    const events = collect(gate, ["Key ", "sk-or-v1-", "abc123def456", "ghi789jkl012."]);
+
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).not.toContain("sk-or");
+    expect(streamed).not.toContain("abc123");
+    expect(events).toEqual([{ type: "delta", text: "Key " }, { type: "reset" }]);
+  });
+
+  it("never streams a raw <name> placeholder", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["Soon ", "<na", "me>", " will nap."]);
+
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).not.toContain("<name>");
+    expect(events).toEqual([{ type: "delta", text: "Soon " }, { type: "reset" }]);
+  });
+
+  it("blocks unsafe advice and resets any prefix", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["Try putting ", "Milo ", "on his ", "tummy ", "to sleep."]);
+
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).not.toContain("tummy");
+    expect(events.at(-1)).toEqual({ type: "reset" });
+    expect(gate.isBlocked).toBe(true);
+  });
+
+  it("does not emit reset when nothing was emitted before a leak", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["550e8400-e29b-41d4-a716-446655440000"]);
+    expect(events).toEqual([]);
+    expect(gate.isBlocked).toBe(true);
+  });
+
+  it("allows ordinary URLs and emails just like findInternalLeak", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["See https://lull.family/sleepId for details."]);
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).toBe("See https://lull.family/sleepId for details.");
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+  });
+
+  it("reset() clears blocked and buffered state so a retry step can stream cleanly", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    collect(gate, ["Bad sleepId here."]);
+    expect(gate.isBlocked).toBe(true);
+    expect(gate.reset()).toEqual([]);
+    expect(gate.isBlocked).toBe(false);
+
+    const retry = collect(gate, ["Clean ", "reply."]);
+    expect(retry).toEqual([
+      { type: "delta", text: "Clean " },
+      { type: "delta", text: "reply." },
+    ]);
+  });
+});
+
+describe("JsonStringFieldExtractor", () => {
+  it("streams a JSON string field across arbitrary chunk boundaries and escapes", () => {
+    const extractor = new JsonStringFieldExtractor("text");
+    const chunks = [
+      '{"other": {"text": "nested"}, "te',
+      'xt": "Logged.\\nNext nap ',
+      'is \\"around\\" 2:30 ',
+      '\\u2014 Milo\\u2019s ready."}',
+    ];
+    let out = "";
+    for (const chunk of chunks) {
+      out += extractor.push(chunk);
+    }
+    expect(out).toBe('Logged.\nNext nap is "around" 2:30 — Milo’s ready.');
+  });
+});

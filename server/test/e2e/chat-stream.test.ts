@@ -1,0 +1,534 @@
+/**
+ * Streaming chat (`POST /api/chat` with `Accept: text/event-stream`):
+ * deltas, work lines, reset on tool calls / retries, leak gating, authoritative `done`
+ * matching non-streaming `POST /api/chat`, and client disconnect still completing and saving.
+ */
+import { eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { event as eventTable } from "@/lib/db/schema";
+import { WORK_TEXT } from "@/lib/chat/store";
+import { CHAT_FAILED_TEXT } from "@/lib/planner/turn";
+
+import { rawRequest, request, setupApi } from "../harness";
+import { calls, tool } from "../openrouter-mock";
+import { at, plan, reply, row, utc } from "../planner-helpers";
+
+interface ParsedSseEvent {
+  event: string;
+  data: any;
+}
+
+function parseSse(raw: string): ParsedSseEvent[] {
+  const frames = raw.split(/\r?\n\r?\n/).filter((chunk) => chunk.trim().length > 0);
+  const out: ParsedSseEvent[] = [];
+  for (const frame of frames) {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith(":")) continue;
+      if (line.startsWith("event:")) event = line.slice("event:".length).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice("data:".length).trimStart());
+    }
+    if (dataLines.length > 0) {
+      out.push({ event, data: JSON.parse(dataLines.join("\n")) });
+    }
+  }
+  return out;
+}
+
+async function readAllSse(response: Response): Promise<ParsedSseEvent[]> {
+  return parseSse(await response.text());
+}
+
+/** Strips generated UUIDs so a streamed `done.turn` can be compared directly against JSON. */
+function normalizeTurn(turn: any) {
+  return {
+    messages: turn.messages.map((m: any) => ({
+      kind: m.kind,
+      text: m.text,
+      createdAt: m.createdAt,
+      ...(m.safety ? { safety: m.safety } : {}),
+      ...(m.undo
+        ? {
+            undo:
+              m.undo.op === "delete"
+                ? { op: "delete", hasEventId: typeof m.undo.eventId === "string" }
+                : m.undo,
+          }
+        : {}),
+    })),
+    update: {
+      ...turn.update,
+      plan: turn.update?.plan ? { ...turn.update.plan, id: "<plan-id>" } : turn.update?.plan,
+    },
+    ...(turn.events
+      ? {
+          events: turn.events.map((ev: any) => ({
+            type: ev.type,
+            startAt: ev.startAt,
+            endAt: ev.endAt,
+            payload: ev.payload,
+            source: ev.source,
+          })),
+        }
+      : {}),
+  };
+}
+
+describe("POST /api/chat streaming (SSE)", () => {
+  const ctx = setupApi();
+
+  it("leaves POST /api/chat without Accept: text/event-stream unchanged (non-streaming JSON)", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+    ctx.openrouter.script({ text: "Milo's next nap is around 4:15." });
+
+    const res = await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "When is the next nap?" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.body.messages.map((m: any) => ({ kind: m.kind, text: m.text }))).toEqual([
+      { kind: "model", text: "Milo's next nap is around 4:15." },
+    ]);
+    expect(ctx.openrouter.chats[0]!.body.stream).toBeUndefined();
+  });
+
+  it("streams deltas (never reasoning) and emits done equal to the non-streaming turn", async () => {
+    // Run the exact same scenario in two separate families: one JSON, one SSE.
+    const jsonSession = await ctx.signInReady({ sub: "apple-json" });
+    const sseSession = await ctx.signInReady({ sub: "apple-sse" });
+    ctx.setNow(utc("15:30"));
+
+    const replyText = "Milo's next nap should be around 4:15. Watch for cues from 4:00.";
+    ctx.openrouter.script({ text: replyText });
+    const plain = await request("POST", "/api/chat", {
+      token: jsonSession.token,
+      body: { text: "When is the next nap?" },
+    });
+
+    ctx.openrouter.script({
+      text: replyText,
+      reasoning: "Internal chain of thought with sleepId 550e8400-e29b-41d4-a716-446655440000.",
+      chunks: ["Milo's ", "next nap ", "should be around 4:15. ", "Watch for cues from 4:00."],
+    });
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: sseSession.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "When is the next nap?" },
+    });
+
+    expect(raw.status).toBe(200);
+    expect(raw.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+
+    const events = await readAllSse(raw);
+    expect(ctx.openrouter.chats[1]!.body.stream).toBe(true);
+    const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join("")).toBe(replyText);
+    expect(deltas.join("")).not.toContain("chain of thought");
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+
+    const done = events.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(normalizeTurn(done.data.turn)).toEqual(normalizeTurn(plain.body));
+  });
+
+  it("emits reset when streamed preamble text is followed by a tool call, then streams work + final reply", async () => {
+    const jsonSession = await ctx.signInReady({ sub: "apple-tool-json" });
+    const sseSession = await ctx.signInReady({ sub: "apple-tool-sse" });
+    ctx.setNow(utc("15:30"));
+
+    const napCall = tool("log_event", {
+      type: "sleep",
+      startAt: at("14:10"),
+      endAt: at("15:05"),
+      payload: { location: "stroller" },
+    });
+    const planCall = plan([
+      row(
+        "nap-4",
+        "nap",
+        at("16:40"),
+        at("16:55"),
+        at("17:10"),
+        "About 110 min after the stroller nap.",
+      ),
+    ]);
+    const finalReply = "Logged the stroller nap. Milo's next nap is around 4:55.";
+
+    // Non-streaming baseline
+    ctx.openrouter.script(
+      calls(napCall),
+      { calls: [planCall] },
+      { text: finalReply },
+    );
+    const baseline = await request("POST", "/api/chat", {
+      token: jsonSession.token,
+      body: { text: "he napped in the stroller from 2:10 to 3:05" },
+    });
+
+    // Streaming: model starts talking ("Let me log that for you. "), then calls log_event!
+    ctx.openrouter.script(
+      {
+        text: "Let me log that for you. ",
+        chunks: ["Let me ", "log that ", "for you. "],
+        calls: [napCall],
+      },
+      { calls: [planCall] },
+      {
+        text: finalReply,
+        chunks: ["Logged the stroller nap. ", "Milo's next nap is around 4:55."],
+      },
+    );
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: sseSession.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "he napped in the stroller from 2:10 to 3:05" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    const names = events.map((e) => e.event);
+
+    // Saw preamble delta, then reset before tool work, then work, then final deltas, then done.
+    const firstReset = names.indexOf("reset");
+    const workIdx = names.indexOf("work");
+    const doneIdx = names.indexOf("done");
+    expect(firstReset).toBeGreaterThan(0);
+    expect(names.slice(0, firstReset)).toContain("delta");
+    expect(workIdx).toBeGreaterThan(firstReset);
+    expect(events[workIdx]!.data).toEqual({ text: WORK_TEXT });
+    expect(doneIdx).toBe(events.length - 1);
+
+    const finalDeltas = events
+      .slice(firstReset + 1)
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text);
+    expect(finalDeltas.join("")).toBe(finalReply);
+
+    const doneTurn = events[doneIdx]!.data.turn;
+    expect(normalizeTurn(doneTurn)).toEqual(normalizeTurn(baseline.body));
+    expect(doneTurn.update.plan.logRev).toBeGreaterThanOrEqual(doneTurn.events[0].rev);
+  });
+
+  it("streams text from the reply tool alongside update_plan", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    ctx.openrouter.script({
+      calls: [
+        plan([row("nap-4", "nap", at("16:40"), at("16:55"), at("17:10"), "Mid-afternoon nap.")]),
+        reply("Updated. Milo's next nap is around 4:55."),
+      ],
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "Can you refresh the plan?" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    const deltas = events.filter((e) => e.event === "delta").map((e) => e.data.text);
+    expect(deltas.join("")).toBe("Updated. Milo's next nap is around 4:55.");
+    expect(events).toContainEqual({ event: "work", data: { text: WORK_TEXT } });
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.messages.at(-1).text).toBe(
+      "Updated. Milo's next nap is around 4:55.",
+    );
+  });
+
+  it("never streams leaked ids or keys, resets prefix, and streams the clean retry", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    const leakedUuid = "550e8400-e29b-41d4-a716-446655440000";
+    ctx.openrouter.script(
+      {
+        text: `Logged sleep ${leakedUuid} with sleepId ok.`,
+        chunks: ["Logged sleep ", "550e8400", "-e29b-41d4-", "a716-446655440000", " with sleepId ok."],
+      },
+      {
+        text: "Logged the nap. Next nap is around 4:15.",
+        chunks: ["Logged the nap. ", "Next nap is around 4:15."],
+      },
+    );
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "Log his nap please" },
+    });
+
+    const events = await readAllSse(raw);
+    const allDeltas = events
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text)
+      .join("");
+    expect(allDeltas).not.toContain("550e8400");
+    expect(allDeltas).not.toContain(leakedUuid);
+    expect(allDeltas).not.toContain("sleepId");
+
+    const resetIdx = events.findIndex((e) => e.event === "reset");
+    expect(resetIdx).toBeGreaterThan(0);
+    const afterReset = events
+      .slice(resetIdx + 1)
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text)
+      .join("");
+    expect(afterReset).toBe("Logged the nap. Next nap is around 4:15.");
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.messages.at(-1).text).toBe(
+      "Logged the nap. Next nap is around 4:15.",
+    );
+  });
+
+  it("blocks unsafe advice from streaming, resets any prefix, and emits safe replacement in done", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    ctx.openrouter.script({
+      text: "Try putting Milo on his tummy to sleep.",
+      chunks: ["Try putting ", "Milo ", "on his ", "tummy ", "to sleep."],
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "How should I put him down?" },
+    });
+
+    const events = await readAllSse(raw);
+    const allDeltas = events
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text)
+      .join("");
+    expect(allDeltas).not.toContain("tummy");
+    expect(events.some((e) => e.event === "reset")).toBe(true);
+    const done = events.at(-1)!;
+    expect(done.event).toBe("done");
+    expect(done.data.turn.messages.at(-1).text).not.toContain("tummy");
+  });
+
+  it("still completes and saves the turn when the client disconnects mid-stream", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+    let firstChunkSent!: () => void;
+    const firstChunkReady = new Promise<void>((resolve) => {
+      firstChunkSent = resolve;
+    });
+
+    ctx.openrouter.script(
+      calls(
+        tool("log_event", {
+          type: "sleep",
+          startAt: at("14:10"),
+          endAt: at("15:05"),
+          payload: { location: "crib" },
+        }),
+      ),
+      {
+        text: "Saved the crib nap. Next nap around 4:55.",
+        chunks: ["Saved the crib nap. ", "Next nap around 4:55."],
+        onChunk: async (index) => {
+          if (index === 0) firstChunkSent();
+          if (index === 1) await secondChunkGate;
+        },
+      },
+    );
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "He napped in the crib 2:10 to 3:05" },
+    });
+    expect(raw.status).toBe(200);
+
+    const reader = raw.body!.getReader();
+    const decoder = new TextDecoder();
+    await firstChunkReady;
+    const firstRead = await reader.read();
+    expect(firstRead.done).toBe(false);
+    expect(decoder.decode(firstRead.value)).toContain("event: delta");
+
+    // Client disconnects mid-stream.
+    await reader.cancel();
+    // Let OpenRouter finish streaming the rest of the turn.
+    releaseSecondChunk();
+
+    // Wait briefly for the detached turn to commit to PGlite.
+    let savedMessages: any[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const chatRes = await request("GET", "/api/chat", { token: session.token });
+      savedMessages = chatRes.body;
+      if (savedMessages.some((m) => m.kind === "model")) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(savedMessages.map((m) => m.kind)).toEqual(["parent", "receipt", "model"]);
+    expect(savedMessages[2].text).toBe("Saved the crib nap. Next nap around 4:55.");
+    const sleeps = await ctx.db.select().from(eventTable).where(eq(eventTable.type, "sleep"));
+    expect(sleeps).toHaveLength(1);
+    expect(sleeps[0]!.payload).toEqual({ location: "crib" });
+  });
+
+  it("returns standard HTTP JSON errors before opening the stream for 401, 400, 409 no_key, and 404 baby_not_found", async () => {
+    const unauth = await rawRequest("POST", "/api/chat", {
+      headers: { accept: "text/event-stream" },
+      body: { text: "hi" },
+    });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("content-type")).toContain("application/json");
+
+    const noKeySession = await ctx.signInReady({ key: false });
+    const noKey = await rawRequest("POST", "/api/chat", {
+      token: noKeySession.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "hi" },
+    });
+    expect(noKey.status).toBe(409);
+    expect((await noKey.json()).error.code).toBe("no_key");
+
+    const missingBaby = await rawRequest("POST", "/api/chat", {
+      token: noKeySession.token,
+      headers: {
+        accept: "text/event-stream",
+        "x-lull-baby": "00000000-0000-0000-0000-000000000000",
+      },
+      body: { text: "hi" },
+    });
+    expect(missingBaby.status).toBe(404);
+    expect((await missingBaby.json()).error.code).toBe("baby_not_found");
+  });
+
+  it("handles OpenRouter failure gracefully and emits done with the server failure message", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+    ctx.openrouter.script({ fail: 503, message: "service unavailable" });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "How is today looking?" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events.map((e) => e.event)).toEqual(["done"]);
+    expect(events[0]!.data.turn.messages).toMatchObject([
+      { kind: "model", text: CHAT_FAILED_TEXT },
+    ]);
+  });
+
+  it("emits reset and done when OpenRouter fails mid-stream after sending partial text", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+    ctx.openrouter.script({
+      text: "Starting to answer ",
+      chunks: ["Starting to answer "],
+      streamError: { code: 502, message: "provider dropped" },
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "How is today looking?" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events.map((e) => e.event)).toEqual(["delta", "reset", "done"]);
+    expect(events[2]!.data.turn.messages).toMatchObject([
+      { kind: "model", text: CHAT_FAILED_TEXT },
+    ]);
+  });
+
+  it("enforces X-Lull-Baby scoping and multi-baby 409 app_update_required on streamed chat", async () => {
+    const session = await ctx.signInReady();
+    const second = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "Mia", pronoun: "she", birthDate: "2026-10-01", feedingTypes: ["breast"] },
+    });
+    expect(second.status).toBe(201);
+    const miaId = second.body.baby.id;
+
+    // Header-less write with 2 babies is refused before opening SSE.
+    const refused = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "When is her nap?" },
+    });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.code).toBe("app_update_required");
+
+    // With X-Lull-Baby, streams and saves only to Mia's thread.
+    ctx.setNow(utc("15:30"));
+    ctx.openrouter.script({
+      text: "Mia's next nap is around 4:00.",
+      chunks: ["Mia's ", "next nap is around 4:00."],
+    });
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream", "x-lull-baby": miaId },
+      body: { text: "When is Mia's nap?" },
+    });
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.messages[0].text).toBe("Mia's next nap is around 4:00.");
+
+    const miaChat = await request("GET", "/api/chat", {
+      token: session.token,
+      headers: { "x-lull-baby": miaId },
+    });
+    const miloChat = await request("GET", "/api/chat", {
+      token: session.token,
+      headers: { "x-lull-baby": session.baby.id },
+    });
+    expect(miaChat.body.map((m: any) => m.kind)).toEqual(["parent", "model"]);
+    expect(miloChat.body).toEqual([]);
+  });
+
+  it("emits an SSE error event if an unexpected failure happens after the stream starts", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+    ctx.useDeps({
+      openrouter: {
+        ...ctx.openrouter,
+        chat: async () => {
+          throw new Error("unexpected boom");
+        },
+        keyInfo: async () => ({ label: null, limitRemainingUsd: null, isFreeTier: false }),
+        creditsLeftUsd: async () => null,
+        models: async () => [],
+      },
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "Hello" },
+    });
+
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events).toEqual([
+      {
+        event: "error",
+        data: { code: "internal", message: "Something went wrong." },
+      },
+    ]);
+  });
+});
