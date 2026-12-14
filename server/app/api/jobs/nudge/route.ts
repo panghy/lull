@@ -9,10 +9,10 @@ const bodySchema = z.object({ nudgeId: z.uuid(), babyId: z.uuid().optional() });
 
 /**
  * Seconds Vercel lets this route run. A hard-limit job waits for a re-plan, which the planner
- * bounds at 30 seconds of model time; without this a project with a shorter default would
+ * bounds at 90 seconds total (20 s idle cap); without this a project with a shorter default would
  * stop the job before it has pushed.
  */
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /**
  * QStash calls this at a nudge's time, with `{ "nudgeId": "…" }`. There is no device token:

@@ -8,10 +8,10 @@ import { changedEvents, planAfterEventChange } from "@/lib/planner";
 import { eventJson } from "@/lib/serialize";
 
 /**
- * A re-plan waits for the model, up to 30 s (lib/llm/openrouter.ts). After the answer the
- * function may stay up for the call at the end of the debounce window: 20 s and one more call.
+ * A re-plan waits for the streamed model call, up to 90 s total (20 s idle cap; see
+ * lib/llm/openrouter.ts), leaving margin for debounce follow-up and deferred tasks.
  */
-export const maxDuration = 90;
+export const maxDuration = 120;
 
 /** The most events one push may hold. */
 const MAX_EVENTS_PER_PUSH = 500;

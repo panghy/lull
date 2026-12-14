@@ -38,6 +38,7 @@ import { cachedModel, defaultModel } from "../llm/models";
 import {
   CHAT_TIMEOUT_MS,
   OpenRouterError,
+  STREAM_IDLE_TIMEOUT_MS,
   type ChatMessage,
   type ChatRequest,
   type OpenRouterErrorKind,
@@ -244,6 +245,8 @@ export interface TurnResult {
   failure?: OpenRouterErrorKind;
   /** True when the turn was cancelled because a trigger event was deleted before commit. */
   cancelled?: boolean;
+  /** Elapsed wall-clock time of this turn in milliseconds. */
+  durationMs: number;
   /** The plan saved in this turn, if any. */
   plan: SavedPlan | null;
   planOutcome: PlanStatus | "unchanged";
@@ -372,6 +375,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     reached,
     ...(failure ? { failure: failure.kind } : {}),
     cancelled: true,
+    durationMs: performance.now() - startedAt,
     plan: null,
     planOutcome: "unchanged",
     superseded: false,
@@ -459,7 +463,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     const remaining = CHAT_TIMEOUT_MS - (performance.now() - startedAt);
     if (remaining < 500) {
-      failure = new OpenRouterError("timeout", "the turn ran out of time");
+      failure = new OpenRouterError("timeout", "the turn ran out of time", undefined, "total_timeout");
+      console.warn("openrouter turn budget exhausted before next step", {
+        purpose: CALL_PURPOSE[input.purpose],
+        model,
+        reason: "total_timeout",
+        elapsedMs: Math.round(performance.now() - startedAt),
+      });
       break;
     }
     const callStarted = performance.now();
@@ -480,6 +490,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         { ...request, messages },
         {
           timeoutMs: remaining,
+          idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS,
           signal: input.signal,
           ...(gate
             ? {
@@ -509,14 +520,24 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     } catch (error) {
       if (!(error instanceof OpenRouterError)) throw error;
       if (gate) emitGate(gate.reset());
+      const failedLatencyMs = performance.now() - callStarted;
+      if (error.kind === "timeout" || error.kind === "unavailable") {
+        console.warn("openrouter call failed", {
+          purpose: record.purpose,
+          model: record.model,
+          kind: error.kind,
+          reason: error.reason ?? null,
+          latencyMs: Math.round(failedLatencyMs),
+        });
+      }
       await logCall(db, {
         ...record,
         usage: null,
-        latencyMs: performance.now() - callStarted,
+        latencyMs: failedLatencyMs,
         outcome: error.kind,
         generationId: null,
         toolCalls: [],
-        validation: null,
+        validation: error.reason ?? null,
       });
       if (error.kind === "cancelled") {
         cancelled = true;
@@ -1143,6 +1164,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   return {
     reached: failure === undefined,
     ...(failure ? { failure: failure.kind } : {}),
+    durationMs: performance.now() - startedAt,
     plan,
     planOutcome: saved.superseded ? "unchanged" : planStatus,
     superseded: saved.superseded,

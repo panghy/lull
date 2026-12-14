@@ -9,7 +9,7 @@ import { family as familyTable } from "../db/schema";
 import { getDeps } from "../deps";
 import { logCall } from "../llm/calls";
 import { defaultModel } from "../llm/models";
-import { OpenRouterError } from "../llm/openrouter";
+import { COMPACT_TIMEOUT_MS, OpenRouterError, STREAM_IDLE_TIMEOUT_MS } from "../llm/openrouter";
 import { COMPACT_PROMPT } from "../planner/prompt";
 import { readState, saveSummary } from "../planner/state";
 import { openFamilyKey } from "../settings";
@@ -34,6 +34,8 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
   const baby = await findBabyById(db, familyId, babyId);
   if (!baby) return false;
   const state = await readState(db, baby.id);
+  // Skip compaction while a re-plan is waiting so the re-plan gets the route budget.
+  if (state?.pendingSince) return false;
   const turns = splitTurns(await rowsAfter(db, baby.id, state?.summaryThroughSeq ?? 0));
   if (turns.length <= VERBATIM_TURNS + COMPACT_SLACK_TURNS) return false;
   const key = openFamilyKey(family);
@@ -59,18 +61,22 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
   };
   const started = performance.now();
   try {
-    const result = await openrouter.chat(key, {
-      model,
-      messages: [
-        { role: "system", content: COMPACT_PROMPT },
-        {
-          role: "user",
-          content:
-            (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
-            `Conversation to fold in:\n${text}`,
-        },
-      ],
-    });
+    const result = await openrouter.chat(
+      key,
+      {
+        model,
+        messages: [
+          { role: "system", content: COMPACT_PROMPT },
+          {
+            role: "user",
+            content:
+              (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
+              `Conversation to fold in:\n${text}`,
+          },
+        ],
+      },
+      { timeoutMs: COMPACT_TIMEOUT_MS, idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS },
+    );
     await logCall(db, {
       ...record,
       usage: result.usage,
@@ -84,12 +90,23 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
     return true;
   } catch (error) {
     if (!(error instanceof OpenRouterError)) throw error;
+    const failedLatencyMs = performance.now() - started;
+    if (error.kind === "timeout" || error.kind === "unavailable") {
+      console.warn("openrouter call failed", {
+        purpose: "compact",
+        model,
+        kind: error.kind,
+        reason: error.reason ?? null,
+        latencyMs: Math.round(failedLatencyMs),
+      });
+    }
     await logCall(db, {
       ...record,
       usage: null,
-      latencyMs: performance.now() - started,
+      latencyMs: failedLatencyMs,
       outcome: error.kind,
       generationId: null,
+      validation: error.reason ?? null,
     });
     return false;
   }

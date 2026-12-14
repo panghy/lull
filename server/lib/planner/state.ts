@@ -11,8 +11,8 @@ import type { DecisionRecord } from "./types";
 
 /** Two events within this window lead to one call (spec 5.4). */
 export const DEBOUNCE_MS = 20_000;
-/** A call holds the lease this long at most; a crashed call frees it by running out. */
-const LEASE_MS = 60_000;
+/** A call holds the lease this long at most; aligned with route maxDuration (120 s). */
+export const LEASE_MS = 120_000;
 
 export type PlannerStateRow = typeof plannerState.$inferSelect;
 

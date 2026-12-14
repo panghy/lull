@@ -119,6 +119,9 @@ async function withLease<T>(babyId: string, claimed: boolean, work: () => Promis
  *
  * The call runs at the end of the debounce window, like the one for events inside it.
  */
+/** Skip background compaction after a turn that already took this long, leaving route budget safe. */
+const COMPACT_SKIP_TURN_MS = 30_000;
+
 async function afterTurn(
   familyId: string,
   babyId: string,
@@ -126,7 +129,6 @@ async function afterTurn(
   options: { chat?: boolean; canPlan?: boolean; eventIds?: string[] } = {},
 ): Promise<void> {
   const { db, defer, now } = getDeps();
-  defer(() => compactIfNeeded(familyId, babyId), 0);
   // A plan the server saved only to tie a sleep to its row is not a plan of the model.
   const leftThePlanAlone = options.chat === true && turn.planMayChange && !turn.planAttempted;
   const at = now();
@@ -141,6 +143,11 @@ async function afterTurn(
   const dueAt = replanDueAt(state, at);
   if (dueAt) {
     defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+  }
+  // Only fold old chat turns when this turn succeeded promptly and no follow-up re-plan is waiting,
+  // so compaction never competes with a struggling model or a pending re-plan's route budget.
+  if (turn.reached && !dueAt && turn.durationMs < COMPACT_SKIP_TURN_MS) {
+    defer(() => compactIfNeeded(familyId, babyId), 0);
   }
 }
 

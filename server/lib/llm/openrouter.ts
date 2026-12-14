@@ -6,8 +6,12 @@
  */
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-/** A chat call that takes longer than this is treated as an outage (spec 5.4). */
-export const CHAT_TIMEOUT_MS = 30_000;
+/** Overall turn/call cap (fits inside route maxDuration = 120 s with safety margin). */
+export const CHAT_TIMEOUT_MS = 90_000;
+/** Abort a streamed model call if no bytes arrive from OpenRouter for this long. */
+export const STREAM_IDLE_TIMEOUT_MS = 20_000;
+/** Overall cap for background conversation compaction calls. */
+export const COMPACT_TIMEOUT_MS = 60_000;
 /** Key, credit and model list calls are small; do not let them hold a request for long. */
 const LOOKUP_TIMEOUT_MS = 8_000;
 /**
@@ -99,12 +103,16 @@ export type OpenRouterErrorKind =
   /** Cancelled by the caller before a response arrived (for example, parent tapped Undo). */
   | "cancelled";
 
+/** Why a call timed out: stream/header silence vs overall call cap. */
+export type TimeoutReason = "idle_timeout" | "total_timeout";
+
 /** A failed OpenRouter call. The message never holds the key. */
 export class OpenRouterError extends Error {
   constructor(
     readonly kind: OpenRouterErrorKind,
     message: string,
     readonly status?: number,
+    readonly reason?: TimeoutReason,
   ) {
     super(message);
     this.name = "OpenRouterError";
@@ -127,11 +135,17 @@ export interface ChatStreamCallbacks {
 }
 
 export interface ChatCallOptions {
+  /** Overall cap for the call in milliseconds (default `CHAT_TIMEOUT_MS`). */
   timeoutMs?: number;
+  /**
+   * Idle timeout in milliseconds (default `STREAM_IDLE_TIMEOUT_MS`): abort if no bytes arrive
+   * for this long, while resetting whenever OpenRouter sends data or keepalive comments.
+   */
+  idleTimeoutMs?: number;
   signal?: AbortSignal;
   /**
-   * When set, requests OpenRouter SSE streaming (`stream: true`) and invokes these callbacks as
-   * chunks arrive, returning the reassembled `ChatResult` when the stream completes.
+   * Optional callbacks invoked as SSE chunks arrive. Every chat call streams (`stream: true`)
+   * so slow-but-progressing responses stay alive under the idle timeout even without callbacks.
    */
   stream?: ChatStreamCallbacks;
 }
@@ -226,6 +240,119 @@ function parseChatBody(body: Record<string, unknown>): ChatResult {
   };
 }
 
+interface TimeoutBudget {
+  readonly signal: AbortSignal;
+  readonly reason: TimeoutReason | undefined;
+  readonly timedOut: boolean;
+  touch(): void;
+  cleanup(): void;
+}
+
+/**
+ * Combines an overall cap (`totalMs`), an optional idle timer (`idleMs`, reset via `touch()`
+ * whenever bytes arrive), and an optional caller `AbortSignal`. Uses `setTimeout` rather than
+ * `AbortSignal.timeout` so timers are released promptly and testable with fake timers.
+ */
+function createTimeoutBudget(
+  totalMs: number,
+  idleMs: number | undefined,
+  callerSignal: AbortSignal | undefined,
+): TimeoutBudget {
+  const controller = new AbortController();
+  const safeTotalMs = Math.max(1, Math.round(totalMs));
+  const safeIdleMs =
+    idleMs !== undefined && idleMs > 0 && idleMs < safeTotalMs ? Math.max(1, Math.round(idleMs)) : undefined;
+
+  let reason: TimeoutReason | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let cleaned = false;
+
+  const clearTimers = () => {
+    if (totalTimer !== undefined) {
+      clearTimeout(totalTimer);
+      totalTimer = undefined;
+    }
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+
+  const onCallerAbort = () => {
+    clearTimers();
+    controller.abort(callerSignal?.reason ?? new DOMException("Aborted", "AbortError"));
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) onCallerAbort();
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
+  const armIdle = () => {
+    if (cleaned || safeIdleMs === undefined || controller.signal.aborted) return;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      if (cleaned || controller.signal.aborted) return;
+      reason = "idle_timeout";
+      clearTimers();
+      controller.abort(new DOMException("OpenRouter idle timeout", "TimeoutError"));
+    }, safeIdleMs);
+  };
+
+  if (!controller.signal.aborted) {
+    totalTimer = setTimeout(() => {
+      totalTimer = undefined;
+      if (cleaned || controller.signal.aborted) return;
+      reason = "total_timeout";
+      clearTimers();
+      controller.abort(new DOMException("OpenRouter total timeout", "TimeoutError"));
+    }, safeTotalMs);
+    armIdle();
+  }
+
+  return {
+    signal: controller.signal,
+    get reason() {
+      return reason;
+    },
+    get timedOut() {
+      return reason !== undefined;
+    },
+    touch() {
+      armIdle();
+    },
+    cleanup() {
+      if (cleaned) return;
+      cleaned = true;
+      clearTimers();
+      callerSignal?.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
+function timeoutError(
+  reason: TimeoutReason | undefined,
+  totalMs: number,
+  idleMs: number | undefined,
+): OpenRouterError {
+  const effective: TimeoutReason = reason ?? "total_timeout";
+  if (effective === "idle_timeout") {
+    return new OpenRouterError(
+      "timeout",
+      `OpenRouter sent no data for ${idleMs ?? totalMs} ms`,
+      undefined,
+      "idle_timeout",
+    );
+  }
+  return new OpenRouterError(
+    "timeout",
+    `OpenRouter did not answer in ${totalMs} ms`,
+    undefined,
+    "total_timeout",
+  );
+}
+
 export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRouterClient {
   const doFetch: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const baseUrl = options.baseUrl ?? OPENROUTER_BASE_URL;
@@ -240,9 +367,10 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       body?: unknown;
       accept?: string;
       timeoutMs: number;
+      idleTimeoutMs?: number;
       signal?: AbortSignal;
     },
-  ): Promise<{ response: Response; timeout: AbortSignal; signal: AbortSignal }> {
+  ): Promise<{ response: Response; budget: TimeoutBudget }> {
     if (init.signal?.aborted) {
       throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
     }
@@ -251,40 +379,47 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     if (init.body !== undefined) headers["content-type"] = "application/json";
     if (init.accept !== undefined) headers.accept = init.accept;
 
-    // The time-out must be a whole number of milliseconds.
-    const timeout = AbortSignal.timeout(Math.max(1, Math.round(init.timeoutMs)));
-    const signal = init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+    const budget = createTimeoutBudget(init.timeoutMs, init.idleTimeoutMs, init.signal);
     let response: Response;
     try {
       response = await doFetch(`${baseUrl}${path}`, {
         method: init.method,
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
-        signal,
+        signal: budget.signal,
       });
     } catch (error) {
+      const timedOutReason = budget.reason;
+      budget.cleanup();
       if (init.signal?.aborted) {
         throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
       }
-      if (isTimeout(error)) {
-        throw new OpenRouterError("timeout", `OpenRouter did not answer in ${init.timeoutMs} ms`);
+      if (timedOutReason || isTimeout(error)) {
+        throw timeoutError(timedOutReason, init.timeoutMs, init.idleTimeoutMs);
       }
       throw new OpenRouterError("unavailable", "OpenRouter could not be reached");
     }
-    return { response, timeout, signal };
+    budget.touch();
+    return { response, budget };
   }
 
   async function readJsonRecord(
     response: Response,
     key: string | undefined,
     callerSignal: AbortSignal | undefined,
+    budget: TimeoutBudget,
+    timeoutMs: number,
+    idleTimeoutMs?: number,
   ): Promise<Record<string, unknown>> {
     let body: unknown;
     try {
       body = await response.json();
-    } catch {
+    } catch (error) {
       if (callerSignal?.aborted) {
         throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+      }
+      if (budget.timedOut || isTimeout(error)) {
+        throw timeoutError(budget.reason, timeoutMs, idleTimeoutMs);
       }
       body = undefined;
     }
@@ -313,8 +448,12 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       signal?: AbortSignal;
     },
   ): Promise<Record<string, unknown>> {
-    const { response } = await sendRequest(path, init);
-    return readJsonRecord(response, init.key, init.signal);
+    const { response, budget } = await sendRequest(path, init);
+    try {
+      return await readJsonRecord(response, init.key, init.signal, budget, init.timeoutMs);
+    } finally {
+      budget.cleanup();
+    }
   }
 
   /** Reads an OpenRouter SSE chat completion stream and reassembles `ChatResult`. */
@@ -323,8 +462,8 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     key: string,
     callbacks: ChatStreamCallbacks,
     timeoutMs: number,
-    timeout: AbortSignal,
-    signal: AbortSignal,
+    idleTimeoutMs: number | undefined,
+    budget: TimeoutBudget,
     callerSignal: AbortSignal | undefined,
     holdOpeningText: boolean,
   ): Promise<ChatResult> {
@@ -367,7 +506,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       clearHoldTimer();
       void reader.cancel().catch(() => undefined);
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    budget.signal.addEventListener("abort", onAbort, { once: true });
 
     const flushPendingText = (force = false) => {
       if (sawToolCall) {
@@ -533,10 +672,11 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         if (callerSignal?.aborted) {
           throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
         }
-        if (timeout.aborted) {
-          throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+        if (budget.timedOut) {
+          throw timeoutError(budget.reason, timeoutMs, idleTimeoutMs);
         }
         if (done) break;
+        if (value && value.byteLength > 0) budget.touch();
         lineBuf += decoder.decode(value, { stream: true });
         for (;;) {
           const newline = lineBuf.indexOf("\n");
@@ -559,23 +699,23 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       if (callerSignal?.aborted) {
         throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
       }
-      if (timeout.aborted || isTimeout(error)) {
-        throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+      if (budget.timedOut || isTimeout(error)) {
+        throw timeoutError(budget.reason, timeoutMs, idleTimeoutMs);
       }
       throw new OpenRouterError("unavailable", "OpenRouter's stream could not be read");
     } finally {
       clearHoldTimer();
       pendingTextDeltas = [];
       pendingTextChars = 0;
-      signal.removeEventListener("abort", onAbort);
+      budget.signal.removeEventListener("abort", onAbort);
       await reader.cancel().catch(() => undefined);
     }
 
     if (callerSignal?.aborted) {
       throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
     }
-    if (timeout.aborted) {
-      throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+    if (budget.timedOut) {
+      throw timeoutError(budget.reason, timeoutMs, idleTimeoutMs);
     }
 
     const toolCalls: ToolCall[] = [...toolMap.entries()]
@@ -607,39 +747,42 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
   return {
     async chat(key, request, callOptions = {}) {
       const timeoutMs = callOptions.timeoutMs ?? CHAT_TIMEOUT_MS;
-      if (callOptions.stream) {
-        const { response, timeout, signal } = await sendRequest("/chat/completions", {
-          method: "POST",
-          key,
-          body: { ...request, stream: true },
-          accept: "text/event-stream, application/json",
-          timeoutMs,
-          signal: callOptions.signal,
-        });
-        const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-        if (response.ok && contentType.includes("text/event-stream")) {
-          return readChatStream(
-            response,
-            key,
-            callOptions.stream,
-            timeoutMs,
-            timeout,
-            signal,
-            callOptions.signal,
-            Boolean(request.tools && request.tools.length > 0),
-          );
-        }
-        const body = await readJsonRecord(response, key, callOptions.signal);
-        return parseChatBody(body);
-      }
-      const body = await call("/chat/completions", {
+      const idleTimeoutMs = callOptions.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS;
+      const { response, budget } = await sendRequest("/chat/completions", {
         method: "POST",
         key,
-        body: request,
+        body: { ...request, stream: true },
+        accept: "text/event-stream, application/json",
         timeoutMs,
+        idleTimeoutMs,
         signal: callOptions.signal,
       });
-      return parseChatBody(body);
+      try {
+        const contentType = response.headers?.get("content-type")?.toLowerCase() ?? "";
+        if (response.ok && contentType.includes("text/event-stream")) {
+          return await readChatStream(
+            response,
+            key,
+            callOptions.stream ?? {},
+            timeoutMs,
+            idleTimeoutMs,
+            budget,
+            callOptions.signal,
+            Boolean(callOptions.stream && request.tools && request.tools.length > 0),
+          );
+        }
+        const body = await readJsonRecord(
+          response,
+          key,
+          callOptions.signal,
+          budget,
+          timeoutMs,
+          idleTimeoutMs,
+        );
+        return parseChatBody(body);
+      } finally {
+        budget.cleanup();
+      }
     },
 
     async keyInfo(key) {
