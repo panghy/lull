@@ -70,6 +70,7 @@ struct RootView: View {
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.layoutMode, layoutMode)
+        .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)

@@ -237,6 +237,7 @@ struct SettingsView: View {
     }
 
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     @State private var part = SettingsPart.initial
 
     /// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
@@ -383,14 +384,14 @@ struct SettingsView: View {
     private func titled<V: View>(_ v: V) -> some View {
         // the stack paints its own opaque background: the backdrop goes on the stack's root (and as the navigation container's background)
         v.background(Backdrop()).containerBackground(for: .navigation) { Backdrop() }
-            .navigationTitle(SettingsPart.usesSplit(mode) ? "" : "Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
+            .navigationTitle(SettingsPart.usesSplit(mode, contentWidth: contentWidth) ? "" : "Settings").navigationBarTitleDisplayMode(mode == .compact ? .large : .inline)
             .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("closeSettings") } } }
     }
 
     var body: some View {
         Group {
             Group {
-                if SettingsPart.usesSplit(mode) {
+                if SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
                     HStack(spacing: 0) {
                         sidebar.padding(.leading, LayoutMode.railWidth)   // the rail's inset is not applied inside this page
                         Rectangle().fill(Theme.line).frame(width: 1)

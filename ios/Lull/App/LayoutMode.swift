@@ -1,20 +1,26 @@
 import SwiftUI
 
 /// The layout, chosen from the window's size (not the device), so Split View and Stage Manager windows behave too.
-/// Under 600 points wide: the iPhone layout. A wide landscape window (1000 points or more, wider than tall): the rail and two columns.
-/// Everything else (iPad portrait, a half-width 13 inch): the iPhone structure, widened.
+/// - `compact`, under 600 points wide: the iPhone layout (also the folded iPhone Duo's outer display).
+/// - `rail`, regular windows under 744 points wide, or landscape ones under 1000 (the unfolded iPhone Duo's 669 x 951 and 951 x 669, an iPad
+///   at half width): the side rail and the whole window for the content, one column, or two when the content area is 720 points or more.
+/// - `wide`, 1000 points or more and wider than tall: the rail and two columns (the iPad in landscape).
+/// - `portrait`, the rest (an iPad in portrait, 744 points or more): the iPhone structure, widened.
 enum LayoutMode: Equatable {
-    case compact, portrait, wide
+    case compact, portrait, wide, rail
 
     static func pick(size: CGSize) -> LayoutMode {
         if size.width < 600 { return .compact }
         if size.width >= 1000 && size.width > size.height { return .wide }
+        if size.width < portraitMinWidth || size.width > size.height { return .rail }
         return .portrait
     }
+    /// An iPad in portrait is at least this wide (the mini's 744).
+    static let portraitMinWidth = 744.0
 
     /// The left rail (Home, Chat, Log, Settings and the + at its foot) instead of the floating bar.
-    var usesRail: Bool { self == .wide }
-    /// The widest the page's content gets, centred; nil on the iPhone, where it fills the screen.
+    var usesRail: Bool { self == .wide || self == .rail }
+    /// The widest the page's content gets, centred; nil on the iPhone and beside the rail, where it fills the space.
     var contentWidth: Double? { self == .portrait ? 680 : nil }
     /// History's column on the iPad (portrait; wide landscape has its list pane): the week row and the day, centred.
     var historyWidth: Double? { self == .portrait ? 760 : nil }
@@ -25,13 +31,32 @@ enum LayoutMode: Equatable {
     static let railWidth = 92.0
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 420.0
+
+    /// One width rule beside the rail: every screen fills the content area (the window less the rail), and with 720 points or more a
+    /// screen that has a second pane shows it, this wide.
+    static let secondPaneMinContent = 720.0
+    static let secondaryPaneWidth = 340.0
+    /// Whether the content area (the width of the page beside the rail) has room for a screen's second pane.
+    static func hasSecondPane(_ mode: LayoutMode, contentWidth: Double) -> Bool {
+        switch mode {
+        case .wide: true
+        case .rail: contentWidth >= secondPaneMinContent
+        case .compact, .portrait: false
+        }
+    }
 }
 
 private struct LayoutModeKey: EnvironmentKey { static let defaultValue = LayoutMode.compact }
+private struct ContentWidthKey: EnvironmentKey { static let defaultValue = 0.0 }
 extension EnvironmentValues {
     var layoutMode: LayoutMode {
         get { self[LayoutModeKey.self] }
         set { self[LayoutModeKey.self] = newValue }
+    }
+    /// The width of the page beside the rail (the window less the rail): what `LayoutMode.hasSecondPane` is asked with. 0 before it is measured.
+    var contentWidth: Double {
+        get { self[ContentWidthKey.self] }
+        set { self[ContentWidthKey.self] = newValue }
     }
 }
 
@@ -156,7 +181,7 @@ enum RingPopover {
 enum LogDetail {
     enum Kind: Equatable { case editor, decision }
     static func kind(for e: EventDTO) -> Kind { e.type == EventKind.decision ? .decision : .editor }
-    static func usesSplit(_ mode: LayoutMode) -> Bool { mode == .wide }
+    static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 }
 
 extension View {
@@ -168,7 +193,9 @@ extension View {
 /// Chat on the iPad: a conversation column at most 760 points wide; in wide landscape a Today-at-a-glance panel beside it.
 enum PadChat {
     enum Layout: Equatable { case plain, column, columnWithGlance }
-    static func layout(_ mode: LayoutMode) -> Layout { mode == .compact ? .plain : (mode == .wide ? .columnWithGlance : .column) }
+    static func layout(_ mode: LayoutMode) -> Layout {
+        switch mode { case .compact, .rail: .plain; case .wide: .columnWithGlance; case .portrait: .column }
+    }
     static let columnWidth = 760.0
     static let glanceWidth = 380.0
 }

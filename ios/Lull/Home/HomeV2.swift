@@ -539,7 +539,7 @@ enum HomePages {
     static let count = 2
     static let ring = 0
     static let feed = 1
-    static func usesPages(_ mode: LayoutMode) -> Bool { mode != .wide }
+    static func usesPages(_ mode: LayoutMode) -> Bool { mode == .compact || mode == .portrait }
     static func dotLabel(page: Int?) -> String {
         (page ?? ring) == feed ? "Page 2 of 2, today's feed" : "Page 1 of 2, the ring"
     }

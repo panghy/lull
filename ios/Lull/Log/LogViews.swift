@@ -48,6 +48,7 @@ struct LogListView: View {
     @State private var selectedID: String?
     private var selected: EventDTO? { selectedID.flatMap { id in store.events.first { $0.id == id && !$0.deleted } } }
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
     @State private var selection: HistorySelection
@@ -66,7 +67,7 @@ struct LogListView: View {
     private var ringPalette: RingPalette { store.home.isNight ? .night : .day }
     /// A row opens its entry: beside the list on the wide iPad, else in a sheet.
     private func open(_ e: EventDTO) {
-        if LogDetail.usesSplit(mode) { selectedID = e.id }
+        if LogDetail.usesSplit(mode, contentWidth: contentWidth) { selectedID = e.id }
         else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
     }
     private var marked: Set<Date> { HistoryDay.daysWithEntries(store.events, calendar: store.calendar) }
@@ -82,9 +83,9 @@ struct LogListView: View {
     }
 
     var body: some View {
-        if LogDetail.usesSplit(mode) {
+        if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: 430)
+                listPane.frame(width: mode == .rail ? CGFloat(LayoutMode.secondaryPaneWidth) : 430)
                 Rectangle().fill(Theme.line).frame(width: 1)
                 detailPane.frame(maxWidth: .infinity).background(Backdrop())
             }

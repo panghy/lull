@@ -86,6 +86,14 @@ struct HomeView: View {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
                 case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height, container: geo.size.width)
                 case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
+                case .rail:
+                    // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
+                    // room, else one column that scrolls: the ring, the status and buttons, then the feed
+                    if LayoutMode.hasSecondPane(.rail, contentWidth: geo.size.width) {
+                        wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
+                    } else {
+                        railColumnLayout(h, now: now, stale: stale, size: geo.size)
+                    }
                 }
             }
         }
@@ -447,8 +455,7 @@ struct HomeView: View {
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
     /// column, the status, the buttons and the cards.
-    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
-        let side = LayoutMode.sideColumnWidth
+    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
         let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 190))
         return HStack(alignment: .top, spacing: 28) {
@@ -482,6 +489,30 @@ struct HomeView: View {
             .overlay(alignment: .bottom) { babyToastLayer.padding(.horizontal, -20).padding(.bottom, 14) }
         }
         .padding(.horizontal, 28).padding(.top, 14)
+    }
+
+    /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
+    /// the buttons, then the cards and the day's feed under them, all scrolling together.
+    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: size.height - 190))
+        return VStack(spacing: 0) {
+            topBar.padding(.horizontal, 20)
+            ScrollView {
+                VStack(spacing: 14) {
+                    ringBlock(h, now: now, stale: stale, metrics: metrics)
+                    if let bar = visibleZoneBar(h, now: now, stale: stale) {
+                        ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                    }
+                    statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                    scrollingCards(h, now: now, stale: stale)
+                    TodayTimelineView(store: store, open: openTimeline)
+                }
+                .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 24)
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("homeScroll")
+        }
+        .overlay(alignment: .top) { babyToastLayer.padding(.top, 44) }
     }
 
     /// The baby's name chip: pinned at the top of every page, top left (no heading).

@@ -10,9 +10,9 @@ import XCTest
     }
 
     func testOnlyWideLandscapeSplits() {
-        XCTAssertTrue(SettingsPart.usesSplit(.wide))
-        XCTAssertFalse(SettingsPart.usesSplit(.portrait))
-        XCTAssertFalse(SettingsPart.usesSplit(.compact), "the iPhone keeps today's single list")
+        XCTAssertTrue(SettingsPart.usesSplit(.wide, contentWidth: 1100))
+        XCTAssertFalse(SettingsPart.usesSplit(.portrait, contentWidth: 800))
+        XCTAssertFalse(SettingsPart.usesSplit(.compact, contentWidth: 800), "the iPhone keeps today's single list")
     }
 
     func testTheSingleListHasEverySectionInTodaysOrder() {

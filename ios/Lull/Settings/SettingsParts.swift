@@ -9,7 +9,7 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     static let initial: SettingsPart = .babies
     /// The section list beside the detail in wide landscape.
     static let sidebarWidth = 340.0
-    static func usesSplit(_ mode: LayoutMode) -> Bool { mode == .wide }
+    static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
     var title: String {
         switch self {
@@ -86,8 +86,9 @@ struct SectionHeader: View {
     let title: String
     let id: String
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     var body: some View {
-        if !SettingsPart.usesSplit(mode) {
+        if !SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
             Text(title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
                 .accessibilityAddTraits(.isHeader).accessibilityIdentifier("settingsSection.\(id)")
         }
