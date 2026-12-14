@@ -832,7 +832,7 @@ describe("the call log", () => {
       latencyMs: expect.any(Number),
       outcome: "timeout",
       tools: [],
-      validation: null,
+      validation: "total_timeout",
     });
     expect(
       res.body.find((call: any) => call.purpose === "chat" && call.outcome === "ok"),

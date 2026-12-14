@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { CHAT_TIMEOUT_MS } from "@/lib/llm/openrouter";
 import { request, setupApi } from "../harness";
 import { calls, say, tool, VALID_KEY, type ChatCall, type Step } from "../openrouter-mock";
 
@@ -380,6 +381,18 @@ describe("the live runner", () => {
     const withoutUsage = async (input: string, init: RequestInit) => {
       const response = await ctx.openrouter.fetch(input, init);
       if (!input.endsWith("/chat/completions")) return response;
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType.includes("text/event-stream")) {
+        const text = await response.text();
+        const stripped = text
+          .split("\n\n")
+          .filter((frame) => !frame.includes('"usage"'))
+          .join("\n\n");
+        return new Response(stripped, {
+          status: response.status,
+          headers: { "content-type": contentType },
+        });
+      }
       const { usage: _usage, ...body } = (await response.json()) as Record<string, unknown>;
       return new Response(JSON.stringify(body), { status: response.status });
     };
@@ -649,10 +662,10 @@ describe("the settings of a live run", () => {
   });
 
   it("gives the test enough time for every call the cap allows", () => {
-    // Each call may take the 30 s a turn has; five minutes are for everything else.
-    expect(liveTimeoutMs({})).toBe(40 * 30_000 + 5 * 60_000);
-    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "100" })).toBe(100 * 30_000 + 5 * 60_000);
-    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "many" })).toBe(40 * 30_000 + 5 * 60_000);
+    // Each call may take up to CHAT_TIMEOUT_MS; five minutes are for everything else.
+    expect(liveTimeoutMs({})).toBe(40 * CHAT_TIMEOUT_MS + 5 * 60_000);
+    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "100" })).toBe(100 * CHAT_TIMEOUT_MS + 5 * 60_000);
+    expect(liveTimeoutMs({ LIVE_MAX_CALLS: "many" })).toBe(40 * CHAT_TIMEOUT_MS + 5 * 60_000);
   });
 
   it("never puts the key in an error", () => {
