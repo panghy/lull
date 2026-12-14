@@ -158,7 +158,8 @@ final class IPadUITests: XCTestCase {
     @MainActor func testOnTheIPadAPastNapShowsItInFullAndEditNapOpensItsEditor() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch()
-        let nap = app.descendants(matching: .any)["ring.sleep"].firstMatch
+        // the day's first nap, by its label: which nap the first match is depends on the ring's size
+        let nap = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'ring.sleep' AND label CONTAINS '9:10'")).firstMatch
         XCTAssertTrue(nap.waitForExistence(timeout: 8))
         try skipOnAnIPadMini(app)
         nap.tap()
