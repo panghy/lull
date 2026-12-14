@@ -426,7 +426,7 @@ struct AmbientBackdrop: View {
                 if let tr = transition, !tr.isRunning(at: Date(), motion: motion) { changing = false }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
