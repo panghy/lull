@@ -187,7 +187,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
       continue;
     }
     if (row.kind === "dream_feed") {
-      if (input.dreamFeed === "off") {
+      if (input.dreamFeed !== "open") {
         feedProblems.push({
           rowId: row.id,
           problem: `${row.id} is a dream_feed, but dream feeds are turned off for this baby; omit dream_feed rows (regular night feeds are still allowed).`,
