@@ -257,8 +257,8 @@ struct ChatView: View {
 enum ChatComposer {
     /// The on-screen keyboard's return (shown as Send) in a multi-line field types a new line: when a change adds exactly one new
     /// line, as the last thing it inserts, it was a send. Return can also apply a pending autocorrection in the same change ("teh"
-    /// becomes "the\n"). Returns the text without that new line; nil for any other change (a letter, a paste of several lines or with
-    /// text after its new line, a deletion).
+    /// becomes "the\n"): text before the new line counts only when the change also replaced something. Returns the text without that
+    /// new line; nil for any other change (a letter, a paste or dictation, even one ending in a new line, a deletion).
     static func returnPressed(old: String, new: String) -> String? {
         let o = Array(old), n = Array(new)
         guard n.filter({ $0 == "\n" }).count == o.filter({ $0 == "\n" }).count + 1 else { return nil }
@@ -266,8 +266,10 @@ enum ChatComposer {
         while p < o.count && p < n.count && o[p] == n[p] { p += 1 }
         var q = 0
         while q < o.count - p && q < n.count - p && o[o.count - 1 - q] == n[n.count - 1 - q] { q += 1 }
-        let inserted = n[p..<(n.count - q)]
+        let inserted = n[p..<(n.count - q)], replaced = o.count - q - p
         guard inserted.last == "\n", !inserted.dropLast().contains("\n") else { return nil }
+        // text before the new line only with an autocorrection, which replaces something; a paste or dictation only adds
+        guard inserted.count == 1 || replaced > 0 else { return nil }
         var out = n
         out.remove(at: n.count - q - 1)
         return String(out)

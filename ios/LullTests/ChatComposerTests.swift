@@ -25,6 +25,8 @@ import XCTest
         XCTAssertNil(ChatComposer.returnPressed(old: "hi", new: "hi\nthere\nyou"), "a paste of several lines")
         XCTAssertNil(ChatComposer.returnPressed(old: "hi", new: "hi\n\n"), "two new lines at once")
         XCTAssertNil(ChatComposer.returnPressed(old: "teh", new: "the"), "an autocorrection alone")
+        XCTAssertNil(ChatComposer.returnPressed(old: "hello", new: "hello world\n"), "a paste or dictation ending in a new line")
+        XCTAssertNil(ChatComposer.returnPressed(old: "", new: "copied line\n"), "a pasted line into an empty field")
     }
 
     /// A hardware Shift+Return lets exactly one new line through; the next return sends again.

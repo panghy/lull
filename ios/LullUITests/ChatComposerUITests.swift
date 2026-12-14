@@ -66,7 +66,8 @@ final class ChatComposerUITests: XCTestCase {
         app.buttons["chatSend"].tap()
         XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 5))
         XCTAssertTrue(focusSoon(app), "still focused after the button")
-        input(app).typeText("second\n")
+        input(app).typeText("second")
+        input(app).typeText("\n")   // the return key on its own, as on a keyboard (one call can arrive as a paste of "d\n")
         XCTAssertTrue(sent(app, "second").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app), "still focused after the keyboard's Send")
     }
@@ -80,7 +81,8 @@ final class ChatComposerUITests: XCTestCase {
         app.buttons["chatSend"].tap()
         XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 5))
         XCTAssertTrue(focusSoon(app))
-        app.descendants(matching: .any)["chatScroll"].firstMatch.tap()   // within the two seconds
+        // within the two seconds, near the top of the thread (its centre may hold a message)
+        app.descendants(matching: .any)["chatScroll"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 24)).tap()
         sleep(3)
         XCTAssertFalse(hasFocus(input(app)), "the tap put the keyboard away, and the hold did not bring it back")
         XCTAssertEqual(app.keyboards.count, 0)
