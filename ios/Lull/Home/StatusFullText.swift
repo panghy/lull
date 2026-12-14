@@ -38,6 +38,7 @@ private struct CappedText: View {
 
     var body: some View {
         Text(text).font(style.font).lineLimit(StatusTruncation.lineLimit)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0; cut = StatusTruncation.cut(shown: $0, full: full) }
             .background(alignment: .topLeading) {
                 Text(text).font(style.font).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
@@ -81,7 +82,7 @@ struct StatusText: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { if cut { Haptics.tap(); open() } }
+        .gesture(TapGesture().onEnded { Haptics.tap(); open() }, including: cut ? .all : .subviews)
         // cut: one button VoiceOver reads in full, with "Show full status"; not cut: the two texts as they were
         .accessibilityElement(children: cut ? .ignore : .contain)
         .accessibilityLabel(cut ? [spokenHeadline, detail].compactMap { $0 }.joined(separator: " ") : "")
