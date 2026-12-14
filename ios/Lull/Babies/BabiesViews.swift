@@ -51,7 +51,7 @@ struct BabiesSection: View {
             Spacer(minLength: 8)
             if b.id == store.currentBabyID {
                 Text("Current").font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 9).padding(.vertical, 3).background(Capsule().fill(Theme.statusCard))
+                    .oneLine().fixedSize().padding(.horizontal, 9).padding(.vertical, 3).background(Capsule().fill(Theme.statusCard))
                     .accessibilityIdentifier("currentPill")
             }
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)

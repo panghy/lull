@@ -44,7 +44,7 @@ struct BabyChip: View {
             Button { open = true } label: {
                 HStack(spacing: 6) {
                     BabyAvatar(baby: b, babies: store.babies, size: 24)
-                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(BabyLook.label(b.name)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).oneLine()
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.textDim)
                 }
                 .padding(.leading, 4).padding(.trailing, 10).frame(height: 32)

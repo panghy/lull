@@ -253,9 +253,8 @@ struct SettingsView: View {
                     Button { showModelPicker = true } label: {
                         HStack(spacing: 12) {
                             IconTile(symbol: "sparkles", tint: Theme.lavender)
-                            Text("Model").foregroundStyle(Theme.text)
-                            Spacer()
-                            Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).lineLimit(1)
+                            LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
+                                          value: Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).oneLine())
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                         }
                     }.accessibilityIdentifier("modelPicker")
@@ -278,13 +277,12 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         IconTile(symbol: "key.fill", tint: Theme.sand)
-                        Text("OpenRouter key").foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
-                        Spacer(minLength: 8)
-                        // the end of the key when there is room, else just "Connected"
-                        ViewThatFits(in: .horizontal) {
-                            Text(model.keyStatusShort).lineLimit(1)
-                            Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).lineLimit(1)
-                        }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim)
+                        LabelValueRow(label: Text("OpenRouter key").foregroundStyle(Theme.text).oneLine().layoutPriority(1),
+                                      value: ViewThatFits(in: .horizontal) {
+                                          // the end of the key when there is room, else just "Connected"
+                                          Text(model.keyStatusShort).oneLine()
+                                          Text(model.keyStatusShort.hasPrefix("Connected") ? "Connected" : model.keyStatusShort).oneLine()
+                                      }.foregroundStyle(model.hasUnsavedConnectedKey ? Theme.sand : Theme.textDim))
                     }
                 }.accessibilityIdentifier("keyRow")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }

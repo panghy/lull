@@ -74,6 +74,7 @@ struct HistoryWeekRow<CalendarContent: View>: View {
         withAnimation(.snappy) { selection.move(weeks: weeks, today: today, calendar: calendar) }
     }
 
+    /// The week strip is as wide as the screen: its letters and numbers grow with the text up to the ring's limit.
     private func chip(_ d: Date, letter: String) -> some View {
         let picked = calendar.isDate(d, inSameDayAs: selection.day)
         let isToday = calendar.isDate(d, inSameDayAs: today)
@@ -89,6 +90,7 @@ struct HistoryWeekRow<CalendarContent: View>: View {
                     .foregroundStyle(picked ? Theme.onAccent : (isToday ? Theme.sun : Theme.text))
                 Circle().fill(picked ? Theme.onAccent : Theme.textDim).frame(width: 4, height: 4).opacity(has ? 1 : 0)
             }
+            .dynamicTypeSize(...Theme.ringTypeLimit)
             .frame(maxWidth: .infinity, minHeight: 58)
             .background {
                 if picked {
@@ -131,7 +133,7 @@ struct HistoryDayHeading: View {
             .accessibilityIdentifier("dayTitle")
     }
     private var counts: some View {
-        Text(HistoryDay.counts(events, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1)
+        Text(HistoryDay.counts(events, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine()
             .accessibilityIdentifier("dayCounts")
     }
 }
@@ -255,27 +257,53 @@ struct HistoryRow: View {
     /// "Logged by you" / "Logged by Sam", small on the right; nil when not known.
     var loggedBy: String? = nil
 
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(HistoryRowText.time(event, calendar: calendar)).font(Theme.ui(13).monospacedDigit()).foregroundStyle(Theme.textDim)
-                .frame(width: 60, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
-            glyph.frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-                let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar)
-                if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.85) }
-                // the note, on one line
-                if let n = EventText.note(event) {
-                    Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.8)).lineLimit(1).truncationMode(.tail)
-                        .accessibilityLabel("Note: \(n)")
-                }
+    @Environment(\.dynamicTypeSize) private var type
+    /// The time column grows with the text, so "12:05 PM" is not cut.
+    @ScaledMetric(relativeTo: .footnote) private var timeWidth = 60.0
+
+    private var timeText: some View {
+        Text(HistoryRowText.time(event, calendar: calendar)).font(Theme.ui(13).monospacedDigit()).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.8)
+    }
+
+    private var textBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
+            let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar)
+            if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.85) }
+            // the note, on one line
+            if let n = EventText.note(event) {
+                Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.8)).oneLine().truncationMode(.tail)
+                    .accessibilityLabel("Note: \(n)")
             }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 2) {
-                if let dur = HistoryRowText.duration(event, now: now) {
-                    Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+        }
+    }
+
+    private func trailing(_ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            if let dur = HistoryRowText.duration(event, now: now) {
+                Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
+            }
+            if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine() }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if Theme.stacksRows(type) {
+                // from the accessibility sizes up the row is a column: the time and glyph, the text, then the length
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) { glyph.frame(width: 24, height: 24); timeText }
+                    textBlock
+                    trailing(.leading)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 10) {
+                    timeText.frame(width: timeWidth, alignment: .leading)
+                    glyph.frame(width: 24, height: 24)
+                    textBlock
+                    Spacer(minLength: 4)
+                    trailing(.trailing)
                 }
-                if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).lineLimit(1) }
             }
         }
         .contentShape(Rectangle())

@@ -23,7 +23,10 @@ struct ZoneBarView: View {
         marks.map { min(measured[$0.key] ?? fallback, fallback) }
     }
 
-    var body: some View {
+    /// The bar grows with the text up to the ring's limit: it is already sized to the screen.
+    var body: some View { content.dynamicTypeSize(...Theme.ringTypeLimit) }
+
+    @ViewBuilder private var content: some View {
         VStack(spacing: 6) {
             if showsTimeLeft {
                 HStack {
