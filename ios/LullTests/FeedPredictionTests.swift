@@ -354,7 +354,7 @@ import SwiftData
         XCTAssertEqual(e[0].title, "Coming up")
         XCTAssertEqual(e[1].title, "Bottle"); XCTAssertEqual(e[1].detail, "~2:40 pm for ~120 ml")
         XCTAssertEqual(e[1].spoken, "Bottle, around 2:40 pm, about 120 ml")
-        XCTAssertEqual(e[2].title, "Breast feed"); XCTAssertEqual(e[2].detail, "~" + Fmt.clock(e[2].time, calendar: cal))
+        XCTAssertEqual(e[2].title, "Breast feed"); XCTAssertEqual(e[2].detail, "~" + Fmt.clockAmPm(e[2].time, calendar: cal))
         XCTAssertEqual(e.dropFirst().prefix(4).map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
         XCTAssertEqual(e.suffix(4).map(\.time), [t(11, 40), t(11, 4), t(8, 56), t(7, 5)], "then the day, newest first")
         XCTAssertTrue(e[1].isFuture)
