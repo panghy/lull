@@ -357,13 +357,23 @@ final class HTTPAPIClient: APIClient {
                     var parser = SSEParser()
                     var finished = false
                     do {
-                        for try await b in bytes {
-                            for e in parser.feed([b]) {
+                        // bytes go to the parser in small batches (flushed at each line end, so events are not held back)
+                        var batch: [UInt8] = []
+                        batch.reserveCapacity(1024)
+                        let flush = { () throws -> Void in
+                            for e in parser.feed(batch) {
                                 guard let event = ChatStreamEvent.decode(e) else { continue }
                                 if case .done = event { finished = true }
                                 c.yield(event)
                             }
+                            batch.removeAll(keepingCapacity: true)
+                            if parser.overflowed { throw ChatStreamFailure.dropped }
                         }
+                        for try await b in bytes {
+                            batch.append(b)
+                            if b == 0x0A || batch.count >= 1024 { try flush() }
+                        }
+                        if !batch.isEmpty { try flush() }
                     } catch is CancellationError { throw CancellationError() }
                     catch { throw ChatStreamFailure.dropped }
                     if finished { c.finish() } else { throw ChatStreamFailure.dropped }

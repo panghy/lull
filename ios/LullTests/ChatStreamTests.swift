@@ -60,6 +60,33 @@ import SwiftData
         XCTAssertEqual(parse("event: reset\ndata: {}\n\ndata: z\n\n"), [SSEEvent(name: "reset", data: "{}"), SSEEvent(name: "message", data: "z")])
     }
 
+    func testALineOverTheCapIsAnOverflowAndNothingMoreIsParsed() {
+        var p = SSEParser()
+        XCTAssertFalse(p.overflowed)
+        let big = [UInt8](repeating: 0x61, count: SSEParser.maxLineBytes + 1)
+        _ = p.feed(Array("data: ".utf8))
+        XCTAssertEqual(p.feed(big), [])
+        XCTAssertTrue(p.overflowed, "a line that never ends is a dropped stream")
+        XCTAssertEqual(p.feed(Array("\n\nevent: delta\ndata: {}\n\n".utf8)), [], "nothing is parsed after an overflow")
+    }
+
+    func testManyDataLinesOverTheCapAreAnOverflowToo() {
+        var p = SSEParser()
+        let line = Array(("data: " + String(repeating: "x", count: 1000) + "\n").utf8)
+        var n = 0
+        while !p.overflowed && n < 1000 { _ = p.feed(line); n += 1 }
+        XCTAssertTrue(p.overflowed)
+        XCTAssertLessThan(n, 400, "the event's data is capped as well")
+    }
+
+    func testAnEventJustUnderTheCapStillParses() {
+        var p = SSEParser()
+        let text = String(repeating: "y", count: SSEParser.maxLineBytes - 20)
+        let out = p.feed(Array("data: \(text)\n\n".utf8))
+        XCTAssertFalse(p.overflowed)
+        XCTAssertEqual(out.first?.data.count, text.count)
+    }
+
     // MARK: Decoding the events
 
     func testTheEventsDecode() throws {
@@ -161,6 +188,15 @@ import SwiftData
         HTTPStub.respond = { _, _ in (401, "{}") }
         let u = await collect(http().streamChat("hi"))
         XCTAssertEqual(u.error as? APIError, .unauthorized)
+    }
+
+    func testAnEndlessLineIsADroppedConnection() async {
+        HTTPStub.headers = ["Content-Type": "text/event-stream"]
+        let huge = "data: " + String(repeating: "z", count: SSEParser.maxLineBytes + 5000) + "\n\n"
+        HTTPStub.respond = { _, _ in (200, "event: delta\ndata: {\"text\":\"Hi\"}\n\n" + huge) }
+        let r = await collect(http().streamChat("hi"))
+        XCTAssertEqual(r.events, ["delta:Hi"])
+        XCTAssertEqual(r.error as? ChatStreamFailure, .dropped)
     }
 
     func testAStreamThatEndsBeforeDoneIsADroppedConnection() async {
@@ -283,5 +319,61 @@ import SwiftData
         await store.send("hello")
         XCTAssertEqual(store.chat.filter { $0.kind == "model" }.count, 1)
         XCTAssertEqual(mock.chatSendCount, 1)
+    }
+
+    // MARK: After a recovery
+
+    func testAfterADropTheTurnsEventsAndPlanArriveToo() async throws {
+        let (store, mock) = try make()
+        mock.streamScript = [.delta("Got ")]
+        mock.streamEnd = .dropped
+        await store.send("he fell asleep at 1:10")
+        XCTAssertTrue(store.chat.contains { $0.kind == "receipt" }, "the saved turn's messages")
+        XCTAssertTrue(store.events.contains { $0.type == EventKind.sleep }, "and the event it logged, pulled by the normal refresh")
+        XCTAssertGreaterThanOrEqual(mock.syncRequests.count, 1, "the sync pull ran")
+    }
+
+    func testTheLostConnectionLineGoesWhenTheReplyShowsUpLater() async throws {
+        let (store, mock) = try make()
+        mock.streamScript = [.delta("Today ")]
+        mock.streamEnd = .droppedUnsaved
+        await store.send("how is the day going")
+        XCTAssertTrue(store.chat.contains { $0.text.contains("lost the connection") })
+        _ = try await mock.sendChat("how is the day going")   // the server finishes and saves it after all
+        await store.refreshChat()
+        XCTAssertFalse(store.chat.contains { $0.text.contains("lost the connection") }, "the local line goes once the real reply is there")
+        XCTAssertEqual(store.chat.filter { $0.kind == "model" }.count, 1)
+    }
+
+    func testTheLostConnectionLineStaysWhileNoReplyIsThere() async throws {
+        let (store, mock) = try make()
+        mock.streamScript = [.delta("Today ")]
+        mock.streamEnd = .droppedUnsaved
+        await store.send("how is the day going")
+        await store.refreshChat()
+        XCTAssertTrue(store.chat.contains { $0.text.contains("lost the connection") })
+    }
+
+    // MARK: Another baby
+
+    func testASwitchToAnotherBabyClearsTheStreamAndTheOldTurnDoesNotLandThere() async throws {
+        let (store, mock) = try make()
+        let a = BabyDTO(id: "aaaaaaaa-0000-4000-8000-000000000001", name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast"])
+        let b = BabyDTO(id: "bbbbbbbb-0000-4000-8000-000000000002", name: "Mia", birthDate: "2026-02-14", dueDate: nil, feedingTypes: ["formula"])
+        mock.baby = a; mock.addBaby(b)
+        store.applyBabies(mock.allBabies); store.switchBaby(to: a.id)
+        mock.streamScript = [.delta("Today "), .delta("he is "), .delta("fine.")]
+        var inputBlockedAfterSwitch: Bool?
+        mock.onStreamStep = { i in
+            if i == 1 {
+                store.switchBaby(to: b.id)
+                inputBlockedAfterSwitch = store.chatBusy || store.chatStream != nil
+            }
+        }
+        await store.send("how is the day going")
+        XCTAssertEqual(inputBlockedAfterSwitch, false, "the new baby's input is not blocked by the old stream")
+        XCTAssertNil(store.chatStream)
+        XCTAssertFalse(store.chatBusy)
+        XCTAssertFalse(store.chat.contains { $0.kind == "model" }, "the old baby's reply is not shown in the new baby's chat")
     }
 }

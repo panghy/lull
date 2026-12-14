@@ -317,7 +317,7 @@ final class AppStore {
         epoch += 1
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
-        updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false
+        updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false; chatStream = nil
         loggedPredictions = [:]; writeRevs = [:]   // the other baby's Log it presses and writes
         currentBabyID = id
         saveBlob("currentBaby", id)
@@ -1324,7 +1324,13 @@ final class AppStore {
         for i in h.indices where undone.contains(h[i].id) { h[i].undone = true }
         // keep local-only messages (a parent message not yet on the server) after the server list
         let known = Set(h.map(\.id))
-        h += chat.filter { !known.contains($0.id) && $0.createdAt > (h.last?.createdAt ?? .distantPast) }
+        // the local "lost the connection" line goes once the real reply is in the server's list
+        let replies = h.filter { $0.kind == "model" || $0.kind == "question" }
+        h += chat.filter { m in
+            guard !known.contains(m.id), m.createdAt > (h.last?.createdAt ?? .distantPast) else { return false }
+            if m.id.hasPrefix(Self.lostReplyPrefix) { return !replies.contains { $0.createdAt >= m.createdAt.addingTimeInterval(-60) } }
+            return true
+        }
         chat = h; saveBlob("chat", h)
     }
 
@@ -1468,8 +1474,9 @@ final class AppStore {
         let before = Set(chat.map(\.id))
         chatBusy = true
         chatStream = ChatStreamState()
-        defer { chatBusy = false; chatStream = nil }
         let myEpoch = epoch
+        // another baby (or an account) may be on screen by the time this ends: its input and stream are not this one's to clear
+        defer { if epoch == myEpoch { chatBusy = false; chatStream = nil } }
         var state = ChatStreamState()
         do {
             try await scoped {
@@ -1514,12 +1521,18 @@ final class AppStore {
             let fresh = chat.filter { !before.contains($0.id) && $0.kind != "parent" }
             if fresh.contains(where: { $0.kind == "model" || $0.kind == "question" }) {
                 announceReply(fresh.filter { $0.kind == "model" }.map(\.text))
+                // the turn also logged events, changed the plan and set its status: the normal pull brings them in (through the logRev barrier)
+                await refresh()
                 return
             }
         }
         guard epoch == myEpoch else { return }
-        appendChat(ChatMessageDTO(kind: "model", text: "I lost the connection before the reply finished. It will show here when it is ready.", createdAt: now))
+        appendChat(ChatMessageDTO(id: Self.lostReplyPrefix + UUID().uuidString, kind: "model",
+                                  text: "I lost the connection before the reply finished. It will show here when it is ready.", createdAt: now))
     }
+
+    /// The local line that says the reply was lost; it goes when the real reply is pulled.
+    static let lostReplyPrefix = "local.lost."
 
     private func announceReply(_ texts: [String]) {
         let text = texts.joined(separator: " ")
@@ -1625,6 +1638,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
+        chatBusy = false; chatStream = nil
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"

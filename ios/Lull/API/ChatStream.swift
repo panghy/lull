@@ -9,6 +9,11 @@ struct SSEEvent: Equatable {
 /// A line-based parser for `text/event-stream`: it takes bytes in any chunking, understands LF, CRLF and a lone CR as line ends,
 /// ignores comment lines (`: ping`) and unknown fields, joins several `data:` lines, and dispatches an event at a blank line.
 struct SSEParser {
+    /// A line (or an event's data in all) longer than this is not a chat stream: the parser stops and `overflowed` says so, which the
+    /// caller treats as a dropped connection.
+    static let maxLineBytes = 256 * 1024
+    private(set) var overflowed = false
+    private var dataBytes = 0
     private var line: [UInt8] = []
     private var lastWasCR = false
     private var name = ""
@@ -17,6 +22,7 @@ struct SSEParser {
     mutating func feed(_ bytes: some Sequence<UInt8>) -> [SSEEvent] {
         var out: [SSEEvent] = []
         for b in bytes {
+            if overflowed { return out }
             if b == 0x0A {
                 // the LF of a CRLF: the line ended at the CR already
                 if lastWasCR { lastWasCR = false; continue }
@@ -26,6 +32,7 @@ struct SSEParser {
                 endLine(&out)
             } else {
                 lastWasCR = false
+                if line.count >= Self.maxLineBytes { overflowed = true; line = []; data = []; return out }
                 line.append(b)
             }
         }
@@ -37,7 +44,7 @@ struct SSEParser {
         if line.isEmpty {
             // a blank line ends the event; one with no data is dropped
             if !data.isEmpty { out.append(SSEEvent(name: name.isEmpty ? "message" : name, data: data.joined(separator: "\n"))) }
-            name = ""; data = []
+            name = ""; data = []; dataBytes = 0
             return
         }
         let text = String(decoding: line, as: UTF8.self)
@@ -51,7 +58,10 @@ struct SSEParser {
         } else { field = text; value = "" }
         switch field {
         case "event": name = value
-        case "data": data.append(value)
+        case "data":
+            dataBytes += value.utf8.count + 1
+            if dataBytes > Self.maxLineBytes { overflowed = true; line = []; data = []; return }
+            data.append(value)
         default: break   // id, retry and anything else: not used
         }
     }
