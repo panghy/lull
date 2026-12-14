@@ -1197,5 +1197,41 @@ describe("planner feed predictions", () => {
       headers: { "x-lull-baby": samId },
     });
     expect(baby3After.body.baby.dreamFeed).toBeNull();
+
+    // If baby.dreamFeed was already set before answering (e.g. via Settings), answering does
+    // not overwrite the existing setting.
+    const created4 = await request("POST", "/api/babies", {
+      token,
+      body: { name: "Leo", pronoun: "he", birthDate: "2026-10-20", feedingTypes: ["formula"] },
+    });
+    const leoId = created4.body.baby.id;
+    ctx.openrouter.script(calls(tool("ask_question", { questions: onboardingQuestions })));
+    const q4 = await request("POST", "/api/onboarding/questions", {
+      token,
+      headers: { "x-lull-baby": leoId },
+      body: {},
+    });
+    await request("PATCH", `/api/babies/${leoId}`, {
+      token,
+      body: { dreamFeed: "off" },
+    });
+    ctx.openrouter.script(calls(reply("Welcome, Leo!")));
+    const a4 = await request("POST", `/api/questions/${q4.body.question.id}/answers`, {
+      token,
+      headers: { "x-lull-baby": leoId },
+      body: {
+        answers: [
+          { itemId: q4.body.question.items[0].id, option: "6:30 to 7:30", skipped: false },
+          { itemId: q4.body.question.items[1].id, option: "7 to 8", skipped: false },
+          { itemId: "dream_feed_preference", option: "Open to it", skipped: false },
+        ],
+      },
+    });
+    expect(a4.status).toBe(200);
+    const baby4After = await request("GET", "/api/baby", {
+      token,
+      headers: { "x-lull-baby": leoId },
+    });
+    expect(baby4After.body.baby.dreamFeed).toBe("off");
   });
 });

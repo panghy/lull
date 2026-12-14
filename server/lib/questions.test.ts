@@ -22,7 +22,16 @@ describe("mapDreamFeedAnswer", () => {
     expect(mapDreamFeedAnswer({ text: "We don't do dream feeds", skipped: false })).toBe("off");
     expect(mapDreamFeedAnswer({ text: "Not open to it", skipped: false })).toBe("off");
     expect(mapDreamFeedAnswer({ text: "No, not open to it", skipped: false })).toBe("off");
+    expect(mapDreamFeedAnswer({ text: "Yes, actually don't want a dream feed", skipped: false })).toBe("off");
+    expect(mapDreamFeedAnswer({ text: "Yes, no dream feed", skipped: false })).toBe("off");
     expect(mapDreamFeedAnswer({ text: "Maybe later", skipped: false })).toBeUndefined();
+
+    // Mixed open + unrelated negation leaves it unset for the model instead of forcing "off".
+    expect(mapDreamFeedAnswer({ text: "Open to it, don't know when", skipped: false })).toBeUndefined();
+    expect(mapDreamFeedAnswer({ text: "yes, open to it, don't mind", skipped: false })).toBeUndefined();
+    expect(
+      mapDreamFeedAnswer({ text: "open to it, skip it if he sleeps through", skipped: false }),
+    ).toBeUndefined();
   });
 });
 

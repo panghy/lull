@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db, Tx } from "./db/client";
@@ -32,10 +32,15 @@ export const DREAM_FEED_OPTION_OFF = "No dream feed";
 export const DREAM_FEED_OPTION_UNSURE = "Not sure yet";
 
 const DREAM_FEED_QUESTION_PATTERN = /\bdream[\s-]*feed\b/i;
+const DIRECT_NEGATION_PATTERN =
+  /\b(?:not|no|don'?t|do not|never|prefer not to|rather not)\s+(?:open\b|want\b|(?:a\s+|any\s+)?dream[\s-]*feeds?\b)/;
+const OPEN_SIGNAL_PATTERN = /^(?:open to it|open|yes\b)|\bopen to\b/;
+const OFF_SIGNAL_PATTERN =
+  /^(?:no dream feed|off|no\b)|\b(?:not open|don'?t|do not|never|prefer not|rather not|skip)\b/;
 
 /**
  * Deterministically maps an answer to the onboarding dream-feed question to `baby.dreamFeed`:
- * `"open"`, `"off"`, or `undefined` (for "Not sure yet", skipped, or unclear answers).
+ * `"open"`, `"off"`, or `undefined` (for "Not sure yet", skipped, or unclear/mixed answers).
  */
 export function mapDreamFeedAnswer(answer: {
   option?: string | null;
@@ -45,24 +50,12 @@ export function mapDreamFeedAnswer(answer: {
   if (answer.skipped) return undefined;
   const raw = (answer.option ?? answer.text ?? "").trim().toLowerCase();
   if (!raw) return undefined;
-  if (
-    raw === "no dream feed" ||
-    raw === "off" ||
-    raw === "no" ||
-    /^no\b/.test(raw) ||
-    /\b(?:not open|don'?t|do not|prefer not|rather not|skip)\b/.test(raw)
-  ) {
-    return "off";
-  }
-  if (
-    raw === "open to it" ||
-    raw === "open" ||
-    raw === "yes" ||
-    /^yes\b/.test(raw) ||
-    /\bopen to\b/.test(raw)
-  ) {
-    return "open";
-  }
+  if (DIRECT_NEGATION_PATTERN.test(raw)) return "off";
+  const hasOpen = OPEN_SIGNAL_PATTERN.test(raw);
+  const hasOff = OFF_SIGNAL_PATTERN.test(raw);
+  if (hasOpen && hasOff) return undefined;
+  if (hasOff) return "off";
+  if (hasOpen) return "open";
   return undefined;
 }
 
@@ -211,7 +204,7 @@ export async function applyAnswers(
     const items = itemsOf(row);
     const stored = { ...answersOf(row) };
     const lines: string[] = [];
-    let dreamFeedUpdated: DreamFeedPreference | undefined;
+    let mappedDreamFeed: DreamFeedPreference | undefined;
     for (const answer of answers) {
       const item = items.find((candidate) => candidate.id === answer.itemId);
       if (!item)
@@ -236,14 +229,20 @@ export async function applyAnswers(
         : { ...(option ? { option } : {}), ...(text ? { text } : {}), skipped: false };
       if (row.purpose === "onboarding" && item.id === DREAM_FEED_QUESTION_ID) {
         const mapped = mapDreamFeedAnswer({ option, text, skipped });
-        if (mapped !== undefined) dreamFeedUpdated = mapped;
+        if (mapped !== undefined) mappedDreamFeed = mapped;
       }
       const said = skipped ? "(no answer)" : [option, text].filter(Boolean).join(" - ");
       lines.push(`${item.text} -> ${said}`);
     }
 
-    if (dreamFeedUpdated !== undefined) {
-      await tx.update(baby).set({ dreamFeed: dreamFeedUpdated }).where(eq(baby.id, babyId));
+    let dreamFeedUpdated: DreamFeedPreference | undefined;
+    if (mappedDreamFeed !== undefined) {
+      const [updatedBaby] = await tx
+        .update(baby)
+        .set({ dreamFeed: mappedDreamFeed })
+        .where(and(eq(baby.id, babyId), isNull(baby.dreamFeed)))
+        .returning({ id: baby.id });
+      if (updatedBaby) dreamFeedUpdated = mappedDreamFeed;
     }
 
     const done = items.every((item) => stored[item.id] !== undefined);
