@@ -305,9 +305,9 @@ struct BackfillStep: View {
     var body: some View {
         StepTitle(title: "What has happened today?", subtitle: "Last night and today's naps, so the first plan starts from the real day.")
             .accessibilityIdentifier("backfillTitle")
-        if model.backfillAlreadyDone {
-            Text("Today is already saved. Nothing is added twice.").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("backfillDone")
-            PrimaryButton(title: "Continue", id: "backfillContinue") { Task { await model.writeBackfill() } }
+        if model.passesBackfillThrough {
+            // Today is already in (a restart, or a sleep today): nothing to ask and nothing to say; on to the plan.
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 24).task { await model.writeBackfill() }
         } else {
         Field {
             VStack(alignment: .leading, spacing: 10) {

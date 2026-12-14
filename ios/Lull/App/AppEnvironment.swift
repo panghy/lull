@@ -123,6 +123,8 @@ final class AppEnvironment {
             let family = family
             Task { try? await Task.sleep(for: .seconds(4)); mock.simulateJoin(name: "Sam"); await family.load() }
         }
+        // LULL_BACKFILL_DONE=1: the account finished its first-run setup long ago (adding a baby must still ask for that baby's day).
+        if isMock, env["LULL_BACKFILL_DONE"] == "1" { store.markBackfillDone() }
         // LULL_START_STALE=1: launch as if the last pull had failed (an old cached plan).
         if isMock, env["LULL_START_STALE"] == "1" { store.markStaleForTesting() }
         // The mock build starts with nothing remembered, so each UI test starts from the same Log sheet.

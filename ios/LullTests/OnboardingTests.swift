@@ -354,6 +354,51 @@ import SwiftData
         XCTAssertEqual(m.step, .model)
     }
 
+    // MARK: Today already saved is never shown
+
+    func testAnAccountWithTodayAlreadySavedPassesTheBackfillThroughWithoutWritingAgain() async throws {
+        let (store, mock, _) = try makeStore()
+        store.markBackfillDone()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        XCTAssertTrue(m.passesBackfillThrough, "nothing to ask: the step is passed through, not shown")
+        let before = store.events.count
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .plan, "straight on to the plan")
+        XCTAssertEqual(store.events.count, before, "nothing was written twice")
+    }
+
+    func testAFirstRunWithASleepAlreadyLoggedTodayPassesTheBackfillThrough() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        let t = m.now()
+        store.log(EventKind.sleep, start: t.addingTimeInterval(-3600), end: t.addingTimeInterval(-1800), payload: ["location": "crib"])
+        m.step = .backfill
+        XCTAssertTrue(m.passesBackfillThrough, "today is already in the log: no form whose times would be dropped")
+    }
+
+    func testTheFormStaysWhileTheBackfillIsBeingWritten() throws {
+        let (store, mock, _) = try makeStore()
+        store.markBackfillDone()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        m.busy = true
+        XCTAssertFalse(m.passesBackfillThrough, "while it is written the form stays: no flash of a done state")
+    }
+
+    func testAFirstRunThatWritesTodayGoesStraightToThePlan() async throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        m.step = .backfill
+        XCTAssertFalse(m.passesBackfillThrough, "the form shows the first time")
+        m.addNap()
+        let ok = await m.writeBackfill()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(m.step, .plan)
+        XCTAssertFalse(m.busy)
+    }
+
     func testBackFromTodayWithNoQuestionsGoesToTheModel() throws {
         let (store, mock, _) = try makeStore()
         let m = makeModel(store: store, mock: mock)

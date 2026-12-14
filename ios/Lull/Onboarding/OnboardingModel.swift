@@ -662,7 +662,13 @@ struct BackfillDraft: Equatable {
         }
     }
 
-    var backfillAlreadyDone: Bool { backfillWritten || store.onboardingBackfillDone }
+    /// Today is in: written by this flow, or (first run only) by an earlier run. Adding a baby ignores the account's flag: the new
+    /// baby's day is its own.
+    var backfillAlreadyDone: Bool { backfillWritten || (!adding && store.onboardingBackfillDone) }
+
+    /// The step has nothing to ask: it is passed through to the plan, never shown with a message. While the day is being written the form
+    /// stays (busy), so nothing flashes in between.
+    var passesBackfillThrough: Bool { (backfillAlreadyDone || (!adding && todayHasASleep())) && !busy }
 
     // MARK: First plan
 

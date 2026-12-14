@@ -228,6 +228,15 @@ import SwiftData
         m.baby.birthDate = day("2026-11-17"); m.baby.feeding = ["breast"]
     }
 
+    func testAddingIgnoresTheAccountsBackfillFlag() async throws {
+        let (store, mock) = try await make()
+        store.markBackfillDone()   // the account finished its own first-run setup long ago
+        let m = addModel(store, mock)
+        m.step = .backfill
+        XCTAssertFalse(m.backfillAlreadyDone, "the new baby's day is not saved because the account's was")
+        XCTAssertFalse(m.passesBackfillThrough, "its Today step shows its form")
+    }
+
     func testAddingStartsEmptyAndHasThreeSteps() async throws {
         let (store, mock) = try await make()
         let m = addModel(store, mock)
