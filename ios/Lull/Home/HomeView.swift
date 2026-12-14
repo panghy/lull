@@ -28,6 +28,10 @@ struct HomeView: View {
     @State private var ringSheet: RingSheet?
     /// Where the popover's arrow points (the tapped target, in the ring box's coordinates).
     @State private var ringAnchor: CGRect = .zero
+    /// The page's safe area and the ring's box, in the window: where a ring popup has room (RingPopover.placement).
+    @State private var pageFrame: CGRect = .zero
+    @State private var ringBoxFrame: CGRect = .zero
+    @State private var placements = PopupPlacements()
     /// An entry of the Today timeline opened (a form sheet).
     @State private var timelineSheet: RingSheet?
     /// What to do once the ring's sheet has gone (another sheet, or Chat, cannot open over it).
@@ -79,6 +83,7 @@ struct HomeView: View {
                 }
             }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
         .sheet(item: $nightCard) { c in
@@ -97,8 +102,21 @@ struct HomeView: View {
                     .padding(.horizontal, 20).padding(.top, 56).transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .sheet(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? nil : $0 } }, set: { ringSheet = $0 }),
-               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
+        .sheet(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? nil : $0 } }, set: { ringSheet = $0 }),
+               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in
+            if RingPopover.usesPopover(mode) {
+                // an iPad popup with no room as a popover: the card, a form sheet with the popovers' dark backing; one that sizes itself (a
+                // nap, a group, a predicted feed, a stir) as tall as its content, the editors at the form's size
+                switch s {
+                case .pastNap, .entries, .predicted, .stir:
+                    ringSheetContent(s).presentationSizing(.form.fitted(horizontal: false, vertical: true)).presentationBackground(PadPopover.background)
+                default:
+                    ringSheetContent(s).formSheet().presentationBackground(PadPopover.background)
+                }
+            } else {
+                ringSheetContent(s)
+            }
+        }
         .sheet(item: $timelineSheet) { s in
             if case .entries(let ids) = s {
                 // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
@@ -168,6 +186,34 @@ struct HomeView: View {
         es.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
     }
 
+    /// A ring popup is a popover where it presents as one and, on the iPad, where its ideal size fits under or over the tapped target; else
+    /// the card.
+    private func asPopover(_ s: RingSheet) -> Bool { RingPopover.presentsAsPopover(s, mode: mode) && placement(s) != nil }
+
+    /// Under or over the target, or nil for the card: from the popup's ideal size and the room in the window. The iPhone's small popovers
+    /// (a group, a predicted feed, a stir) keep their place.
+    private func placement(_ s: RingSheet) -> RingPopover.Placement? {
+        guard RingPopover.usesPopover(mode) else { return .below }
+        let anchor = ringAnchor.offsetBy(dx: ringBoxFrame.minX, dy: ringBoxFrame.minY)
+        let key = "\(s.id)|\(anchor)|\(pageFrame)"
+        if let hit = placements.cached(key) { return hit }
+        let p = RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame)
+        placements.store(key, p)
+        return p
+    }
+
+    /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700; the sleep cards (a navigation
+    /// stack, which has no ideal height) at 480 × 460; the rest measured.
+    private func idealPopupSize(_ s: RingSheet) -> CGSize {
+        switch s {
+        case .edit, .decision: return CGSize(width: PadPopover.width(.editor), height: Self.editorMinHeight)
+        case .current, .planned: return CGSize(width: PadPopover.width(.card), height: 460)
+        case .pastNap, .entries, .predicted, .stir:
+            let host = UIHostingController(rootView: ringSheetContent(s).environment(\.layoutMode, mode))
+            return host.sizeThatFits(in: CGSize(width: max(pageFrame.width, 1), height: .greatestFiniteMagnitude))
+        }
+    }
+
     static func popoverWidth(_ s: RingSheet) -> CGFloat? {
         switch s {
         case .edit, .decision: PadPopover.width(.editor)
@@ -176,7 +222,8 @@ struct HomeView: View {
         }
     }
     /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
-    static func popoverMinHeight(_ s: RingSheet) -> CGFloat? { if case .edit = s { return 700 }; return nil }
+    static func popoverMinHeight(_ s: RingSheet) -> CGFloat? { if case .edit = s { return editorMinHeight }; return nil }
+    static let editorMinHeight: CGFloat = 700
 
     /// The entries of the "…" marker whose popover is open (the ring rings it in sand).
     private var openGroupIDs: [String]? { if case .entries(let ids) = ringSheet { return ids }; return nil }
@@ -232,8 +279,9 @@ struct HomeView: View {
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-        .popover(item: Binding(get: { ringSheet.flatMap { RingPopover.presentsAsPopover($0, mode: mode) ? $0 : nil } }, set: { ringSheet = $0 }),
-                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: .top) { s in
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
+        .popover(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? $0 : nil } }, set: { ringSheet = $0 }),
+                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringSheet.flatMap(placement)?.arrowEdge ?? .top) { s in
             Group {
                 // the lists and cards that stay popovers on the iPhone too: a group's entries, a predicted feed
                 if RingPopover.presentsAsPopover(s, mode: .compact) {
@@ -834,4 +882,12 @@ final class PagerSwipe: NSObject, UIGestureRecognizerDelegate {
         return abs(v.x) > abs(v.y)
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
+}
+
+/// The last popup placement worked out, by popup, target and window: measuring a popup's content is not repeated on every render.
+final class PopupPlacements {
+    private var key: String?
+    private var value: RingPopover.Placement?
+    func cached(_ k: String) -> RingPopover.Placement?? { k == key ? .some(value) : nil }
+    func store(_ k: String, _ v: RingPopover.Placement?) { key = k; value = v }
 }

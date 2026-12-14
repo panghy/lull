@@ -96,6 +96,23 @@ enum RingPopover {
     }
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
     static func anchor(center: CGPoint) -> CGRect { CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44) }
+
+    /// Where an iPad ring popup opens from its target: under it (preferred) or over it, its arrow on the edge facing the target.
+    enum Placement: Equatable {
+        case below, above
+        var arrowEdge: Edge { self == .below ? .top : .bottom }
+    }
+    /// Kept clear of the window's edges, and the arrow's length.
+    static let margin: CGFloat = 12, arrow: CGFloat = 13
+
+    /// The popup is a popover only when its ideal size fits from the target (`anchor`) in the window's safe area (`container`), under it or
+    /// over it; nil: it opens as a card (the sheet the iPhone uses). Decided from the space, not the device, so Split View is covered too.
+    static func placement(ideal: CGSize, anchor: CGRect, container: CGRect) -> Placement? {
+        guard ideal.width <= container.width - 2 * margin else { return nil }
+        if ideal.height <= container.maxY - margin - (anchor.maxY + arrow) { return .below }
+        if ideal.height <= (anchor.minY - arrow) - (container.minY + margin) { return .above }
+        return nil
+    }
 }
 
 /// The Log on the iPad in wide landscape: the list and the entry's detail side by side.
