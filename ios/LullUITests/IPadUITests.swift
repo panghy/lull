@@ -78,7 +78,8 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(tl.waitForExistence(timeout: 8))
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertGreaterThan(tl.frame.minX, ring.frame.maxX - 40, "the timeline is in the column to the right of the ring")
-        XCTAssertTrue(app.staticTexts["Now"].exists || app.descendants(matching: .any)["timeline.now"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch.exists, "Earlier today")
+        XCTAssertFalse(app.descendants(matching: .any)["timeline.now"].exists, "no Now row")
     }
 
     @MainActor func testTappingANapOnTheRingOpensAPopoverNotASheet() throws {
