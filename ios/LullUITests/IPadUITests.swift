@@ -178,16 +178,26 @@ final class IPadUITests: XCTestCase {
         XUIDeviceReset()
     }
 
+    /// One badge opens its editor: a 440 point popover where its 700 points fit under the badge (portrait, a badge near the top); in landscape
+    /// they fit under or over no badge, so the card, never a squashed popover.
     @MainActor func testOnTheIPadOneBadgeOpensItsEditorInA440PointPopover() throws {
-        XCUIDevice.shared.orientation = .landscapeLeft
+        XCUIDevice.shared.orientation = .portrait
         let app = try launch(["LULL_RING_FEEDS": "1"])
-        let badge = app.descendants(matching: .any)["ring.entry"].firstMatch
+        let badge = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'ring.entry' AND label CONTAINS '1:40'")).firstMatch
         XCTAssertTrue(badge.waitForExistence(timeout: 8))
-        try skipOnAnIPadMini(app)
         badge.tap()
         XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "straight to the editor")
         XCTAssertTrue(app.popovers.firstMatch.exists, "in a popover at the badge, not a sheet")
         XCTAssertEqual(app.popovers.firstMatch.frame.width, 440, accuracy: 40)
+        app.terminate()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let land = try launch(["LULL_RING_FEEDS": "1"])
+        let b = land.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'ring.entry' AND label CONTAINS '1:40'")).firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: 8))
+        b.tap()
+        XCTAssertTrue(land.buttons["saveEvent"].waitForExistence(timeout: 5))
+        XCTAssertEqual(land.popovers.count, 0, "the card: 700 points fit under or over no badge in landscape")
+        XCTAssertTrue(land.buttons["saveEvent"].isHittable, "whole, Save within reach")
         XUIDeviceReset()
     }
 
