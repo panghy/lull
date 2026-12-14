@@ -1,27 +1,49 @@
 import SwiftUI
 import UIKit
 
-/// Whether a status text is cut at the card's line limit: measured with the font the text is drawn in (Inter, scaled for the text size)
-/// at the text's width.
+/// Whether a status text is cut at the card's line limit, measured by SwiftUI itself: the same Text at the limit and with no limit.
 enum StatusTruncation {
     /// The headline and the planner's line each show at most this many lines on Home.
     static let lineLimit = 2
 
-    static func font(size: CGFloat, weight: UIFont.Weight, category: UIContentSizeCategory) -> UIFont {
-        let s = Theme.scaledSize(size, category: category)
-        let d = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: weight]])
-        let f = UIFont(descriptor: d, size: s)
-        return f.familyName == "Inter" ? f : .systemFont(ofSize: s, weight: weight)
+    enum Style {
+        case headline, detail
+        var font: Font { self == .headline ? Theme.ui(17, weight: .semibold) : Theme.ui(14) }
     }
 
-    /// True when `text` needs more than `lines` lines at `width`. False with no text, or before the width is known.
-    static func isTruncated(_ text: String, size: CGFloat, weight: UIFont.Weight, width: CGFloat, lines: Int = lineLimit,
-                            category: UIContentSizeCategory = .large) -> Bool {
+    /// The view's rule: the text with no limit is taller than the text as drawn (half a point of slack for rounding). False before
+    /// either is measured.
+    static func cut(shown: CGFloat, full: CGFloat) -> Bool { shown > 0 && full > shown + 0.5 }
+
+    /// The same measurement outside a view (for tests): SwiftUI's own size for the Text at the limit and with no limit, at `width`.
+    static func isTruncated(_ text: String, style: Style, width: CGFloat, dynamicTypeSize: DynamicTypeSize = .large) -> Bool {
         guard width > 1, !text.isEmpty else { return false }
-        let f = font(size: size, weight: weight, category: category)
-        let h = (text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: f], context: nil).height
-        return ceil(h) > ceil(f.lineHeight * CGFloat(lines)) + 1
+        func height(_ limit: Int?) -> CGFloat {
+            let v = Text(text).font(style.font).lineLimit(limit).fixedSize(horizontal: false, vertical: true)
+                .environment(\.dynamicTypeSize, dynamicTypeSize)
+            return UIHostingController(rootView: v).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
+        return cut(shown: height(lineLimit), full: height(nil))
+    }
+}
+
+/// A Text capped at the status's line limit that reports whether it is cut: a hidden copy with no limit, at the same width, is measured
+/// against it, so an ellipsis always comes with its button.
+private struct CappedText: View {
+    let text: String
+    let style: StatusTruncation.Style
+    @Binding var cut: Bool
+    @State private var shown: CGFloat = 0
+    @State private var full: CGFloat = 0
+
+    var body: some View {
+        Text(text).font(style.font).lineLimit(StatusTruncation.lineLimit)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0; cut = StatusTruncation.cut(shown: $0, full: full) }
+            .background(alignment: .topLeading) {
+                Text(text).font(style.font).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    .hidden().accessibilityHidden(true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full = $0; cut = StatusTruncation.cut(shown: shown, full: $0) }
+            }
     }
 }
 
@@ -32,46 +54,40 @@ struct StatusText: View {
     let spokenHeadline: String
     let detail: String?
     let open: () -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var width: CGFloat = 0
+    @State private var headlineCut = false
+    @State private var detailCut = false
 
-    private var cut: Bool {
-        let c = UIContentSizeCategory(dynamicTypeSize)
-        return StatusTruncation.isTruncated(headline, size: 17, weight: .semibold, width: width, category: c)
-            || (detail.map { StatusTruncation.isTruncated($0, size: 14, weight: .regular, width: width, category: c) } ?? false)
-    }
+    private var cut: Bool { headlineCut || (detail != nil && detailCut) }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(StatusTruncation.lineLimit)
+            CappedText(text: headline, style: .headline, cut: $headlineCut).foregroundStyle(Theme.text)
                 .accessibilityLabel(spokenHeadline).accessibilityIdentifier("headline")
             if let detail {
-                Text(detail).font(Theme.ui(14)).foregroundStyle(Theme.textDim).lineLimit(StatusTruncation.lineLimit).accessibilityIdentifier("statusCard")
+                CappedText(text: detail, style: .detail, cut: $detailCut).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     var body: some View {
-        if cut {
-            Button(action: { Haptics.tap(); open() }) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    words
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel([spokenHeadline, detail].compactMap { $0 }.joined(separator: " "))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(named: "Show full status", open)
-            .accessibilityIdentifier("statusText")
-        } else {
+        // one view either way (only values change), so the measurers keep their state; the chevron only narrows the words, which can
+        // only keep them cut
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             words
+            if cut {
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+                    .accessibilityHidden(true)
+            }
         }
+        .contentShape(Rectangle())
+        .onTapGesture { if cut { Haptics.tap(); open() } }
+        // cut: one button VoiceOver reads in full, with "Show full status"; not cut: the two texts as they were
+        .accessibilityElement(children: cut ? .ignore : .contain)
+        .accessibilityLabel(cut ? [spokenHeadline, detail].compactMap { $0 }.joined(separator: " ") : "")
+        .accessibilityAddTraits(cut ? .isButton : [])
+        .accessibilityActions { if cut { Button("Show full status", action: open) } }
+        .accessibilityIdentifier(cut ? "statusText" : "statusWords")
     }
 }
 

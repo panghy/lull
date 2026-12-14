@@ -247,6 +247,10 @@ struct HomeView: View {
 
     /// Height of the soft edge where the scrolling content meets the top and the pinned section.
     static let fade: CGFloat = 18
+    /// The phone page's side margins, and the status card's padding: with the screen, they give the status text its width.
+    static let pageMargin: CGFloat = 20
+    static let statusPadding: CGFloat = 14
+    static func statusTextWidth(screenWidth: CGFloat) -> CGFloat { screenWidth - 2 * pageMargin - 2 * statusPadding }
     private var fadeMask: some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
@@ -356,7 +360,7 @@ struct HomeView: View {
                     if statusScrolls { pronounCard(compact: false); pinnedStatus(h, now: now); offlineLine }
                     scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned)
                 }
-                .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
+                .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
             }
             .scrollIndicators(.hidden)
             .mask(fadeMask)
@@ -388,7 +392,7 @@ struct HomeView: View {
                             .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { zoneBarHeight = $0 }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, Self.pageMargin)
                 // the bar comes and goes (on the hour before its event) in its own place, with a short ease; nothing else moves
                 .animation(.easeInOut(duration: 0.25), value: hasBar)
                 // the toast sits above the buttons, so they do not move under the thumb
@@ -575,7 +579,7 @@ struct HomeView: View {
                 StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail) { statusFull = StatusFull(headline: headline, detail: detail) }
                 nightLine(h, now: now).padding(.top, 6)
             }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            .padding(Self.statusPadding).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         }
