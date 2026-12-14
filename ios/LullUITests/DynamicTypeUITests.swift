@@ -90,7 +90,8 @@ extension DynamicTypeUITests {
         let dir = shotDir!
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
-        for (tag, cat) in [("default", "UICTContentSizeCategoryL"), ("xxxl", Self.xxxLarge), ("ax3", Self.ax3)] {
+        let only = (ProcessInfo.processInfo.environment["LULL_SHOT_CATEGORIES"] ?? "default,xxxl,ax3").split(separator: ",").map(String.init)
+        for (tag, cat) in [("default", "UICTContentSizeCategoryL"), ("xxxl", Self.xxxLarge), ("ax3", Self.ax3)] where only.contains(tag) {
             var app = launch(cat)
             XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10))
             shot(app, "\(tag)-1-home")
@@ -99,6 +100,11 @@ extension DynamicTypeUITests {
             app = launch(cat, extra: ["LULL_SHEET": "list"]); sleep(2); shot(app, "\(tag)-3-history")
             app.terminate()
             app = launch(cat, extra: ["LULL_SHEET": "settings"]); XCTAssertTrue(el(app, "settingsSection.babies").waitForExistence(timeout: 10)); shot(app, "\(tag)-4-settings")
+            app.terminate()
+            // the Log sheet's tiles, and the first onboarding step
+            app = launch(cat); tap(app, "logButton"); sleep(2); shot(app, "\(tag)-5-log-tiles")
+            app.terminate()
+            app = launch(cat, extra: ["LULL_ONBOARDING": "1"]); tap(app, "mockSignIn"); XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 10)); shot(app, "\(tag)-6-onboarding")
             app.terminate()
         }
     }
