@@ -8,6 +8,8 @@ import {
   acceptsEventStream,
   encodeSseEvent,
   SSE_HEADERS,
+  SSE_HEARTBEAT_FRAME,
+  SSE_HEARTBEAT_MS,
   type ChatStreamEvent,
 } from "@/lib/chat/stream";
 import { json, parse, readJson, sseErrorPayload } from "@/lib/http";
@@ -58,17 +60,31 @@ export const POST = authedRoute(async (request, { db, session }) => {
   const encoder = new TextEncoder();
   let closed = false;
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
 
-  const send = (event: ChatStreamEvent) => {
-    if (closed || !controllerRef) return;
-    try {
-      controllerRef.enqueue(encoder.encode(encodeSseEvent(event)));
-    } catch {
-      closed = true;
+  const clearHeartbeat = () => {
+    if (heartbeat !== undefined) {
+      clearInterval(heartbeat);
+      heartbeat = undefined;
     }
   };
 
+  const enqueueFrame = (frame: string) => {
+    if (closed || !controllerRef) return;
+    try {
+      controllerRef.enqueue(encoder.encode(frame));
+    } catch {
+      closed = true;
+      clearHeartbeat();
+    }
+  };
+
+  const send = (event: ChatStreamEvent) => {
+    enqueueFrame(encodeSseEvent(event));
+  };
+
   const finish = () => {
+    clearHeartbeat();
     if (closed || !controllerRef) return;
     closed = true;
     try {
@@ -82,6 +98,9 @@ export const POST = authedRoute(async (request, { db, session }) => {
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controllerRef = controller;
+      heartbeat = setInterval(() => {
+        enqueueFrame(SSE_HEARTBEAT_FRAME);
+      }, SSE_HEARTBEAT_MS);
       workPromise = (async () => {
         try {
           const turn = await chatTurn(
@@ -104,6 +123,7 @@ export const POST = authedRoute(async (request, { db, session }) => {
     cancel() {
       // Client disconnected: stop writing to the stream, but let the turn finish and save.
       closed = true;
+      clearHeartbeat();
     },
   });
 

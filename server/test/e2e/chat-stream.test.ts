@@ -4,9 +4,9 @@
  * matching non-streaming `POST /api/chat`, and client disconnect still completing and saving.
  */
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { event as eventTable } from "@/lib/db/schema";
+import { event as eventTable, llmCall } from "@/lib/db/schema";
 import { WORK_TEXT } from "@/lib/chat/store";
 import { CHAT_FAILED_TEXT } from "@/lib/planner/turn";
 
@@ -530,5 +530,90 @@ describe("POST /api/chat streaming (SSE)", () => {
         data: { code: "internal", message: "Something went wrong." },
       },
     ]);
+  });
+
+  it("sends : ping heartbeats every 15 s while the turn runs and clears the timer on finish", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+
+    let releaseTurn!: () => void;
+    const turnGate = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    let modelStarted!: () => void;
+    const modelReady = new Promise<void>((resolve) => {
+      modelStarted = resolve;
+    });
+
+    ctx.openrouter.script({
+      text: "All done.",
+      chunks: ["All ", "done."],
+      during: async () => {
+        modelStarted();
+        await turnGate;
+      },
+    });
+
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const raw = await rawRequest("POST", "/api/chat", {
+        token: session.token,
+        headers: { accept: "text/event-stream" },
+        body: { text: "How is today?" },
+      });
+      expect(raw.status).toBe(200);
+
+      await modelReady;
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      releaseTurn();
+
+      const bodyText = await raw.text();
+      const pings = bodyText.match(/^: ping$/gm) ?? [];
+      expect(pings.length).toBeGreaterThanOrEqual(2);
+      expect(parseSse(bodyText).at(-1)?.event).toBe("done");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("records usage and cost on llm_call in stream mode", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:30"));
+    ctx.openrouter.script({
+      text: "Next nap around 4:15.",
+      chunks: ["Next nap ", "around 4:15."],
+      usage: {
+        prompt_tokens: 2345,
+        completion_tokens: 321,
+        reasoning_tokens: 88,
+        cost: 0.0075,
+      },
+    });
+
+    const raw = await rawRequest("POST", "/api/chat", {
+      token: session.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "When is the next nap?" },
+    });
+    expect(raw.status).toBe(200);
+    const events = await readAllSse(raw);
+    expect(events.at(-1)?.event).toBe("done");
+
+    const callsInDb = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id));
+    expect(callsInDb).toHaveLength(1);
+    expect(callsInDb[0]).toMatchObject({
+      purpose: "chat",
+      outcome: "ok",
+      promptTokens: 2345,
+      completionTokens: 321,
+      reasoningTokens: 88,
+      costUsd: "0.007500",
+    });
+    expect(callsInDb[0]!.generationId).toMatch(/^gen-/);
   });
 });

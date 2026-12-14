@@ -25,6 +25,11 @@ export const SSE_HEADERS: Record<string, string> = {
   "x-accel-buffering": "no",
 };
 
+/** Interval between SSE heartbeat comment frames while a streamed chat turn is running. */
+export const SSE_HEARTBEAT_MS = 15_000;
+/** Standard SSE comment frame ignored by SSE parsers, keeping proxies and URLSession alive. */
+export const SSE_HEARTBEAT_FRAME = ": ping\n\n";
+
 /**
  * True when the request explicitly asks for `text/event-stream` in its `Accept` header
  * with a positive quality factor. Wildcard ranges, `application/json`, and missing headers
@@ -110,6 +115,21 @@ export interface StreamTextGate {
 const DEFAULT_MAX_CHARS = 4_000;
 
 /**
+ * Cuts `text` to at most `budget` chars on a whitespace boundary so a partial token is never
+ * emitted when hitting `maxChars`.
+ */
+function cutAtWhitespace(text: string, budget: number): string {
+  if (budget <= 0) return "";
+  if (text.length <= budget) return text;
+  // If the character right at `budget` is whitespace, the token ending at `budget` is complete.
+  if (/\s/.test(text[budget]!)) return text.slice(0, budget);
+  for (let i = budget - 1; i >= 0; i -= 1) {
+    if (/\s/.test(text[i]!)) return text.slice(0, i + 1);
+  }
+  return "";
+}
+
+/**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
  *
  * Every whitespace-delimited token is held until a trailing whitespace character arrives (or
@@ -123,6 +143,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
   let emitted = "";
   let pending = "";
   let blocked = false;
+  let capped = false;
   let emittedAny = false;
 
   const isDisallowed = (candidate: string): boolean =>
@@ -155,7 +176,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
     },
 
     push(chunk: string): TextGateOutput[] {
-      if (blocked || chunk.length === 0) return [];
+      if (blocked || capped || chunk.length === 0) return [];
       pending += storable(chunk);
       if (emitted.length === 0) {
         pending = pending.trimStart();
@@ -172,27 +193,37 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
       }
       if (lastWs === -1) return [];
 
-      let releasable = pending.slice(0, lastWs + 1);
+      const fullReleasable = pending.slice(0, lastWs + 1);
       const remainder = pending.slice(lastWs + 1);
-      if (emitted.length >= maxChars) {
+
+      // Always run leak & safety checks on the complete tokens before applying maxChars so a
+      // disallowed token straddling the cap is caught and never emitted even partially.
+      if (isDisallowed(emitted + fullReleasable)) return trip();
+
+      const budget = maxChars - emitted.length;
+      if (budget <= 0) {
+        capped = true;
         pending = "";
         return [];
       }
-      if (emitted.length + releasable.length > maxChars) {
-        releasable = releasable.slice(0, maxChars - emitted.length);
+      if (fullReleasable.length > budget) {
+        capped = true;
+        pending = "";
+        const safeSlice = cutAtWhitespace(fullReleasable, budget);
+        if (safeSlice.length === 0) return [];
+        emitted += safeSlice;
+        emittedAny = true;
+        return [{ type: "delta", text: safeSlice }];
       }
 
-      const candidate = emitted + releasable;
-      if (isDisallowed(candidate)) return trip();
-
-      emitted = candidate;
+      emitted += fullReleasable;
       pending = remainder;
       emittedAny = true;
-      return [{ type: "delta", text: releasable }];
+      return [{ type: "delta", text: fullReleasable }];
     },
 
     flush(): TextGateOutput[] {
-      if (blocked) {
+      if (blocked || capped) {
         pending = "";
         return [];
       }
@@ -200,15 +231,21 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
       if (emitted.length === 0) tail = tail.trimStart();
       pending = "";
       if (tail.length === 0) return [];
-      if (emitted.length >= maxChars) return [];
-      if (emitted.length + tail.length > maxChars) {
-        tail = tail.slice(0, maxChars - emitted.length);
+
+      if (isDisallowed(emitted + tail)) return trip();
+
+      const budget = maxChars - emitted.length;
+      if (budget <= 0) {
+        capped = true;
+        return [];
+      }
+      if (tail.length > budget) {
+        capped = true;
+        tail = cutAtWhitespace(tail, budget);
+        if (tail.length === 0) return [];
       }
 
-      const candidate = emitted + tail;
-      if (isDisallowed(candidate)) return trip();
-
-      emitted = candidate;
+      emitted += tail;
       emittedAny = true;
       return [{ type: "delta", text: tail }];
     },
@@ -216,6 +253,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
     reset(): TextGateOutput[] {
       pending = "";
       blocked = false;
+      capped = false;
       emitted = "";
       if (!emittedAny) return [];
       emittedAny = false;
@@ -243,6 +281,8 @@ export class JsonStringFieldExtractor {
   private isCapturingKey = false;
   private escaped = false;
   private unicodeBuf: string | null = null;
+  /** Trailing UTF-16 high surrogate held until its low surrogate arrives in the next chunk. */
+  private pendingHighSurrogate = "";
 
   constructor(private readonly fieldName: string) {}
 
@@ -302,6 +342,7 @@ export class JsonStringFieldExtractor {
           this.state = "in_value";
           this.escaped = false;
           this.unicodeBuf = null;
+          this.pendingHighSurrogate = "";
         } else {
           this.state = "done";
         }
@@ -312,10 +353,29 @@ export class JsonStringFieldExtractor {
         const decoded = this.readStringChar(ch);
         if (decoded === null) continue;
         if (decoded === "END") {
+          if (this.pendingHighSurrogate) {
+            out += this.pendingHighSurrogate;
+            this.pendingHighSurrogate = "";
+          }
           this.state = "done";
           break;
         }
-        out += decoded;
+        if (decoded.length === 0) continue;
+        const code = decoded.charCodeAt(0);
+        if (this.pendingHighSurrogate) {
+          if (code >= 0xdc00 && code <= 0xdfff) {
+            out += this.pendingHighSurrogate + decoded;
+            this.pendingHighSurrogate = "";
+            continue;
+          }
+          out += this.pendingHighSurrogate;
+          this.pendingHighSurrogate = "";
+        }
+        if (code >= 0xd800 && code <= 0xdbff) {
+          this.pendingHighSurrogate = decoded;
+        } else {
+          out += decoded;
+        }
       }
     }
 

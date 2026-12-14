@@ -355,6 +355,14 @@ export function createOpenRouterMock(): OpenRouterMock {
                 id: genId,
                 model: modelId,
                 choices: [{ delta: {}, finish_reason: response.choices[0]!.finish_reason }],
+              })}\n\n`,
+            );
+            // OpenRouter sends token usage and cost in a final `choices: []` chunk before `[DONE]`.
+            push(
+              `data: ${JSON.stringify({
+                id: genId,
+                model: modelId,
+                choices: [],
                 usage: response.usage,
               })}\n\n`,
             );

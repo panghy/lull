@@ -218,6 +218,39 @@ describe("StreamTextGate (leak-safe release)", () => {
       { type: "delta", text: "reply." },
     ]);
   });
+
+  it("cuts back to the last whitespace at maxChars and blocks a key-like token straddling the cap", () => {
+    // Key-like token straddling the cap must trigger a leak/reset, never emit a partial prefix.
+    const gateForKey = createStreamTextGate({ babyName: "Milo", maxChars: 16 });
+    const keyEvents = collect(gateForKey, ["Hello ", "world ", "sk-or-v1-secret123456 "]);
+    const keyText = keyEvents
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(keyText).not.toContain("sk-or");
+    expect(keyEvents.at(-1)).toEqual({ type: "reset" });
+    expect(gateForKey.isBlocked).toBe(true);
+
+    // Clean words straddling the cap cut back to the last whitespace instead of releasing a half-word.
+    const gateForWords = createStreamTextGate({ babyName: "Milo", maxChars: 16 });
+    const wordEvents = collect(gateForWords, ["Hello ", "good ", "afternoon ", "everyone."]);
+    const wordText = wordEvents
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(wordText).toBe("Hello good ");
+    expect(wordText.length).toBeLessThanOrEqual(16);
+    expect(wordEvents.some((e) => e.type === "reset")).toBe(false);
+
+    // Final token straddling the cap in flush() is also not emitted partially.
+    const gateFlush = createStreamTextGate({ babyName: "Milo", maxChars: 10 });
+    const flushEvents = collect(gateFlush, ["Hi ", "superlongword"]);
+    const flushText = flushEvents
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(flushText).toBe("Hi ");
+  });
 });
 
 describe("JsonStringFieldExtractor", () => {
@@ -234,5 +267,32 @@ describe("JsonStringFieldExtractor", () => {
       out += extractor.push(chunk);
     }
     expect(out).toBe('Logged.\nNext nap is "around" 2:30 — Milo’s ready.');
+  });
+
+  it("buffers a trailing high surrogate until its low surrogate arrives so emojis never split or reset", () => {
+    const extractor = new JsonStringFieldExtractor("text");
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    // Both JSON-escaped surrogate pairs (\uD83D\uDE0A = 😊) and raw UTF-16 split surrogates.
+    const chunks = ['{"text":"Nice nap ', "\\uD83D", "\\uDE0A and \uD83C", '\uDF19!"}'];
+    const extracted: string[] = [];
+    const events = [];
+    for (const chunk of chunks) {
+      const part = extractor.push(chunk);
+      extracted.push(part);
+      if (part) events.push(...gate.push(part));
+    }
+    events.push(...gate.flush());
+
+    // No chunk emitted by the extractor ends with a lone high surrogate.
+    for (const part of extracted) {
+      expect(part.toWellFormed()).toBe(part);
+    }
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+    expect(
+      events
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("Nice nap 😊 and 🌙!");
   });
 });
