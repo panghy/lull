@@ -22,6 +22,8 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
+    /// The status in full, opened from a cut status card.
+    @State private var statusFull: StatusFull?
     /// Back asleep (after a stir) or Up for the day (awake late at night), from the status card's line.
     @State private var nightCard: NightCardItem?
     enum NightCardItem: String, Identifiable { case backAsleep, upForTheDay; var id: String { rawValue } }
@@ -90,6 +92,7 @@ struct HomeView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
+        .sheet(item: $statusFull) { f in StatusFullCard(full: f, now: store.now, calendar: store.calendar).formSheet() }
         .sheet(item: $nightCard) { c in
             switch c {
             case .backAsleep: BackAsleepSheet(store: store).formSheet()
@@ -565,12 +568,11 @@ struct HomeView: View {
         } else if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
                     ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {
             let headline = line.text
+            // the planner's own line, when it says more than the headline
+            let detail = store.visibleStatusLine.flatMap { $0 != headline ? $0 : nil }
             VStack(alignment: .leading, spacing: 4) {
-                Text(headline).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text).accessibilityLabel(line.spoken).accessibilityIdentifier("headline")
-                // the planner's own line, when it says more than the headline
-                if let line = store.visibleStatusLine, line != headline {
-                    Text(line).font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("statusCard")
-                }
+                // two lines each; cut, the words open in full
+                StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail) { statusFull = StatusFull(headline: headline, detail: detail) }
                 nightLine(h, now: now).padding(.top, 6)
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
