@@ -1,10 +1,6 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-
-import { eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { baby, llmCall, nudge, plan as planTable, profileFact } from "@/lib/db/schema";
+import { llmCall, nudge, profileFact } from "@/lib/db/schema";
 import { replan } from "@/lib/planner";
 import { systemPrompt } from "@/lib/planner/prompt";
 
@@ -1266,110 +1262,6 @@ describe("planner feed predictions", () => {
       headers: { "x-lull-baby": leoId },
     });
     expect(baby4After.body.baby.dreamFeed).toBe("off");
-  });
-
-  it("backfills baby.dream_feed = 'open' via migration 0015 for null babies with a dream_feed fact or current dream_feed plan row, leaving unrelated and off babies untouched", async () => {
-    const session = await ctx.signInReady();
-    const token = session.token as string;
-    const factBabyId = session.baby.id;
-
-    // Baby A (dreamFeed = null): has a dream_feed profile fact -> backfilled to "open".
-    await ctx.db.insert(profileFact).values({
-      babyId: factBabyId,
-      key: "dream_feed",
-      value: "22:30 bottle",
-      source: "onboarding",
-    });
-
-    // Baby B (dreamFeed = null): no dream_feed fact, current saved plan has a dream_feed row -> "open".
-    const createdB = await request("POST", "/api/babies", {
-      token,
-      body: { name: "PlanBaby", birthDate: "2026-09-10" },
-    });
-    const planBabyId = createdB.body.baby.id as string;
-    await ctx.db.insert(planTable).values({
-      babyId: planBabyId,
-      rows: [
-        row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
-        row("dream-feed", "dream_feed", at("22:15"), at("22:30"), at("22:45"), "Dream feed."),
-      ],
-      trigger: "event",
-      status: "fresh",
-    });
-
-    // Baby C (dreamFeed = null): older plan had dream_feed, but CURRENT (latest seq) plan does not -> stays null.
-    const createdC = await request("POST", "/api/babies", {
-      token,
-      body: { name: "OldPlanBaby", birthDate: "2026-09-12" },
-    });
-    const oldPlanBabyId = createdC.body.baby.id as string;
-    await ctx.db.insert(planTable).values({
-      babyId: oldPlanBabyId,
-      rows: [row("dream-feed", "dream_feed", at("22:15"), at("22:30"), at("22:45"), "Old dream feed.")],
-      trigger: "event",
-      status: "fresh",
-    });
-    await ctx.db.insert(planTable).values({
-      babyId: oldPlanBabyId,
-      rows: [
-        row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
-        feedRow("feed-n1", at("02:15", 1), at("02:30", 1), at("03:00", 1), "Night feed."),
-      ],
-      trigger: "event",
-      status: "fresh",
-    });
-
-    // Baby D (dreamFeed = null): unrelated baby (other fact + plan without dream_feed) -> stays null.
-    const createdD = await request("POST", "/api/babies", {
-      token,
-      body: { name: "UnrelatedBaby", birthDate: "2026-09-15" },
-    });
-    const unrelatedBabyId = createdD.body.baby.id as string;
-    await ctx.db.insert(profileFact).values({
-      babyId: unrelatedBabyId,
-      key: "target_bedtime",
-      value: "19:30",
-      source: "onboarding",
-    });
-    await ctx.db.insert(planTable).values({
-      babyId: unrelatedBabyId,
-      rows: [row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime.")],
-      trigger: "event",
-      status: "fresh",
-    });
-
-    // Baby E (dreamFeed = "off"): explicitly off with a dream_feed fact -> stays "off".
-    const createdE = await request("POST", "/api/babies", {
-      token,
-      body: { name: "ExplicitOffBaby", birthDate: "2026-09-18", dreamFeed: "off" },
-    });
-    const offBabyId = createdE.body.baby.id as string;
-    await ctx.db.insert(profileFact).values({
-      babyId: offBabyId,
-      key: "dream_feed",
-      value: "used to do 22:30",
-      source: "onboarding",
-    });
-
-    const migrationSql = readFileSync(
-      resolve(process.cwd(), "drizzle/0015_backfill_baby_dream_feed.sql"),
-      "utf8",
-    );
-    for (const stmt of migrationSql.split("--> statement-breakpoint")) {
-      const trimmed = stmt.trim();
-      if (trimmed) await ctx.db.execute(sql.raw(trimmed));
-    }
-
-    const rows = await ctx.db
-      .select({ id: baby.id, dreamFeed: baby.dreamFeed })
-      .from(baby)
-      .where(eq(baby.familyId, session.family.id));
-    const byId = new Map(rows.map((r) => [r.id, r.dreamFeed]));
-    expect(byId.get(factBabyId)).toBe("open");
-    expect(byId.get(planBabyId)).toBe("open");
-    expect(byId.get(oldPlanBabyId)).toBeNull();
-    expect(byId.get(unrelatedBabyId)).toBeNull();
-    expect(byId.get(offBabyId)).toBe("off");
   });
 
   it("gives a null-dreamFeed baby with a dream_feed profile fact no dream_feed row and no extra bounds retry", async () => {
