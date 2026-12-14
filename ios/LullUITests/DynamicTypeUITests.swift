@@ -32,6 +32,8 @@ final class DynamicTypeUITests: XCTestCase {
         XCTAssertTrue(off.isEmpty, "\(where_): text runs off the right edge: \(off.joined(separator: "; "))", file: file, line: line)
     }
 
+    @MainActor func ringIsShown(_ app: XCUIApplication) -> Bool { el(app, "dayRing").frame.minY >= 0 }
+
     // MARK: Home
 
     @MainActor func homeChecks(_ category: String) {
@@ -43,8 +45,12 @@ final class DynamicTypeUITests: XCTestCase {
         XCTAssertFalse(asleep.frame.intersects(feeding.frame), "the two buttons do not overlap")
         let headline = el(app, "headline")
         XCTAssertTrue(headline.waitForExistence(timeout: 5))
-        XCTAssertFalse(headline.frame.intersects(asleep.frame), "the status line does not run under the buttons")
-        XCTAssertFalse(headline.frame.intersects(feeding.frame))
+        // at the accessibility sizes the status scrolls with the ring: it can be scrolled to, clear of the pinned buttons
+        let scroll = el(app, "homeScroll")
+        let buttonsTop = min(asleep.frame.minY, feeding.frame.minY)
+        for _ in 0..<6 where headline.frame.maxY > buttonsTop { scroll.swipeUp() }
+        XCTAssertLessThanOrEqual(headline.frame.maxY, buttonsTop + 1, "the status line, scrolled into view, ends above the pinned buttons")
+        for _ in 0..<5 where !ringIsShown(app) { scroll.swipeDown() }
         let ring = el(app, "dayRing")
         XCTAssertTrue(ring.exists)
         XCTAssertGreaterThan(ring.frame.width, 150, "the ring stays a ring, not a dot")

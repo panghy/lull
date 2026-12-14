@@ -228,7 +228,7 @@ private struct ModelStep: View {
                     HStack {
                         Text("Model").foregroundStyle(Theme.text)
                         Spacer()
-                        Text(model.chosenModel.map { ModelPicker.displayName(for: $0, shortlist: model.settings?.shortlist ?? [], chosen: model.chosenNames) } ?? "Choose").foregroundStyle(Theme.textDim).lineLimit(1)
+                        Text(model.chosenModel.map { ModelPicker.displayName(for: $0, shortlist: model.settings?.shortlist ?? [], chosen: model.chosenNames) } ?? "Choose").foregroundStyle(Theme.textDim).oneLine()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
                     }
                 }

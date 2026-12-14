@@ -268,3 +268,26 @@ extension Theme {
     /// Dark text on the tinted main buttons (lavender and sun are light colours).
     static func onAccentFor(_ a: HomeAction) -> Color { Color(red: 0.055, green: 0.063, blue: 0.188) }
 }
+
+/// One line at the usual text sizes, and as many as it takes from the accessibility sizes up: a value or a title is never cut short there.
+private struct OneLine: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    func body(content: Content) -> some View { content.lineLimit(Theme.stacksRows(size) ? nil : 1) }
+}
+extension View {
+    func oneLine() -> some View { modifier(OneLine()) }
+}
+
+/// A label with its value: side by side, and one above the other from the accessibility sizes up, so neither is cut or broken mid-word.
+struct LabelValueRow<L: View, V: View>: View {
+    let label: L
+    let value: V
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        if Theme.stacksRows(size) {
+            VStack(alignment: .leading, spacing: 2) { label; value }.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 8) { label; Spacer(minLength: 8); value }
+        }
+    }
+}

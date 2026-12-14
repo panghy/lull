@@ -94,7 +94,7 @@ struct ChatView: View {
                 let now = store.now
                 HStack(spacing: 7) {
                     Circle().fill(ChatColors.pillDot).frame(width: 8, height: 8)
-                    Text(ChatHeader.pillText(store.home, now: now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(ChatHeader.pillText(store.home, now: now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text).oneLine()
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(Capsule().fill(ChatColors.pill))

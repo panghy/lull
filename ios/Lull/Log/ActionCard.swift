@@ -60,7 +60,7 @@ struct ActionCard<Content: View>: View {
             .scrollDismissesKeyboard(.interactively)
             .padding(.bottom, 2)
             // one full-width main action; a long label ("Back asleep · 1:26 AM") stays on one line
-            Button { Haptics.ok(); onAction() } label: { Text(actionTitle).lineLimit(1).minimumScaleFactor(0.7) }
+            Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
                 .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled).opacity(actionEnabled ? 1 : 0.5)
                 .accessibilityIdentifier(actionID)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }

@@ -135,12 +135,12 @@ struct TimeSelector: View {
                             Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
                             Spacer(minLength: 4)
                             Text(s.hint).font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
-                                .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
+                                .oneLine().minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if let day = s.dayLabel { Text(day).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.sun) }
                             Text(s.readout).font(Theme.display(34, weight: .semibold)).foregroundStyle(Theme.text)
-                                .lineLimit(1).minimumScaleFactor(0.7).accessibilityIdentifier("\(id).readout")
+                                .oneLine().minimumScaleFactor(0.7).accessibilityIdentifier("\(id).readout")
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
                         }
@@ -183,7 +183,7 @@ struct TimeSelector: View {
             HStack(spacing: 6) {
                 Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
                 Text("· \(s.hint)").font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
-                    .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
+                    .oneLine().minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
                 Spacer(minLength: 4)
                 if s.canAdd {
                     Button("Now") { var x = selection(at: now()); x.setNow(); apply(x) }
@@ -197,7 +197,7 @@ struct TimeSelector: View {
                     HStack(spacing: 4) {
                         if let day = s.dayLabel { Text(day).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.sun) }
                         Text(s.readout).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
-                            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                            .oneLine().minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
