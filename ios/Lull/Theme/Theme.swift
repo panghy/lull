@@ -172,7 +172,7 @@ struct StarField: View {
         Canvas { ctx, size in
             for s in Self.sky {
                 let c = CGPoint(x: s.x * size.width, y: s.y * size.height)
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - s.radius, y: c.y - s.radius, width: 2 * s.radius, height: 2 * s.radius)), with: .color(.white.opacity(s.opacity)))
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - s.radius, y: c.y - s.radius, width: 2 * s.radius, height: 2 * s.radius)), with: .color(.white.opacity(s.opacity * AmbientSky.starBrightness)))
             }
         }
         .allowsHitTesting(false)

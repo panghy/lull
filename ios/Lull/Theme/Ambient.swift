@@ -168,6 +168,8 @@ enum AmbientSky {
     /// About 1.5 times the viewer's stars (80 on the phone, 110 on the iPad), and every 16th a slightly larger 4-point star. None sits on
     /// the ring's centre text.
     static let phoneStarCount = 120, padStarCount = 165
+    /// Every star is drawn at half its brightness, so the sky stays quiet behind the ring.
+    static let starBrightness = 0.5
 
     static func stars(_ layout: AmbientLayout) -> [AmbientStar] {
         var seed: UInt64 = 7
@@ -251,7 +253,7 @@ enum AmbientPainter {
                 let vis = min(1, max(0, n - Double(i)))
                 if vis <= 0 { break }
                 let tw = 0.55 + 0.45 * sin(w * s.rate + s.phase)
-                let c = pt(s.x, s.y), color = Color(.sRGB, red: 240 / 255, green: 238 / 255, blue: 1, opacity: s.alpha * tw * vis)
+                let c = pt(s.x, s.y), color = Color(.sRGB, red: 240 / 255, green: 238 / 255, blue: 1, opacity: s.alpha * AmbientSky.starBrightness * tw * vis)
                 if s.fourPoint { ctx.fill(star4(c, s.size * 1.9 * (0.8 + 0.2 * tw)), with: .color(color)) }
                 else { let r = s.size * 0.45; ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color)) }
             }
