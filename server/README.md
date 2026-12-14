@@ -754,13 +754,17 @@ when the two differ.
 the new rows without the parent's own message, the update, and the events the model wrote.
 Chat turns omit the `reply` tool and take the model's reply as plain assistant text (calling
 tools first without preamble when changes are needed) so every provider streams tokens
-incrementally even when tool-call arguments arrive in one chunk.
+incrementally even when tool-call arguments arrive in one chunk. A pure Q&A chat turn stays
+one model call; a tool-calling chat turn takes one extra model call for the plain-text reply
+after tool results return.
 When the model cannot be reached, `messages` holds one short line that says so, or says what
 is wrong with the key or the model. With `Accept: text/event-stream`, the stream opens
 immediately with a `: open` comment frame to flush headers, streams Server-Sent
 Events (`delta`, `work`, `reset`, `done`, `error`) using OpenRouter streaming gated through a
-leak-safe hold-back buffer (holding text co-located with tool calls and checking plan bounds
-after tool steps before the reply streams), and still finishes and saves the turn if the client disconnects
+leak-safe hold-back buffer (holding text co-located with tool calls, including a brief
+200 ms / 48-character opening hold on tool-enabled steps so short split-packet preambles never
+flash and reset, and checking plan bounds after tool steps before the reply streams), and still
+finishes and saves the turn if the client disconnects
 (see [`ios/API.md`](../ios/API.md#streaming-chat-post-chat)).
 
 The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model
