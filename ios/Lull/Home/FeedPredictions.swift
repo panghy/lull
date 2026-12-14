@@ -93,35 +93,35 @@ struct FeedPrediction: Equatable, Identifiable {
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 
-/// The card a ghost opens: "Predicted feed", "Bottle, in about 25 min", the window, the most likely time, the amount to offer (or the side
-/// to start on), the planner's reason, and Not now / Log it.
+/// The card a ghost opens, in the ring cards' one look: "Predicted feed", "Bottle, in about 25 min", the time and the amount ("~2:40 pm for
+/// ~120 ml"; for a breast feed the side to start on), the planner's reason, and one action, Log it.
 struct PredictedFeedCard: Equatable {
     var kicker: String
     var title: String
-    var lines: [RingCardLine]
+    /// "~2:40 pm for ~120 ml", "~4:15 pm, start on the right side", "Now for ~120 ml · was due 2:40 pm".
+    var summary: String
     var why: String?
     var logLabel: String
     var voiceOver: String
     var isBottle: Bool
+    /// The card's one action: no Not now (dragging it down or tapping outside closes it).
+    var actions: [String] { ["Log it"] }
 
     init(prediction p: FeedPrediction, now: Date, suggestedSide: String?, calendar: Calendar) {
         let name: String = switch p.method { case .bottle: "Bottle"; case .breast: "Breast feed"; case .unknown: "Feed" }
         kicker = p.isDueNow ? "Feed now" : "Predicted feed"
         title = p.isDueNow ? "\(name), now" : "\(name), in about \(HomeModel.durationText(max(60, ceil(p.likely.timeIntervalSince(now) / 60) * 60)))"
         isBottle = p.method == .bottle || (p.method == .unknown && p.amountMl != nil)
-        var lines = [RingCardLine(label: "Window", value: RingText.spacedRange(p.earliest, p.latest, calendar: calendar)),
-                     RingCardLine(label: "Most likely", value: RingText.time(p.likely, calendar: calendar))]
-        if isBottle, let ml = p.amountMl { lines.append(RingCardLine(label: "Offer", value: "about \(ml) ml")) }
-        if p.method == .breast, let side = suggestedSide { lines.append(RingCardLine(label: "Start on", value: "the \(side) side")) }
-        self.lines = lines
+        let at = Fmt.clockAmPm(p.likely, calendar: calendar)
+        let amount = isBottle ? p.amountMl.map { " for ~\($0) ml" } ?? "" : ""
+        let side = p.method == .breast ? suggestedSide.map { ", start on the \($0) side" } ?? "" : ""
+        summary = p.isDueNow ? "Now\(amount)\(side) · was due \(at)" : "~\(at)\(amount)\(side)"
         why = p.why
         logLabel = isBottle ? "Log this bottle now" : (p.method == .breast ? "Start this breast feed" : "Log this feed now")
-        let za = Fmt.zoneClock(p.earliest, calendar: calendar), zb = Fmt.zoneClock(p.latest, calendar: calendar)
-        let between = "\(za.suffix == zb.suffix ? za.main : za.text) and \(zb.text)"
-        let amount = isBottle ? p.amountMl.map { ", about \($0) millilitres" } ?? "" : ""
+        let spokenAmount = isBottle ? p.amountMl.map { ", about \($0) millilitres" } ?? "" : ""
         voiceOver = p.isDueNow
-            ? "Feed now: \(name.lowercased())\(amount), predicted for \(RingText.time(p.likely, calendar: calendar))"
-            : "Predicted \(name.lowercased())\(amount), most likely \(RingText.time(p.likely, calendar: calendar)), between \(between)"
+            ? "Feed now: \(name.lowercased())\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
+            : "Predicted \(name.lowercased())\(spokenAmount), most likely \(RingText.time(p.likely, calendar: calendar))"
     }
 }
 
@@ -144,52 +144,3 @@ extension AppStore {
     }
 }
 
-// MARK: The popover
-
-/// A ghost's card, in a popover at the ghost (340 pt on the iPhone, 440 on the iPad): Not now and Log it.
-struct PredictedFeedPopover: View {
-    let card: PredictedFeedCard
-    var width: CGFloat = 340
-    var onLog: () -> Void
-    var onClose: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(card.kicker.uppercased()).font(Theme.ui(12, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.textDim)
-                    .accessibilityLabel(card.kicker)
-                Text(card.title).font(Theme.ui(19, weight: .semibold)).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("predictedFeed.title")
-            }
-            VStack(spacing: 6) {
-                ForEach(Array(card.lines.enumerated()), id: \.offset) { _, l in
-                    HStack {
-                        Text(l.label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                        Spacer()
-                        Text(l.value).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).monospacedDigit()
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            if let why = card.why {
-                Text(why).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("predictedFeed.why")
-            }
-            HStack(spacing: 10) {
-                Button("Not now") { onClose() }
-                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
-                    .frame(maxWidth: .infinity, minHeight: 46).background(Capsule().fill(Theme.card))
-                    .accessibilityIdentifier("predictedFeed.notNow")
-                Button(action: onLog) { Text("Log it").font(Theme.ui(15, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 46) }
-                    .foregroundStyle(Theme.onAccent).background(Capsule().fill(Theme.accent))
-                    .accessibilityLabel(card.logLabel).accessibilityIdentifier("predictedFeed.log")
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(18)
-        .frame(width: width)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("predictedFeed")
-    }
-}

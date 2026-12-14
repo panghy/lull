@@ -199,26 +199,29 @@ import SwiftData
 
     // MARK: The card
 
-    func testABottlesCardSaysWhenHowMuchAndWhy() {
+    func testABottlesCardSaysWhenAndHowMuchAndWhyWithOneAction() {
         let p = predictions(napped(), now: t(14, 15))[0]
         let c = PredictedFeedCard(prediction: p, now: t(14, 15), suggestedSide: nil, calendar: cal)
         XCTAssertEqual(c.kicker, "Predicted feed")
         XCTAssertEqual(c.title, "Bottle, in about 25 min")
-        XCTAssertEqual(c.lines.map(\.label), ["Window", "Most likely", "Offer"])
-        XCTAssertEqual(c.lines.map(\.value), ["2:25 – 2:55 PM", "2:40 PM", "about 120 ml"])
+        XCTAssertEqual(c.summary, "~2:40 pm for ~120 ml", "the time and the amount: no window")
         XCTAssertEqual(c.why, "About 3 h since the last bottle.")
+        XCTAssertEqual(c.actions, ["Log it"], "no Not now")
         XCTAssertEqual(c.logLabel, "Log this bottle now")
-        XCTAssertEqual(c.voiceOver, "Predicted bottle, about 120 millilitres, most likely 2:40 PM, between 2:25 and 2:55 PM")
+        XCTAssertEqual(c.voiceOver, "Predicted bottle, about 120 millilitres, most likely 2:40 PM")
     }
 
     func testABreastFeedsCardNamesTheSideToStartOnAndAnOverdueOneSaysNow() {
         let p = predictions(napped(), now: t(15, 0))[1]
         let c = PredictedFeedCard(prediction: p, now: t(15, 0), suggestedSide: "right", calendar: cal)
         XCTAssertEqual(c.title, "Breast feed, in about 1 h 15 min")
-        XCTAssertEqual(c.lines.last, RingCardLine(label: "Start on", value: "the right side"))
+        XCTAssertEqual(c.summary, "~4:15 pm, start on the right side")
+        XCTAssertEqual(PredictedFeedCard(prediction: p, now: t(15, 0), suggestedSide: nil, calendar: cal).summary, "~4:15 pm", "no side known: the time")
         let due = PredictedFeedCard(prediction: predictions(napped(), now: t(14, 50))[0], now: t(14, 50), suggestedSide: nil, calendar: cal)
         XCTAssertEqual(due.title, "Bottle, now")
         XCTAssertEqual(due.kicker, "Feed now")
+        XCTAssertEqual(due.summary, "Now for ~120 ml · was due 2:40 pm")
+        XCTAssertEqual(due.voiceOver, "Feed now: bottle, about 120 millilitres, predicted for 2:40 PM")
     }
 
     // MARK: Log it

@@ -142,12 +142,12 @@ final class IPadUITests: XCTestCase {
             let ghost = b.descendants(matching: .any)["ring.predicted"].firstMatch
             XCTAssertTrue(ghost.waitForExistence(timeout: 8))
             ghost.tap()
-            let card = b.descendants(matching: .any)["predictedFeed"].firstMatch
+            let card = b.descendants(matching: .any)["card.predicted"].firstMatch
             XCTAssertTrue(card.waitForExistence(timeout: 5))
             XCTAssertEqual(b.popovers.count, 1, "a popover (\(orientation.rawValue))")
             XCTAssertGreaterThanOrEqual(card.frame.minY, ghost.frame.maxY, "under the ghost")
             XCTAssertTrue(win.contains(card.frame), "whole, inside the window")
-            for id in ["predictedFeed.title", "predictedFeed.notNow", "predictedFeed.log"] {
+            for id in ["predictedFeed.title", "predictedFeed.summary", "predictedFeed.log"] {
                 XCTAssertTrue(b.descendants(matching: .any)[id].firstMatch.isHittable, "\(id) shows (\(orientation.rawValue))")
             }
             b.terminate()

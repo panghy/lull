@@ -131,6 +131,8 @@ struct StirCard: Equatable {
     var note: String
     /// In the open sleep and not settled yet: Back asleep is the main action.
     var offersBackAsleep: Bool
+    /// The card's main action, when there is one; Edit is the secondary.
+    var actionTitle: String? { offersBackAsleep ? "Back asleep" : nil }
 
     init?(stir s: EventDTO, events: [EventDTO], now: Date, calendar: Calendar) {
         guard s.type == EventKind.stir else { return nil }
@@ -148,38 +150,3 @@ struct StirCard: Equatable {
     }
 }
 
-/// The stir's popover at its badge (the marker style of the ring's other popovers).
-struct StirPopover: View {
-    let card: StirCard
-    var width: CGFloat = 320
-    let onEdit: () -> Void
-    let onBackAsleep: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(card.title).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("stirCard.title")
-            Text(card.subtitle).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("stirCard.subtitle")
-            if !card.signs.isEmpty {
-                FlowRow(spacing: 6) {
-                    ForEach(card.signs, id: \.self) { s in
-                        Text(s).font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.text)
-                            .padding(.horizontal, 12).frame(minHeight: 32).background(Capsule().fill(Theme.card))
-                    }
-                }
-            }
-            Label(card.note, systemImage: card.offersBackAsleep ? "moon.zzz" : "checkmark").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                .accessibilityIdentifier("stirCard.note")
-            HStack(spacing: 10) {
-                Button("Edit", action: onEdit).buttonStyle(BigButtonStyle(filled: false, height: 48)).accessibilityIdentifier("stirCard.edit")
-                if card.offersBackAsleep {
-                    Button("Back asleep", action: onBackAsleep).buttonStyle(BigButtonStyle(height: 48)).accessibilityIdentifier("stirCard.backAsleep")
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: width)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("stirCard")
-    }
-}
