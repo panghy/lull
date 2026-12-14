@@ -95,6 +95,7 @@ extension BabyDraft {
         if let d = b.birthDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { birthDate = d; birthDateChosen = true }
         if let d = b.dueDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { hasDueDate = true; dueDate = d }
         feeding = Set(b.feedingTypes)
+        dreamFeed = b.dreamFeed; initialDreamFeed = b.dreamFeed
     }
 }
 
@@ -190,3 +191,17 @@ extension BabyDraft {
 }
 
 extension BabyDTO: Identifiable {}
+
+/// The words of the dream feed setting on a baby's card.
+enum DreamFeedText {
+    static func title(_ c: DreamFeed?) -> String {
+        switch c { case .open?: "Open to it"; case .off?: "No dream feed"; case nil: "Not set" }
+    }
+    static func detail(_ c: DreamFeed?) -> String {
+        switch c {
+        case .open?: "Lull may plan one if it helps."
+        case .off?: "Lull will not plan a dream feed."
+        case nil: "Lull decides by itself."
+        }
+    }
+}

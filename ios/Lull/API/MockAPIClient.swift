@@ -986,6 +986,7 @@ final class MockAPIClient: APIClient {
         }
         b.name = f.name; b.birthDate = f.birthDate; b.dueDate = f.dueDate; b.feedingTypes = f.feedingTypes
         if let p = f.pronoun { b.pronoun = p.rawValue }
+        if let d = f.dreamFeed { b.dreamFeed = d } else if f.clearsDreamFeed { b.dreamFeed = nil }
         if b.id == baby.id { baby = b } else if let i = otherBabies.firstIndex(where: { $0.id == id }) { otherBabies[i] = b }
         return b
     }

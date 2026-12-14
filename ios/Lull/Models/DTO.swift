@@ -595,6 +595,9 @@ struct DebugCall: Codable, Identifiable, Hashable {
 
 /// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).
 /// `birthDate` and `dueDate` are calendar days, `YYYY-MM-DD`. A new account has an empty profile (`name` is nil).
+/// Whether the parent is up for a dream feed: "open" (Lull may plan one if it helps), "off" (no), or not set (nil).
+enum DreamFeed: String, Codable, CaseIterable, Hashable { case open, off }
+
 struct BabyDTO: Codable, Equatable, Hashable {
     var id: String
     var name: String?
@@ -605,10 +608,13 @@ struct BabyDTO: Codable, Equatable, Hashable {
     var pronoun: String?
     /// The baby's colour slot (0–7): given when the baby is made and kept when a sibling is removed. Nil from an older server.
     var colorIndex: Int?
+    /// The dream feed setting (`PATCH /baby`): nil when not set, and from an older server.
+    var dreamFeed: DreamFeed?
 
-    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String], pronoun: String? = nil, colorIndex: Int? = nil) {
+    init(id: String, name: String?, birthDate: String?, dueDate: String?, feedingTypes: [String], pronoun: String? = nil, colorIndex: Int? = nil,
+         dreamFeed: DreamFeed? = nil) {
         self.id = id; self.name = name; self.birthDate = birthDate; self.dueDate = dueDate; self.feedingTypes = feedingTypes; self.pronoun = pronoun
-        self.colorIndex = colorIndex
+        self.colorIndex = colorIndex; self.dreamFeed = dreamFeed
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -619,6 +625,7 @@ struct BabyDTO: Codable, Equatable, Hashable {
         feedingTypes = try c.decodeIfPresent([String].self, forKey: .feedingTypes) ?? []
         pronoun = (try? c.decodeIfPresent(String.self, forKey: .pronoun)).flatMap { Pronoun(raw: $0) }?.rawValue
         colorIndex = try? c.decodeIfPresent(Int.self, forKey: .colorIndex)
+        dreamFeed = (try? c.decodeIfPresent(String.self, forKey: .dreamFeed)).flatMap { DreamFeed(rawValue: $0) }
     }
 }
 
@@ -629,14 +636,18 @@ struct BabyFields: Encodable, Equatable {
     var dueDate: String?
     var feedingTypes: [String]
     var pronoun: Pronoun?
+    /// Sent when chosen; `clearsDreamFeed` sends null (Not set after a choice). Left out otherwise: an older server would refuse the key.
+    var dreamFeed: DreamFeed? = nil
+    var clearsDreamFeed = false
 
-    private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes, pronoun }
+    private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes, pronoun, dreamFeed }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name); try c.encode(birthDate, forKey: .birthDate)
         // Null clears a due date saved earlier; the server's schema takes it.
         try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
         try c.encodeIfPresent(pronoun, forKey: .pronoun)
+        if let dreamFeed { try c.encode(dreamFeed, forKey: .dreamFeed) } else if clearsDreamFeed { try c.encodeNil(forKey: .dreamFeed) }
     }
 }
 
