@@ -668,7 +668,7 @@ struct BackfillDraft: Equatable {
 
     /// The step has nothing to ask: it is passed through to the plan, never shown with a message. While the day is being written the form
     /// stays (busy), so nothing flashes in between.
-    var passesBackfillThrough: Bool { backfillAlreadyDone && !busy }
+    var passesBackfillThrough: Bool { (backfillAlreadyDone || (!adding && todayHasASleep())) && !busy }
 
     // MARK: First plan
 

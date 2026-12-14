@@ -369,6 +369,15 @@ import SwiftData
         XCTAssertEqual(store.events.count, before, "nothing was written twice")
     }
 
+    func testAFirstRunWithASleepAlreadyLoggedTodayPassesTheBackfillThrough() throws {
+        let (store, mock, _) = try makeStore()
+        let m = makeModel(store: store, mock: mock)
+        let t = m.now()
+        store.log(EventKind.sleep, start: t.addingTimeInterval(-3600), end: t.addingTimeInterval(-1800), payload: ["location": "crib"])
+        m.step = .backfill
+        XCTAssertTrue(m.passesBackfillThrough, "today is already in the log: no form whose times would be dropped")
+    }
+
     func testTheFormStaysWhileTheBackfillIsBeingWritten() throws {
         let (store, mock, _) = try makeStore()
         store.markBackfillDone()
