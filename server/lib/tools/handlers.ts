@@ -665,6 +665,7 @@ function getProfile(draft: TurnDraft): ToolOutcome {
     birthDate: context.baby.birthDate,
     dueDate: context.baby.dueDate,
     feedingTypes: context.baby.feedingTypes,
+    dreamFeed: context.baby.dreamFeed,
     age: context.age,
     facts: { ...context.facts },
     activeStatuses: context.activeStatuses.map((status) => ({

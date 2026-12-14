@@ -37,6 +37,7 @@ export type ReasoningLevel = "off" | "low" | "medium" | "high";
 export type DevicePlatform = "iphone" | "watch";
 export type ApnsEnvironment = "production" | "sandbox";
 export type FeedingType = "breast" | "formula" | "solids";
+export type DreamFeedPreference = "open" | "off";
 export type EventType =
   | "sleep"
   | "feed_breast"
@@ -160,6 +161,8 @@ export const baby = pgTable(
     birthDate: date("birth_date", { mode: "string" }),
     dueDate: date("due_date", { mode: "string" }),
     feedingTypes: jsonb("feeding_types").$type<FeedingType[]>().notNull().default([]),
+    /** Parent's dream-feed preference: "open" (willing if helpful), "off" (never plan), or null (unset). */
+    dreamFeed: text("dream_feed").$type<DreamFeedPreference>(),
     /** Stable palette slot (0–7), assigned at creation as the lowest unused index in the family. */
     colorIndex: integer("color_index").notNull().default(0),
     createdAt: createdAt(),
@@ -168,6 +171,7 @@ export const baby = pgTable(
     index("baby_family_idx").on(t.familyId),
     uniqueIndex("baby_family_color_index_key").on(t.familyId, t.colorIndex),
     check("baby_pronoun_check", sql`${t.pronoun} IN ('he', 'she', 'they')`),
+    check("baby_dream_feed_check", sql`${t.dreamFeed} IN ('open', 'off')`),
     check("baby_color_index_check", sql`${t.colorIndex} >= 0 AND ${t.colorIndex} <= 7`),
   ],
 );

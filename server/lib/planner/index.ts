@@ -1296,11 +1296,12 @@ export async function answerQuestion(
       ],
       now(),
     );
-    if (rows.length > 0) {
+    if (rows.length > 0 || outcome.dreamFeedUpdated !== undefined) {
       scheduleSyncPush(familyId, {
         excludeDevice: sourceDevice,
         excludeDeviceId: deviceId,
         babyIds: [babyId],
+        ...(outcome.dreamFeedUpdated !== undefined ? { babiesChanged: true } : {}),
       });
     }
     return chatTurnJson(familyId, babyId, { rows, events: [] });
@@ -1322,5 +1323,13 @@ export async function answerQuestion(
     memberId,
     sourceDevice,
   });
+  if (outcome.dreamFeedUpdated !== undefined) {
+    scheduleSyncPush(familyId, {
+      excludeDevice: sourceDevice,
+      excludeDeviceId: deviceId,
+      babyIds: [babyId],
+      babiesChanged: true,
+    });
+  }
   return chatTurnJson(familyId, babyId, turn);
 }

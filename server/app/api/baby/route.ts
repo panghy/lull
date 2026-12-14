@@ -1,8 +1,14 @@
-import { babyPatchSchema, updateBaby } from "@/lib/account";
+import { babyPatchSchema, resolveBaby, updateBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { json, parse, readJson } from "@/lib/http";
 import { scheduleSyncPush } from "@/lib/push/sync";
 import { babyJson } from "@/lib/serialize";
+
+/** Returns the baby selected by `X-Lull-Baby` (or the family's oldest baby). */
+export const GET = authedRoute(async (_request, { db, session }) => {
+  const row = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
+  return json({ baby: babyJson(row) });
+});
 
 /** Fills in or changes the baby's profile. Sign-in created the baby with an empty one. */
 export const PATCH = authedRoute(async (request, { db, session, now }) => {

@@ -352,7 +352,9 @@ export function syncOverdueFeeds(
   openSleep: EventRow | null,
   now: Date,
 ): PlanRow[] {
-  if (!rows.some((row) => row.kind === "feed")) return rows;
+  if (!rows.some((row) => row.kind === "feed" || (row.kind === "dream_feed" && row.dueNow))) {
+    return rows;
+  }
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
   let lastFeedMs: number | null = null;
@@ -383,6 +385,18 @@ export function syncOverdueFeeds(
   let changed = false;
   const out: PlanRow[] = [];
   for (const row of rows) {
+    if (row.kind === "dream_feed") {
+      // Dream feeds are never promoted to dueNow (neither before their time nor during/after night
+      // sleep); strip any stale dueNow while leaving clean rows untouched.
+      if (row.dueNow) {
+        changed = true;
+        const { dueNow: _dueNow, ...rest } = row;
+        out.push(rest);
+      } else {
+        out.push(row);
+      }
+      continue;
+    }
     if (row.kind !== "feed") {
       out.push(row);
       continue;

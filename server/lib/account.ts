@@ -3,7 +3,15 @@ import { z } from "zod";
 
 import { newDeviceToken, type Session } from "./auth/session";
 import type { Db, Tx } from "./db/client";
-import { baby, device, family, member, nudge, type FeedingType } from "./db/schema";
+import {
+  baby,
+  device,
+  family,
+  member,
+  nudge,
+  type DreamFeedPreference,
+  type FeedingType,
+} from "./db/schema";
 import { parseEventId } from "./events/validation";
 import { badRequest, HttpError, unauthorized } from "./http";
 import { PRONOUNS } from "./pronoun";
@@ -92,6 +100,10 @@ export type SignInInput = z.output<typeof signInSchema>;
 export type SignInDetails = Omit<SignInInput, "identityToken" | "nonce" | "authorizationCode">;
 
 const FEEDING_TYPES = ["breast", "formula", "solids"] as const satisfies readonly FeedingType[];
+export const DREAM_FEED_PREFERENCES = [
+  "open",
+  "off",
+] as const satisfies readonly DreamFeedPreference[];
 
 /** A calendar date as YYYY-MM-DD. */
 const calendarDate = z
@@ -123,6 +135,8 @@ const babyProfileFields = {
     .max(10)
     .transform((types) => [...new Set(types)])
     .optional(),
+  /** Parent's dream-feed preference: "open", "off", or null to clear. */
+  dreamFeed: z.enum(DREAM_FEED_PREFERENCES).nullable().optional(),
 };
 
 export const babyCreateSchema = z.strictObject({
@@ -491,6 +505,7 @@ export async function createBaby(
         birthDate: fields.birthDate ?? null,
         dueDate: fields.dueDate ?? null,
         feedingTypes: fields.feedingTypes ?? [],
+        dreamFeed: fields.dreamFeed ?? null,
         colorIndex,
         createdAt: now,
       })
@@ -523,6 +538,7 @@ export async function updateBabyById(
       ...(patch.birthDate !== undefined && { birthDate: patch.birthDate }),
       ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
       ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
+      ...(patch.dreamFeed !== undefined && { dreamFeed: patch.dreamFeed }),
     })
     .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
     .returning();

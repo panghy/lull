@@ -37,6 +37,8 @@ export function babyJson(row: typeof baby.$inferSelect) {
     birthDate: row.birthDate,
     dueDate: row.dueDate,
     feedingTypes: row.feedingTypes,
+    /** "open" (willing if helpful), "off" (don't plan), or null (unset). */
+    dreamFeed: row.dreamFeed,
     /** Stable palette slot (0–7), assigned at creation and never shifted when siblings are removed. */
     colorIndex: row.colorIndex,
   };
