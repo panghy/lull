@@ -330,7 +330,9 @@ final class MockAPIClient: APIClient {
         let cursor = String(page.last?.rev ?? after)
         let babyAtRead = scopedBaby   // a page is read before the hook, like the server's: a change made while it is out is not in it
         if let onSnapshot { await onSnapshot() }
-        let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : "Mostly on track. Nap near 3:45.") : nil
+        // LULL_STATUS_LINE: the planner's line, e.g. a long one (the status box's full text)
+        let line = ProcessInfo.processInfo.environment["LULL_STATUS_LINE"] ?? "Mostly on track. Nap near 3:45."
+        let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : line) : nil
         return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead)
     }
 
