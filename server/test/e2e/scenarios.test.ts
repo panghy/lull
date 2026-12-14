@@ -156,8 +156,8 @@ describe("scenario replay", () => {
           eventId: bottle.id,
           payload: { milk: "formula", offeredMl: 150, takenMl: 130 },
         }),
-        reply("Fixed: 130 ml at 1:05. The plan stays as it is."),
       ),
+      say("Fixed: 130 ml at 1:05. The plan stays as it is."),
     );
     const chat = await rec.send("chat: the bottle was 130, not 120", "POST", "/api/chat", {
       token,

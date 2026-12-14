@@ -92,8 +92,8 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
           payload: { kind: "wet" },
         }),
         plan(DAY("After chat diaper.")),
-        reply("Logged and updated."),
       ),
+      say("Logged and updated."),
     );
     const chatRes = await request("POST", "/api/chat", {
       token,
@@ -111,9 +111,10 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
           questions: [{ text: "Any cues?", options: ["Yawning", "None"] }],
           expiresInMin: 15,
         }),
-        reply("Quick question."),
       ),
-      calls(plan(DAY("After answer.")), reply("Thanks!")),
+      say("Quick question."),
+      calls(plan(DAY("After answer."))),
+      say("Thanks!"),
     );
     const asked = await request("POST", "/api/chat", { token, body: { text: "Check in." } });
     const qId = asked.body.update.question.id as string;
@@ -410,7 +411,7 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(pendingSleep.body.results[0].event.rev).toBe(4);
     expect(pendingSleep.body.replanPending).toBe(true);
 
-    ctx.openrouter.script(calls(reply("You're welcome!")));
+    ctx.openrouter.script(say("You're welcome!"));
     const chatRes = await request("POST", "/api/chat", { token, body: { text: "Thanks!" } });
     expect(chatRes.status).toBe(200);
     expect(chatRes.body.update.plan.logRev).toBe(3);
@@ -432,8 +433,8 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
           startAt: at("11:30"),
           payload: { location: "crib" },
         }),
-        reply("Logged that nap."),
       ),
+      say("Logged that nap."),
     );
     const chatSleep = await request("POST", "/api/chat", {
       token,

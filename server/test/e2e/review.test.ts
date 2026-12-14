@@ -42,10 +42,8 @@ describe("B1: an unfinished question set", () => {
     const session = await ctx.signInReady({ birthDate: "2026-10-20" });
     ctx.setNow(utc("10:00"));
     ctx.openrouter.script(
-      calls(
-        tool("ask_question", { questions: unwell, expiresInMin: 5 }),
-        reply("Two quick questions."),
-      ),
+      calls(tool("ask_question", { questions: unwell, expiresInMin: 5 })),
+      say("Two quick questions."),
     );
     const started = await chat(session.token, "I think he is unwell");
     return { session, token: session.token as string, set: started.body.update.question };
@@ -69,7 +67,7 @@ describe("B1: an unfinished question set", () => {
       },
     ]);
     // No model call was needed for it, and the other question is still open.
-    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(ctx.openrouter.chats).toHaveLength(2);
     expect(res.body.update.question.items.map((item: any) => item.text)).toEqual([
       "How is he feeding?",
     ]);
@@ -108,7 +106,7 @@ describe("B1: an unfinished question set", () => {
 
     // The second answer finishes the set: one model turn, with both answers.
     ctx.setNow(utc("10:02"));
-    ctx.openrouter.script(calls(reply("Keep offering feeds. Call your doctor if it goes on.")));
+    ctx.openrouter.script(say("Keep offering feeds. Call your doctor if it goes on."));
     const second = await answer(token, set.id, [
       { itemId: set.items[1].id, option: "Much less or refusing", skipped: false },
     ]);
@@ -147,7 +145,7 @@ describe("B1: an unfinished question set", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.messages.map((m: any) => m.safety)).toEqual(["doctor"]);
-    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(ctx.openrouter.chats).toHaveLength(2);
   });
 });
 
@@ -167,8 +165,8 @@ describe("S1: repair and drop are counted per call", () => {
       calls(
         tool("log_event", napArgs(at("09:00"), at("10:00"))),
         tool("log_event", napArgs(at("13:00"), at("14:00"))),
-        reply("Logged both naps."),
       ),
+      say("Logged both naps."),
     );
 
     const res = await chat(session.token, "he napped 9 to 10 and 1 to 2");
@@ -196,7 +194,8 @@ describe("S1: repair and drop are counted per call", () => {
       calls(bad, tool("log_event", napArgs(at("13:00"), at("14:00")))),
       calls(bad),
       // After the drop the tool is still usable in this turn.
-      calls(tool("log_event", napArgs(at("09:00"), at("10:00"))), reply("Logged.")),
+      calls(tool("log_event", napArgs(at("09:00"), at("10:00")))),
+      say("Logged."),
     );
 
     await chat(session.token, "he napped 9 to 10 and 1 to 2");
@@ -206,7 +205,7 @@ describe("S1: repair and drop are counted per call", () => {
     const validation = (await ctx.db.select().from(llmCall).orderBy(llmCall.createdAt)).map(
       (call) => call.validation,
     );
-    expect(validation).toEqual(["log_event: repair", "log_event: dropped", "ok"]);
+    expect(validation).toEqual(["log_event: repair", "log_event: dropped", "ok", "ok"]);
   });
 
   it("gives a new call its own repair turn in the step where another call is dropped", async () => {
@@ -218,7 +217,8 @@ describe("S1: repair and drop are counted per call", () => {
       calls(badMorning),
       // The first call fails a second time; the second call is new and fails for the first time.
       calls(badMorning, badNoon),
-      calls(tool("log_event", napArgs(at("13:00"), at("14:00"))), reply("Logged one nap.")),
+      calls(tool("log_event", napArgs(at("13:00"), at("14:00")))),
+      say("Logged one nap."),
     );
 
     await chat(session.token, "he napped 9 to 10 and 1 to 2");
@@ -286,11 +286,8 @@ describe("S2: two turns at the same time", () => {
       ],
       during: async () => {
         ctx.openrouter.script(
-          calls(
-            tool("delete_event", { eventId: nap.id }),
-            plan(chatPlan),
-            reply("No nap yet then. Try again around 1:30."),
-          ),
+          calls(tool("delete_event", { eventId: nap.id }), plan(chatPlan)),
+          say("No nap yet then. Try again around 1:30."),
         );
         const answerToChat = await chat(token, "false alarm, he is awake");
         expect(answerToChat.body.update.plan.rows[0].likely).toBe(utc("13:30"));
@@ -620,10 +617,8 @@ describe("optional findings", () => {
     const token = session.token;
     ctx.setNow(utc("15:30"));
     ctx.openrouter.script(
-      calls(
-        tool("log_event", { type: "sleep", startAt: at("14:10"), endAt: at("15:05") }),
-        reply("Logged."),
-      ),
+      calls(tool("log_event", { type: "sleep", startAt: at("14:10"), endAt: at("15:05") })),
+      say("Logged."),
     );
     const said = await chat(token, "he napped 2:10 to 3:05");
     expect(said.body.update.replanAt).toBe(
@@ -636,8 +631,8 @@ describe("optional findings", () => {
     );
     await ctx.advance(20_000);
 
-    expect(ctx.openrouter.chats).toHaveLength(3);
-    expect(ctx.openrouter.chats[1]!.last.content).toContain("Logged: nap 2:10–3:05");
+    expect(ctx.openrouter.chats).toHaveLength(4);
+    expect(ctx.openrouter.chats[2]!.last.content).toContain("Logged: nap 2:10–3:05");
     const after = await request("GET", "/api/plan", { token });
     expect(after.body.plan.rows[0].likely).toBe(utc("16:55"));
     expect(after.body.replanAt).toBeUndefined();
@@ -653,8 +648,8 @@ describe("optional findings", () => {
           row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "A short catnap."),
           row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "As you said."),
         ]),
-        reply("Bedtime 7:15."),
       ),
+      say("Bedtime 7:15."),
       say("Hello."),
     );
 
@@ -666,7 +661,7 @@ describe("optional findings", () => {
     expect(plain.body.update.replanAt).toBeUndefined();
     // Nothing but the folding of old chat turns is waiting to run.
     await ctx.advance(60_000);
-    expect(ctx.openrouter.chats).toHaveLength(2);
+    expect(ctx.openrouter.chats).toHaveLength(3);
   });
 
   it("O9: the first plan of onboarding is not made twice", async () => {
@@ -820,7 +815,8 @@ describe("re-review: N1, N2, N3", () => {
         calls(badMorning),
         // The repaired call goes through; the other call is new and fails for the first time.
         calls(...arrange(goodMorning, badNoon)),
-        calls(tool("log_event", napArgs(at("13:00"), at("14:00"))), reply("Logged both naps.")),
+        calls(tool("log_event", napArgs(at("13:00"), at("14:00")))),
+        say("Logged both naps."),
       );
 
       await chat(session.token, "he napped 9 to 10 and 1 to 2");

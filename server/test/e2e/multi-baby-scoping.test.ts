@@ -212,8 +212,8 @@ describe("multi-baby scoping across events, sync, planner, chat, and questions",
           questions: [{ text: "How did Mia sleep?", options: ["Great", "Rough"] }],
           expiresInMin: 15,
         }),
-        reply("Checking on Mia."),
       ),
+      say("Checking on Mia."),
       say("Thanks for answering about Mia."),
     );
     const miaChat = await request("POST", "/api/chat", {

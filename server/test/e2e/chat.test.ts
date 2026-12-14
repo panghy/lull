@@ -54,8 +54,8 @@ describe("chat", () => {
             "About 110 min after the stroller nap.",
           ),
         ]),
-        reply("Logged. Next nap around 4:55."),
       ),
+      say("Logged. Next nap around 4:55."),
     );
 
     const res = await rec.send("chat: he napped 2:10 to 3:05", "POST", "/api/chat", {
@@ -144,8 +144,8 @@ describe("chat", () => {
       calls(
         tool("edit_event", { eventId: nap.id, endAt: at("15:05") }),
         tool("delete_event", { eventId: diaper.id }),
-        reply("Done."),
       ),
+      say("Done."),
     );
     const res = await chat(token, "the nap ended 3:05, and delete the diaper");
 
@@ -212,8 +212,8 @@ describe("chat", () => {
     ctx.openrouter.script(
       calls(
         tool("log_event", { type: "diaper", startAt: at("09:50"), payload: { kind: "dirty" } }),
-        reply("Logged."),
       ),
+      say("Logged."),
     );
     await chat(token, "dirty diaper at 9:50");
     ctx.setNow(utc("10:30"));
@@ -253,7 +253,6 @@ describe("chat", () => {
       "parent",
       "tool_call",
       "tool_result",
-      "tool_result",
       "receipt",
       "model_text",
       "trigger",
@@ -270,10 +269,8 @@ describe("chat", () => {
     const token = session.token;
     ctx.setNow(utc("07:10"));
     ctx.openrouter.script(
-      calls(
-        tool("set_profile_fact", { key: "rough_night", value: true }),
-        reply("Sorry to hear. I will go gently today."),
-      ),
+      calls(tool("set_profile_fact", { key: "rough_night", value: true })),
+      say("Sorry to hear. I will go gently today."),
     );
     await chat(token, "he had a rough night");
 
@@ -281,23 +278,24 @@ describe("chat", () => {
     ctx.openrouter.script(say("Noted."));
     await push(token, [event("cue", at("15:00"), { kind: "grumpy" })]);
 
-    const messages = ctx.openrouter.chats[1]!.body.messages;
+    const messages = ctx.openrouter.chats[2]!.body.messages;
     expect(messages.map((m) => m.role)).toEqual([
       "system",
       "user",
       "assistant",
       "tool",
-      "tool",
+      "assistant",
       "user",
     ]);
     expect(messages[1]!.content).toBe("Parent (7:10): he had a rough night");
-    expect(messages[2]!.tool_calls!.map((c) => c.function.name)).toEqual([
-      "set_profile_fact",
-      "reply",
-    ]);
+    expect(messages[2]!.tool_calls!.map((c) => c.function.name)).toEqual(["set_profile_fact"]);
     expect(messages[3]).toMatchObject({
       role: "tool",
       tool_call_id: messages[2]!.tool_calls![0]!.id,
+    });
+    expect(messages[4]).toEqual({
+      role: "assistant",
+      content: "Sorry to hear. I will go gently today.",
     });
     // Only the newest turn carries the context; old turns are short.
     expect(messages.filter((m) => m.content?.startsWith("Context (JSON):"))).toHaveLength(1);
@@ -500,7 +498,7 @@ describe("model questions", () => {
 
     // The second answer, as free text: the set is done, and the model re-plans with both.
     ctx.setNow(utc("10:02"));
-    ctx.openrouter.script(calls(plan(NAP), reply("Feed first. The nap moves to 12:45.")));
+    ctx.openrouter.script(calls(plan(NAP)), say("Feed first. The nap moves to 12:45."));
     const second = await answer(token, set.id, [
       { itemId: set.items[1].id, text: "up three times", skipped: false },
     ]);
@@ -632,8 +630,8 @@ describe("model questions", () => {
           ],
           expiresInMin: 15,
         }),
-        reply("Two quick questions about the teething."),
       ),
+      say("Two quick questions about the teething."),
     );
     const started = await rec.send("chat: I think he's teething", "POST", "/api/chat", {
       token,
@@ -667,8 +665,8 @@ describe("model questions", () => {
           ],
           "Teething: naps may run short today.",
         ),
-        reply("Logged. I widened the nap windows for today."),
       ),
+      say("Logged. I widened the nap windows for today."),
     );
     const done = await rec.send(
       "answers to the teething questions",

@@ -430,6 +430,52 @@ describe("the OpenRouter client", () => {
       expect(result.finishReason).toBe("tool_calls");
     });
 
+    it("holds text without emitting onTextDelta when a chunk or read batch also carries tool_calls", async () => {
+      // Same chunk carries both delta.content and delta.tool_calls.
+      const deltas1: string[] = [];
+      let toolStarts1 = 0;
+      const sameChunk = client(() =>
+        sseResponse([
+          'data: {"id":"gen-mix1","model":"a/b","choices":[{"delta":{"content":"Let me check.","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":\\"sleep\\"}"}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          "data: [DONE]\n\n",
+        ]),
+      );
+      const res1 = await sameChunk.openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        {
+          stream: {
+            onTextDelta: (text) => deltas1.push(text),
+            onToolCallStart: () => {
+              toolStarts1 += 1;
+            },
+          },
+        },
+      );
+      expect(deltas1).toEqual([]);
+      expect(toolStarts1).toBe(1);
+      expect(res1.message.tool_calls).toHaveLength(1);
+
+      // Same read buffer carries a text SSE event followed immediately by a tool_calls SSE event.
+      const deltas2: string[] = [];
+      const sameBuffer = client(() =>
+        sseResponse([
+          'data: {"id":"gen-mix2","model":"a/b","choices":[{"delta":{"content":"Checking now."}}]}\n\n' +
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"log_event","arguments":"{\\"type\\":\\"sleep\\"}"}}]}}]}\n\n' +
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n' +
+            "data: [DONE]\n\n",
+        ]),
+      );
+      const res2 = await sameBuffer.openrouter.chat(
+        KEY,
+        { model: "a/b", messages: [{ role: "user", content: "hi" }] },
+        { stream: { onTextDelta: (text) => deltas2.push(text) } },
+      );
+      expect(deltas2).toEqual([]);
+      expect(res2.message.tool_calls).toHaveLength(1);
+    });
+
     it("turns a mid-stream error frame into an OpenRouterError without leaking the key", async () => {
       const { openrouter } = client(() =>
         sseResponse([

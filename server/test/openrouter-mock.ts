@@ -21,6 +21,10 @@ export type Step =
       text?: string;
       /** When called with `stream: true`, emit `text` in these exact SSE chunks. */
       chunks?: string[];
+      /** When true in stream mode, send each tool call's arguments in one atomic chunk (like Gemini). */
+      atomicToolCalls?: boolean;
+      /** When true in stream mode, emit `text` and `calls` together in the same SSE chunk. */
+      combinedTextAndCalls?: boolean;
       /** Optional reasoning text sent as `delta.reasoning` in stream mode (must never leak). */
       reasoning?: string;
       /** Hook awaited before each streamed text chunk index (lets tests disconnect mid-stream). */
@@ -302,52 +306,77 @@ export function createOpenRouterMock(): OpenRouterMock {
                 })}\n\n`,
               );
             }
-            for (let i = 0; i < textChunks.length; i += 1) {
-              if (step.onChunk) await step.onChunk(i);
+            if (step.combinedTextAndCalls && step.text && toolCalls.length > 0) {
               push(
                 `data: ${JSON.stringify({
                   id: genId,
                   model: modelId,
-                  choices: [{ delta: { role: "assistant", content: textChunks[i] } }],
+                  choices: [
+                    {
+                      delta: {
+                        role: "assistant",
+                        content: step.text,
+                        tool_calls: toolCalls.map((tc, index) => ({
+                          index,
+                          id: tc.id,
+                          type: "function",
+                          function: { name: tc.function.name, arguments: tc.function.arguments },
+                        })),
+                      },
+                    },
+                  ],
                 })}\n\n`,
               );
-            }
-            if (step.streamError) {
-              push(`data: ${JSON.stringify({ error: step.streamError })}\n\n`);
-              try {
-                controller.close();
-              } catch {
-                // Already closed.
-              }
-              return;
-            }
-            for (const [index, tc] of toolCalls.entries()) {
-              const argChunks = splitForStream(tc.function.arguments);
-              for (const [partIdx, argPart] of argChunks.entries()) {
+            } else {
+              for (let i = 0; i < textChunks.length; i += 1) {
+                if (step.onChunk) await step.onChunk(i);
                 push(
                   `data: ${JSON.stringify({
                     id: genId,
                     model: modelId,
-                    choices: [
-                      {
-                        delta: {
-                          tool_calls: [
-                            {
-                              index,
-                              ...(partIdx === 0
-                                ? {
-                                    id: tc.id,
-                                    type: "function",
-                                    function: { name: tc.function.name, arguments: argPart },
-                                  }
-                                : { function: { arguments: argPart } }),
-                            },
-                          ],
-                        },
-                      },
-                    ],
+                    choices: [{ delta: { role: "assistant", content: textChunks[i] } }],
                   })}\n\n`,
                 );
+              }
+              if (step.streamError) {
+                push(`data: ${JSON.stringify({ error: step.streamError })}\n\n`);
+                try {
+                  controller.close();
+                } catch {
+                  // Already closed.
+                }
+                return;
+              }
+              for (const [index, tc] of toolCalls.entries()) {
+                const argChunks = step.atomicToolCalls
+                  ? [tc.function.arguments]
+                  : splitForStream(tc.function.arguments);
+                for (const [partIdx, argPart] of argChunks.entries()) {
+                  push(
+                    `data: ${JSON.stringify({
+                      id: genId,
+                      model: modelId,
+                      choices: [
+                        {
+                          delta: {
+                            tool_calls: [
+                              {
+                                index,
+                                ...(partIdx === 0
+                                  ? {
+                                      id: tc.id,
+                                      type: "function",
+                                      function: { name: tc.function.name, arguments: argPart },
+                                    }
+                                  : { function: { arguments: argPart } }),
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    })}\n\n`,
+                  );
+                }
               }
             }
             push(

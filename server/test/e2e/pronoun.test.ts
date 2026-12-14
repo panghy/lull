@@ -282,7 +282,8 @@ describe("the planner writes about the baby by name, and with the pronoun", () =
       { text: "Feeding?", options: ["As usual", "Much less or refusing"] },
     ];
     ctx.openrouter.script(
-      calls(tool("ask_question", { questions: unwell, expiresInMin: 5 }), reply("Two questions.")),
+      calls(tool("ask_question", { questions: unwell, expiresInMin: 5 })),
+      say("Two questions."),
     );
     const set = (await chat(session.token, "a rough morning")).body.update.question;
 
@@ -477,10 +478,10 @@ describe("<name> is the prompt's word for the name, not a word for the parent", 
       say("Mila is asleep."),
     );
 
-    const res = await chat(session.token, "how is it going?");
+    const res = await push(session.token, morning());
 
     expect(JSON.stringify(res.body)).not.toContain("<name>");
-    expect(res.body.messages.map((m: any) => m.text)).toEqual(["Mila is asleep."]);
+    expect(res.body.update.statusLine).toBe("Mila is asleep.");
   });
 
   it.each([

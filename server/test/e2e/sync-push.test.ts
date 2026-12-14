@@ -104,7 +104,7 @@ describe("silent background sync pushes", () => {
 
     // 2) X-Lull-Device with phone B's registered device id skips phone B on chat too.
     await ctx.advance(10_000);
-    ctx.openrouter.script(calls(reply("Noted.")));
+    ctx.openrouter.script(say("Noted."));
     const byId = await request("POST", "/api/chat", {
       token: phoneA.token,
       headers: { "X-Lull-Device": phoneB.device.id },
@@ -230,7 +230,7 @@ describe("silent background sync pushes", () => {
 
     ctx.openrouter.script(
       calls(samplePlan(), reply("Plan updated.")),
-      calls(reply("Sounds good.")),
+      say("Sounds good."),
       calls(samplePlan(), reply("Refreshed.")),
     );
 
@@ -364,14 +364,14 @@ describe("silent background sync pushes", () => {
 
     // Chat turn that only replies (no plan saved) still pushes to phone B.
     ctx.openrouter.script(
-      calls(reply("Keep the room dim and calm.")),
+      say("Keep the room dim and calm."),
       calls(
         tool("ask_question", {
           questions: [{ text: "How did bedtime go?", options: ["Easy", "Hard"] }],
           expiresInMin: 15,
         }),
-        reply("Quick question."),
       ),
+      say("Quick question."),
       say("Got it, thanks!"),
     );
 

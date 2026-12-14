@@ -52,7 +52,6 @@ function scriptedModel(call: Omit<ChatCall, "response">): Step {
     const bottle = context.eventsLast24h.find((e: any) => e.type === "feed_bottle");
     return calls(
       tool("edit_event", { eventId: bottle.id, payload: { ...bottle.payload, takenMl: 130 } }),
-      tool("reply", { text: "Fixed: 130 ml." }),
     );
   }
 
@@ -443,19 +442,19 @@ describe("the live runner", () => {
         }));
         return calls(tool("update_plan", { rows: [{ ...rows[0], latest: rows[0].likely }] }));
       }
-      // The fourth call is the re-plan after the stir: OpenRouter is down for it.
-      if (n === 4) return { fail: 503 };
+      // The fifth call is the re-plan after the stir (calls 3 and 4 are the chat edit + reply): OpenRouter is down for it.
+      if (n === 5) return { fail: 503 };
       return scriptedModel(call);
     };
 
-    const summary = await runLive(ctx, prdDay, options({ maxCalls: 4 }));
+    const summary = await runLive(ctx, prdDay, options({ maxCalls: 5 }));
 
     expect(summary.toolCalls).toMatchObject({ repairs: 1, drops: 0 });
     expect(summary.toolCalls.byTool.update_plan!.repairs).toBe(1);
-    expect(summary.modelCalls).toMatchObject({ total: 4, ok: 3, failed: { unavailable: 1 } });
+    expect(summary.modelCalls).toMatchObject({ total: 5, ok: 4, failed: { unavailable: 1 } });
     const transcript = json("transcript.json");
     expect(transcript.calls[0].server.validation).toBe("update_plan: repair");
-    expect(transcript.calls[3]).toMatchObject({
+    expect(transcript.calls[4]).toMatchObject({
       response: { status: 503 },
       error: { kind: "unavailable" },
       server: { outcome: "unavailable" },
@@ -465,7 +464,7 @@ describe("the live runner", () => {
       plan: { status: "shifted" },
     });
     // OpenRouter does not charge for a request it answers with an error.
-    expect(transcript.calls[3]).toMatchObject({ costUsd: 0, costEstimated: false });
+    expect(transcript.calls[4]).toMatchObject({ costUsd: 0, costEstimated: false });
     // An outage during the run shows as a shifted plan.
     expect(summary.plans.shifted).toBe(1);
   });

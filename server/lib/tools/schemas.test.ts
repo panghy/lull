@@ -147,7 +147,11 @@ describe("the tool registry", () => {
       "reply",
     ]);
     expect(toolsForTurn(FULL_MANIFEST, "plan")).not.toContain("log_event");
-    expect(toolsForTurn(FULL_MANIFEST, "chat")).toEqual(TOOL_NAMES);
+    expect(toolsForTurn(FULL_MANIFEST, "plan")).toContain("reply");
+    expect(toolsForTurn(FULL_MANIFEST, "chat")).toEqual(
+      TOOL_NAMES.filter((name) => name !== "reply"),
+    );
+    expect(toolsForTurn(FULL_MANIFEST, "chat")).not.toContain("reply");
     expect(toolsForTurn(["log_event@1"], "plan")).toEqual([]);
   });
 });
