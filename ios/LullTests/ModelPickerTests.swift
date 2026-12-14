@@ -1,8 +1,11 @@
 import XCTest
+import SwiftData
 @testable import Lull
 
 /// A searchable list of every OpenRouter model that can call tools, with the three recommended ones on top.
 @MainActor final class ModelPickerTests: XCTestCase {
+    /// The stores' contexts need their containers alive for the whole test: a container that goes out of scope crashes the next fetch.
+    var containers: [ModelContainer] = []
     func info(_ id: String, _ name: String, _ provider: String, rec: Bool = false, _ p: Double? = 1, _ c: Double? = 2) -> ModelInfo {
         ModelInfo(id: id, name: name, provider: provider, contextLength: 128_000, promptUsdPerMillion: p, completionUsdPerMillion: c, recommended: rec)
     }
@@ -113,6 +116,7 @@ import XCTest
     func testChoosingAModelSavesItWithTheSettingsCall() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         let s = SettingsModel(api: mock, store: store)
         await s.setModel("meta-llama/llama-4-70b")
@@ -123,6 +127,7 @@ import XCTest
     func testAModelWithoutToolsShowsTheServersWords() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         let s = SettingsModel(api: mock, store: store)
         mock.failOnce["settings"] = .server(400, #"{"error":{"code":"model_without_tools","message":"This model cannot call tools, so Lull cannot plan with it. Choose another one."}}"#)
@@ -161,6 +166,7 @@ import XCTest
     func testAFailedSaveSaysSoAndNamesNothingUnderTheKey() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         let s = SettingsModel(api: mock, store: store)
         mock.failOnce["settings"] = .offline
@@ -175,6 +181,7 @@ import XCTest
     func testOnboardingShowsTheServersWordsForARefusedModel() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t"
         let store = AppStore(api: mock, context: c.mainContext, session: session)
         let m = OnboardingModel(store: store, api: mock, calendar: Calendar(identifier: .gregorian), now: { Date() }, requestNotifications: { true }, registerDevice: {})
@@ -205,6 +212,7 @@ import XCTest
     func testTheNameOfAModelOutsideTheShortlistIsLookedUpAfterARelaunch() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)   // chosen earlier, on this or another phone
         let s = SettingsModel(api: mock, store: store)   // a fresh model: no names kept in memory
@@ -223,6 +231,7 @@ import XCTest
     func testWithoutAConnectionTheRowKeepsTheId() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)
         mock.failOnce["models"] = .offline
@@ -238,6 +247,7 @@ import XCTest
     func testAModelChosenWhileALookupRunsIsStillLookedUp() async throws {
         let mock = MockAPIClient(clock: { Date() }, seed: false)
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false))
         _ = try await mock.updateSettings(model: "meta-llama/llama-4-70b", reasoning: nil)
         let s = SettingsModel(api: mock, store: store)
