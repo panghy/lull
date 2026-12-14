@@ -144,9 +144,10 @@ describe("POST /api/chat streaming (SSE)", () => {
     expect(normalizeTurn(done.data.turn)).toEqual(normalizeTurn(plain.body));
   });
 
-  it("emits reset when streamed preamble text is followed by a tool call, then streams work + final reply", async () => {
+  it("holds short split-packet preamble text before a tool call (zero flash/reset), and still resets if a long preamble crosses the release cap", async () => {
     const jsonSession = await ctx.signInReady({ sub: "apple-tool-json" });
     const sseSession = await ctx.signInReady({ sub: "apple-tool-sse" });
+    const longPreambleSession = await ctx.signInReady({ sub: "apple-tool-long" });
     ctx.setNow(utc("15:30"));
 
     const napCall = tool("log_event", {
@@ -178,11 +179,15 @@ describe("POST /api/chat streaming (SSE)", () => {
       body: { text: "he napped in the stroller from 2:10 to 3:05" },
     });
 
-    // Streaming: model starts talking ("Let me log that for you. "), then calls log_event!
+    // 1) Short split-packet preamble ("Let me log that for you. ") across separate read batches
+    //    before log_event: held by the opening grace window -> zero flash, zero reset!
     ctx.openrouter.script(
       {
         text: "Let me log that for you. ",
         chunks: ["Let me ", "log that ", "for you. "],
+        onChunk: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        },
         calls: [napCall],
       },
       { calls: [planCall] },
@@ -200,27 +205,66 @@ describe("POST /api/chat streaming (SSE)", () => {
 
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
-    const names = events.map((e) => e.event);
-
-    // Saw preamble delta, then reset before tool work, then work, then final deltas, then done.
-    const firstReset = names.indexOf("reset");
-    const workIdx = names.indexOf("work");
-    const doneIdx = names.indexOf("done");
-    expect(firstReset).toBeGreaterThan(0);
-    expect(names.slice(0, firstReset)).toContain("delta");
-    expect(workIdx).toBeGreaterThan(firstReset);
+    expect(events.some((e) => e.event === "reset")).toBe(false);
+    const workIdx = events.findIndex((e) => e.event === "work");
+    const firstDeltaIdx = events.findIndex((e) => e.event === "delta");
+    const doneIdx = events.findIndex((e) => e.event === "done");
+    expect(workIdx).toBeGreaterThanOrEqual(0);
+    expect(firstDeltaIdx).toBeGreaterThan(workIdx);
     expect(events[workIdx]!.data).toEqual({ text: WORK_TEXT });
     expect(doneIdx).toBe(events.length - 1);
 
     const finalDeltas = events
-      .slice(firstReset + 1)
       .filter((e) => e.event === "delta")
       .map((e) => e.data.text);
     expect(finalDeltas.join("")).toBe(finalReply);
+    expect(finalDeltas.join("")).not.toContain("Let me");
 
     const doneTurn = events[doneIdx]!.data.turn;
     expect(normalizeTurn(doneTurn)).toEqual(normalizeTurn(baseline.body));
     expect(doneTurn.update.plan.logRev).toBeGreaterThanOrEqual(doneTurn.events[0].rev);
+
+    // 2) Safety net: if a model writes a long preamble (> release cap) before calling a tool,
+    //    it still resets cleanly before tool work + final reply.
+    const longPreamble =
+      "Let me take a look at Milo's afternoon naps and log that stroller nap right away. ";
+    ctx.openrouter.script(
+      {
+        text: longPreamble,
+        chunks: [
+          "Let me take a look at Milo's afternoon naps ",
+          "and log that stroller nap right away. ",
+        ],
+        onChunk: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        },
+        calls: [napCall],
+      },
+      { calls: [planCall] },
+      {
+        text: finalReply,
+        chunks: ["Logged the stroller nap. ", "Milo's next nap is around 4:55."],
+      },
+    );
+
+    const longRaw = await rawRequest("POST", "/api/chat", {
+      token: longPreambleSession.token,
+      headers: { accept: "text/event-stream" },
+      body: { text: "he napped in the stroller from 2:10 to 3:05" },
+    });
+    expect(longRaw.status).toBe(200);
+    const longEvents = await readAllSse(longRaw);
+    const longNames = longEvents.map((e) => e.event);
+    const resetIdx = longNames.indexOf("reset");
+    expect(resetIdx).toBeGreaterThan(0);
+    expect(longNames.slice(0, resetIdx)).toContain("delta");
+    expect(longNames.indexOf("work")).toBeGreaterThan(resetIdx);
+    const afterReset = longEvents
+      .slice(resetIdx + 1)
+      .filter((e) => e.event === "delta")
+      .map((e) => e.data.text)
+      .join("");
+    expect(afterReset).toBe(finalReply);
   });
 
   it("holds co-located text when a step also calls tools so nothing flashes or resets before the final reply", async () => {
@@ -555,8 +599,11 @@ describe("POST /api/chat streaming (SSE)", () => {
     const session = await ctx.signInReady();
     ctx.setNow(utc("15:30"));
     ctx.openrouter.script({
-      text: "Starting to answer ",
-      chunks: ["Starting to answer "],
+      text: "Starting to answer with enough text to cross the opening hold cap before failing ",
+      chunks: [
+        "Starting to answer with enough text to cross the opening ",
+        "hold cap before failing ",
+      ],
       streamError: { code: 502, message: "provider dropped" },
     });
 
@@ -568,8 +615,10 @@ describe("POST /api/chat streaming (SSE)", () => {
 
     expect(raw.status).toBe(200);
     const events = await readAllSse(raw);
-    expect(events.map((e) => e.event)).toEqual(["delta", "reset", "done"]);
-    expect(events[2]!.data.turn.messages).toMatchObject([
+    expect(events.some((e) => e.event === "delta")).toBe(true);
+    expect(events.at(-2)!.event).toBe("reset");
+    expect(events.at(-1)!.event).toBe("done");
+    expect(events.at(-1)!.data.turn.messages).toMatchObject([
       { kind: "model", text: CHAT_FAILED_TEXT },
     ]);
   });
