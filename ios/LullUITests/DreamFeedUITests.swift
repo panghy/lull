@@ -39,7 +39,7 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertFalse(on(app), "no setting shows off")
         XCTAssertFalse(saveEnabled(app), "Save is off until something changes")
         app.buttons["babySave"].tap()
-        XCTAssertTrue(el(app, "dreamFeedRow").exists, "Save on an unchanged card does nothing; the card stays open")
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForNonExistence(timeout: 2), "Save on an unchanged card does nothing; the card stays open")
         flip(app)
         XCTAssertTrue(on(app))
         XCTAssertTrue(saveEnabled(app))
