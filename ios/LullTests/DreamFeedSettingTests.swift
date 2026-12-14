@@ -64,6 +64,57 @@ import SwiftData
 
     func testTheLabelIsJustDreamFeed() {
         XCTAssertEqual(DreamFeedText.label, "Dream feed")
+        XCTAssertEqual(DreamFeedText.infoLabel, "About dream feeds")
+    }
+
+    // MARK: The hint card
+
+    func testTheHintUsesTheBabysPronoun() {
+        XCTAssertEqual(DreamFeedText.explanation(BabyRef(name: "Theo", pronoun: .he)),
+                       "A dream feed is a feed you give while he stays asleep, usually before your own bedtime, so his next stretch of sleep lasts longer. When it\u{2019}s on, Lull may plan one when it fits his nights. Night feeds still show when he wakes.")
+        XCTAssertEqual(DreamFeedText.explanation(BabyRef(name: "Mia", pronoun: .she)),
+                       "A dream feed is a feed you give while she stays asleep, usually before your own bedtime, so her next stretch of sleep lasts longer. When it\u{2019}s on, Lull may plan one when it fits her nights. Night feeds still show when she wakes.")
+        XCTAssertEqual(DreamFeedText.explanation(BabyRef(name: nil, pronoun: .they)),
+                       "A dream feed is a feed you give while they stay asleep, usually before your own bedtime, so their next stretch of sleep lasts longer. When it\u{2019}s on, Lull may plan one when it fits their nights. Night feeds still show when they wake.")
+    }
+
+    func testTheVerbAgreesWithThey() {
+        XCTAssertEqual(BabyRef(name: nil, pronoun: .he).verb("stay"), "stays")
+        XCTAssertEqual(BabyRef(name: nil, pronoun: .she).verb("wake"), "wakes")
+        XCTAssertEqual(BabyRef(name: nil, pronoun: .they).verb("wake"), "wake")
+    }
+
+    // MARK: A new baby
+
+    func testANewBabyCarriesTheSwitchOnlyWhenItWasTurnedOn() throws {
+        let n = NewBaby(id: "i", name: "Ava", pronoun: .she, birthDate: "2026-11-17", dueDate: nil, feedingTypes: ["breast"])
+        let none = try XCTUnwrap(JSONSerialization.jsonObject(with: LullJSON.encoder.encode(n)) as? [String: Any])
+        XCTAssertNil(none["dreamFeed"])
+        var on = n; on.dreamFeed = .open
+        let o = try XCTUnwrap(JSONSerialization.jsonObject(with: LullJSON.encoder.encode(on)) as? [String: Any])
+        XCTAssertEqual(o["dreamFeed"] as? String, "open")
+    }
+
+    func testAddingABabyWithTheSwitchOnCreatesItWithOpen() async throws {
+        let (store, mock) = try await make()
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() }, adding: true)
+        m.baby.name = "Ava"; m.baby.pronoun = .she; m.baby.birthDate = Date(timeIntervalSince1970: 1_790_000_000); m.baby.feeding = ["breast"]
+        m.baby.dreamFeedOn = true
+        _ = await m.saveBaby()
+        XCTAssertEqual(mock.otherBabies.last?.dreamFeed, .open, "the new baby has it from the start")
+    }
+
+    func testTheFirstRunBabySavesOpenToo() async throws {
+        let (store, mock) = try await make()
+        let registrar = DeviceRegistrar(api: mock)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
+                                registerDevice: { await registrar.registerManifest() })
+        m.baby.name = "Mika"; m.baby.pronoun = .she; m.baby.birthDate = Date(timeIntervalSince1970: 1_790_000_000); m.baby.feeding = ["breast"]
+        m.baby.dreamFeedOn = true
+        _ = await m.saveBaby()
+        XCTAssertEqual(mock.baby.dreamFeed, .open)
     }
 
     // MARK: The card

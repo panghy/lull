@@ -195,4 +195,11 @@ extension BabyDTO: Identifiable {}
 /// The dream feed switch on a baby's card.
 enum DreamFeedText {
     static let label = "Dream feed"
+    /// VoiceOver's name for the info icon.
+    static let infoLabel = "About dream feeds"
+    /// The hint card's text, in the baby's pronoun.
+    static func explanation(_ b: BabyRef) -> String {
+        "A dream feed is a feed you give while \(b.subject) \(b.verb("stay")) asleep, usually before your own bedtime, so \(b.possessive) next stretch of sleep lasts longer. "
+            + "When it\u{2019}s on, Lull may plan one when it fits \(b.possessive) nights. Night feeds still show when \(b.subject) \(b.verb("wake"))."
+    }
 }

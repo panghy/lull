@@ -390,7 +390,7 @@ struct BackfillDraft: Equatable {
             if adding {
                 let f = baby.fields(calendar: calendar)
                 let saved = try await api.createBaby(NewBaby(id: newBabyID, name: f.name, pronoun: baby.pronoun ?? .they, birthDate: f.birthDate,
-                                                             dueDate: f.dueDate, feedingTypes: f.feedingTypes))
+                                                             dueDate: f.dueDate, feedingTypes: f.feedingTypes, dreamFeed: f.dreamFeed))
                 addedBaby = saved
                 store.saveBlob(Self.pendingAddKey, String?.none)   // the server has it: the next Add baby is a new baby
                 store.babyAdded(saved)

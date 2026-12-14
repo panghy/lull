@@ -51,9 +51,46 @@ final class DreamFeedUITests: XCTestCase {
         XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Dream feed")
         XCTAssertFalse(el(app, "dreamFeed.open").exists, "the three chips are gone")
         let early = app.switches["hasDueDate"], dream = app.switches["dreamFeedToggle"]
-        XCTAssertEqual(early.frame.width, dream.frame.width, accuracy: 1, "the same row")
+        XCTAssertEqual(early.frame.maxX, dream.frame.maxX, accuracy: 1, "the switch is at the same right edge as born early's")
         XCTAssertGreaterThan(dream.frame.minY, early.frame.maxY, "under 'born early' and the feeding chips")
         XCTAssertGreaterThan(dream.frame.minY, el(app, "feeding.solids").frame.maxY, "right after How is he fed?")
+    }
+
+    @MainActor func testTheInfoIconOpensTheHintCardAndGotItClosesIt() {
+        let app = launch()
+        openTheoCard(app)
+        let info = el(app, "dreamFeedInfo")
+        XCTAssertTrue(info.waitForExistence(timeout: 5))
+        XCTAssertEqual(info.label, "About dream feeds")
+        info.tap()
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8), "the card opens")
+        XCTAssertEqual(el(app, "card.title").label, "Dream feed")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while he stays asleep'")).firstMatch.exists, "with his pronoun")
+        XCTAssertFalse(el(app, "dreamFeed.cancel").exists, "no Cancel")
+        tap(app, "dreamFeedGotIt")
+        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3), "Got it closes it")
+        XCTAssertTrue(el(app, "dreamFeedRow").exists, "the baby's card is still there")
+        XCTAssertFalse(on(app), "and the switch was not touched")
+    }
+
+    @MainActor func testTheSameRowIsInAddBaby() {
+        let app = launch()
+        tap(app, "addBaby")
+        XCTAssertTrue(el(app, "dreamFeedToggle").waitForExistence(timeout: 8), "the switch")
+        XCTAssertTrue(el(app, "dreamFeedInfo").exists, "and its icon")
+    }
+
+    @MainActor func testTheSameRowIsInOnboarding() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_ONBOARDING": "1"]
+        app.launch()
+        tap(app, "mockSignIn")
+        XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 8))
+        XCTAssertTrue(el(app, "dreamFeedToggle").exists, "the switch")
+        tap(app, "dreamFeedInfo")
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8))
+        tap(app, "dreamFeedGotIt")
+        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3))
     }
 
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
@@ -68,5 +105,6 @@ final class DreamFeedUITests: XCTestCase {
         for _ in 0..<3 where !el(app, "dreamFeedRow").isHittable { app.swipeUp() }
         shot(app, "1-off")
         flip(app); shot(app, "2-on")
+        tap(app, "dreamFeedInfo"); XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8)); shot(app, "3-hint-card")
     }
 }

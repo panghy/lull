@@ -77,7 +77,7 @@ struct BabyCardSheet: View {
                             Text(model.subtitle).font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                         }
                     }
-                    BabyCardFields(draft: $model.draft, showsDreamFeed: true)
+                    BabyCardFields(draft: $model.draft)
                     ErrorLine(text: model.error)
                     if model.isCurrent {
                         Text(model.currentNote).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("babyCurrentNote")
