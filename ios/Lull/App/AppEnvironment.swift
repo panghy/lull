@@ -89,6 +89,19 @@ final class AppEnvironment {
                 mock.prepareInvite(token: "mocktoken", inviter: parts.first ?? "Jordan", babies: (parts.count > 1 ? parts[1] : "Theo").split(separator: ",").map(String.init))
             }
             if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
+            // LULL_CHAT_STREAM=1: the chat reply streams (dots, then words); =reset: words, a reset, then the words again; =slow: the dots
+            // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled).
+            if let mode = env["LULL_CHAT_STREAM"] {
+                let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
+                // slow on purpose: a UI test needs seconds to look at each stage
+                mock.streamDelayMs = 2500
+                mock.streamFirstDelayMs = mode == "slow" ? 12_000 : 4000
+                switch mode {
+                case "reset": mock.streamScript = [.delta("Let me check the "), .delta("log first. "), .reset] + words.map { .delta($0) }
+                case "drop": mock.streamScript = [.delta("Today he "), .delta("is on track. ")]; mock.streamEnd = .dropped
+                default: mock.streamScript = words.map { .delta($0) }
+                }
+            }
             // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)

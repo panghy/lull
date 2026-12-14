@@ -490,6 +490,8 @@ final class MockAPIClient: APIClient {
     var onStreamStep: ((Int) async -> Void)?
     /// Pause between events, in milliseconds (the UI tests watch the text grow).
     var streamDelayMs = 0
+    /// How long the dots show before the first event.
+    var streamFirstDelayMs = 0
     /// How many times a chat message was sent, and how many times the thread was pulled.
     private(set) var chatSendCount = 0
 
@@ -504,6 +506,7 @@ final class MockAPIClient: APIClient {
                 do {
                     // the errors before a stream starts, as the server answers them
                     try gate("chat"); try scope(write: true); try missing("chat")
+                    if streamFirstDelayMs > 0 { try? await Task.sleep(for: .milliseconds(streamFirstDelayMs)) }
                     for (i, e) in streamScript.enumerated() {
                         if let onStreamStep { await onStreamStep(i) }
                         c.yield(e)
