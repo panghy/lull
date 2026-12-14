@@ -582,4 +582,21 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(rows.element(boundBy: 3).label.contains("Logged by you"), rows.element(boundBy: 3).label)
         XCUIDevice.shared.orientation = .portrait
     }
+
+    /// Leaving the chat tab just after a send ends the kept focus: the keyboard does not come back over Home. (Coming back to the chat
+    /// tab, the system gives the field its focus back, as it was left.)
+    @MainActor func testLeavingTheChatTabJustAfterASendEndsTheKeptFocus() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft   // the rail stays while the keyboard is up
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch()
+        app.buttons["tab.chat"].tap()
+        let field = app.textFields["chatInput"].exists ? app.textFields["chatInput"] : app.textViews["chatInput"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap(); field.typeText("quick one")
+        app.buttons["chatSend"].tap()
+        app.buttons["tab.home"].tap()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
+        sleep(3)
+        XCTAssertEqual(app.keyboards.count, 0, "no keyboard on Home")
+    }
 }
