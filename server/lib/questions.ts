@@ -33,10 +33,10 @@ export const DREAM_FEED_OPTION_UNSURE = "Not sure yet";
 
 const DREAM_FEED_QUESTION_PATTERN = /\bdream[\s-]*feed\b/i;
 const DIRECT_NEGATION_PATTERN =
-  /\b(?:not|no|don'?t|do not|never|prefer not to|rather not)\s+(?:open\b|want\b|(?:a\s+|any\s+)?dream[\s-]*feeds?\b)/;
+  /\b(?:not|no|don'?t|do not|never|prefer not to|rather not)\s+(?:(?:do|have|need|give|try)\s+)?(?:open\b|want\b|(?:a\s+|any\s+)?dream[\s-]*feeds?\b)/;
 const OPEN_SIGNAL_PATTERN = /^(?:open to it|open|yes\b)|\bopen to\b/;
 const OFF_SIGNAL_PATTERN =
-  /^(?:no dream feed|off|no\b)|\b(?:not open|don'?t|do not|never|prefer not|rather not|skip)\b/;
+  /^(?:no dream feed|off|no\b)|\b(?:not open|never|prefer not|rather not)\b/;
 
 /**
  * Deterministically maps an answer to the onboarding dream-feed question to `baby.dreamFeed`:

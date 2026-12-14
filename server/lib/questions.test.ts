@@ -26,12 +26,19 @@ describe("mapDreamFeedAnswer", () => {
     expect(mapDreamFeedAnswer({ text: "Yes, no dream feed", skipped: false })).toBe("off");
     expect(mapDreamFeedAnswer({ text: "Maybe later", skipped: false })).toBeUndefined();
 
-    // Mixed open + unrelated negation leaves it unset for the model instead of forcing "off".
-    expect(mapDreamFeedAnswer({ text: "Open to it, don't know when", skipped: false })).toBeUndefined();
-    expect(mapDreamFeedAnswer({ text: "yes, open to it, don't mind", skipped: false })).toBeUndefined();
+    // An open answer with an unrelated "don't" or "skip" is still open, never a false "off".
+    expect(mapDreamFeedAnswer({ text: "Open to it, don't know when", skipped: false })).toBe("open");
+    expect(mapDreamFeedAnswer({ text: "yes, open to it, don't mind", skipped: false })).toBe("open");
     expect(
       mapDreamFeedAnswer({ text: "open to it, skip it if he sleeps through", skipped: false }),
-    ).toBeUndefined();
+    ).toBe("open");
+    // Mixed open + a real "not" signal leaves it unset for the model.
+    expect(mapDreamFeedAnswer({ text: "Open to it but would rather not tonight", skipped: false })).toBeUndefined();
+
+    // A bare "don't" or "skip" is not a no: "don't know" and "don't mind" leave it unset.
+    expect(mapDreamFeedAnswer({ text: "I don't know", skipped: false })).toBeUndefined();
+    expect(mapDreamFeedAnswer({ text: "don't mind", skipped: false })).toBeUndefined();
+    expect(mapDreamFeedAnswer({ text: "We do not do a dream feed", skipped: false })).toBe("off");
   });
 });
 
