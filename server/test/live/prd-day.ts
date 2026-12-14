@@ -24,6 +24,7 @@ export const prdDay: LiveScenario = {
     pronoun: "he",
     birthDate: "2026-09-01",
     feedingTypes: ["breast", "formula"],
+    dreamFeed: "open",
   },
   facts: {
     usual_wake_time: "6:30 to 7:00",

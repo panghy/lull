@@ -108,7 +108,13 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     //    distinct apns-collapse-id (<= 64 bytes).
     const addMia = await request("POST", "/api/babies", {
       token: phoneA.token,
-      body: { name: "Mia", pronoun: "she", birthDate: "2026-10-01", feedingTypes: ["breast"] },
+      body: {
+        name: "Mia",
+        pronoun: "she",
+        birthDate: "2026-10-01",
+        feedingTypes: ["breast"],
+        dreamFeed: "open",
+      },
     });
     expect(addMia.status).toBe(201);
     const miaId = addMia.body.baby.id as string;

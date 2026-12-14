@@ -228,16 +228,12 @@ function unsettledStirFor(events: EventRow[], openSleep: EventRow, now: Date): E
   return closedBySettled ? undefined : lastStir;
 }
 
-/** Plain-English guidance sent to the model for `baby.dreamFeed`. */
+/** Plain-English guidance sent to the model for `baby.dreamFeed`. Unset (`null`) behaves like `"off"`. */
 export function dreamFeedContextLine(preference: DreamFeedPreference | null): string {
-  switch (preference) {
-    case "open":
-      return "Parent is open to a dream feed if it helps (optional, not required); explain why in the row's why.";
-    case "off":
-      return "Do not include a dream_feed row; regular night feeds are still allowed if the baby wakes.";
-    default:
-      return "Unset: follow the history-based dream feed rule.";
+  if (preference === "open") {
+    return "Parent is open to a dream feed if it helps (optional, not required); explain why in the row's why.";
   }
+  return "Do not include a dream_feed row; regular night feeds are still allowed if the baby wakes.";
 }
 
 /**

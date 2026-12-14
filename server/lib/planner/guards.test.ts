@@ -691,7 +691,7 @@ describe("checkBounds for feed predictions", () => {
       }),
     ];
 
-    expect(checkBounds(base(rows))).toEqual([]);
+    expect(checkBounds({ ...base(rows), dreamFeed: "open" })).toEqual([]);
   });
 
   it("flags a feed row placed strictly inside a planned nap, but never a dream_feed", () => {
@@ -765,10 +765,10 @@ describe("checkBounds for feed predictions", () => {
       }),
     ).toEqual([]);
 
-    // dream_feed inside a sleep is explicitly allowed.
+    // dream_feed inside a sleep is explicitly allowed when dreamFeed is "open".
     expect(
-      checkBounds(
-        base([
+      checkBounds({
+        ...base([
           nap("nap-2", "12:00", "13:30"),
           {
             id: "dream-feed",
@@ -779,7 +779,8 @@ describe("checkBounds for feed predictions", () => {
             why: "Dream feed.",
           },
         ]),
-      ),
+        dreamFeed: "open",
+      }),
     ).toEqual([]);
   });
 
@@ -811,8 +812,8 @@ describe("checkBounds for feed predictions", () => {
       napsLoggedToday: 3,
     });
 
-    // Planned night + dream_feed during the night sleep (22:30) is accepted.
-    expect(checkBounds(eveningBase([plannedNight, dreamFeed]))).toEqual([]);
+    // Planned night + dream_feed during the night sleep (22:30) is accepted when dreamFeed is "open".
+    expect(checkBounds({ ...eveningBase([plannedNight, dreamFeed]), dreamFeed: "open" })).toEqual([]);
 
     // In-progress night sleep (sleepEventId === openSleepId) + dream_feed inside it is accepted.
     const openNight: PlanRow = { ...plannedNight, sleepEventId: "night-open" };
@@ -823,43 +824,48 @@ describe("checkBounds for feed predictions", () => {
         lastWakeAt: null,
         openSleepId: "night-open",
         napsLoggedToday: 3,
+        dreamFeed: "open",
       }),
     ).toEqual([]);
 
     // Out-of-order times or dueNow on dream_feed are flagged as feed problems.
     expect(
-      inspectBounds(
-        eveningBase([
+      inspectBounds({
+        ...eveningBase([
           plannedNight,
           { ...dreamFeed, earliest: iso("22:45"), likely: iso("22:30"), latest: iso("22:50") },
         ]),
-      ).feedProblems,
+        dreamFeed: "open",
+      }).feedProblems,
     ).toEqual([{ rowId: "dream-feed", problem: expect.stringMatching(/order/i) }]);
 
     expect(
-      inspectBounds(
-        eveningBase([plannedNight, { ...dreamFeed, dueNow: true }]),
-      ).feedProblems,
+      inspectBounds({
+        ...eveningBase([plannedNight, { ...dreamFeed, dueNow: true }]),
+        dreamFeed: "open",
+      }).feedProblems,
     ).toEqual([{ rowId: "dream-feed", problem: expect.stringMatching(/dueNow/i) }]);
 
-    // When baby.dreamFeed is "off", dream_feed rows are flagged as feedProblems so they are
-    // dropped on save, while regular night feed rows remain allowed.
+    // When baby.dreamFeed is "off" OR null/unset, dream_feed rows are flagged as feedProblems so
+    // they are dropped on save, while regular night feed rows remain allowed.
     const nightFeed = feed("feed-n1", iso("02:15", 9), iso("02:30", 9), iso("03:00", 9));
-    expect(
-      inspectBounds({
-        ...eveningBase([plannedNight, dreamFeed, nightFeed]),
-        dreamFeed: "off",
-      }),
-    ).toEqual({
-      sleepProblems: [],
-      feedProblems: [{ rowId: "dream-feed", problem: expect.stringMatching(/dream feeds? .*off/i) }],
-    });
-    expect(
-      checkBounds({
-        ...eveningBase([plannedNight, nightFeed]),
-        dreamFeed: "off",
-      }),
-    ).toEqual([]);
+    for (const dreamFeedPref of ["off", null, undefined] as const) {
+      expect(
+        inspectBounds({
+          ...eveningBase([plannedNight, dreamFeed, nightFeed]),
+          dreamFeed: dreamFeedPref,
+        }),
+      ).toEqual({
+        sleepProblems: [],
+        feedProblems: [{ rowId: "dream-feed", problem: expect.stringMatching(/dream feeds? .*off/i) }],
+      });
+      expect(
+        checkBounds({
+          ...eveningBase([plannedNight, nightFeed]),
+          dreamFeed: dreamFeedPref,
+        }),
+      ).toEqual([]);
+    }
     expect(findInternalLeak("Check dreamFeed setting.")).toBe("dreamFeed");
   });
 
