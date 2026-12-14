@@ -3,7 +3,7 @@ import SwiftData
 @testable import Lull
 
 /// Predicted feeds (plan rows of kind "feed"): ghosts on the ring, their card with Log it, "Feed now" when overdue, the centre's
-/// "Feed in", and the day feed's "Coming up · predicted".
+/// "Feed in", and the day feed's "Coming up".
 @MainActor final class FeedPredictionTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m))! }
@@ -351,10 +351,10 @@ import SwiftData
         let e = TodayTimeline.entries(events: ev, plan: p, now: t(14, 15), calendar: cal, baby: .they,
                                       feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 15)))
         XCTAssertEqual(e.map(\.kind), [.heading, .predicted, .predicted, .planned, .planned, .now, .feed, .sleep, .sleep, .wake])
-        XCTAssertEqual(e[0].title, "Coming up · predicted")
-        XCTAssertEqual(e[1].title, "Bottle"); XCTAssertEqual(e[1].detail, "~2:40 pm · predicted · 2:25 – 2:55 · offer about 120 ml")
-        XCTAssertEqual(e[1].spoken, "Predicted bottle, ~2:40 pm, 2:25 – 2:55, offer about 120 ml")
-        XCTAssertEqual(e[2].title, "Breast feed")
+        XCTAssertEqual(e[0].title, "Coming up")
+        XCTAssertEqual(e[1].title, "Bottle"); XCTAssertEqual(e[1].detail, "~2:40 pm for ~120 ml")
+        XCTAssertEqual(e[1].spoken, "Bottle, around 2:40 pm, about 120 ml")
+        XCTAssertEqual(e[2].title, "Breast feed"); XCTAssertEqual(e[2].detail, "~" + Fmt.clock(e[2].time, calendar: cal))
         XCTAssertEqual(e.dropFirst().prefix(4).map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
         XCTAssertEqual(e.suffix(4).map(\.time), [t(11, 40), t(11, 4), t(8, 56), t(7, 5)], "then the day, newest first")
         XCTAssertTrue(e[1].isFuture)
