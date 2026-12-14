@@ -626,6 +626,7 @@ final class MockAPIClient: APIClient {
         if f.birthDate > tomorrow { throw refuse("birthDate: must not be after today") }
         baby.name = name; baby.birthDate = f.birthDate; baby.dueDate = f.dueDate; baby.feedingTypes = Array(Set(f.feedingTypes)).sorted()
         if let p = f.pronoun { baby.pronoun = p.rawValue }
+        if let d = f.dreamFeed { baby.dreamFeed = d }
         return baby
     }
 
@@ -973,7 +974,7 @@ final class MockAPIClient: APIClient {
         if let b = allBabies.first(where: { $0.id == n.id }) { return b }   // a retry: the stored baby
         guard allBabies.count < 8 else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most 8 babies."}}"#) }
         let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue,
-                        colorIndex: freeColorIndex)
+                        colorIndex: freeColorIndex, dreamFeed: n.dreamFeed)
         otherBabies.append(b)
         if let e = createStoredThenFail { createStoredThenFail = nil; throw e }
         return b
@@ -986,7 +987,7 @@ final class MockAPIClient: APIClient {
         }
         b.name = f.name; b.birthDate = f.birthDate; b.dueDate = f.dueDate; b.feedingTypes = f.feedingTypes
         if let p = f.pronoun { b.pronoun = p.rawValue }
-        if let d = f.dreamFeed { b.dreamFeed = d } else if f.clearsDreamFeed { b.dreamFeed = nil }
+        if let d = f.dreamFeed { b.dreamFeed = d }
         if b.id == baby.id { baby = b } else if let i = otherBabies.firstIndex(where: { $0.id == id }) { otherBabies[i] = b }
         return b
     }

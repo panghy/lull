@@ -78,12 +78,15 @@ struct NewBaby: Encodable, Equatable {
     var birthDate: String
     var dueDate: String?
     var feedingTypes: [String]
+    /// "open" or "off" from the Add baby switch; nil leaves the key out.
+    var dreamFeed: DreamFeed? = nil
 
-    private enum CodingKeys: String, CodingKey { case id, name, pronoun, birthDate, dueDate, feedingTypes }
+    private enum CodingKeys: String, CodingKey { case id, name, pronoun, birthDate, dueDate, feedingTypes, dreamFeed }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(pronoun, forKey: .pronoun)
         try c.encode(birthDate, forKey: .birthDate); try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
+        try c.encodeIfPresent(dreamFeed, forKey: .dreamFeed)
     }
 }
 

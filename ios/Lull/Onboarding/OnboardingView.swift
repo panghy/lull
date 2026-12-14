@@ -136,7 +136,7 @@ struct BabyStep: View {
     private var ref: BabyRef { BabyRef(name: model.baby.name, pronoun: model.baby.pronoun ?? .they) }
     var body: some View {
         StepTitle(title: OnboardingText.tellMeAbout(ref), subtitle: OnboardingText.tellSubtitle(ref))
-        BabyCardFields(draft: $model.baby)
+        BabyCardFields(draft: $model.baby, showsDreamFeed: model.adding)
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "babyContinue") { Task { await model.saveBaby() } }
         if model.adding {
@@ -154,6 +154,9 @@ struct BabyStep: View {
 struct BabyCardFields: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Binding var draft: BabyDraft
+    /// The dream feed switch: on a baby's card and in Add baby (first-run onboarding does not show it: the setup chat asks).
+    var showsDreamFeed = true
+    @State private var showDreamInfo = false
     private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
     @FocusState private var nameFocused: Bool
     private var ref: BabyRef { BabyRef(name: draft.name, pronoun: draft.pronoun ?? .they) }
@@ -196,6 +199,24 @@ struct BabyCardFields: View {
                 }
                 .accessibilityIdentifier("feeding.\(id)").accessibilityAddTraits(on ? .isSelected : [])
             }
+        }
+        if showsDreamFeed {
+            // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps), with a hint behind the icon
+            Field {
+                HStack(spacing: 4) {
+                    Text(DreamFeedText.label(ref))
+                    Button { showDreamInfo = true } label: {
+                        Image(systemName: "info.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).padding(.vertical, -6)
+                    .accessibilityLabel(DreamFeedText.infoLabel).accessibilityIdentifier("dreamFeedInfo")
+                    Spacer(minLength: 8)
+                    Toggle(DreamFeedText.label(ref), isOn: $draft.dreamFeedOn).labelsHidden().accessibilityLabel(DreamFeedText.label(ref))
+                        .accessibilityIdentifier("dreamFeedToggle")
+                }
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("dreamFeedRow")
+            .sheet(isPresented: $showDreamInfo) { DreamFeedInfoCard(ref: ref) { showDreamInfo = false } }
         }
     }
 }
@@ -402,5 +423,17 @@ private struct NotificationsStep: View {
         PrimaryButton(title: "Allow notifications", busy: model.busy, id: "notifAllow") { Task { model.busy = true; await model.finish(allowNotifications: true); model.busy = false } }
         PrimaryButton(title: "Not now", id: "notifLater", filled: false) { Task { await model.finish(allowNotifications: false) } }
         Text("You can turn them on later in Settings.").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+    }
+}
+
+/// What a dream feed is, in a small bottom card with one "Got it" (the shared ActionCard: the system sheet, a drag handle, no Cancel).
+struct DreamFeedInfoCard: View {
+    let ref: BabyRef
+    var close: () -> Void
+    var body: some View {
+        ActionCard(kind: "dreamFeed", eyebrow: "", title: DreamFeedText.cardTitle, actionTitle: "Got it", actionID: "dreamFeedGotIt", icon: "moon", onAction: close) {
+            Text(DreamFeedText.explanation(ref)).font(Theme.ui(16)).foregroundStyle(Theme.text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("dreamFeedExplanation")
+        }
     }
 }

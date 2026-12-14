@@ -78,7 +78,6 @@ struct BabyCardSheet: View {
                         }
                     }
                     BabyCardFields(draft: $model.draft)
-                    DreamFeedRow(choice: $model.draft.dreamFeed)
                     ErrorLine(text: model.error)
                     if model.isCurrent {
                         Text(model.currentNote).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("babyCurrentNote")
@@ -116,34 +115,6 @@ struct BabyCardSheet: View {
             }
         }
         .presentationDetents([.large])
-    }
-}
-
-/// "Dream feed": say the parent is up for it, so the model can plan one when it helps ("a can, not a must"). Three chips and a line about the choice.
-struct DreamFeedRow: View {
-    @Binding var choice: DreamFeed?
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    private static let choices: [(DreamFeed?, String)] = [(.open, "open"), (.off, "off"), (nil, "unset")]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Dream feed").font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-            let layout = Theme.stacksRows(textSize) ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                ForEach(Self.choices, id: \.1) { value, key in
-                    let on = choice == value
-                    Button { choice = value } label: {
-                        Text(DreamFeedText.title(value)).font(Theme.ui(14, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
-                            .padding(.horizontal, 12).frame(maxWidth: Theme.stacksRows(textSize) ? nil : .infinity, minHeight: 44)
-                            .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("dreamFeed.\(key)")
-                }
-            }
-            Text(DreamFeedText.detail(choice)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("dreamFeedDetail")
-        }
-        .accessibilityElement(children: .contain).accessibilityIdentifier("dreamFeedRow")
     }
 }
 

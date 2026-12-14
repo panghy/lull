@@ -29,6 +29,8 @@ struct BabyRef: Equatable {
     var Is: String { cap(isForm) }
     var contraction: String { pronoun == .they ? "they're" : "\(subject)'s" }
     var Contraction: String { cap(contraction) }
+    /// A verb that agrees with the pronoun: "stay" is "stays" for he and she, "stay" for they.
+    func verb(_ base: String) -> String { pronoun == .they ? base : base + "s" }
     /// "was" or "were"
     var was: String { pronoun == .they ? "were" : "was" }
 

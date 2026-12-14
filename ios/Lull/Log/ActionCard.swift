@@ -25,6 +25,8 @@ struct ActionCard<Content: View>: View {
     var width: CGFloat? = nil
     /// Opened from a menu (Feeding from the + Log menu): a "Log" link back to it, above the eyebrow.
     var back: (() -> Void)? = nil
+    /// An SF Symbol in a round tile before the title (an info card); nil for none.
+    var icon: String? = nil
     let onAction: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -52,11 +54,19 @@ struct ActionCard<Content: View>: View {
                     }
                     .foregroundStyle(Theme.lavender).accessibilityLabel("Back to the Log menu").accessibilityIdentifier("card.back")
                 }
-                Text(eyebrow).font(Theme.ui(13, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.textDim)
-                    .accessibilityIdentifier("card.eyebrow")
-                Text(title).font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier(titleID)
+                if !eyebrow.isEmpty {
+                    Text(eyebrow).font(Theme.ui(13, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.textDim)
+                        .accessibilityIdentifier("card.eyebrow")
+                }
+                HStack(spacing: 12) {
+                    if let icon {
+                        Image(systemName: icon).font(.system(size: 20, weight: .regular)).foregroundStyle(Theme.lavender)
+                            .frame(width: 52, height: 52).background(Circle().fill(Theme.cardHi)).accessibilityHidden(true)
+                    }
+                    Text(title).font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier(titleID)
+                }
                 if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }

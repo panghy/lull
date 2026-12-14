@@ -636,9 +636,8 @@ struct BabyFields: Encodable, Equatable {
     var dueDate: String?
     var feedingTypes: [String]
     var pronoun: Pronoun?
-    /// Sent when chosen; `clearsDreamFeed` sends null (Not set after a choice). Left out otherwise: an older server would refuse the key.
+    /// Sent only when the dream feed switch was changed ("open" or "off"); left out otherwise: an older server would refuse the key.
     var dreamFeed: DreamFeed? = nil
-    var clearsDreamFeed = false
 
     private enum CodingKeys: String, CodingKey { case name, birthDate, dueDate, feedingTypes, pronoun, dreamFeed }
     func encode(to encoder: Encoder) throws {
@@ -647,7 +646,7 @@ struct BabyFields: Encodable, Equatable {
         // Null clears a due date saved earlier; the server's schema takes it.
         try c.encode(dueDate, forKey: .dueDate); try c.encode(feedingTypes, forKey: .feedingTypes)
         try c.encodeIfPresent(pronoun, forKey: .pronoun)
-        if let dreamFeed { try c.encode(dreamFeed, forKey: .dreamFeed) } else if clearsDreamFeed { try c.encodeNil(forKey: .dreamFeed) }
+        if let dreamFeed { try c.encode(dreamFeed, forKey: .dreamFeed) }
     }
 }
 

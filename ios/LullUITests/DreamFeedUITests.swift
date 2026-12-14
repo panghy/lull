@@ -18,38 +18,84 @@ final class DreamFeedUITests: XCTestCase {
         tap(app, "babyRow.Theo")
         XCTAssertTrue(el(app, "dreamFeedRow").waitForExistence(timeout: 8))
     }
-    @MainActor func isSelected(_ app: XCUIApplication, _ key: String) -> Bool { el(app, "dreamFeed.\(key)").isSelected }
-
-    @MainActor func testOpenToItIsChosenSavedAndStillThereWhenTheCardOpensAgain() {
-        let app = launch()
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "unset"), "nothing is chosen at first")
-        XCTAssertEqual(el(app, "dreamFeedDetail").label, "Lull decides by itself.")
-        XCTAssertFalse(el(app, "babySave").isEnabled, "Save is off until something changes")
-        tap(app, "dreamFeed.open")
-        XCTAssertTrue(isSelected(app, "open"))
-        XCTAssertEqual(el(app, "dreamFeedDetail").label, "Lull may plan one if it helps.")
-        XCTAssertTrue(el(app, "babySave").isEnabled)
-        tap(app, "babySave")
-        // saved: the card closes, and reopening shows the choice
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "open"), "the saved choice")
-        XCTAssertFalse(el(app, "babySave").isEnabled)
-        // and Not set clears it
-        tap(app, "dreamFeed.unset"); tap(app, "babySave")
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "unset"))
+    @MainActor func on(_ app: XCUIApplication) -> Bool { (app.switches["dreamFeedToggle"].value as? String) == "1" }
+    /// The switch is at the right end of its row (a tap in the middle would hit the label).
+    @MainActor func flip(_ app: XCUIApplication) {
+        let sw = app.switches["dreamFeedToggle"]
+        XCTAssertTrue(sw.waitForExistence(timeout: 8))
+        sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
-    @MainActor func testNoDreamFeedIsKept() {
+    @MainActor func testABabyWithNoneShowsOffAndOnSavesOpenAndOffSavesOff() {
         let app = launch()
         openTheoCard(app)
-        tap(app, "dreamFeed.off"); tap(app, "babySave")
+        XCTAssertFalse(on(app), "no setting shows off")
+        XCTAssertFalse(el(app, "babySave").isEnabled, "Save is off until something changes")
+        flip(app)
+        XCTAssertTrue(on(app))
+        XCTAssertTrue(el(app, "babySave").isEnabled)
+        tap(app, "babySave")
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
+        openTheoCard(app)
+        XCTAssertTrue(on(app), "saved as open")
+        XCTAssertFalse(el(app, "babySave").isEnabled)
+        flip(app); tap(app, "babySave")
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
         openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "off"))
+        XCTAssertFalse(on(app), "saved as off")
+    }
+
+    @MainActor func testTheSwitchLooksLikeTheBornEarlyRowAndThereAreNoChips() {
+        let app = launch()
+        openTheoCard(app)
+        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Can dream feed him", "follows the pronoun, like born early")
+        XCTAssertFalse(el(app, "dreamFeed.open").exists, "the three chips are gone")
+        let early = app.switches["hasDueDate"], dream = app.switches["dreamFeedToggle"]
+        XCTAssertEqual(early.frame.maxX, dream.frame.maxX, accuracy: 1, "the switch is at the same right edge as born early's")
+        XCTAssertGreaterThan(dream.frame.minY, early.frame.maxY, "under 'born early' and the feeding chips")
+        XCTAssertGreaterThan(dream.frame.minY, el(app, "feeding.solids").frame.maxY, "right after How is he fed?")
+    }
+
+    @MainActor func testTheInfoIconOpensTheHintCardAndGotItClosesIt() {
+        let app = launch()
+        openTheoCard(app)
+        let info = el(app, "dreamFeedInfo")
+        XCTAssertTrue(info.waitForExistence(timeout: 5))
+        XCTAssertEqual(info.label, "About dream feeds")
+        info.tap()
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8), "the card opens")
+        XCTAssertEqual(el(app, "card.title").label, "Dream feed", "the card keeps its title")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while he stays asleep'")).firstMatch.exists, "with his pronoun")
+        XCTAssertFalse(el(app, "dreamFeed.cancel").exists, "no Cancel")
+        tap(app, "dreamFeedGotIt")
+        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3), "Got it closes it")
+        XCTAssertTrue(el(app, "dreamFeedRow").exists, "the baby's card is still there")
+        XCTAssertFalse(on(app), "and the switch was not touched")
+    }
+
+    @MainActor func testTheRowIsOnAddBabyOffByDefaultWithItsHintAndFollowsThePronoun() {
+        let app = launch()
+        tap(app, "addBaby")
+        XCTAssertTrue(app.switches["dreamFeedToggle"].waitForExistence(timeout: 8), "the switch, after How is he fed?")
+        XCTAssertFalse(on(app), "off by default on a screen that makes a baby")
+        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Can dream feed them", "no pronoun chosen yet")
+        tap(app, "pronoun.she")
+        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Can dream feed her")
+        tap(app, "dreamFeedInfo")
+        XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'while she stays asleep'")).firstMatch.exists)
+        tap(app, "dreamFeedGotIt")
+        XCTAssertFalse(el(app, "card.dreamFeed").waitForExistence(timeout: 3))
+    }
+
+    @MainActor func testFirstRunOnboardingHasNoDreamFeedRow() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_ONBOARDING": "1"]
+        app.launch()
+        tap(app, "mockSignIn")
+        XCTAssertTrue(app.textFields["babyName"].waitForExistence(timeout: 8))
+        XCTAssertFalse(el(app, "dreamFeedToggle").exists, "the setup chat asks about dream feeds, not this screen")
+        XCTAssertFalse(el(app, "dreamFeedInfo").exists)
     }
 
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
@@ -59,11 +105,17 @@ final class DreamFeedUITests: XCTestCase {
         let dir = shotDir!
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .portrait }
         let app = launch()
         openTheoCard(app)
         for _ in 0..<3 where !el(app, "dreamFeedRow").isHittable { app.swipeUp() }
-        shot(app, "1-not-set")
-        tap(app, "dreamFeed.open"); shot(app, "2-open-to-it")
-        tap(app, "dreamFeed.off"); shot(app, "3-no-dream-feed")
+        shot(app, "1-off")
+        flip(app); shot(app, "2-on")
+        tap(app, "dreamFeedInfo"); XCTAssertTrue(el(app, "card.dreamFeed").waitForExistence(timeout: 8)); shot(app, "3-hint-card")
+        tap(app, "dreamFeedGotIt"); tap(app, "babyCancel")
+        tap(app, "addBaby"); XCTAssertTrue(app.switches["dreamFeedToggle"].waitForExistence(timeout: 8))
+        tap(app, "pronoun.she"); tap(app, "feeding.breast")
+        for _ in 0..<3 where !el(app, "dreamFeedRow").isHittable { app.swipeUp() }
+        shot(app, "4-add-baby")
     }
 }

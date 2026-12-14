@@ -95,7 +95,7 @@ extension BabyDraft {
         if let d = b.birthDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { birthDate = d; birthDateChosen = true }
         if let d = b.dueDate.flatMap({ OnboardingModel.date($0, calendar: calendar) }) { hasDueDate = true; dueDate = d }
         feeding = Set(b.feedingTypes)
-        dreamFeed = b.dreamFeed; initialDreamFeed = b.dreamFeed
+        dreamFeedOn = b.dreamFeed == .open; initialDreamFeedOn = dreamFeedOn
     }
 }
 
@@ -192,16 +192,17 @@ extension BabyDraft {
 
 extension BabyDTO: Identifiable {}
 
-/// The words of the dream feed setting on a baby's card.
+/// The dream feed switch on a baby's card.
 enum DreamFeedText {
-    static func title(_ c: DreamFeed?) -> String {
-        switch c { case .open?: "Open to it"; case .off?: "No dream feed"; case nil: "Not set" }
-    }
-    static func detail(_ c: DreamFeed?) -> String {
-        switch c {
-        case .open?: "Lull may plan one if it helps."
-        case .off?: "Lull will not plan a dream feed."
-        case nil: "Lull decides by itself."
-        }
+    /// The switch: "Can dream feed him / her / them" (the pronoun of the baby, like "He was born early").
+    static func label(_ b: BabyRef) -> String { "Can dream feed \(b.object)" }
+    /// The hint card's title.
+    static let cardTitle = "Dream feed"
+    /// VoiceOver's name for the info icon.
+    static let infoLabel = "About dream feeds"
+    /// The hint card's text, in the baby's pronoun.
+    static func explanation(_ b: BabyRef) -> String {
+        "A dream feed is a feed you give while \(b.subject) \(b.verb("stay")) asleep, usually before your own bedtime, so \(b.possessive) next stretch of sleep lasts longer. "
+            + "When it\u{2019}s on, Lull may plan one when it fits \(b.possessive) nights. Night feeds still show when \(b.subject) \(b.verb("wake"))."
     }
 }
