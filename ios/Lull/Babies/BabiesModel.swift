@@ -194,7 +194,10 @@ extension BabyDTO: Identifiable {}
 
 /// The dream feed switch on a baby's card.
 enum DreamFeedText {
-    static let label = "Dream feed"
+    /// The switch: "Can dream feed him / her / them" (the pronoun of the baby, like "He was born early").
+    static func label(_ b: BabyRef) -> String { "Can dream feed \(b.object)" }
+    /// The hint card's title.
+    static let cardTitle = "Dream feed"
     /// VoiceOver's name for the info icon.
     static let infoLabel = "About dream feeds"
     /// The hint card's text, in the baby's pronoun.

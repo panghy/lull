@@ -62,9 +62,19 @@ import SwiftData
         XCTAssertNil(off.fields(calendar: cal).dreamFeed)
     }
 
-    func testTheLabelIsJustDreamFeed() {
-        XCTAssertEqual(DreamFeedText.label, "Dream feed")
+    func testTheSwitchLabelFollowsThePronounAndTheCardKeepsItsTitle() {
+        XCTAssertEqual(DreamFeedText.label(BabyRef(name: "Theo", pronoun: .he)), "Can dream feed him")
+        XCTAssertEqual(DreamFeedText.label(BabyRef(name: "Mia", pronoun: .she)), "Can dream feed her")
+        XCTAssertEqual(DreamFeedText.label(BabyRef(name: nil, pronoun: .they)), "Can dream feed them")
+        XCTAssertEqual(DreamFeedText.cardTitle, "Dream feed")
         XCTAssertEqual(DreamFeedText.infoLabel, "About dream feeds")
+    }
+
+    func testEveryScreenThatMakesABabyStartsWithTheSwitchOff() {
+        XCTAssertFalse(BabyDraft(now: clockNow, calendar: cal).dreamFeedOn, "a new baby: off")
+        XCTAssertFalse(BabyDraft(baby: baby(nil), now: clockNow, calendar: cal).dreamFeedOn, "an existing baby with none: off")
+        XCTAssertFalse(BabyDraft(baby: baby(.off), now: clockNow, calendar: cal).dreamFeedOn)
+        XCTAssertTrue(BabyDraft(baby: baby(.open), now: clockNow, calendar: cal).dreamFeedOn, "only an existing baby's saved open shows on")
     }
 
     // MARK: The hint card
@@ -95,26 +105,39 @@ import SwiftData
         XCTAssertEqual(o["dreamFeed"] as? String, "open")
     }
 
-    func testAddingABabyWithTheSwitchOnCreatesItWithOpen() async throws {
-        let (store, mock) = try await make()
+    func addModel(_ store: AppStore, _ mock: MockAPIClient) -> OnboardingModel {
         let registrar = DeviceRegistrar(api: mock)
         let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
                                 registerDevice: { await registrar.registerManifest() }, adding: true)
         m.baby.name = "Ava"; m.baby.pronoun = .she; m.baby.birthDate = Date(timeIntervalSince1970: 1_790_000_000); m.baby.feeding = ["breast"]
-        m.baby.dreamFeedOn = true
-        _ = await m.saveBaby()
-        XCTAssertEqual(mock.otherBabies.last?.dreamFeed, .open, "the new baby has it from the start")
+        return m
     }
 
-    func testTheFirstRunBabySavesOpenToo() async throws {
+    func testAddingABabyAlwaysSendsTheValueOffByDefault() async throws {
+        let (store, mock) = try await make()
+        let m = addModel(store, mock)
+        XCTAssertFalse(m.baby.dreamFeedOn, "off by default")
+        _ = await m.saveBaby()
+        XCTAssertEqual(mock.otherBabies.last?.dreamFeed, .off, "the create body carries off, so the setup chat does not ask")
+    }
+
+    func testAddingABabyWithTheSwitchOnCreatesItWithOpen() async throws {
+        let (store, mock) = try await make()
+        let m = addModel(store, mock)
+        m.baby.dreamFeedOn = true
+        _ = await m.saveBaby()
+        XCTAssertEqual(mock.otherBabies.last?.dreamFeed, .open)
+    }
+
+    func testTheFirstRunBabySendsNoDreamFeedKeyBecauseTheSetupChatAsks() async throws {
         let (store, mock) = try await make()
         let registrar = DeviceRegistrar(api: mock)
         let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow }, requestNotifications: { true },
                                 registerDevice: { await registrar.registerManifest() })
         m.baby.name = "Mika"; m.baby.pronoun = .she; m.baby.birthDate = Date(timeIntervalSince1970: 1_790_000_000); m.baby.feeding = ["breast"]
-        m.baby.dreamFeedOn = true
+        XCTAssertFalse(m.baby.dreamFeedOn)
         _ = await m.saveBaby()
-        XCTAssertEqual(mock.baby.dreamFeed, .open)
+        XCTAssertNil(mock.baby.dreamFeed, "nothing sent: the server's dream feed question in the setup chat decides")
     }
 
     // MARK: The card

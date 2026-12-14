@@ -78,7 +78,7 @@ struct NewBaby: Encodable, Equatable {
     var birthDate: String
     var dueDate: String?
     var feedingTypes: [String]
-    /// Only when the switch was turned on: "open".
+    /// "open" or "off" from the Add baby switch; nil leaves the key out.
     var dreamFeed: DreamFeed? = nil
 
     private enum CodingKeys: String, CodingKey { case id, name, pronoun, birthDate, dueDate, feedingTypes, dreamFeed }

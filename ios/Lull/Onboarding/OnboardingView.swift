@@ -136,7 +136,7 @@ struct BabyStep: View {
     private var ref: BabyRef { BabyRef(name: model.baby.name, pronoun: model.baby.pronoun ?? .they) }
     var body: some View {
         StepTitle(title: OnboardingText.tellMeAbout(ref), subtitle: OnboardingText.tellSubtitle(ref))
-        BabyCardFields(draft: $model.baby)
+        BabyCardFields(draft: $model.baby, showsDreamFeed: model.adding)
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "babyContinue") { Task { await model.saveBaby() } }
         if model.adding {
@@ -154,7 +154,7 @@ struct BabyStep: View {
 struct BabyCardFields: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Binding var draft: BabyDraft
-    /// The dream feed switch: in onboarding, Add baby and on a baby's card.
+    /// The dream feed switch: on a baby's card and in Add baby (first-run onboarding does not show it: the setup chat asks).
     var showsDreamFeed = true
     @State private var showDreamInfo = false
     private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
@@ -204,14 +204,14 @@ struct BabyCardFields: View {
             // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps), with a hint behind the icon
             Field {
                 HStack(spacing: 4) {
-                    Text(DreamFeedText.label)
+                    Text(DreamFeedText.label(ref))
                     Button { showDreamInfo = true } label: {
                         Image(systemName: "info.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 40, height: 40).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).padding(.vertical, -4)
                     .accessibilityLabel(DreamFeedText.infoLabel).accessibilityAddTraits(.isButton).accessibilityIdentifier("dreamFeedInfo")
                     Spacer(minLength: 8)
-                    Toggle(DreamFeedText.label, isOn: $draft.dreamFeedOn).labelsHidden().accessibilityLabel(DreamFeedText.label)
+                    Toggle(DreamFeedText.label(ref), isOn: $draft.dreamFeedOn).labelsHidden().accessibilityLabel(DreamFeedText.label(ref))
                         .accessibilityIdentifier("dreamFeedToggle")
                 }
             }
@@ -431,7 +431,7 @@ struct DreamFeedInfoCard: View {
     let ref: BabyRef
     var close: () -> Void
     var body: some View {
-        ActionCard(kind: "dreamFeed", eyebrow: "", title: DreamFeedText.label, actionTitle: "Got it", actionID: "dreamFeedGotIt", icon: "moon", onAction: close) {
+        ActionCard(kind: "dreamFeed", eyebrow: "", title: DreamFeedText.cardTitle, actionTitle: "Got it", actionID: "dreamFeedGotIt", icon: "moon", onAction: close) {
             Text(DreamFeedText.explanation(ref)).font(Theme.ui(16)).foregroundStyle(Theme.text).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("dreamFeedExplanation")
         }
