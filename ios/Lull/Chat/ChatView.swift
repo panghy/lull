@@ -11,6 +11,7 @@ struct ChatView: View {
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
+    @State private var atBottom = true
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
     static func collapsed(_ msgs: [ChatMessageDTO]) -> [ChatMessageDTO] {
@@ -36,7 +37,8 @@ struct ChatView: View {
                                 .multilineTextAlignment(.center).padding(.top, 40)
                         }
                         ForEach(rows) { m in row(m).id(m.id) }
-                        if store.chatBusy { ProgressView().tint(Theme.textDim).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
+                        // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
+                        if store.chatBusy { StreamingBubble(state: store.chatStream ?? ChatStreamState()) }
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
                     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
@@ -48,7 +50,16 @@ struct ChatView: View {
                 .simultaneousGesture(TapGesture().onEnded { focused = false })
                 .accessibilityIdentifier("chatScroll")
                 .onAppear { scrollToNewest(proxy, animated: false) }
-                .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in scrollToNewest(proxy) }
+                // whether the reader is at the bottom: a growing reply scrolls only then (someone reading above is left alone)
+                .onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 48 } action: { _, atBottomNow in atBottom = atBottomNow }
+                .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in
+                    if atBottom || rows.last?.kind == "parent" { scrollToNewest(proxy) }
+                }
+                .onChange(of: store.chatStream?.text) { _, _ in if atBottom { scrollToNewest(proxy, animated: false) } }
+                .onChange(of: store.replyAnnouncement) { _, a in
+                    // said once, when the reply is complete
+                    if let a, tabActive || !inTab { AccessibilityNotification.Announcement(a.text).post() }
+                }
                 .onChange(of: tabActive) { _, active in if active { scrollToNewest(proxy, animated: false) } }
                 .onChange(of: focused) { _, f in if f { scrollToNewest(proxy) } }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in scrollToNewest(proxy) }
@@ -107,7 +118,7 @@ struct ChatView: View {
     }
 
     /// A bubble with a small corner on the speaker's side, as in the mock.
-    private static func bubble(mine: Bool) -> UnevenRoundedRectangle {
+    static func bubble(mine: Bool) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
     }
 

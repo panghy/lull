@@ -317,7 +317,7 @@ final class AppStore {
         epoch += 1
         refreshTask = nil; refreshToken = nil
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; pullInFlight = false; replanStamp = .distantPast
-        updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false
+        updating = false; lastSaved = nil; pendingDecision = nil; chatBusy = false; chatStream = nil
         loggedPredictions = [:]; writeRevs = [:]   // the other baby's Log it presses and writes
         currentBabyID = id
         saveBlob("currentBaby", id)
@@ -1324,7 +1324,14 @@ final class AppStore {
         for i in h.indices where undone.contains(h[i].id) { h[i].undone = true }
         // keep local-only messages (a parent message not yet on the server) after the server list
         let known = Set(h.map(\.id))
-        h += chat.filter { !known.contains($0.id) && $0.createdAt > (h.last?.createdAt ?? .distantPast) }
+        // the local "lost the connection" line goes once the real reply is in the server's list
+        let replies = h.filter { $0.kind == "model" || $0.kind == "question" }
+        h += chat.filter { m in
+            guard !known.contains(m.id) else { return false }
+            // the line belongs to its message: it goes only when a reply newer than that message is there, whatever else appeared meanwhile
+            if let parentAt = Self.lostReplyParentTime(m.id) { return !replies.contains { $0.createdAt >= parentAt.addingTimeInterval(-Self.replySkew) } }
+            return m.createdAt > (h.last?.createdAt ?? .distantPast)
+        }
         chat = h; saveBlob("chat", h)
     }
 
@@ -1454,18 +1461,45 @@ final class AppStore {
 
     // MARK: Chat
 
+    /// The reply being written: the dots until its first words, then the growing text. Nil when no reply is on its way.
+    private(set) var chatStream: ChatStreamState?
+    /// Set once when a reply is complete, for VoiceOver to say (the streamed words are not read as they arrive).
+    private(set) var replyAnnouncement: ReplyAnnouncement?
+    /// The waits between pulls of the thread after a stream broke (the server finishes and saves the turn anyway).
+    var streamRecoveryDelays: [TimeInterval] = [1, 3, 6, 10]
+
     func send(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        appendChat(ChatMessageDTO(kind: "parent", text: t, createdAt: now))
+        let parentAt = now
+        appendChat(ChatMessageDTO(kind: "parent", text: t, createdAt: parentAt))
+        let before = Set(chat.map(\.id))
         chatBusy = true
-        defer { chatBusy = false }
+        chatStream = ChatStreamState()
         let myEpoch = epoch
+        // another baby (or an account) may be on screen by the time this ends: its input and stream are not this one's to clear
+        defer { if epoch == myEpoch { chatBusy = false; chatStream = nil } }
+        var state = ChatStreamState()
         do {
-            let turn = try await scoped { try await api.sendChat(t) }
+            try await scoped {
+                for try await event in api.streamChat(t) {
+                    guard epoch == myEpoch else { return }
+                    state.apply(event)
+                    chatStream = state
+                }
+            }
             guard epoch == myEpoch else { return } // signed out meanwhile: this reply is for the old account
-            apply(turn: turn)
+            if let turn = state.turn {
+                // the authoritative turn replaces what was streamed, applied exactly like the JSON answer
+                chatStream = nil
+                apply(turn: turn)
+                announceReply(turn.messages.filter { $0.kind == "model" }.map(\.text))
+            } else {
+                // an error event, or the stream ended without `done`
+                await recoverReply(before: before, parentAt: parentAt, epoch: myEpoch)
+            }
         }
+        catch ChatStreamFailure.dropped { await recoverReply(before: before, parentAt: parentAt, epoch: myEpoch) }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
         catch let e as APIError where Self.isNotFound(e) {
             // The chat route is not on the server yet: say so, and nothing else changes.
@@ -1476,6 +1510,46 @@ final class AppStore {
             guard epoch == myEpoch else { return }
             appendChat(ChatMessageDTO(kind: "model", text: "I could not reach the server. Try again when you are online.", createdAt: now))
         }
+    }
+
+    /// The stream broke after the message was sent: the server finishes the turn and saves it, so the thread is pulled until the reply is
+    /// there. The message is never sent again.
+    private func recoverReply(before: Set<String>, parentAt: Date, epoch myEpoch: Int) async {
+        chatStream = ChatStreamState()   // the dots, while it is looked for
+        for wait in streamRecoveryDelays {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            await refreshChat()
+            guard epoch == myEpoch else { return }
+            // a reply to this message: newer than it (an earlier turn's reply that was only pulled now does not count)
+            let fresh = chat.filter { !before.contains($0.id) && $0.kind != "parent" && $0.createdAt >= parentAt.addingTimeInterval(-Self.replySkew) }
+            if fresh.contains(where: { $0.kind == "model" || $0.kind == "question" }) {
+                announceReply(fresh.filter { $0.kind == "model" }.map(\.text))
+                // the turn also logged events, changed the plan and set its status: the normal pull brings them in (through the logRev barrier)
+                await refresh()
+                return
+            }
+        }
+        guard epoch == myEpoch else { return }
+        appendChat(ChatMessageDTO(id: Self.lostReplyID(parentAt: parentAt), kind: "model",
+                                  text: "I lost the connection before the reply finished. It will show here when it is ready.", createdAt: now))
+    }
+
+    /// The local line that says the reply was lost; it goes when the real reply is pulled.
+    static let lostReplyPrefix = "local.lost."
+    /// The phone's clock and the server's can differ a little: a reply counts as this message's if it is no more than this before it.
+    static let replySkew: TimeInterval = 10
+    /// `local.lost.<the message's time in ms>.<uuid>`: the line is anchored to the message it is about.
+    static func lostReplyID(parentAt: Date) -> String { "\(lostReplyPrefix)\(Int(parentAt.timeIntervalSince1970 * 1000)).\(UUID().uuidString)" }
+    static func lostReplyParentTime(_ id: String) -> Date? {
+        guard id.hasPrefix(lostReplyPrefix) else { return nil }
+        let rest = id.dropFirst(lostReplyPrefix.count)
+        guard let ms = rest.split(separator: ".").first.flatMap({ Double($0) }) else { return Date.distantPast }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    private func announceReply(_ texts: [String]) {
+        let text = texts.joined(separator: " ")
+        if !text.isEmpty { replyAnnouncement = ReplyAnnouncement(text: text) }
     }
 
     func answer(_ q: QuestionDTO, answers: [QuestionAnswer]) async {
@@ -1577,6 +1651,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
+        chatBusy = false; chatStream = nil
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"
