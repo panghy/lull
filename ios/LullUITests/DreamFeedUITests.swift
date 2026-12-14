@@ -18,38 +18,42 @@ final class DreamFeedUITests: XCTestCase {
         tap(app, "babyRow.Theo")
         XCTAssertTrue(el(app, "dreamFeedRow").waitForExistence(timeout: 8))
     }
-    @MainActor func isSelected(_ app: XCUIApplication, _ key: String) -> Bool { el(app, "dreamFeed.\(key)").isSelected }
-
-    @MainActor func testOpenToItIsChosenSavedAndStillThereWhenTheCardOpensAgain() {
-        let app = launch()
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "unset"), "nothing is chosen at first")
-        XCTAssertEqual(el(app, "dreamFeedDetail").label, "Lull decides by itself.")
-        XCTAssertFalse(el(app, "babySave").isEnabled, "Save is off until something changes")
-        tap(app, "dreamFeed.open")
-        XCTAssertTrue(isSelected(app, "open"))
-        XCTAssertEqual(el(app, "dreamFeedDetail").label, "Lull may plan one if it helps.")
-        XCTAssertTrue(el(app, "babySave").isEnabled)
-        tap(app, "babySave")
-        // saved: the card closes, and reopening shows the choice
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "open"), "the saved choice")
-        XCTAssertFalse(el(app, "babySave").isEnabled)
-        // and Not set clears it
-        tap(app, "dreamFeed.unset"); tap(app, "babySave")
-        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
-        openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "unset"))
+    @MainActor func on(_ app: XCUIApplication) -> Bool { (app.switches["dreamFeedToggle"].value as? String) == "1" }
+    /// The switch is at the right end of its row (a tap in the middle would hit the label).
+    @MainActor func flip(_ app: XCUIApplication) {
+        let sw = app.switches["dreamFeedToggle"]
+        XCTAssertTrue(sw.waitForExistence(timeout: 8))
+        sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
-    @MainActor func testNoDreamFeedIsKept() {
+    @MainActor func testABabyWithNoneShowsOffAndOnSavesOpenAndOffSavesOff() {
         let app = launch()
         openTheoCard(app)
-        tap(app, "dreamFeed.off"); tap(app, "babySave")
+        XCTAssertFalse(on(app), "no setting shows off")
+        XCTAssertFalse(el(app, "babySave").isEnabled, "Save is off until something changes")
+        flip(app)
+        XCTAssertTrue(on(app))
+        XCTAssertTrue(el(app, "babySave").isEnabled)
+        tap(app, "babySave")
+        XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
+        openTheoCard(app)
+        XCTAssertTrue(on(app), "saved as open")
+        XCTAssertFalse(el(app, "babySave").isEnabled)
+        flip(app); tap(app, "babySave")
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
         openTheoCard(app)
-        XCTAssertTrue(isSelected(app, "off"))
+        XCTAssertFalse(on(app), "saved as off")
+    }
+
+    @MainActor func testTheSwitchLooksLikeTheBornEarlyRowAndThereAreNoChips() {
+        let app = launch()
+        openTheoCard(app)
+        XCTAssertEqual(app.switches["dreamFeedToggle"].label, "Dream feed")
+        XCTAssertFalse(el(app, "dreamFeed.open").exists, "the three chips are gone")
+        let early = app.switches["hasDueDate"], dream = app.switches["dreamFeedToggle"]
+        XCTAssertEqual(early.frame.width, dream.frame.width, accuracy: 1, "the same row")
+        XCTAssertGreaterThan(dream.frame.minY, early.frame.maxY, "under 'born early' and the feeding chips")
+        XCTAssertGreaterThan(dream.frame.minY, el(app, "feeding.solids").frame.maxY, "right after How is he fed?")
     }
 
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
@@ -62,8 +66,7 @@ final class DreamFeedUITests: XCTestCase {
         let app = launch()
         openTheoCard(app)
         for _ in 0..<3 where !el(app, "dreamFeedRow").isHittable { app.swipeUp() }
-        shot(app, "1-not-set")
-        tap(app, "dreamFeed.open"); shot(app, "2-open-to-it")
-        tap(app, "dreamFeed.off"); shot(app, "3-no-dream-feed")
+        shot(app, "1-off")
+        flip(app); shot(app, "2-on")
     }
 }

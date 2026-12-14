@@ -2,7 +2,7 @@ import XCTest
 import SwiftData
 @testable import Lull
 
-/// The baby's dream feed setting: "open" (Lull may plan one if it helps), "off", or not set.
+/// The baby's dream feed switch: on sends "open", off sends "off"; a baby with none shows off, and the key is sent only when the switch changed.
 @MainActor final class DreamFeedSettingTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c }()
     var clockNow = Date(timeIntervalSince1970: 1_800_000_000)
@@ -11,48 +11,59 @@ import SwiftData
     private func json(_ f: BabyFields) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: LullJSON.encoder.encode(f)) as? [String: Any])
     }
+    private func baby(_ dream: DreamFeed?) -> BabyDTO { var b = theo; b.dreamFeed = dream; return b }
 
     // MARK: The baby and the request body
 
     func testTheBabyDecodesTheSettingAndToleratesAnOlderServerAndOddValues() throws {
-        func baby(_ extra: String) throws -> BabyDTO {
+        func decode(_ extra: String) throws -> BabyDTO {
             try LullJSON.decoder.decode(BabyDTO.self, from: Data(#"{"id":"b","name":"Mia","feedingTypes":[]\#(extra)}"#.utf8))
         }
-        XCTAssertEqual(try baby(#","dreamFeed":"open""#).dreamFeed, .open)
-        XCTAssertEqual(try baby(#","dreamFeed":"off""#).dreamFeed, .off)
-        XCTAssertNil(try baby(#","dreamFeed":null"#).dreamFeed)
-        XCTAssertNil(try baby("").dreamFeed, "an older server sends none")
-        XCTAssertNil(try baby(#","dreamFeed":"sometimes""#).dreamFeed, "an unknown value is not set")
+        XCTAssertEqual(try decode(#","dreamFeed":"open""#).dreamFeed, .open)
+        XCTAssertEqual(try decode(#","dreamFeed":"off""#).dreamFeed, .off)
+        XCTAssertNil(try decode(#","dreamFeed":null"#).dreamFeed)
+        XCTAssertNil(try decode("").dreamFeed, "an older server sends none")
+        XCTAssertNil(try decode(#","dreamFeed":"sometimes""#).dreamFeed)
     }
 
-    func testTheBodyCarriesTheChoiceAndNullClearsItAndNothingIsSentWhenItIsUntouched() throws {
+    func testTheBodyCarriesOpenOrOffAndLeavesTheKeyOutOtherwise() throws {
         var f = BabyFields(name: "Mia", birthDate: "2026-02-14", dueDate: nil, feedingTypes: ["formula"], pronoun: .she)
-        XCTAssertNil(try json(f)["dreamFeed"], "unset and untouched: the key is left out (an older server would refuse it)")
+        XCTAssertNil(try json(f)["dreamFeed"], "untouched: no key (an older server would refuse it)")
         f.dreamFeed = .open
         XCTAssertEqual(try json(f)["dreamFeed"] as? String, "open")
         f.dreamFeed = .off
         XCTAssertEqual(try json(f)["dreamFeed"] as? String, "off")
-        f.dreamFeed = nil; f.clearsDreamFeed = true
-        XCTAssertTrue(try json(f)["dreamFeed"] is NSNull, "Not set after a choice is null")
     }
 
-    func testTheDraftKnowsWhenItClearsASavedChoice() throws {
-        var saved = theo; saved.dreamFeed = .open
-        var d = BabyDraft(baby: saved, now: clockNow, calendar: cal)
-        XCTAssertEqual(d.dreamFeed, .open)
+    // MARK: The draft
+
+    func testABabyWithNoneShowsOffAndSendsNothingUntilTheSwitchChanges() {
+        let d = BabyDraft(baby: baby(nil), now: clockNow, calendar: cal)
+        XCTAssertFalse(d.dreamFeedOn, "null shows off")
+        XCTAssertNil(d.fields(calendar: cal).dreamFeed)
+    }
+
+    func testSwitchingOnSendsOpenAndSwitchingBackSendsNothing() {
+        var d = BabyDraft(baby: baby(nil), now: clockNow, calendar: cal)
+        d.dreamFeedOn = true
         XCTAssertEqual(d.fields(calendar: cal).dreamFeed, .open)
-        d.dreamFeed = nil
-        XCTAssertTrue(d.fields(calendar: cal).clearsDreamFeed)
-        let fresh = BabyDraft(baby: theo, now: clockNow, calendar: cal)
-        XCTAssertFalse(fresh.fields(calendar: cal).clearsDreamFeed, "nothing saved, nothing to clear")
+        d.dreamFeedOn = false
+        XCTAssertNil(d.fields(calendar: cal).dreamFeed, "back to what it was: nothing changed")
     }
 
-    func testTheWordsOfTheChoices() {
-        XCTAssertEqual(DreamFeedText.title(.open), "Open to it")
-        XCTAssertEqual(DreamFeedText.title(.off), "No dream feed")
-        XCTAssertEqual(DreamFeedText.title(nil), "Not set")
-        XCTAssertEqual(DreamFeedText.detail(.open), "Lull may plan one if it helps.")
-        XCTAssertFalse(DreamFeedText.detail(.off).isEmpty); XCTAssertFalse(DreamFeedText.detail(nil).isEmpty)
+    func testSwitchingOffASavedOpenSendsOffAndAnOffBabyShowsOff() {
+        var d = BabyDraft(baby: baby(.open), now: clockNow, calendar: cal)
+        XCTAssertTrue(d.dreamFeedOn)
+        XCTAssertNil(d.fields(calendar: cal).dreamFeed, "untouched")
+        d.dreamFeedOn = false
+        XCTAssertEqual(d.fields(calendar: cal).dreamFeed, .off)
+        let off = BabyDraft(baby: baby(.off), now: clockNow, calendar: cal)
+        XCTAssertFalse(off.dreamFeedOn)
+        XCTAssertNil(off.fields(calendar: cal).dreamFeed)
+    }
+
+    func testTheLabelIsJustDreamFeed() {
+        XCTAssertEqual(DreamFeedText.label, "Dream feed")
     }
 
     // MARK: The card
@@ -67,44 +78,55 @@ import SwiftData
         return (store, mock)
     }
 
-    func testChoosingOpenToItChangesTheCardAndSavingKeepsIt() async throws {
+    func testOnSavesOpenAndTheCardShowsItAgain() async throws {
         let (store, mock) = try await make()
         let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
         XCTAssertFalse(card.changed)
-        card.draft.dreamFeed = .open
+        card.draft.dreamFeedOn = true
         XCTAssertTrue(card.changed, "Save is on")
         let ok = await card.save()
         XCTAssertTrue(ok)
-        XCTAssertEqual(mock.allBabies.first?.dreamFeed, .open, "the server has it")
-        XCTAssertEqual(store.babies.first?.dreamFeed, .open, "and so does the phone")
-        // the card opened again shows it
+        XCTAssertEqual(mock.allBabies.first?.dreamFeed, .open, "the server has open")
+        XCTAssertEqual(store.babies.first?.dreamFeed, .open)
         let again = BabyCardModel(baby: try XCTUnwrap(store.babies.first), store: store, api: mock, calendar: cal)
-        XCTAssertEqual(again.draft.dreamFeed, .open)
+        XCTAssertTrue(again.draft.dreamFeedOn)
         XCTAssertFalse(again.changed)
     }
 
-    func testNotSetClearsAChoiceAndOffIsKept() async throws {
+    func testOffSavesOffAndAnUntouchedSwitchSendsNoKey() async throws {
         let (store, mock) = try await make()
         var card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
-        card.draft.dreamFeed = .off
+        card.draft.dreamFeedOn = true
         _ = await card.save()
-        XCTAssertEqual(store.babies.first?.dreamFeed, .off)
         card = BabyCardModel(baby: try XCTUnwrap(store.babies.first), store: store, api: mock, calendar: cal)
-        card.draft.dreamFeed = nil
+        card.draft.dreamFeedOn = false
         _ = await card.save()
-        XCTAssertNil(store.babies.first?.dreamFeed, "Not set sends null and the server clears it")
-        XCTAssertNil(mock.allBabies.first?.dreamFeed)
+        XCTAssertEqual(store.babies.first?.dreamFeed, .off, "off is saved as off, not cleared")
+        XCTAssertEqual(mock.allBabies.first?.dreamFeed, .off)
+        // another edit with the switch untouched leaves the setting alone
+        card = BabyCardModel(baby: try XCTUnwrap(store.babies.first), store: store, api: mock, calendar: cal)
+        card.draft.name = "Theodore"
+        _ = await card.save()
+        XCTAssertEqual(mock.allBabies.first?.dreamFeed, .off)
     }
 
-    func testOfflineTheSaveSaysSoAndTheChoiceStaysInTheCard() async throws {
+    func testAnEditWithoutTouchingTheSwitchLeavesNoneAsNone() async throws {
+        let (store, mock) = try await make()
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.name = "Theodore"
+        _ = await card.save()
+        XCTAssertNil(mock.allBabies.first?.dreamFeed, "the server still has none: only a changed switch is sent")
+    }
+
+    func testOfflineTheSaveSaysSoAndTheSwitchStaysOn() async throws {
         let (store, mock) = try await make()
         mock.failOnce["baby"] = .offline
         let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
-        card.draft.dreamFeed = .open
+        card.draft.dreamFeedOn = true
         let ok = await card.save()
         XCTAssertFalse(ok)
         XCTAssertNotNil(card.error)
-        XCTAssertEqual(card.draft.dreamFeed, .open, "still chosen, so Save can be tried again")
+        XCTAssertTrue(card.draft.dreamFeedOn)
         XCTAssertTrue(card.changed)
     }
 }

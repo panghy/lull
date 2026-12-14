@@ -154,6 +154,8 @@ struct BabyStep: View {
 struct BabyCardFields: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Binding var draft: BabyDraft
+    /// A baby's card in Settings also has the dream feed switch (onboarding and Add baby do not).
+    var showsDreamFeed = false
     private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
     @FocusState private var nameFocused: Bool
     private var ref: BabyRef { BabyRef(name: draft.name, pronoun: draft.pronoun ?? .they) }
@@ -196,6 +198,11 @@ struct BabyCardFields: View {
                 }
                 .accessibilityIdentifier("feeding.\(id)").accessibilityAddTraits(on ? .isSelected : [])
             }
+        }
+        if showsDreamFeed {
+            // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps)
+            Field { Toggle(DreamFeedText.label, isOn: $draft.dreamFeedOn).accessibilityIdentifier("dreamFeedToggle") }
+                .accessibilityElement(children: .contain).accessibilityIdentifier("dreamFeedRow")
         }
     }
 }
