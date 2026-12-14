@@ -26,19 +26,24 @@ final class DreamFeedUITests: XCTestCase {
         sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
+    /// The card's own "changed" state. XCUITest's isEnabled on a toolbar button is not reliable on iOS 26.
+    @MainActor private func saveState(_ app: XCUIApplication) -> String? {
+        el(app, "babySave").value as? String
+    }
+
     @MainActor func testABabyWithNoneShowsOffAndOnSavesOpenAndOffSavesOff() {
         let app = launch()
         openTheoCard(app)
         XCTAssertFalse(on(app), "no setting shows off")
-        XCTAssertFalse(el(app, "babySave").isEnabled, "Save is off until something changes")
+        XCTAssertEqual(saveState(app), "unchanged", "Save is off until something changes")
         flip(app)
         XCTAssertTrue(on(app))
-        XCTAssertTrue(el(app, "babySave").isEnabled)
+        XCTAssertEqual(saveState(app), "changed")
         tap(app, "babySave")
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
         openTheoCard(app)
         XCTAssertTrue(on(app), "saved as open")
-        XCTAssertFalse(el(app, "babySave").isEnabled)
+        XCTAssertEqual(saveState(app), "unchanged")
         flip(app); tap(app, "babySave")
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
         openTheoCard(app)
