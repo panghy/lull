@@ -2136,6 +2136,25 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(probe.waitForNonExistence(timeout: 5), "only Home has the ambient sky")
     }
 
+    /// At night the feed shows tonight, then the day the night belongs to ("Earlier today" before midnight, "Yesterday" after), each
+    /// with its own summary of the milk, the breastfeeding time and the diapers.
+    @MainActor func testAtNightTheFeedShowsTonightThenTheDay() {
+        for (now, dayTitle) in [("2026-12-08T21:00", "EARLIER TODAY"), ("2026-12-09T02:14", "YESTERDAY")] {
+            let app = launch(now: now, extra: ["LULL_EVENING": "1"])
+            XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
+            app.swipeLeft()
+            let tonight = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
+            let day = app.descendants(matching: .any)["timeline.heading.day"].firstMatch
+            XCTAssertTrue(tonight.waitForExistence(timeout: 5)); XCTAssertEqual(tonight.label.uppercased(), "EARLIER TONIGHT")
+            XCTAssertTrue(day.exists, "the day before the night"); XCTAssertEqual(day.label.uppercased(), dayTitle)
+            XCTAssertLessThan(tonight.frame.minY, day.frame.minY, "tonight first")
+            let summaries = app.staticTexts.matching(identifier: "timeline.summary").allElementsBoundByIndex.map(\.label)
+            XCTAssertTrue(summaries.contains("210 ml taken · breast 15 min · 2 diapers"), "\(summaries)")
+            XCTAssertFalse(app.descendants(matching: .any)["timeline.heading.comingUp"].exists, "nothing before the morning")
+            app.terminate()
+        }
+    }
+
     /// Swipe left: today's feed, newest first, with page dots; swipe right: the ring again.
     @MainActor func testSwipeLeftShowsTodaysFeedNewestFirstWithPageDots() {
         let app = launch(extra: ["LULL_BABIES": "2"])

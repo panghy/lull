@@ -4,7 +4,9 @@ import SwiftUI
 /// - "Coming up": predicted feeds, the next nap and bedtime, soonest first ("~2:40 pm for ~120 ml").
 /// - "Earlier today" ("Earlier tonight" at night), newest first (an ended sleep where it ended): each feed and diaper with who logged it and its note, the sleeps with
 ///   their times and length, the decisions as question → answer, and the wake-up last. A quiet summary on its heading
-///   ("3 feeds · 2 naps · 2 diapers").
+///   ("600 ml taken · breast 35 min · 2 diapers").
+/// At night, after "Earlier tonight" (from when the night began), the day the night belongs to, from its midnight until the night began:
+/// "Earlier today" before midnight, "Yesterday" after, with its own summary.
 /// No Now row; an empty section is left out. Plain words only.
 enum TodayTimeline {
     struct Entry: Identifiable, Equatable {
@@ -32,10 +34,10 @@ enum TodayTimeline {
     }
 
     struct Section: Identifiable, Equatable {
-        enum ID: String { case comingUp, earlier }
+        enum ID: String { case comingUp, earlier, day }
         var id: ID
         var title: String
-        /// "3 feeds · 2 naps · 2 diapers" (Earlier only), nil when there is nothing to count.
+        /// "600 ml taken · breast 35 min · 2 diapers" (not on Coming up), nil when there is nothing to add up.
         var summary: String?
         var entries: [Entry]
     }
@@ -44,9 +46,6 @@ enum TodayTimeline {
                          account: AccountDTO? = nil) -> [Section] {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let clock: (Date) -> String = { Fmt.clockAmPm($0, calendar: calendar) }
-        // tonight: from when the night began (the ring's start); by day: from midnight
-        let from = g.isNight ? g.start : calendar.startOfDay(for: now)
-        let live = events.filter { !$0.deleted && $0.start >= from && $0.start <= now }
 
         // MARK: Coming up
         var up: [Entry] = []
@@ -79,8 +78,6 @@ enum TodayTimeline {
         up.sort { $0.time < $1.time }
 
         // MARK: Earlier
-        var past: [Entry] = []
-        var counts = (feeds: 0, naps: 0, diapers: 0)
         func footnote(_ e: EventDTO, answered: Bool = false) -> String? {
             var by = LoggedBy.text(memberId: e.memberId, account: account)
             if answered, let b = by { by = b.replacingOccurrences(of: "Logged by", with: "Answered by") }
@@ -88,67 +85,123 @@ enum TodayTimeline {
             let parts = [by, note].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
-        for e in live {
-            switch e.type {
-            case EventKind.bottle, EventKind.breast, EventKind.diaper:
-                guard let entry = DayRingModel.Entry(event: e, events: events, now: now) else { continue }
-                let row = RingEntryText.row(entry, calendar: calendar)
-                let isDiaper = e.type == EventKind.diaper
-                if isDiaper { counts.diapers += 1 } else { counts.feeds += 1 }
-                past.append(Entry(id: (isDiaper ? "diaper-" : "feed-") + e.id, kind: isDiaper ? .diaper : .feed, time: e.start, title: isDiaper ? "Diaper" : row.title,
-                                  detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e),
-                                  symbol: .glyph(entry.kind), isFuture: false, eventIDs: [e.id]))
-            case EventKind.sleep:
-                let location = e.text("location").map { " · " + $0.replacingOccurrences(of: "_", with: " ").lowercased() } ?? ""
-                let night = g.isNight || HomeModel.isNightSleep(e, plan: plan, calendar: calendar)
-                let title: String, detail: String, trailing: String
-                if let end = e.end {
-                    title = night ? "Night sleep" : PadNapDetail.napNumber(of: e, events: events, plan: plan, calendar: calendar).map { "Nap \($0)" } ?? "Nap"
-                    detail = "\(clock(e.start)) – \(clock(end))" + location
-                    trailing = shortDuration(end.timeIntervalSince(e.start))
-                } else {
-                    title = "Asleep"
-                    detail = "since \(clock(e.start))" + location
-                    trailing = shortDuration(now.timeIntervalSince(e.start)) + " so far"
+        /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
+        /// the night's. `wake`: the wake-up row to add, when it is inside the window.
+        func earlier(from start: Date, until end: Date, nightOnly: Bool, wake: Date?) -> (entries: [Entry], summary: String?) {
+            var past: [Entry] = []
+            let window = events.filter { !$0.deleted && $0.start >= start && $0.start < end && $0.start <= now }
+            for e in window {
+                switch e.type {
+                case EventKind.bottle, EventKind.breast, EventKind.diaper:
+                    guard let entry = DayRingModel.Entry(event: e, events: events, now: now) else { continue }
+                    let row = RingEntryText.row(entry, calendar: calendar)
+                    let isDiaper = e.type == EventKind.diaper
+                    past.append(Entry(id: (isDiaper ? "diaper-" : "feed-") + e.id, kind: isDiaper ? .diaper : .feed, time: e.start, title: isDiaper ? "Diaper" : row.title,
+                                      detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e),
+                                      symbol: .glyph(entry.kind), isFuture: false, eventIDs: [e.id]))
+                case EventKind.sleep:
+                    let location = e.text("location").map { " · " + $0.replacingOccurrences(of: "_", with: " ").lowercased() } ?? ""
+                    let night = nightOnly || HomeModel.isNightSleep(e, plan: plan, calendar: calendar)
+                    let title: String, detail: String, trailing: String
+                    if let end = e.end {
+                        title = night ? "Night sleep" : PadNapDetail.napNumber(of: e, events: events, plan: plan, calendar: calendar).map { "Nap \($0)" } ?? "Nap"
+                        detail = "\(clock(e.start)) – \(clock(end))" + location
+                        trailing = shortDuration(end.timeIntervalSince(e.start))
+                    } else {
+                        title = "Asleep"
+                        detail = "since \(clock(e.start))" + location
+                        trailing = shortDuration(now.timeIntervalSince(e.start)) + " so far"
+                    }
+                    past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), trailing: trailing,
+                                      symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end ?? now))
+                case EventKind.decision:
+                    past.append(Entry(id: "decision-\(e.id)", kind: .decision, time: e.start, title: DecisionText.question(e, baby: baby),
+                                      detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true),
+                                      symbol: .decision, isFuture: false, eventIDs: [e.id]))
+                default: break
                 }
-                if !night { counts.naps += 1 }
-                past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), trailing: trailing,
-                                  symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end ?? now))
-            case EventKind.decision:
-                past.append(Entry(id: "decision-\(e.id)", kind: .decision, time: e.start, title: DecisionText.question(e, baby: baby),
-                                  detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true),
-                                  symbol: .decision, isFuture: false, eventIDs: [e.id]))
-            default: break
             }
-        }
-        // the wake-up, by day: the plan's day start, else when the night's sleep ended this morning
-        if !g.isNight {
-            let firstWake = events.filter { $0.type == EventKind.sleep && !$0.deleted }.compactMap(\.end)
-                .filter { calendar.isDate($0, inSameDayAs: now) && $0 <= now }.min()
-            if let wake = plan?.dayStart ?? firstWake, wake <= now, wake >= from {
+            if let wake, wake >= start, wake < end, wake <= now {
                 past.append(Entry(id: "wake", kind: .wake, time: wake, title: "Woke up", detail: clock(wake), symbol: .wake, isFuture: false))
             }
+            past.sort { a, b in
+                let ta = a.sortTime ?? a.time, tb = b.sortTime ?? b.time
+                if ta != tb { return ta > tb }
+                if (a.kind == .wake) != (b.kind == .wake) { return b.kind == .wake }   // the wake-up last among equals
+                return a.id < b.id   // a strict, stable order for same-time rows
+            }
+            return (past, summary(Totals(window)))
         }
-        past.sort { a, b in
-            let ta = a.sortTime ?? a.time, tb = b.sortTime ?? b.time
-            if ta != tb { return ta > tb }
-            if (a.kind == .wake) != (b.kind == .wake) { return b.kind == .wake }   // the wake-up last among equals
-            return a.id < b.id   // a strict, stable order for same-time rows
+        /// The day's wake-up: the plan's day start when it is that day's, else when the night's sleep ended that morning.
+        func wakeUp(from start: Date, until end: Date) -> Date? {
+            if let d = plan?.dayStart, d >= start, d < end { return d }
+            return events.filter { $0.type == EventKind.sleep && !$0.deleted }.compactMap(\.end).filter { $0 >= start && $0 < end && $0 <= now }.min()
         }
 
         var out: [Section] = []
         if !up.isEmpty { out.append(Section(id: .comingUp, title: "Coming up", summary: nil, entries: up)) }
-        if !past.isEmpty {
-            out.append(Section(id: .earlier, title: g.isNight ? "Earlier tonight" : "Earlier today",
-                               summary: summary(feeds: counts.feeds, naps: counts.naps, diapers: counts.diapers), entries: past))
+        if g.isNight {
+            // tonight, then the day the night belongs to: from its midnight until the night began ("Earlier today" before midnight,
+            // "Yesterday" after)
+            let tonight = earlier(from: g.start, until: .distantFuture, nightOnly: true, wake: nil)
+            if !tonight.entries.isEmpty { out.append(Section(id: .earlier, title: "Earlier tonight", summary: tonight.summary, entries: tonight.entries)) }
+            let dayStart = nightsDay(nightStart: g.start, plan: plan, calendar: calendar)
+            let day = earlier(from: dayStart, until: g.start, nightOnly: false, wake: wakeUp(from: dayStart, until: g.start))
+            if !day.entries.isEmpty {
+                let title = calendar.isDate(now, inSameDayAs: dayStart) ? "Earlier today" : "Yesterday"
+                out.append(Section(id: .day, title: title, summary: day.summary, entries: day.entries))
+            }
+        } else {
+            let from = calendar.startOfDay(for: now)
+            let today = earlier(from: from, until: .distantFuture, nightOnly: false, wake: wakeUp(from: from, until: .distantFuture))
+            if !today.entries.isEmpty { out.append(Section(id: .earlier, title: "Earlier today", summary: today.summary, entries: today.entries)) }
         }
         return out
     }
 
-    /// "3 feeds · 2 naps · 2 diapers"; a kind with none is left out; nil with nothing to count.
-    static func summary(feeds: Int, naps: Int, diapers: Int) -> String? {
-        func n(_ c: Int, _ word: String) -> String? { c == 0 ? nil : "\(c) \(word)\(c == 1 ? "" : "s")" }
-        let parts = [n(feeds, "feed"), n(naps, "nap"), n(diapers, "diaper")].compactMap { $0 }
+    /// The midnight that starts the day a night belongs to. Usually the night's own date; a night that began after midnight (down at
+    /// 12:30 am) belongs to the day before: the plan's day start says which, else the night's start less 6 hours.
+    static func nightsDay(nightStart: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
+        if let d = plan?.dayStart, d < nightStart, nightStart.timeIntervalSince(d) < 24 * 3600 { return calendar.startOfDay(for: d) }
+        return calendar.startOfDay(for: nightStart.addingTimeInterval(-6 * 3600))
+    }
+
+    /// What a section adds up: the milk taken from bottles (each bottle's takenMl, else its offeredMl), whatever its kind; the time at
+    /// the breast; the diaper changes. Deleted events are left out.
+    struct Totals: Equatable {
+        /// Every bottle: formula, breast milk, or of no known kind.
+        var takenMl: Double = 0
+        /// The breast feeds' time: each side's seconds when logged, else the feed's length (a feed still running is not counted).
+        var breastSeconds: Double = 0
+        var diapers = 0
+
+        init(_ events: [EventDTO]) {
+            for e in events where !e.deleted {
+                switch e.type {
+                case EventKind.bottle:
+                    takenMl += (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
+                case EventKind.breast:
+                    if let per = e.payload["sideSeconds"]?.objectValue, !per.isEmpty {
+                        breastSeconds += per.values.compactMap(\.doubleValue).reduce(0, +)
+                    } else if let end = e.end {
+                        breastSeconds += max(0, end.timeIntervalSince(e.start))
+                    }
+                case EventKind.diaper: diapers += 1
+                default: break
+                }
+            }
+        }
+    }
+
+    /// "600 ml taken · breast 35 min · 2 diapers": what was taken from bottles, the time at the breast, the diaper changes. Anything that
+    /// is zero is left out; nil when nothing is left.
+    static func summary(_ t: Totals) -> String? {
+        func ml(_ v: Double) -> String { String(Int(v.rounded())) }
+        var parts: [String] = []
+        if t.takenMl.rounded() > 0 { parts.append("\(ml(t.takenMl)) ml taken") }
+        let minutes = Int((t.breastSeconds / 60).rounded())
+        if minutes > 0 { parts.append("breast " + HomeModel.durationText(TimeInterval(minutes * 60))) }
+        if t.diapers > 0 { parts.append("\(t.diapers) diaper\(t.diapers == 1 ? "" : "s")") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -160,7 +213,7 @@ enum TodayTimeline {
     }
 }
 
-/// The feed's two sections: a heading in the Settings section style (the summary quiet on its right), then a frosted card with hairline
+/// The feed's sections: a heading in the Settings section style (the summary quiet on its right), then a frosted card with hairline
 /// dividers. A row: its icon in a circle (dashed for what is coming up), the title, the detail, a third line for who logged it and the
 /// note, and a sleep's length on the right.
 struct TodayTimelineView: View {
@@ -174,13 +227,16 @@ struct TodayTimelineView: View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
-                            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
-                        Spacer(minLength: 8)
-                        if let summary = section.summary {
-                            Text(summary).font(Theme.ui(13)).foregroundStyle(Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
-                                .accessibilityIdentifier("timeline.summary")
+                    // the summary on the heading's right when it fits on the line (the 17 Pro's usual day), else under it, wrapping (the SE)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) {
+                            heading(section)
+                            Spacer(minLength: 8)
+                            if let summary = section.summary { summaryText(summary).lineLimit(1).fixedSize() }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            heading(section)
+                            if let summary = section.summary { summaryText(summary).fixedSize(horizontal: false, vertical: true) }
                         }
                     }
                     .padding(.horizontal, 6)
@@ -199,6 +255,17 @@ struct TodayTimelineView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityIdentifier("todayTimeline")   // keeps each row's own id
+    }
+
+    private func heading(_ section: TodayTimeline.Section) -> some View {
+        Text(section.title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim)
+            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("timeline.heading.\(section.id.rawValue)")
+    }
+
+    /// Wraps only between its parts ("breast 15 min" stays on one line): the spaces inside a part do not break.
+    private func summaryText(_ s: String) -> some View {
+        let kept = s.components(separatedBy: " · ").map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: " · ")
+        return Text(kept).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityLabel(s).accessibilityIdentifier("timeline.summary")
     }
 
     /// A logged row opens its editor; one coming up is plain (not a dimmed, disabled button).

@@ -184,6 +184,7 @@ final class MockAPIClient: APIClient {
 
     private func seedDay() {
         let now = clock()
+        if ProcessInfo.processInfo.environment["LULL_EVENING"] == "1" { seedEvening(now); return }
         if calendar.component(.hour, from: now) < 6 {
             // LULL_OPEN_NIGHT=1: the night is still going (he has not woken since 7:45 PM)
             let open = ProcessInfo.processInfo.environment["LULL_OPEN_NIGHT"] == "1"
@@ -221,6 +222,41 @@ final class MockAPIClient: APIClient {
         }
         plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
                        dayStart: at(6, 50), createdAt: now)
+    }
+
+    /// LULL_EVENING=1: a whole day, then the night it ends in. The day: up at 6:50, naps at 9:10 and 12:05, a breast feed (left 10 min,
+    /// right 5 min), bottles of formula (120 ml) and breast milk (90 ml), two diapers. Down at 7:10 PM; a dream feed (60 ml breast milk)
+    /// at 8:30 PM. Before 6 AM the day is yesterday's and the night goes on: awake 11:40 PM, a diaper at 11:45 PM, back down at 12:05 AM.
+    private func seedEvening(_ now: Date) {
+        let d = calendar.component(.hour, from: now) < 6 ? -1 : 0
+        func t(_ h: Int, _ m: Int, _ next: Bool = false) -> Date { at(h, m, dayOffset: d + (next ? 1 : 0)) }
+        func put(_ id: String, _ type: String, _ start: Date, _ end: Date?, _ p: [String: JSONValue]) {
+            self.put(EventDTO(id: id, type: type, start: start, end: end, payload: p, updatedAt: now))
+        }
+        put("seed-last-night", EventKind.sleep, at(19, 30, dayOffset: d - 1), t(6, 50), ["location": "crib"])
+        put("seed-nap0", EventKind.sleep, t(9, 10), t(10, 20), ["location": "crib"])
+        put("seed-nap1", EventKind.sleep, t(12, 5), t(13, 25), ["location": "crib"])
+        put("seed-breast", EventKind.breast, t(10, 45), t(11, 3), ["sides": ["left", "right"], "sideSeconds": ["left": 600, "right": 300]])
+        put("seed-diaper-a", EventKind.diaper, t(11, 5), t(11, 5), ["kind": "wet"])
+        put("seed-bottle", EventKind.bottle, t(13, 40), t(13, 40), ["milk": "formula", "offeredMl": 120, "takenMl": 120])
+        put("seed-bottle-bm", EventKind.bottle, t(16, 30), t(16, 30), ["milk": "breast_milk", "offeredMl": 90, "takenMl": 90])
+        put("seed-diaper-b", EventKind.diaper, t(17, 0), t(17, 0), ["kind": "dirty"])
+        put("seed-dream", EventKind.bottle, t(20, 30), t(20, 30), ["milk": "breast_milk", "offeredMl": 60, "takenMl": 60])
+        if d == -1 {
+            put(Self.seedNightID, EventKind.sleep, t(19, 10), t(23, 40), ["location": "crib"])
+            put("seed-night-diaper", EventKind.diaper, t(23, 45), t(23, 45), ["kind": "wet"])
+            put("9b1d2c3e-0000-4000-8000-00000000a7e2", EventKind.sleep, t(0, 5, true), nil, ["location": "crib"])
+        } else {
+            put(Self.seedNightID, EventKind.sleep, t(19, 10), nil, ["location": "crib"])
+        }
+        if d == -1 {
+            // after midnight: the night's plan, as the seeded night has (tomorrow's nap and bedtime; the night told by the sleeps)
+            plan = PlanDTO(rows: [napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
+                           dayStart: nil, createdAt: now)
+        } else {
+            plan = PlanDTO(rows: [napRow(id: "p-bed", likely: t(19, 10), kind: PlanKind.bedtime)], dayStart: t(6, 50), createdAt: now)
+            plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: t(19, 10)); plan.nightKnown = true
+        }
     }
 
     /// The seeded night (before 6 AM): a real UUID, so ending it (Night waking, Up for the day) is an edit the mock takes.
@@ -677,8 +713,11 @@ final class MockAPIClient: APIClient {
         let t = clock()
         let nap = t.addingTimeInterval(100 * 60)
         let bed = max(at(19, 10), t.addingTimeInterval(5 * 3600))
+        let open = plan.nightKnown && plan.night?.endedAt == nil ? plan.night : nil
         plan = PlanDTO(rows: [napRow(id: "p-n1", likely: nap), napRow(id: "p-bed", likely: bed, kind: PlanKind.bedtime)],
                        dayStart: t.addingTimeInterval(-7 * 3600), createdAt: t)
+        // the night still open stays open in the new plan, as on the server (LULL_EVENING, LULL_PLAN_NIGHT=open)
+        if ProcessInfo.processInfo.environment["LULL_EVENING"] == "1", let open { plan.night = open; plan.nightKnown = true }
         return update(line: "First plan for today.")
     }
 
