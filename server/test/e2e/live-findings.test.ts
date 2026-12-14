@@ -126,7 +126,10 @@ describe("1: show_decision with values in an extra pair of quotes", () => {
 
 describe("2: the re-plan after a chat turn", () => {
   const ctx = setupApi();
-  const NAP = [row("nap-4", "nap", at("17:30"), at("17:50"), at("18:10"), "A short catnap.")];
+  const NAP = [
+    row("feed-1", "feed", at("15:45"), at("16:00"), at("16:15"), "Afternoon bottle."),
+    row("nap-4", "nap", at("17:30"), at("17:50"), at("18:10"), "A short catnap."),
+  ];
 
   /** A plan exists, and the bottle of 13:05 is in the log with 120 ml. */
   async function afternoon() {

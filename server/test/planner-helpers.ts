@@ -54,7 +54,7 @@ export function event(
 /** A plan row as the model sends it to update_plan. */
 export function row(
   id: string,
-  kind: "nap" | "bedtime" | "dream_feed",
+  kind: "nap" | "bedtime" | "dream_feed" | "feed",
   earliest: string,
   likely: string,
   latest: string,

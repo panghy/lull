@@ -553,6 +553,14 @@ describe("scenario replay", () => {
             at("19:30", 1),
             "Usual bedtime.",
           ),
+          row(
+            "feed-1",
+            "feed",
+            at("07:00", 1),
+            at("07:15", 1),
+            at("07:30", 1),
+            "Morning feed after waking.",
+          ),
         ]),
         gradient("nap-1", {
           cueFrom: at("07:55", 1),
@@ -568,7 +576,7 @@ describe("scenario replay", () => {
     });
     expect(ctx.openrouter.chats.at(-1)!.last.content).toContain("This is the morning wake-up");
     expect(wake.body.update.plan).toMatchObject({ status: "fresh", dayStart: utc("06:45", 1) });
-    expect(wake.body.update.plan.rows).toHaveLength(5);
+    expect(wake.body.update.plan.rows).toHaveLength(6);
     // Tonight's bedtime is a new sleep: it does not inherit last night's ladder and stir points.
     expect(rowOf(wake.body.update, "bedtime").gradient).toBeUndefined();
     expect(rowOf(wake.body.update, "nap-1").gradient).toEqual({

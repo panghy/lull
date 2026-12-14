@@ -26,7 +26,7 @@ import type { Db, Tx } from "../db/client";
 import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventWriter } from "../events/store";
-import { logCall, type CallPurpose } from "../llm/calls";
+import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import {
   CHAT_TIMEOUT_MS,
@@ -346,6 +346,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let finalText: string | undefined;
   let boundsRetried = false;
   let leakRetried = false;
+  let lastCallId: string | null = null;
   let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
   const startedAt = performance.now();
 
@@ -380,6 +381,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     });
   };
 
+  /** True when the last 24 h of live events include at least one milk feed (bottle or breast). */
+  const hasRecentMilkFeed = (): boolean => {
+    const dayAgo = now.getTime() - 24 * 3_600_000;
+    return eventsOf(draft).some(
+      (ev) =>
+        ev.deletedAt === null &&
+        (ev.type === "feed_bottle" || ev.type === "feed_breast") &&
+        (ev.startAt.getTime() >= dayAgo || ev.endAt === null || ev.endAt.getTime() >= dayAgo),
+    );
+  };
+
   /** At the end of the model's work: true when the plan needs its one retry. */
   const retryForBounds = (): boolean => {
     boundsReport = outOfBounds();
@@ -387,6 +399,16 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ...boundsReport.sleepProblems,
       ...boundsReport.feedProblems.map((entry) => entry.problem),
     ];
+    if (
+      draft.planChanged &&
+      draft.rows !== null &&
+      hasRecentMilkFeed() &&
+      !draft.rows.some((row) => row.kind === "feed" || row.kind === "dream_feed")
+    ) {
+      allProblems.push(
+        'Recent milk feeds are logged in the last 24 h, so include predicted milk feeds (kind "feed") until tomorrow morning.',
+      );
+    }
     if (allProblems.length === 0 || boundsRetried) return false;
     boundsRetried = true;
     const text =
@@ -610,7 +632,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       }
     }
 
-    await logCall(db, {
+    lastCallId = await logCall(db, {
       ...record,
       usage: result.usage,
       latencyMs,
@@ -673,6 +695,16 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     let keptRows = draft.rows;
     let allDropped = false;
     if (boundsReport.feedProblems.length > 0) {
+      const dropped = boundsReport.feedProblems.map((entry) => ({
+        rowId: entry.rowId,
+        reason: entry.problem,
+      }));
+      console.warn("planner dropped invalid feed rows", { dropped });
+      await appendCallValidation(
+        db,
+        lastCallId,
+        `dropped_feeds: ${dropped.map((entry) => `${entry.rowId} (${entry.reason})`).join("; ")}`,
+      );
       const badFeedIds = new Set(boundsReport.feedProblems.map((entry) => entry.rowId));
       const filtered = draft.rows.filter((row) => !badFeedIds.has(row.id));
       if (filtered.length > 0) keptRows = filtered;

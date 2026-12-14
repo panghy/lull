@@ -337,7 +337,15 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     // inside DELETE, returning logRev >= delete.rev and replanPending: false.
     ctx.setNow(utc("12:00"));
     const feed = event("feed_bottle", at("11:55"), { milk: "formula", takenMl: 120 });
-    ctx.openrouter.script(calls(plan(DAY("With feed.")), reply("Logged.")));
+    ctx.openrouter.script(
+      calls(
+        plan([
+          ...DAY("With feed."),
+          row("feed-1", "feed", at("14:45"), at("15:00"), at("15:15"), "Next bottle."),
+        ]),
+        reply("Logged."),
+      ),
+    );
     await push(token, [feed]);
 
     ctx.setNow(utc("12:10"));

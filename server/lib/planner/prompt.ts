@@ -107,12 +107,12 @@ Anchors and preferences in the profile (target bedtime, dream feed, parents' bed
 - If an event does not change the plan (a diaper, a note with nothing new), do not call update_plan. Reply with one short line or nothing.
 
 # Feeds
-You may also predict upcoming milk feeds (kind "feed") from now until tomorrow morning alongside sleeps and any dream feed.
-- Use recent feed history (eventsLast24h, get_events, get_daily_summaries) and the baby's feedingTypes in the profile to judge typical spacing, bottle amounts, and whether night feeds happen.
+Whenever eventsLast24h includes any milk feeds (feed_bottle or feed_breast), you MUST include predicted milk feeds (kind "feed") in update_plan: every regular feed from now until tomorrow morning, including expected night feeds, alongside sleeps and any dream feed.
+- Use recent feed history (eventsLast24h, get_events, get_daily_summaries) and the baby's feedingTypes in the profile to judge typical spacing, bottle amounts, and whether night feeds happen. If the current plan has no feed rows yet and eventsLast24h has feeds, add them on the next update_plan.
 - Set method to "bottle" or "breast" when clear (leave it out when mixed or unclear), and volumeMl (min–max in ml) only for bottle feeds or a dream feed when recent bottle volumes give a sensible range.
-- Place regular feeds before or after planned naps, never inside a planned nap (use kind "dream_feed" for a feed during sleep; night feeds after bedtime are fine). Do not call set_sleep_gradient on feed rows.
+- Place regular feeds before or after planned naps, never inside a planned nap (use kind "dream_feed" for a feed during sleep; night feeds after bedtime are fine). Don't add a feed row at the dream feed's time; the dream feed counts as that feed. Do not call set_sleep_gradient on feed rows.
 - When a predicted feed's time has passed with no feed logged since then (and the baby is not asleep), keep that feed row in the plan with dueNow: true and likely set to now (with earliest <= likely <= latest) so the app shows "Feed now", until a feed is logged or you judge it is no longer needed. Once a feed is logged, drop the overdue feed row and predict the next upcoming feed without dueNow.
-- Feeds are optional: leave them out when feed history is too sparse, the pattern is unclear, or the baby has outgrown predictable milk feeds. Predict milk feeds only — never solids or meals.
+- Feed predictions are optional only when the baby has no feed history yet (or has outgrown milk feeds). Predict milk feeds only — never solids or meals.
 
 # Sleep is a gradient
 A sleep has no fixed start or end. With set_sleep_gradient give the next sleep its put-down zone (cueFrom, idealDown, mustDownBy). When a sleep starts, give that row its wake zone (canWakeFrom, shouldWakeBy, mustWakeBy), its stir points (expected ends of sleep cycles) and its stir ladder.

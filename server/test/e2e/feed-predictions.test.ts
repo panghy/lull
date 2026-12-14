@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { nudge } from "@/lib/db/schema";
+import { llmCall, nudge } from "@/lib/db/schema";
 import { replan } from "@/lib/planner";
 import { systemPrompt } from "@/lib/planner/prompt";
 
@@ -12,6 +12,10 @@ import { at, event, gradient, plan, push, reply, row, utc } from "../planner-hel
 describe("planner feed predictions", () => {
   const ctx = setupApi();
   const nudges = setupNudges(ctx);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   const feedRow = (
     id: string,
@@ -501,14 +505,13 @@ describe("planner feed predictions", () => {
     });
 
     ctx.setNow(utc("16:10"));
+    const noFeedsPlan = [
+      row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "Short catnap."),
+      row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
+    ];
     ctx.openrouter.script(
-      calls(
-        plan([
-          row("nap-4", "nap", at("16:30"), at("16:45"), at("17:00"), "Short catnap."),
-          row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Bedtime."),
-        ]),
-        reply("No more feeds needed before bedtime."),
-      ),
+      calls(plan(noFeedsPlan), reply("No more feeds needed before bedtime.")),
+      calls(reply("Confirmed: no more feeds needed before bedtime.")),
     );
     const morningDrop = await replan(familyId, { kind: "morning" }, babyId);
     expect(morningDrop.outcome).toBe("fresh");
@@ -776,5 +779,171 @@ describe("planner feed predictions", () => {
     expect(
       res.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-1"),
     ).toMatchObject({ id: "feed-1", dueNow: true, likely: utc("07:00") });
+  });
+
+  it("keeps realistic day, post-nap (after canWakeFrom), night, and overdue dueNow feed rows through guards and serves them in GET /api/plan", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    // Baby has milk feeds in the last 24 h.
+    const morningFeed = event("feed_bottle", at("08:00"), { milk: "formula", takenMl: 120 });
+    const midMorningFeed = event("feed_bottle", at("10:45"), { milk: "formula", takenMl: 130 });
+    const nap1 = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+
+    // Model schedules nap-2 (12:30, canWakeFrom 13:15, shouldWakeBy 14:00) and places feed-1 at
+    // 13:30 (right after typical 60-min nap, between canWakeFrom and shouldWakeBy), plus feed-2
+    // and night feed feed-n1.
+    ctx.openrouter.script(
+      calls(
+        plan(
+          [
+            row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+            feedRow("feed-1", at("13:15"), at("13:30"), at("13:45"), "About 3 h after the 10:45 bottle.", {
+              method: "bottle",
+              volumeMl: { min: 120, max: 140 },
+              confidence: "high",
+            }),
+            row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+            feedRow("feed-2", at("16:30"), at("16:45"), at("17:00"), "Afternoon breast feed.", {
+              method: "breast",
+              confidence: "medium",
+            }),
+            row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Usual bedtime."),
+            feedRow(
+              "feed-n1",
+              "2026-12-09T02:00:00-05:00",
+              "2026-12-09T02:30:00-05:00",
+              "2026-12-09T03:00:00-05:00",
+              "Typical overnight feed.",
+              { method: "bottle", volumeMl: { min: 90, max: 120 }, confidence: "low" },
+            ),
+          ],
+          "Next nap around 12:30, next bottle around 1:30.",
+        ),
+        gradient("nap-2", {
+          cueFrom: at("12:15"),
+          idealDown: at("12:30"),
+          mustDownBy: at("12:45"),
+          canWakeFrom: at("13:15"),
+          shouldWakeBy: at("14:00"),
+        }),
+        reply("Planned naps and feeds through tomorrow morning."),
+      ),
+    );
+
+    const pushed = await push(token, [morningFeed, nap1, midMorningFeed]);
+    expect(pushed.status).toBe(200);
+    // Single model step — guards must NOT falsely reject feed-1 between canWakeFrom and shouldWakeBy!
+    expect(ctx.openrouter.chats).toHaveLength(1);
+    expect(pushed.body.update.plan.status).toBe("fresh");
+
+    const pulled = await request("GET", "/api/plan", { token });
+    expect(pulled.status).toBe(200);
+    const feedRows = pulled.body.plan.rows.filter((r: { kind: string }) => r.kind === "feed");
+    expect(feedRows.map((r: { id: string }) => r.id)).toEqual(["feed-1", "feed-2", "feed-n1"]);
+    expect(feedRows[0]).toMatchObject({
+      id: "feed-1",
+      kind: "feed",
+      likely: utc("13:30"),
+      method: "bottle",
+      volumeMl: { min: 120, max: 140 },
+    });
+
+    // At 13:40 with no feed logged and baby awake, a diaper turn leaves the plan untouched ->
+    // syncOverdueFeeds promotes feed-1 to dueNow: true and GET /api/plan serves it.
+    ctx.setNow(utc("13:40"));
+    ctx.openrouter.script(calls(reply("Diaper noted.")));
+    const afterDiaper = await push(token, [event("diaper", at("13:39"), { kind: "wet" })]);
+    expect(afterDiaper.status).toBe(200);
+
+    const pulledOverdue = await request("GET", "/api/plan", { token });
+    expect(pulledOverdue.status).toBe(200);
+    const overdueFeed = pulledOverdue.body.plan.rows.find((r: { id: string }) => r.id === "feed-1");
+    expect(overdueFeed).toMatchObject({
+      id: "feed-1",
+      kind: "feed",
+      dueNow: true,
+      likely: utc("13:40"),
+    });
+  });
+
+  it("warns and records dropped feed rows on llm_call.validation, and retries once when recent feeds exist but update_plan omits feeds", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const session = await ctx.signInReady({ name: "Milo" });
+    const token = session.token as string;
+    ctx.setNow(utc("11:00"));
+
+    const morningFeed = event("feed_bottle", at("08:30"), { milk: "formula", takenMl: 120 });
+    const nap1 = event("sleep", at("09:00"), { location: "crib" }, at("10:00"));
+
+    // 1. Model initially omits feed rows despite recent milk feed -> retryForBounds nudges it once,
+    //    and on retry the model adds feed-1 (plus a bad feed-bad inside nap-2) -> feed-1 survives!
+    ctx.openrouter.script(
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+        ]),
+        reply("Planned sleeps."),
+      ),
+      calls(
+        plan([
+          row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+          feedRow("feed-1", at("11:15"), at("11:30"), at("11:45"), "About 3 h since 8:30 bottle.", {
+            method: "bottle",
+            volumeMl: { min: 110, max: 130 },
+          }),
+          row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+          row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+        ]),
+        reply("Added predicted feed."),
+      ),
+    );
+
+    const first = await push(token, [morningFeed, nap1]);
+    expect(first.status).toBe(200);
+    expect(ctx.openrouter.chats).toHaveLength(2);
+    const retryMsg = ctx.openrouter.chats[1]!.body.messages.find(
+      (m) => m.role === "user" && String(m.content).includes("Server check:"),
+    );
+    expect(String(retryMsg?.content)).toMatch(/predicted milk feeds/i);
+    const pulled = await request("GET", "/api/plan", { token });
+    expect(pulled.body.plan.rows.find((r: { id: string }) => r.id === "feed-1")).toBeDefined();
+
+    // 2. Next turn: model places feed-bad strictly inside nap-2 twice -> dropped with console.warn
+    //    (row id + reason, no baby name) and recorded on llm_call.validation.
+    ctx.setNow(utc("11:05"));
+    const badRows = [
+      row("nap-2", "nap", at("12:15"), at("12:30"), at("12:45"), "Midday nap."),
+      feedRow("feed-bad", at("12:35"), at("12:40"), at("12:45"), "Mid-nap feed.", {
+        method: "bottle",
+      }),
+      row("nap-3", "nap", at("15:30"), at("15:45"), at("16:00"), "Afternoon nap."),
+      row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Bedtime."),
+    ];
+    ctx.openrouter.script(
+      calls(plan(badRows), reply("First attempt.")),
+      calls(plan(badRows), reply("Second attempt.")),
+    );
+
+    const second = await push(token, [event("cue", at("11:04"), { kind: "yawning" })]);
+    expect(second.status).toBe(200);
+    expect(second.body.update.plan.status).toBe("fresh");
+    expect(
+      second.body.update.plan.rows.find((r: { id: string }) => r.id === "feed-bad"),
+    ).toBeUndefined();
+
+    expect(warn).toHaveBeenCalled();
+    const warnText = JSON.stringify(warn.mock.calls);
+    expect(warnText).toContain("feed-bad");
+    expect(warnText).toContain("falls inside planned nap");
+    expect(warnText).not.toContain("Milo");
+
+    const callsLogged = await ctx.db.select().from(llmCall);
+    const lastValidation = callsLogged.at(-1)?.validation ?? "";
+    expect(lastValidation).toContain("dropped_feeds");
+    expect(lastValidation).toContain("feed-bad");
   });
 });

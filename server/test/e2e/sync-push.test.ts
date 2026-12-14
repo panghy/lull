@@ -39,6 +39,7 @@ describe("silent background sync pushes", () => {
   function samplePlan() {
     return plan([
       row("nap-2", "nap", at("14:00"), at("14:15"), at("14:30"), "Afternoon nap."),
+      row("feed-1", "feed", at("15:00"), at("15:15"), at("15:30"), "Afternoon bottle."),
       row("bedtime", "bedtime", at("19:00"), at("19:15"), at("19:30"), "Usual bedtime."),
     ]);
   }

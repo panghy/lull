@@ -719,6 +719,51 @@ describe("checkBounds for feed predictions", () => {
       ),
     ).toEqual([]);
 
+    // Post-nap feed after canWakeFrom (when nap may already have ended) is allowed even before shouldWakeBy,
+    // while a feed before canWakeFrom is still flagged as inside the nap.
+    const napWithWakeZone: PlanRow = {
+      id: "nap-2",
+      kind: "nap",
+      earliest: iso("11:45"),
+      likely: iso("12:00"),
+      latest: iso("12:15"),
+      why: "Midday nap.",
+      gradient: {
+        idealDown: iso("12:00"),
+        canWakeFrom: iso("12:45"),
+        shouldWakeBy: iso("13:30"),
+        ladder: [],
+      },
+    };
+    expect(
+      checkBounds(base([napWithWakeZone, feed("feed-after-wake", iso("12:50"), iso("13:00"), iso("13:15"))])),
+    ).toEqual([]);
+    expect(
+      checkBounds(base([napWithWakeZone, feed("feed-mid-nap", iso("12:20"), iso("12:30"), iso("12:40"))])),
+    ).toEqual([expect.stringMatching(/feed-mid-nap.*nap-2/i)]);
+
+    // For the nap actually in progress (sleepEventId === openSleepId), keep shouldWakeBy as the
+    // end of the blocking span so no feed lands while the baby is still asleep and not due to wake.
+    const openNapWithWakeZone: PlanRow = { ...napWithWakeZone, sleepEventId: "s-open" };
+    expect(
+      checkBounds({
+        ...base([
+          openNapWithWakeZone,
+          feed("feed-during-open", iso("12:50"), iso("13:00"), iso("13:15")),
+        ]),
+        openSleepId: "s-open",
+      }),
+    ).toEqual([expect.stringMatching(/feed-during-open.*nap-2/i)]);
+    expect(
+      checkBounds({
+        ...base([
+          openNapWithWakeZone,
+          feed("feed-at-should-wake", iso("13:20"), iso("13:30"), iso("13:45")),
+        ]),
+        openSleepId: "s-open",
+      }),
+    ).toEqual([]);
+
     // dream_feed inside a sleep is explicitly allowed.
     expect(
       checkBounds(
