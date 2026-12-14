@@ -1454,18 +1454,43 @@ final class AppStore {
 
     // MARK: Chat
 
+    /// The reply being written: the dots until its first words, then the growing text. Nil when no reply is on its way.
+    private(set) var chatStream: ChatStreamState?
+    /// Set once when a reply is complete, for VoiceOver to say (the streamed words are not read as they arrive).
+    private(set) var replyAnnouncement: ReplyAnnouncement?
+    /// The waits between pulls of the thread after a stream broke (the server finishes and saves the turn anyway).
+    var streamRecoveryDelays: [TimeInterval] = [1, 3, 6, 10]
+
     func send(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         appendChat(ChatMessageDTO(kind: "parent", text: t, createdAt: now))
+        let before = Set(chat.map(\.id))
         chatBusy = true
-        defer { chatBusy = false }
+        chatStream = ChatStreamState()
+        defer { chatBusy = false; chatStream = nil }
         let myEpoch = epoch
+        var state = ChatStreamState()
         do {
-            let turn = try await scoped { try await api.sendChat(t) }
+            try await scoped {
+                for try await event in api.streamChat(t) {
+                    guard epoch == myEpoch else { return }
+                    state.apply(event)
+                    chatStream = state
+                }
+            }
             guard epoch == myEpoch else { return } // signed out meanwhile: this reply is for the old account
-            apply(turn: turn)
+            if let turn = state.turn {
+                // the authoritative turn replaces what was streamed, applied exactly like the JSON answer
+                chatStream = nil
+                apply(turn: turn)
+                announceReply(turn.messages.filter { $0.kind == "model" }.map(\.text))
+            } else {
+                // an error event, or the stream ended without `done`
+                await recoverReply(before: before, epoch: myEpoch)
+            }
         }
+        catch ChatStreamFailure.dropped { await recoverReply(before: before, epoch: myEpoch) }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
         catch let e as APIError where Self.isNotFound(e) {
             // The chat route is not on the server yet: say so, and nothing else changes.
@@ -1476,6 +1501,29 @@ final class AppStore {
             guard epoch == myEpoch else { return }
             appendChat(ChatMessageDTO(kind: "model", text: "I could not reach the server. Try again when you are online.", createdAt: now))
         }
+    }
+
+    /// The stream broke after the message was sent: the server finishes the turn and saves it, so the thread is pulled until the reply is
+    /// there. The message is never sent again.
+    private func recoverReply(before: Set<String>, epoch myEpoch: Int) async {
+        chatStream = ChatStreamState()   // the dots, while it is looked for
+        for wait in streamRecoveryDelays {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            await refreshChat()
+            guard epoch == myEpoch else { return }
+            let fresh = chat.filter { !before.contains($0.id) && $0.kind != "parent" }
+            if fresh.contains(where: { $0.kind == "model" || $0.kind == "question" }) {
+                announceReply(fresh.filter { $0.kind == "model" }.map(\.text))
+                return
+            }
+        }
+        guard epoch == myEpoch else { return }
+        appendChat(ChatMessageDTO(kind: "model", text: "I lost the connection before the reply finished. It will show here when it is ready.", createdAt: now))
+    }
+
+    private func announceReply(_ texts: [String]) {
+        let text = texts.joined(separator: " ")
+        if !text.isEmpty { replyAnnouncement = ReplyAnnouncement(text: text) }
     }
 
     func answer(_ q: QuestionDTO, answers: [QuestionAnswer]) async {

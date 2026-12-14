@@ -139,6 +139,10 @@ protocol APIClient: AnyObject {
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
     func chatHistory() async throws -> [ChatMessageDTO]
     func sendChat(_ text: String) async throws -> ChatTurn
+    /// `POST /api/chat` as a stream (`Accept: text/event-stream`): the reply as it is written, ending with `done`. Errors before the stream
+    /// starts keep their HTTP status (`APIError`); a break after it started throws `ChatStreamFailure.dropped`. An older server that
+    /// answers JSON gives one `done`.
+    func streamChat(_ text: String) -> AsyncThrowingStream<ChatStreamEvent, Error>
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn
     func settings() async throws -> SettingsDTO
     /// Every model that can call tools, the recommended ones first. `query` narrows it on the server (the app filters on the phone).
@@ -152,6 +156,18 @@ protocol APIClient: AnyObject {
     func requestPlan(reason: String) async throws -> PlanUpdate
     /// `GET /api/plan`: the plan in force. Pulled a few seconds after `update.replanAt`.
     func fetchPlan() async throws -> PlanUpdate
+}
+
+extension APIClient {
+    /// The default: one JSON call, as one `done`.
+    func streamChat(_ text: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        AsyncThrowingStream { c in
+            let task = Task {
+                do { c.yield(.done(try await sendChat(text))); c.finish() } catch { c.finish(throwing: error) }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 final class HTTPAPIClient: APIClient {
@@ -299,6 +315,69 @@ final class HTTPAPIClient: APIClient {
     // Proposed routes.
     func chatHistory() async throws -> [ChatMessageDTO] { try await get("chat") }
     func sendChat(_ text: String) async throws -> ChatTurn { try await send("POST", "chat", ["text": text]) }
+
+    /// The pings come every 15 s: the request may be idle for longer than that, but not for a minute and a half.
+    static let streamIdleTimeout: TimeInterval = 90
+
+    func streamChat(_ text: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        // read here, so the baby scope of the caller (`X-Lull-Baby`) is the one used
+        let baby = BabyScope.current
+        return AsyncThrowingStream { c in
+            let task = Task {
+                var started = false
+                do {
+                    var url = base
+                    url.append(path: "chat")
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "POST"
+                    req.timeoutInterval = Self.streamIdleTimeout
+                    req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+                    if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
+                    if let baby { req.setValue(baby, forHTTPHeaderField: BabyScope.header) }
+                    req.httpBody = try LullJSON.encoder.encode(["text": text])
+                    let bytes: URLSession.AsyncBytes, resp: URLResponse
+                    do { (bytes, resp) = try await session.bytes(for: req) }
+                    catch let e as URLError where [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dataNotAllowed].contains(e.code) {
+                        throw APIError.offline
+                    }
+                    guard let http = resp as? HTTPURLResponse else { throw APIError.offline }
+                    started = true
+                    if http.statusCode == 401 { throw APIError.unauthorized }
+                    let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                    // an error before the stream, or an older server's JSON answer: read it whole
+                    if !(200..<300).contains(http.statusCode) || !type.contains("text/event-stream") {
+                        var body = Data()
+                        for try await b in bytes { body.append(b) }
+                        guard (200..<300).contains(http.statusCode) else { throw APIError.server(http.statusCode, String(data: body, encoding: .utf8) ?? "") }
+                        guard let turn = try? LullJSON.decoder.decode(ChatTurn.self, from: body) else { throw APIError.undecodable }
+                        c.yield(.done(turn)); c.finish(); return
+                    }
+                    var parser = SSEParser()
+                    var finished = false
+                    do {
+                        for try await b in bytes {
+                            for e in parser.feed([b]) {
+                                guard let event = ChatStreamEvent.decode(e) else { continue }
+                                if case .done = event { finished = true }
+                                c.yield(event)
+                            }
+                        }
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { throw ChatStreamFailure.dropped }
+                    if finished { c.finish() } else { throw ChatStreamFailure.dropped }
+                } catch is CancellationError {
+                    c.finish()
+                } catch {
+                    // after the response began, any break is a dropped connection (the server keeps going and saves the turn)
+                    if started, !(error is APIError), !(error is ChatStreamFailure) { c.finish(throwing: ChatStreamFailure.dropped) }
+                    else { c.finish(throwing: error) }
+                }
+            }
+            c.onTermination = { _ in task.cancel() }
+        }
+    }
     func answerQuestion(id: String, answers: [QuestionAnswer]) async throws -> ChatTurn {
         // After the last answer the server runs a model turn that saves the facts.
         try await send("POST", "questions/\(id)/answers", ["answers": answers], timeout: Self.modelCallTimeout)

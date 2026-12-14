@@ -478,7 +478,53 @@ final class MockAPIClient: APIClient {
         return chat
     }
 
+    // MARK: Streaming chat
+
+    /// What streams before the reply: deltas, work lines and resets (empty: the reply is one JSON answer, as an older server gives it).
+    var streamScript: [ChatStreamEvent] = []
+    enum StreamEnd { case done, dropped, errorEvent, droppedUnsaved }
+    /// How the stream ends: with `done`; the connection drops (or an `error` event) while the server finishes and saves the turn;
+    /// or it drops and nothing is saved.
+    var streamEnd = StreamEnd.done
+    /// Called before each event is delivered (and once before the end), with the index.
+    var onStreamStep: ((Int) async -> Void)?
+    /// Pause between events, in milliseconds (the UI tests watch the text grow).
+    var streamDelayMs = 0
+    /// How many times a chat message was sent, and how many times the thread was pulled.
+    private(set) var chatSendCount = 0
+
+    func streamChat(_ text: String) -> AsyncThrowingStream<ChatStreamEvent, Error> {
+        guard !streamScript.isEmpty || streamEnd != .done else {
+            return AsyncThrowingStream { c in
+                Task { do { c.yield(.done(try await self.sendChat(text))); c.finish() } catch { c.finish(throwing: error) } }
+            }
+        }
+        return AsyncThrowingStream { c in
+            Task {
+                do {
+                    // the errors before a stream starts, as the server answers them
+                    try gate("chat"); try scope(write: true); try missing("chat")
+                    for (i, e) in streamScript.enumerated() {
+                        if let onStreamStep { await onStreamStep(i) }
+                        c.yield(e)
+                        // time for the app to take it in (and for the UI test to watch the text grow)
+                        try? await Task.sleep(for: .milliseconds(max(streamDelayMs, 5)))
+                    }
+                    if let onStreamStep { await onStreamStep(streamScript.count) }
+                    if streamDelayMs > 0 { try? await Task.sleep(for: .milliseconds(streamDelayMs)) }
+                    switch streamEnd {
+                    case .done: c.yield(.done(try await sendChat(text))); c.finish()
+                    case .dropped: _ = try await sendChat(text); c.finish(throwing: ChatStreamFailure.dropped)
+                    case .errorEvent: _ = try await sendChat(text); c.yield(.error(code: "server_error", message: "It broke")); c.finish()
+                    case .droppedUnsaved: chatSendCount += 1; c.finish(throwing: ChatStreamFailure.dropped)
+                    }
+                } catch { c.finish(throwing: error) }
+            }
+        }
+    }
+
     func sendChat(_ text: String) async throws -> ChatTurn {
+        chatSendCount += 1
         if let onSend { await onSend() }
         try gate("chat"); try scope(write: true)
         try missing("chat")
