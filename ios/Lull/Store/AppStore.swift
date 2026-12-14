@@ -50,6 +50,7 @@ final class AppStore {
     var currentBabyKeyForTesting: String { currentKey }
     func markAwaitedForTesting(baby: String) { setBarrier(baby) { $0.awaited = true } }
     func adoptForTesting(_ id: String) { adopt(id) }
+    func noteWriteForTesting(eventID: String, rev: Int) { writeRevs[eventID.lowercased()] = rev }
     #endif
     /// This baby's barrier (the one on screen).
     var minLogRev: Int { barrier(forBaby: currentKey).minRev }
@@ -308,6 +309,16 @@ final class AppStore {
         switchBaby(to: id)
     }
 
+    /// The baby to show instead of `id` (removing the one on screen): the one shown most recently, else the next in the list (wrapping),
+    /// nil when it is the only one.
+    func nextBaby(after id: String) -> BabyDTO? {
+        let id = id.lowercased()
+        let others = babies.filter { $0.id != id }
+        if let r = recentBabies.first(where: { r in others.contains { $0.id == r } }) { return others.first { $0.id == r } }
+        guard let i = babies.firstIndex(where: { $0.id == id }) else { return others.first }
+        return (babies[(i + 1)...] + babies[..<i]).first
+    }
+
     /// Shows another baby on this phone. Its cache shows at once; a pull follows.
     func switchBaby(to id: String) {
         let id = id.lowercased()
@@ -339,6 +350,7 @@ final class AppStore {
         try? context.save()
         refreshPendingCount()
         if babies.contains(where: { $0.id == id }) { babies.removeAll { $0.id == id }; saveBlob("babies", babies) }
+        if recentBabies.contains(id) { recentBabies.removeAll { $0 == id }; saveBlob("recentBabies", recentBabies) }
         guard id == currentBabyID else { return }
         guard let next = babies.first else {
             // nothing left to show: the next list decides

@@ -194,15 +194,63 @@ import SwiftData
         XCTAssertFalse(try store.context.fetch(FetchDescriptor<CachedEvent>()).contains { $0.babyId == mia.id })
     }
 
-    func testTheCurrentBabyCannotBeRemoved() async throws {
+    func testRemovingTheCurrentBabyConfirmsThenShowsAnotherAndForgetsIt() async throws {
         let (store, mock) = try await make()
+        XCTAssertEqual(store.currentBabyID, theo.id)
         let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
         XCTAssertTrue(card.isCurrent)
+        XCTAssertTrue(card.canRemove, "no 'make another baby current first'")
+        XCTAssertEqual(card.currentNote, "Lull says he about Theo in its lines and alerts.")
+        XCTAssertEqual(card.nextBaby?.id, mia.id)
+        XCTAssertEqual(card.removeMessage, "His plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone. Lull then shows Mia.")
+        // state of the baby on screen that must not carry over
+        store.loggedPredictions["p1"] = "e1"
+        store.noteWriteForTesting(eventID: "e1", rev: 7)
+        let ok = await card.remove()
+        XCTAssertTrue(ok)
+        XCTAssertEqual(mock.deletedBabies, [theo.id])
+        XCTAssertEqual(store.currentBabyID, mia.id, "the other baby shows")
+        XCTAssertEqual(store.babies.map(\.id), [mia.id])
+        XCTAssertTrue(store.loggedPredictions.isEmpty)
+        XCTAssertTrue(store.writeRevs.isEmpty)
+        XCTAssertFalse(store.recentBabies.contains(theo.id), "the removed baby is not a recent one")
+        XCTAssertNil(store.babyNotice, "removed here: no 'removed on another phone'")
+        XCTAssertFalse(try store.context.fetch(FetchDescriptor<CachedEvent>()).contains { $0.babyId == theo.id })
+    }
+
+    func testTheNextBabyIsTheMostRecentlyShownElseTheNextInTheList() async throws {
+        let (store, mock) = try await make()
+        let ava = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b3", name: "Ava", birthDate: "2026-09-01", dueDate: nil, feedingTypes: ["breast"], pronoun: "she")
+        mock.addBaby(ava, awakeDay: true)
+        await store.refreshBabies(force: true)
+        XCTAssertEqual(store.babies.map(\.id), [theo.id, mia.id, ava.id])
+        // never switched: the next one in the list
+        XCTAssertEqual(BabyCardModel(baby: theo, store: store, api: mock, calendar: cal).nextBaby?.id, mia.id)
+        // Ava was shown last before Theo: Ava
+        store.switchBaby(to: ava.id); store.switchBaby(to: theo.id)
+        XCTAssertEqual(BabyCardModel(baby: theo, store: store, api: mock, calendar: cal).nextBaby?.id, ava.id)
+        XCTAssertNil(BabyCardModel(baby: mia, store: store, api: mock, calendar: cal).nextBaby, "not current: no switch")
+    }
+
+    func testTheLastBabyStillCannotBeRemoved() async throws {
+        let (store, mock) = try await make(twoBabies: false)
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
         XCTAssertFalse(card.canRemove)
-        XCTAssertEqual(card.currentNote, "Lull says he about Theo in its lines and alerts. To remove Theo, make another baby current first.")
         let ok = await card.remove()
         XCTAssertFalse(ok)
         XCTAssertTrue(mock.deletedBabies.isEmpty)
+        XCTAssertEqual(store.currentBabyID, theo.id)
+    }
+
+    func testAFailedRemoveOfTheCurrentBabyStaysOnTheOtherWithTheError() async throws {
+        let (store, mock) = try await make()
+        mock.failOnce["deleteBaby"] = .offline
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        let ok = await card.remove()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(store.currentBabyID, mia.id, "it stays on the baby it switched to")
+        XCTAssertEqual(store.babies.count, 2, "Theo is still there, to try again")
+        XCTAssertEqual(card.error, "No connection. Check it and try again.")
     }
 
     func testAFailedRemoveKeepsTheBabyAndSaysSo() async throws {

@@ -84,15 +84,21 @@ struct BabyCardSheet: View {
                     } else {
                         Button("Make \(model.name) current") { model.makeCurrent(); dismiss() }
                             .buttonStyle(BigButtonStyle()).accessibilityIdentifier("babyMakeCurrent")
-                        if model.canRemove {
-                            Button { confirmRemove = true } label: {
-                                Text("Remove \(model.name)").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.coral)
-                                    .frame(maxWidth: .infinity, minHeight: 56)
-                                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.coral.opacity(0.08)))
-                                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.coral.opacity(0.45)))
-                            }
-                            .buttonStyle(.plain).disabled(model.busy).accessibilityIdentifier("babyRemove")
+                    }
+                    // any baby but the last; the one on screen too (another shows first)
+                    if model.canRemove {
+                        Button { confirmRemove = true } label: {
+                            Text("Remove \(model.name)").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.coral)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.coral.opacity(0.08)))
+                                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.coral.opacity(0.45)))
                         }
+                        .buttonStyle(.plain).disabled(model.busy).accessibilityIdentifier("babyRemove")
+                        // on the button, so on iOS 26 its popover points at Remove (not at the middle of the card)
+                        .confirmationDialog(model.removeTitle, isPresented: $confirmRemove, titleVisibility: .visible) {
+                            Button("Remove \(model.name)", role: .destructive) { Task { if await model.remove() { dismiss() } } }
+                                .accessibilityIdentifier("babyRemoveConfirm")
+                        } message: { Text(model.removeMessage) }
                     }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 30)
@@ -107,10 +113,6 @@ struct BabyCardSheet: View {
                         .disabled(!model.changed || model.busy).accessibilityIdentifier("babySave")
                 }
             }
-            .confirmationDialog(model.removeTitle, isPresented: $confirmRemove, titleVisibility: .visible) {
-                Button("Remove \(model.name)", role: .destructive) { Task { if await model.remove() { dismiss() } } }
-                    .accessibilityIdentifier("babyRemoveConfirm")
-            } message: { Text(model.removeMessage) }
         }
         .presentationDetents([.large])
     }
