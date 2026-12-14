@@ -206,6 +206,11 @@ final class MockAPIClient: APIClient {
         }
         put(EventDTO(id: "seed-bottle", type: EventKind.bottle, start: at(13, 40), end: at(13, 40),
                      payload: ["milk": "formula", "offeredMl": 120, "takenMl": 120], updatedAt: now))
+        // LULL_EARLY_FEED=1: a bottle at 7:20, just after waking: a badge low on the left of the ring
+        if ProcessInfo.processInfo.environment["LULL_EARLY_FEED"] == "1" {
+            put(EventDTO(id: "seed-early-bottle", type: EventKind.bottle, start: at(7, 20), end: at(7, 20),
+                         payload: ["milk": "formula", "offeredMl": 90, "takenMl": 90], updatedAt: now))
+        }
         // LULL_RING_FEEDS=1: three feeds and a diaper within 25 minutes (one mixed "…" marker on the ring); the first is a bottle as chat
         // logs it, with no end
         if ProcessInfo.processInfo.environment["LULL_RING_FEEDS"] == "1" {

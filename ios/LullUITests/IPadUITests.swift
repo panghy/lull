@@ -2,6 +2,13 @@ import XCTest
 
 /// Run on an iPad simulator (skipped on iPhone): the layout follows the window.
 final class IPadUITests: XCTestCase {
+    /// These tests expect a large iPad's room for a full popover; an iPad mini opens the card where a popover does not fit
+    /// (testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover).
+    @MainActor func skipOnAnIPadMini(_ app: XCUIApplication) throws {
+        let w = app.windows.firstMatch.frame
+        if min(w.width, w.height) < 800 { app.terminate(); XUIDeviceReset(); throw XCTSkip("an iPad mini's room: the card where a popover does not fit") }
+    }
+
     @MainActor func launch(_ extra: [String: String] = [:]) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         let app = XCUIApplication()
@@ -86,6 +93,7 @@ final class IPadUITests: XCTestCase {
         let app = try launch()
         let planned = app.descendants(matching: .any)["ring.planned"].firstMatch
         XCTAssertTrue(planned.waitForExistence(timeout: 8))
+        try skipOnAnIPadMini(app)
         planned.tap()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "the plan card is a popover on the iPad")
         XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
@@ -110,11 +118,48 @@ final class IPadUITests: XCTestCase {
         XUIDeviceReset()
     }
 
+    /// On an iPad mini a ring popup is a popover only where it fits from its target: the 7:20 bottle, low on the left, opens its editor as the
+    /// card (a form sheet), and the predicted bottle near the top opens its full-size popover under it; in portrait and in landscape.
+    @MainActor func testOnAnIPadMiniALowBadgeOpensTheCardAndAWellPlacedOneAFullPopover() throws {
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            let app = try launch(["LULL_EARLY_FEED": "1", "LULL_FEED_PREDICTIONS": "1"])
+            XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
+            let win = app.windows.firstMatch.frame
+            guard min(win.width, win.height) < 800 else { app.terminate(); XUIDeviceReset(); throw XCTSkip("an iPad mini's room") }
+            // low on the left: no room under or over it for the editor, so the card
+            let early = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'ring.entry' AND label CONTAINS '7:20'")).firstMatch
+            XCTAssertTrue(early.waitForExistence(timeout: 5))
+            XCTAssertGreaterThan(early.frame.midY, app.descendants(matching: .any)["dayRing"].firstMatch.frame.midY, "low on the ring")
+            early.tap()
+            XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the editor")
+            XCTAssertEqual(app.popovers.count, 0, "the card, not a squashed popover (\(orientation.rawValue))")
+            XCTAssertTrue(app.buttons["saveEvent"].isHittable)
+            app.terminate()
+            // near the top: the predicted bottle's card fits under its ghost, full size
+            let b = try launch(["LULL_EARLY_FEED": "1", "LULL_FEED_PREDICTIONS": "1"])
+            let ghost = b.descendants(matching: .any)["ring.predicted"].firstMatch
+            XCTAssertTrue(ghost.waitForExistence(timeout: 8))
+            ghost.tap()
+            let card = b.descendants(matching: .any)["predictedFeed"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            XCTAssertEqual(b.popovers.count, 1, "a popover (\(orientation.rawValue))")
+            XCTAssertGreaterThanOrEqual(card.frame.minY, ghost.frame.maxY, "under the ghost")
+            XCTAssertTrue(win.contains(card.frame), "whole, inside the window")
+            for id in ["predictedFeed.title", "predictedFeed.notNow", "predictedFeed.log"] {
+                XCTAssertTrue(b.descendants(matching: .any)[id].firstMatch.isHittable, "\(id) shows (\(orientation.rawValue))")
+            }
+            b.terminate()
+        }
+        XUIDeviceReset()
+    }
+
     @MainActor func testOnTheIPadAPastNapShowsItInFullAndEditNapOpensItsEditor() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch()
         let nap = app.descendants(matching: .any)["ring.sleep"].firstMatch
         XCTAssertTrue(nap.waitForExistence(timeout: 8))
+        try skipOnAnIPadMini(app)
         nap.tap()
         let pop = app.descendants(matching: .any)["padNap"].firstMatch
         XCTAssertTrue(pop.waitForExistence(timeout: 5))
@@ -136,6 +181,7 @@ final class IPadUITests: XCTestCase {
         let app = try launch(["LULL_RING_FEEDS": "1"])
         let badge = app.descendants(matching: .any)["ring.entry"].firstMatch
         XCTAssertTrue(badge.waitForExistence(timeout: 8))
+        try skipOnAnIPadMini(app)
         badge.tap()
         XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "straight to the editor")
         XCTAssertTrue(app.popovers.firstMatch.exists, "in a popover at the badge, not a sheet")
