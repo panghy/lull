@@ -113,7 +113,7 @@ enum TodayTimeline {
                 }
                 if !night { counts.naps += 1 }
                 past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), trailing: trailing,
-                                  symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end))
+                                  symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end ?? now))
             case EventKind.decision:
                 past.append(Entry(id: "decision-\(e.id)", kind: .decision, time: e.start, title: DecisionText.question(e, baby: baby),
                                   detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true),
@@ -131,7 +131,9 @@ enum TodayTimeline {
         }
         past.sort { a, b in
             let ta = a.sortTime ?? a.time, tb = b.sortTime ?? b.time
-            return ta != tb ? ta > tb : a.kind != .wake
+            if ta != tb { return ta > tb }
+            if (a.kind == .wake) != (b.kind == .wake) { return b.kind == .wake }   // the wake-up last among equals
+            return a.id < b.id   // a strict, stable order for same-time rows
         }
 
         var out: [Section] = []

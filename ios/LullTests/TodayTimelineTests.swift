@@ -119,6 +119,25 @@ import XCTest
         for entry in s.flatMap(\.entries) { XCTAssertFalse(DecisionText.looksLikeAnId(entry.title + entry.detail), "\(entry)") }
     }
 
+    func testEntriesAtTheSameTimeHaveAStableOrderAndTheWakeUpStaysLast() {
+        let ev = [bottle("f-b", t(10)), diaper("d-a", t(10)), bottle("f-a", t(10))]
+        let first = build(ev, now: t(13)).last!.entries.map(\.id)
+        for order in [ev.reversed(), [ev[1], ev[0], ev[2]]] {
+            XCTAssertEqual(build(Array(order), now: t(13)).last!.entries.map(\.id), first, "same-time rows keep one order")
+        }
+        XCTAssertEqual(first.last, "wake")
+    }
+
+    func testAnOpenNapStaysAtTheTopOfEarlierAboveWhatWasLoggedDuringIt() {
+        let s = build([sleep("s", t(11, 4), nil), diaper("d1", t(11, 30))], now: t(11, 50))
+        XCTAssertEqual(s.last!.entries.first?.kind, .sleep)
+    }
+
+    func testADeletedFeedIsNotCounted() {
+        var gone = bottle("f2", t(9)); gone.deletedAt = t(9, 5)
+        XCTAssertEqual(build([bottle("f1", t(7, 40)), gone], now: t(13)).last?.summary, "1 feed")
+    }
+
     func testPastPlanRowsAreNotComingUp() {
         XCTAssertEqual(build([], now: t(16)).first?.entries.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is in the past")
     }
