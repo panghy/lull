@@ -449,6 +449,9 @@ final class MockAPIClient: APIClient {
 
     /// Tests: the other parent's phone wrote to the chat.
     func injectOtherPhone(message: ChatMessageDTO) { chat.append(message) }
+    /// A message already on the server (for tests).
+    func addChatRow(_ m: ChatMessageDTO) { chat.append(m) }
+
     func chatHistory() async throws -> [ChatMessageDTO] {
         try check(); try scope(write: false)
         chatHistoryCalls += 1

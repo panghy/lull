@@ -345,6 +345,35 @@ import SwiftData
         XCTAssertEqual(store.chat.filter { $0.kind == "model" }.count, 1)
     }
 
+    func testAnEarlierReplyDoesNotRemoveTheLineAndDoesNotCountAsTheRecoveredReply() async throws {
+        let (store, mock) = try make()
+        let base = clockNow
+        clockNow = base.addingTimeInterval(-30)
+        _ = try await mock.sendChat("an earlier question")   // its reply was saved 30 s before this turn
+        clockNow = base
+        mock.streamScript = [.delta("Today ")]
+        mock.streamEnd = .droppedUnsaved
+        await store.send("how is the day going")
+        // the earlier reply was pulled while looking, but it is not this turn's reply: the line says so
+        XCTAssertTrue(store.chat.contains { $0.text.contains("lost the connection") }, "the earlier reply is not this turn's")
+        await store.refreshChat()
+        XCTAssertTrue(store.chat.contains { $0.text.contains("lost the connection") }, "still there after another pull")
+        _ = try await mock.sendChat("how is the day going")   // this turn's reply is saved after all
+        await store.refreshChat()
+        XCTAssertFalse(store.chat.contains { $0.text.contains("lost the connection") }, "the real reply removes it")
+    }
+
+    func testANewerRowOfAnotherKindDoesNotRemoveTheLine() async throws {
+        let (store, mock) = try make()
+        mock.streamScript = [.delta("Today ")]
+        mock.streamEnd = .droppedUnsaved
+        await store.send("how is the day going")
+        clockNow = clockNow.addingTimeInterval(20)
+        mock.addChatRow(ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: clockNow))   // a newer row, no reply
+        await store.refreshChat()
+        XCTAssertTrue(store.chat.contains { $0.text.contains("lost the connection") }, "only a reply row removes it")
+    }
+
     func testTheLostConnectionLineStaysWhileNoReplyIsThere() async throws {
         let (store, mock) = try make()
         mock.streamScript = [.delta("Today ")]
