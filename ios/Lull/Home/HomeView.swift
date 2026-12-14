@@ -60,6 +60,7 @@ struct HomeView: View {
     }
 
     @Environment(\.layoutMode) private var mode
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
     @State private var zoneBarHeight: Double = 0
@@ -221,12 +222,14 @@ struct HomeView: View {
         let palette: RingPalette = h.isNight ? .night : .day
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
+                .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
             PlanningLightView(boxWidth: CGFloat(metrics.side),
                               mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                            visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
                               palette: palette, paused: scenePhase != .active)
             // the centre block is centred on the ring's centre, 10 u below the box's middle
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
+                .dynamicTypeSize(...Theme.ringTypeLimit)
                 .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
@@ -259,10 +262,13 @@ struct HomeView: View {
 
     /// The zone bar, the one thing to read or answer, the buttons and the running feed. `keptBar`: the hidden bar's room, under the status
     /// box and above the buttons (the status box moves up under the ring; the ring and the buttons stay where they are).
-    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, keptBar: ZoneBarModel? = nil) -> some View {
+    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, keptBar: ZoneBarModel? = nil,
+                                          withStatus: Bool = true) -> some View {
         if withZoneBar { zoneBar(h, now: now, stale: stale) }
-        pinnedStatus(h, now: now)
-        offlineLine
+        if withStatus {
+            pinnedStatus(h, now: now)
+            offlineLine
+        }
         if let kept = keptBar {
             // the bar, invisible: exactly its room, and measured as it would be
             ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
@@ -288,6 +294,8 @@ struct HomeView: View {
     private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double, container: Double? = nil) -> some View {
         // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
         let pinned = mode == .compact
+        // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned
+        let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize)
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless a tall pinned section (a two-line banner) would hide its anchor times; then it shrinks a little,
@@ -299,7 +307,7 @@ struct HomeView: View {
                               zoneBarHeight: HomeFit.zoneBarHeight(hasWindow: window != nil, measured: zoneBarHeight), restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
-        let keptBar = pinned && barPinned && !hasBar ? window : nil
+        let keptBar = pinned && barPinned && !hasBar && !statusScrolls ? window : nil
         let ringPage = VStack(spacing: 0) {
             // The page scrolls: the ring keeps one size whatever shows under it.
             ScrollView {
@@ -311,6 +319,7 @@ struct HomeView: View {
                     // below the fold: it comes into view when the page is scrolled, never half-faded above the banner
                     if !barPinned { zoneBar(h, now: now, stale: stale, showsTimeLeft: false).padding(.top, HomeFit.belowFoldGap) }
                     if !pinned { statusBlock(h, now: now, stale: stale, narrow: false) }
+                    if statusScrolls { pronounCard(compact: false); pinnedStatus(h, now: now); offlineLine }
                     scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned)
                 }
                 .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
@@ -324,8 +333,8 @@ struct HomeView: View {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
                     VStack(spacing: 12) {
                         // the one-time pronoun question is pinned with the status, never below the fold under the ring
-                        pronounCard(compact: RingMetrics.isNarrow(width: width))
-                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar)
+                        if !statusScrolls { pronounCard(compact: RingMetrics.isNarrow(width: width)) }
+                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar, withStatus: !statusScrolls)
                     }
                     .padding(.bottom, 6)
                     .onGeometryChange(for: Double.self) { Double($0.size.height) } action: {
@@ -529,7 +538,7 @@ struct HomeView: View {
                 }
                 nightLine(h, now: now).padding(.top, 6)
             }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 16).fill(Theme.statusCard))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
         }
@@ -549,7 +558,10 @@ struct HomeView: View {
     @ViewBuilder private func buttons(_ h: HomeModel) -> some View {
         let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
         GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
+            // from the accessibility sizes the two buttons sit one above the other, each as wide as the screen
+            let stack = Theme.stacksRows(dynamicTypeSize)
+            let layout = stack ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
                 switch h.phase {
                 case .awake:
                     GlassActionButton(title: "Asleep", action: .asleep, phase: h.phase, locked: sleepLocked, id: "btn.asleep") { Haptics.tap(); openAsleep() }
