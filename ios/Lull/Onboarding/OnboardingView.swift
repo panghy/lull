@@ -206,10 +206,10 @@ struct BabyCardFields: View {
                 HStack(spacing: 4) {
                     Text(DreamFeedText.label(ref))
                     Button { showDreamInfo = true } label: {
-                        Image(systemName: "info.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 40, height: 40).contentShape(Rectangle())
+                        Image(systemName: "info.circle").font(.system(size: 17)).foregroundStyle(Theme.textDim).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).padding(.vertical, -4)
-                    .accessibilityLabel(DreamFeedText.infoLabel).accessibilityAddTraits(.isButton).accessibilityIdentifier("dreamFeedInfo")
+                    .buttonStyle(.plain).padding(.vertical, -6)
+                    .accessibilityLabel(DreamFeedText.infoLabel).accessibilityIdentifier("dreamFeedInfo")
                     Spacer(minLength: 8)
                     Toggle(DreamFeedText.label(ref), isOn: $draft.dreamFeedOn).labelsHidden().accessibilityLabel(DreamFeedText.label(ref))
                         .accessibilityIdentifier("dreamFeedToggle")
