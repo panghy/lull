@@ -193,6 +193,79 @@ import XCTest
         XCTAssertEqual(s.map(\.id), [.earlier])
     }
 
+    /// A night that began after midnight (down at 12:30 am): the day section is still the evening's day, from its midnight, with its
+    /// evening, not the half hour since midnight.
+    func testANightThatBeganAfterMidnightKeepsTheWholeDayBefore() {
+        var ev = Array(dayThenNight(nightDay: 10).prefix(7))            // the 10th: up at 6:50, naps, feeds, diapers
+        ev += [bottle("late", t(21, day: 10)), diaper("d9", t(23, day: 10)), sleep("night", t(0, 30), nil)]
+        let ids = ["diaper-d9", "feed-late"] + dayIDs
+        // no plan: the night's day is the day before 12:30 am
+        let s = build(ev, now: t(2, 14), usePlan: false)
+        XCTAssertEqual(s.map(\.id), [.earlier, .day])
+        XCTAssertEqual(s[0].entries.map(\.id), ["sleep-night"])
+        XCTAssertEqual(s[1].title, "Yesterday")
+        XCTAssertEqual(s[1].entries.map(\.id), ids, "the whole 10th, its evening too")
+        XCTAssertEqual(s[1].summary, "360 ml taken · formula 360 · 3 diapers")
+        // with a plan: anchored on its day start
+        let p = PlanDTO(rows: [], dayStart: t(6, 50, day: 10), createdAt: t(6, 50, day: 10))
+        let withPlan = TodayTimeline.sections(events: ev, plan: p, now: t(2, 14), calendar: cal, baby: baby, account: account)
+        XCTAssertEqual(withPlan.last?.id, .day); XCTAssertEqual(withPlan.last?.entries.map(\.id), ids)
+    }
+
+    // MARK: Sums the review asked to pin
+
+    func testADeletedBottleOrDiaperIsNotCounted() {
+        var gone = diaper("gone", t(11)); gone.deleted = true
+        let ev = [bottle("f1", t(7, 40)), milkBottle("x", t(9), milk: "formula", taken: 200, offered: 200, deleted: true), gone, diaper("d1", t(12))]
+        let tot = TodayTimeline.Totals(ev)
+        XCTAssertEqual(tot.takenMl, 120); XCTAssertEqual(tot.diapers, 1)
+        XCTAssertEqual(build(ev, now: t(13)).last?.summary, "120 ml taken · formula 120 · 1 diaper")
+    }
+
+    func testARunningBreastFeedAddsNoMinutes() {
+        let running = EventDTO(id: "run", type: EventKind.breast, start: t(12, 30), end: nil, payload: ["sides": ["left"]], updatedAt: t(12, 30))
+        XCTAssertEqual(TodayTimeline.Totals([running]).breastSeconds, 0)
+        XCTAssertEqual(TodayTimeline.Totals([running, breast("m", t(10), minutes: 14)]).breastSeconds, 14 * 60)
+        XCTAssertNil(TodayTimeline.summary(TodayTimeline.Totals([running])))
+    }
+
+    func testABottleWithOnlyOfferedAndOneOfNoKindAreInTheTotalNotSplit() {
+        let offeredOnly = milkBottle("o", t(9), milk: "breast_milk", taken: nil, offered: 150)
+        let noKind = milkBottle("n", t(10), milk: nil, taken: 40, offered: 60)
+        let tot = TodayTimeline.Totals([offeredOnly, noKind])
+        XCTAssertEqual(tot.breastMilkMl, 150, "offered, as nothing was taken")
+        XCTAssertEqual(tot.formulaMl, 0)
+        XCTAssertEqual(tot.takenMl, 190, "the bottle of no kind is in the total only")
+        XCTAssertEqual(TodayTimeline.summary(tot), "190 ml taken · breast milk 150")
+    }
+
+    // MARK: Daylight saving
+
+    /// Europe/Amsterdam, Sunday 28 March 2027: 2:00 becomes 3:00. Neither the day across the change nor a night across it loses or
+    /// repeats a row.
+    func testADayAndANightAcrossTheSpringChangeKeepEveryRowOnce() {
+        var ams = Calendar(identifier: .gregorian); ams.timeZone = TimeZone(identifier: "Europe/Amsterdam")!
+        func a(_ d: Int, _ h: Int, _ m: Int = 0) -> Date { ams.date(from: DateComponents(year: 2027, month: 3, day: d, hour: h, minute: m))! }
+        func sec(_ ev: [EventDTO], _ now: Date) -> [TodayTimeline.Section] { TodayTimeline.sections(events: ev, plan: nil, now: now, calendar: ams, baby: baby) }
+        // the day of the change: a diaper at a quarter past every hour there is, then down at 7:10 pm; now 9 pm
+        let hours = [0, 1, 3] + Array(4...18)
+        var ev = hours.map { diaper("h\($0)", a(28, $0, 15)) } + [sleep("night", a(28, 19, 10), nil)]
+        var s = sec(ev, a(28, 21))
+        XCTAssertEqual(s.map(\.id), [.earlier, .day])
+        let dayIDs = s[1].entries.map(\.id)
+        XCTAssertEqual(Set(dayIDs), Set(hours.map { "diaper-h\($0)" }), "every hour of the short day, none lost")
+        XCTAssertEqual(dayIDs.count, hours.count, "none repeated")
+        XCTAssertEqual(s[1].summary, "\(hours.count) diapers")
+        // the night across the change: down 7:10 pm on the 27th, diapers at 11:30 pm, 1:30 am and 3:15 am; now 3:30 am
+        ev = [diaper("day", a(27, 15)), sleep("night", a(27, 19, 10), nil), diaper("n1", a(27, 23, 30)), diaper("n2", a(28, 1, 30)), diaper("n3", a(28, 3, 15))]
+        s = sec(ev, a(28, 3, 30))
+        XCTAssertEqual(s.map(\.id), [.earlier, .day])
+        XCTAssertEqual(s[0].entries.map(\.id), ["sleep-night", "diaper-n3", "diaper-n2", "diaper-n1"])
+        XCTAssertEqual(s[1].title, "Yesterday"); XCTAssertEqual(s[1].entries.map(\.id), ["diaper-day"])
+        let all = s.flatMap(\.entries).map(\.id)
+        XCTAssertEqual(all.count, Set(all).count)
+    }
+
     func testAtNightComingUpHasOnlyWhatIsBeforeTheMorning() {
         // 2:14 am in the night: tomorrow's nap and bedtime are not "coming up" yet
         let tomorrowNap = PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(9), likely: t(9, 10), latest: t(9, 30))

@@ -145,10 +145,10 @@ enum TodayTimeline {
             // "Yesterday" after)
             let tonight = earlier(from: g.start, until: .distantFuture, nightOnly: true, wake: nil)
             if !tonight.entries.isEmpty { out.append(Section(id: .earlier, title: "Earlier tonight", summary: tonight.summary, entries: tonight.entries)) }
-            let dayStart = calendar.startOfDay(for: g.start)
+            let dayStart = nightsDay(nightStart: g.start, plan: plan, calendar: calendar)
             let day = earlier(from: dayStart, until: g.start, nightOnly: false, wake: wakeUp(from: dayStart, until: g.start))
             if !day.entries.isEmpty {
-                let title = calendar.isDate(now, inSameDayAs: g.start) ? "Earlier today" : "Yesterday"
+                let title = calendar.isDate(now, inSameDayAs: dayStart) ? "Earlier today" : "Yesterday"
                 out.append(Section(id: .day, title: title, summary: day.summary, entries: day.entries))
             }
         } else {
@@ -157,6 +157,13 @@ enum TodayTimeline {
             if !today.entries.isEmpty { out.append(Section(id: .earlier, title: "Earlier today", summary: today.summary, entries: today.entries)) }
         }
         return out
+    }
+
+    /// The midnight that starts the day a night belongs to. Usually the night's own date; a night that began after midnight (down at
+    /// 12:30 am) belongs to the day before: the plan's day start says which, else the night's start less 6 hours.
+    static func nightsDay(nightStart: Date, plan: PlanDTO?, calendar: Calendar) -> Date {
+        if let d = plan?.dayStart, d < nightStart, nightStart.timeIntervalSince(d) < 24 * 3600 { return calendar.startOfDay(for: d) }
+        return calendar.startOfDay(for: nightStart.addingTimeInterval(-6 * 3600))
     }
 
     /// What a section adds up: the milk taken from bottles (each bottle's takenMl, else its offeredMl), by kind; the time at the breast;
