@@ -957,6 +957,7 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
   it("sends confidence as one of three words and volumeMl as a pair of numbers", async () => {
     // The app once decoded both as plain numbers; this pins what goes over the wire.
     const session = await ctx.signInReady();
+    await request("PATCH", "/api/baby", { token: session.token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("11:00"));
     ctx.openrouter.script(
       calls(

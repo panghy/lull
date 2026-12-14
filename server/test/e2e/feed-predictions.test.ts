@@ -37,6 +37,7 @@ describe("planner feed predictions", () => {
   it("saves and serializes day and night feed rows via GET /api/plan and GET /api/sync with zero feed APNs nudges", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("11:00"));
 
     const rows = [
@@ -320,6 +321,7 @@ describe("planner feed predictions", () => {
     );
 
     // Plan with 15 rows (sleeps + day & night feeds, above old 12-row cap) succeeds cleanly.
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("08:00"));
     const denseRows = [
       feedRow("feed-1", at("08:15"), at("08:20"), at("08:30"), "Morning feed.", {
@@ -947,9 +949,10 @@ describe("planner feed predictions", () => {
     expect(lastValidation).toContain("feed-bad");
   });
 
-  it("keeps a scripted dream_feed inside the night sleep through guards and serves it in GET /api/plan without dueNow", async () => {
+  it("keeps a scripted dream_feed inside the night sleep when baby.dreamFeed is 'open' and serves it without dueNow", async () => {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("19:35"));
 
     const lastNight = event("sleep", at("19:30", -1), { location: "crib" }, at("06:30"));
@@ -1002,9 +1005,9 @@ describe("planner feed predictions", () => {
     expect(res.body.update.plan.status).toBe("fresh");
     expect(res.body.update.plan.note).toBeUndefined();
 
-    // Context sent to the model carries dreamFeed + dreamFeedNote for unset (null).
-    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBeNull();
-    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/history-based/i);
+    // Context sent to the model carries dreamFeed = "open" + open dreamFeedNote.
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBe("open");
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/open to.*dream feed/i);
 
     const fetched = await request("GET", "/api/plan", { token });
     expect(fetched.status).toBe(200);
@@ -1041,14 +1044,21 @@ describe("planner feed predictions", () => {
     ).toBeUndefined();
   });
 
-  it("suppresses dream_feed rows when baby.dreamFeed is 'off' while keeping regular night feeds, and passes open/off context to the model", async () => {
+  it("suppresses dream_feed rows when baby.dreamFeed is null (unset) or 'off' while keeping regular night feeds, and passes open/off context to the model", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const session = await ctx.signInReady();
     const token = session.token as string;
 
-    // 1. Set dreamFeed = "open" -> context tells model the parent is open to a dream feed.
-    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
+    // 0. Unset (null) behaves identically to "off": even with a late-evening bottle in history,
+    //    context forbids dream_feed AND the guard drops dream_feed while keeping regular night feeds.
     ctx.setNow(utc("19:35"));
+    const lastNight = event("sleep", at("19:30", -1), { location: "crib" }, at("06:30"));
+    const lastEveningBottle = event(
+      "feed_bottle",
+      at("22:30", -1),
+      { milk: "formula", offeredMl: 130, takenMl: 120 },
+      at("22:45", -1),
+    );
     const todayNap = event("sleep", at("13:00"), { location: "crib" }, at("14:00"));
     const tonightSleep = event("sleep", at("19:30"), { location: "crib" }, null);
     const rowsWithDreamFeed = [
@@ -1063,13 +1073,32 @@ describe("planner feed predictions", () => {
         volumeMl: { min: 100, max: 120 },
       }),
     ];
+    ctx.openrouter.script(
+      calls(plan(rowsWithDreamFeed), reply("First try with dream feed while unset.")),
+      calls(plan(rowsWithDreamFeed), reply("Second try still with dream feed while unset.")),
+    );
+    const unsetRes = await push(token, [lastNight, lastEveningBottle, todayNap, tonightSleep]);
+    expect(unsetRes.status).toBe(200);
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBeNull();
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/do not include a dream_feed/i);
+    expect(unsetRes.body.update.plan.status).toBe("fresh");
+    expect(unsetRes.body.update.plan.note).toBeUndefined();
+    expect(unsetRes.body.update.plan.rows.map((r: { id: string }) => r.id)).toEqual([
+      "bedtime",
+      "feed-n1",
+    ]);
+
+    // 1. Set dreamFeed = "open" -> context tells model the parent is open to a dream feed and
+    //    dream_feed is allowed through the guard.
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
+    ctx.setNow(utc("19:38"));
     ctx.openrouter.script(calls(plan(rowsWithDreamFeed), reply("Planned with dream feed.")));
-    const opened = await push(token, [todayNap, tonightSleep]);
+    const opened = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
     expect(opened.status).toBe(200);
-    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBe("open");
-    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/open to.*dream feed/i);
+    expect(ctx.openrouter.chats[2]!.context.baby.dreamFeed).toBe("open");
+    expect(ctx.openrouter.chats[2]!.context.baby.dreamFeedNote).toMatch(/open to.*dream feed/i);
     expect(
-      opened.body.update.plan.rows.find((r: { id: string }) => r.id === "dream-feed"),
+      opened.body.plan.rows.find((r: { id: string }) => r.id === "dream-feed"),
     ).toBeDefined();
 
     // 2. Set dreamFeed = "off" -> context forbids dream_feed AND guard drops dream_feed even if
@@ -1082,8 +1111,8 @@ describe("planner feed predictions", () => {
     );
     const offRes = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
     expect(offRes.status).toBe(200);
-    expect(ctx.openrouter.chats[1]!.context.baby.dreamFeed).toBe("off");
-    expect(ctx.openrouter.chats[1]!.context.baby.dreamFeedNote).toMatch(/do not include a dream_feed/i);
+    expect(ctx.openrouter.chats[3]!.context.baby.dreamFeed).toBe("off");
+    expect(ctx.openrouter.chats[3]!.context.baby.dreamFeedNote).toMatch(/do not include a dream_feed/i);
     expect(offRes.body.plan.status).toBe("fresh");
     expect(offRes.body.plan.note).toBeUndefined();
     expect(offRes.body.plan.rows.map((r: { id: string }) => r.id)).toEqual(["bedtime", "feed-n1"]);

@@ -91,6 +91,7 @@ export interface LiveScenario {
     birthDate: string;
     dueDate?: string;
     feedingTypes: string[];
+    dreamFeed?: "open" | "off" | null;
   };
   /** What onboarding would have saved about this baby. */
   facts: Record<string, unknown>;

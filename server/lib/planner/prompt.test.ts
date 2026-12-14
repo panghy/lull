@@ -163,17 +163,16 @@ describe("the system prompt", () => {
     expect(TOOL_DESCRIPTIONS.update_plan).toMatch(/feeds in the last 24 h/i);
   });
 
-  it("instructs the model on dream_feed for open, off, and unset (history-based) preferences", () => {
+  it("instructs the model on dream_feed for open vs off/unset (no history-based fallback)", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);
       expect(prompt).toContain("baby.dreamFeed");
-      expect(prompt).toMatch(/"off".*do not plan a dream_feed row/i);
       expect(prompt).toMatch(/"open".*willing to do a dream feed if it helps/i);
-      expect(prompt).toMatch(/profile has a dream_feed fact/i);
-      expect(prompt).toMatch(/21:00[–-]00:00/);
-      expect(prompt).toMatch(/include a dream_feed row/i);
+      expect(prompt).toMatch(/"off" or unset.*do not plan a dream_feed row/i);
+      expect(prompt).toMatch(/night feeds/i);
       expect(prompt).toMatch(/volumeMl.*recent dream-feed or bottle volumes/i);
-      expect(prompt).toMatch(/otherwise don't invent one/i);
+      expect(prompt).not.toMatch(/profile has a dream_feed fact/i);
+      expect(prompt).not.toMatch(/21:00[–-]00:00/);
     }
   });
 

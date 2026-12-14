@@ -58,6 +58,7 @@ describe("scenario replay", () => {
     const session = await ctx.signInReady();
     const token = session.token;
     const familyId = session.family.id;
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     const rec = recorder(ctx, "prd-day");
 
     // 15:10 — he falls asleep for nap 3. The first plan of the day.
@@ -682,6 +683,7 @@ describe("scenario replay", () => {
   it("plays a false start: bedtime stays bedtime", async () => {
     const session = await ctx.signInReady();
     const token = session.token;
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     const rec = recorder(ctx, "false-start");
     const bedtimePlan = (likely: string, why: string) =>
       plan([

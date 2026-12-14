@@ -43,11 +43,11 @@ describe("mapDreamFeedAnswer", () => {
 });
 
 describe("dreamFeedContextLine", () => {
-  it("describes open, off, and unset dreamFeed preferences for the model context", () => {
+  it("describes open, off, and unset (behaving like off) dreamFeed preferences for the model context", () => {
     expect(dreamFeedContextLine("open")).toMatch(/open to.*dream feed.*optional/i);
     expect(dreamFeedContextLine("open")).toMatch(/why/i);
     expect(dreamFeedContextLine("off")).toMatch(/do not include a dream_feed row/i);
     expect(dreamFeedContextLine("off")).toMatch(/night feeds.*allowed/i);
-    expect(dreamFeedContextLine(null)).toMatch(/history-based/i);
+    expect(dreamFeedContextLine(null)).toBe(dreamFeedContextLine("off"));
   });
 });

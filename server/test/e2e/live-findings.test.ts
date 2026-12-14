@@ -23,6 +23,7 @@ describe("1: show_decision with values in an extra pair of quotes", () => {
   /** The night of the run: asleep since 19:15, a dream feed planned for 22:30. */
   async function night() {
     const session = await ctx.signInReady();
+    await request("PATCH", "/api/baby", { token: session.token, body: { dreamFeed: "open" } });
     ctx.setNow(utc("19:15"));
     const sleep = event("sleep", at("19:15"), { location: "crib" });
     ctx.openrouter.script(
@@ -782,6 +783,7 @@ describe("3: a false start", () => {
   async function beforeBedtime(more: unknown[] = []) {
     const session = await ctx.signInReady();
     const token = session.token as string;
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     await request("PATCH", "/api/device", { token, body: { apnsToken: "ab".repeat(32) } });
     ctx.setNow(utc("18:30"));
     ctx.openrouter.script(
