@@ -345,7 +345,16 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
 
     let lineBuf = "";
     let dataLines: string[] = [];
+    let pendingTextDeltas: string[] = [];
     let streamDone = false;
+
+    const flushPendingText = () => {
+      if (pendingTextDeltas.length === 0) return;
+      const batch = pendingTextDeltas;
+      pendingTextDeltas = [];
+      if (sawToolCall) return;
+      for (const text of batch) callbacks.onTextDelta?.(text);
+    };
 
     const handlePayload = (rawPayload: string) => {
       const payload = rawPayload.trim();
@@ -401,12 +410,8 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
         : undefined) as Record<string, unknown> | undefined;
       if (!delta) return;
 
-      if (typeof delta.content === "string" && delta.content.length > 0) {
-        content = (content ?? "") + delta.content;
-        if (!sawToolCall) callbacks.onTextDelta?.(delta.content);
-      }
-
-      if (Array.isArray(delta.tool_calls)) {
+      // Process tool_calls before content so a chunk carrying both holds its text without emitting.
+      if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
         for (const rawTc of delta.tool_calls) {
           if (!rawTc || typeof rawTc !== "object") continue;
           const tc = rawTc as {
@@ -416,6 +421,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
           };
           if (!sawToolCall) {
             sawToolCall = true;
+            pendingTextDeltas = [];
             callbacks.onToolCallStart?.();
           }
           const index = typeof tc.index === "number" && Number.isInteger(tc.index) ? tc.index : 0;
@@ -441,6 +447,11 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
             ...(argumentsDelta !== undefined ? { argumentsDelta } : {}),
           });
         }
+      }
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        content = (content ?? "") + delta.content;
+        if (!sawToolCall) pendingTextDeltas.push(delta.content);
       }
     };
 
@@ -483,12 +494,14 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
           processLine(line);
           if (streamDone) break;
         }
+        flushPendingText();
       }
       if (!streamDone) {
         lineBuf += decoder.decode();
         if (lineBuf.length > 0) processLine(lineBuf);
         flushEvent();
       }
+      flushPendingText();
     } catch (error) {
       if (error instanceof OpenRouterError) throw error;
       if (callerSignal?.aborted) {
