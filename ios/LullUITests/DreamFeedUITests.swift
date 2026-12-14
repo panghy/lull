@@ -26,25 +26,29 @@ final class DreamFeedUITests: XCTestCase {
         sw.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
     }
 
-    /// The card's own "changed" state. XCUITest's isEnabled on a toolbar button is not reliable on iOS 26.
-    @MainActor private func saveState(_ app: XCUIApplication) -> String? {
-        el(app, "babySave").value as? String
+    /// Save is a toolbar button; query it as a button (the any-element query can hit a glass wrapper).
+    @MainActor private func saveEnabled(_ app: XCUIApplication) -> Bool {
+        let b = app.buttons["babySave"]
+        XCTAssertTrue(b.waitForExistence(timeout: 8), "Save not found")
+        return b.isEnabled
     }
 
     @MainActor func testABabyWithNoneShowsOffAndOnSavesOpenAndOffSavesOff() {
         let app = launch()
         openTheoCard(app)
         XCTAssertFalse(on(app), "no setting shows off")
-        XCTAssertEqual(saveState(app), "unchanged", "Save is off until something changes")
+        XCTAssertFalse(saveEnabled(app), "Save is off until something changes")
+        app.buttons["babySave"].tap()
+        XCTAssertTrue(el(app, "dreamFeedRow").exists, "Save on an unchanged card does nothing; the card stays open")
         flip(app)
         XCTAssertTrue(on(app))
-        XCTAssertEqual(saveState(app), "changed")
-        tap(app, "babySave")
+        XCTAssertTrue(saveEnabled(app))
+        app.buttons["babySave"].tap()
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3), "the card closed")
         openTheoCard(app)
         XCTAssertTrue(on(app), "saved as open")
-        XCTAssertEqual(saveState(app), "unchanged")
-        flip(app); tap(app, "babySave")
+        XCTAssertFalse(saveEnabled(app))
+        flip(app); app.buttons["babySave"].tap()
         XCTAssertFalse(el(app, "dreamFeedRow").waitForExistence(timeout: 3))
         openTheoCard(app)
         XCTAssertFalse(on(app), "saved as off")

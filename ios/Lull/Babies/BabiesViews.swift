@@ -111,7 +111,6 @@ struct BabyCardSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { if await model.save() { dismiss() } } }
                         .disabled(!model.changed || model.busy).accessibilityIdentifier("babySave")
-                        .accessibilityValue(model.changed ? "changed" : "unchanged")
                 }
             }
         }
