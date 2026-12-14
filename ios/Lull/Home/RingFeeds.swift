@@ -302,12 +302,14 @@ struct RingEntryGlyph: View {
     let kind: DayRingModel.Entry.Kind
     var palette: RingPalette = .day
     var size: CGFloat = 28
+    /// The badge's circle round the glyph (off where the row draws its own, the Today feed).
+    var outline = true
     var body: some View {
         Canvas { ctx, sz in
             let c = CGPoint(x: sz.width / 2, y: sz.height / 2), u = sz.width / 26
             let color: Color = switch kind { case .bottle, .breast: palette.mint; case .diaper: palette.diaper; case .stir(_, let settled): settled == nil ? palette.sand : palette.lavender.opacity(0.7) }
             let style = StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, lineJoin: .round)
-            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 12.2 * u, y: c.y - 12.2 * u, width: 24.4 * u, height: 24.4 * u)), with: .color(color), style: style)
+            if outline { ctx.stroke(Path(ellipseIn: CGRect(x: c.x - 12.2 * u, y: c.y - 12.2 * u, width: 24.4 * u, height: 24.4 * u)), with: .color(color), style: style) }
             switch kind {
             case .bottle: ctx.stroke(RingGlyphs.bottle(at: c, u: u), with: .color(color), style: style)
             case .breast: ctx.stroke(RingGlyphs.drop(at: c, u: u), with: .color(color), style: style)

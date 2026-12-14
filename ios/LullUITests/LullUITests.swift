@@ -2061,10 +2061,18 @@ final class LullUITests: XCTestCase {
         app.swipeLeft()
         let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
         XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable)
-        let now = app.descendants(matching: .any)["timeline.now"].firstMatch
+        // Coming up, then Earlier today with its summary, the wake-up last; no Now row
+        let up = app.descendants(matching: .any)["timeline.heading.comingUp"].firstMatch
+        let earlier = app.descendants(matching: .any)["timeline.heading.earlier"].firstMatch
         let wake = app.descendants(matching: .any)["timeline.wake"].firstMatch
-        XCTAssertTrue(now.exists, "now row"); XCTAssertTrue(wake.exists, "wake row")
-        XCTAssertLessThan(now.frame.minY, wake.frame.minY, "newest first: Now above the wake-up")
+        XCTAssertTrue(up.exists, "Coming up"); XCTAssertTrue(earlier.exists, "Earlier today")
+        XCTAssertEqual(earlier.label.uppercased(), "EARLIER TODAY")
+        XCTAssertTrue(app.staticTexts["timeline.summary"].exists, "the day's summary")
+        XCTAssertFalse(app.descendants(matching: .any)["timeline.now"].exists, "no Now row")
+        XCTAssertLessThan(up.frame.minY, earlier.frame.minY, "Coming up first")
+        if !wake.exists { feed.swipeUp() }
+        XCTAssertTrue(wake.waitForExistence(timeout: 3), "wake row")
+        XCTAssertLessThan(earlier.frame.minY, wake.frame.minY, "the wake-up is in Earlier today")
         XCTAssertTrue(app.buttons["babyChip"].firstMatch.exists, "the header is on this page too")
         app.swipeRight()
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5)); XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "back on the ring")

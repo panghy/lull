@@ -344,19 +344,21 @@ import SwiftData
 
     // MARK: The day feed
 
-    func testTheDayFeedIsComingUpThenNowThenNewestFirst() {
+    func testTheDayFeedIsComingUpThenEarlierTodayNewestFirst() {
         let ev = napped()
         let p = plan()
         let h = HomeModel.make(events: ev, plan: p, now: t(14, 15), calendar: cal)
-        let e = TodayTimeline.entries(events: ev, plan: p, now: t(14, 15), calendar: cal, baby: .they,
-                                      feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 15)))
-        XCTAssertEqual(e.map(\.kind), [.heading, .predicted, .predicted, .planned, .planned, .now, .feed, .sleep, .sleep, .wake])
-        XCTAssertEqual(e[0].title, "Coming up")
-        XCTAssertEqual(e[1].title, "Bottle"); XCTAssertEqual(e[1].detail, "~2:40 pm for ~120 ml")
-        XCTAssertEqual(e[1].spoken, "Bottle, around 2:40 pm, about 120 ml")
-        XCTAssertEqual(e[2].title, "Breast feed"); XCTAssertEqual(e[2].detail, "~" + Fmt.clockAmPm(e[2].time, calendar: cal))
-        XCTAssertEqual(e.dropFirst().prefix(4).map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
-        XCTAssertEqual(e.suffix(4).map(\.time), [t(11, 40), t(11, 4), t(8, 56), t(7, 5)], "then the day, newest first")
-        XCTAssertTrue(e[1].isFuture)
+        let s = TodayTimeline.sections(events: ev, plan: p, now: t(14, 15), calendar: cal, baby: .they,
+                                       feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 15)))
+        XCTAssertEqual(s.map(\.title), ["Coming up", "Earlier today"])
+        let up = s[0].entries, earlier = s[1].entries
+        XCTAssertEqual(up.map(\.kind), [.predicted, .predicted, .planned, .planned])
+        XCTAssertEqual(earlier.map(\.kind), [.sleep, .feed, .sleep, .wake], "the 11:04 nap ended after the 11:40 feed: it sits where it ended")
+        XCTAssertEqual(up[0].title, "Bottle"); XCTAssertEqual(up[0].detail, "~2:40 pm for ~120 ml")
+        XCTAssertEqual(up[0].spoken, "Bottle, around 2:40 pm, about 120 ml")
+        XCTAssertEqual(up[1].title, "Breast feed"); XCTAssertEqual(up[1].detail, "~" + Fmt.clockAmPm(up[1].time, calendar: cal))
+        XCTAssertEqual(up.map(\.time), [t(14, 40), t(16, 15), t(16, 55), t(19)], "coming up: soonest first")
+        XCTAssertEqual(earlier.map(\.time), [t(11, 4), t(11, 40), t(8, 56), t(7, 5)], "then the day, newest first")
+        XCTAssertTrue(up[0].isFuture)
     }
 }
