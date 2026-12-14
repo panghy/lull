@@ -163,12 +163,16 @@ describe("the system prompt", () => {
     expect(TOOL_DESCRIPTIONS.update_plan).toMatch(/feeds in the last 24 h/i);
   });
 
-  it("instructs the model on dream_feed for open vs off/unset (no history-based fallback)", () => {
+  it("instructs the model on dream_feed for open vs off/unset (no profile-fact or history override)", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);
       expect(prompt).toContain("baby.dreamFeed");
+      expect(prompt).toMatch(/only.*dream_feed.*baby\.dreamFeed is "open"/i);
       expect(prompt).toMatch(/"open".*willing to do a dream feed if it helps/i);
       expect(prompt).toMatch(/"off" or unset.*do not plan a dream_feed row/i);
+      expect(prompt).toMatch(/dream_feed profile fact or night history never overrides baby\.dreamFeed/i);
+      expect(prompt).toMatch(/use kind "dream_feed" for a feed during sleep only when baby\.dreamFeed is "open"/i);
+      expect(prompt).not.toContain("(target bedtime, dream feed, parents' bedtime)");
       expect(prompt).toMatch(/night feeds/i);
       expect(prompt).toMatch(/volumeMl.*recent dream-feed or bottle volumes/i);
       expect(prompt).not.toMatch(/profile has a dream_feed fact/i);
@@ -237,11 +241,11 @@ describe("the prompt for the onboarding questions", () => {
     expect(ONBOARDING_QUESTIONS_PROMPT).not.toMatch(FEMALE);
   });
 
-  it("always includes a dream feed question unless baby.dreamFeed is already set", () => {
+  it("always includes a two-option dream feed question unless baby.dreamFeed is already set", () => {
     expect(ONBOARDING_QUESTIONS_PROMPT).toMatch(/unless baby\.dreamFeed is already set/i);
     expect(ONBOARDING_QUESTIONS_PROMPT).toContain("Open to it");
     expect(ONBOARDING_QUESTIONS_PROMPT).toContain("No dream feed");
-    expect(ONBOARDING_QUESTIONS_PROMPT).toContain("Not sure yet");
+    expect(ONBOARDING_QUESTIONS_PROMPT).not.toContain("Not sure yet");
     expect(ONBOARDING_ANSWERS_PROMPT).toContain("baby.dreamFeed");
   });
 });
