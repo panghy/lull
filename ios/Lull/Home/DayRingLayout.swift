@@ -181,7 +181,29 @@ struct RingPalette: Equatable {
 }
 
 /// The line glyphs of the anchors and of the feed and diaper badges, drawn around (0, 0) and scaled by `u`.
+/// How a predicted feed's ghost is drawn: its glyph (a drop for a breast feed, else a bottle), solid when due or in its window (else dashed and
+/// dimmer), and, for the dream feed, a small moon on its rim.
+struct GhostStyle: Equatable {
+    enum Glyph: Equatable { case bottle, drop }
+    var glyph: Glyph
+    var prominent: Bool
+    var moon: Bool
+
+    init(_ f: FeedPrediction, now: Date) {
+        glyph = f.method == .breast ? .drop : .bottle
+        prominent = f.isDueNow || f.isInWindow(now: now)
+        moon = f.isDreamFeed
+    }
+}
+
 enum RingGlyphs {
+    /// The dream feed's moon: a small filled crescent on the ghost's upper right rim, outside its glyph.
+    static func moon(at c: CGPoint, u: CGFloat, badgeRadius r: CGFloat) -> Path {
+        let m = CGPoint(x: c.x + r * 0.78, y: c.y - r * 0.78), k = 6 * u
+        let outer = Path(ellipseIn: CGRect(x: m.x - k, y: m.y - k, width: 2 * k, height: 2 * k))
+        let ic = CGPoint(x: m.x + 0.5 * k, y: m.y - 0.4 * k), ik = 0.82 * k
+        return outer.subtracting(Path(ellipseIn: CGRect(x: ic.x - ik, y: ic.y - ik, width: 2 * ik, height: 2 * ik)))
+    }
     /// A stir: two short waves, one over the other.
     static func stir(at c: CGPoint, u: CGFloat) -> Path {
         var p = Path()

@@ -293,16 +293,22 @@ struct DayRing: View {
         let lw = (increasedContrast ? 2.2 : 1.6) * u
         let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
         // predicted feeds first (the logged badges go over them): a ghost badge, never merged, with a dashed mint
-        // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph
+        // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph; the dream feed's has a moon
         for f in m.predictedFeeds {
             let c = l.point(.degrees(m.ghostDegrees(f, layout: l)), radius: l.radius)
             let r = l.badgeRadius - lw / 2
-            let prominent = f.isDueNow || f.isInWindow(now: m.now)
+            let style = GhostStyle(f, now: m.now), prominent = style.prominent
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - l.badgeRadius, y: c.y - l.badgeRadius, width: 2 * l.badgeRadius, height: 2 * l.badgeRadius)), with: .color(p.bg.opacity(0.72)))
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(p.mint),
                        style: prominent ? line : StrokeStyle(lineWidth: lw, lineCap: .round, dash: [2.6 * u, 2.6 * u]))
-            let glyph = f.method == .breast ? RingGlyphs.drop(at: c, u: u) : RingGlyphs.bottle(at: c, u: u)
+            let glyph = style.glyph == .drop ? RingGlyphs.drop(at: c, u: u) : RingGlyphs.bottle(at: c, u: u)
             ctx.stroke(glyph, with: .color(p.mint.opacity(prominent ? 1 : 0.6)), style: line)
+            if style.moon {
+                // a dark rim so it reads over the track and the outline, then the moon in the night's lavender
+                let moon = RingGlyphs.moon(at: c, u: u, badgeRadius: l.badgeRadius)
+                ctx.stroke(moon, with: .color(p.bg), style: StrokeStyle(lineWidth: 2.4 * u, lineJoin: .round))
+                ctx.fill(moon, with: .color(p.lavender))
+            }
         }
         for mk in markers {
             let c = l.point(.degrees(mk.degrees), radius: l.radius)

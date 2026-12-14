@@ -191,7 +191,11 @@ final class MockAPIClient: APIClient {
             let s = EventDTO(id: Self.seedNightID, type: EventKind.sleep, start: at(19, 45, dayOffset: -1), end: open ? nil : at(0, 10),
                              payload: ["location": "crib"], source: "tap", updatedAt: now)
             put(s)
-            plan = PlanDTO(rows: [PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil, why: nil, gradient: nil),
+            // the dream feed: a bottle of about 120 ml around 3:30, a predicted feed on the night ring
+            var df = PlanRow(id: "p-df", kind: PlanKind.dreamFeed, earliest: at(3, 0), likely: at(3, 30), latest: at(4, 0), hardLimit: nil,
+                             why: "A top-up before the long stretch to morning.", gradient: nil)
+            df.method = "bottle"; df.volumeMl = VolumeRange(min: 110, max: 130)
+            plan = PlanDTO(rows: [df,
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
             return
