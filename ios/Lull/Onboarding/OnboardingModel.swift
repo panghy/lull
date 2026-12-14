@@ -14,6 +14,10 @@ struct BabyDraft: Equatable {
     var feeding: Set<String> = []
     /// Required: he, she or they.
     var pronoun: Pronoun?
+    /// Whether the parent is up for a dream feed. Set on the baby's card in Settings; nil is "Not set".
+    var dreamFeed: DreamFeed?
+    /// What the baby had saved when the card opened: Not set after a choice is sent as null.
+    var initialDreamFeed: DreamFeed?
 
     static let maxAgeMonths = 24
     /// A due date further than this from the birth date is probably a typo.
@@ -41,7 +45,8 @@ struct BabyDraft: Equatable {
 
     func fields(calendar: Calendar) -> BabyFields {
         BabyFields(name: name.trimmingCharacters(in: .whitespacesAndNewlines), birthDate: Self.day(birthDate, calendar: calendar),
-                   dueDate: hasDueDate ? Self.day(dueDate, calendar: calendar) : nil, feedingTypes: feeding.sorted(), pronoun: pronoun)
+                   dueDate: hasDueDate ? Self.day(dueDate, calendar: calendar) : nil, feedingTypes: feeding.sorted(), pronoun: pronoun,
+                   dreamFeed: dreamFeed, clearsDreamFeed: dreamFeed == nil && initialDreamFeed != nil)
     }
 
     func validationError(now: Date, calendar phone: Calendar) -> String? {
