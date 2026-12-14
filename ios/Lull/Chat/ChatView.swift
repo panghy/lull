@@ -11,6 +11,11 @@ struct ChatView: View {
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
+    /// A hardware Shift+Return: the next new line is kept, not sent.
+    @State private var newlineAllowed = false
+    /// Until then, just after a send, the field takes the focus back if anything takes it (the return key ending the editing, the reply
+    /// arriving): the keyboard stays up. A tap on the messages or a scroll the parent makes puts it away at once.
+    @State private var keepFocusUntil = Date.distantPast
     @State private var atBottom = true
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
@@ -47,7 +52,8 @@ struct ChatView: View {
                 .defaultScrollAnchor(.bottom)
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(TapGesture().onEnded { focused = false })
+                .simultaneousGesture(TapGesture().onEnded { keepFocusUntil = .distantPast; focused = false })
+                .onScrollPhaseChange { _, phase in if phase == .interacting { keepFocusUntil = .distantPast } }
                 .accessibilityIdentifier("chatScroll")
                 .onAppear { scrollToNewest(proxy, animated: false) }
                 // whether the reader is at the bottom: a growing reply scrolls only then (someone reading above is left alone)
@@ -61,7 +67,9 @@ struct ChatView: View {
                     if let a, tabActive || !inTab { AccessibilityNotification.Announcement(a.text).post() }
                 }
                 .onChange(of: tabActive) { _, active in if active { scrollToNewest(proxy, animated: false) } }
-                .onChange(of: focused) { _, f in if f { scrollToNewest(proxy) } }
+                .onChange(of: focused) { _, f in
+                    if f { scrollToNewest(proxy) } else if Date() < keepFocusUntil { DispatchQueue.main.async { focused = true } }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in scrollToNewest(proxy) }
             }
             chips
@@ -175,35 +183,75 @@ struct ChatView: View {
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
 
-    private var canSend: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty && !store.chatBusy }
+    private var canSend: Bool { ChatComposer.canSend(input, busy: store.chatBusy) }
 
-    /// The input is glass: the field in a glass capsule, Send tinted (the accent), in one container.
+    /// The field's height with one line, and the send button's: they match, the button at the bottom as the field grows (as Messages).
+    static let fieldHeight: CGFloat = 52
+
+    /// The input is glass: the field in a glass capsule, Send a tinted glass circle as tall as the one-line field.
+    /// The keyboard's return key reads Send and sends; on a hardware keyboard Return sends and Shift+Return adds a line.
     private var inputBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
                         .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
-                        .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send).onSubmit(send)
+                        .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send)
+                        // a hardware keyboard: Return sends, Shift+Return lets the line through
+                        .onKeyPress(.return, phases: .down) { press in
+                            if press.modifiers.contains(.shift) { newlineAllowed = true; return .ignored }
+                            send(); return .handled
+                        }
+                        // the on-screen keyboard's return (Send) arrives as a typed new line: it sends instead
+                        .onChange(of: input) { old, new in
+                            if newlineAllowed { newlineAllowed = false; return }
+                            if let text = ChatComposer.returnPressed(old: old, new: new) { input = text; send() }
+                        }
                 }
-                .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: 52)
+                .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: Self.fieldHeight)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+                .accessibilityElement(children: .contain).accessibilityIdentifier("chatField")
                 Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).frame(width: 40, height: 40)
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(ChatColors.onSend)
+                        .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+                        .contentShape(Circle())   // the whole circle is the target (52 pt, over the 44 pt minimum)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(ChatColors.send).foregroundStyle(ChatColors.onSend)
-                .opacity(canSend ? 1 : 0.45).disabled(!canSend).padding(.bottom, 6)
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(ChatColors.send).interactive(), in: .circle)
+                .opacity(canSend ? 1 : 0.45).disabled(!canSend)
                 .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
 
+    /// Sends and keeps the keyboard up (as Messages): scrolling the conversation is what puts it away.
     private func send() {
         guard canSend else { return }
         let t = input; input = ""
+        // the button's tap, the return key ending the field's editing or the reply arriving can take the focus: it comes back for
+        // the next two seconds (see keepFocusUntil), so the keyboard stays up
+        keepFocusUntil = Date().addingTimeInterval(2)
+        focused = true
         Task { await store.send(t) }
     }
+}
+
+/// The composer's rules, apart from the view.
+enum ChatComposer {
+    /// The on-screen keyboard's return (shown as Send) in a multi-line field types a new line: when that one new line is the only
+    /// change, it was a send. Returns the text without it; nil for any other change (a letter, a paste, a deletion).
+    static func returnPressed(old: String, new: String) -> String? {
+        let o = Array(old), n = Array(new)
+        guard n.count == o.count + 1 else { return nil }
+        var i = 0
+        while i < o.count && o[i] == n[i] { i += 1 }
+        guard n[i] == "\n", Array(n[(i + 1)...]) == Array(o[i...]) else { return nil }
+        return old
+    }
+
+    /// Something to send (not only spaces or new lines), and no reply on its way.
+    static func canSend(_ text: String, busy: Bool) -> Bool { !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 private extension View {
