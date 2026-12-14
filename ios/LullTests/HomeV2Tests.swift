@@ -1,9 +1,12 @@
 import XCTest
+import SwiftData
 import UserNotifications
 @testable import Lull
 
 /// What Home v2 shows, as text and numbers: the centre, the chip, the sleep-zone bar, the status line.
 @MainActor final class HomeV2Tests: XCTestCase {
+    /// The stores' contexts need their containers alive for the whole test: a container that goes out of scope crashes the next fetch.
+    var containers: [ModelContainer] = []
     var cal: Calendar = {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c
     }()
@@ -618,6 +621,7 @@ import UserNotifications
 
     @MainActor func testThePlanningFlagFollowsTheStoresUpdatingAndTheStaleState() throws {
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let store = AppStore(api: MockAPIClient(clock: { self.t(12) }, seed: false), context: c.mainContext, session: SessionStore(useKeychain: false), clock: { self.t(12) }, calendar: cal)
         XCTAssertFalse(store.isPlanning)
     }

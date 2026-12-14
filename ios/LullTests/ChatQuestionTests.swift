@@ -1,9 +1,12 @@
 import XCTest
+import SwiftData
 @testable import Lull
 
 /// A model question is one entry in Chat: the card with its answer buttons. The server's message carries the first question's text
 /// too; the app showed that text above the card, so the question read twice.
 @MainActor final class ChatQuestionTests: XCTestCase {
+    /// The stores' contexts need their containers alive for the whole test: a container that goes out of scope crashes the next fetch.
+    var containers: [ModelContainer] = []
     let t = Date(timeIntervalSince1970: 1_796_731_200)
     func question() -> QuestionDTO {
         QuestionDTO(id: "q", items: [QuestionItem(id: "i1", text: "How many naps did he take?", options: ["3", "4"]),
@@ -33,6 +36,7 @@ import XCTest
 
     func testTheSameQuestionTurnIsAddedOnce() throws {
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let mock = MockAPIClient(clock: { self.t }, seed: false)
         let store = AppStore(api: mock, context: c.mainContext, session: SessionStore(useKeychain: false), clock: { self.t })
         let m = ChatMessageDTO(id: "m", kind: "question", text: "x", createdAt: t, question: question())

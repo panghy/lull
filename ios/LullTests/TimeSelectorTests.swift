@@ -1,8 +1,11 @@
 import XCTest
+import SwiftData
 @testable import Lull
 
 /// The app-wide time selector: a readout with a relative hint, -5/-1/Now/+1/+5, a cap at now, the day when it is not today.
 @MainActor final class TimeSelectorTests: XCTestCase {
+    /// The stores' contexts need their containers alive for the whole test: a container that goes out of scope crashes the next fetch.
+    var containers: [ModelContainer] = []
     var cal: Calendar = {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c
     }()
@@ -166,6 +169,7 @@ import XCTest
     func testANapEndGoesAlongWithItsStart() {
         let mock = MockAPIClient(clock: { self.t(14, 50) }, seed: false)
         let container = try! LullSchema.container(inMemory: true)
+        containers.append(container)
         let session = SessionStore(useKeychain: false); session.token = "t"
         let store = AppStore(api: mock, context: container.mainContext, session: session, clock: { self.t(14, 50) }, calendar: cal)
         let registrar = DeviceRegistrar(api: mock)
