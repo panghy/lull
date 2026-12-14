@@ -787,6 +787,42 @@ describe("syncOverdueFeeds", () => {
     const stale = syncOverdueFeeds([feed1], [], null, new Date(t("19:00")));
     expect(stale.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
   });
+
+  it("never marks a dream_feed as dueNow (before it, during night sleep, or after it) and strips stale dueNow on dream_feed", () => {
+    const bedtime = row("bedtime", "bedtime", t("19:30"), { sleepEventId: "night-1" });
+    const dreamFeed = row("dream-feed", "dream_feed", t("22:30"), {
+      method: "bottle",
+      volumeMl: { min: 110, max: 130 },
+      why: "Usual dream feed.",
+    });
+    const nightFeed = row("feed-n1", "feed", t("02:30", 9), {
+      method: "bottle",
+      volumeMl: { min: 100, max: 120 },
+      why: "Typical night feed.",
+    });
+    const openNight = ev("sleep", t("19:30"), null, { location: "crib" }, "night-1");
+    const rows = [bedtime, dreamFeed, nightFeed];
+
+    // Before the dream feed (while awake before bedtime): untouched, no dueNow.
+    const beforeBed = syncOverdueFeeds(rows, [], null, new Date(t("19:00")));
+    expect(beforeBed).toBe(rows);
+    expect(beforeBed.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
+
+    // Past the dream feed time while asleep during night sleep: untouched, no dueNow.
+    const duringNight = syncOverdueFeeds(rows, [openNight], openNight, new Date(t("22:45")));
+    expect(duringNight).toBe(rows);
+    expect(duringNight.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
+
+    // Even if awake past the dream feed time, dream_feed is not promoted to dueNow.
+    const awakeAfter = syncOverdueFeeds(rows, [], null, new Date(t("22:45")));
+    expect(awakeAfter).toBe(rows);
+    expect(awakeAfter.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
+
+    // If a dream_feed row somehow carries dueNow: true (even with no regular feed rows), strip it.
+    const withStaleDueNow = [bedtime, { ...dreamFeed, dueNow: true }];
+    const cleaned = syncOverdueFeeds(withStaleDueNow, [openNight], openNight, new Date(t("22:45")));
+    expect(cleaned.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
+  });
 });
 
 describe("sleep plannedRow snapshots", () => {

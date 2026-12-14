@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { TOOL_DESCRIPTIONS } from "../tools/schemas";
 
-import { ONBOARDING_QUESTIONS_PROMPT, systemPrompt } from "./prompt";
+import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT, systemPrompt } from "./prompt";
 
 const MALE = /\b(?:he|him|his|he's|himself)\b/i;
 const FEMALE = /\b(?:she|her|hers|she's|herself)\b/i;
@@ -163,6 +163,20 @@ describe("the system prompt", () => {
     expect(TOOL_DESCRIPTIONS.update_plan).toMatch(/feeds in the last 24 h/i);
   });
 
+  it("instructs the model on dream_feed for open, off, and unset (history-based) preferences", () => {
+    for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
+      const prompt = systemPrompt(baby);
+      expect(prompt).toContain("baby.dreamFeed");
+      expect(prompt).toMatch(/"off".*do not plan a dream_feed row/i);
+      expect(prompt).toMatch(/"open".*willing to do a dream feed if it helps/i);
+      expect(prompt).toMatch(/profile has a dream_feed fact/i);
+      expect(prompt).toMatch(/21:00[–-]00:00/);
+      expect(prompt).toMatch(/include a dream_feed row/i);
+      expect(prompt).toMatch(/volumeMl.*recent dream-feed or bottle volumes/i);
+      expect(prompt).toMatch(/otherwise don't invent one/i);
+    }
+  });
+
   it("keeps the rules that do not depend on the baby", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);
@@ -222,5 +236,13 @@ describe("the prompt for the onboarding questions", () => {
     );
     expect(ONBOARDING_QUESTIONS_PROMPT).not.toMatch(MALE);
     expect(ONBOARDING_QUESTIONS_PROMPT).not.toMatch(FEMALE);
+  });
+
+  it("always includes a dream feed question unless baby.dreamFeed is already set", () => {
+    expect(ONBOARDING_QUESTIONS_PROMPT).toMatch(/unless baby\.dreamFeed is already set/i);
+    expect(ONBOARDING_QUESTIONS_PROMPT).toContain("Open to it");
+    expect(ONBOARDING_QUESTIONS_PROMPT).toContain("No dream feed");
+    expect(ONBOARDING_QUESTIONS_PROMPT).toContain("Not sure yet");
+    expect(ONBOARDING_ANSWERS_PROMPT).toContain("baby.dreamFeed");
   });
 });

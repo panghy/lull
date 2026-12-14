@@ -7,7 +7,7 @@ import { systemPrompt } from "@/lib/planner/prompt";
 import { request, setupApi } from "../harness";
 import { setupNudges } from "../nudges-harness";
 import { calls, tool } from "../openrouter-mock";
-import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
+import { at, event, gradient, LADDER, plan, push, reply, row, utc } from "../planner-helpers";
 
 describe("planner feed predictions", () => {
   const ctx = setupApi();
@@ -945,5 +945,257 @@ describe("planner feed predictions", () => {
     const lastValidation = callsLogged.at(-1)?.validation ?? "";
     expect(lastValidation).toContain("dropped_feeds");
     expect(lastValidation).toContain("feed-bad");
+  });
+
+  it("keeps a scripted dream_feed inside the night sleep through guards and serves it in GET /api/plan without dueNow", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    ctx.setNow(utc("19:35"));
+
+    const lastNight = event("sleep", at("19:30", -1), { location: "crib" }, at("06:30"));
+    const lastDreamFeed = event(
+      "feed_bottle",
+      at("22:30", -1),
+      { milk: "formula", offeredMl: 130, takenMl: 120 },
+      at("22:45", -1),
+    );
+    const todayNap = event("sleep", at("13:00"), { location: "crib" }, at("14:00"));
+    const tonightSleep = event("sleep", at("19:30"), { location: "crib" }, null);
+
+    ctx.openrouter.script(
+      calls(
+        tool("set_profile_fact", { key: "dream_feed", value: "22:30" }),
+        plan([
+          row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Down for the night.", {
+            sleepEventId: tonightSleep.id,
+          }),
+          row(
+            "dream-feed",
+            "dream_feed",
+            at("22:15"),
+            at("22:30"),
+            at("22:45"),
+            "Usual 10:30 dream feed during night sleep.",
+            { method: "bottle", volumeMl: { min: 110, max: 130 } },
+          ),
+          feedRow(
+            "feed-n1",
+            at("02:15", 1),
+            at("02:30", 1),
+            at("03:00", 1),
+            "Usual overnight feed.",
+            { volumeMl: { min: 100, max: 120 } },
+          ),
+        ]),
+        gradient("bedtime", {
+          sleepEventId: tonightSleep.id,
+          canWakeFrom: at("06:00", 1),
+          shouldWakeBy: at("07:00", 1),
+          ladder: LADDER,
+        }),
+        reply("Down for the night. Dream feed planned around 10:30."),
+      ),
+    );
+
+    const res = await push(token, [lastNight, lastDreamFeed, todayNap, tonightSleep]);
+    expect(res.status).toBe(200);
+    expect(res.body.update.plan.status).toBe("fresh");
+    expect(res.body.update.plan.note).toBeUndefined();
+
+    // Context sent to the model carries dreamFeed + dreamFeedNote for unset (null).
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBeNull();
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/history-based/i);
+
+    const fetched = await request("GET", "/api/plan", { token });
+    expect(fetched.status).toBe(200);
+    expect(fetched.body.plan.rows.map((r: { id: string }) => r.id)).toEqual([
+      "bedtime",
+      "dream-feed",
+      "feed-n1",
+    ]);
+    const servedDreamFeed = fetched.body.plan.rows.find(
+      (r: { id: string }) => r.id === "dream-feed",
+    );
+    expect(servedDreamFeed).toMatchObject({
+      id: "dream-feed",
+      kind: "dream_feed",
+      earliest: utc("22:15"),
+      likely: utc("22:30"),
+      latest: utc("22:45"),
+      method: "bottle",
+      volumeMl: { min: 110, max: 130 },
+      why: "Usual 10:30 dream feed during night sleep.",
+    });
+    expect(servedDreamFeed.dueNow).toBeUndefined();
+
+    // Past 22:30 while asleep during night sleep, dream_feed stays without dueNow.
+    ctx.setNow(utc("22:40"));
+    ctx.openrouter.script(calls(reply("Stir noted.")));
+    const stir = await push(token, [
+      event("stir", at("22:39"), { level: "stirring", sleepId: tonightSleep.id }),
+    ]);
+    expect(stir.status).toBe(200);
+    const afterStir = await request("GET", "/api/plan", { token });
+    expect(
+      afterStir.body.plan.rows.find((r: { id: string }) => r.id === "dream-feed")?.dueNow,
+    ).toBeUndefined();
+  });
+
+  it("suppresses dream_feed rows when baby.dreamFeed is 'off' while keeping regular night feeds, and passes open/off context to the model", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+
+    // 1. Set dreamFeed = "open" -> context tells model the parent is open to a dream feed.
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
+    ctx.setNow(utc("19:35"));
+    const todayNap = event("sleep", at("13:00"), { location: "crib" }, at("14:00"));
+    const tonightSleep = event("sleep", at("19:30"), { location: "crib" }, null);
+    const rowsWithDreamFeed = [
+      row("bedtime", "bedtime", at("19:15"), at("19:30"), at("19:45"), "Down for the night.", {
+        sleepEventId: tonightSleep.id,
+      }),
+      row("dream-feed", "dream_feed", at("22:15"), at("22:30"), at("22:45"), "Helps stretch the first night stretch.", {
+        method: "bottle",
+        volumeMl: { min: 110, max: 130 },
+      }),
+      feedRow("feed-n1", at("02:15", 1), at("02:30", 1), at("03:00", 1), "Typical night feed.", {
+        volumeMl: { min: 100, max: 120 },
+      }),
+    ];
+    ctx.openrouter.script(calls(plan(rowsWithDreamFeed), reply("Planned with dream feed.")));
+    const opened = await push(token, [todayNap, tonightSleep]);
+    expect(opened.status).toBe(200);
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeed).toBe("open");
+    expect(ctx.openrouter.chats[0]!.context.baby.dreamFeedNote).toMatch(/open to.*dream feed/i);
+    expect(
+      opened.body.update.plan.rows.find((r: { id: string }) => r.id === "dream-feed"),
+    ).toBeDefined();
+
+    // 2. Set dreamFeed = "off" -> context forbids dream_feed AND guard drops dream_feed even if
+    //    the model ignores the instruction twice, while keeping feed-n1 and saving as "fresh".
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "off" } });
+    ctx.setNow(utc("19:40"));
+    ctx.openrouter.script(
+      calls(plan(rowsWithDreamFeed), reply("First try with dream feed.")),
+      calls(plan(rowsWithDreamFeed), reply("Second try still with dream feed.")),
+    );
+    const offRes = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
+    expect(offRes.status).toBe(200);
+    expect(ctx.openrouter.chats[1]!.context.baby.dreamFeed).toBe("off");
+    expect(ctx.openrouter.chats[1]!.context.baby.dreamFeedNote).toMatch(/do not include a dream_feed/i);
+    expect(offRes.body.plan.status).toBe("fresh");
+    expect(offRes.body.plan.note).toBeUndefined();
+    expect(offRes.body.plan.rows.map((r: { id: string }) => r.id)).toEqual(["bedtime", "feed-n1"]);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("maps onboarding dream-feed answers deterministically to baby.dreamFeed for both first and added babies", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token as string;
+    const onboardingQuestions = [
+      { text: "When does Milo usually wake up?", options: ["Before 6:30", "6:30 to 7:30", "After 7:30"] },
+      { text: "When is bedtime?", options: ["Before 7", "7 to 8", "After 8"] },
+      {
+        text: "Are you open to a dream feed (a feed while the baby stays asleep, usually before your own bedtime)?",
+        options: ["Open to it", "No dream feed", "Not sure yet"],
+      },
+    ];
+
+    // First baby: picks "Open to it" -> baby.dreamFeed becomes "open".
+    ctx.openrouter.script(calls(tool("ask_question", { questions: onboardingQuestions })));
+    const q1 = await request("POST", "/api/onboarding/questions", { token, body: {} });
+    expect(q1.status).toBe(200);
+    const dreamItem1 = q1.body.question.items.find((i: { id: string }) => i.id === "dream_feed_preference");
+    expect(dreamItem1).toBeDefined();
+
+    ctx.openrouter.script(
+      calls(
+        tool("set_profile_fact", { key: "usual_wake_time", value: "6:30 to 7:30" }),
+        reply("Welcome!"),
+      ),
+    );
+    const a1 = await request("POST", `/api/questions/${q1.body.question.id}/answers`, {
+      token,
+      body: {
+        answers: [
+          { itemId: q1.body.question.items[0].id, option: "6:30 to 7:30", skipped: false },
+          { itemId: q1.body.question.items[1].id, option: "7 to 8", skipped: false },
+          { itemId: "dream_feed_preference", option: "Open to it", skipped: false },
+        ],
+      },
+    });
+    expect(a1.status).toBe(200);
+    // Model turn after answering already sees baby.dreamFeed = "open" in context.
+    expect(ctx.openrouter.chats[1]!.context.baby.dreamFeed).toBe("open");
+    const baby1After = await request("GET", "/api/baby", {
+      token,
+      headers: { "x-lull-baby": session.baby.id },
+    });
+    expect(baby1After.body.baby.dreamFeed).toBe("open");
+
+    // Second baby (Add baby flow): picks "No dream feed" -> baby.dreamFeed becomes "off".
+    const created2 = await request("POST", "/api/babies", {
+      token,
+      body: { name: "Mia", pronoun: "she", birthDate: "2026-10-01", feedingTypes: ["breast"] },
+    });
+    expect(created2.status).toBe(201);
+    const miaId = created2.body.baby.id;
+
+    ctx.openrouter.script(calls(tool("ask_question", { questions: onboardingQuestions })));
+    const q2 = await request("POST", "/api/onboarding/questions", {
+      token,
+      headers: { "x-lull-baby": miaId },
+      body: {},
+    });
+    expect(q2.status).toBe(200);
+    ctx.openrouter.script(calls(reply("Welcome, Mia!")));
+    const a2 = await request("POST", `/api/questions/${q2.body.question.id}/answers`, {
+      token,
+      headers: { "x-lull-baby": miaId },
+      body: {
+        answers: [
+          { itemId: q2.body.question.items[0].id, option: "Before 6:30", skipped: false },
+          { itemId: q2.body.question.items[1].id, option: "Before 7", skipped: false },
+          { itemId: "dream_feed_preference", option: "No dream feed", skipped: false },
+        ],
+      },
+    });
+    expect(a2.status).toBe(200);
+    const baby2After = await request("GET", "/api/baby", {
+      token,
+      headers: { "x-lull-baby": miaId },
+    });
+    expect(baby2After.body.baby.dreamFeed).toBe("off");
+
+    // Third baby: picks "Not sure yet" -> baby.dreamFeed stays null (unset).
+    const created3 = await request("POST", "/api/babies", {
+      token,
+      body: { name: "Sam", pronoun: "they", birthDate: "2026-10-15", feedingTypes: ["formula"] },
+    });
+    const samId = created3.body.baby.id;
+    ctx.openrouter.script(calls(tool("ask_question", { questions: onboardingQuestions })));
+    const q3 = await request("POST", "/api/onboarding/questions", {
+      token,
+      headers: { "x-lull-baby": samId },
+      body: {},
+    });
+    ctx.openrouter.script(calls(reply("Welcome, Sam!")));
+    await request("POST", `/api/questions/${q3.body.question.id}/answers`, {
+      token,
+      headers: { "x-lull-baby": samId },
+      body: {
+        answers: [
+          { itemId: q3.body.question.items[0].id, option: "After 7:30", skipped: false },
+          { itemId: q3.body.question.items[1].id, option: "After 8", skipped: false },
+          { itemId: "dream_feed_preference", option: "Not sure yet", skipped: false },
+        ],
+      },
+    });
+    const baby3After = await request("GET", "/api/baby", {
+      token,
+      headers: { "x-lull-baby": samId },
+    });
+    expect(baby3After.body.baby.dreamFeed).toBeNull();
   });
 });

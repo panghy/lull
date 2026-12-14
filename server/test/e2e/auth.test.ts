@@ -47,6 +47,7 @@ describe("POST /api/auth/apple", () => {
         birthDate: null,
         dueDate: null,
         feedingTypes: [],
+        dreamFeed: null,
         colorIndex: 0,
       },
     });

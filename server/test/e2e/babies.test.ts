@@ -167,6 +167,7 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: ["solids", "breast"],
+      dreamFeed: null,
       colorIndex: 1,
     });
 
@@ -441,6 +442,41 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
     });
     expect(badId.status).toBe(400);
     expect(badId.body.error.code).toBe("invalid_request");
+
+    // PATCH /api/babies/:id accepts dreamFeed ("open" | "off" | null), rejects invalid values,
+    // and exposes dreamFeed on the babies list.
+    const setOpen = await request("PATCH", `/api/babies/${empty.body.baby.id}`, {
+      token: session.token,
+      body: { dreamFeed: "open" },
+    });
+    expect(setOpen.status).toBe(200);
+    expect(setOpen.body.baby.dreamFeed).toBe("open");
+
+    const listedOpen = await request("GET", "/api/babies", { token: session.token });
+    expect(
+      listedOpen.body.babies.find((b: { id: string }) => b.id === empty.body.baby.id)?.dreamFeed,
+    ).toBe("open");
+
+    const setOff = await request("PATCH", `/api/babies/${empty.body.baby.id}`, {
+      token: session.token,
+      body: { dreamFeed: "off" },
+    });
+    expect(setOff.status).toBe(200);
+    expect(setOff.body.baby.dreamFeed).toBe("off");
+
+    const cleared = await request("PATCH", `/api/babies/${empty.body.baby.id}`, {
+      token: session.token,
+      body: { dreamFeed: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.baby.dreamFeed).toBeNull();
+
+    const badDreamFeed = await request("PATCH", `/api/babies/${empty.body.baby.id}`, {
+      token: session.token,
+      body: { dreamFeed: "always" },
+    });
+    expect(badDreamFeed.status).toBe(400);
+    expect(badDreamFeed.body.error.code).toBe("invalid_request");
 
     // Seed a pending nudge and take QStash down: delete still returns 204 and logs.
     await ctx.db.insert(nudge).values({

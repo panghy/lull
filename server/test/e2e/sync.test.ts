@@ -45,6 +45,7 @@ describe("GET /api/sync", () => {
         birthDate: null,
         dueDate: null,
         feedingTypes: [],
+        dreamFeed: null,
         colorIndex: 0,
       },
       events: [],
