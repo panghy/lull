@@ -3,9 +3,9 @@ import XCTest
 /// The layout beside the rail (the unfolded iPhone Duo and windows like it). The Duo's simulator runtime (27.1) is not installed on this
 /// Mac, so these run on an iPad simulator with LULL_WINDOW making the app lay out in a window of the Duo's size, centred on the screen.
 final class DuoLayoutUITests: XCTestCase {
-    @MainActor func launch(_ window: String, extra: [String: String] = [:]) throws -> XCUIApplication {
+    @MainActor func launch(_ window: String, landscape: Bool = false, extra: [String: String] = [:]) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad simulator only (a window stands in for the Duo)")
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
         let app = XCUIApplication()
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_WINDOW": window].merging(extra) { $1 }
         app.launch()
@@ -85,8 +85,7 @@ final class DuoLayoutUITests: XCTestCase {
     // MARK: Landscape: 951 x 669
 
     @MainActor func testLandscapeShowsTheRingAndATwoPaneRightColumn() throws {
-        let app = try launch("951x669")
-        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch("951x669", landscape: true)
         let w = windowFrame(app, width: 951, height: 669)
         XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
         let ring = el(app, "dayRing"), asleep = el(app, "btn.asleep")
@@ -132,8 +131,7 @@ final class DuoLayoutUITests: XCTestCase {
         let dir = shotDir!
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         for (tag, window, landscape) in [("portrait", "669x951", false), ("landscape", "951x669", true), ("folded", "466x1000", false)] {
-            let app = try launch(window)
-            if landscape { XCUIDevice.shared.orientation = .landscapeLeft }
+            let app = try launch(window, landscape: landscape)
             XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10))
             func shot(_ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png")) }
             shot("1-home")
