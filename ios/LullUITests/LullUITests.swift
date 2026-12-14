@@ -1247,10 +1247,10 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["currentPill"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any)["pronoun.he"].firstMatch.exists, "no pronoun control in Settings")
-        // the current baby's card: no Remove, a note says why
+        // the current baby's card: a note, and Remove too (another baby shows first)
         theo.tap()
         XCTAssertTrue(app.descendants(matching: .any)["babyCurrentNote"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["babyRemove"].exists)
+        XCTAssertTrue(app.buttons["babyRemove"].exists)
         XCTAssertFalse(app.buttons["babySave"].isEnabled, "Save is off until something changes")
         tap(app, "babyCancel")
         // another baby: Make current
@@ -1267,6 +1267,27 @@ final class LullUITests: XCTestCase {
         confirm.tap()
         XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
+    }
+
+    /// Removing the baby on screen: the usual confirm (it names the baby shown next), then Home shows the other baby. No "switch first".
+    @MainActor func testRemovingTheCurrentBabyConfirmsAndHomeShowsTheOther() {
+        let app = launch(extra: ["LULL_BABIES": "2"])
+        tap(app, "tab.settings")
+        tap(app, "babyRow.Theo")
+        XCTAssertTrue(app.descendants(matching: .any)["babyCurrentNote"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] 'current first'")).firstMatch.exists, "no 'make another baby current first'")
+        tap(app, "babyRemove")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Lull then shows Mia.'")).firstMatch.waitForExistence(timeout: 5),
+                      "the confirm says which baby shows next")
+        let confirm = app.buttons["Remove Theo"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
+        tap(app, "tab.home")
+        let chip = app.buttons["babyChip"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(chip.label.contains("Mia"), chip.label)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'removed on another'")).firstMatch.exists, "removed here: no notice")
     }
 
     @MainActor func testAddBabyAsksForTheFactsThenQuestionsTodayAndWhetherToShowIt() {

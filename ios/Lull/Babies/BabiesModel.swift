@@ -116,16 +116,21 @@ extension BabyDraft {
     }
 
     var isCurrent: Bool { baby.id == store.currentBabyID }
-    /// The baby on screen is never removed: the app always has one, and the last one can never go.
-    var canRemove: Bool { !isCurrent && store.babies.count > 1 }
+    /// Any baby but the last (the server refuses that one: 409 `last_baby`). Removing the one on screen shows another first.
+    var canRemove: Bool { store.babies.count > 1 }
+    /// Removing the baby on screen: the one shown instead (the most recently shown, else the next in the list). Nil for another baby.
+    var nextBaby: BabyDTO? { isCurrent ? store.nextBaby(after: baby.id) : nil }
     /// Save is off until something changed.
     var changed: Bool { draft.fields(calendar: calendar) != original.fields(calendar: calendar) }
 
     private var ref: BabyRef { BabyRef(name: draft.name.isEmpty ? baby.name : draft.name, pronoun: draft.pronoun ?? Pronoun(raw: baby.pronoun) ?? .they) }
     var name: String { BabyLook.name(baby.name) ?? "this baby" }
     var removeTitle: String { "Remove \(name)?" }
-    var removeMessage: String { "\(ref.Possessive) plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone." }
-    var currentNote: String { "Lull says \(ref.subject) about \(name) in its lines and alerts. To remove \(name), make another baby current first." }
+    var removeMessage: String {
+        "\(ref.Possessive) plan, log and chats are deleted from Lull for everyone signed in. This cannot be undone."
+            + (nextBaby.map { " Lull then shows \(BabyLook.name($0.name) ?? "your other baby")." } ?? "")
+    }
+    var currentNote: String { "Lull says \(ref.subject) about \(name) in its lines and alerts." }
 
     /// "6 months · current baby"
     var subtitle: String {
@@ -153,9 +158,15 @@ extension BabyDraft {
 
     func makeCurrent() { store.switchBaby(to: baby.id) }
 
+    /// Removes the baby for good. The baby on screen: the other baby shows first, then the delete is sent; if it fails, the other baby
+    /// stays on screen with the error (the parent chose to leave this one; the card offers Remove again).
     @discardableResult
     func remove() async -> Bool {
         guard canRemove else { return false }
+        if isCurrent {
+            guard let next = nextBaby else { return false }
+            store.switchBaby(to: next.id)
+        }
         busy = true; error = nil
         defer { busy = false }
         let epoch = store.currentEpoch
