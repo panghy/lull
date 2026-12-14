@@ -2055,6 +2055,28 @@ final class LullUITests: XCTestCase {
         XCTAssertLessThanOrEqual(ring.frame.minY - before.maxY, 30, "the ring is right under the header")
     }
 
+    /// The sky behind Home: it is drawn (the debug probe says which scene), hidden from VoiceOver, and the ring and the buttons take
+    /// taps through it. Logging a nap changes the scene; the other tabs have no ambient sky.
+    @MainActor func testTheAmbientBackdropIsBehindHomeHiddenAndTakesNoTaps() {
+        let app = launch(extra: ["LULL_BACKDROP_PROBE": "1", "LULL_RING_FEEDS": "1"])
+        let probe = app.staticTexts["ambientBackdrop.probe"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 8))
+        XCTAssertTrue(probe.label.hasPrefix("dayAwake, live 15 fps"), probe.label)
+        XCTAssertFalse(app.descendants(matching: .any)["ambientBackdrop"].exists, "hidden from VoiceOver")
+        // a tap on the ring reaches the ring
+        tap(app, "ring.entries")
+        XCTAssertTrue(app.staticTexts["ringEntries.header"].waitForExistence(timeout: 5), "the ring took the tap")
+        let outside = app.otherElements["PopoverDismissRegion"]
+        if outside.exists { outside.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap() }
+        XCTAssertTrue(app.staticTexts["ringEntries.header"].waitForNonExistence(timeout: 5))
+        // and the buttons: Asleep, then the scene is a nap
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        let nap = NSPredicate(format: "label BEGINSWITH 'dayNap'")
+        expectation(for: nap, evaluatedWith: probe); waitForExpectations(timeout: 5)
+        tap(app, "tab.settings")
+        XCTAssertTrue(probe.waitForNonExistence(timeout: 5), "only Home has the ambient sky")
+    }
+
     /// Swipe left: today's feed, newest first, with page dots; swipe right: the ring again.
     @MainActor func testSwipeLeftShowsTodaysFeedNewestFirstWithPageDots() {
         let app = launch(extra: ["LULL_BABIES": "2"])

@@ -50,7 +50,11 @@ struct RootView: View {
     var body: some View {
         // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
-        ZStack { Backdrop(); page }
+        ZStack {
+            // Home's sky moves (the ambient backdrop); the other tabs keep the plain tint
+            if tabs.current == .home { AmbientBackdrop(state: AmbientState.of(store.home)).transition(.opacity) } else { Backdrop() }
+            page
+        }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
                 if layoutMode.usesRail { NavRailView(selection: selection, openLog: { sheet = .log }) }
