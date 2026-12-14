@@ -15,12 +15,14 @@ struct RootView: View {
 
     enum Sheet: Identifiable {
         case log, feed, asleep
+        /// A predicted feed's Log it: the Feeding card, prefilled with it.
+        case predictedFeed(FeedPrefill)
         /// The Stirring card, opened from the glance panel in Chat (Home opens its own).
         case stir(String?)
         /// The confirm sheet is built when it opens, from the sleep as it was then.
         case awake(SleepConfirm)
         var id: String {
-            switch self { case .log: "log"; case .feed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
+            switch self { case .log: "log"; case .feed, .predictedFeed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
         }
     }
     enum Tab: String, CaseIterable { case home, chat, history, settings }
@@ -80,6 +82,7 @@ struct RootView: View {
             switch s {
             case .log: LogSheet(store: store).formSheet()
             case .feed: LogSheet(store: store, startRoute: .feed).formSheet()
+            case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).formSheet()
             case .asleep: AsleepConfirmSheet(store: store).formSheet()
             case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
             case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
@@ -142,7 +145,7 @@ struct RootView: View {
 
     @ViewBuilder private func pageContent(_ t: Tab) -> some View {
         switch t {
-        case .home: HomeView(store: store, openFeed: { sheet = .feed }, openAsleep: { sheet = .asleep },
+        case .home: HomeView(store: store, openFeed: { sheet = .feed }, openPredictedFeed: { sheet = .predictedFeed($0) }, openAsleep: { sheet = .asleep },
                              openAwake: openAwakeSheet,
                              openDecision: { follow in
                                  switch follow { case .asleep: sheet = .asleep; case .awake(let c): sheet = .awake(c); case .feed: sheet = .feed }

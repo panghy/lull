@@ -4,6 +4,8 @@ struct HomeView: View {
     @Bindable var store: AppStore
     @Bindable private var family = AppEnvironment.shared.family
     var openFeed: () -> Void
+    /// A predicted feed's Log it: the Feeding card, prefilled with it (nothing logged until it is saved).
+    var openPredictedFeed: (FeedPrefill) -> Void = { _ in }
     var openAsleep: () -> Void
     var openAwake: () -> Void
     /// A decision button that needs the normal sheet (Putting down, Waking now, Feeding).
@@ -137,8 +139,9 @@ struct HomeView: View {
             }
         case .predicted(let p):
             RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar), onLog: {
-                // a bottle is logged at once (with Undo) and its editor opens; a breast feed opens the feed sheet
-                if let e = store.logPredicted(p) { closeRingSheet { presentRing(.edit(e)) } } else { closeRingSheet { openFeed() } }
+                // the Feeding card, prefilled: the bottle's amount and milk, or the breast feed's side; nothing is logged until it is saved
+                let f = FeedPrefill(prediction: p, now: store.now, lastMilk: store.prefs.lastMilk, suggestedSide: store.suggestedSide)
+                closeRingSheet { openPredictedFeed(f) }
             }), inPopover: inPopover)
         case .pastNap(let n):
             PadNapPopover(nap: n,

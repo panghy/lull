@@ -12,10 +12,12 @@ struct LogSheet: View {
     @State private var detent: PresentationDetent
     /// When the entries start: now, or a day History picked ("Add an entry for 4 December"), at the time it is now.
     let at: Date?
+    /// Opened from a predicted feed's Log it: the Feeding card prefilled with it.
+    let prefill: FeedPrefill?
     /// The first open of the Feed entry from the + tile: on the kind used last. From Feeding: on Breast.
 
-    init(store: AppStore, startRoute: Route = .tiles, at: Date? = nil) {
-        self.store = store; self.startRoute = startRoute; self.at = at
+    init(store: AppStore, startRoute: Route = .tiles, at: Date? = nil, prefill: FeedPrefill? = nil) {
+        self.store = store; self.startRoute = startRoute; self.at = at; self.prefill = prefill
         _route = State(initialValue: startRoute)
         _detent = State(initialValue: startRoute == .tiles ? .medium : .large)
     }
@@ -24,7 +26,7 @@ struct LogSheet: View {
         Group {
             if route == .feed {
                 // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
-                FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil)
+                FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil, prefill: prefill)
             } else {
                 entries
             }
@@ -156,17 +158,24 @@ struct FeedEntry: View {
 
     /// Opened from the + Log menu: the card has a way back to it.
     let back: (() -> Void)?
+    /// Opened from a predicted feed's Log it: its kind, amount, milk and time; what the card logs is recorded as that prediction.
+    let prefill: FeedPrefill?
 
-    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil, back: (() -> Void)? = nil) {
-        self.store = store; self.close = close; self.back = back
-        _kind = State(initialValue: LogPrefs.openingKind(feedRunning: store.feed != nil, last: store.prefs.feedKind))
-        // on an earlier day a timer cannot run: the past feed's form, 15 minutes long
-        let begin = min(at ?? store.now, store.now)
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil, back: (() -> Void)? = nil, prefill: FeedPrefill? = nil) {
+        self.store = store; self.close = close; self.back = back; self.prefill = prefill
+        let running = store.feed != nil
+        _kind = State(initialValue: running ? .breast : (prefill?.kind ?? LogPrefs.openingKind(feedRunning: false, last: store.prefs.feedKind)))
+        // on an earlier day a timer cannot run: the past feed's form, 15 minutes long; a prediction's bottle at its log time
+        let begin = min(prefill?.start ?? at ?? store.now, store.now)
         _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
-        _past = State(initialValue: begin < store.now.addingTimeInterval(-60))
-        _ml = State(initialValue: store.prefs.lastMl); _milk = State(initialValue: store.prefs.lastMilk)
-        _offered = State(initialValue: store.prefs.lastMl)
+        _past = State(initialValue: prefill == nil && begin < store.now.addingTimeInterval(-60))
+        let ml = prefill?.ml ?? store.prefs.lastMl
+        _ml = State(initialValue: ml); _milk = State(initialValue: prefill?.milk ?? store.prefs.lastMilk)
+        _offered = State(initialValue: ml)
     }
+
+    /// What this card logged is the prediction it was opened from (its ghost goes; Undo brings it back).
+    private func logged(_ e: EventDTO) { store.notePredictionLogged(prefill, event: e) }
 
     var body: some View {
         let running = kind == .breast ? store.feed : nil
@@ -197,7 +206,9 @@ struct FeedEntry: View {
     private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
         if kind == .bottle {
             return ("Log feed", Theme.lavender, "bottle.save", true, {
-                store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : nil, at: min(start, store.now), note: note)
+                // a prediction's bottle: offered and taken both, unless it was not finished
+                let e = store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : (prefill == nil ? nil : ml), at: min(start, store.now), note: note)
+                logged(e)
                 close()
             })
         }
@@ -210,12 +221,12 @@ struct FeedEntry: View {
                 store.prefs.feedKind = .breast; store.prefs.used(.feed)
                 var p: [String: JSONValue] = ["sides": .array(sides)]
                 if let n = NoteText.clean(note) { p["note"] = .string(n) }
-                store.log(EventKind.breast, start: start, end: end, payload: p)
+                logged(store.log(EventKind.breast, start: start, end: end, payload: p))
                 close()
             })
         }
-        let side = store.suggestedSide ?? "left"
-        return ("Start \(side)", Theme.lavender, "feed.start", true, { store.startFeed(side: side, at: min(start, store.now), note: note) })
+        let side = prefill?.side ?? store.suggestedSide ?? "left"
+        return ("Start \(side)", Theme.lavender, "feed.start", true, { logged(store.startFeed(side: side, at: min(start, store.now), note: note)) })
     }
 
     // MARK: Breast
@@ -245,13 +256,14 @@ struct FeedEntry: View {
     }
 
     private func sideButton(_ side: String) -> some View {
-        Button { Haptics.tap(); store.startFeed(side: side, at: min(start, store.now), note: note) } label: {
+        let suggested = (prefill?.side ?? store.suggestedSide) == side
+        return Button { Haptics.tap(); logged(store.startFeed(side: side, at: min(start, store.now), note: note)) } label: {
             VStack(spacing: 4) {
                 Text(side.capitalized)
-                if store.suggestedSide == side { Text("suggested").font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.sun) }
+                if suggested { Text("suggested").font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.sun) }
             }
         }
-        .buttonStyle(BigButtonStyle(filled: store.suggestedSide == side)).accessibilityIdentifier("side.\(side)")
+        .buttonStyle(BigButtonStyle(filled: suggested)).accessibilityIdentifier("side.\(side)")
     }
 
     // MARK: Bottle

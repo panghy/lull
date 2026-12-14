@@ -207,7 +207,7 @@ import SwiftData
         XCTAssertEqual(c.summary, "~2:40 pm for ~120 ml", "the time and the amount: no window")
         XCTAssertEqual(c.why, "About 3 h since the last bottle.")
         XCTAssertEqual(c.actions, ["Log it"], "no Not now")
-        XCTAssertEqual(c.logLabel, "Log this bottle now")
+        XCTAssertEqual(c.logLabel, "Log this bottle", "it opens the Feeding card")
         XCTAssertEqual(c.voiceOver, "Predicted bottle, about 120 millilitres, most likely 2:40 PM")
     }
 
@@ -232,6 +232,60 @@ import SwiftData
         let early = predictions(napped(), now: t(14, 30))[0]
         XCTAssertEqual(early.logTime(now: t(14, 30)), t(14, 30), "still ahead: now")
         XCTAssertEqual(early.amountMl, 120, "the middle of 110–130, to 5 ml")
+    }
+
+    // MARK: Log it opens the Feeding card, prefilled
+
+    func testLogItsPrefillForABottleIsTheAmountTheMilkAndTheTime() {
+        let p = predictions(napped(), now: t(14, 30))[0]   // bottle at 2:40, 110–130 ml: ahead
+        let f = FeedPrefill(prediction: p, now: t(14, 30), lastMilk: "breast milk", suggestedSide: "left")
+        XCTAssertEqual(f.kind, .bottle)
+        XCTAssertEqual(f.ml, 120, "offered and taken: the amount to offer")
+        XCTAssertEqual(f.milk, "breast milk", "the milk used last")
+        XCTAssertEqual(f.start, t(14, 30), "the predicted time is still ahead: now")
+        XCTAssertNil(f.side)
+        XCTAssertEqual(f.predictionKey, FeedPrediction.loggedKey(p))
+        let late = predictions(napped(), now: t(14, 50))[0]
+        XCTAssertEqual(FeedPrefill(prediction: late, now: t(14, 50), lastMilk: "formula", suggestedSide: nil).start, t(14, 40), "passed: logged at it")
+    }
+
+    func testLogItsPrefillForABreastFeedIsTheSideToStartOn() {
+        let p = predictions(napped(), now: t(15, 0))[1]   // breast at 4:15
+        let f = FeedPrefill(prediction: p, now: t(15, 0), lastMilk: "formula", suggestedSide: "right")
+        XCTAssertEqual(f.kind, .breast)
+        XCTAssertEqual(f.side, "right")
+        XCTAssertNil(f.ml); XCTAssertNil(f.milk)
+        XCTAssertEqual(f.start, t(15, 0), "a breast feed starts now")
+    }
+
+    func testLogItsPrefillForAnUnknownMethodKeepsTheCardsDefaultWithTheAmount() {
+        let rows = [feedRow("feed-u", t(14, 25), t(14, 40), t(14, 55), method: nil, ml: VolumeRange(min: 90, max: 110)),
+                    feedRow("feed-v", t(16), t(16, 15), t(16, 30), method: nil)]
+        let ps = predictions(napped(), now: t(14, 30), plan: plan(feeds: rows))
+        let withAmount = FeedPrefill(prediction: ps[0], now: t(14, 30), lastMilk: "formula", suggestedSide: nil)
+        XCTAssertNil(withAmount.kind, "the card's default tab"); XCTAssertEqual(withAmount.ml, 100)
+        let without = FeedPrefill(prediction: ps[1], now: t(14, 30), lastMilk: "formula", suggestedSide: nil)
+        XCTAssertNil(without.kind); XCTAssertNil(without.ml)
+        let overdue = predictions(napped(), now: t(14, 50), plan: plan(feeds: rows))[0]
+        XCTAssertEqual(FeedPrefill(prediction: overdue, now: t(14, 50), lastMilk: "formula", suggestedSide: nil).start, t(14, 50),
+                       "the default tab may be Breast, whose timer must not start in the past: now")
+    }
+
+    func testThePredictionIsLoggedOnlyWhenTheCardSaves() throws {
+        let mock = MockAPIClient(clock: { self.t(14, 30) }, seed: false); mock.calendar = cal
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 30) }, calendar: cal)
+        s.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.prefill.\(UUID().uuidString)")!)
+        let p = predictions(napped(), now: t(14, 30))[0]
+        let f = FeedPrefill(prediction: p, now: t(14, 30), lastMilk: s.prefs.lastMilk, suggestedSide: nil)
+        // opening the card (making the prefill) logs nothing
+        XCTAssertEqual(s.loggedPredictions, [:]); XCTAssertTrue(s.events.isEmpty)
+        // Log feed: the bottle, and the prediction it was
+        let e = s.logBottle(ml: f.ml ?? 0, milk: f.milk ?? "formula", offered: f.ml, at: f.start)
+        s.notePredictionLogged(f, event: e)
+        XCTAssertEqual(s.loggedPredictions[f.predictionKey], e.id)
+        XCTAssertNil(s.notePredictionLogged(nil, event: e), "a card opened without a prediction records nothing")
     }
 
     func testLogItLogsTheBottleWithOfferedAndTakenAndTheLastMilk() throws {
