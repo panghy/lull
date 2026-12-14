@@ -8,6 +8,7 @@ import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 
 import { babyNotFound } from "../account";
 import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
+import type { ChatStreamEvent } from "../chat/stream";
 import { compactIfNeeded } from "../chat/compact";
 import { event } from "../db/schema";
 import { getDeps } from "../deps";
@@ -1109,12 +1110,23 @@ async function chatTurnJson(
   };
 }
 
+/** Checks that a baby exists and has an OpenRouter key before starting a streamed chat turn. */
+export async function assertChatReady(
+  familyId: string,
+  babyId: string,
+  deviceId: string,
+): Promise<void> {
+  const ready = await readiness(familyId, babyId, deviceId);
+  if (!ready) throw babyNotFound();
+  if (!ready.hasKey) throw needs.key();
+}
+
 /** A turn the parent started: a chat message, or the answers that finish a question set. */
 async function parentTurn(
   familyId: string,
   babyId: string,
   deviceId: string,
-  input: Pick<TurnInput, "purpose" | "reason" | "instruction" | "sourceDevice"> & {
+  input: Pick<TurnInput, "purpose" | "reason" | "instruction" | "sourceDevice" | "onStreamEvent"> & {
     text: string;
     memberId: string;
   },
@@ -1140,6 +1152,7 @@ async function parentTurn(
       sourceDevice: input.sourceDevice,
       sourceDeviceId: deviceId,
       fallback: false,
+      onStreamEvent: input.onStreamEvent,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
@@ -1165,6 +1178,7 @@ export async function chatTurn(
   memberId: string,
   text: string,
   sourceDevice?: string,
+  options?: { onStreamEvent?: (event: ChatStreamEvent) => void },
 ): Promise<ChatTurnJson> {
   const turn = await parentTurn(familyId, babyId, deviceId, {
     purpose: "chat",
@@ -1172,6 +1186,7 @@ export async function chatTurn(
     text,
     memberId,
     sourceDevice,
+    onStreamEvent: options?.onStreamEvent,
   });
   return chatTurnJson(familyId, babyId, turn);
 }

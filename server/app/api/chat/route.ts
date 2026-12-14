@@ -1,12 +1,21 @@
+import { after } from "next/server";
 import { z } from "zod";
 
 import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { listChat } from "@/lib/chat/store";
-import { json, parse, readJson } from "@/lib/http";
-import { chatTurn } from "@/lib/planner";
+import {
+  acceptsEventStream,
+  encodeSseEvent,
+  SSE_HEADERS,
+  type ChatStreamEvent,
+} from "@/lib/chat/stream";
+import { json, parse, readJson, sseErrorPayload } from "@/lib/http";
+import { assertChatReady, chatTurn } from "@/lib/planner";
 import { isStorableText, UNSTORABLE_TEXT } from "@/lib/text";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const bodySchema = z.strictObject({
@@ -19,21 +28,92 @@ export const GET = authedRoute(async (_request, { db, session, now }) => {
   return json(await listChat(db, baby.id, now));
 });
 
-/** A parent message. The answer holds the new rows, the plan update and events the model wrote. */
+/**
+ * A parent message. Without `Accept: text/event-stream`, answers with one `ChatTurn` JSON.
+ * With `Accept: text/event-stream`, streams SSE (`delta`, `work`, `reset`, `done`, `error`).
+ * A client disconnect stops writing SSE frames but lets the turn finish and save.
+ */
 export const POST = authedRoute(async (request, { db, session }) => {
   const { text } = parse(bodySchema, await readJson(request));
   const baby = await resolveBaby(db, session.familyId, {
     babyHeader: session.babyHeader,
     write: true,
   });
-  return json(
-    await chatTurn(
-      session.familyId,
-      baby.id,
-      session.deviceId,
-      session.memberId,
-      text,
-      session.deviceHeader,
-    ),
-  );
+  if (!acceptsEventStream(request)) {
+    return json(
+      await chatTurn(
+        session.familyId,
+        baby.id,
+        session.deviceId,
+        session.memberId,
+        text,
+        session.deviceHeader,
+      ),
+    );
+  }
+
+  // Validate readiness before opening the stream so 404/409 errors keep their HTTP status.
+  await assertChatReady(session.familyId, baby.id, session.deviceId);
+
+  const encoder = new TextEncoder();
+  let closed = false;
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+  const send = (event: ChatStreamEvent) => {
+    if (closed || !controllerRef) return;
+    try {
+      controllerRef.enqueue(encoder.encode(encodeSseEvent(event)));
+    } catch {
+      closed = true;
+    }
+  };
+
+  const finish = () => {
+    if (closed || !controllerRef) return;
+    closed = true;
+    try {
+      controllerRef.close();
+    } catch {
+      // Stream was already closed or cancelled.
+    }
+  };
+
+  let workPromise!: Promise<void>;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controllerRef = controller;
+      workPromise = (async () => {
+        try {
+          const turn = await chatTurn(
+            session.familyId,
+            baby.id,
+            session.deviceId,
+            session.memberId,
+            text,
+            session.deviceHeader,
+            { onStreamEvent: send },
+          );
+          send({ type: "done", turn });
+        } catch (error) {
+          send({ type: "error", ...sseErrorPayload(error, request) });
+        } finally {
+          finish();
+        }
+      })();
+    },
+    cancel() {
+      // Client disconnected: stop writing to the stream, but let the turn finish and save.
+      closed = true;
+    },
+  });
+
+  // Keep the Vercel Node function alive until the turn finishes even if the client disconnects.
+  try {
+    after(() => workPromise);
+  } catch {
+    // Outside a Next.js request context (e.g. direct route calls in tests): `workPromise` is
+    // already running in-process.
+  }
+
+  return new Response(stream, { status: 200, headers: SSE_HEADERS });
 });

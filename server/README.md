@@ -751,7 +751,10 @@ when the two differ.
 `POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ] }`:
 the new rows without the parent's own message, the update, and the events the model wrote.
 When the model cannot be reached, `messages` holds one short line that says so, or says what
-is wrong with the key or the model.
+is wrong with the key or the model. With `Accept: text/event-stream`, it streams Server-Sent
+Events (`delta`, `work`, `reset`, `done`, `error`) using OpenRouter streaming gated through a
+leak-safe hold-back buffer, and still finishes and saves the turn if the client disconnects
+(see [`ios/API.md`](../ios/API.md#streaming-chat-post-chat)).
 
 The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model
 keeps context across the day. When more than 50 turns wait, one extra call (purpose

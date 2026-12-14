@@ -117,6 +117,32 @@ export function route<P = Record<string, never>>(
   };
 }
 
+export function sseErrorPayload(
+  error: unknown,
+  request?: Request,
+): { code: string; message: string } {
+  if (error instanceof HttpError) {
+    return { code: error.code, message: error.message };
+  }
+  if (error instanceof AppleTokenError) {
+    return { code: "invalid_token", message: error.message };
+  }
+  if (error instanceof AppleUnavailableError) {
+    console.error("Apple's keys could not be fetched", error.cause);
+    return { code: "apple_unavailable", message: `${error.message} Try again.` };
+  }
+  if (error instanceof DbUnconfiguredError) {
+    return { code: "db_unavailable", message: "The server has no database yet." };
+  }
+  const target = request ? `${request.method} ${redactLogPath(request.url)}` : undefined;
+  console.error(
+    "unexpected error in an API route",
+    ...(target ? [target] : []),
+    sanitizeErrorForLog(error),
+  );
+  return { code: "internal", message: "Something went wrong." };
+}
+
 export function errorResponse(error: unknown, request?: Request): Response {
   if (error instanceof HttpError) {
     return json(

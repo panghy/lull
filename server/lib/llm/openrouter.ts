@@ -103,13 +103,34 @@ export class OpenRouterError extends Error {
   }
 }
 
+export interface ToolCallDelta {
+  index: number;
+  name?: string;
+  argumentsDelta?: string;
+}
+
+export interface ChatStreamCallbacks {
+  /** A parent-facing content delta (`choices[0].delta.content`). Never reasoning text. */
+  onTextDelta?: (text: string) => void;
+  /** Fired once when the first tool-call delta arrives in this completion. */
+  onToolCallStart?: () => void;
+  /** Fired as tool-call deltas arrive (with the tool name once known and new arguments text). */
+  onToolCallDelta?: (delta: ToolCallDelta) => void;
+}
+
+export interface ChatCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  /**
+   * When set, requests OpenRouter SSE streaming (`stream: true`) and invokes these callbacks as
+   * chunks arrive, returning the reassembled `ChatResult` when the stream completes.
+   */
+  stream?: ChatStreamCallbacks;
+}
+
 export interface OpenRouterClient {
   /** One chat completion. Throws `OpenRouterError`. */
-  chat(
-    key: string,
-    request: ChatRequest,
-    options?: { timeoutMs?: number; signal?: AbortSignal },
-  ): Promise<ChatResult>;
+  chat(key: string, request: ChatRequest, options?: ChatCallOptions): Promise<ChatResult>;
   /** Checks a key. Throws `OpenRouterError` with kind `invalid_key` when OpenRouter refuses it. */
   keyInfo(key: string): Promise<KeyInfo>;
   /** USD left on the account: credits bought minus credits used. Null when OpenRouter will not say. */
@@ -151,29 +172,76 @@ const wholeOrNull = (value: unknown): number | null =>
 const priceOrNull = (value: unknown): string | null =>
   typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? value : null;
 
+function redactedFailureError(
+  status: number,
+  rawMessage: unknown,
+  key: string | undefined,
+): OpenRouterError {
+  // An error text may quote the request. The key must never reach a log: it is taken
+  // out first, and only then is the text cut.
+  let detail = textOrNull(rawMessage) ?? "no detail";
+  if (key) detail = detail.replaceAll(key, "[key]");
+  detail = detail.slice(0, 300);
+  return new OpenRouterError(errorKind(status), `OpenRouter answered ${status}: ${detail}`, status);
+}
+
+function parseUsage(raw: unknown): ChatUsage {
+  const usage = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const details = (usage.completion_tokens_details ?? {}) as Record<string, unknown>;
+  return {
+    promptTokens: numberOrNull(usage.prompt_tokens),
+    completionTokens: numberOrNull(usage.completion_tokens),
+    reasoningTokens: numberOrNull(details.reasoning_tokens),
+    costUsd: numberOrNull(usage.cost),
+  };
+}
+
+function parseChatBody(body: Record<string, unknown>): ChatResult {
+  const choice = (
+    body.choices as { message?: unknown; finish_reason?: unknown }[] | undefined
+  )?.[0];
+  const raw = choice?.message as Partial<ChatMessage> | undefined;
+  if (!raw || typeof raw !== "object") {
+    throw new OpenRouterError("unavailable", "OpenRouter's answer had no message");
+  }
+  const toolCalls = Array.isArray(raw.tool_calls) ? raw.tool_calls.filter(isToolCall) : [];
+  return {
+    id: textOrNull(body.id),
+    model: textOrNull(body.model),
+    message: {
+      role: "assistant",
+      content: typeof raw.content === "string" ? raw.content : null,
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    },
+    finishReason: textOrNull(choice?.finish_reason),
+    usage: parseUsage(body.usage),
+  };
+}
+
 export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRouterClient {
   const doFetch: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const baseUrl = options.baseUrl ?? OPENROUTER_BASE_URL;
   const appUrl = options.appUrl ?? "https://lull.family";
   const appTitle = options.appTitle ?? "Lull";
 
-  /** Sends one request and returns the parsed JSON body. */
-  async function call(
+  async function sendRequest(
     path: string,
     init: {
       method: "GET" | "POST";
       key?: string;
       body?: unknown;
+      accept?: string;
       timeoutMs: number;
       signal?: AbortSignal;
     },
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{ response: Response; timeout: AbortSignal; signal: AbortSignal }> {
     if (init.signal?.aborted) {
       throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
     }
     const headers: Record<string, string> = { "http-referer": appUrl, "x-title": appTitle };
     if (init.key !== undefined) headers.authorization = `Bearer ${init.key}`;
     if (init.body !== undefined) headers["content-type"] = "application/json";
+    if (init.accept !== undefined) headers.accept = init.accept;
 
     // The time-out must be a whole number of milliseconds.
     const timeout = AbortSignal.timeout(Math.max(1, Math.round(init.timeoutMs)));
@@ -195,12 +263,19 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       }
       throw new OpenRouterError("unavailable", "OpenRouter could not be reached");
     }
+    return { response, timeout, signal };
+  }
 
+  async function readJsonRecord(
+    response: Response,
+    key: string | undefined,
+    callerSignal: AbortSignal | undefined,
+  ): Promise<Record<string, unknown>> {
     let body: unknown;
     try {
       body = await response.json();
     } catch {
-      if (init.signal?.aborted) {
+      if (callerSignal?.aborted) {
         throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
       }
       body = undefined;
@@ -211,16 +286,7 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     const failure = record.error as { message?: unknown; code?: unknown } | undefined;
     if (!response.ok || failure) {
       const status = response.ok ? (numberOrNull(failure?.code) ?? 502) : response.status;
-      // An error text may quote the request. The key must never reach a log: it is taken
-      // out first, and only then is the text cut.
-      let detail = textOrNull(failure?.message) ?? "no detail";
-      if (init.key) detail = detail.replaceAll(init.key, "[key]");
-      detail = detail.slice(0, 300);
-      throw new OpenRouterError(
-        errorKind(status),
-        `OpenRouter answered ${status}: ${detail}`,
-        status,
-      );
+      throw redactedFailureError(status, failure?.message, key);
     }
     if (body === undefined) {
       throw new OpenRouterError("unavailable", "OpenRouter's answer was not JSON");
@@ -228,41 +294,283 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     return record;
   }
 
+  /** Sends one request and returns the parsed JSON body. */
+  async function call(
+    path: string,
+    init: {
+      method: "GET" | "POST";
+      key?: string;
+      body?: unknown;
+      timeoutMs: number;
+      signal?: AbortSignal;
+    },
+  ): Promise<Record<string, unknown>> {
+    const { response } = await sendRequest(path, init);
+    return readJsonRecord(response, init.key, init.signal);
+  }
+
+  /** Reads an OpenRouter SSE chat completion stream and reassembles `ChatResult`. */
+  async function readChatStream(
+    response: Response,
+    key: string,
+    callbacks: ChatStreamCallbacks,
+    timeoutMs: number,
+    timeout: AbortSignal,
+    signal: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+  ): Promise<ChatResult> {
+    if (!response.body) {
+      throw new OpenRouterError("unavailable", "OpenRouter's stream had no body");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    const onAbort = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    let id: string | null = null;
+    let model: string | null = null;
+    let finishReason: string | null = null;
+    let content: string | null = null;
+    let sawChoice = false;
+    let sawToolCall = false;
+    let usage: ChatUsage = {
+      promptTokens: null,
+      completionTokens: null,
+      reasoningTokens: null,
+      costUsd: null,
+    };
+    const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
+
+    let lineBuf = "";
+    let dataLines: string[] = [];
+    let streamDone = false;
+
+    const handlePayload = (rawPayload: string) => {
+      const payload = rawPayload.trim();
+      if (payload === "") return;
+      if (payload === "[DONE]") {
+        streamDone = true;
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        throw new OpenRouterError("unavailable", "OpenRouter sent malformed SSE data");
+      }
+      if (!parsed || typeof parsed !== "object") return;
+      const chunk = parsed as Record<string, unknown>;
+
+      const topError = chunk.error as { message?: unknown; code?: unknown } | undefined;
+      if (topError) {
+        const status = numberOrNull(topError.code) ?? 502;
+        throw redactedFailureError(status, topError.message, key);
+      }
+
+      if (id === null) id = textOrNull(chunk.id);
+      if (model === null) model = textOrNull(chunk.model);
+      if (chunk.usage && typeof chunk.usage === "object") {
+        usage = parseUsage(chunk.usage);
+      }
+
+      const choices = Array.isArray(chunk.choices)
+        ? (chunk.choices as Record<string, unknown>[])
+        : [];
+      const choice = choices[0];
+      if (!choice) return;
+      sawChoice = true;
+
+      const choiceError = choice.error as { message?: unknown; code?: unknown } | undefined;
+      if (choiceError) {
+        const status = numberOrNull(choiceError.code) ?? 502;
+        throw redactedFailureError(status, choiceError.message, key);
+      }
+
+      const reason = textOrNull(choice.finish_reason);
+      if (reason !== null) {
+        finishReason = reason;
+        if (reason === "error") {
+          throw new OpenRouterError("unavailable", "OpenRouter's stream ended with an error");
+        }
+      }
+
+      const delta = (choice.delta && typeof choice.delta === "object"
+        ? choice.delta
+        : undefined) as Record<string, unknown> | undefined;
+      if (!delta) return;
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        content = (content ?? "") + delta.content;
+        if (!sawToolCall) callbacks.onTextDelta?.(delta.content);
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const rawTc of delta.tool_calls) {
+          if (!rawTc || typeof rawTc !== "object") continue;
+          const tc = rawTc as {
+            index?: unknown;
+            id?: unknown;
+            function?: { name?: unknown; arguments?: unknown };
+          };
+          if (!sawToolCall) {
+            sawToolCall = true;
+            callbacks.onToolCallStart?.();
+          }
+          const index = typeof tc.index === "number" && Number.isInteger(tc.index) ? tc.index : 0;
+          let entry = toolMap.get(index);
+          if (!entry) {
+            entry = { id: "", name: "", arguments: "" };
+            toolMap.set(index, entry);
+          }
+          if (typeof tc.id === "string" && tc.id.length > 0 && entry.id === "") {
+            entry.id = tc.id;
+          }
+          if (typeof tc.function?.name === "string") {
+            entry.name += tc.function.name;
+          }
+          const argumentsDelta =
+            typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined;
+          if (argumentsDelta !== undefined) {
+            entry.arguments += argumentsDelta;
+          }
+          callbacks.onToolCallDelta?.({
+            index,
+            ...(entry.name ? { name: entry.name } : {}),
+            ...(argumentsDelta !== undefined ? { argumentsDelta } : {}),
+          });
+        }
+      }
+    };
+
+    const flushEvent = () => {
+      if (dataLines.length === 0) return;
+      const joined = dataLines.join("\n");
+      dataLines = [];
+      handlePayload(joined);
+    };
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+      if (line === "") {
+        flushEvent();
+        return;
+      }
+      if (line.startsWith(":")) return;
+      if (line.startsWith("data:")) {
+        const value = line.slice("data:".length);
+        dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+      }
+    };
+
+    try {
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (callerSignal?.aborted) {
+          throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+        }
+        if (timeout.aborted) {
+          throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+        }
+        if (done) break;
+        lineBuf += decoder.decode(value, { stream: true });
+        for (;;) {
+          const newline = lineBuf.indexOf("\n");
+          if (newline === -1) break;
+          const line = lineBuf.slice(0, newline);
+          lineBuf = lineBuf.slice(newline + 1);
+          processLine(line);
+          if (streamDone) break;
+        }
+      }
+      if (!streamDone) {
+        lineBuf += decoder.decode();
+        if (lineBuf.length > 0) processLine(lineBuf);
+        flushEvent();
+      }
+    } catch (error) {
+      if (error instanceof OpenRouterError) throw error;
+      if (callerSignal?.aborted) {
+        throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+      }
+      if (timeout.aborted || isTimeout(error)) {
+        throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+      }
+      throw new OpenRouterError("unavailable", "OpenRouter's stream could not be read");
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      await reader.cancel().catch(() => undefined);
+    }
+
+    if (callerSignal?.aborted) {
+      throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
+    }
+    if (timeout.aborted) {
+      throw new OpenRouterError("timeout", `OpenRouter did not answer in ${timeoutMs} ms`);
+    }
+
+    const toolCalls: ToolCall[] = [...toolMap.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, entry]) => ({
+        id: entry.id,
+        type: "function" as const,
+        function: { name: entry.name, arguments: entry.arguments },
+      }))
+      .filter(isToolCall);
+
+    if (!sawChoice && content === null && toolCalls.length === 0) {
+      throw new OpenRouterError("unavailable", "OpenRouter's stream had no message");
+    }
+
+    return {
+      id,
+      model,
+      message: {
+        role: "assistant",
+        content,
+        ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      },
+      finishReason,
+      usage,
+    };
+  }
+
   return {
     async chat(key, request, callOptions = {}) {
+      const timeoutMs = callOptions.timeoutMs ?? CHAT_TIMEOUT_MS;
+      if (callOptions.stream) {
+        const { response, timeout, signal } = await sendRequest("/chat/completions", {
+          method: "POST",
+          key,
+          body: { ...request, stream: true },
+          accept: "text/event-stream, application/json",
+          timeoutMs,
+          signal: callOptions.signal,
+        });
+        const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+        if (response.ok && contentType.includes("text/event-stream")) {
+          return readChatStream(
+            response,
+            key,
+            callOptions.stream,
+            timeoutMs,
+            timeout,
+            signal,
+            callOptions.signal,
+          );
+        }
+        const body = await readJsonRecord(response, key, callOptions.signal);
+        return parseChatBody(body);
+      }
       const body = await call("/chat/completions", {
         method: "POST",
         key,
         body: request,
-        timeoutMs: callOptions.timeoutMs ?? CHAT_TIMEOUT_MS,
+        timeoutMs,
         signal: callOptions.signal,
       });
-      const choice = (
-        body.choices as { message?: unknown; finish_reason?: unknown }[] | undefined
-      )?.[0];
-      const raw = choice?.message as Partial<ChatMessage> | undefined;
-      if (!raw || typeof raw !== "object") {
-        throw new OpenRouterError("unavailable", "OpenRouter's answer had no message");
-      }
-      const usage = (body.usage ?? {}) as Record<string, unknown>;
-      const details = (usage.completion_tokens_details ?? {}) as Record<string, unknown>;
-      const toolCalls = Array.isArray(raw.tool_calls) ? raw.tool_calls.filter(isToolCall) : [];
-      return {
-        id: textOrNull(body.id),
-        model: textOrNull(body.model),
-        message: {
-          role: "assistant",
-          content: typeof raw.content === "string" ? raw.content : null,
-          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-        },
-        finishReason: textOrNull(choice?.finish_reason),
-        usage: {
-          promptTokens: numberOrNull(usage.prompt_tokens),
-          completionTokens: numberOrNull(usage.completion_tokens),
-          reasoningTokens: numberOrNull(details.reasoning_tokens),
-          costUsd: numberOrNull(usage.cost),
-        },
-      };
+      return parseChatBody(body);
     },
 
     async keyInfo(key) {
