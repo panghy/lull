@@ -1574,7 +1574,7 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(earlier.descendants(matching: .any)["stateTimer"].firstMatch.label.hasPrefix("Nap in"))
     }
 
-    @MainActor func testAPredictedBottleIsAGhostAndLogItLogsItThenOpensItsEditor() {
+    @MainActor func testAPredictedBottlesLogItOpensTheFeedingCardPrefilledAndLogFeedLogsIt() {
         let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
         let ghosts = app.descendants(matching: .any).matching(identifier: "ring.predicted")
         XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
@@ -1592,13 +1592,36 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.buttons["predictedFeed.notNow"].exists, "no Not now: drag it down")
         XCTAssertFalse(app.buttons["Not now"].exists)
         let log = app.buttons["predictedFeed.log"]
-        XCTAssertEqual(log.label, "Log this bottle now")
+        XCTAssertEqual(log.label, "Log this bottle")
         log.tap()
-        XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the new bottle's editor opens")
-        app.buttons["Cancel"].firstMatch.tap()
+        // the usual Feeding card, prefilled: on Bottle, with the amount to offer; nothing logged yet
+        XCTAssertTrue(app.descendants(matching: .any)["card.feed"].firstMatch.waitForExistence(timeout: 5), "the Feeding card")
+        XCTAssertTrue(app.segmentedControls["feedKind"].buttons["Bottle"].isSelected, "on Bottle")
+        XCTAssertEqual(app.staticTexts["ml.value"].label, "120 ml", "the predicted amount")
+        XCTAssertEqual(ghosts.count, 2, "nothing logged until Log feed")
+        tap(app, "bottle.save")
         // logged: the bottle's ghost is gone (the feed covers it), a real badge is there
-        XCTAssertTrue(NSPredicate(format: "count == 1").evaluate(with: ghosts) || ghosts.count == 1)
-        XCTAssertTrue(app.descendants(matching: .any)["ring.entry"].firstMatch.waitForExistence(timeout: 3) || app.descendants(matching: .any)["ring.entries"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["card.feed"].firstMatch.waitForExistence(timeout: 2))
+        let deadline = Date().addingTimeInterval(5)
+        while ghosts.count != 1 && Date() < deadline { usleep(300_000) }
+        XCTAssertEqual(ghosts.count, 1, "the bottle's ghost goes")
+        XCTAssertTrue(app.descendants(matching: .any)["ring.entry"].firstMatch.exists || app.descendants(matching: .any)["ring.entries"].firstMatch.exists)
+    }
+
+    @MainActor func testDismissingThePrefilledFeedingCardLogsNothing() {
+        let app = launch(extra: ["LULL_FEED_PREDICTIONS": "1"])
+        let ghosts = app.descendants(matching: .any).matching(identifier: "ring.predicted")
+        XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
+        let entriesBefore = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'ring.entr'")).count
+        ghosts.element(boundBy: 0).tap()
+        tap(app, "predictedFeed.log")
+        let card = app.descendants(matching: .any)["card.feed"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.swipeDown(velocity: .fast)
+        XCTAssertFalse(card.waitForExistence(timeout: 2) && card.isHittable, "closed")
+        sleep(1)
+        XCTAssertEqual(ghosts.count, 2, "the ghost stays: nothing was logged")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'ring.entr'")).count, entriesBefore, "no new feed")
     }
 
     @MainActor func testAnOverdueFeedSaysFeedNow() {
@@ -1619,7 +1642,7 @@ final class LullUITests: XCTestCase {
         ghosts.element(boundBy: 1).tap()   // it sits on the planned nap: the badge takes the tap
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label.hasPrefix("Breast feed, in about"))
-        XCTAssertEqual(app.buttons["predictedFeed.log"].label, "Start this breast feed")
+        XCTAssertEqual(app.buttons["predictedFeed.log"].label, "Log this breast feed")
         app.buttons["predictedFeed.log"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["feedKind"].waitForExistence(timeout: 5), "the feed sheet, to start the timer")
     }

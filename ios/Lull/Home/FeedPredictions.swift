@@ -117,7 +117,8 @@ struct PredictedFeedCard: Equatable {
         let side = p.method == .breast ? suggestedSide.map { ", start on the \($0) side" } ?? "" : ""
         summary = p.isDueNow ? "Now\(amount)\(side) · was due \(at)" : "~\(at)\(amount)\(side)"
         why = p.why
-        logLabel = isBottle ? "Log this bottle now" : (p.method == .breast ? "Start this breast feed" : "Log this feed now")
+        // Log it opens the Feeding card, prefilled: nothing is logged until it is saved
+        logLabel = p.method == .bottle ? "Log this bottle" : (p.method == .breast ? "Log this breast feed" : "Log this feed")
         let spokenAmount = isBottle ? p.amountMl.map { ", about \($0) millilitres" } ?? "" : ""
         voiceOver = p.isDueNow
             ? "Feed now: \(name.lowercased())\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
@@ -125,7 +126,41 @@ struct PredictedFeedCard: Equatable {
     }
 }
 
+/// What Log it on a predicted feed opens the Feeding card with: a bottle on Bottle with the amount to offer (taken and offered) and the milk
+/// used last, at the prediction's log time; a breast feed on Breast with the side to start on, now; a feed of unknown method on the card's
+/// own default, with the amount if there is one. Nothing is logged until the card's Log feed (or a side) is tapped.
+struct FeedPrefill: Equatable, Identifiable {
+    var id: String { predictionKey }
+    /// The prediction (`FeedPrediction.loggedKey`): the feed the card logs is recorded as it, so its ghost goes.
+    var predictionKey: String
+    /// nil: the card's default tab.
+    var kind: LogPrefs.FeedKind?
+    var ml: Int?
+    var milk: String?
+    var start: Date
+    /// A breast feed's side to start on.
+    var side: String?
+
+    init(prediction p: FeedPrediction, now: Date, lastMilk: String, suggestedSide: String?) {
+        predictionKey = FeedPrediction.loggedKey(p)
+        switch p.method {
+        case .bottle: kind = .bottle; ml = p.amountMl; milk = lastMilk; start = p.logTime(now: now); side = nil
+        case .breast: kind = .breast; ml = nil; milk = nil; start = now; side = suggestedSide
+        case .unknown: kind = nil; ml = p.amountMl; milk = p.amountMl == nil ? nil : lastMilk; start = p.logTime(now: now); side = nil
+        }
+    }
+}
+
 extension AppStore {
+    /// The Feeding card opened from a prediction's Log it saved `e`: the prediction is that feed (its ghost goes, and comes back on Undo).
+    /// Returns the key recorded; nil for a card opened without a prediction.
+    @discardableResult
+    func notePredictionLogged(_ prefill: FeedPrefill?, event e: EventDTO) -> String? {
+        guard let key = prefill?.predictionKey else { return nil }
+        loggedPredictions[key] = e.id
+        return key
+    }
+
     /// The predicted feeds for now, as the ring, the centre and the headline show them.
     var feedPredictions: [FeedPrediction] {
         FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: loggedPredictions, knowledge: feedKnowledge)
