@@ -207,18 +207,21 @@ struct RingCentre: Equatable {
         self.isDue = isDue; self.elapsedLabel = elapsedLabel
     }
 
-    /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" within the hour
-    /// (awake, asleep or stirring: night feeds too); else the elapsed time.
-    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds: [FeedPrediction] = []) {
+    /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" ("Dream feed in")
+    /// within the hour (awake, asleep or stirring: night feeds too); else the elapsed time. `feeds` nil: not known, the plan's dream feeds
+    /// count down; known: only a dream feed still predicted (not fed, not due).
+    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds: [FeedPrediction]? = nil) {
+        let ahead = Set((feeds ?? []).filter { $0.isDreamFeed && !$0.isDueNow }.map(\.id))
         let next = RingCentre.events(home: h, plan: plan, calendar: calendar)
+            .filter { e in feeds == nil || e.dreamFeedRowID.map(ahead.contains) ?? true }
             .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
             .min { $0.0.at < $1.0.at }
         if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
-        } else if feeds.contains(where: \.isDueNow) {
-            self.init(label: "Feed now", seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
-        } else if let (_, left) = feeds.lazy.filter({ !$0.isDueNow }).compactMap({ f in RingCentre.countdown(to: f.likely, now: now).map { (f, $0) } }).first {
-            self.init(label: "Feed in", seconds: left, isCountdown: true)
+        } else if let feeds, let due = feeds.first(where: \.isDueNow) {
+            self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+        } else if let (f, left) = (feeds ?? []).lazy.filter({ !$0.isDueNow }).compactMap({ f in RingCentre.countdown(to: f.likely, now: now).map { (f, $0) } }).first {
+            self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else {
             self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
         }
@@ -232,6 +235,8 @@ struct RingCentre: Equatable {
         var chipSpoken: String?
         /// The event the zone bar is the window of: the nap or bedtime put-down, or the wake.
         var isWindow: Bool
+        /// A dream feed's countdown: its plan row.
+        var dreamFeedRowID: String? = nil
     }
 
     /// Awake, the next nap or bedtime at its ideal put-down time. Asleep (or stirring), the should-wake time (by night, for a later sleep of
@@ -253,7 +258,7 @@ struct RingCentre: Equatable {
                 out.append(Event(label: "Wake in", at: wake, chip: must, chipSpoken: must, isWindow: true))
             }
             for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed {
-                out.append(Event(label: "Dream feed in", at: r.likely, chip: nil, chipSpoken: nil, isWindow: false))
+                out.append(Event(label: "Dream feed in", at: r.likely, chip: nil, chipSpoken: nil, isWindow: false, dreamFeedRowID: r.id))
             }
             return out
         }
@@ -380,7 +385,8 @@ extension HomeModel {
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow) {
-                return HeadlineLine("Feed now · was due \(clock(f.likely))", sentence: "Feed now. It was due at \(clock(f.likely)).")
+                let what = f.dueLabel
+                return HeadlineLine("\(what) · was due \(clock(f.likely))", sentence: "\(what). It was due at \(clock(f.likely)).")
             }
             if c.isCountdown, c.label == "Feed in", let left = c.seconds, let f = feeds.first(where: { !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }) {
                 return HeadlineLine("Feed in \(dur(left)) · \(clock(f.likely))", sentence: "Feed in \(dur(left)), around \(clock(f.likely)).")

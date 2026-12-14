@@ -45,7 +45,8 @@ final class PrepareReminders {
     }
 
     /// One alert per predicted bottle still ahead, `lead` minutes before its likely time: not for a breast feed, a feed already due, a
-    /// skipped one, or one whose alert time has passed.
+    /// skipped one, or one whose alert time has passed. Not for the dream feed: it has its own alert ("Dream feed window", the server's
+    /// push and `LocalNudges`).
     func points(feeds: [FeedPrediction], now: Date, lead: Int, skipped: Set<String>) -> [Point] {
         let b = baby(), several = severalBabies()
         let whose = b.alertName.map { "\($0)'s" } ?? b.Possessive
@@ -53,7 +54,7 @@ final class PrepareReminders {
             let bottle = f.method == .bottle || (f.method == .unknown && f.amountMl != nil)
             let key = FeedPrediction.loggedKey(f)
             let at = f.likely.addingTimeInterval(-Double(lead) * 60)
-            guard bottle, !f.isDueNow, at > now, !skipped.contains(key) else { return nil }
+            guard bottle, !f.isDreamFeed, !f.isDueNow, at > now, !skipped.contains(key) else { return nil }
             let what = f.amountMl.map { "Prepare about \($0) ml" } ?? "Prepare a bottle"
             return Point(key: key, date: at, title: several ? "\(b.alertName ?? "Baby"): \(what)" : what,
                          subtitle: "Lull · window \(RingText.spacedRange(f.earliest, f.latest, calendar: calendar))",

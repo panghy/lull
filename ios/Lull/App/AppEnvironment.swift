@@ -149,7 +149,10 @@ final class AppEnvironment {
         prepare.baby = { [store] in store.ref }
         prepare.babyID = { [store] in store.currentBabyID }
         prepare.severalBabies = { [store] in store.babies.count > 1 }
-        store.onFeedsChanged = { [weak self] in self?.reschedulePrepareReminders() }
+        store.onFeedsChanged = { [weak self] in
+            self?.reschedulePrepareReminders()
+            self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
+        }
         store.onPronounChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
             self?.rescheduleBackupNudges()
@@ -160,7 +163,7 @@ final class AppEnvironment {
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
         }
-        store.onSyncFailed = { plan, events in if let plan { n.schedule(plan: plan, events: events) } }
+        store.onSyncFailed = { [store] plan, events in if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) } }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
@@ -204,7 +207,7 @@ final class AppEnvironment {
     /// Re-plans the offline backup nudges, for example after the night-mode switch changes.
     func rescheduleBackupNudges() {
         guard store.planNotRefreshed, let plan = store.plan else { return }
-        nudges.schedule(plan: plan, events: store.events)
+        nudges.schedule(plan: plan, events: store.events, dreamFeeds: store.dreamFeedIDs)
     }
 
     /// The prepare-bottle alerts for the plan on screen, or none when the setting is off. Called on every plan and log change, a baby switch,

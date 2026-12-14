@@ -76,6 +76,19 @@ import SwiftData
                        "with two babies the name leads, as the other alerts do")
     }
 
+    func testNoPrepareAlertForADreamFeedItHasItsOwnAlert() throws {
+        var df = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: t(22), likely: t(22, 30), latest: t(23))
+        df.method = "bottle"; df.volumeMl = VolumeRange(min: 110, max: 130)
+        let p = PlanDTO(rows: plan().rows + [df], dayStart: t(7, 5), createdAt: t(7))
+        let fs = feeds(now: t(14), plan: p)
+        XCTAssertTrue(fs.contains { $0.id == "df" }, "a predicted feed on the ring")
+        XCTAssertEqual(reminders().points(feeds: fs, now: t(14), lead: 15, skipped: []).map(\.key), [FeedPrediction.loggedKey(fs[0])],
+                       "the bottle's alert only: the dream feed has its own Dream feed window alert")
+        // that alert is the plan's, scheduled from the same row
+        let n = LocalNudges(); n.calendar = cal
+        XCTAssertTrue(n.points(plan: p, now: t(14)).contains { $0.id == "df.dream" && $0.category == NudgeCategory.dreamFeed })
+    }
+
     func testNoAlertOnceItsTimeHasPassedForADueFeedOrASkippedOne() {
         let r = reminders()
         XCTAssertEqual(r.points(feeds: feeds(now: t(14, 30)), now: t(14, 30), lead: 15, skipped: []).count, 0, "2:25 has passed")

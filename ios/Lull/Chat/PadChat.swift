@@ -42,7 +42,7 @@ struct TodayGlance: View {
             let now = store.now, h = store.home, stale = store.planStaleShown
             let metrics = RingMetrics(side: 300)
             let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge)
+                                         feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn)
             let palette: RingPalette = h.isNight ? .night : .day
             ScrollView {
                 VStack(spacing: 14) {
