@@ -1488,7 +1488,7 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
-    @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxMovesUpUnderIt() {
+    @MainActor func testWithoutTheBarTheRingKeepsItsSizeAndTheStatusBoxStaysAboveTheButtons() {
         // the status box is the decision banner, the same text at both times (the countdown headline is longer than the other one, and a
         // taller status box shrinks the ring on its own)
         let near = launch(now: "2026-12-08T14:40", extra: ["LULL_DECISION": "1"])   // 55 minutes before the nap's ideal 3:35: the bar
@@ -1497,6 +1497,7 @@ final class LullUITests: XCTestCase {
         sleep(1)
         XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists)
         let withBar = ring.frame, buttonsY = near.buttons["btn.asleep"].frame.minY
+        let nearGap = buttonsY - near.descendants(matching: .any)["decisionBanner"].firstMatch.frame.maxY
         near.terminate()
         let far = launch(now: "2026-12-08T14:10", extra: ["LULL_DECISION": "1"])   // 85 minutes before it: no bar
         let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
@@ -1506,12 +1507,15 @@ final class LullUITests: XCTestCase {
         let f = farRing.frame
         XCTAssertEqual(f.minX, withBar.minX, accuracy: 0.5); XCTAssertEqual(f.minY, withBar.minY, accuracy: 0.5)
         XCTAssertEqual(f.width, withBar.width, accuracy: 0.5, "the ring does not jump"); XCTAssertEqual(f.height, withBar.height, accuracy: 0.5)
-        // the status box sits right under the ring, and the buttons stay where they were
+        // the bar's room is kept where the bar goes (between the ring and the status box): the status box sits just above the buttons, which
+        // stay where they were
         let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
         XCTAssertTrue(box.exists)
         XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
-        XCTAssertLessThanOrEqual(box.frame.minY - f.maxY, 40, "right under the ring (past its soft edge), where the bar was: \(box.frame.minY - f.maxY)")
         XCTAssertEqual(far.buttons["btn.asleep"].frame.minY, buttonsY, accuracy: 0.5, "the buttons do not move")
+        let gap = far.buttons["btn.asleep"].frame.minY - box.frame.maxY
+        XCTAssertEqual(gap, nearGap, accuracy: 0.5, "the status box where it is with the bar, just above the buttons: \(gap) vs \(nearGap)")
+        XCTAssertLessThanOrEqual(gap, 30, "no empty room between the status box and the buttons: \(gap)")
         // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
         far.scrollViews["homeScroll"].swipeUp()
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)

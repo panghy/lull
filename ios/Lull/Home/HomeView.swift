@@ -308,19 +308,12 @@ struct HomeView: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
 
-    /// The zone bar, the one thing to read or answer, the buttons and the running feed. `keptBar`: the hidden bar's room, under the status
-    /// box and above the buttons (the status box moves up under the ring; the ring and the buttons stay where they are).
-    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, keptBar: ZoneBarModel? = nil,
-                                          withStatus: Bool = true) -> some View {
+    /// The zone bar, the one thing to read or answer, the buttons and the running feed.
+    @ViewBuilder private func statusBlock(_ h: HomeModel, now: Date, stale: Bool, narrow: Bool, withZoneBar: Bool = true, withStatus: Bool = true) -> some View {
         if withZoneBar { zoneBar(h, now: now, stale: stale) }
         if withStatus {
             pinnedStatus(h, now: now)
             offlineLine
-        }
-        if let kept = keptBar {
-            // the bar, invisible: exactly its room, and measured as it would be
-            ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
-                .hidden().accessibilityHidden(true).accessibilityIdentifier("zoneBarRoom")
         }
         buttons(h)
         if let f = store.feed { RunningFeedBar(store: store, feed: f, narrow: narrow, open: openFeed) }
@@ -379,15 +372,19 @@ struct HomeView: View {
             if pinned {
                 VStack(spacing: 12) {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
+                    if let kept = keptBar {
+                        // the hidden bar's room, where the bar goes (between the ring and the status box): the ring keeps its size, and the
+                        // status box stays just above the buttons
+                        ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
+                            .hidden().accessibilityHidden(true).accessibilityIdentifier("zoneBarRoom")
+                    }
                     VStack(spacing: 12) {
                         // the one-time pronoun question is pinned with the status, never below the fold under the ring
                         if !statusScrolls { pronounCard(compact: RingMetrics.isNarrow(width: width)) }
-                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, keptBar: keptBar, withStatus: !statusScrolls)
+                        statusBlock(h, now: now, stale: stale, narrow: RingMetrics.isNarrow(width: width), withZoneBar: false, withStatus: !statusScrolls)
                     }
                     .padding(.bottom, 6)
-                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: {
-                        pinnedRestHeight = HomeFit.restHeight(measured: $0, keptBarRoom: keptBar == nil ? 0 : zoneBarHeight)
-                    }
+                    .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { pinnedRestHeight = $0 }
                 }
                 // the one place the bar's height is measured: the full bar as pinned, hidden and taking no room, whether the bar shows, is
                 // kept as room, or scrolls under the ring (shorter there); two measurers that disagreed set the layout cycling
@@ -399,7 +396,7 @@ struct HomeView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                // the bar comes and goes (on the hour before its event) with a short ease: the status box slides between the two places
+                // the bar comes and goes (on the hour before its event) in its own place, with a short ease; nothing else moves
                 .animation(.easeInOut(duration: 0.25), value: hasBar)
                 // the toast sits above the buttons, so they do not move under the thumb
                 .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }

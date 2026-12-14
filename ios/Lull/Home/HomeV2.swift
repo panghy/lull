@@ -153,11 +153,9 @@ struct HomeFit: Equatable {
     static let pinnedSpacing = 12.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
-    /// The bar's height for the fit: its room is kept while it is hidden (more than an hour from its event; the status box moves up and the
-    /// room goes under it), so the ring keeps one size. None on a day with no window (no plan).
+    /// The bar's height for the fit: its room is kept while it is hidden (more than an hour from its event), where the bar goes, between the
+    /// ring and the status box, so the ring keeps one size and the status box stays above the buttons. None on a day with no window (no plan).
     static func zoneBarHeight(hasWindow: Bool, measured: Double) -> Double { hasWindow ? measured : 0 }
-    /// The pinned section's rest, measured with the bar's kept room in it: without that room.
-    static func restHeight(measured: Double, keptBarRoom: Double) -> Double { keptBarRoom > 0 ? measured - keptBarRoom - pinnedSpacing : measured }
 
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
