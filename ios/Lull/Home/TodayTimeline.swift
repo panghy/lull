@@ -15,7 +15,7 @@ enum TodayTimeline {
         var isFuture: Bool
         /// The logged events behind the entry (to open them).
         var eventIDs: [String] = []
-        /// What VoiceOver reads, when it is not the title and the detail ("Predicted bottle, ~2:40 pm, …").
+        /// What VoiceOver reads, when it is not the title and the detail ("Bottle, around 2:40 pm, about 120 ml").
         var spoken: String? = nil
     }
 
