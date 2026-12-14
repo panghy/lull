@@ -301,12 +301,12 @@ export interface RequestOptions {
   headers?: Record<string, string>;
 }
 
-/** Calls the route handlers the way Next.js does, without a network socket. */
-export async function request(
+/** Calls the route handlers the way Next.js does and returns the raw `Response` (for SSE/streaming). */
+export async function rawRequest(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   pathAndQuery: string,
   options: RequestOptions = {},
-): Promise<ApiResponse> {
+): Promise<Response> {
   const url = new URL(pathAndQuery, "http://lull.test");
   const route = ROUTES.find((r) => r.pattern.test(url.pathname));
   if (!route) throw new Error(`no route for ${url.pathname}`);
@@ -319,7 +319,7 @@ export async function request(
 
   const handler = (await route.load())[method];
   if (!handler) {
-    return { status: 405, body: null, headers: new Headers() };
+    return new Response(null, { status: 405 });
   }
 
   const headers = new Headers(options.headers);
@@ -332,9 +332,18 @@ export async function request(
     headers.set("content-type", "application/json");
   }
 
-  const response = await handler(new Request(url, { method, headers, body }), {
+  return handler(new Request(url, { method, headers, body }), {
     params: Promise.resolve(params),
   });
+}
+
+/** Calls the route handlers the way Next.js does, without a network socket. */
+export async function request(
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  pathAndQuery: string,
+  options: RequestOptions = {},
+): Promise<ApiResponse> {
+  const response = await rawRequest(method, pathAndQuery, options);
   const text = await response.text();
   return {
     status: response.status,

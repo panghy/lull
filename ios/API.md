@@ -134,7 +134,7 @@ app out and nothing is retried in a loop.
 | `DELETE /babies/:id` | – | `204` (idempotent: repeating on an already-deleted baby also returns `204`; another family's baby id returns `404 baby_not_found` without deleting it; `400 invalid_request` if `:id` is not a UUID). Hard-deletes the baby and cascades their events, profile facts, plans, planner state, questions, chat, and nudges (cancelling pending QStash jobs). Keeps `llm_call` rows (cost stays family-wide; no message content). Refuses deleting the family's last baby (`409 last_baby`). Sends a family sync push. |
 | `GET /sync`, `POST /events` and `DELETE /events/:id` | as above | add `update` (and `serverTime` on sync) to the answer |
 | `GET /chat` | – | `ChatMessage[]` |
-| `POST /chat` | `{ text }` | `ChatTurn` |
+| `POST /chat` | `{ text }` | `ChatTurn` (JSON), or SSE stream when `Accept: text/event-stream` is sent (see "Streaming chat" below) |
 | `POST /questions/{id}/answers` | `{ answers: [{ itemId, option?, text?, skipped }] }` | `ChatTurn` |
 | `GET /settings` | – | `Settings` |
 | `PATCH /settings` | `{ model?, reasoning? }` | `Settings` |
@@ -154,6 +154,24 @@ Shapes (see `Lull/Models/DTO.swift` for the exact fields):
 - `ChatMessage`: `id, kind (parent|model|work|receipt|question), text, createdAt, undo?, question?, safety?`. `safety: "doctor"` marks the "call your doctor" line: the chat shows it as a plain warning card, and Home shows the latest one (from the chat history, so also after a relaunch or from another phone) in a banner for a day or until it is dismissed (per message id). It also comes in the answer to a question set (also a partial one) and in onboarding. `undo` is `{ op: "delete", eventId }` or `{ op: "restore", event }`; the app applies it through the events API.
 - `ChatTurn`: `{ messages[], update?, events? }`. `events` carries events the model wrote, in the server's event shape, so the cache matches at once.
 - `Settings`: `keyMasked, creditLeftUsd, model, reasoning, todayCostUsd, toolSupport, shortlist[{ id, name }]`.
+
+### Streaming chat (`POST /chat`)
+
+Send `Accept: text/event-stream` on `POST /chat` (with the same `{ text }` JSON body and `Authorization`, `X-Lull-Baby`, and `X-Lull-Device` headers) to stream the reply as Server-Sent Events. Without `Accept: text/event-stream` (or with `Accept: application/json` or `*/*`), the response is unchanged (`200 application/json` with `ChatTurn`).
+
+- **Pre-stream errors:** validation, auth, scoping, and readiness failures (`401 unauthorized`, `400 invalid_request`, `413 payload_too_large`, `404 baby_not_found`, `409 app_update_required`, `409 no_key`) return normal HTTP JSON error responses before opening the stream.
+- **Stream response:** `200 OK`, `Content-Type: text/event-stream; charset=utf-8`, `Cache-Control: no-cache, no-transform` (Node runtime, `maxDuration = 60`). While a turn runs, the server sends `: ping` SSE comment keepalives every 15 s (ignored by SSE parsers). Every event frame has `event: <name>` and one JSON `data: <json>` line followed by a blank line:
+
+| Event | `data` JSON | Meaning |
+|---|---|---|
+| `delta` | `{ "text": "..." }` | Next parent-facing words of the reply (never model reasoning; leading whitespace is stripped before the first delta so the waiting `…` stays until real words arrive). |
+| `work` | `{ "text": "..." }` | Optional short activity line (same text as `work` chat messages, e.g. `"Lull updated the plan"`). |
+| `reset` | `{}` | Withdraw any streamed text so far (for example, the model followed streamed text with a tool call, triggered a repair/bounds/leak retry, failed mid-stream, or hit a safety guard). Return to the waiting `…` state. |
+| `done` | `{ "turn": ChatTurn }` | Authoritative final turn, identical to the non-streaming `POST /chat` JSON response. Replace the streamed bubble with `turn.messages` (including receipts with undo, work, questions, doctor safety cards) and apply `turn.update` and `turn.events`. |
+| `error` | `{ "code": "...", "message": "..." }` | Unexpected server failure after the stream started. |
+
+- **Leak and safety gating:** streamed text passes through a hold-back token buffer checked with the same internal-id (`findInternalLeak`), secret-key, `<name>` placeholder, and unsafe-advice guards before any `delta` leaves the server. Internal ids, UUIDs, snake_case keys, and API keys are never streamed; if a check trips after clean text was already streamed, `reset` withdraws the prefix immediately and `done` carries the final checked reply.
+- **Unchanged semantics & disconnects:** event writes, `logRev`, the plan barrier, plan saving, `X-Lull-Baby` scoping, silent sync pushes, and idempotency are identical to non-streaming `POST /chat`. If the client disconnects mid-stream, the server stops writing SSE frames but keeps running the turn until it completes and saves (via Next.js `after()`), so the saved turn appears on the next `GET /chat` / `GET /sync`. If OpenRouter fails (outage, timeout, invalid key, no credit), the server saves the usual failure message and ends the stream with `done` (never leaving a partial reply behind).
 
 ### Multiple babies (`X-Lull-Baby`)
 

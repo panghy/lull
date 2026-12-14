@@ -19,9 +19,16 @@ import {
   rowsAfter,
   storable,
   STORED_RESULT_CHARS,
+  WORK_TEXT,
   type ChatRow,
   type NewChatRow,
 } from "../chat/store";
+import {
+  createStreamTextGate,
+  JsonStringFieldExtractor,
+  type ChatStreamEvent,
+  type TextGateOutput,
+} from "../chat/stream";
 import type { Db, Tx } from "../db/client";
 import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
@@ -227,6 +234,8 @@ export interface TurnInput {
    * result is discarded (no plan, status, decision, question, or chat rows are saved).
    */
   cancelIfDeleted?: string[];
+  /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
+  onStreamEvent?: (event: ChatStreamEvent) => void;
 }
 
 export interface TurnResult {
@@ -349,6 +358,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let lastCallId: string | null = null;
   let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
   const startedAt = performance.now();
+  const stream = input.onStreamEvent;
+  const gate = stream
+    ? createStreamTextGate({ babyName: context.baby.name, secretKey: key })
+    : undefined;
+  let emittedWork = false;
+  const emitGate = (events: TextGateOutput[]) => {
+    if (!stream) return;
+    for (const ev of events) stream(ev);
+  };
 
   const cancelledResult = (reached = false): TurnResult => ({
     reached,
@@ -454,13 +472,42 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     };
     let result;
     try {
+      let activeReplyIndex: number | null = null;
+      let replyExtractor: JsonStringFieldExtractor | undefined;
       result = await openrouter.chat(
         key,
         { ...request, messages },
-        { timeoutMs: remaining, signal: input.signal },
+        {
+          timeoutMs: remaining,
+          signal: input.signal,
+          ...(gate
+            ? {
+                stream: {
+                  onTextDelta(deltaText) {
+                    emitGate(gate.push(deltaText));
+                  },
+                  onToolCallStart() {
+                    // Always clear any buffered/streamed plain-text preamble when tool calls begin.
+                    emitGate(gate.reset());
+                  },
+                  onToolCallDelta({ index, name, argumentsDelta }) {
+                    if (name !== "reply" || !argumentsDelta) return;
+                    if (activeReplyIndex === null) {
+                      activeReplyIndex = index;
+                      replyExtractor = new JsonStringFieldExtractor("text");
+                    }
+                    if (activeReplyIndex !== index || !replyExtractor) return;
+                    const textDelta = replyExtractor.push(argumentsDelta);
+                    if (textDelta) emitGate(gate.push(textDelta));
+                  },
+                },
+              }
+            : {}),
+        },
       );
     } catch (error) {
       if (!(error instanceof OpenRouterError)) throw error;
+      if (gate) emitGate(gate.reset());
       await logCall(db, {
         ...record,
         usage: null,
@@ -642,14 +689,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       validation: validation.length > 0 ? validation.join("; ") : "ok",
     });
 
+    if (stream && draft.planChanged && !emittedWork) {
+      emittedWork = true;
+      stream({ type: "work", text: WORK_TEXT });
+    }
+
     if (calls.length === 0) {
       finalText = result.message.content?.trim() || undefined;
       if (finalText) messages.push({ role: "assistant", content: finalText });
-      if (retryForBounds() || retryForLeak(step)) continue;
+      if (retryForBounds() || retryForLeak(step)) {
+        if (gate) emitGate(gate.reset());
+        continue;
+      }
       break;
     }
     owed = repaired;
-    if (wantsRepair) continue;
+    if (wantsRepair) {
+      if (gate) emitGate(gate.reset());
+      continue;
+    }
     // A chat turn ends with the model's words for the parent. A re-plan also ends without
     // them when one step held several changes (a plan with its zones, say): the model has
     // sent its work in one go, and a closing call would only cost time. A step with a single
@@ -660,9 +718,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
       (input.purpose === "plan" && acted > 1);
     if (finished && !mustContinue) {
-      if (retryForBounds()) continue;
+      if (retryForBounds()) {
+        if (gate) emitGate(gate.reset());
+        continue;
+      }
+      if (gate && draft.reply === undefined) emitGate(gate.reset());
       break;
     }
+    if (gate) emitGate(gate.reset());
   }
   if (cancelled) return cancelledResult();
   // Whatever ended the loop (the step limit, a time-out after a corrected plan), the plan
@@ -682,6 +745,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
   if (said) said = storable(said).slice(0, 4_000);
   if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
+  if (gate) {
+    if (failure === undefined && !gate.isBlocked && said !== undefined) {
+      emitGate(gate.flush());
+    }
+    if (gate.hasEmitted && gate.emittedText.trim() !== (said ?? "").trim()) {
+      emitGate(gate.reset());
+    }
+  }
 
   let planRows: PlanRow[] | null = null;
   let planStatus: PlanStatus | "unchanged" = "unchanged";
@@ -1032,7 +1103,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     throw error;
   }
 
-  if (saved.cancelled) return cancelledResult(failure === undefined);
+  if (saved.cancelled) {
+    if (gate) emitGate(gate.reset());
+    return cancelledResult(failure === undefined);
+  }
 
   const plan = saved.planRow ? await toSavedPlan(db, saved.planRow, familyId, now) : null;
   if (plan) {
