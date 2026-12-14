@@ -360,7 +360,7 @@ struct DayRing: View {
             let glyph = a.kind == .sun ? RingGlyphs.sun(at: c, u: u) : RingGlyphs.sunset(at: c, u: u)
             ctx.fill(glyph.fill, with: .color(color))
             ctx.stroke(glyph.stroke, with: .color(color), style: StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, lineJoin: .round))
-            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 35.5 * u), anchor: .bottom)
+            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 21 * u), anchor: .top)   // hangs from under the badge, so a bigger text grows away from it
         }
 
         // Increase Contrast: a 2 pt tick across the track at the shading's edge, in the text colour (no knob either way)

@@ -152,6 +152,7 @@ struct BabyStep: View {
 /// A baby's facts: the name, he / she / they, the birth date, born early with the due date, and how the baby is fed.
 /// Onboarding's first step, a baby's card in Settings and Add baby use it; the questions follow the chosen pronoun.
 struct BabyCardFields: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @Binding var draft: BabyDraft
     private let feeding = [("breast", "Breast"), ("formula", "Formula"), ("solids", "Solids")]
     @FocusState private var nameFocused: Bool
@@ -181,7 +182,9 @@ struct BabyCardFields: View {
             }
         }
         Text(OnboardingText.howFed(ref)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-        HStack(spacing: 10) {
+        // from the accessibility sizes up the chips sit one above the other, so no word is broken
+        let chips = Theme.stacksRows(textSize) ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        chips {
             ForEach(feeding, id: \.0) { id, label in
                 let on = draft.feeding.contains(id)
                 Button {
