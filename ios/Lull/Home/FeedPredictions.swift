@@ -146,7 +146,7 @@ struct FeedPrefill: Equatable, Identifiable {
         switch p.method {
         case .bottle: kind = .bottle; ml = p.amountMl; milk = lastMilk; start = p.logTime(now: now); side = nil
         case .breast: kind = .breast; ml = nil; milk = nil; start = now; side = suggestedSide
-        case .unknown: kind = nil; ml = p.amountMl; milk = p.amountMl == nil ? nil : lastMilk; start = p.logTime(now: now); side = nil
+        case .unknown: kind = nil; ml = p.amountMl; milk = p.amountMl == nil ? nil : lastMilk; start = now; side = nil   // the default tab may be Breast: its timer starts now
         }
     }
 }

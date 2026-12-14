@@ -266,6 +266,9 @@ import SwiftData
         XCTAssertNil(withAmount.kind, "the card's default tab"); XCTAssertEqual(withAmount.ml, 100)
         let without = FeedPrefill(prediction: ps[1], now: t(14, 30), lastMilk: "formula", suggestedSide: nil)
         XCTAssertNil(without.kind); XCTAssertNil(without.ml)
+        let overdue = predictions(napped(), now: t(14, 50), plan: plan(feeds: rows))[0]
+        XCTAssertEqual(FeedPrefill(prediction: overdue, now: t(14, 50), lastMilk: "formula", suggestedSide: nil).start, t(14, 50),
+                       "the default tab may be Breast, whose timer must not start in the past: now")
     }
 
     func testThePredictionIsLoggedOnlyWhenTheCardSaves() throws {
