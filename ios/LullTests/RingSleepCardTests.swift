@@ -83,28 +83,29 @@ import SwiftUI
 
     // MARK: The cards
 
-    func testAPlannedNapsCardHasTheIdealTimeTheWindowTheLengthAndWhy() throws {
+    func testAPlannedNapsCardIsTheTimeAndTheLengthWithNoWindow() throws {
         let c = try XCTUnwrap(PlannedSleepCard(row: nap2(), calendar: cal))
         XCTAssertEqual(c.title, "Next nap")
-        XCTAssertEqual(c.lines.map(\.label), ["Ideal put-down", "Put-down window", "Expected length"])
-        XCTAssertEqual(c.lines.map(\.value), ["2:55 PM", "2:35–3:10 PM", "about 50 min"])
+        XCTAssertEqual(c.summary, "~2:55 pm for ~50 min", "the ideal time and the predicted length")
+        XCTAssertFalse(c.summary.contains("–"), "no put-down window")
         XCTAssertEqual(c.why, "Wake window about 2 h 15 for this age.")
-        XCTAssertEqual(c.askText, "About the nap at about 2:55 PM (put down 2:35–3:10 PM, about 50 min): ")
+        XCTAssertNil(c.actionTitle, "no main action: Ask about this nap is a quiet link")
+        XCTAssertEqual(c.askText, "About the nap at about 2:55 PM (about 50 min): ")
     }
 
     func testABedtimeCardAndAPlanRowWithoutAnExplanation() throws {
         let b = try XCTUnwrap(PlannedSleepCard(row: bed(), calendar: cal))
         XCTAssertEqual(b.title, "Bedtime")
-        XCTAssertEqual(b.lines.map(\.value), ["7:00 PM", "6:40–7:20 PM", "about 11 h 50 min"])
-        XCTAssertEqual(b.askText, "About bedtime at about 7:00 PM (put down 6:40–7:20 PM, about 11 h 50 min): ")
+        XCTAssertEqual(b.summary, "~7:00 pm for ~11 h 50 min")
+        XCTAssertEqual(b.askText, "About bedtime at about 7:00 PM (about 11 h 50 min): ")
         XCTAssertNil(try XCTUnwrap(PlannedSleepCard(row: nap2(why: nil), calendar: cal)).why, "no explanation: times only")
         XCTAssertNil(PlannedSleepCard(row: PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: t(22), likely: t(22), latest: t(22)), calendar: cal), "not a sleep")
     }
 
-    func testAPlannedNapWithNoGradientUsesItsOwnTimes() throws {
+    func testAPlannedNapWithNoGradientUsesItsOwnTime() throws {
         let row = PlanRow(id: "n", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 10))
         let c = try XCTUnwrap(PlannedSleepCard(row: row, calendar: cal))
-        XCTAssertEqual(c.lines.map(\.value), ["2:55 PM", "2:40–3:10 PM"], "no should-wake: no length")
+        XCTAssertEqual(c.summary, "~2:55 pm", "no should-wake: no length")
     }
 
     func testTheCurrentSleepsCardSaysWhenItBeganHowLongAndTheWakeWindow() throws {
@@ -115,6 +116,7 @@ import SwiftUI
         XCTAssertEqual(c.lines.map(\.label), ["Fell asleep", "Asleep for", "Should wake by", "Must wake by"])
         XCTAssertEqual(c.lines.map(\.value), ["11:04 AM", "46 min", "12:35 PM", "1:10 PM"])
         XCTAssertEqual(c.askText, "About the nap now (asleep since 11:04 AM, should wake by 12:35 PM, must wake by 1:10 PM): ")
+        XCTAssertEqual(c.actionTitle, "Wake up", "the main action; Edit start is the secondary")
         XCTAssertNil(CurrentSleepCard(home: ring([sleep("s1", t(8, 56), t(9, 50))], now: t(11)).1, plan: plan(), now: t(11), calendar: cal), "awake: no card")
     }
 

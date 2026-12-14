@@ -480,8 +480,10 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(badge.waitForExistence(timeout: 8))
         XCTAssertEqual(badge.label, "Stirred, 1:26 AM, fussing")
         badge.tap()
-        let card = app.descendants(matching: .any)["stirCard"].firstMatch
+        // the ring cards' one look: a bottom card with Back asleep as its one main action, Edit as a quiet link
+        let card = app.descendants(matching: .any)["card.stirRecord"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["stirCard.edit"].exists)
         XCTAssertTrue(app.staticTexts["stirCard.subtitle"].label.hasPrefix("1:26 AM · 0 min ago · 5 h 41 into the sleep"), app.staticTexts["stirCard.subtitle"].label)
         XCTAssertTrue(app.staticTexts["Fussing"].exists)
         tap(app, "stirCard.backAsleep")
@@ -1578,12 +1580,17 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(ghosts.firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(ghosts.count, 2, "the bottle and the breast feed")
         let bottle = ghosts.element(boundBy: 0)
-        XCTAssertTrue(bottle.label.hasPrefix("Predicted bottle, about 120 millilitres, most likely 2:35 PM"), bottle.label)
+        XCTAssertEqual(bottle.label, "Predicted bottle, about 120 millilitres, most likely 2:35 PM", "no window: no between")
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Feed in", "no nap within the hour: the centre counts down to the feed")
         bottle.tap()
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(app.descendants(matching: .any)["predictedFeed.title"].firstMatch.label, "Bottle, in about 25 min")
+        // the ring cards' one look: the time and the amount (no window), the reason, and one action
+        XCTAssertTrue(app.descendants(matching: .any)["card.predicted"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["predictedFeed.summary"].label, "~2:35 pm for ~120 ml")
         XCTAssertTrue(app.descendants(matching: .any)["predictedFeed.why"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["predictedFeed.notNow"].exists, "no Not now: drag it down")
+        XCTAssertFalse(app.buttons["Not now"].exists)
         let log = app.buttons["predictedFeed.log"]
         XCTAssertEqual(log.label, "Log this bottle now")
         log.tap()
@@ -1894,21 +1901,29 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(planned.waitForExistence(timeout: 5))
         XCTAssertEqual(planned.label, "Planned nap about 3:35 PM")
         planned.tap()
-        XCTAssertTrue(app.staticTexts["ringCard.why"].waitForExistence(timeout: 5))
+        // the ring cards' one look: the time and the length, no put-down window, the reason, Ask as a quiet link, no Done
+        XCTAssertTrue(app.descendants(matching: .any)["card.planned"].firstMatch.waitForExistence(timeout: 5))
+        let summary = app.staticTexts["ringCard.summary"]
+        XCTAssertTrue(summary.label.hasPrefix("~3:35 pm for ~"), summary.label)
+        XCTAssertFalse(summary.label.contains("–"), "no window: \(summary.label)")
+        XCTAssertTrue(app.staticTexts["ringCard.why"].exists)
         XCTAssertFalse(app.buttons["ringCard.wakeUp"].exists, "a plan has no sleep actions")
+        XCTAssertFalse(app.buttons["ringCard.done"].exists, "no Done: drag it down")
         tap(app, "ringCard.ask")
         let input = app.textFields["chatInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         let text = (input.value as? String) ?? ""
-        XCTAssertTrue(text.hasPrefix("About the nap at about 3:35 PM (put down 3:20–4:00 PM"), text)
-        XCTAssertFalse(app.descendants(matching: .any)["ringCard"].exists)
+        XCTAssertTrue(text.hasPrefix("About the nap at about 3:35 PM (about"), text)
+        XCTAssertFalse(app.descendants(matching: .any)["card.planned"].exists)
     }
 
     @MainActor func testTheCurrentSleepsCardWakesUpAndEditsTheStart() {
         let app = launch()
         tap(app, "btn.asleep"); tap(app, "confirm.asleep")
         tap(app, "ring.sleepNow")
+        XCTAssertTrue(app.descendants(matching: .any)["card.sleepNow"].firstMatch.waitForExistence(timeout: 5), "the ring cards' one look")
         XCTAssertTrue(app.descendants(matching: .any)["ringCard.lines"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["ringCard.done"].exists)
         tap(app, "ringCard.editStart")
         XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "the sleep's editor, where the start can change")
         app.buttons["Cancel"].firstMatch.tap()
@@ -1938,10 +1953,10 @@ final class LullUITests: XCTestCase {
         app.buttons["Cancel"].firstMatch.tap(); sleep(1)
         tap(app, "ring.planned"); sleep(1)
         shot(app, "ring-4-planned-nap-card")
-        tap(app, "ringCard.done"); sleep(1)
+        app.descendants(matching: .any)["card.planned"].firstMatch.swipeDown(); sleep(1)
         tap(app, "ring.bedtime"); sleep(1)
         shot(app, "ring-5-bedtime-card")
-        tap(app, "ringCard.done"); sleep(1)
+        app.descendants(matching: .any)["card.planned"].firstMatch.swipeDown(); sleep(1)
         tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(2)
         tap(app, "ring.sleepNow"); sleep(1)
         shot(app, "ring-6-current-nap-card")

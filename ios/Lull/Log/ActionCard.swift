@@ -12,10 +12,17 @@ struct ActionCard<Content: View>: View {
     let title: String
     var titleID = "card.title"
     var hint: String? = nil
-    let actionTitle: String
+    /// The one full-width main action; nil for a card with none (a planned nap: its link is in the content).
+    let actionTitle: String?
     var actionTint: Color = Theme.lavender
     let actionID: String
     var actionEnabled = true
+    /// VoiceOver's name for the action when it says more than its title ("Log this bottle now" for "Log it").
+    var actionLabel: String? = nil
+    /// False in a popover on the iPad: the content at its own height, no scroll view, so the popover sizes to it.
+    var scrolls = true
+    /// A popover's width on the iPad; nil fills the sheet.
+    var width: CGFloat? = nil
     /// Opened from a menu (Feeding from the + Log menu): a "Log" link back to it, above the eyebrow.
     var back: (() -> Void)? = nil
     let onAction: () -> Void
@@ -28,7 +35,8 @@ struct ActionCard<Content: View>: View {
     @State private var bottomInset: CGFloat = 0
     /// The card's height: its parts, their gaps (8 + 8), the content's 4 pt and the scroll view's 2 pt of padding, the card's padding
     /// (18 above for the handle, 12 below) and the bottom safe area the sheet runs into.
-    private var fittedHeight: CGFloat { 18 + headerHeight + 8 + contentHeight + 4 + 2 + 8 + actionHeight + 12 + bottomInset }
+    private var fittedHeight: CGFloat { 18 + headerHeight + 8 + contentHeight + 4 + 2 + (actionTitle == nil ? 0 : 8 + actionHeight) + 12 + bottomInset }
+    private var measured: Bool { contentHeight > 0 && (actionTitle == nil || actionHeight > 0) }
 
     /// "ASLEEP · 2:10": the card's name and the time it will log, on the phone's clock.
     static func eyebrow(_ name: String, _ time: Date, calendar: Calendar) -> String {
@@ -52,25 +60,33 @@ struct ActionCard<Content: View>: View {
                 if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-            ScrollView {
-                content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            if scrolls {
+                ScrollView {
+                    content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .padding(.bottom, 2)
+            } else {
+                content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-            .padding(.bottom, 2)
             // one full-width main action; a long label ("Back asleep · 1:26 AM") stays on one line
-            Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
-                .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled).opacity(actionEnabled ? 1 : 0.5)
-                .accessibilityIdentifier(actionID)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }
+            if let actionTitle {
+                Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
+                    .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled).opacity(actionEnabled ? 1 : 0.5)
+                    .accessibilityLabel(actionLabel ?? actionTitle)
+                    .accessibilityIdentifier(actionID)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }
+            }
         }
         .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+        .frame(width: width)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         .background(Backdrop())
         .presentationDragIndicator(.visible)
         // as tall as the content once it is measured (a medium sheet until then); taller content scrolls inside, up to the full height
-        .presentationDetents(contentHeight > 0 && actionHeight > 0 ? [.height(fittedHeight)] : [.medium])
+        .presentationDetents(measured ? [.height(fittedHeight)] : [.medium])
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card.\(kind)")
     }

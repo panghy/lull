@@ -31,7 +31,8 @@ struct HomeView: View {
     /// The page's safe area and the ring's box, in the window: where a ring popup has room (RingPopover.placement).
     @State private var pageFrame: CGRect = .zero
     @State private var ringBoxFrame: CGRect = .zero
-    @State private var placements = PopupPlacements()
+    /// Where the open ring popup goes (under or over its target), or nil for the card: worked out when it is opened, with it (presentRing).
+    @State private var ringPlacement: RingPopover.Placement?
     /// An entry of the Today timeline opened (a form sheet).
     @State private var timelineSheet: RingSheet?
     /// What to do once the ring's sheet has gone (another sheet, or Chat, cannot open over it).
@@ -103,21 +104,9 @@ struct HomeView: View {
                     .padding(.horizontal, 20).padding(.top, 56).transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        // the card: the system's own sheet with the card's content and detents, on the iPhone and, where a popover does not fit, on the iPad
         .sheet(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? nil : $0 } }, set: { ringSheet = $0 }),
-               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in
-            if RingPopover.usesPopover(mode) {
-                // an iPad popup with no room as a popover: the card, a form sheet with the popovers' dark backing; one that sizes itself (a
-                // nap, a group, a predicted feed, a stir) as tall as its content, the editors at the form's size
-                switch s {
-                case .pastNap, .entries, .predicted, .stir:
-                    ringSheetContent(s).presentationSizing(.form.fitted(horizontal: false, vertical: true)).presentationBackground(PadPopover.background)
-                default:
-                    ringSheetContent(s).formSheet().presentationBackground(PadPopover.background)
-                }
-            } else {
-                ringSheetContent(s)
-            }
-        }
+               onDismiss: { let next = afterRingSheet; afterRingSheet = nil; next?() }) { s in ringSheetContent(s) }
         .sheet(item: $timelineSheet) { s in
             if case .entries(let ids) = s {
                 // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
@@ -126,7 +115,8 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func ringSheetContent(_ s: RingSheet) -> some View {
+    /// `inPopover`: shown in a popover on the iPad (a ring card then has its own width and height).
+    @ViewBuilder private func ringSheetContent(_ s: RingSheet, inPopover: Bool = false) -> some View {
         switch s {
         case .edit(let e): EventEditor(store: store, event: e)
         case .entries(let ids):
@@ -137,39 +127,35 @@ struct HomeView: View {
                                                           account: store.familyAccount()),
                                      palette: store.home.isNight ? .night : .day,
                                      onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
-                                     onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { ringSheet = .edit(e) } } },
+                                     onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { presentRing(.edit(e)) } } },
                                      onClose: { ringSheet = nil })
             } else {
                 RingEntriesPopover(store: store, ids: ids, width: 320, palette: store.home.isNight ? .night : .day,
                                    onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }) { e in
-                    closeRingSheet { ringSheet = .edit(e) }
+                    closeRingSheet { presentRing(.edit(e)) }
                 }
             }
         case .predicted(let p):
-            PredictedFeedPopover(card: PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar),
-                                 width: RingPopover.usesPopover(mode) ? 440 : 340,
-                                 onLog: {
-                                     // a bottle is logged at once (with Undo) and its editor opens; a breast feed opens the feed sheet
-                                     if let e = store.logPredicted(p) { closeRingSheet { ringSheet = .edit(e) } } else { closeRingSheet { openFeed() } }
-                                 },
-                                 onClose: { ringSheet = nil })
+            RingCardView(content: .predicted(PredictedFeedCard(prediction: p, now: store.now, suggestedSide: store.suggestedSide, calendar: store.calendar), onLog: {
+                // a bottle is logged at once (with Undo) and its editor opens; a breast feed opens the feed sheet
+                if let e = store.logPredicted(p) { closeRingSheet { presentRing(.edit(e)) } } else { closeRingSheet { openFeed() } }
+            }), inPopover: inPopover)
         case .pastNap(let n):
             PadNapPopover(nap: n,
-                          onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
+                          onEdit: { if let e = store.events.first(where: { $0.id == n.sleepID }) { closeRingSheet { presentRing(.edit(e)) } } },
                           onAsk: { text in closeRingSheet { openChat(text) } },
                           onClose: { ringSheet = nil })
         case .decision(let e): DecisionDetailView(store: store, event: e)
         case .stir(let c):
-            StirPopover(card: c, width: RingPopover.usesPopover(mode) ? 380 : 320,
-                        onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { closeRingSheet { ringSheet = .edit(e) } } },
-                        onBackAsleep: { closeRingSheet { nightCard = .backAsleep } })
+            RingCardView(content: .stir(c, onEdit: { if let e = store.events.first(where: { $0.id == c.stirID }) { closeRingSheet { presentRing(.edit(e)) } } },
+                                        onBackAsleep: { closeRingSheet { nightCard = .backAsleep } }), inPopover: inPopover)
         case .current(let c):
-            RingSleepCardSheet(content: .current(c), sleepLocked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
-                               onWakeUp: { closeRingSheet(then: openAwake) },
-                               onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { ringSheet = .edit(e) } } },
-                               onAsk: { text in closeRingSheet { openChat(text) } })
+            RingCardView(content: .current(c, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick),
+                                           onWake: { closeRingSheet(then: openAwake) },
+                                           onEditStart: { if let e = store.events.first(where: { $0.id == c.sleepID }) { closeRingSheet { presentRing(.edit(e)) } } },
+                                           onAsk: { text in closeRingSheet { openChat(text) } }), inPopover: inPopover)
         case .planned(let c):
-            RingSleepCardSheet(content: .planned(c), onAsk: { text in closeRingSheet { openChat(text) } })
+            RingCardView(content: .planned(c, onAsk: { text in closeRingSheet { openChat(text) } }), inPopover: inPopover)
         }
     }
 
@@ -182,6 +168,13 @@ struct HomeView: View {
     }
 
     private func closeRingSheet(then next: @escaping () -> Void) { afterRingSheet = next; ringSheet = nil }
+
+    /// Opens a ring popup: where it goes is worked out now, from its ideal size and the room around the tapped target, and kept with it
+    /// (not in a view update, and measured afresh each time, so new content or a new text size is accounted for).
+    private func presentRing(_ s: RingSheet) {
+        ringPlacement = placement(s)
+        ringSheet = s
+    }
     /// A group with a stir he can still settle from offers Back asleep.
     private func groupOffersBackAsleep(_ es: [EventDTO]) -> Bool {
         es.contains { $0.type == EventKind.stir && (StirCard(stir: $0, events: store.events, now: store.now, calendar: store.calendar)?.offersBackAsleep ?? false) }
@@ -189,28 +182,23 @@ struct HomeView: View {
 
     /// A ring popup is a popover where it presents as one and, on the iPad, where its ideal size fits under or over the tapped target; else
     /// the card.
-    private func asPopover(_ s: RingSheet) -> Bool { RingPopover.presentsAsPopover(s, mode: mode) && placement(s) != nil }
+    private func asPopover(_ s: RingSheet) -> Bool { RingPopover.presentsAsPopover(s, mode: mode) && ringPlacement != nil }
 
     /// Under or over the target, or nil for the card: from the popup's ideal size and the room in the window. The iPhone's small popovers
     /// (a group, a predicted feed, a stir) keep their place.
     private func placement(_ s: RingSheet) -> RingPopover.Placement? {
         guard RingPopover.usesPopover(mode) else { return .below }
         let anchor = ringAnchor.offsetBy(dx: ringBoxFrame.minX, dy: ringBoxFrame.minY)
-        let key = "\(s.id)|\(anchor)|\(pageFrame)"
-        if let hit = placements.cached(key) { return hit }
-        let p = RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame)
-        placements.store(key, p)
-        return p
+        return RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame)
     }
 
-    /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700; the sleep cards (a navigation
-    /// stack, which has no ideal height) at 480 × 460; the rest measured.
+    /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700; the rest measured.
     private func idealPopupSize(_ s: RingSheet) -> CGSize {
         switch s {
         case .edit, .decision: return CGSize(width: PadPopover.width(.editor), height: Self.editorMinHeight)
-        case .current, .planned: return CGSize(width: PadPopover.width(.card), height: 460)
-        case .pastNap, .entries, .predicted, .stir:
-            let host = UIHostingController(rootView: ringSheetContent(s).environment(\.layoutMode, mode))
+        case .pastNap, .entries, .predicted, .stir, .current, .planned:
+            let host = UIHostingController(rootView: ringSheetContent(s, inPopover: true).environment(\.layoutMode, mode)
+                .environment(\.dynamicTypeSize, dynamicTypeSize))
             return host.sizeThatFits(in: CGSize(width: max(pageFrame.width, 1), height: .greatestFiniteMagnitude))
         }
     }
@@ -218,8 +206,7 @@ struct HomeView: View {
     static func popoverWidth(_ s: RingSheet) -> CGFloat? {
         switch s {
         case .edit, .decision: PadPopover.width(.editor)
-        case .current, .planned: PadPopover.width(.card)
-        case .pastNap, .entries, .predicted, .stir: nil   // they size themselves
+        case .pastNap, .entries, .predicted, .stir, .current, .planned: nil   // they size themselves
         }
     }
     /// A form (the editor) needs room for its fields; the cards and lists are as tall as their content.
@@ -234,20 +221,20 @@ struct HomeView: View {
         case .sleep(let id, false) where RingPopover.usesPopover(mode):
             // the iPad: the nap in full, from where Edit nap opens its editor
             if let e = store.events.first(where: { $0.id == id }) {
-                if let d = PadNapDetail(sleep: e, events: store.events, plan: store.plan, isNight: store.home.isNight, calendar: store.calendar) { ringSheet = .pastNap(d) }
-                else { ringSheet = .edit(e) }
+                if let d = PadNapDetail(sleep: e, events: store.events, plan: store.plan, isNight: store.home.isNight, calendar: store.calendar) { presentRing(.pastNap(d)) }
+                else { presentRing(.edit(e)) }
             }
-        case .entry(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { ringSheet = .edit(e) }
-        case .entries(let ids): ringSheet = .entries(ids)
+        case .entry(let id), .sleep(let id, false): if let e = store.events.first(where: { $0.id == id }) { presentRing(.edit(e)) }
+        case .entries(let ids): presentRing(.entries(ids))
         case .sleep(_, true):
-            if let c = CurrentSleepCard(home: store.home, plan: store.plan, now: store.now, calendar: store.calendar) { ringSheet = .current(c) }
+            if let c = CurrentSleepCard(home: store.home, plan: store.plan, now: store.now, calendar: store.calendar) { presentRing(.current(c)) }
         case .planned(let rowID):
-            if let row = store.plan?.rows.first(where: { $0.id == rowID }), let c = PlannedSleepCard(row: row, calendar: store.calendar) { ringSheet = .planned(c) }
+            if let row = store.plan?.rows.first(where: { $0.id == rowID }), let c = PlannedSleepCard(row: row, calendar: store.calendar) { presentRing(.planned(c)) }
         case .predicted(let rowID):
-            if let p = store.feedPredictions.first(where: { $0.id == rowID }) { ringSheet = .predicted(p) }
+            if let p = store.feedPredictions.first(where: { $0.id == rowID }) { presentRing(.predicted(p)) }
         case .stir(let id):
             if let e = store.events.first(where: { $0.id == id }), let c = StirCard(stir: e, events: store.events, now: store.now, calendar: store.calendar) {
-                ringSheet = .stir(c)
+                presentRing(.stir(c))
             }
         }
     }
@@ -284,9 +271,9 @@ struct HomeView: View {
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
         .popover(item: Binding(get: { ringSheet.flatMap { asPopover($0) ? $0 : nil } }, set: { ringSheet = $0 }),
-                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringSheet.flatMap(placement)?.arrowEdge ?? .top) { s in
+                 attachmentAnchor: .rect(.rect(ringAnchor)), arrowEdge: ringPlacement?.arrowEdge ?? .top) { s in
             Group {
-                // the lists and cards that stay popovers on the iPhone too: a group's entries, a predicted feed
+                // the one popover on the iPhone too: a group's entries
                 if RingPopover.presentsAsPopover(s, mode: .compact) {
                     // a group's list stays a popover at the marker even on the iPhone (Liquid Glass), sized to its rows
                     // on the iPhone the system's glass; on the iPad the darker backing of its larger popovers
@@ -297,7 +284,7 @@ struct HomeView: View {
                     }
                 } else {
                     // the iPad's sizes: an editor 440 wide, a card 480, the nap and the group their own; as tall as the content
-                    ringSheetContent(s).frame(width: Self.popoverWidth(s)).frame(minHeight: Self.popoverMinHeight(s)).presentationCompactAdaptation(.sheet)
+                    ringSheetContent(s, inPopover: true).frame(width: Self.popoverWidth(s)).frame(minHeight: Self.popoverMinHeight(s)).presentationCompactAdaptation(.sheet)
                         // a dark glass, as in the mock: the ring's big centre text must not show through the rows
                         .presentationBackground(PadPopover.background)
                 }
@@ -893,10 +880,3 @@ final class PagerSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
-/// The last popup placement worked out, by popup, target and window: measuring a popup's content is not repeated on every render.
-final class PopupPlacements {
-    private var key: String?
-    private var value: RingPopover.Placement?
-    func cached(_ k: String) -> RingPopover.Placement?? { k == key ? .some(value) : nil }
-    func store(_ k: String, _ v: RingPopover.Placement?) { key = k; value = v }
-}
