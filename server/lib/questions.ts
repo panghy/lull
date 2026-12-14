@@ -29,7 +29,6 @@ export const ONBOARDING_EXPIRES_MIN = 24 * 60;
 export const DREAM_FEED_QUESTION_ID = "dream_feed_preference";
 export const DREAM_FEED_OPTION_OPEN = "Open to it";
 export const DREAM_FEED_OPTION_OFF = "No dream feed";
-export const DREAM_FEED_OPTION_UNSURE = "Not sure yet";
 
 const DREAM_FEED_QUESTION_PATTERN = /\bdream[\s-]*feed\b/i;
 const DIRECT_NEGATION_PATTERN =
@@ -40,7 +39,7 @@ const OFF_SIGNAL_PATTERN =
 
 /**
  * Deterministically maps an answer to the onboarding dream-feed question to `baby.dreamFeed`:
- * `"open"`, `"off"`, or `undefined` (for "Not sure yet", skipped, or unclear/mixed answers).
+ * `"open"`, `"off"`, or `undefined` (for skipped or unclear/mixed answers).
  */
 export function mapDreamFeedAnswer(answer: {
   option?: string | null;

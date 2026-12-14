@@ -766,13 +766,12 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 
 1. `POST /api/onboarding/questions` answers `{ "question": { … } }` with 3 to 6 items; the
    set stays open for 24 hours. Unless `baby.dreamFeed` is already set, it includes a dream-feed
-   question tagged with stable item id `"dream_feed_preference"` (`"Open to it"`, `"No dream feed"`,
-   `"Not sure yet"`). Asking again while it is open returns the same set without a
+   question tagged with stable item id `"dream_feed_preference"` (`"Open to it"`, `"No dream feed"`). Asking again while it is open returns the same set without a
    model call.
 2. `POST /api/questions/:id/answers { "answers": [{ "itemId", "option"?, "text"?, "skipped" }] }`
    answers like a chat turn. Send all items at once or one at a time; items left out stay
-   open. Answering `"dream_feed_preference"` deterministically updates `baby.dreamFeed` (`"open"`,
-   `"off"`, or leaves it `null`, which behaves like `"off"`) in the same transaction and triggers a `babiesChanged` sync push.
+   open. Answering `"dream_feed_preference"` deterministically updates `baby.dreamFeed` (`"open"` or
+   `"off"`; skipping leaves it `null`, which behaves like `"off"`) in the same transaction and triggers a `babiesChanged` sync push.
    Each request is stored in the conversation as a parent turn ("Question -> Answer"),
    so the model also learns the answers of a set that expires unfinished. An answer that
    matches an escalation rule returns the "call your doctor" line in `messages` at once.
