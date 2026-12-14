@@ -70,4 +70,19 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(sent(app, "second").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app), "still focused after the keyboard's Send")
     }
+
+    /// The two seconds of kept focus after a send end at once on a tap on the messages: the keyboard goes away and stays away.
+    @MainActor func testATapOnTheMessagesJustAfterASendPutsTheKeyboardAway() {
+        let app = launch()
+        let field = input(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap(); field.typeText("first")
+        app.buttons["chatSend"].tap()
+        XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 5))
+        XCTAssertTrue(focusSoon(app))
+        app.descendants(matching: .any)["chatScroll"].firstMatch.tap()   // within the two seconds
+        sleep(3)
+        XCTAssertFalse(hasFocus(input(app)), "the tap put the keyboard away, and the hold did not bring it back")
+        XCTAssertEqual(app.keyboards.count, 0)
+    }
 }

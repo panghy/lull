@@ -11,10 +11,12 @@ struct ChatView: View {
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
-    /// A hardware Shift+Return: the next new line is kept, not sent.
-    @State private var newlineAllowed = false
-    /// Until then, just after a send, the field takes the focus back if anything takes it (the return key ending the editing, the reply
-    /// arriving): the keyboard stays up. A tap on the messages or a scroll the parent makes puts it away at once.
+    /// The keyboard's return sends; a hardware Shift+Return lets one new line through (see ChatComposer.ReturnGate).
+    @State private var returnGate = ChatComposer.ReturnGate()
+    /// Until then, just after a send, the field takes the focus back if anything takes it, so the keyboard stays up. It is a guard:
+    /// measured on the iOS 26.5 simulator (Dec 2026), neither the button's tap, nor the keyboard's Send, nor the reply arriving took the
+    /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
+    /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
     @State private var keepFocusUntil = Date.distantPast
     @State private var atBottom = true
 
@@ -68,7 +70,13 @@ struct ChatView: View {
                 }
                 .onChange(of: tabActive) { _, active in if active { scrollToNewest(proxy, animated: false) } }
                 .onChange(of: focused) { _, f in
-                    if f { scrollToNewest(proxy) } else if Date() < keepFocusUntil { DispatchQueue.main.async { focused = true } }
+                    if f { scrollToNewest(proxy) } else if Date() < keepFocusUntil {
+                        DispatchQueue.main.async {
+                            // another field (a question card's "Or type") took the keyboard: leave it there
+                            if FirstResponder.current is UITextInput { keepFocusUntil = .distantPast; return }
+                            if Date() < keepFocusUntil { focused = true }
+                        }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in scrollToNewest(proxy) }
             }
@@ -83,7 +91,11 @@ struct ChatView: View {
             input = d; store.chatDraft = nil; focused = true
         }
         // the page stays alive between visits: showing it again pulls the thread again (it may have failed, or another phone wrote)
-        .onChange(of: tabActive) { _, active in if active { Task { await store.refreshChat() } } }
+        .onChange(of: tabActive) { _, active in
+            if active { Task { await store.refreshChat() } } else { keepFocusUntil = .distantPast; focused = false }
+        }
+        // the hold after a send ends with the page: it must not bring the keyboard back on another tab or over another sheet
+        .onDisappear { keepFocusUntil = .distantPast }
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
@@ -103,7 +115,7 @@ struct ChatView: View {
             Text("Ask Lull").font(Theme.display(26, weight: .semibold)).foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if !inTab { Button("Done") { dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
+            if !inTab { Button("Done") { keepFocusUntil = .distantPast; dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
         HStack(spacing: 10) {
@@ -198,14 +210,19 @@ struct ChatView: View {
                         .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
                         .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send)
                         // a hardware keyboard: Return sends, Shift+Return lets the line through
+                        // (an input method composing: Return confirms its text and is left to the text view)
+                        // Not proven in a UI test: XCUITest's Return (typeKey) never reaches the app on the simulator, so the rules are
+                        // unit-tested (ChatComposerTests). If this does not fire on a device, Return types a new line and onChange sends it.
                         .onKeyPress(.return, phases: .down) { press in
-                            if press.modifiers.contains(.shift) { newlineAllowed = true; return .ignored }
-                            send(); return .handled
+                            switch ChatComposer.hardwareReturn(shift: press.modifiers.contains(.shift), composing: ChatComposer.composing(FirstResponder.textInput)) {
+                            case .send: send(); return .handled
+                            case .newLine: returnGate.allowNewline(); return .ignored
+                            case .passThrough: return .ignored
+                            }
                         }
                         // the on-screen keyboard's return (Send) arrives as a typed new line: it sends instead
                         .onChange(of: input) { old, new in
-                            if newlineAllowed { newlineAllowed = false; return }
-                            if let text = ChatComposer.returnPressed(old: old, new: new) { input = text; send() }
+                            if let text = returnGate.change(old: old, new: new) { input = text; send() }
                         }
                 }
                 .padding(.leading, 18).padding(.trailing, 6).frame(minHeight: Self.fieldHeight)
@@ -229,8 +246,7 @@ struct ChatView: View {
     private func send() {
         guard canSend else { return }
         let t = input; input = ""
-        // the button's tap, the return key ending the field's editing or the reply arriving can take the focus: it comes back for
-        // the next two seconds (see keepFocusUntil), so the keyboard stays up
+        // if anything takes the focus in the next two seconds, it comes back (see keepFocusUntil), so the keyboard stays up
         keepFocusUntil = Date().addingTimeInterval(2)
         focused = true
         Task { await store.send(t) }
@@ -239,19 +255,64 @@ struct ChatView: View {
 
 /// The composer's rules, apart from the view.
 enum ChatComposer {
-    /// The on-screen keyboard's return (shown as Send) in a multi-line field types a new line: when that one new line is the only
-    /// change, it was a send. Returns the text without it; nil for any other change (a letter, a paste, a deletion).
+    /// The on-screen keyboard's return (shown as Send) in a multi-line field types a new line: when a change adds exactly one new
+    /// line, as the last thing it inserts, it was a send. Return can also apply a pending autocorrection in the same change ("teh"
+    /// becomes "the\n"). Returns the text without that new line; nil for any other change (a letter, a paste of several lines or with
+    /// text after its new line, a deletion).
     static func returnPressed(old: String, new: String) -> String? {
         let o = Array(old), n = Array(new)
-        guard n.count == o.count + 1 else { return nil }
-        var i = 0
-        while i < o.count && o[i] == n[i] { i += 1 }
-        guard n[i] == "\n", Array(n[(i + 1)...]) == Array(o[i...]) else { return nil }
-        return old
+        guard n.filter({ $0 == "\n" }).count == o.filter({ $0 == "\n" }).count + 1 else { return nil }
+        var p = 0
+        while p < o.count && p < n.count && o[p] == n[p] { p += 1 }
+        var q = 0
+        while q < o.count - p && q < n.count - p && o[o.count - 1 - q] == n[n.count - 1 - q] { q += 1 }
+        let inserted = n[p..<(n.count - q)]
+        guard inserted.last == "\n", !inserted.dropLast().contains("\n") else { return nil }
+        var out = n
+        out.remove(at: n.count - q - 1)
+        return String(out)
     }
+
+    /// Decides each change of the field's text: a hardware Shift+Return lets the next change through once (its new line stays).
+    struct ReturnGate {
+        private var newlineAllowed = false
+        mutating func allowNewline() { newlineAllowed = true }
+        /// The text to send, or nil to leave the change alone. The Shift+Return allowance is used by the next change, whatever it is.
+        mutating func change(old: String, new: String) -> String? {
+            if newlineAllowed { newlineAllowed = false; return nil }
+            return ChatComposer.returnPressed(old: old, new: new)
+        }
+    }
+
+    enum HardwareReturn: Equatable { case send, newLine, passThrough }
+    /// A hardware Return sends and Shift+Return adds a line; while an input method is composing (marked text) Return confirms it,
+    /// so the key is left to the text view either way.
+    static func hardwareReturn(shift: Bool, composing: Bool) -> HardwareReturn {
+        if composing { return .passThrough }
+        return shift ? .newLine : .send
+    }
+
+    /// An input method is composing in this text input (marked text, e.g. kana before conversion).
+    @MainActor static func composing(_ input: UITextInput?) -> Bool { input?.markedTextRange != nil }
 
     /// Something to send (not only spaces or new lines), and no reply on its way.
     static func canSend(_ text: String, busy: Bool) -> Bool { !busy && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+/// The text input that has the keyboard now (the field being edited), found through the responder chain.
+@MainActor enum FirstResponder {
+    fileprivate static weak var found: UIResponder?
+    static var current: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.lullCaptureFirstResponder), to: nil, from: nil, for: nil)
+        return found
+    }
+    /// The editing text input, if any.
+    static var textInput: UITextInput? { current as? UITextInput }
+}
+
+extension UIResponder {
+    @objc fileprivate func lullCaptureFirstResponder() { FirstResponder.found = self }
 }
 
 private extension View {
@@ -338,3 +399,4 @@ enum ChatQuestionLayout {
         return q.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) != m.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
