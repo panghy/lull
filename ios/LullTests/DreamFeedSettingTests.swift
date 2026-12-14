@@ -6,6 +6,8 @@ import SwiftData
 @MainActor final class DreamFeedSettingTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Amsterdam")!; return c }()
     var clockNow = Date(timeIntervalSince1970: 1_800_000_000)
+    /// The store's context needs its container alive for the whole test (a container that goes out of scope crashes the next fetch).
+    var containers: [ModelContainer] = []
     let theo = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b1", name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast"], pronoun: "he")
 
     private func json(_ f: BabyFields) throws -> [String: Any] {
@@ -146,6 +148,7 @@ import SwiftData
         let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
         mock.calendar = cal; mock.baby = theo
         let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
         let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal)
         await store.refresh()
