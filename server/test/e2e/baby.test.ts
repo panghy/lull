@@ -29,6 +29,7 @@ describe("PATCH /api/baby", () => {
         birthDate: "2026-09-01",
         dueDate: "2026-09-10",
         feedingTypes: ["breast", "formula"],
+        dreamFeed: null,
         colorIndex: 0,
       },
     });
@@ -55,8 +56,45 @@ describe("PATCH /api/baby", () => {
       birthDate: "2026-09-01",
       dueDate: null,
       feedingTypes: ["solids", "breast"],
+      dreamFeed: null,
       colorIndex: 0,
     });
+  });
+
+  it("sets and clears dreamFeed on PATCH /api/baby and exposes it on GET /api/baby, sync, and GET /api/babies", async () => {
+    const session = await ctx.signIn();
+    expect(session.baby.dreamFeed).toBeNull();
+
+    const opened = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { dreamFeed: "open" },
+    });
+    expect(opened.status).toBe(200);
+    expect(opened.body.baby.dreamFeed).toBe("open");
+
+    const gotBaby = await request("GET", "/api/baby", { token: session.token });
+    expect(gotBaby.status).toBe(200);
+    expect(gotBaby.body.baby.dreamFeed).toBe("open");
+
+    const sync = await request("GET", "/api/sync", { token: session.token });
+    expect(sync.body.baby.dreamFeed).toBe("open");
+
+    const list = await request("GET", "/api/babies", { token: session.token });
+    expect(list.body.babies[0].dreamFeed).toBe("open");
+
+    const turnedOff = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { dreamFeed: "off" },
+    });
+    expect(turnedOff.status).toBe(200);
+    expect(turnedOff.body.baby.dreamFeed).toBe("off");
+
+    const cleared = await request("PATCH", "/api/baby", {
+      token: session.token,
+      body: { dreamFeed: null },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.baby.dreamFeed).toBeNull();
   });
 
   it("trims the name", async () => {
@@ -91,6 +129,7 @@ describe("PATCH /api/baby", () => {
     ["a birth date after today", { birthDate: "2026-12-10" }],
     ["a birth date that cannot be cleared", { birthDate: null }],
     ["an unknown feeding type", { feedingTypes: ["breast", "air"] }],
+    ["an unknown dreamFeed value", { dreamFeed: "always" }],
     ["an unknown field", { familyId: "abc" }],
     ["no fields", {}],
   ])("answers 400 for %s", async (_name, body) => {

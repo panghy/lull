@@ -2,6 +2,7 @@
  * Server guards on what the model writes (spec 5.4): a wide bounds check on the plan, a safety
  * filter on every text for the parent, and the words that add a "call your doctor" line.
  */
+import type { DreamFeedPreference } from "../db/schema";
 import { EVENT_TYPES, MAX_STIR_DETAILS, STIR_DETAIL_PATTERN } from "../events/validation";
 import {
   babyWords,
@@ -38,6 +39,8 @@ export interface BoundsInput {
   openSleepId: string | null;
   /** How many day sleeps are logged today, finished or in progress. */
   napsLoggedToday: number;
+  /** Parent's dream-feed preference; when "off", dream_feed rows are flagged and dropped on save. */
+  dreamFeed?: DreamFeedPreference | null;
 }
 
 const isSleepRow = (row: PlanRow) => row.kind === "nap" || row.kind === "bedtime";
@@ -173,7 +176,6 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
         });
       }
     }
-    if (row.kind !== "feed") continue;
     const earliest = Date.parse(row.earliest);
     const likely = Date.parse(row.likely);
     const latest = Date.parse(row.latest);
@@ -182,6 +184,21 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
         rowId: row.id,
         problem: `${row.id} times are out of order (need earliest <= likely <= latest).`,
       });
+      continue;
+    }
+    if (row.kind === "dream_feed") {
+      if (input.dreamFeed === "off") {
+        feedProblems.push({
+          rowId: row.id,
+          problem: `${row.id} is a dream_feed, but dream feeds are turned off for this baby; omit dream_feed rows (regular night feeds are still allowed).`,
+        });
+      }
+      if (row.dueNow) {
+        feedProblems.push({
+          rowId: row.id,
+          problem: `${row.id} is a dream_feed and must not set dueNow.`,
+        });
+      }
       continue;
     }
     // dueNow rows retain their first-promotion `likely` to avoid churn across turns, so they are
@@ -484,7 +501,7 @@ const INTERNAL_FIELD_SOURCE =
   "|startAt|endAt|hardLimit|cueFrom|idealDown|mustDownBy|canWakeFrom|shouldWakeBy|mustWakeBy" +
   "|stirPoints|takenMl|offeredMl|volumeMl|dueNow|expiresInMin|allowText|statusLine|replanAt" +
   "|eventsLast24h|currentPlan|openDecision|openQuestion|openStir|activeStatuses|feedingTypes" +
-  "|ageReference|birthDate|dueDate|timeZone)";
+  "|dreamFeed|dreamFeedNote|ageReference|birthDate|dueDate|timeZone)";
 const INTERNAL_FIELD_TEST = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`);
 const INTERNAL_FIELD_VALUE = new RegExp(
   `\\b${INTERNAL_FIELD_SOURCE}\\s*[:=]\\s*[^\\s,.;)!?]+`,

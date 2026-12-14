@@ -16,8 +16,9 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
 | `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`). |
 | `POST /api/babies` | Adds a baby to the family (idempotent on optional client `id`; up to 8 atomically, `409 baby_limit`). `201` (or `200` on retry). |
-| `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date and feeding types (`404 baby_not_found`). |
+| `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date, feeding types and `dreamFeed` preference (`404 baby_not_found`). |
 | `DELETE /api/babies/:id` | Hard-deletes a baby and cascades their data (keeps `llm_call` rows; idempotent `204`; refuses the last baby with `409 last_baby`). `204`. |
+| `GET /api/baby` | Returns `{ baby }` for `X-Lull-Baby` (or the family's oldest baby without the header). |
 | `PATCH /api/baby` | Alias for `PATCH /api/babies/:id` targeting `X-Lull-Baby` (or the family's oldest baby at 1 baby; `409 app_update_required` without the header at 2+ babies). |
 | `POST /api/events` | Pushes events. Safe to repeat. |
 | `PATCH /api/events/:id` | Edits one event. |
@@ -106,7 +107,7 @@ Only `identityToken` is required.
   "family": { "id": "…", "timeZone": "Europe/Amsterdam", "model": null, "reasoningLevel": "medium", "hasOpenRouterKey": false },
   "member": { "id": "…", "displayName": "Sam", "role": "owner" },
   "device": { "id": "…", "platform": "iphone", "appBuild": "1.0 (42)", "toolManifest": ["update_plan@1"], "apnsToken": "…", "apnsEnvironment": "production" },
-  "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [], "colorIndex": 0 }
+  "baby": { "id": "…", "name": null, "pronoun": null, "birthDate": null, "dueDate": null, "feedingTypes": [], "dreamFeed": null, "colorIndex": 0 }
 }
 ```
 
@@ -142,15 +143,16 @@ questions, chat thread and nudges.
 - `GET /api/babies` returns `{ "babies": [ … ] }` ordered by `createdAt ASC, id ASC`. Each baby carries a read-only `colorIndex` (`0`–`7`), assigned at creation as the lowest slot not used by the family's other babies and never changed afterwards so removing a baby does not shift the remaining babies' colours.
 - `POST /api/babies` accepts an optional client-generated `id` (UUID) plus any of `name`,
   `pronoun` (`"he"`, `"she"`, `"they"` or `null`), `birthDate` (`YYYY-MM-DD`), `dueDate`
-  (`YYYY-MM-DD` or `null`) and `feedingTypes` (`breast`, `formula`, `solids`). Creating a new
+  (`YYYY-MM-DD` or `null`), `feedingTypes` (`breast`, `formula`, `solids`) and `dreamFeed`
+  (`"open"`, `"off"`, or `null`). Creating a new
   baby returns `201 { "baby": … }`. Retrying with the same `id` in the same family returns
   `200 { "baby": … }` with the stored baby unchanged without creating a duplicate (a foreign
   `id` returns `409 id_in_use`). The 8-baby cap (`409 baby_limit`) is enforced atomically under
   a family row lock.
 - `PATCH /api/babies/:id` takes at least one of the profile fields and returns `{ "baby": … }`
   (`404 baby_not_found` if unknown or in another family). A field that is not sent stays as it
-  is. `PATCH /api/baby` does the same for the baby named by `X-Lull-Baby` (or the oldest baby
-  while the family has 1 baby).
+  is. `GET /api/baby` returns `{ "baby": … }` and `PATCH /api/baby` updates the baby named by
+  `X-Lull-Baby` (or the oldest baby while the family has 1 baby).
 - `DELETE /api/babies/:id` answers `204` and cannot be undone: it cancels any pending QStash
   nudges for that baby and deletes the baby row, cascading its `event`, `profile_fact`, `plan`,
   `planner_state`, `question`, `chat_message` and `nudge` rows. `llm_call` rows are **kept**
@@ -536,7 +538,7 @@ and inside a chat turn.
 |---|---|
 | `plan` | The plan in force. Absent until the first plan exists. |
 | `plan.status` | `fresh`: from the model. `shifted`: the model could not be reached, and the last plan was moved by the difference the new event made (the app keeps its planning light on and retries, with no message). `flagged`: the model's plan is outside the wide bounds even after one retry; `plan.note` says why. |
-| `plan.rows[]` | `kind` is `nap`, `bedtime`, `dream_feed` or `feed` (up to 24 rows). `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`, `feed-1`, `feed-n1`). `feed` rows are optional predicted milk feeds (never solids/meals), never carry a sleep `gradient` or `sleepEventId`, are never placed strictly inside a planned nap, and never schedule server APNs nudges. Every other field of a row is optional. |
+| `plan.rows[]` | `kind` is `nap`, `bedtime`, `dream_feed` or `feed` (up to 24 rows). `earliest`, `likely`, `latest` are the range in which the sleep (or feed) starts (times as text). For the sleep in progress they stay as they were planned, whatever the model sends; a sleep that had no row gets the time he fell asleep in all three. Row ids stay the same across re-plans (`nap-2`, `bedtime`, `dream-feed`, `feed-1`, `feed-n1`). `feed` rows are optional predicted milk feeds (never solids/meals), never carry a sleep `gradient` or `sleepEventId`, are never placed strictly inside a planned nap, and never schedule server APNs nudges. `dream_feed` rows are allowed inside night sleep, never carry `dueNow`, and respect `baby.dreamFeed` (`"open"` allows one when helpful, `"off"` forbids and drops `dream_feed` rows while still allowing regular night `feed` rows, `null` uses history/profile). Every other field of a row is optional. |
 | `rows[].hardLimit` | A time as text, only when a real limit exists. |
 | `rows[].method` | `"bottle"` or `"breast"`, optional on a `feed` row (omitted when mixed/unclear or on sleeps). |
 | `rows[].dueNow` | `true` on an overdue `feed` row whose predicted time passed with nothing logged yet (`likely` pinned at `now`, `latest >= now`), so the app shows "Feed now" across re-plans until a feed is logged or the planner omits it. Omitted otherwise. |
@@ -763,11 +765,15 @@ keeps context across the day. When more than 50 turns wait, one extra call (purp
 ### Questions
 
 1. `POST /api/onboarding/questions` answers `{ "question": { … } }` with 3 to 6 items; the
-   set stays open for 24 hours. Asking again while it is open returns the same set without a
+   set stays open for 24 hours. Unless `baby.dreamFeed` is already set, it includes a dream-feed
+   question tagged with stable item id `"dream_feed_preference"` (`"Open to it"`, `"No dream feed"`,
+   `"Not sure yet"`). Asking again while it is open returns the same set without a
    model call.
 2. `POST /api/questions/:id/answers { "answers": [{ "itemId", "option"?, "text"?, "skipped" }] }`
    answers like a chat turn. Send all items at once or one at a time; items left out stay
-   open. Each request is stored in the conversation as a parent turn ("Question -> Answer"),
+   open. Answering `"dream_feed_preference"` deterministically updates `baby.dreamFeed` (`"open"`,
+   `"off"`, or leaves it unset) in the same transaction and triggers a `babiesChanged` sync push.
+   Each request is stored in the conversation as a parent turn ("Question -> Answer"),
    so the model also learns the answers of a set that expires unfinished. An answer that
    matches an escalation rule returns the "call your doctor" line in `messages` at once.
    When every item is answered or skipped and at least one was answered, the model gets

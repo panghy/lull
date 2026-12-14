@@ -19,6 +19,7 @@ import {
   decisionPhrase,
   doctorLine,
   findInternalLeak,
+  inspectBounds,
   isSafeReplacement,
   needsDoctor,
   safeReplacement,
@@ -780,6 +781,86 @@ describe("checkBounds for feed predictions", () => {
         ]),
       ),
     ).toEqual([]);
+  });
+
+  it("accepts a dream_feed inside planned or in-progress night sleep, and flags bad order or dueNow on dream_feed", () => {
+    const plannedNight: PlanRow = {
+      id: "bedtime",
+      kind: "bedtime",
+      earliest: iso("19:15"),
+      likely: iso("19:30"),
+      latest: iso("19:45"),
+      why: "Bedtime.",
+      gradient: { idealDown: iso("19:30"), canWakeFrom: iso("06:30", 9), ladder: [] },
+    };
+    const dreamFeed: PlanRow = {
+      id: "dream-feed",
+      kind: "dream_feed",
+      earliest: iso("22:15"),
+      likely: iso("22:30"),
+      latest: iso("22:45"),
+      method: "bottle",
+      volumeMl: { min: 110, max: 130 },
+      why: "Usual dream feed before parents go to bed.",
+    };
+
+    const eveningBase = (rows: PlanRow[]) => ({
+      ...base(rows),
+      now: new Date(iso("18:00")),
+      lastWakeAt: new Date(iso("17:45")),
+      napsLoggedToday: 3,
+    });
+
+    // Planned night + dream_feed during the night sleep (22:30) is accepted.
+    expect(checkBounds(eveningBase([plannedNight, dreamFeed]))).toEqual([]);
+
+    // In-progress night sleep (sleepEventId === openSleepId) + dream_feed inside it is accepted.
+    const openNight: PlanRow = { ...plannedNight, sleepEventId: "night-open" };
+    expect(
+      checkBounds({
+        ...base([openNight, dreamFeed]),
+        now: new Date(iso("21:00")),
+        lastWakeAt: null,
+        openSleepId: "night-open",
+        napsLoggedToday: 3,
+      }),
+    ).toEqual([]);
+
+    // Out-of-order times or dueNow on dream_feed are flagged as feed problems.
+    expect(
+      inspectBounds(
+        eveningBase([
+          plannedNight,
+          { ...dreamFeed, earliest: iso("22:45"), likely: iso("22:30"), latest: iso("22:50") },
+        ]),
+      ).feedProblems,
+    ).toEqual([{ rowId: "dream-feed", problem: expect.stringMatching(/order/i) }]);
+
+    expect(
+      inspectBounds(
+        eveningBase([plannedNight, { ...dreamFeed, dueNow: true }]),
+      ).feedProblems,
+    ).toEqual([{ rowId: "dream-feed", problem: expect.stringMatching(/dueNow/i) }]);
+
+    // When baby.dreamFeed is "off", dream_feed rows are flagged as feedProblems so they are
+    // dropped on save, while regular night feed rows remain allowed.
+    const nightFeed = feed("feed-n1", iso("02:15", 9), iso("02:30", 9), iso("03:00", 9));
+    expect(
+      inspectBounds({
+        ...eveningBase([plannedNight, dreamFeed, nightFeed]),
+        dreamFeed: "off",
+      }),
+    ).toEqual({
+      sleepProblems: [],
+      feedProblems: [{ rowId: "dream-feed", problem: expect.stringMatching(/dream feeds? .*off/i) }],
+    });
+    expect(
+      checkBounds({
+        ...eveningBase([plannedNight, nightFeed]),
+        dreamFeed: "off",
+      }),
+    ).toEqual([]);
+    expect(findInternalLeak("Check dreamFeed setting.")).toBe("dreamFeed");
   });
 
   it("flags feed rows outside the plan horizon, unordered times, bad volumes, or exceeding max rows", () => {

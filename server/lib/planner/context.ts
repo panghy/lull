@@ -7,7 +7,7 @@ import { and, asc, desc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
 
 import { babyNotFound, findBabyById, findFamily } from "../account";
 import type { Db } from "../db/client";
-import { baby, event, family, profileFact } from "../db/schema";
+import { baby, event, family, profileFact, type DreamFeedPreference } from "../db/schema";
 import { openQuestion, questionJson, type QuestionRow } from "../questions";
 import type { EventRow } from "../serialize";
 import { pronounForms } from "../pronoun";
@@ -228,6 +228,18 @@ function unsettledStirFor(events: EventRow[], openSleep: EventRow, now: Date): E
   return closedBySettled ? undefined : lastStir;
 }
 
+/** Plain-English guidance sent to the model for `baby.dreamFeed`. */
+export function dreamFeedContextLine(preference: DreamFeedPreference | null): string {
+  switch (preference) {
+    case "open":
+      return "Parent is open to a dream feed if it helps (optional, not required); explain why in the row's why.";
+    case "off":
+      return "Do not include a dream_feed row; regular night feeds are still allowed if the baby wakes.";
+    default:
+      return "Unset: follow the history-based dream feed rule.";
+  }
+}
+
 /**
  * What the model reads about this baby and this moment, as one JSON document. Age comes
  * first on purpose: the prompt tells the model to plan for the baby of today.
@@ -267,6 +279,8 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
           }
         : {}),
       feedingTypes: context.baby.feedingTypes,
+      dreamFeed: context.baby.dreamFeed,
+      dreamFeedNote: dreamFeedContextLine(context.baby.dreamFeed),
     },
     ageReference: context.reference
       ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }

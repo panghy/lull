@@ -4,11 +4,11 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { and, desc, eq, lte } from "drizzle-orm";
+import { and, desc, eq, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db, Tx } from "./db/client";
-import { question } from "./db/schema";
+import { baby, question, type DreamFeedPreference } from "./db/schema";
 import { HttpError, notFound } from "./http";
 import type { QuestionAnswer, QuestionItem } from "./planner/types";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
@@ -24,6 +24,40 @@ export const ONBOARDING_MIN_QUESTIONS = 3;
 export const ONBOARDING_MAX_QUESTIONS = 6;
 /** An onboarding set waits for the parent for a day. */
 export const ONBOARDING_EXPIRES_MIN = 24 * 60;
+
+/** Stable item id given to the onboarding dream-feed preference question. */
+export const DREAM_FEED_QUESTION_ID = "dream_feed_preference";
+export const DREAM_FEED_OPTION_OPEN = "Open to it";
+export const DREAM_FEED_OPTION_OFF = "No dream feed";
+export const DREAM_FEED_OPTION_UNSURE = "Not sure yet";
+
+const DREAM_FEED_QUESTION_PATTERN = /\bdream[\s-]*feed\b/i;
+const DIRECT_NEGATION_PATTERN =
+  /\b(?:not|no|don'?t|do not|never|prefer not to|rather not)\s+(?:(?:do|have|need|give|try)\s+)?(?:open\b|want\b|(?:a\s+|any\s+)?dream[\s-]*feeds?\b)/;
+const OPEN_SIGNAL_PATTERN = /^(?:open to it|open|yes\b)|\bopen to\b/;
+const OFF_SIGNAL_PATTERN =
+  /^(?:no dream feed|off|no\b)|\b(?:not open|never|prefer not|rather not)\b/;
+
+/**
+ * Deterministically maps an answer to the onboarding dream-feed question to `baby.dreamFeed`:
+ * `"open"`, `"off"`, or `undefined` (for "Not sure yet", skipped, or unclear/mixed answers).
+ */
+export function mapDreamFeedAnswer(answer: {
+  option?: string | null;
+  text?: string | null;
+  skipped?: boolean;
+}): DreamFeedPreference | undefined {
+  if (answer.skipped) return undefined;
+  const raw = (answer.option ?? answer.text ?? "").trim().toLowerCase();
+  if (!raw) return undefined;
+  if (DIRECT_NEGATION_PATTERN.test(raw)) return "off";
+  const hasOpen = OPEN_SIGNAL_PATTERN.test(raw);
+  const hasOff = OFF_SIGNAL_PATTERN.test(raw);
+  if (hasOpen && hasOff) return undefined;
+  if (hasOff) return "off";
+  if (hasOpen) return "open";
+  return undefined;
+}
 
 export function clampExpiry(minutes: number | undefined): number {
   if (minutes === undefined || !Number.isFinite(minutes)) return MAX_EXPIRES_MIN;
@@ -85,12 +119,18 @@ export async function createQuestionSet(
     .update(question)
     .set({ status: "replaced" })
     .where(and(eq(question.babyId, babyId), eq(question.status, "open")));
-  const items: QuestionItem[] = questions.map((item) => ({
-    id: randomUUID(),
-    text: item.text,
-    options: item.options,
-    allowText: item.allowText ?? false,
-  }));
+  let taggedDreamFeed = false;
+  const items: QuestionItem[] = questions.map((item) => {
+    const isDreamFeed =
+      purpose === "onboarding" && !taggedDreamFeed && DREAM_FEED_QUESTION_PATTERN.test(item.text);
+    if (isDreamFeed) taggedDreamFeed = true;
+    return {
+      id: isDreamFeed ? DREAM_FEED_QUESTION_ID : randomUUID(),
+      text: item.text,
+      options: item.options,
+      allowText: item.allowText ?? false,
+    };
+  });
   const [row] = await tx
     .insert(question)
     .values({
@@ -130,6 +170,8 @@ export interface AnswerOutcome {
   anyAnswered: boolean;
   /** The answers of this request, for the conversation: "Question? -> Answer". */
   lines: string[];
+  /** Set when answering the onboarding dream-feed item updated `baby.dreamFeed`. */
+  dreamFeedUpdated?: DreamFeedPreference;
 }
 
 /**
@@ -162,6 +204,7 @@ export async function applyAnswers(
     const items = itemsOf(row);
     const stored = { ...answersOf(row) };
     const lines: string[] = [];
+    let mappedDreamFeed: DreamFeedPreference | undefined;
     for (const answer of answers) {
       const item = items.find((candidate) => candidate.id === answer.itemId);
       if (!item)
@@ -184,8 +227,22 @@ export async function applyAnswers(
       stored[item.id] = skipped
         ? { skipped: true }
         : { ...(option ? { option } : {}), ...(text ? { text } : {}), skipped: false };
+      if (row.purpose === "onboarding" && item.id === DREAM_FEED_QUESTION_ID) {
+        const mapped = mapDreamFeedAnswer({ option, text, skipped });
+        if (mapped !== undefined) mappedDreamFeed = mapped;
+      }
       const said = skipped ? "(no answer)" : [option, text].filter(Boolean).join(" - ");
       lines.push(`${item.text} -> ${said}`);
+    }
+
+    let dreamFeedUpdated: DreamFeedPreference | undefined;
+    if (mappedDreamFeed !== undefined) {
+      const [updatedBaby] = await tx
+        .update(baby)
+        .set({ dreamFeed: mappedDreamFeed })
+        .where(and(eq(baby.id, babyId), isNull(baby.dreamFeed)))
+        .returning({ id: baby.id });
+      if (updatedBaby) dreamFeedUpdated = mappedDreamFeed;
     }
 
     const done = items.every((item) => stored[item.id] !== undefined);
@@ -199,6 +256,7 @@ export async function applyAnswers(
       done,
       anyAnswered: Object.values(stored).some((answer) => !answer.skipped),
       lines,
+      ...(dreamFeedUpdated !== undefined ? { dreamFeedUpdated } : {}),
     };
   });
 }

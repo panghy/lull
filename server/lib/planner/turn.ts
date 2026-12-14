@@ -396,6 +396,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       lastWakeAt: day.lastWakeAt,
       openSleepId: day.openSleep?.id ?? null,
       napsLoggedToday: day.napsToday.length,
+      dreamFeed: context.baby.dreamFeed,
     });
   };
 
