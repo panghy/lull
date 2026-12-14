@@ -415,21 +415,34 @@ struct HomeView: View {
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, 20).frame(width: columnWidth)
             // the pages span the whole width (a swipe works beside the column too); their content is the column
+            // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
+            // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ringPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.ring)
-                    feedPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.feed)
+                    page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
+                    page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
                 }
                 .scrollTargetLayout()
             }
+            .ignoresSafeArea(.container, edges: .horizontal)
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
             .scrollPosition(id: $homePage)
             HomePageDots(page: homePage).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
         // iPad portrait: the buttons scroll with the ring, so the toast floats at the foot of the column
         .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16 + Self.dotsHeight).frame(width: columnWidth) } }
     }
+
+    /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
+    private func page<V: View>(_ content: V, columnWidth: CGFloat?) -> some View {
+        content.frame(width: columnWidth)
+            .padding(.leading, pageInsets.leading).padding(.trailing, pageInsets.trailing)
+            .containerRelativeFrame(.horizontal)
+    }
+    /// The side safe areas the pager runs under, measured on the page's column (which respects them).
+    @State private var pageInsets = EdgeInsets()
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14

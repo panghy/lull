@@ -354,7 +354,7 @@ struct SettingsView: View {
         Form {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, b in block(b) }
         }
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground(.hidden).accessibilityIdentifier("settingsForm")
         // the floating bar is over the end of the list (the stack does not pass its inset on): leave room so the last row scrolls clear of it
         .contentMargins(.bottom, inTab && !mode.usesRail ? 96 : 0, for: .scrollContent)
     }
@@ -405,7 +405,7 @@ struct SettingsView: View {
                         .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
                 } else {
-                    NavigationStack { titled(form(SettingsPart.listBlocks)) }
+                    NavigationStack { titled(form(SettingsPart.listBlocks)) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
                 }
             }
             .background(Backdrop())

@@ -32,6 +32,7 @@ struct LullApp: App {
                     OnboardingView(env: env)
                 } else if env.session.token != nil {
                     RootView(store: env.store) { delete, force in await env.endSession(deleteAccount: delete, force: force) }
+                        .debugWindow()
                 } else {
                     SignInView(env: env)
                 }
@@ -45,5 +46,26 @@ struct LullApp: App {
             .tint(Theme.lavender)
         }
         .onChange(of: scenePhase) { _, p in if p == .active { env.session.reloadIfNeeded() } }
+    }
+}
+
+
+extension View {
+    /// LULL_WINDOW=669x951 (a debug build on the mock server only): the app lays out in a window of that size, centred on the screen, as in a
+    /// resized iPad window. It stands in for the iPhone Duo's displays, which need a simulator runtime this Mac does not have.
+    @ViewBuilder func debugWindow() -> some View {
+        #if DEBUG
+        if AppEnvironment.shared.isMock, let raw = ProcessInfo.processInfo.environment["LULL_WINDOW"] {
+            let parts = raw.split(separator: "x").compactMap { Double($0) }
+            if parts.count == 2 {
+                // LULL_SAFE_LEADING=62: a safe area only on the leading side (a notch or a hinge on one side), to see that nothing peeks
+                self.safeAreaPadding(.leading, Double(ProcessInfo.processInfo.environment["LULL_SAFE_LEADING"] ?? "") ?? 0)
+                    .frame(width: parts[0], height: parts[1]).clipped()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).ignoresSafeArea()
+            } else { self }
+        } else { self }
+        #else
+        self
+        #endif
     }
 }

@@ -93,7 +93,8 @@ struct LogListView: View {
             // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
             .padding(.leading, 1)
         } else {
-            listPane
+            // beside the rail the page's navigation stack must not spread under it (see the split's padding above)
+            listPane.padding(.leading, mode.usesRail ? 1 : 0)
         }
     }
 
