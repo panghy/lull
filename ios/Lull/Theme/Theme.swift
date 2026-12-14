@@ -86,7 +86,33 @@ enum Theme {
     }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
 
-    /// Bundled variable fonts, picked by family and weight. Falls back to the system font if a family is missing.
+    /// The text style a design size belongs to: the size says the role (a caption, a body line, a title), and the style says how it scales.
+    static func textStyle(forSize size: CGFloat) -> UIFont.TextStyle {
+        switch size {
+        case ..<12: .caption2
+        case ..<13: .caption1
+        case ..<15: .footnote
+        case ..<16: .subheadline
+        case ..<17: .callout
+        case ..<20: .body
+        case ..<24: .title2
+        case ..<34: .title1
+        default: .largeTitle
+        }
+    }
+
+    /// The point size a design size has at a text size (what the system would scale its style to).
+    static func scaledSize(_ size: CGFloat, category: UIContentSizeCategory) -> CGFloat {
+        UIFontMetrics(forTextStyle: textStyle(forSize: size)).scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
+    }
+
+    /// The ring (its centre number, labels and badges) and the zone bar grow with the text up to here: they are already sized to the screen.
+    static let ringTypeLimit = DynamicTypeSize.xxxLarge
+
+    /// Rows that sit side by side stack from the accessibility sizes up.
+    static func stacksRows(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
+
+    /// Bundled variable fonts, picked by family and weight, scaling with the text size by the style of the design size.
     private static func font(_ family: String, _ size: CGFloat, _ weight: Font.Weight) -> Font {
         let w: UIFont.Weight = switch weight {
         case .medium: .medium
@@ -97,7 +123,27 @@ enum Theme {
         }
         let d = UIFontDescriptor(fontAttributes: [.family: family, .traits: [UIFontDescriptor.TraitKey.weight: w]])
         let f = UIFont(descriptor: d, size: size)
-        return f.familyName == family ? Font(f) : .system(size: size, weight: weight)
+        guard f.familyName == family else { return .system(size: size, weight: weight) }
+        // A scaling font is a Font.custom relative to a style; the weight is the font's own variable axis, so it is set on the face.
+        return Font.custom(f.fontName, size: size, relativeTo: Font.TextStyle(textStyle(forSize: size))).weight(weight)
+    }
+}
+
+private extension Font.TextStyle {
+    init(_ s: UIFont.TextStyle) {
+        switch s {
+        case .caption2: self = .caption2
+        case .caption1: self = .caption
+        case .footnote: self = .footnote
+        case .subheadline: self = .subheadline
+        case .callout: self = .callout
+        case .body: self = .body
+        case .title3: self = .title3
+        case .title2: self = .title2
+        case .title1: self = .title
+        case .largeTitle: self = .largeTitle
+        default: self = .body
+        }
     }
 }
 
