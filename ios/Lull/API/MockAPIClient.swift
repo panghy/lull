@@ -800,7 +800,9 @@ final class MockAPIClient: APIClient {
             DebugCall(id: "c\(i)", createdAt: clock().addingTimeInterval(-ago[i]), purpose: i % 3 == 0 ? "chat" : "plan",
                       model: model, totalTokens: 2400 + i * 130, costUsd: 0.004 + Double(i) * 0.0007, latencyMs: 3100 + i * 210,
                       outcome: i == 4 ? "repaired" : (i == 1 || i == 5 ? "timeout" : "ok"), tools: ["update_plan", "set_sleep_gradient"],
-                      validation: i == 1 ? "idle_timeout" : (i == 5 ? "total_timeout" : nil))
+                      validation: i == 1 ? "idle_timeout" : (i == 5 ? "total_timeout" : nil),
+                      // the newest calls hit the prompt cache (one also wrote to it); the oldest are from before the server sent it
+                      cachedTokens: i < 4 ? 1800 + i * 100 : nil, cacheWriteTokens: i < 4 ? (i == 2 ? 600 : 0) : nil)
         }
     }
     func signOut() async throws { try gate("signOut"); signedOut = true }

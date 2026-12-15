@@ -2186,7 +2186,8 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5)); XCTAssertTrue(exists(app, "debugLink"))
     }
 
-    /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date) and which kind of timeout timed out.
+    /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date), which kind of timeout timed out, and its
+    /// cached tokens.
     @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
         let app = launch(now: "2026-12-08T14:10")
         tap(app, "tab.settings"); tap(app, "keyRow"); tap(app, "debugLink")
@@ -2195,6 +2196,9 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)
         XCTAssertTrue(app.staticTexts["timeout · idle"].exists)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Yesterday 12:10'")).firstMatch.exists)
+        // the newest call's numbers, with the tokens read from the prompt cache
+        let tokens = app.staticTexts.matching(identifier: "debugCall.tokens").firstMatch
+        XCTAssertTrue(tokens.label.hasPrefix("2,400 tok · 1,800 cached · $0.0040"), tokens.label)
     }
 
     // MARK: Home: pinned header, ring higher, swipe to today's feed

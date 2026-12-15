@@ -482,8 +482,7 @@ struct DebugView: View {
                     Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
                 Text(DebugCallText.time(c.createdAt, now: model.store.now, calendar: model.store.calendar) + " · " + c.model).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
                     .accessibilityIdentifier("debugCall.when")
-                Text([c.totalTokens.map { "\($0) tok" }, c.costUsd.map { String(format: "$%.4f", $0) }, c.latencyMs.map { "\($0) ms" }, c.tools.map { $0.joined(separator: ", ") }]
-                    .compactMap { $0 }.joined(separator: " · ")).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                Text(DebugCallText.tokens(c)).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityIdentifier("debugCall.tokens")
             }.listRowBackground(Theme.card)
         }
         .scrollContentBackground(.hidden).background(Backdrop())
@@ -503,6 +502,16 @@ enum DebugCallText {
         let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
         f.setLocalizedDateFormatFromTemplate("MMMd")
         return "\(f.string(from: d)), \(clock)"
+    }
+
+    /// The row's numbers: "19,785 tok · 16,200 cached · +1,200 cache write · $0.0091 · 6834 ms · tools". The cache parts only when the server
+    /// sends them; a cache write only when there was one.
+    static func tokens(_ c: DebugCall, locale: Locale = .autoupdatingCurrent) -> String {
+        let n = { (v: Int) in v.formatted(.number.locale(locale).grouping(.automatic)) }
+        return [c.totalTokens.map { "\(n($0)) tok" }, c.cachedTokens.map { "\(n($0)) cached" },
+                c.cacheWriteTokens.flatMap { $0 > 0 ? "+\(n($0)) cache write" : nil },
+                c.costUsd.map { String(format: "$%.4f", $0) }, c.latencyMs.map { "\($0) ms" }, c.tools.map { $0.joined(separator: ", ") }]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The outcome; a timeout says which: "timeout · idle" (no token for 20 s) or "timeout · total" (the turn's cap).
