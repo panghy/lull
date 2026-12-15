@@ -134,15 +134,17 @@ struct RingMetrics: Equatable {
 }
 
 /// How the iPhone's Home fits the ring above the pinned section (the zone bar, the status or a decision, the buttons) so its anchor times
-/// are never under the soft edge: the ring keeps its size when there is room; with a tall pinned section (a two-line banner) it shrinks, to
-/// 75% at most; if that is not enough (a short phone), the zone bar scrolls under the ring instead of being pinned.
+/// are never under the soft edge: the ring keeps its size when there is room; with a tall pinned section (a two-line banner, or the zone bar
+/// showing) it shrinks, to 230 pt at most; if that is not enough (large text, a short phone), the zone bar scrolls under the ring instead of
+/// being pinned, and the page scrolls with a hint that there is more below (`HomeScroll`).
 struct HomeFit: Equatable {
     var side: Double
     var zoneBarPinned: Bool
     /// The pinned section has been measured. Until then the ring is not shown, so it never appears at one size and jumps to another.
     var measured = true
 
-    static let minScale = 0.75
+    /// The smallest ring box: below this the ring stops shrinking and the page scrolls instead.
+    static let minSide = 230.0
     /// Above and below the ring box in the page: the pinned header (40) above the pages, the page dots (14) below them, the scroll's top
     /// padding (6) and bottom fade (18), and a little room so the anchor times are fully clear of the fade.
     static let overhead = 86.0
@@ -153,19 +155,52 @@ struct HomeFit: Equatable {
     static let pinnedSpacing = 12.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
-    /// The bar's height for the fit: its room is kept while it is hidden (more than an hour from its event), where the bar goes, between the
-    /// ring and the status box, so the ring keeps one size and the status box stays above the buttons. None on a day with no window (no plan).
-    static func zoneBarHeight(hasWindow: Bool, measured: Double) -> Double { hasWindow ? measured : 0 }
+    /// The bar's height for the fit: its height while it shows (within the hour of its event), none while it is hidden. Its room is not kept:
+    /// the ring is centred in the space there is, and moves up by half the bar's height when the bar comes.
+    static func zoneBarHeight(shown: Bool, measured: Double) -> Double { shown ? measured : 0 }
 
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
         func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * 360 / 340 }
-        let floor = widthSide * minScale
+        let floor = min(widthSide, minSide)
         let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
         let measured = restHeight > 0
         if withBar >= widthSide { return HomeFit(side: widthSide, zoneBarPinned: true, measured: measured) }
         if withBar >= floor { return HomeFit(side: withBar, zoneBarPinned: true, measured: measured) }
         return HomeFit(side: min(widthSide, max(floor, side(pinned: restHeight))), zoneBarPinned: false, measured: measured)
     }
+}
+
+/// The ring page's scroll: how much there is, how much shows, how far it has scrolled. It decides the ring's centring (the gap above it when
+/// everything fits) and the hint that there is more below (a chevron that the first scroll dismisses).
+struct HomeScroll: Equatable {
+    var content = 0.0, visible = 0.0, offset = 0.0
+
+    /// More than fits (a point of slack for rounding).
+    var overflows: Bool { content > visible + 1 }
+    var moreAbove: Bool { offset > 2 }
+    var moreBelow: Bool { overflows && offset + visible < content - 2 }
+    /// The hint: more below, nothing scrolled yet, and not dismissed before.
+    func showsChevron(dismissed: Bool) -> Bool { overflows && !moreAbove && !dismissed }
+    /// A real scroll (not a nudge) dismisses the chevron for good.
+    var dismissesChevron: Bool { offset > 8 }
+
+    /// What Home's body reads from the scroll: the visible height (rounded to the point) and three thresholds, never the raw offset, so an
+    /// ordinary scroll frame does not invalidate Home's body (it changes only when one of these does).
+    struct Signal: Equatable {
+        var visible = 0.0
+        var overflows = false
+        /// Scrolled past a nudge (`moreAbove`).
+        var scrolled = false
+        /// Scrolled far enough to dismiss the chevron for good (`dismissesChevron`).
+        var dismisses = false
+        func showsChevron(dismissed: Bool) -> Bool { overflows && !scrolled && !dismissed }
+    }
+    var signal: Signal { Signal(visible: visible.rounded(), overflows: overflows, scrolled: moreAbove, dismisses: dismissesChevron) }
+
+    /// The gap above content of `content` points in `visible` points when it is centred: half the leftover, none when it does not fit.
+    static func topGap(visible: Double, content: Double) -> Double { max(0, (visible - content) / 2) }
+    /// The least height of the scrolling content: the whole visible area less its own padding, so a centred ring sits in the middle of it.
+    static func minContentHeight(visible: Double, padding: Double) -> Double { max(0, visible - padding) }
 }
 
 /// What the ring's centre says: within 60 minutes of the next event a countdown ("Nap in" 18 min, "Bedtime in" 42 min, "Wake in" 25 min,
