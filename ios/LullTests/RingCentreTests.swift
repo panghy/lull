@@ -140,11 +140,9 @@ import XCTest
         XCTAssertTrue(shows([sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)], now: t(30, 20), plan: p), "its last hour")
     }
 
-    func testTheRingIsTheSameSizeWhetherTheBarShowsOrNot() {
-        // the bar's room is kept while it is hidden (where the bar goes, between the ring and the status box), so the ring never jumps
-        XCTAssertEqual(HomeFit.zoneBarHeight(hasWindow: true, measured: 96), 96, "hidden or shown: the same room")
-        XCTAssertEqual(HomeFit.zoneBarHeight(hasWindow: false, measured: 96), 0, "no window today (no plan): no room for one")
-        let f = HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: HomeFit.zoneBarHeight(hasWindow: true, measured: 96), restHeight: 200)
-        XCTAssertEqual(f, HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: 96, restHeight: 200))
+    func testWithoutTheBarItsRoomIsNotKeptAndTheRingIsCentred() {
+        // the bar's room is no longer kept while it is hidden: the ring is centred in the space between the chip and the status box
+        XCTAssertEqual(HomeFit.zoneBarHeight(shown: true, measured: 96), 96)
+        XCTAssertEqual(HomeFit.zoneBarHeight(shown: false, measured: 96), 0, "hidden (or no window today): no room kept")
     }
 }

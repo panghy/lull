@@ -845,7 +845,7 @@ import UserNotifications
         let f = HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: 96, restHeight: 200)
         XCTAssertTrue(f.zoneBarPinned)
         XCTAssertLessThan(f.side, 350)
-        XCTAssertGreaterThanOrEqual(f.side, 350 * HomeFit.minScale)
+        XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
         // the ring's box (340/360 of its side) and the fixed parts above and below it fill the room exactly
         XCTAssertEqual(f.side * 340 / 360 + HomeFit.overhead + 96 + HomeFit.pinnedSpacing + 200, 700, accuracy: 0.001)
     }
@@ -854,14 +854,14 @@ import UserNotifications
         // iPhone SE: 375 wide, 667 tall; with the bar pinned the ring would be far below 80%
         let f = HomeFit.fit(widthSide: 335, pageHeight: 590, zoneBarHeight: 96, restHeight: 230)
         XCTAssertFalse(f.zoneBarPinned, "the bar moves under the ring, into the scroll")
-        XCTAssertGreaterThanOrEqual(f.side, 335 * HomeFit.minScale)
+        XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
         XCTAssertLessThanOrEqual(f.side, 335)
         XCTAssertEqual(f.side * 340 / 360 + HomeFit.overhead + 230, 590, accuracy: 0.001, "the anchors just clear the pinned section")
     }
 
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {
         let tiny = HomeFit.fit(widthSide: 335, pageHeight: 400, zoneBarHeight: 96, restHeight: 300)
-        XCTAssertEqual(tiny, HomeFit(side: 335 * HomeFit.minScale, zoneBarPinned: false, measured: true), "too little room: the smallest ring, and the page scrolls")
+        XCTAssertEqual(tiny, HomeFit(side: HomeFit.minSide, zoneBarPinned: false, measured: true), "too little room: the smallest ring (230), and the page scrolls")
         XCTAssertEqual(HomeFit.fit(widthSide: 335, pageHeight: 2000, zoneBarHeight: 96, restHeight: 100).side, 335)
         XCTAssertEqual(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 0, restHeight: 0).side, 335, "before anything is measured")
         XCTAssertFalse(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 0, restHeight: 0).measured,

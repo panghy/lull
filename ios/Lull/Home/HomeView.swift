@@ -76,6 +76,10 @@ struct HomeView: View {
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
     @State private var zoneBarHeight: Double = 0
     @State private var pinnedRestHeight: Double = 0
+    /// The ring page's scroll (how much, how much shows, how far), for the ring's centring and the "more below" hint.
+    @State private var homeScroll = HomeScroll()
+    @State private var homeScrollPosition = ScrollPosition(edge: .top)
+    @State private var chevronDismissed = false
 
     var body: some View {
         GeometryReader { geo in
@@ -356,10 +360,9 @@ struct HomeView: View {
         let window = h.zoneBar(now: now, approximate: stale)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
         let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height,
-                              zoneBarHeight: HomeFit.zoneBarHeight(hasWindow: window != nil, measured: zoneBarHeight), restHeight: pinnedRestHeight)
+                              zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
-        let keptBar = pinned && barPinned && !hasBar && !statusScrolls ? window : nil
         let ringPage = VStack(spacing: 0) {
             // The page scrolls: the ring keeps one size whatever shows under it.
             ScrollView {
@@ -374,22 +377,37 @@ struct HomeView: View {
                     if statusScrolls { pronounCard(compact: false); pinnedStatus(h, now: now); offlineLine }
                     scrollingCards(h, now: now, stale: stale, withPronounCard: !pinned)
                 }
+                // with room to spare the ring is centred between the chip and the status card (the leftover splits evenly); more than fits scrolls
+                .frame(minHeight: pinned ? HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade) : nil)
                 .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
+            }
+            .scrollPosition($homeScrollPosition)
+            .onScrollGeometryChange(for: HomeScroll.self) { g in
+                HomeScroll(content: Double(g.contentSize.height), visible: Double(g.containerSize.height), offset: Double(g.contentOffset.y))
+            } action: { _, new in
+                homeScroll = new
+                if new.dismissesChevron { chevronDismissed = true }
             }
             .scrollIndicators(.hidden)
             .refreshable { await store.pullToRefresh() }
             .mask(fadeMask)
-            .accessibilityIdentifier("homeScroll")
+            .accessibilityIdentifier("homeScroll")   // before the overlay, or the hint inherits it
+            .overlay(alignment: .bottom) {
+                // more below than fits (large text, a short phone): a small glass chevron, until the first scroll
+                if pinned && homeScroll.showsChevron(dismissed: chevronDismissed) {
+                    Button { withAnimation { homeScrollPosition.scrollTo(edge: .bottom) } } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.plain).glassEffect(.regular, in: .circle).padding(.bottom, 6)
+                    .accessibilityLabel("More below").accessibilityIdentifier("homeMoreBelow")
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: homeScroll.showsChevron(dismissed: chevronDismissed))
             // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
             if pinned {
                 VStack(spacing: 12) {
                     if barPinned { zoneBar(h, now: now, stale: stale) }
-                    if let kept = keptBar {
-                        // the hidden bar's room, where the bar goes (between the ring and the status box): the ring keeps its size, and the
-                        // status box stays just above the buttons
-                        ZoneBarView(bar: kept, now: now, calendar: store.calendar, night: h.isNight)
-                            .hidden().accessibilityHidden(true).accessibilityIdentifier("zoneBarRoom")
-                    }
                     VStack(spacing: 12) {
                         // the one-time pronoun question is pinned with the status, never below the fold under the ring
                         if !statusScrolls { pronounCard(compact: RingMetrics.isNarrow(width: width)) }
