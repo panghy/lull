@@ -36,6 +36,9 @@ struct FeedPrediction: Equatable, Identifiable {
     var at: Date
     /// The plan's dream feed (a "dream_feed" row): a feed like the others, with a moon on its ghost and its own name.
     var isDreamFeed = false
+    /// A dream feed past its window, still not logged: kept in Coming up ("Dream feed now · was due 10:30 pm"), but the ring, its centre,
+    /// the headline and the nudge do not nag about it.
+    var isPastWindow = false
 
     /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now".
     var dueLabel: String { isDreamFeed ? "Dream feed now" : "Feed now" }
@@ -61,7 +64,8 @@ struct FeedPrediction: Equatable, Identifiable {
     ///   has its feed.
     /// - A row whose likely time has passed (or the server marked `dueNow`) is due now ("Feed now", at now), awake or asleep (a night feed),
     ///   unless a feed the plan did not see started from an hour before its window: it was fed, early, late or as the next one.
-    /// - A dream feed is optional, never overdue: due only inside its window (from its likely time to its latest), gone after it.
+    /// - A dream feed is due from its likely time. Past its window it stays (`isPastWindow`, listed only) until a feed is logged, unless it
+    ///   was skipped (a Skip on its nudge), the switch is off, or the night is over (awake again after it).
     /// - `dreamFeedOn`: the baby's Dream feed switch is on. Off, the plan's dream feed rows show nowhere (the plan made before the switch
     ///   changed keeps its row until the next re-plan).
     /// - `logged`: predictions this phone pressed Log it on (`loggedKey`), with the event logged: that row is covered while the event exists.
@@ -88,19 +92,37 @@ struct FeedPrediction: Equatable, Identifiable {
         var out: [FeedPrediction] = []
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
-            if dream, now > r.latest { continue }   // skipped: a dream feed never nags
+            let pastWindow = dream && now > r.latest
+            if pastWindow {
+                // kept until a feed is logged, unless skipped from its nudge or the night is over (he woke for the day after it)
+                if skipped(r, events: events) { continue }
+                if home.phase == .awake, !home.isNight, home.since > r.likely { continue }
+            }
             let overdue = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
             // fed since an hour before its window (a feed the plan did not see): superseded, never "Feed now" right after a feed
             if overdue, allFeeds.contains(where: { $0.start >= r.earliest.addingTimeInterval(-earlyLead) }) { continue }
             let method: Method = r.method == "bottle" ? .bottle : (r.method == "breast" ? .breast : .unknown)
             out.append(FeedPrediction(id: r.id, method: method, earliest: r.earliest, likely: r.likely, latest: r.latest, volume: r.volumeMl,
                                       why: r.why?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, isDueNow: overdue, at: overdue ? now : r.likely,
-                                      isDreamFeed: r.kind == PlanKind.dreamFeed))
+                                      isDreamFeed: r.kind == PlanKind.dreamFeed, isPastWindow: pastWindow))
         }
         // several overdue rows: only the latest is "now"
         let due = out.filter(\.isDueNow)
         if due.count > 1 { out.removeAll { $0.isDueNow && $0.id != due.last!.id } }
         return out
+    }
+
+    /// The decision a Skip on a dream feed writes, as its push does: the prompt `<row id>:dream_feed`, category DREAM_FEED.
+    static func skipDecision(rowID: String) -> [String: JSONValue] {
+        ["choice": "skip", "promptId": .string("\(rowID):dream_feed"), "category": "DREAM_FEED"]
+    }
+
+    /// A Skip on this dream feed's nudge (its prompt `<row id>:dream_feed`, or a DREAM_FEED nudge) since an hour before its window.
+    static func skipped(_ r: PlanRow, events: [EventDTO]) -> Bool {
+        events.contains { e in
+            guard e.type == EventKind.decision, !e.deleted, e.text("choice") == "skip", e.start >= r.earliest.addingTimeInterval(-earlyLead) else { return false }
+            return e.text("promptId")?.hasPrefix("\(r.id):") == true || e.text("category") == "DREAM_FEED"
+        }
     }
 
     /// Log it is remembered for that feed: the row's id with its window, as the server reuses ids ("feed-1" is the next feed of each plan).
@@ -185,11 +207,16 @@ extension AppStore {
                             dreamFeedOn: dreamFeedOn)
     }
 
+    /// Skip on a late dream feed's Coming up row: the same decision as the push's Skip, so the row (and the server's nudge) go.
+    func skipDreamFeed(rowID: String) {
+        _ = log(EventKind.decision, payload: FeedPrediction.skipDecision(rowID: rowID))
+    }
+
     /// The baby's Dream feed switch: on only when set to open (not set is off, as on the server).
     var dreamFeedOn: Bool { baby?.dreamFeed == .open }
 
     /// The plan's dream feeds still predicted (switch on, not fed, not past): the Dream feed window nudge is kept only for these.
-    var dreamFeedIDs: Set<String> { Set(feedPredictions.filter(\.isDreamFeed).map(\.id)) }
+    var dreamFeedIDs: Set<String> { Set(feedPredictions.filter { $0.isDreamFeed && !$0.isPastWindow }.map(\.id)) }
 
     /// Log it: a predicted bottle is logged at its predicted time (or now, when that is still ahead), offered and taken both the amount
     /// to offer, in the milk used last, with Undo. Nil for a breast feed (the feed sheet opens instead: its sides and length are not known).

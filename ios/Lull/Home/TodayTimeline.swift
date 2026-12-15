@@ -35,6 +35,8 @@ enum TodayTimeline {
         var sortTime: Date? = nil
         /// In "Coming up": what kind of planned event it is (the collapsed list shows the next of each).
         var role: ComingUp.Role? = nil
+        /// A dream feed past its window: its row offers Skip (the push's skip, for that row).
+        var skipDreamFeedRowID: String? = nil
     }
 
     struct Section: Identifiable, Equatable {
@@ -47,13 +49,22 @@ enum TodayTimeline {
     }
 
     static func sections(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, baby: BabyRef, feeds: [FeedPrediction] = [],
-                         account: AccountDTO? = nil) -> [Section] {
+                         account: AccountDTO? = nil, home: HomeModel? = nil) -> [Section] {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let clock: (Date) -> String = { Fmt.clockAmPm($0, calendar: calendar) }
 
         // MARK: Coming up
         var up: [Entry] = []
-        for row in (plan?.rows ?? []) where row.isSleep && row.likely > now {
+        // a planned sleep whose time passed with no sleep stays, first, until it is over: "Nap now", "was due 2:55 pm · down by 3:10 pm"
+        // Home's model when the caller has it (the view: the store's), else made here
+        let over = OverdueSleep.find(home: home ?? HomeModel.make(events: events, plan: plan, now: now, calendar: calendar), plan: plan, now: now)
+        if let o = over {
+            let detail = o.detail(calendar: calendar)
+            up.append(Entry(id: "plan-\(o.row.id)", kind: .planned, time: now, title: o.label, detail: detail,
+                            symbol: o.isBedtime ? .bedtime : .sleep, isFuture: true, spoken: "\(o.label), \(detail)",
+                            role: o.isBedtime ? .bedtime : .nap))
+        }
+        for row in (plan?.rows ?? []) where row.isSleep && row.likely > now && row.id != over?.row.id {
             let at = row.gradient?.idealDown ?? row.likely
             if row.kind == PlanKind.nap {
                 // when and how long, the length the ring draws for it (with or without the plan's gradient)
@@ -78,7 +89,8 @@ enum TodayTimeline {
             up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? (f.isDreamFeed ? f.dueLabel : "\(name) · feed now") : name,
                             detail: detail,
                             symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
-                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed))
+                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed,
+                            skipDreamFeedRowID: f.isPastWindow ? f.id : nil))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
@@ -277,7 +289,7 @@ struct TodayTimelineView: View {
 
     var body: some View {
         let sections = TodayTimeline.sections(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
-                                              feeds: store.feedPredictions, account: store.familyAccount())
+                                              feeds: store.feedPredictions, account: store.familyAccount(), home: store.home)
         let palette: RingPalette = store.home.isNight ? .night : .day
         let expanded = ComingUp.isExpanded(stored: expandedDay, plan: store.plan, now: store.now, calendar: store.calendar)
         VStack(alignment: .leading, spacing: 18) {
@@ -357,7 +369,20 @@ struct TodayTimelineView: View {
 
     /// A logged row opens its editor; one coming up is plain (not a dimmed, disabled button).
     @ViewBuilder private func row(_ r: TodayTimeline.Entry, palette: RingPalette) -> some View {
-        if r.eventIDs.isEmpty {
+        if let rowID = r.skipDreamFeedRowID {
+            // a dream feed past its window: Skip beside it, as its push offers (its own button for VoiceOver)
+            HStack(spacing: 0) {
+                rowContent(r, palette: palette)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(label(r))
+                    .accessibilityIdentifier("timeline.\(r.id)")
+                Button("Skip") { store.skipDreamFeed(rowID: rowID) }
+                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                    .padding(.horizontal, 14).frame(minHeight: 44).contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Skip the dream feed").accessibilityIdentifier("timeline.skipDreamFeed")
+            }
+        } else if r.eventIDs.isEmpty {
             rowContent(r, palette: palette)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(label(r))

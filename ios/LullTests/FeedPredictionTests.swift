@@ -418,4 +418,36 @@ import SwiftData
         XCTAssertEqual(earlier.map(\.time), [t(11, 4), t(11, 40), t(8, 56), t(7, 5)], "then the day, newest first")
         XCTAssertTrue(up[0].isFuture)
     }
+
+    // MARK: An overdue feed stays until a feeding is logged
+
+    /// Past its likely time with nothing logged, a predicted feed stays as "Feed now" until a bottle or a breast feed is logged.
+    func testAnOverdueFeedStaysUntilAFeedIsLogged() throws {
+        let p = plan()
+        let due = try XCTUnwrap(list([], now: t(15, 30), plan: p).first { $0.id == "feed-1" })
+        XCTAssertTrue(due.isDueNow)
+        XCTAssertTrue(list([], now: t(15, 50), plan: p).contains { $0.id == "feed-1" && $0.isDueNow }, "long past its window: still there")
+        XCTAssertFalse(list([bottle("b", t(15, 52))], now: t(15, 55), plan: p).contains { $0.id == "feed-1" }, "a bottle: gone")
+        let breast = EventDTO(id: "br", type: EventKind.breast, start: t(15, 52), end: t(16, 5), payload: ["sides": ["left"]], updatedAt: t(16, 5))
+        XCTAssertFalse(list([breast], now: t(16, 6), plan: p).contains { $0.id == "feed-1" }, "a breast feed: gone")
+    }
+
+    /// A re-plan that still has the feed (the server marks it dueNow) keeps it as "Feed now".
+    func testItStaysAfterAReplanThatStillHasIt() throws {
+        var again = plan(feeds: [feedRow("feed-1", t(14, 25), t(15, 40), t(15, 55), method: "bottle", ml: VolumeRange(min: 110, max: 130), dueNow: true),
+                                 feedRow("feed-2", t(16, 30), t(16, 45), t(17, 0), method: "breast")])
+        again.createdAt = t(15, 40)
+        let f = try XCTUnwrap(list([], now: t(15, 40), plan: again).first { $0.id == "feed-1" })
+        XCTAssertTrue(f.isDueNow); XCTAssertEqual(f.at, t(15, 40))
+    }
+
+    /// "Coming up", collapsed: the due feed is the next feed.
+    func testTheCollapsedComingUpKeepsTheDueFeed() throws {
+        let feeds = list([], now: t(15, 30), plan: plan())
+        let up = try XCTUnwrap(TodayTimeline.sections(events: [], plan: plan(), now: t(15, 30), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
+                                                      feeds: feeds).first { $0.id == .comingUp })
+        let short = ComingUp.collapsed(up.entries)
+        XCTAssertTrue(short.contains { $0.id == "predicted-feed-1" && $0.title.contains("feed now") }, short.map(\.title).description)
+        XCTAssertFalse(short.contains { $0.id == "predicted-feed-2" }, "the later feed is behind Show all")
+    }
 }

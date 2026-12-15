@@ -87,6 +87,8 @@ struct HomeModel: Equatable {
     var isNight = false
     /// When the night closes (the bedtime row's can-wake-from, else 5:00 AM), while it is night.
     var nightCloseAt: Date?
+    /// Finished sleeps of the last day and a half: whether a planned nap was had (`OverdueSleep`).
+    var pastSleeps: [EventDTO] = []
 
     var title: String {
         switch phase {
@@ -103,6 +105,10 @@ struct HomeModel: Equatable {
         let openFeed = live.filter { $0.type == EventKind.breast && $0.end == nil && $0.start <= now }
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
+        let past = sleeps.filter { e in
+            guard let end = e.end else { return false }
+            return end <= now && end > e.start && now.timeIntervalSince(end) < 36 * 3600
+        }
 
         var nightInfo = nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
         // Up for the day ends the night at once, without waiting for the re-plan
@@ -118,7 +124,7 @@ struct HomeModel: Equatable {
             return HomeModel(phase: .asleep, since: s.start, openSleep: s, openFeed: openFeed,
                              zone: wakeZone(sleep: s, row: row, now: now), nextLine: nextLine(after, calendar: calendar),
                              upcoming: rows.filter { $0.likely > (row?.likely ?? s.start) && $0.id != row?.id }, sleepRow: row,
-                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil)
+                             stirAt: stirEvent?.start, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past)
         }
         // A running feed adds its own bar: Home stays Awake, with its window.
         let lastWakeEvent = sleeps.compactMap { $0.end }.filter { $0 <= now }.max()
@@ -129,7 +135,7 @@ struct HomeModel: Equatable {
         return HomeModel(phase: .awake, since: lastWake, openSleep: nil, openFeed: openFeed,
                          zone: nextSleep.flatMap { putDownZone(row: $0, from: lastWake, now: now) },
                          nextLine: nextLine(up.filter { $0.isSleep }, calendar: calendar), upcoming: up, sleepRow: nextSleep,
-                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil)
+                         sinceKnown: known, isNight: night, nightCloseAt: night ? nightInfo.closeAt : nil, pastSleeps: past)
     }
 
     /// Whether a sleep is the night's: it began before 5:00 in the morning, or from 75 minutes before the plan's bedtime row for
