@@ -6,6 +6,8 @@ struct ChatView: View {
     @State private var showPlanPicker = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inTab) private var inTab
+    @Environment(\.layoutMode) private var mode
+    @Environment(\.headerTop) private var headerTop
     @Environment(\.tabActive) private var tabActive
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
@@ -199,7 +201,8 @@ struct ChatView: View {
         }
         BabyToastSlot(toast: $babyToast, store: store)
         }
-        .frame(minHeight: 44).padding(.horizontal, 20).padding(.top, 4)
+        // the same margins as Home's chip: 12 pt below the status bar, the layout's side margin (EdgeMargins); a sheet keeps its own
+        .frame(minHeight: 44).padding(.horizontal, inTab ? EdgeMargins.side(mode) : 20).padding(.top, inTab ? headerTop : 4)
     }
 
     /// A bubble with a small corner on the speaker's side, as in the mock.

@@ -240,3 +240,33 @@ private struct FormSheetSizing: ViewModifier {
         if Theme.stacksRows(size) { content.presentationSizing(.page) } else { content.presentationSizing(.form) }
     }
 }
+
+/// The edge margins every tab shares (the margin audit): a custom header's first line (Home's chip, Chat's "Ask Lull") starts 12 pt below
+/// the safe area's top, and at least 24 pt from the screen's edge where the safe area is thin (the folded Duo keeps its status bar in the side
+/// strip); the side margin is 20 pt on the phone and 28 pt beside the rail. The system's navigation bars (History, Settings) keep their own.
+nonisolated enum EdgeMargins {
+    static let gapBelowStatusBar: CGFloat = 12
+    static let minFromEdge: CGFloat = 24
+    static func top(safeTop: CGFloat) -> CGFloat { max(gapBelowStatusBar, minFromEdge - safeTop) }
+    static func side(_ mode: LayoutMode) -> CGFloat { if case .compact = mode { return 20 } else { return 28 } }
+}
+
+private struct HeaderTopKey: EnvironmentKey { static let defaultValue: CGFloat = EdgeMargins.gapBelowStatusBar }
+extension EnvironmentValues {
+    /// Above a custom header's first line, below the safe area's top (`EdgeMargins.top`), set by the root from the window's safe area.
+    var headerTop: CGFloat {
+        get { self[HeaderTopKey.self] }
+        set { self[HeaderTopKey.self] = newValue }
+    }
+}
+
+/// The safe area for the UI tests (the mock only): a 1 pt element at its top-left corner, so a test can measure the margins from it.
+struct SafeAreaProbe: View {
+    var body: some View {
+        if ProcessInfo.processInfo.environment["LULL_MOCK"] == "1" {
+            Color.clear.frame(width: 1, height: 1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .accessibilityElement().accessibilityLabel("safe area").accessibilityIdentifier("safeAreaProbe")
+                .allowsHitTesting(false)
+        }
+    }
+}
