@@ -68,12 +68,18 @@ final class AppEnvironment {
             if env["LULL_FAIL_MODEL_SAVE"] == "1" { mock.failOnce["settingsUpdate"] = .offline }
             // LULL_BABY=1: an account with a baby that has no pronoun yet (Home asks once).
             if env["LULL_BABY"] == "1" { mock.baby = BabyDTO(id: mock.baby.id, name: "Mika", birthDate: "2026-09-16", dueDate: nil, feedingTypes: ["breast"]) }
-            // LULL_BABIES=2: a family with two babies, Theo (the seeded day) and Mia (awake, her own day).
-            if env["LULL_BABIES"] == "2" {
+            // LULL_BABIES=2: a family with two babies, Theo (the seeded day) and Mia (awake, her own day); =4: also Ava and Leo (the limit).
+            if env["LULL_BABIES"] == "2" || env["LULL_BABIES"] == "4" {
                 mock.baby = BabyDTO(id: mock.baby.id, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"], pronoun: "he")
                 mock.addBaby(BabyDTO(id: MockAPIClient.secondBabyID, name: "Mia", birthDate: "2026-02-14", dueDate: "2026-03-08", feedingTypes: ["formula", "solids"], pronoun: "she"),
                              awakeDay: true)
+                if env["LULL_BABIES"] == "4" {
+                    mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b3", name: "Ava", birthDate: "2026-11-17", dueDate: nil, feedingTypes: ["breast"], pronoun: "she"))
+                    mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b4", name: "Leo", birthDate: "2025-12-01", dueDate: nil, feedingTypes: ["formula"], pronoun: "he"))
+                }
             }
+            // LULL_MAX_BABIES=n: the server sends its limit with the list
+            if let n = env["LULL_MAX_BABIES"].flatMap(Int.init) { mock.serverMaxBabies = n }
             // LULL_FAMILY=sam: Sam is already a caregiver; =caregiver: this phone is a caregiver in Jordan's family; =sam-later: Sam joins
             // 4 seconds after launch (a sync push says so); =owners: Sam is a second owner.
             switch env["LULL_FAMILY"] {

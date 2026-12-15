@@ -132,8 +132,8 @@ protocol APIClient: AnyObject {
     func leaveFamily() async throws
     // Babies (family routes: no `X-Lull-Baby`).
     /// `GET /api/babies`: every baby in the family, oldest first.
-    func babies() async throws -> [BabyDTO]
-    /// `POST /api/babies`. 409 `baby_limit` at 8.
+    func babies() async throws -> BabyList
+    /// `POST /api/babies`. 409 `baby_limit` at the family's limit (`BabiesModel.limit`).
     func createBaby(_ baby: NewBaby) async throws -> BabyDTO
     /// `PATCH /api/babies/:id`. 404 `baby_not_found`.
     func updateBaby(id: String, _ fields: BabyFields) async throws -> BabyDTO
@@ -273,10 +273,8 @@ final class HTTPAPIClient: APIClient {
         let r: BabyResponse = try await send("PATCH", "baby", patch)
         return r.baby
     }
-    func babies() async throws -> [BabyDTO] {
-        struct Answer: Decodable { var babies: [BabyDTO] }
-        let a: Answer = try await BabyScope.$current.withValue(nil) { try await get("babies") }
-        return a.babies
+    func babies() async throws -> BabyList {
+        try await BabyScope.$current.withValue(nil) { try await get("babies") }
     }
     func createBaby(_ baby: NewBaby) async throws -> BabyDTO {
         let r: BabyResponse = try await BabyScope.$current.withValue(nil) { try await send("POST", "babies", baby) }
