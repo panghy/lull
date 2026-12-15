@@ -260,10 +260,12 @@ extension EnvironmentValues {
     }
 }
 
-/// The safe area for the UI tests (the mock only): a 1 pt element at its top-left corner, so a test can measure the margins from it.
+/// The safe area for the margin UI tests only (LULL_SAFE_AREA_PROBE=1, never in a demo or review build): a 1 pt element at its top-left
+/// corner, so a test can measure the margins from it. VoiceOver never meets it otherwise.
 struct SafeAreaProbe: View {
+    static var enabled: Bool { ProcessInfo.processInfo.environment["LULL_SAFE_AREA_PROBE"] == "1" }
     var body: some View {
-        if ProcessInfo.processInfo.environment["LULL_MOCK"] == "1" {
+        if Self.enabled {
             Color.clear.frame(width: 1, height: 1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .accessibilityElement().accessibilityLabel("safe area").accessibilityIdentifier("safeAreaProbe")
                 .allowsHitTesting(false)

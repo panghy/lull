@@ -6,7 +6,7 @@ import XCTest
 final class MarginAuditUITests: XCTestCase {
     @MainActor func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2"]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_BABIES": "2", "LULL_SAFE_AREA_PROBE": "1"]
         app.launch()
         return app
     }
@@ -82,6 +82,13 @@ final class MarginAuditUITests: XCTestCase {
             let home = chip.frame
             XCTAssertGreaterThanOrEqual(home.minY - safe.minY, 11.5, "\(o.rawValue): the chip clears the status bar: \(home) vs \(safe)")
             XCTAssertGreaterThanOrEqual(home.minY, 23.5, "and the screen's edge")
+            // one column (the phone, the rail column): the chip, the status card and the buttons share one left edge; the wide layout
+            // puts them in their own pane
+            let buttons = app.buttons["btn.asleep"].firstMatch
+            XCTAssertTrue(buttons.waitForExistence(timeout: 5))
+            if buttons.frame.minX < app.windows.firstMatch.frame.midX {
+                XCTAssertEqual(buttons.frame.minX, home.minX, accuracy: 1, "\(o.rawValue): the status card and buttons start where the chip does")
+            }
             openTab(app, "chat", title: "Chat")
             let title = app.staticTexts["Ask Lull"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 5))
