@@ -550,6 +550,20 @@ enum HomePages {
     }
 }
 
+/// Stats left the rail for Home (a narrowing window, `TabState.statsHandoff`): the pager turns to its Stats page at once when it shows,
+/// else on its next appearance, once; a return to the rail drops it. Nothing waits on to surprise a later appearance.
+struct StatsHandoff: Equatable {
+    enum Action: Equatable { case turnNow, wait }
+    private(set) var pending = false
+    mutating func handoff(pagerShown: Bool) -> Action {
+        if pagerShown { pending = false; return .turnNow }
+        pending = true; return .wait
+    }
+    /// The pager appeared: whether it turns to Stats (and the wait is over either way).
+    mutating func pagerAppeared() -> Bool { defer { pending = false }; return pending }
+    mutating func railShown() { pending = false }
+}
+
 /// The page dots above the bar; Stats's dot is a small bar-chart glyph.
 struct HomePageDots: View {
     let page: Int?
