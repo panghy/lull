@@ -694,3 +694,30 @@ struct HomePageDots: View {
         .accessibilityElement(children: .ignore).accessibilityLabel(HomePages.dotLabel(page: page, mode: mode)).accessibilityIdentifier("pageDots")
     }
 }
+
+/// Home beside the rail in one column (the unfolded Duo in portrait, a one-column iPad): the first screenful is the ring, centred between the
+/// chip and the status card, then the status card and the buttons; the cards and the day's feed scroll up from below.
+enum RailColumnFit {
+    /// The scroll's top padding, and the room kept under the status card at the foot of the first screenful.
+    static let topPadding = 6.0, bottomMargin = 12.0
+    /// Between the hero's parts (the spacer above the ring, the ring, the spacer below it, the status card).
+    static let spacing = 14.0
+    /// At least this above and below the ring when it is sized to the screen.
+    static let breathing = 44.0
+    /// The status card and buttons before they are measured.
+    static let statusEstimate = 300.0
+
+    /// The hero's least height: the visible scroll less its padding, so the status card ends the first screenful and the spacers centre the
+    /// ring. When the hero needs more (large text, the zone bar on a short window) it grows and the page scrolls.
+    static func heroMinHeight(visible: Double) -> Double { max(0, visible - topPadding - bottomMargin) }
+
+    /// The ring's side: the column's width, unless the first screenful (with the status card and `breathing` above and below) needs it
+    /// smaller; never below `HomeFit.minSide` (or the width), where the page scrolls instead. `visible` 0: not measured yet, the width.
+    static func side(widthSide: Double, visible: Double, statusHeight: Double) -> Double {
+        guard visible > 0 else { return widthSide }
+        let status = statusHeight > 0 ? statusHeight : statusEstimate
+        let room = heroMinHeight(visible: visible) - status - 3 * spacing - 2 * breathing
+        let fits = room * 360 / 340   // the ring box is 340 tall for 360 wide
+        return min(widthSide, max(min(widthSide, HomeFit.minSide), fits))
+    }
+}

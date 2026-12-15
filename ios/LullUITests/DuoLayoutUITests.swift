@@ -41,6 +41,23 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(el(app, "todayTimeline").frame.maxX, w.maxX + 1)
     }
 
+    /// With no zone bar, the ring is centred between the top of the scroll (under the chip) and the status card, the status card and the
+    /// buttons end the first screenful, and the feed is still below.
+    @MainActor func testPortraitCentresTheRingBetweenTheChipAndTheStatusCard() throws {
+        let app = try launch("669x951")
+        let ring = el(app, "dayRing"), status = el(app, "statusText"), scroll = el(app, "homeScroll")
+        XCTAssertTrue(ring.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5)); sleep(1)
+        let above = ring.frame.minY - scroll.frame.minY, below = status.frame.minY - ring.frame.maxY
+        print("DUO centre: scroll \(scroll.frame) ring \(ring.frame) status \(status.frame) above \(above) below \(below)")
+        XCTAssertGreaterThan(above, 20, "room above the ring")
+        XCTAssertGreaterThan(below, 20, "room below the ring")
+        XCTAssertLessThanOrEqual(abs(above - below), 30, "centred: \(above) above, \(below) below")
+        let asleep = el(app, "btn.asleep")
+        XCTAssertLessThanOrEqual(asleep.frame.maxY, scroll.frame.maxY + 1, "the buttons are on the first screenful")
+        for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
+        XCTAssertTrue(el(app, "todayTimeline").isHittable, "the feed is still below")
+    }
+
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
     @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
         var left = CGFloat.infinity, right = -CGFloat.infinity

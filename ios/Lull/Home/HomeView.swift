@@ -77,6 +77,9 @@ struct HomeView: View {
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
     @State private var zoneBarHeight: Double = 0
+    /// Beside the rail in one column: the scroll's visible height and the status card's (with the buttons), rounded to the point.
+    @State private var railVisible: Double = 0
+    @State private var railStatusHeight: Double = 0
     @State private var pinnedRestHeight: Double = 0
     /// The ring page's scroll (how much, how much shows, how far), for the ring's centring and the "more below" hint.
     @State private var homeScroll = HomeScroll.Signal()
@@ -542,22 +545,32 @@ struct HomeView: View {
     /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
-        let metrics = RingMetrics(side: RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: size.height - 190))
+        let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: .infinity)
+        let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, 20).zIndex(1)
             ScrollView {
-                VStack(spacing: 14) {
-                    ringBlock(h, now: now, stale: stale, metrics: metrics)
-                    if let bar = visibleZoneBar(h, now: now, stale: stale) {
-                        ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                VStack(spacing: RailColumnFit.spacing) {
+                    // the first screenful: the ring centred between the chip and the status card, which ends it
+                    VStack(spacing: RailColumnFit.spacing) {
+                        Spacer(minLength: 0)
+                        ringBlock(h, now: now, stale: stale, metrics: metrics)
+                        if let bar = visibleZoneBar(h, now: now, stale: stale) {
+                            ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                        }
+                        Spacer(minLength: 0)
+                        VStack(spacing: RailColumnFit.spacing) { statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false) }
+                            .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railStatusHeight) >= 1 { railStatusHeight = $0 } }
                     }
-                    statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                    .frame(minHeight: railVisible > 0 ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
                     scrollingCards(h, now: now, stale: stale)
                     TodayTimelineView(store: store, open: openTimeline)
                 }
-                .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 24)
+                .padding(.horizontal, 20).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
+            // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body
+            .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railVisible) >= 1 { railVisible = $0 } }
             .accessibilityIdentifier("homeScroll")
         }
     }

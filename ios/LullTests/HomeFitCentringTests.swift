@@ -65,4 +65,28 @@ import XCTest
         XCTAssertTrue(HomeScroll(content: 800, visible: 500, offset: 40).signal.dismisses)
         XCTAssertFalse(HomeScroll(content: 500, visible: 500, offset: 0).signal.showsChevron(dismissed: false))
     }
+
+    // MARK: Beside the rail, one column (the unfolded Duo in portrait, a one-column iPad)
+
+    /// The ring, the zone bar and the status card fill the first screenful: the status card ends it, and the ring is centred above it.
+    func testTheRailColumnsFirstScreenfulEndsWithTheStatusCard() {
+        XCTAssertEqual(RailColumnFit.heroMinHeight(visible: 860), 860 - RailColumnFit.topPadding - RailColumnFit.bottomMargin)
+        XCTAssertEqual(RailColumnFit.heroMinHeight(visible: 10), 0, "never negative")
+    }
+
+    /// The ring leaves real room above and below it on the Duo's 669 x 951 (about 860 pt of scroll beside the rail, a 540 pt column).
+    func testTheRailColumnsRingLeavesRoomAboveAndBelowIt() {
+        let visible = 860.0, status = 300.0
+        let side = RailColumnFit.side(widthSide: 540, visible: visible, statusHeight: status)
+        XCTAssertLessThan(side, 540, "the width alone would fill the screen")
+        let ringBox = side * 340 / 360
+        let leftover = visible - RailColumnFit.topPadding - RailColumnFit.bottomMargin - status - 3 * RailColumnFit.spacing - ringBox
+        XCTAssertGreaterThanOrEqual(leftover / 2, RailColumnFit.breathing - 0.5, "at least \(RailColumnFit.breathing) pt above and below the ring")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 620, visible: 1100, statusHeight: 300), 620, "a tall iPad keeps the full ring")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 540, visible: 500, statusHeight: 300), HomeFit.minSide, "a short window: 230 pt, then it scrolls")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 200, visible: 500, statusHeight: 300), 200, "never wider than the column")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 540, visible: 0, statusHeight: 0), 540, "not measured yet: the width")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: 0),
+                       RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: RailColumnFit.statusEstimate), "an estimate until the status is measured")
+    }
 }
