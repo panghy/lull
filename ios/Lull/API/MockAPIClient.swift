@@ -39,6 +39,11 @@ final class MockAPIClient: APIClient {
     private(set) var deleted = false
     private(set) var signedOut = false
 
+    // Billing state (defaults to active BYOK so existing tests keep working unless set to .free or managed).
+    var billingStatusValue: BillingStatusDTO = .sample(tier: .byok)
+    private(set) var syncBillingCalls: [BillingSyncRequest] = []
+    var duplicateSubscriptionOnAccept = false
+
     // Test knobs: make the scripted server behave like a real one that can fail or disagree.
     /// Errors thrown once by the named call ("put", "delete", "snapshot", "answer", "registerDevice", "deleteAccount", "signOut").
     var failOnce: [String: APIError] = [:]
@@ -623,6 +628,9 @@ final class MockAPIClient: APIClient {
                 do {
                     // the errors before a stream starts, as the server answers them
                     try gate("chat"); try scope(write: true); try missing("chat")
+                    if billingStatusValue.isFree {
+                        throw APIError.server(402, #"{"error":{"code":"subscription_required","message":"An active Lull subscription is required."}}"#)
+                    }
                     if streamFirstDelayMs > 0 { try? await Task.sleep(for: .milliseconds(streamFirstDelayMs)) }
                     for (i, e) in streamScript.enumerated() {
                         if let onStreamStep { await onStreamStep(i) }
@@ -648,6 +656,9 @@ final class MockAPIClient: APIClient {
         if let onSend { await onSend() }
         try gate("chat"); try scope(write: true)
         try missing("chat")
+        if billingStatusValue.isFree {
+            throw APIError.server(402, #"{"error":{"code":"subscription_required","message":"An active Lull subscription is required."}}"#)
+        }
         let now = clock()
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
@@ -770,11 +781,16 @@ final class MockAPIClient: APIClient {
 
     func onboardingQuestions() async throws -> QuestionDTO {
         try gate("onboardingQuestions"); try missing("onboarding"); try scope(write: true)
+        if billingStatusValue.isFree {
+            throw APIError.server(402, #"{"error":{"code":"subscription_required","message":"An active Lull subscription is required."}}"#)
+        }
         // The server gives the model only the tools the device lists.
         guard lastDevice?.toolManifest.contains("ask_question@1") == true else {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list ask_question@1."}}"#)
         }
-        guard key != nil else { throw APIError.server(409, #"{"error":{"code":"no_key","message":"Add an OpenRouter key first."}}"#) }
+        if !billingStatusValue.isManaged {
+            guard key != nil else { throw APIError.server(409, #"{"error":{"code":"no_key","message":"Add an OpenRouter key first."}}"#) }
+        }
         if let onQuestions { await onQuestions() }
         let t = clock()
         return QuestionDTO(id: Self.onboardingSetID, items: [
@@ -787,6 +803,9 @@ final class MockAPIClient: APIClient {
 
     func requestPlan(reason: String) async throws -> PlanUpdate {
         try gate("plan"); try missing("plan"); try scope(write: true)
+        if billingStatusValue.isFree {
+            throw APIError.server(402, #"{"error":{"code":"subscription_required","message":"An active Lull subscription is required."}}"#)
+        }
         guard lastDevice?.toolManifest.contains("update_plan@1") == true else {
             throw APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@1."}}"#)
         }
@@ -809,12 +828,31 @@ final class MockAPIClient: APIClient {
         lastDevice = device; apnsToken = device.apnsToken
     }
 
+    func billingStatus() async throws -> BillingStatusDTO {
+        try gate("billingStatus"); try missing("billing")
+        return billingStatusValue
+    }
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
+        try gate("billingSync"); try missing("billing"); try ownerOnly()
+        syncBillingCalls.append(BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))
+        let productID = signedTransactionInfo.hasPrefix("mock-tx-") ? String(signedTransactionInfo.dropFirst("mock-tx-".count)) : BillingProductID.standardMonthly
+        let tier = BillingProductID.tier(for: productID) ?? .standard
+        let cadence = BillingProductID.cadence(for: productID) ?? .monthly
+        let statusKind: BillingStatusKind = BillingProductID.hasFreeTrial(tier: tier) ? .trial : .active
+        billingStatusValue = BillingStatusDTO.sample(tier: tier, cadence: cadence, status: statusKind, isPayer: true, payerName: me.displayName, appAccountToken: billingStatusValue.appAccountToken)
+        return billingStatusValue
+    }
+
     private func settingsDTO() -> SettingsDTO {
-        SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
-                    todayCostUsd: 0.083, toolSupport: !model.contains("no-tools"),
-                    shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
-                                ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
-                                ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
+        if billingStatusValue.isManaged {
+            return SettingsDTO(keyMasked: nil, hasOpenRouterKey: key != nil, creditLeftUsd: nil, model: nil, reasoning: nil,
+                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil)
+        }
+        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
+                           todayCostUsd: 0.083, toolSupport: !model.contains("no-tools"),
+                           shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
+                                       ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
+                                       ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
     }
     func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
     private(set) var modelRequests = 0
@@ -969,7 +1007,8 @@ final class MockAPIClient: APIClient {
         // the family's babies are this account's now
         if let first = babies.first { baby = first; otherBabies = Array(babies.dropFirst()) }
         hasFamilyData = false
-        return AcceptInviteResponse(member: me, members: members, babies: babies)
+        return AcceptInviteResponse(member: me, members: members, babies: babies,
+                                    duplicateSubscriptionWarning: duplicateSubscriptionOnAccept ? true : nil)
     }
     func makeOwner(memberID: String) async throws -> AccountDTO {
         try gate("makeOwner"); try requireOwner()

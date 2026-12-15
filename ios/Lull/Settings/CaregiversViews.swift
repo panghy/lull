@@ -70,7 +70,7 @@ struct CaregiversSection: View {
             Text("Caregivers see and log for every baby in the family. Invites last 24 hours.").accessibilityIdentifier("caregiversFootnote")
         }
         .settingsCard()
-        .confirmationDialog("Remove \(removing?.displayName ?? "this caregiver")? They lose access to the family right away.",
+        .confirmationDialog(removing.map { family.removeConfirmation(for: $0) } ?? "Remove this caregiver?",
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Remove", role: .destructive) { if let m = removing { Task { await family.remove(m) } } }.accessibilityIdentifier("confirmRemoveMember")
         }

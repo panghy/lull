@@ -43,7 +43,7 @@ final class BackfillUITests: XCTestCase {
     }
 
     @MainActor func testFirstRunWritesTodayAndGoesStraightToThePlan() {
-        let app = launch(["LULL_ONBOARDING": "1"])
+        let app = launch(["LULL_ONBOARDING": "1", "LULL_TIER": "byok"])
         tap(app, "mockSignIn")
         let name = app.textFields["babyName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8))

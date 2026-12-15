@@ -2,6 +2,8 @@ import SwiftUI
 
 struct ChatView: View {
     @Bindable var store: AppStore
+    @Bindable private var billing = AppEnvironment.shared.billing
+    @State private var showPlanPicker = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.inTab) private var inTab
     @Environment(\.tabActive) private var tabActive
@@ -100,8 +102,19 @@ struct ChatView: View {
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if pin.pinned { toBottom() } }
-            chips
-            inputBar
+            if billing.isFree {
+                FreeModeChatBar(isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                    showPlanPicker = true
+                }
+            } else {
+                chips
+                inputBar
+            }
+        }
+        .sheet(isPresented: $showPlanPicker) {
+            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                Task { await store.refreshChat() }
+            }
         }
         // UI tests read what the reply bubble showed (`ChatTrace`, LULL_CHAT_TRACE=1 only), taking no room
         .background(alignment: .topLeading) {

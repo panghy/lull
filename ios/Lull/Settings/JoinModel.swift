@@ -22,6 +22,8 @@ final class JoinModel {
     var presented = false
     var scanError: String?
     private(set) var token: String?
+    /// True when the server reported that the joining member still has a personal subscription while the target family is already covered.
+    private(set) var duplicateSubscriptionWarning = false
     /// Set by the app: the accept answer (the babies of the family joined) and the name step's save.
     @ObservationIgnored var onJoined: (AcceptInviteResponse) -> Void = { _ in }
     @ObservationIgnored var setName: (String) async -> Bool = { _ in true }
@@ -92,6 +94,7 @@ final class JoinModel {
         do {
             let r = try await api.acceptInvite(token: t, leaveAndDelete: leaveAndDelete)
             joined = true
+            duplicateSubscriptionWarning = r.duplicateSubscriptionWarning == true
             onJoined(r)
             phase = .naming(r.member)
         } catch let e as APIError where e.code == "leave_confirmation_required" {
@@ -109,7 +112,7 @@ final class JoinModel {
 
     func finish() {
         let abandoned = signedInForJoin && !joined
-        presented = false; token = nil; phase = .scanning; scanError = nil; signedInForJoin = false; joined = false
+        presented = false; token = nil; phase = .scanning; scanError = nil; signedInForJoin = false; joined = false; duplicateSubscriptionWarning = false
         if abandoned { onAbandon() }
     }
 

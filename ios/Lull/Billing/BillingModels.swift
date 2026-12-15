@@ -1,0 +1,243 @@
+import Foundation
+
+enum BillingTier: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case free, byok, standard, pro
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = BillingTier(rawValue: raw) ?? .free
+    }
+
+    var isManaged: Bool { self == .standard || self == .pro }
+    var isActive: Bool { self != .free }
+
+    var displayName: String {
+        switch self {
+        case .free: "Free"
+        case .byok: "BYOK"
+        case .standard: "Standard"
+        case .pro: "Pro"
+        }
+    }
+}
+
+enum BillingCadence: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case monthly, annual
+
+    var displayName: String {
+        switch self {
+        case .monthly: "Monthly"
+        case .annual: "Annual"
+        }
+    }
+
+    var shortSuffix: String {
+        switch self {
+        case .monthly: "/mo"
+        case .annual: "/yr"
+        }
+    }
+}
+
+enum BillingSource: String, Codable, Equatable, Hashable, Sendable {
+    case override
+    case subscription
+    case transitionGrace = "transition_grace"
+    case free
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = BillingSource(rawValue: raw) ?? .free
+    }
+}
+
+enum BillingStatusKind: String, Codable, Equatable, Hashable, Sendable {
+    case active
+    case trial
+    case gracePeriod = "grace_period"
+    case expired
+    case revoked
+    case transitionGrace = "transition_grace"
+    case complimentary
+    case free
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = BillingStatusKind(rawValue: raw) ?? .free
+    }
+}
+
+enum BillingProductID {
+    static let byokMonthly = "baby.lull.sub.byok.monthly"
+    static let byokAnnual = "baby.lull.sub.byok.annual"
+    static let standardMonthly = "baby.lull.sub.standard.monthly"
+    static let standardAnnual = "baby.lull.sub.standard.annual"
+    static let proMonthly = "baby.lull.sub.pro.monthly"
+    static let proAnnual = "baby.lull.sub.pro.annual"
+
+    static let all: [String] = [
+        standardMonthly, standardAnnual,
+        proMonthly, proAnnual,
+        byokMonthly, byokAnnual,
+    ]
+
+    static func tier(for productID: String) -> BillingTier? {
+        switch productID {
+        case byokMonthly, byokAnnual: .byok
+        case standardMonthly, standardAnnual: .standard
+        case proMonthly, proAnnual: .pro
+        default: nil
+        }
+    }
+
+    static func cadence(for productID: String) -> BillingCadence? {
+        switch productID {
+        case byokMonthly, standardMonthly, proMonthly: .monthly
+        case byokAnnual, standardAnnual, proAnnual: .annual
+        default: nil
+        }
+    }
+
+    static func productID(tier: BillingTier, cadence: BillingCadence) -> String? {
+        switch (tier, cadence) {
+        case (.byok, .monthly): byokMonthly
+        case (.byok, .annual): byokAnnual
+        case (.standard, .monthly): standardMonthly
+        case (.standard, .annual): standardAnnual
+        case (.pro, .monthly): proMonthly
+        case (.pro, .annual): proAnnual
+        case (.free, _): nil
+        }
+    }
+
+    static func hasFreeTrial(tier: BillingTier) -> Bool {
+        tier == .standard || tier == .byok
+    }
+}
+
+/// Authoritative billing status from `GET /api/billing/status` and `POST /api/billing/sync`.
+struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
+    var tier: BillingTier
+    var source: BillingSource
+    var status: BillingStatusKind
+    var cadence: BillingCadence?
+    var productId: String?
+    var autoRenewProductId: String?
+    var currentPeriodEnd: Date?
+    var graceExpiresAt: Date?
+    var transitionGraceUntil: Date?
+    var isPayer: Bool
+    var payerName: String?
+    var payerMemberId: String? = nil
+    var isComplimentary: Bool
+    var overrideReason: String?
+    var showBillingGraceBanner: Bool
+    var showTransitionGraceBanner: Bool
+    var pendingByokKeyNeeded: Bool
+    var byokKeyNeeded: Bool
+    var appAccountToken: String?
+    var steppedDown: Bool
+    var environment: String?
+
+    var isActive: Bool { tier.isActive }
+    var isManaged: Bool { tier.isManaged }
+    var isFree: Bool { tier == .free }
+    var appAccountTokenUUID: UUID? { appAccountToken.flatMap(UUID.init(uuidString:)) }
+
+    static let free = BillingStatusDTO(
+        tier: .free, source: .free, status: .free, cadence: nil,
+        productId: nil, autoRenewProductId: nil, currentPeriodEnd: nil,
+        graceExpiresAt: nil, transitionGraceUntil: nil,
+        isPayer: false, payerName: nil, isComplimentary: false, overrideReason: nil,
+        showBillingGraceBanner: false, showTransitionGraceBanner: false,
+        pendingByokKeyNeeded: false, byokKeyNeeded: false,
+        appAccountToken: nil, steppedDown: false, environment: nil
+    )
+
+    static func freeWithToken(_ token: String) -> BillingStatusDTO {
+        var s = BillingStatusDTO.free
+        s.appAccountToken = token
+        return s
+    }
+
+    static func sample(
+        tier: BillingTier,
+        cadence: BillingCadence? = .monthly,
+        status: BillingStatusKind? = nil,
+        isPayer: Bool = true,
+        payerName: String? = "Clement",
+        isComplimentary: Bool = false,
+        overrideReason: String? = nil,
+        showBillingGraceBanner: Bool = false,
+        showTransitionGraceBanner: Bool = false,
+        transitionGraceUntil: Date? = nil,
+        steppedDown: Bool = false,
+        appAccountToken: String? = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+    ) -> BillingStatusDTO {
+        let resolvedStatus: BillingStatusKind = status ?? (isComplimentary ? .complimentary : (tier == .free ? .free : .active))
+        let resolvedSource: BillingSource = isComplimentary ? .override : (resolvedStatus == .transitionGrace ? .transitionGrace : (tier == .free ? .free : .subscription))
+        let productID = (resolvedSource == .subscription && cadence != nil) ? BillingProductID.productID(tier: tier, cadence: cadence!) : nil
+        return BillingStatusDTO(
+            tier: tier,
+            source: resolvedSource,
+            status: resolvedStatus,
+            cadence: resolvedSource == .subscription ? cadence : nil,
+            productId: productID,
+            autoRenewProductId: productID,
+            currentPeriodEnd: resolvedSource == .subscription ? Date().addingTimeInterval(30 * 86_400) : nil,
+            graceExpiresAt: showBillingGraceBanner ? Date().addingTimeInterval(16 * 86_400) : nil,
+            transitionGraceUntil: transitionGraceUntil,
+            isPayer: isPayer && resolvedSource == .subscription,
+            payerName: resolvedSource == .subscription ? payerName : nil,
+            isComplimentary: isComplimentary,
+            overrideReason: overrideReason ?? (isComplimentary ? "founder" : nil),
+            showBillingGraceBanner: showBillingGraceBanner,
+            showTransitionGraceBanner: showTransitionGraceBanner,
+            pendingByokKeyNeeded: false,
+            byokKeyNeeded: false,
+            appAccountToken: appAccountToken,
+            steppedDown: steppedDown,
+            environment: resolvedSource == .subscription ? "sandbox" : nil
+        )
+    }
+}
+
+struct BillingSyncRequest: Encodable, Equatable, Sendable {
+    var signedTransactionInfo: String
+    var signedRenewalInfo: String
+}
+
+struct BillingProductInfo: Identifiable, Equatable, Hashable, Sendable {
+    var id: String
+    var tier: BillingTier
+    var cadence: BillingCadence
+    var price: Decimal
+    var displayPrice: String
+    var hasIntroFreeTrial: Bool
+    var introTrialDescription: String?
+}
+
+enum BillingPricing {
+    /// Dynamically computes the rounded annual savings percentage from StoreKit `Product.price` values.
+    static func annualSavingsPercent(monthlyPrice: Decimal, annualPrice: Decimal) -> Int? {
+        let yearlyAtMonthly = monthlyPrice * 12
+        guard yearlyAtMonthly > 0, annualPrice > 0, annualPrice < yearlyAtMonthly else { return nil }
+        let savings = NSDecimalNumber(decimal: (yearlyAtMonthly - annualPrice) / yearlyAtMonthly).doubleValue
+        let pct = Int((savings * 100).rounded())
+        return pct > 0 ? pct : nil
+    }
+}
+
+enum BillingCopy {
+    static let nonMedicalDisclosure = "Lull is a sleep planning and tracking tool, not medical advice. Always consult your pediatrician for medical concerns."
+    static let payerExitWarning = "You're paying for this family's Lull plan. Leaving/deleting won't cancel your Apple subscription — manage it in Apple Settings. AI planning will pause for the remaining family after 7 days."
+    static let removePayerWarning = "They're paying for this family's Lull plan. Removing them detaches their subscription right away — AI planning will stay active for 7 days so an owner can subscribe."
+    static let duplicateSubscriptionWarning = "You still have an active personal Lull subscription. This family is already covered — cancel your personal subscription in Apple Settings to avoid duplicate billing."
+    static let autoRenewalDisclosure = "Subscriptions renew automatically unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in Apple Account Settings."
+    static let opaqueModelsNote = "One plan covers your whole family (up to 6 caregivers). Lull selects and continuously upgrades the underlying AI models."
+
+    static let privacyURL = URL(string: "https://lull.family/privacy")!
+    static let termsURL = URL(string: "https://lull.family/terms")!
+    static let supportURL = URL(string: "https://lull.family/support")!
+    static let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
+}

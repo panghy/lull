@@ -42,6 +42,11 @@ struct LullApp: App {
             }
             .onOpenURL { url in Task { _ = await env.join.open(url: url) } }
             .task { await openTestLink() }
+            .task(id: env.session.token != nil) {
+                if env.session.token != nil {
+                    env.billing.startListening()
+                }
+            }
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
         }

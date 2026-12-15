@@ -68,6 +68,8 @@ extension APIError {
     var isBabyNotFound: Bool { if case .server(404, _) = self { return code == "baby_not_found" }; return false }
     /// 409 `app_update_required`: a write without `X-Lull-Baby` while the family has 2 or more babies.
     var isAppUpdateRequired: Bool { if case .server(409, _) = self { return code == "app_update_required" }; return false }
+    /// 402 `subscription_required`: AI routes paused while the family is on the free tier.
+    var isSubscriptionRequired: Bool { if case .server(402, _) = self { return code == "subscription_required" }; return false }
 }
 
 /// Body of `POST /api/babies`. `id` is made on the phone, so a retry returns the same baby.
@@ -159,6 +161,11 @@ protocol APIClient: AnyObject {
     func requestPlan(reason: String) async throws -> PlanUpdate
     /// `GET /api/plan`: the plan in force. Pulled a few seconds after `update.replanAt`.
     func fetchPlan() async throws -> PlanUpdate
+    // Billing (StoreKit 2 + server entitlement status).
+    /// `GET /api/billing/status`: authoritative family entitlement tier, status, and banner flags.
+    func billingStatus() async throws -> BillingStatusDTO
+    /// `POST /api/billing/sync`: verifies both StoreKit 2 JWS payloads and returns updated billing status.
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO
 }
 
 extension APIClient {
@@ -415,6 +422,10 @@ final class HTTPAPIClient: APIClient {
     func fetchPlan() async throws -> PlanUpdate { try await get("plan") }
     func requestPlan(reason: String) async throws -> PlanUpdate {
         try await send("POST", "plan", ["reason": reason], timeout: Self.modelCallTimeout)
+    }
+    func billingStatus() async throws -> BillingStatusDTO { try await get("billing/status") }
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
+        try await send("POST", "billing/sync", BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))
     }
 }
 

@@ -292,7 +292,7 @@ struct SettingsView: View {
                     let modelRow = HStack(spacing: 12) {
                         IconTile(symbol: "sparkles", tint: Theme.lavender)
                         LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
-                                      value: Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).oneLine())
+                                      value: Text(s.model.map { ModelPicker.displayName(for: $0, shortlist: s.shortlist, chosen: model.chosenNames) } ?? "Managed").foregroundStyle(Theme.textDim).oneLine())
                         if model.canChange { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
                     }
                     if model.canChange {
@@ -308,14 +308,14 @@ struct SettingsView: View {
                     if model.canChange {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
-                            Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
+                            Picker("Reasoning", selection: Binding(get: { s.reasoning ?? "medium" }, set: { v in Task { await model.setReasoning(v) } })) {
                                 ForEach(["off", "low", "medium", "high"], id: \.self) { Text(SettingsModel.reasoningTitle($0)).tag($0) }
                             }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
                         }
                     } else {
                         // a caregiver: plain text, like the model row (the owner's, #190)
                         LabelValueRow(label: Text("How hard it thinks").foregroundStyle(Theme.text),
-                                      value: Text(SettingsModel.reasoningTitle(s.reasoning)).foregroundStyle(Theme.textDim).oneLine())
+                                      value: Text(SettingsModel.reasoningTitle(s.reasoning ?? "medium")).foregroundStyle(Theme.textDim).oneLine())
                             .accessibilityElement(children: .combine).accessibilityIdentifier("reasoningReadOnly")
                     }
                 } else if let e = model.error {
@@ -475,7 +475,7 @@ struct SettingsView: View {
             }
             .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
             .sheet(isPresented: $addingCaregiver) { AddCaregiverSheet(family: family, familyBabies: store.babies.compactMap(\.name)).formSheet() }
-            .confirmationDialog("Leave this family? You are signed out here and no longer see its babies. The others keep everything.",
+            .confirmationDialog(family.leaveConfirmation,
                                 isPresented: $confirmLeave, titleVisibility: .visible) {
                 Button("Leave", role: .destructive) { Task { await leaveFamily() } }.accessibilityIdentifier("confirmLeaveFamily")
             }
@@ -535,7 +535,7 @@ struct DebugView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack { Text(c.purpose.capitalized).font(Theme.ui(15, weight: .semibold)); Spacer()
                     Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
-                Text(DebugCallText.time(c.createdAt, now: model.store.now, calendar: model.store.calendar) + " · " + c.model).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                Text([DebugCallText.time(c.createdAt, now: model.store.now, calendar: model.store.calendar), c.model].compactMap { $0 }.joined(separator: " · ")).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
                     .accessibilityIdentifier("debugCall.when")
                 Text(DebugCallText.tokens(c)).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityIdentifier("debugCall.tokens")
             }.listRowBackground(Theme.card)

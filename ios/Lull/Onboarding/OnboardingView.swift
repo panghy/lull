@@ -9,7 +9,8 @@ struct OnboardingView: View {
         let m = OnboardingModel(store: store, api: env.api, now: { store.now },
                                 requestNotifications: { await env.requestNotificationPermission() },
                                 registerDevice: { await registrar.registerManifest() },
-                                signOut: { _ = await env.endSession(deleteAccount: false, force: true) })
+                                signOut: { _ = await env.endSession(deleteAccount: false, force: true) },
+                                billing: env.billing)
         m.connector = env.connector
         _model = State(initialValue: m)
     }
@@ -26,6 +27,7 @@ struct OnboardingView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         switch model.step {
                         case .baby: BabyStep(model: model)
+                        case .planPicker: PlanPickerStep(model: model)
                         case .key: KeyStep(model: model)
                         case .model: ModelStep(model: model)
                         case .questions: QuestionsStep(model: model)
@@ -44,7 +46,10 @@ struct OnboardingView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task { await model.loadExistingBaby() }
+        .task {
+            model.billing?.startListening()
+            await model.loadExistingBaby()
+        }
     }
 
     private var header: some View {
@@ -53,11 +58,11 @@ struct OnboardingView: View {
                 .opacity(model.canGoBack ? 1 : 0).disabled(!model.canGoBack).accessibilityIdentifier("onboardingBack").accessibilityLabel("Back")
             Spacer()
             HStack(spacing: 6) {
-                ForEach(OnboardingModel.Step.allCases, id: \.self) { s in
-                    Circle().fill(s.rawValue <= model.step.rawValue ? Theme.lavender : Theme.line).frame(width: 7, height: 7)
+                ForEach(Array(model.activeSteps.enumerated()), id: \.element) { idx, _ in
+                    Circle().fill(idx <= model.stepIndex ? Theme.lavender : Theme.line).frame(width: 7, height: 7)
                 }
             }
-            .accessibilityElement(children: .ignore).accessibilityLabel("Step \(model.step.rawValue + 1) of \(OnboardingModel.Step.allCases.count)")
+            .accessibilityElement(children: .ignore).accessibilityLabel("Step \(model.stepIndex + 1) of \(model.totalSteps)")
             Spacer()
             Color.clear.frame(width: 44, height: 44)
         }
@@ -140,11 +145,32 @@ struct BabyStep: View {
         ErrorLine(text: model.error)
         PrimaryButton(title: "Continue", busy: model.busy, id: "babyContinue") { Task { await model.saveBaby() } }
         if model.adding {
-            Text("Next: a few questions, then today so far. Like the first setup, but shorter.")
-                .font(Theme.ui(13)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+            if !model.isFreeMode {
+                Text("Next: a few questions, then today so far. Like the first setup, but shorter.")
+                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim).frame(maxWidth: .infinity).multilineTextAlignment(.center)
+            }
         } else {
+            Text(BillingCopy.nonMedicalDisclosure)
+                .font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                .accessibilityIdentifier("nonMedicalDisclosure")
             Button("Not you? Sign out") { Task { await model.signOutFromOnboarding() } }
                 .font(Theme.ui(14)).foregroundStyle(Theme.textDim).accessibilityIdentifier("onboardingSignOut")
+        }
+    }
+}
+
+private struct PlanPickerStep: View {
+    @Bindable var model: OnboardingModel
+    var body: some View {
+        if let billing = model.billing {
+            PlanPickerContent(
+                billing: billing,
+                isOnboarding: true,
+                onSelectManaged: { tier, cadence in _ = await model.chooseManagedPlan(tier: tier, cadence: cadence) },
+                onSelectBYOK: { cadence in _ = await model.chooseBYOKPlan(cadence: cadence) },
+                onRestore: { _ = await model.restoreFromPlanPicker() },
+                onContinueFree: { model.continueFree() }
+            )
         }
     }
 }

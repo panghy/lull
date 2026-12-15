@@ -594,14 +594,42 @@ struct ModelsResponse: Decodable {
 
 struct SettingsDTO: Codable, Hashable {
     var keyMasked: String?
+    var hasOpenRouterKey: Bool? = nil
     var creditLeftUsd: Double?
-    var model: String
-    var reasoning: String
+    var model: String?
+    var reasoning: String?
     var todayCostUsd: Double?
     var toolSupport: Bool?
     var shortlist: [ModelChoice]
     /// true: OpenRouter lists the model; false: it dropped it; absent: the server does not know yet.
     var modelListed: Bool?
+
+    init(keyMasked: String? = nil, hasOpenRouterKey: Bool? = nil, creditLeftUsd: Double? = nil, model: String? = nil,
+         reasoning: String? = nil, todayCostUsd: Double? = nil, toolSupport: Bool? = nil,
+         shortlist: [ModelChoice] = [], modelListed: Bool? = nil) {
+        self.keyMasked = keyMasked
+        self.hasOpenRouterKey = hasOpenRouterKey
+        self.creditLeftUsd = creditLeftUsd
+        self.model = model
+        self.reasoning = reasoning
+        self.todayCostUsd = todayCostUsd
+        self.toolSupport = toolSupport
+        self.shortlist = shortlist
+        self.modelListed = modelListed
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        keyMasked = try c.decodeIfPresent(String.self, forKey: .keyMasked)
+        hasOpenRouterKey = try c.decodeIfPresent(Bool.self, forKey: .hasOpenRouterKey)
+        creditLeftUsd = try c.decodeIfPresent(Double.self, forKey: .creditLeftUsd)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        reasoning = try c.decodeIfPresent(String.self, forKey: .reasoning)
+        todayCostUsd = try c.decodeIfPresent(Double.self, forKey: .todayCostUsd)
+        toolSupport = try c.decodeIfPresent(Bool.self, forKey: .toolSupport)
+        shortlist = (try? c.decodeIfPresent([ModelChoice].self, forKey: .shortlist)) ?? []
+        modelListed = try c.decodeIfPresent(Bool.self, forKey: .modelListed)
+    }
 
     /// What to tell the parent about the model in use, or nothing. A dropped model is not described as one that cannot call tools.
     var modelNote: String? {
@@ -615,7 +643,8 @@ struct DebugCall: Codable, Identifiable, Hashable {
     var id: String
     var createdAt: Date
     var purpose: String
-    var model: String
+    var model: String?
+    var reasoning: String? = nil
     var totalTokens: Int?
     var costUsd: Double?
     var latencyMs: Int?
@@ -626,6 +655,7 @@ struct DebugCall: Codable, Identifiable, Hashable {
     /// Prompt tokens read from the provider's cache, and written to it (server #174); nil on older servers and providers that do not say.
     var cachedTokens: Int? = nil
     var cacheWriteTokens: Int? = nil
+    var billingMode: String? = nil
 }
 
 /// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).

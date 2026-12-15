@@ -3,6 +3,8 @@ import SwiftUI
 struct HomeView: View {
     @Bindable var store: AppStore
     @Bindable private var family = AppEnvironment.shared.family
+    @Bindable private var billing = AppEnvironment.shared.billing
+    @State private var showPlanPicker = false
     var openFeed: () -> Void
     /// A predicted feed's Log it: the Feeding card, prefilled with it (nothing logged until it is saved).
     var openPredictedFeed: (FeedPrefill) -> Void = { _ in }
@@ -130,6 +132,11 @@ struct HomeView: View {
                 // a timeline feed group: the same list, with its own editor (the ring's sheet state is not this one)
                 TimelineEntriesSheet(store: store, ids: ids, padDetail: RingPopover.usesPopover(mode)).formSheet()
             } else { ringSheetContent(s).formSheet() }
+        }
+        .sheet(isPresented: $showPlanPicker) {
+            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                Task { await store.refresh(showPlanning: true) }
+            }
         }
     }
 
@@ -597,6 +604,20 @@ struct HomeView: View {
 
     @ViewBuilder private func scrollingCards(_ h: HomeModel, now: Date, stale: Bool, withPronounCard: Bool = true) -> some View {
         if withPronounCard { pronounCard() }
+        if billing.status?.showBillingGraceBanner == true {
+            BillingGraceBanner()
+        }
+        if billing.status?.showTransitionGraceBanner == true {
+            TransitionGraceBanner(until: billing.status?.transitionGraceUntil, now: now,
+                                  isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                showPlanPicker = true
+            }
+        }
+        if billing.isFree {
+            FreeModeHomePill(isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                showPlanPicker = true
+            }
+        }
         if let d = store.doctorNotice {
             DoctorLine(text: d.text) { store.dismissDoctorNotice() }
         }

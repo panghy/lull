@@ -31,6 +31,11 @@ final class FamilyModel {
     @ObservationIgnored var babyNames: () -> [String] = { [] }
     /// Called after the members changed (a joined caregiver has the family's babies to load).
     @ObservationIgnored var onChanged: () -> Void = {}
+    /// Set by the app: whether the signed-in member is paying for this family's Apple subscription, and the payer's identity.
+    @ObservationIgnored var isPayer: () -> Bool = { false }
+    @ObservationIgnored var payerName: () -> String? = { nil }
+    @ObservationIgnored var payerMemberId: () -> String? = { nil }
+    @ObservationIgnored var hasSubscriptionPayer: () -> Bool = { false }
 
     @ObservationIgnored private let api: APIClient
     @ObservationIgnored private let defaults: UserDefaults
@@ -191,15 +196,42 @@ final class FamilyModel {
                  : "Deleting removes every baby, plan, log and chat."
     }
 
+    var leaveConfirmation: String {
+        let base = "Leave this family? You are signed out here and no longer see its babies. The others keep everything."
+        return isPayer() ? base + "\n\n" + BillingCopy.payerExitWarning : base
+    }
+
+    func removeConfirmation(for member: MemberDTO) -> String {
+        let base = "Remove \(member.displayName ?? "this caregiver")? They lose access to the family right away."
+        if isRemovingPayer(member) {
+            return base + "\n\n" + BillingCopy.removePayerWarning
+        }
+        return base
+    }
+
+    private func isRemovingPayer(_ member: MemberDTO) -> Bool {
+        guard hasSubscriptionPayer(), !isPayer() else { return false }
+        if let payerID = payerMemberId() { return member.id == payerID }
+        let others = members.filter { $0.id != account?.member.id }
+        if others.count == 1, others.first?.id == member.id { return true }
+        if let name = payerName(), !name.isEmpty, member.displayName == name { return true }
+        return false
+    }
+
     /// Alone, everything goes; in a shared family only you go, and if you are the only owner the longest-standing member becomes owner.
     var deleteConfirmation: String {
-        guard isShared else { return "Delete your account and all baby data? This cannot be undone." }
-        var s = "Delete your account? Only you are removed; the babies, plans, logs and chats stay with the family"
-        if let a = account, a.member.role == .owner, !a.members.contains(where: { $0.id != a.member.id && $0.role == .owner }),
-           let next = a.members.first(where: { $0.id != a.member.id }) {
-            s += ", and \(next.displayName ?? "another member") becomes the owner"
+        var base: String
+        if !isShared {
+            base = "Delete your account and all baby data? This cannot be undone."
+        } else {
+            var s = "Delete your account? Only you are removed; the babies, plans, logs and chats stay with the family"
+            if let a = account, a.member.role == .owner, !a.members.contains(where: { $0.id != a.member.id && $0.role == .owner }),
+               let next = a.members.first(where: { $0.id != a.member.id }) {
+                s += ", and \(next.displayName ?? "another member") becomes the owner"
+            }
+            base = s + ". This cannot be undone."
         }
-        return s + ". This cannot be undone."
+        return isPayer() ? base + "\n\n" + BillingCopy.payerExitWarning : base
     }
 
     // MARK: Plumbing

@@ -20,6 +20,10 @@ targets:
     platform: iOS
     sources:
       - path: Lull
+        excludes:
+          - Billing/Products.storekit
+      - path: Lull/Billing/Products.storekit
+        buildPhase: none
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app
@@ -92,5 +96,7 @@ schemes:
     build:
       targets:
         Lull: all
+    run:
+      storeKitConfiguration: Lull/Billing/Products.storekit
     test:
       targets: [LullTests, LullUITests]
