@@ -168,9 +168,11 @@ export const COMPACT_SLACK_TURNS = 10;
 /** The stored result of a read tool is cut to this length; the model can read again. */
 export const STORED_RESULT_CHARS = 2_000;
 
-const startsTurn = (row: ChatRow) => row.kind === "parent" || row.kind === "trigger";
+const startsTurn = (row: ChatRow) =>
+  row.kind === "parent" ||
+  (row.kind === "trigger" && (row.content as Record<string, unknown>).check !== true);
 
-/** Groups rows into turns: a parent or trigger row and everything up to the next one. */
+/** Groups rows into turns: a parent or non-check trigger row and everything up to the next one. */
 export function splitTurns(rows: ChatRow[]): ChatRow[][] {
   const turns: ChatRow[][] = [];
   for (const row of rows) {
@@ -308,17 +310,20 @@ function recordOfTurn(turn: ChatRow[], timeZone: string): ModelMessage | undefin
   };
 }
 
-const isServerCheckTurn = (turn: ChatRow[]) =>
-  turn[0]?.kind === "trigger" &&
-  (turn[0].content as Record<string, unknown>).check === true;
+const hasReply = (turn: ChatRow[]) =>
+  turn.some(
+    (row) =>
+      row.kind === "tool_call" ||
+      (row.kind === "model_text" && (row.content as Record<string, unknown>).byServer !== true),
+  );
 
 /**
  * The stored turns as messages for the model. The last `VERBATIM_TURNS` turns are replayed:
  * what the parent and the server said word for word, the newest `FULL_TURNS` plus the newest
- * parent-initiated chat turn (so a later re-plan trigger does not collapse Lull's last answer
- * to a 300-char record) with their tool calls and results, and the older ones as a short
- * record each (`recordOfTurn`). Without that, a day of re-plans makes every request carry
- * every old plan.
+ * parent-initiated chat turn with a model reply (so a later re-plan trigger or a bare parent
+ * row from a partly answered question set does not collapse Lull's last answer to a 300-char
+ * record) with their tool calls and results, and the older ones as a short record each
+ * (`recordOfTurn`). Without that, a day of re-plans makes every request carry every old plan.
  *
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
@@ -334,11 +339,9 @@ export function historyMessages(
     fullIndices.add(i);
   }
   for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (turns[i]![0]?.kind === "parent") {
+    const turn = turns[i]!;
+    if (turn[0]?.kind === "parent" && hasReply(turn)) {
       fullIndices.add(i);
-      for (let j = i + 1; j < turns.length && isServerCheckTurn(turns[j]!); j += 1) {
-        fullIndices.add(j);
-      }
       break;
     }
   }
