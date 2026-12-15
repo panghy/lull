@@ -3,16 +3,27 @@ import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
 import { json, parse, readJson } from "@/lib/http";
 import { syncNudges } from "@/lib/nudges/sync";
+import { scheduleProfileReplan } from "@/lib/planner";
 import { dropDreamFeedFromPlan } from "@/lib/planner/settle";
 import { scheduleSyncPush } from "@/lib/push/sync";
 import { babyJson } from "@/lib/serialize";
+
+/** Changing `dreamFeed` schedules a deferred re-plan in `after()`, up to 90 s total + debounce. */
+export const maxDuration = 120;
 
 type Params = { id: string };
 
 /** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or foreign. */
 export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
   const patch = parse(babyPatchSchema, await readJson(request));
-  const updated = await updateBabyById(db, session, params.id, patch, now);
+  const { baby: updated, previousDreamFeed } = await updateBabyById(
+    db,
+    session,
+    params.id,
+    patch,
+    now,
+  );
+  let replanAt: string | undefined;
   if (patch.dreamFeed !== undefined) {
     if (updated.dreamFeed !== "open") {
       await dropDreamFeedFromPlan(
@@ -25,6 +36,14 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
       );
     }
     await syncNudges(updated.id);
+    if ((previousDreamFeed === "open") !== (updated.dreamFeed === "open")) {
+      replanAt = await scheduleProfileReplan(
+        session.familyId,
+        updated.id,
+        session.deviceId,
+        updated.dreamFeed === "open" ? "profile: dream feed on" : "profile: dream feed off",
+      );
+    }
   }
   scheduleSyncPush(session.familyId, {
     excludeDevice: session.deviceHeader,
@@ -32,7 +51,7 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
     babyIds: [updated.id],
     babiesChanged: true,
   });
-  return json({ baby: babyJson(updated) });
+  return json({ baby: babyJson(updated), ...(replanAt ? { replanAt } : {}) });
 });
 
 /**

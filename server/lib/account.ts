@@ -518,6 +518,11 @@ export async function createBaby(
   });
 }
 
+export interface BabyUpdateResult {
+  baby: typeof baby.$inferSelect;
+  previousDreamFeed: DreamFeedPreference | null;
+}
+
 /** Changes one baby's profile by id. Answers `404 baby_not_found` if unknown or in another family. */
 export async function updateBabyById(
   db: Db,
@@ -525,25 +530,34 @@ export async function updateBabyById(
   babyId: string,
   patch: BabyPatch,
   now: Date,
-): Promise<typeof baby.$inferSelect> {
+): Promise<BabyUpdateResult> {
   validateBabyDates(patch, now);
   const id = parseEventId(babyId);
   if (!id) throw babyNotFound();
 
-  const [row] = await db
-    .update(baby)
-    .set({
-      ...(patch.name !== undefined && { name: patch.name }),
-      ...(patch.pronoun !== undefined && { pronoun: patch.pronoun }),
-      ...(patch.birthDate !== undefined && { birthDate: patch.birthDate }),
-      ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
-      ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
-      ...(patch.dreamFeed !== undefined && { dreamFeed: patch.dreamFeed }),
-    })
-    .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
-    .returning();
-  if (!row) throw babyNotFound();
-  return row;
+  return db.transaction(async (tx) => {
+    const [before] = await tx
+      .select({ dreamFeed: baby.dreamFeed })
+      .from(baby)
+      .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
+      .for("no key update");
+    if (!before) throw babyNotFound();
+
+    const [row] = await tx
+      .update(baby)
+      .set({
+        ...(patch.name !== undefined && { name: patch.name }),
+        ...(patch.pronoun !== undefined && { pronoun: patch.pronoun }),
+        ...(patch.birthDate !== undefined && { birthDate: patch.birthDate }),
+        ...(patch.dueDate !== undefined && { dueDate: patch.dueDate }),
+        ...(patch.feedingTypes !== undefined && { feedingTypes: patch.feedingTypes }),
+        ...(patch.dreamFeed !== undefined && { dreamFeed: patch.dreamFeed }),
+      })
+      .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
+      .returning();
+    if (!row) throw babyNotFound();
+    return { baby: row, previousDreamFeed: before.dreamFeed };
+  });
 }
 
 /** Changes the baby selected by `X-Lull-Baby` (or the sole baby). Backwards-compatible alias. */
@@ -552,7 +566,7 @@ export async function updateBaby(
   session: Session,
   patch: BabyPatch,
   now: Date,
-): Promise<typeof baby.$inferSelect> {
+): Promise<BabyUpdateResult> {
   validateBabyDates(patch, now);
   const current = await resolveBaby(db, session.familyId, {
     babyHeader: session.babyHeader,

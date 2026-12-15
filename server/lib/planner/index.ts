@@ -41,6 +41,7 @@ import {
   clearPendingIfRetry,
   DEBOUNCE_MS,
   markPending,
+  nextPlanAt,
   readState,
   recordPendingFailure,
   recordPlanRetry,
@@ -172,6 +173,7 @@ async function afterTurn(
     plan?: boolean;
     canPlan?: boolean;
     eventIds?: string[];
+    pendingReason?: string | null;
     routeDeadlineMs?: number;
   } = {},
 ): Promise<void> {
@@ -183,11 +185,13 @@ async function afterTurn(
     !turn.superseded && (turn.planOutcome === "fresh" || turn.planOutcome === "flagged");
   if (turn.superseded || (leftThePlanAlone && options.canPlan === true)) {
     const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
-    await markPending(db, babyId, ids, at);
+    await markPending(db, babyId, ids, at, { reason: options.pendingReason ?? null });
   } else if (options.plan === true && isTransientPlanFailure(turn)) {
     // Transient failure (timeout/unavailable) on a plan turn: restore pending with backoff so
     // the next /sync, /plan poll (via update.replanAt), or nudge job retries it when due.
-    await recordPlanRetry(db, babyId, options.eventIds ?? [], at);
+    await recordPlanRetry(db, babyId, options.eventIds ?? [], at, {
+      reason: options.pendingReason ?? null,
+    });
   } else {
     if (savedModelPlan) await clearPendingIfRetry(db, babyId);
     if (options.plan === true || savedModelPlan) {
@@ -243,6 +247,7 @@ function hardLimitText(
 }
 
 const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">, string> = {
+  profile: "The baby's profile changed. Update the plan if it changes.",
   chat: "The parent changed facts in chat. Update the plan if it changes.",
   answers: "The parent answered your questions. Update the plan if it changes.",
   morning: "Good morning. Sum up the night in one line, then plan the whole day.",
@@ -251,6 +256,23 @@ const TRIGGER_TEXT: Record<Exclude<ReplanReason["kind"], "event" | "hard_limit">
     "rest of the day and the night, and give the next sleep its put-down zone.",
   manual: "The parent asked for a fresh plan. Plan the rest of the day and the night.",
 };
+
+function profileTriggerText(reason: string): string {
+  if (reason === "profile: dream feed on") {
+    return (
+      "Profile updated (profile: dream feed on): the parent turned dream feeds on (open to " +
+      "doing one if it helps). Review the plan and include a dream_feed row if it fits the " +
+      "baby's pattern."
+    );
+  }
+  if (reason === "profile: dream feed off") {
+    return (
+      "Profile updated (profile: dream feed off): the parent turned dream feeds off. Do not " +
+      "include any dream_feed row, and re-balance any night feeds if needed."
+    );
+  }
+  return `Profile updated (${reason}). Update the plan if it changes.`;
+}
 
 /**
  * Runs the planner now, without the debounce. Used by the hard-limit job of the nudges code,
@@ -597,9 +619,15 @@ async function afterCancelledEventTurn(
   familyId: string,
   babyId: string,
   liveTriggerIds: string[],
-  cleared: { pendingIds: string[]; pendingSince: Date | null; claimAt: Date } = {
+  cleared: {
+    pendingIds: string[];
+    pendingSince: Date | null;
+    pendingReason?: string | null;
+    claimAt: Date;
+  } = {
     pendingIds: [],
     pendingSince: null,
+    pendingReason: null,
     claimAt: new Date(0),
   },
   routeDeadlineMs?: number,
@@ -638,8 +666,15 @@ async function afterCancelledEventTurn(
         ).map((row) => row.id)
       : [];
   const toRestore = [...new Set([...surviving, ...priorPendingDeletes])];
-  if (toRestore.length > 0 || (cleared.pendingIds.length === 0 && cleared.pendingSince !== null)) {
-    const dueAt = await markPending(db, babyId, toRestore, cleared.pendingSince ?? at);
+  const restoreReason = cleared.pendingReason ?? null;
+  if (
+    toRestore.length > 0 ||
+    restoreReason !== null ||
+    (cleared.pendingIds.length === 0 && cleared.pendingSince !== null)
+  ) {
+    const dueAt = await markPending(db, babyId, toRestore, cleared.pendingSince ?? at, {
+      reason: restoreReason,
+    });
     if (dueAt) {
       deferPendingReplan(
         familyId,
@@ -690,6 +725,7 @@ async function eventTurn(
     sourceDevice?: string;
     sourceDeviceId?: string;
     budgetMs?: number;
+    extraTriggerText?: string;
   } = {},
 ): Promise<TurnResult> {
   const { context } = prepared;
@@ -700,6 +736,7 @@ async function eventTurn(
   const lines = changes.map((change) =>
     triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
   );
+  if (options.extraTriggerText) lines.push(options.extraTriggerText);
   const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");
   return runTurn(prepared, {
     purpose: "plan",
@@ -733,10 +770,13 @@ async function prepareClaimed(
   eventIds: string[],
   at: Date,
   routeDeadlineMs?: number,
+  pendingReason?: string | null,
 ): Promise<Prepared | null> {
   const { db } = getDeps();
   const restore = async (): Promise<boolean> => {
-    const dueAt = await recordPendingFailure(db, babyId, eventIds, at, MAX_PREPARE_RETRIES);
+    const dueAt = await recordPendingFailure(db, babyId, eventIds, at, MAX_PREPARE_RETRIES, {
+      reason: pendingReason ?? null,
+    });
     if (!dueAt) return false;
     deferPendingReplan(
       familyId,
@@ -910,6 +950,7 @@ export async function planAfterEvents(
   const clearedPending = {
     pendingIds: claim.clearedPendingIds,
     pendingSince: claim.clearedPendingSince,
+    pendingReason: claim.clearedPendingReason,
     claimAt: at,
   };
   const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
@@ -923,6 +964,7 @@ export async function planAfterEvents(
         claimedEventIds,
         at,
         routeDeadlineMs,
+        clearedPending.pendingReason,
       );
       if (!prepared) return null;
       if (signal.aborted) {
@@ -934,6 +976,9 @@ export async function planAfterEvents(
         cancelIfDeleted: liveTriggerIds,
         sourceDevice,
         sourceDeviceId: deviceId,
+        ...(clearedPending.pendingReason
+          ? { extraTriggerText: profileTriggerText(clearedPending.pendingReason) }
+          : {}),
       });
     }),
   );
@@ -952,6 +997,7 @@ export async function planAfterEvents(
   await afterTurn(familyId, babyId, turn, {
     plan: true,
     eventIds: claimedEventIds,
+    pendingReason: clearedPending.pendingReason,
     routeDeadlineMs,
   });
   await scheduleLateUndoReplan(
@@ -1024,9 +1070,11 @@ export async function runPendingReplan(
   }
   const previousLastCallMs = claim.previousLastCallAt?.getTime() ?? null;
   const pendingIds = new Set(claim.clearedPendingIds);
+  const pendingReason = claim.clearedPendingReason;
   const clearedPending = {
     pendingIds: claim.clearedPendingIds,
     pendingSince: claim.clearedPendingSince,
+    pendingReason,
     claimAt: at,
   };
   let liveTriggerIds: string[] = [];
@@ -1043,6 +1091,7 @@ export async function runPendingReplan(
       [...pendingIds],
       at,
       options.routeDeadlineMs,
+      pendingReason,
     );
     if (!prepared) return null;
     const liveIds = new Set(prepared.context.events.map((row) => row.id));
@@ -1090,6 +1139,7 @@ export async function runPendingReplan(
             signal,
             cancelIfDeleted: liveTriggerIds,
             budgetMs,
+            ...(pendingReason ? { extraTriggerText: profileTriggerText(pendingReason) } : {}),
           });
         },
       );
@@ -1098,10 +1148,12 @@ export async function runPendingReplan(
     }
     return runTurn(prepared, {
       purpose: "plan",
-      reason: { kind: "event", eventIds: [...pendingIds] },
+      reason: pendingReason ? { kind: "profile" } : { kind: "event", eventIds: [...pendingIds] },
       opening: {
         from: "server",
-        text: "The log or the profile changed since your last plan. Update the plan if it changes.",
+        text: pendingReason
+          ? profileTriggerText(pendingReason)
+          : "The log or the profile changed since your last plan. Update the plan if it changes.",
       },
       memberId: null,
       fallback: true,
@@ -1122,6 +1174,7 @@ export async function runPendingReplan(
   await afterTurn(familyId, resolvedBabyId, turn, {
     plan: true,
     eventIds: [...pendingIds],
+    pendingReason,
     routeDeadlineMs: options.routeDeadlineMs,
   });
   await scheduleLateUndoReplan(
@@ -1243,6 +1296,57 @@ export async function planAfterEventsSafely(
     if (error instanceof HttpError && error.status === 401) throw error;
     if (error instanceof HttpError && error.code === "baby_not_found") return undefined;
     console.error("the plan could not be read after an event write", error);
+    return undefined;
+  }
+}
+
+/**
+ * Marks a profile-driven re-plan (such as toggling `baby.dreamFeed`) pending with `reason` and
+ * schedules a deferred `runPendingReplan` respecting the 20 s debounce, active lease, route
+ * deadline (#157), and automatic retry rules (#162). Returns the ISO `replanAt` timestamp for
+ * the caller's response (so the app shows the planning light), or `undefined` when the baby has
+ * no plan yet or cannot plan right now.
+ */
+export async function scheduleProfileReplan(
+  familyId: string,
+  babyId: string,
+  deviceId: string | undefined,
+  reason: string,
+  options: { routeDeadlineMs?: number } = {},
+): Promise<string | undefined> {
+  const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
+  try {
+    const { db, now } = getDeps();
+    const ready = await readiness(familyId, babyId, deviceId);
+    if (!ready || blockerOf(ready, "update_plan")) return undefined;
+
+    const existingPlan = await latestPlanRow(db, babyId);
+    if (!existingPlan) {
+      const priorState = await readState(db, babyId);
+      if (!priorState?.pendingSince) return undefined;
+    }
+
+    const at = now();
+    const dueAt = await markPending(db, babyId, [], at, { reason });
+    if (!dueAt) return undefined;
+
+    const state = await readState(db, babyId);
+    const leaseActive =
+      state?.leaseUntil !== null &&
+      state?.leaseUntil !== undefined &&
+      state.leaseUntil.getTime() > at.getTime();
+    if (!leaseActive) {
+      deferPendingReplan(
+        familyId,
+        babyId,
+        Math.max(0, dueAt.getTime() - at.getTime()),
+        routeDeadlineMs,
+      );
+    }
+    return (nextPlanAt(state, at) ?? dueAt).toISOString();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) throw error;
+    console.error("could not schedule profile replan", error);
     return undefined;
   }
 }

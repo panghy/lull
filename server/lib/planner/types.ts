@@ -84,6 +84,7 @@ export interface SavedPlan {
 
 export type ReplanReason =
   | { kind: "event"; eventIds: string[] }
+  | { kind: "profile" }
   | { kind: "chat" }
   | { kind: "answers"; questionId: string }
   /** A hard-limit time passed (the nudges job). `at` is the scheduled ISO time. */
@@ -105,10 +106,10 @@ export interface PlanSavedEvent {
   /**
    * `night`: no call of the model. The server saved the plan in force again, with the same
    * rows, because the night opened or closed by the clock when the app read the plan.
-   * `profile`: no call of the model. The server dropped rows disabled by a profile switch
-   * (such as turning `dreamFeed` off).
+   * `profile`: either an instant server drop of rows disabled by a profile switch (such as
+   * turning `dreamFeed` off) or the follow-up model re-plan triggered by that profile change.
    */
-  reason: ReplanReason | { kind: "night" } | { kind: "profile" };
+  reason: ReplanReason | { kind: "night" };
   /** Optional `X-Lull-Device` header (device id or APNs push token) from the request. */
   sourceDevice?: string;
   /** The device whose request triggered this save, when known (so sync pushes skip it). */
