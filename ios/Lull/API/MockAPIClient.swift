@@ -288,9 +288,26 @@ final class MockAPIClient: APIClient {
             put(EventDTO(id: "seed-feed-c", type: EventKind.bottle, start: at(10, 58), end: at(10, 58), payload: ["milk": "formula", "takenMl": 60], updatedAt: now))
             put(EventDTO(id: "seed-diaper-d", type: EventKind.diaper, start: at(11, 5), end: at(11, 5), payload: ["kind": "both"], updatedAt: now))
         }
-        plan = PlanDTO(rows: [napRow(id: "p-n3", likely: at(15, 45)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
+        // LULL_IDEAL=down: the next nap's ideal put-down time was 2 minutes ago (Home's own put-down card); =wake: a short nap since 1:42 PM
+        // whose ideal wake (should wake by 2:05) has passed (Home's own wake card)
+        var n3 = napRow(id: "p-n3", likely: at(15, 45))
+        switch ProcessInfo.processInfo.environment["LULL_IDEAL"] {
+        case "down": n3 = napRow(id: "p-n3", likely: now.addingTimeInterval(8 * 60))
+        case "wake":
+            let open = EventDTO(id: Self.seedOpenNapID, type: EventKind.sleep, start: at(13, 42), end: nil, payload: ["location": "crib"], updatedAt: now)
+            put(open)
+            n3 = PlanRow(id: "p-n3", kind: PlanKind.nap, earliest: at(13, 30), likely: at(13, 45), latest: at(14, 0), hardLimit: at(13, 55),
+                         why: "A short catnap to reach bedtime.",
+                         gradient: Gradient(cueFrom: at(13, 25), idealDown: at(13, 40), mustDownBy: at(13, 55), canWakeFrom: at(13, 55),
+                                            shouldWakeBy: at(14, 5), mustWakeBy: at(14, 25)), sleepEventId: open.id)
+        default: break
+        }
+        plan = PlanDTO(rows: [n3, napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)] + Self.feedRows(now: now),
                        dayStart: at(6, 50), createdAt: now)
     }
+
+    /// LULL_IDEAL=wake: the nap in progress (a real UUID, so ending it is an edit the mock takes).
+    static let seedOpenNapID = "9b1d2c3e-0000-4000-8000-00000000a7e3"
 
     /// LULL_EVENING=1: a whole day, then the night it ends in. The day: up at 6:50, naps at 9:10 and 12:05, a breast feed (left 10 min,
     /// right 5 min), bottles of formula (120 ml) and breast milk (90 ml), two diapers. Down at 7:10 PM; a dream feed (60 ml breast milk)

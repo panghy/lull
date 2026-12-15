@@ -376,8 +376,9 @@ struct HomeView: View {
     private func phoneLayout(_ h: HomeModel, now: Date, stale: Bool, width: Double, height: Double, container: Double? = nil) -> some View {
         // on the iPad (portrait) the status and the buttons follow the ring directly; on the iPhone they are pinned under the scroll
         let pinned = mode == .compact
-        // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned
-        let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize)
+        // At the accessibility sizes the status box is as tall as the screen: it scrolls under the ring and only the buttons stay pinned. A
+        // decision card is pinned in the buttons' place (they are hidden while it asks), so its choices are never under the zone bar
+        let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize) && store.homeDecision(now: now) == nil
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
         // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
@@ -754,8 +755,10 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func pinnedStatus(_ h: HomeModel, now: Date) -> some View {
-        if let d = store.visibleDecision(store.decision, now: now) {
-            DecisionBanner(decision: d, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) { if let follow = store.choose($0) { openDecision(follow) } }
+        if let d = store.homeDecision(now: now) {
+            DecisionBanner(decision: d, asleep: h.phase == .asleep, locked: store.sleepControlsLocked(now: store.now, tick: store.lockTick)) {
+                if let follow = store.choose($0, in: d) { openDecision(follow) }
+            }
         } else if let q = store.question, q.expiresAt > now {
             // A new question (or a retry after a failed send) starts with no answers picked.
             QuestionCard(question: q, now: now) { answers in Task { await store.answer(q, answers: answers) } }
@@ -787,7 +790,12 @@ struct HomeView: View {
         }
     }
 
+    /// The two big buttons, hidden while a decision card asks: its choices are the actions then (option A).
     @ViewBuilder private func buttons(_ h: HomeModel) -> some View {
+        if store.homeDecision(now: store.now) == nil { bigButtons(h) }
+    }
+
+    @ViewBuilder private func bigButtons(_ h: HomeModel) -> some View {
         let sleepLocked = store.sleepControlsLocked(now: store.now, tick: store.lockTick)   // the lock runs out on its own: draw again then
         GlassEffectContainer(spacing: 12) {
             // from the accessibility sizes the two buttons sit one above the other, each as wide as the screen
@@ -873,30 +881,82 @@ struct UpcomingSheet: View {
     }
 }
 
+/// A decision on Home (option A): a light glass card with a faint tint of the state colour, a thin bright rim and an icon before the
+/// question; the choices are flat pills inside it (not glass on glass), the first one emphasized. One row when they fit, else the first
+/// on its own row and the others side by side, and one per row at the accessibility sizes.
 struct DecisionBanner: View {
     let decision: DecisionDTO
+    /// The state colour: lavender while asleep, the accent while awake.
+    var asleep = false
     /// Off while the plan for a sleep change is on its way.
     var locked = false
     var onChoose: (DecisionAction) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    enum Topic: Equatable { case wake, putDown, feed, other }
+    static func topic(_ d: DecisionDTO) -> Topic {
+        let point = d.id.split(separator: ":").last.map { $0.lowercased() } ?? ""
+        let choices = Set(d.actions.map(\.choice))
+        if point.contains("wake") || !choices.isDisjoint(with: ["waking_now", "let_sleep"]) { return .wake }
+        if point.contains("down") || !choices.isDisjoint(with: ["putting_down", "not_tired"]) { return .putDown }
+        if point.contains("feed") || choices.contains("feeding") { return .feed }
+        return .other
+    }
+    /// The banner's short words ("10 more min"); notifications and the Log keep the full ones.
+    static func label(_ a: DecisionAction) -> String { a.choice == "ten_more" ? "10 more min" : a.label }
+
+    private var tint: Color { asleep ? Theme.lavender : Theme.accent }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // never cut short: the pinned section grows and the ring makes room (HomeFit)
-            Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                ForEach(decision.actions) { a in
-                    Button { Haptics.ok(); onChoose(a) } label: {
-                        // the choices are fills on the glass, not glass on glass
-                        Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .glassButton(.plain,
-                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }.buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
-                }
-            }.glassGroup(8)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                icon.alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                // never cut short: the pinned section grows and the ring makes room (HomeFit)
+                Text(decision.text).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            }
+            choices
         }
-        .padding(14)
-        .glassEffect(.regular.tint(GlassStyle.bannerTint), in: .rect(cornerRadius: GlassStyle.bannerCornerRadius))
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular.tint(tint.opacity(0.08)), in: .rect(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.28), lineWidth: 0.75))
         .accessibilityElement(children: .contain).accessibilityIdentifier("decisionBanner")
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch Self.topic(decision) {
+        case .wake: Image(systemName: "alarm").font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).accessibilityHidden(true)
+        case .putDown: Image(systemName: "moon").font(.system(size: 15, weight: .semibold)).foregroundStyle(tint).accessibilityHidden(true)
+        case .feed: RingEntryGlyph(kind: .bottle(ml: nil, milk: nil), size: 20, outline: false)
+        case .other: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        let a = decision.actions
+        if Theme.stacksRows(dynamicTypeSize) || a.count > 3 {
+            VStack(spacing: 8) { ForEach(a.indices, id: \.self) { pill(a[$0], first: $0 == 0, fill: true) } }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { ForEach(a.indices, id: \.self) { pill(a[$0], first: $0 == 0, fill: false) } }
+                VStack(spacing: 8) {
+                    if let f = a.first { pill(f, first: true, fill: true) }
+                    if a.count > 1 { HStack(spacing: 8) { ForEach(a.indices.dropFirst(), id: \.self) { pill(a[$0], first: false, fill: true) } } }
+                }
+                VStack(spacing: 8) { ForEach(a.indices, id: \.self) { pill(a[$0], first: $0 == 0, fill: true) } }
+            }
+        }
+    }
+
+    private func pill(_ a: DecisionAction, first: Bool, fill: Bool) -> some View {
+        Button { Haptics.ok(); onChoose(a) } label: {
+            Text(Self.label(a)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+                .padding(.horizontal, 14).frame(maxWidth: fill ? .infinity : nil, minHeight: 44)
+                .background(Capsule().fill(first ? tint.opacity(0.3) : .white.opacity(0.08)))
+                .overlay(Capsule().stroke(first ? tint : .white.opacity(0.18), lineWidth: first ? 1.5 : 0.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1)
+        .accessibilityLabel(a.label).accessibilityIdentifier("decision.\(a.choice)")
     }
 }
 

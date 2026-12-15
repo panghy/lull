@@ -699,10 +699,11 @@ final class LullUITests: XCTestCase {
     @MainActor func testDecisionBannerAndSettings() {
         let app = launch(extra: ["LULL_DECISION": "1"])
         XCTAssertTrue(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 8))
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
-        // a sleep change answers a sleep decision: the banner and its choices are gone, not waiting for the new plan
+        // the big buttons are hidden while it asks (a sleep change answering it: DecisionSheetsTests); an answer closes it, and they are back
+        XCTAssertFalse(app.buttons["btn.asleep"].exists)
+        tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
-        XCTAssertFalse(app.buttons["decision.let_sleep"].exists)
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
         tap(app, "tab.settings")
         settingsRow(app, "keyRow")
         // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it
@@ -1576,7 +1577,9 @@ final class LullUITests: XCTestCase {
             app.scrollViews["homeScroll"].swipeDown()
         }
 
-        // a running feed adds its bar; the actions stay pinned, and the ring's anchors stay clear of what is pinned
+        // a running feed adds its bar; the actions stay pinned, and the ring's anchors stay clear of what is pinned. The big buttons are hidden
+        // while the decision asks: answered, they are back
+        tap(app, "decision.let_sleep")
         tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(ring.frame.width, floor - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
@@ -1640,8 +1643,9 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(ring.waitForExistence(timeout: 8))
         sleep(1)
         XCTAssertTrue(near.descendants(matching: .any)["zoneBar"].firstMatch.exists)
-        let withBar = ring.frame, buttonsY = near.buttons["btn.asleep"].frame.minY
-        let nearGap = buttonsY - near.descendants(matching: .any)["decisionBanner"].firstMatch.frame.maxY
+        // the big buttons are hidden while the decision asks: the card is the bottom of the pinned section
+        XCTAssertFalse(near.buttons["btn.asleep"].exists)
+        let withBar = ring.frame, boxBottom = near.descendants(matching: .any)["decisionBanner"].firstMatch.frame.maxY
         near.terminate()
         let far = launch(now: "2026-12-08T14:10", extra: ["LULL_DECISION": "1"])   // 85 minutes before it: no bar
         let farRing = far.descendants(matching: .any)["dayRing"].firstMatch
@@ -1654,13 +1658,11 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(f.midX, withBar.midX, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(f.width, withBar.width - 0.5, "no smaller without the bar")
         XCTAssertGreaterThanOrEqual(f.minY, withBar.minY - 0.5, "the ring moves down, not up, when the bar goes")
-        // the status box sits just above the buttons, which stay where they were
+        // the status box (the decision card: the buttons are hidden while it asks) stays where it was, at the bottom of the pinned section
         let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
         XCTAssertTrue(box.exists)
         XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
-        XCTAssertEqual(far.buttons["btn.asleep"].frame.minY, buttonsY, accuracy: 0.5, "the buttons do not move")
-        let gap = far.buttons["btn.asleep"].frame.minY - box.frame.maxY
-        XCTAssertLessThanOrEqual(gap, max(30, nearGap + 0.5), "no empty room between the status box and the buttons: \(gap)")
+        XCTAssertEqual(box.frame.maxY, boxBottom, accuracy: 0.5, "the status box does not move")
         // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
         far.scrollViews["homeScroll"].swipeUp()
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
@@ -1851,7 +1853,8 @@ final class LullUITests: XCTestCase {
     @MainActor func testAsleepHomeShowsTheCentreTheChipAndTheZoneBar() {
         // asleep at 4:30, the wake at 5:20 is within the hour: the bar shows
         let app = launch(now: "2026-12-08T16:30")
-        tap(app, "btn.asleep"); tap(app, "confirm.asleep")
+        // past the nap's ideal put-down time (3:35): Home's own put-down card asks in place of the buttons; Putting down opens the Asleep card
+        tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Wake in", "50 minutes to the wake: a countdown")
         XCTAssertTrue(app.staticTexts["stateTimer"].label.hasPrefix("Wake in 50 minutes, must wake by"), app.staticTexts["stateTimer"].label)

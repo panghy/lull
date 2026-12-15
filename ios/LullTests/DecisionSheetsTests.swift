@@ -94,7 +94,8 @@ import SwiftData
         store.setDecisionForTesting(overduePrompt())
         XCTAssertNil(store.choose(action("ten_more", "10 more min")))
         XCTAssertEqual(decisions(store).first?.payload["answer"]?.stringValue, "10 more min")
-        XCTAssertNil(store.decision)
+        XCTAssertNotEqual(store.homeDecision(now: clockNow)?.id, "nap-3:must_down_by", "hidden for 10 minutes")
+        XCTAssertEqual(store.homeDecision(now: clockNow.addingTimeInterval(10 * 60 + 1))?.id, "nap-3:must_down_by", "then back")
     }
 
     func testNotificationButtonsStillLogDirectly() async throws {
