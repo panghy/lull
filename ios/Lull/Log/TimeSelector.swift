@@ -101,6 +101,7 @@ struct TimeSelector: View {
     var compact = false
 
     @State private var limitAt: Date?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var wheelOpen = false
     @State private var wheelValue = Date()
 
@@ -140,7 +141,7 @@ struct TimeSelector: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if let day = s.dayLabel { Text(day).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.sun) }
                             Text(s.readout).font(Theme.display(34, weight: .semibold)).foregroundStyle(Theme.text)
-                                .oneLine().minimumScaleFactor(0.7).accessibilityIdentifier("\(id).readout")
+                                .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
                         }
@@ -163,13 +164,23 @@ struct TimeSelector: View {
                 }
                 .accessibilityIdentifier("\(id).open")
 
-                HStack(spacing: 8) {
-                    NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
-                    NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
-                    Button { var x = selection(at: now()); x.setNow(); apply(x) } label: { Text("Now").frame(maxWidth: .infinity) }
-                        .buttonStyle(NudgeStyle(highlight: !s.canAdd)).accessibilityIdentifier("\(id).now")
-                    NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
-                    NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                // from the accessibility sizes up, Now gets its own row: five buttons in one row broke it to "No / w"
+                if Theme.stacksRows(typeSize) {
+                    HStack(spacing: 8) {
+                        NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
+                        NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
+                        NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
+                        NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                    }
+                    nowButton(s)
+                } else {
+                    HStack(spacing: 8) {
+                        NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
+                        NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
+                        nowButton(s)
+                        NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
+                        NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                    }
                 }
             }
             }
@@ -177,7 +188,13 @@ struct TimeSelector: View {
         .sheet(isPresented: $wheelOpen) { wheelSheet }
     }
 
-    /// The compact layout: "Fell asleep · 5 min ago   Now" over [−5][−1][ 2:05 AM ][+1][+5]; the time opens the wheel.
+    private func nowButton(_ s: TimeSelection) -> some View {
+        Button { var x = selection(at: now()); x.setNow(); apply(x) } label: { Text("Now").lineLimit(1).frame(maxWidth: .infinity) }
+            .buttonStyle(NudgeStyle(highlight: !s.canAdd)).accessibilityIdentifier("\(id).now")
+    }
+
+    /// The compact layout: "Fell asleep · 5 min ago   Now" over [−5][−1][ 2:05 AM ][+1][+5]; the time opens the wheel. From the accessibility
+    /// sizes up, the time has its own row over [−5][−1][+1][+5]: squeezed between them it broke to "2:10 / PM".
     @ViewBuilder private func compactBody(_ s: TimeSelection) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -190,14 +207,33 @@ struct TimeSelector: View {
                         .font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("\(id).now")
                 }
             }
+            if Theme.stacksRows(typeSize) {
+                compactReadout(s)
+                HStack(spacing: 6) {
+                    NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
+                    NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
+                    NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
+                    NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
+                }
+            } else {
             HStack(spacing: 6) {
                 NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }.frame(width: 52)
                 NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }.frame(width: 52)
+                compactReadout(s)
+                NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }.frame(width: 52)
+                NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }.frame(width: 52)
+            }
+            }
+        }
+    }
+
+    /// The time between the nudges (or on its own row): it opens the wheel, and never wraps.
+    private func compactReadout(_ s: TimeSelection) -> some View {
                 Button { wheelValue = min(date, now()); wheelOpen = true } label: {
                     HStack(spacing: 4) {
                         if let day = s.dayLabel { Text(day).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.sun) }
                         Text(s.readout).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
-                            .oneLine().minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
@@ -214,10 +250,6 @@ struct TimeSelector: View {
                     }
                 }
                 .accessibilityIdentifier("\(id).open")
-                NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }.frame(width: 52)
-                NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }.frame(width: 52)
-            }
-        }
     }
 
     /// One step. False when nothing moved, which stops a held button.

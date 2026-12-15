@@ -1,0 +1,206 @@
+import XCTest
+
+/// The large-text audit's screens (the iPhone Duo's outer display and the iPad mini, at AX2): saved as screenshots when LULL_SHOT_DIR is
+/// set (TEST_RUNNER_LULL_SHOT_DIR), skipped otherwise. LULL_SHOT_TAG prefixes the names ("before", "after").
+final class LargeTextAuditShots: XCTestCase {
+    static let ax2 = "UICTContentSizeCategoryAccessibilityL"
+
+    @MainActor func launch(_ extra: [String: String] = [:], category: String = ax2) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", category]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+    @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    @MainActor func tap(_ app: XCUIApplication, _ id: String) {
+        let e = el(app, id)
+        XCTAssertTrue(e.waitForExistence(timeout: 10), "\(id) not found")
+        e.tap()
+    }
+
+    @MainActor func testAuditShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tag = env["LULL_SHOT_TAG"] ?? "shot"
+        let only = env["LULL_SHOT_ONLY"].map { Set($0.split(separator: ",").map(String.init)) }
+        func want(_ name: String) -> Bool { only == nil || only!.contains(name) }
+        func shot(_ app: XCUIApplication, _ name: String) {
+            sleep(1)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png"))
+        }
+        var app: XCUIApplication
+        if want("chat") {
+            app = launch(["LULL_SHEET": "chat"])
+            tap(app, "chatInput"); app.typeText("Is the afternoon nap still on track?")
+            tap(app, "chatSend"); sleep(3)
+            if app.keyboards.firstMatch.exists { el(app, "chatScroll").swipeDown() }
+            shot(app, "chat"); app.terminate()
+        }
+        if want("feeding") {
+            app = launch(); tap(app, "btn.feeding"); sleep(1); shot(app, "feeding"); app.terminate()
+        }
+        if want("asleep") {
+            app = launch(); tap(app, "btn.asleep"); XCTAssertTrue(el(app, "confirm.asleep").waitForExistence(timeout: 8)); shot(app, "asleep-card")
+            tap(app, "confirm.asleep"); sleep(2)
+            tap(app, "btn.stirring"); sleep(1); shot(app, "stir-card"); app.terminate()
+        }
+        if want("calendar") {
+            app = launch(["LULL_SHEET": "list"]); tap(app, "weekCalendar"); sleep(1); shot(app, "history-calendar"); app.terminate()
+        }
+        if want("historyEnd") {
+            app = launch(["LULL_SHEET": "list"]); tap(app, "weekPrev"); sleep(1)
+            if !el(app, "addForDay").exists { app.swipeUp(); app.swipeUp() }
+            shot(app, "history-empty"); app.terminate()
+            app = launch(["LULL_SHEET": "list"]); sleep(1)
+            for _ in 0..<4 { app.swipeUp() }
+            shot(app, "history-bottom"); app.terminate()
+        }
+        if want("editor") {
+            app = launch(["LULL_SHEET": "list"])
+            let row = app.descendants(matching: .any).matching(identifier: "logRow.sleep").firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10)); row.tap(); sleep(1); shot(app, "sleep-editor")
+            app.swipeUp(); shot(app, "sleep-editor-end"); app.terminate()
+            app = launch(["LULL_SHEET": "list"])
+            let bottle = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.' AND label CONTAINS[c] 'bottle'")).firstMatch
+            if bottle.waitForExistence(timeout: 10) { bottle.tap(); sleep(1); shot(app, "bottle-editor"); app.swipeUp(); shot(app, "bottle-editor-end") }
+            app.terminate()
+        }
+        if want("settings") {
+            app = launch(["LULL_SHEET": "settings", "LULL_BABIES": "2"]); sleep(2); shot(app, "settings-top")
+            for _ in 0..<6 { app.swipeUp() }
+            shot(app, "settings-bottom"); app.terminate()
+            app = launch(["LULL_SHEET": "settings", "LULL_BABIES": "2"])
+            let theo = el(app, "babyRow.Theo")
+            XCTAssertTrue(theo.waitForExistence(timeout: 10)); theo.tap(); XCTAssertTrue(el(app, "babyCancel").waitForExistence(timeout: 5)); sleep(1); shot(app, "baby-card")
+            app.swipeUp(); shot(app, "baby-card-end"); app.terminate()
+            app = launch(["LULL_SHEET": "settings", "LULL_BABIES": "2"]); tap(app, "addBaby"); sleep(1); shot(app, "add-baby")
+            app.swipeUp(); shot(app, "add-baby-end"); app.terminate()
+        }
+        if want("awake") {
+            app = launch(); tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(2); shot(app, "home-asleep")
+            let awake = app.buttons["btn.awake"]
+            XCTAssertTrue(awake.waitForExistence(timeout: 5))
+            print("AUDIT btn.awake hittable=\(awake.isHittable) frame=\(awake.frame)")
+            app.terminate()
+            app = launch()
+            let planned = app.descendants(matching: .any).matching(identifier: "ring.planned").firstMatch
+            if planned.waitForExistence(timeout: 8) { print("AUDIT ring.planned hittable=\(planned.isHittable) frame=\(planned.frame)") }
+            app.terminate()
+        }
+    }
+}
+
+extension LargeTextAuditShots {
+    /// The iPad in landscape: a planned nap's and a predicted feed's cards, beside the ring (default text size). XCUITest saves landscape
+    /// screenshots sideways, so each state drops /tmp/lanec-land-<n> and waits while the shell takes it with simctl.
+    @MainActor func testLandscapePopoverShots() throws {
+        guard ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] != nil else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+        func mark(_ n: Int) { FileManager.default.createFile(atPath: "/tmp/lanec-land-\(n)", contents: nil); sleep(4) }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch(["LULL_FEED_PREDICTIONS": "1"], category: "UICTContentSizeCategoryL")
+        let planned = app.descendants(matching: .any).matching(identifier: "ring.planned").firstMatch
+        XCTAssertTrue(planned.waitForExistence(timeout: 10)); planned.tap(); sleep(2); mark(1)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap(); sleep(1)
+        let ghost = app.descendants(matching: .any).matching(identifier: "ring.predicted").firstMatch
+        XCTAssertTrue(ghost.waitForExistence(timeout: 5)); ghost.tap(); sleep(2); mark(2)
+    }
+}
+
+/// Regressions from the large-text audit (the Duo's outer display and the iPad mini at AX2; any device runs them).
+final class LargeTextAuditUITests: XCTestCase {
+    @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", LargeTextAuditShots.ax2]
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+    @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    /// The top of the floating tab bar (the window's bottom when the bar is a rail or hidden).
+    @MainActor func barTop(_ app: XCUIApplication) -> CGFloat {
+        let tabs = ["tab.home", "tab.chat", "tab.history", "tab.settings"].map { app.buttons[$0] }.filter { $0.exists && !$0.frame.isEmpty }
+        let window = app.windows.firstMatch.frame
+        guard let top = tabs.map(\.frame.minY).min(), top > window.midY else { return window.maxY }
+        return top - 8
+    }
+
+    /// History: an empty day's "Add an entry", scrolled to, ends above the floating tab bar.
+    @MainActor func testHistoryScrollsClearOfTheTabBar() {
+        let app = launch(["LULL_SHEET": "list"])
+        let prev = el(app, "weekPrev")
+        XCTAssertTrue(prev.waitForExistence(timeout: 10)); prev.tap()
+        let add = el(app, "addForDay")
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        for _ in 0..<4 { app.swipeUp() }
+        print("AUDIT addForDay \(add.frame) barTop \(barTop(app)) window \(app.windows.firstMatch.frame)")
+        XCTAssertLessThanOrEqual(add.frame.maxY, barTop(app) + 1, "Add an entry ends above the tab bar")
+    }
+
+    /// A label on one line is wider than it is tall; "No / w" or "2:10 / PM" was not.
+    @MainActor func assertOneLine(_ e: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(e.waitForExistence(timeout: 8), "\(what) not found", file: file, line: line)
+        XCTAssertGreaterThan(e.frame.width, e.frame.height, "\(what) is on one line: \(e.frame)", file: file, line: line)
+    }
+
+    /// The feeding card's Now gets its own row at AX2; the Asleep and Stirring cards keep their time on one line.
+    @MainActor func testNowAndTheTimeStayOnOneLine() {
+        var app = launch()
+        el(app, "btn.feeding").tap()
+        assertOneLine(app.buttons["start.now"], "Feeding: Now")
+        assertOneLine(app.staticTexts["start.readout"], "Feeding: the time")
+        app.terminate()
+        app = launch()
+        el(app, "btn.asleep").tap()
+        assertCompactTimeOneLine(app, "Asleep")
+        el(app, "confirm.asleep").tap()
+        XCTAssertTrue(el(app, "btn.stirring").waitForExistence(timeout: 8)); el(app, "btn.stirring").tap()
+        assertCompactTimeOneLine(app, "Stirring")
+    }
+
+    /// A card's time (a button that opens the wheel) is no taller than a nudge button beside it: "2:10 / PM" made it twice as tall.
+    @MainActor func assertCompactTimeOneLine(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let time = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '.open'")).firstMatch
+        let nudge = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '.minus5'")).firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 8) && nudge.exists, "\(what): the time row not found", file: file, line: line)
+        XCTAssertLessThanOrEqual(time.frame.height, nudge.frame.height * 1.3, "\(what): the time on one line: \(time.frame) vs \(nudge.frame)", file: file, line: line)
+    }
+
+    /// Ask: the state pill is whole (under the chip when it does not fit beside it), on the screen, and clear of the chip.
+    @MainActor func testTheChatPillIsWholeAndOnTheScreen() {
+        let app = launch(["LULL_SHEET": "chat"])
+        let pill = el(app, "chatStatePill")
+        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+        let w = app.windows.firstMatch.frame
+        XCTAssertLessThanOrEqual(pill.frame.maxX, w.maxX + 1, "on the screen: \(pill.frame)")
+        assertOneLine(pill, "the pill")
+        let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'babyChip'")).firstMatch
+        XCTAssertTrue(chip.exists)
+        XCTAssertFalse(chip.frame.intersects(pill.frame), "clear of the chip")
+        XCTAssertLessThanOrEqual(pill.frame.height, chip.frame.height * 1.3, "one line, as tall as the chip: \(pill.frame) vs \(chip.frame)")
+    }
+
+    /// The iPad in landscape: a ring card opens beside its target where there is room, never over the centre's countdown.
+    @MainActor func testInLandscapeRingCardsLeaveTheCountdownClear() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_FEED_PREDICTIONS": "1"]
+        app.launch()
+        let title = app.staticTexts["stateTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        for id in ["ring.planned", "ring.predicted"] {
+            let target = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 5), id); target.tap()
+            let card = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'card.'")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 5), "\(id): its card")
+            print("AUDIT \(id) card \(card.frame) title \(title.frame)")
+            XCTAssertFalse(card.frame.intersects(title.frame), "\(id): the card leaves the countdown clear: \(card.frame) vs \(title.frame)")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap(); sleep(1)
+        }
+    }
+}

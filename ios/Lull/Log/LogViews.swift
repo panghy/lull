@@ -20,13 +20,7 @@ struct EventEditor: View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
-                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) })
-                // a bar, not a bare inset: the form fades out under it (the system's scroll edge effect) on any background
-                .safeAreaBar(edge: .bottom) {
-                    Button("Delete", role: .destructive) { confirmDelete = true }
-                        .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding()
-                        .accessibilityIdentifier("deleteEvent")
-                }
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true })
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
@@ -159,6 +153,9 @@ struct LogListView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
+            // empty day's Add an entry) scrolls clear of it
+            .contentMargins(.bottom, mode.usesRail ? 0 : 96, for: .scrollContent)
             .frame(maxWidth: mode.historyWidth.map { CGFloat($0) }).frame(maxWidth: .infinity)
             .background(Backdrop())
             // the week row stays under the title; the list fades out under it

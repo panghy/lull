@@ -205,6 +205,8 @@ struct EventForm: View {
     var error: String? = nil
     /// "Logged by you" / "Logged by Sam", under the note; nil when not known.
     var loggedBy: String? = nil
+    /// Delete, at the end of the form (it scrolls with it): never a bar pinned over a short sheet's last rows, or a band behind it.
+    var onDelete: (() -> Void)? = nil
     static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
@@ -261,6 +263,13 @@ struct EventForm: View {
             }
             if let error {
                 Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }
+            }
+            if let onDelete {
+                Section {
+                    Button("Delete", role: .destructive, action: onDelete)
+                        .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false))
+                        .accessibilityIdentifier("deleteEvent")
+                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
         }
         .scrollContentBackground(.hidden)
