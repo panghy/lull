@@ -25,9 +25,12 @@ enum StatsColors {
 /// on the iPhone, and a rail destination on the iPad.
 struct StatsView: View {
     let store: AppStore
+    /// False while the page is off screen in Home's pager: nothing is computed then.
+    var active = true
     @AppStorage(StatsPrefs.rangeKey) private var rangeRaw = StatsRange.week.rawValue
     @AppStorage(StatsPrefs.boundaryKey) private var boundaryRaw = DayBoundary.midnight.rawValue
     @State private var offset = 0
+    @State private var memo = StatsMemo()
 
     private var range: StatsRange { StatsRange(rawValue: rangeRaw) ?? .week }
     private var boundary: DayBoundary { DayBoundary(rawValue: boundaryRaw) ?? .midnight }
@@ -35,11 +38,14 @@ struct StatsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                rangePicker
-                header
-                switch range {
-                case .day: StatsDayContent(store: store, day: dayStats, offset: offset, boundary: boundary)
-                case .week, .month: StatsPeriodContent(store: store, period: period, offset: offset)
+                if active || memo.hasValue {
+                    let s = sums
+                    rangePicker
+                    header(s)
+                    switch s {
+                    case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary)
+                    case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset)
+                    }
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -50,11 +56,16 @@ struct StatsView: View {
         .onChange(of: rangeRaw) { offset = 0 }
     }
 
-    private var dayStats: StatsDay {
-        StatsEngine.dayView(offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar)
-    }
-    private var period: StatsPeriod {
-        StatsEngine.period(range, offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar)
+    /// The sums on screen, from the cache while nothing they depend on changed (the same minute, events, range and day boundary).
+    private var sums: StatsMemo.Sums {
+        let key = StatsMemo.Key(baby: store.currentBabyID, range: range, offset: offset, boundary: boundary, revision: store.eventsRevision,
+                                minute: Int(store.now.timeIntervalSince1970 / 60))
+        return memo.sums(for: key) {
+            switch range {
+            case .day: .day(StatsEngine.dayView(offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
+            case .week, .month: .period(StatsEngine.period(range, offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
+            }
+        }
     }
 
     private var rangePicker: some View {
@@ -77,8 +88,8 @@ struct StatsView: View {
         .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
     }
 
-    private var header: some View {
-        let t = StatsTitles.title(range: range, offset: offset, day: dayStats, period: period, now: store.now, calendar: store.calendar)
+    private func header(_ s: StatsMemo.Sums) -> some View {
+        let t = StatsTitles.title(range: range, offset: offset, sums: s, calendar: store.calendar)
         return HStack {
             Button { offset += 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                 .accessibilityLabel(range == .day ? "Previous day" : range == .week ? "Previous week" : "Previous 30 days")
@@ -99,19 +110,40 @@ struct StatsView: View {
     }
 }
 
+/// The last sums Stats computed, and what they were computed for: the page shows them again until something changes.
+@MainActor final class StatsMemo {
+    struct Key: Equatable {
+        var baby: String?
+        var range: StatsRange
+        var offset: Int
+        var boundary: DayBoundary
+        var revision: Int
+        var minute: Int
+    }
+    enum Sums: Equatable { case day(StatsDay), period(StatsPeriod) }
+    private var key: Key?
+    private var value: Sums?
+    var hasValue: Bool { value != nil }
+    func sums(for k: Key, compute: () -> Sums) -> Sums {
+        if k == key, let value { return value }
+        let v = compute(); key = k; value = v
+        return v
+    }
+}
+
 /// The period's title and the line under it.
 enum StatsTitles {
-    static func title(range: StatsRange, offset: Int, day: StatsDay, period: StatsPeriod, now: Date, calendar: Calendar) -> (title: String, subtitle: String) {
+    static func title(range: StatsRange, offset: Int, sums: StatsMemo.Sums, calendar: Calendar) -> (title: String, subtitle: String) {
         let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
-        switch range {
-        case .day:
+        switch sums {
+        case .day(let day):
             f.dateFormat = "EEE d MMM"
             let date = f.string(from: day.start)
             if offset == 0 { return ("Today", "\(date) · so far") }
             if offset == 1 { return ("Yesterday", date) }
             f.dateFormat = "EEEE"
             return (f.string(from: day.start), date)
-        case .week, .month:
+        case .period(let period):
             guard let first = period.days.first, let last = period.days.last else { return ("", "") }
             f.dateFormat = "d MMM"
             let a = f.string(from: first.start), b = f.string(from: last.start)
@@ -157,8 +189,10 @@ struct StatsBigNumber: View {
     let line1: String
     var line2: String?
     var line2Color: Color = Theme.textDim
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        layout {
             (Text(value).font(.system(size: 46, weight: .bold)).monospacedDigit()
              + Text(unit ?? "").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.textDim))
                 .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
@@ -197,7 +231,20 @@ struct StatsTile: View {
 /// Tiles two by two, with hairlines between them.
 struct StatsTiles: View {
     let tiles: [StatsTile]
+    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
+        if size.isAccessibilitySize {
+            VStack(spacing: 0) {
+                ForEach(tiles.indices, id: \.self) { i in
+                    Rectangle().fill(Theme.line).frame(height: 0.5)
+                    tiles[i]
+                }
+            }
+        } else {
+            pairs
+        }
+    }
+    private var pairs: some View {
         VStack(spacing: 0) {
             ForEach(Array(stride(from: 0, to: tiles.count, by: 2)), id: \.self) { i in
                 Rectangle().fill(Theme.line).frame(height: 0.5)
@@ -224,6 +271,17 @@ struct StatsKey: View {
                 .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(color, style: StrokeStyle(lineWidth: 1.2, dash: dashed ? [2, 2] : [])))
                 .frame(width: 12, height: 12)
             Text(label).font(Theme.ui(14)).foregroundStyle(Theme.text)
+        }
+    }
+}
+
+/// A chart's legend: on one line when it fits, else one entry a line.
+struct StatsLegend<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { content }
+            VStack(alignment: .leading, spacing: 6) { content }
         }
     }
 }
@@ -350,7 +408,8 @@ struct StatsDayMeter: View {
                     if v != 18 { Spacer() }
                 }
             }
-            HStack(spacing: 14) {
+            .dynamicTypeSize(...Theme.ringTypeLimit)
+            StatsLegend {
                 StatsKey(color: StatsColors.night, label: "Night")
                 StatsKey(color: StatsColors.naps, label: "Naps")
                 if planned > 0 { StatsKey(color: StatsColors.naps, label: "Planned", dashed: true) }
@@ -382,7 +441,7 @@ struct StatsMilkBar: View {
                 .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 16)
                 .clipShape(Capsule())
             }
-            HStack(spacing: 14) {
+            StatsLegend {
                 ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(Int(p.1.rounded())) ml") }
             }
         }
@@ -535,9 +594,9 @@ struct StatsSleepChart: View {
                 AxisValueLabel { Text("\(v.as(Int.self) ?? 0)h").foregroundStyle(Theme.textDim) }
             } }
             .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
-            .frame(height: 220)
+            .frame(height: 220).dynamicTypeSize(...Theme.ringTypeLimit)
             .accessibilityIdentifier("stats.sleepChart")
-            HStack(spacing: 14) {
+            StatsLegend {
                 StatsKey(color: StatsColors.night, label: "Night")
                 StatsKey(color: StatsColors.naps, label: "Naps")
                 if week { if band != nil { StatsKey(color: StatsColors.band, label: "Target band", dashed: true) } }
@@ -582,9 +641,9 @@ struct StatsMilkChart: View {
                 AxisValueLabel { Text("\(v.as(Int.self) ?? 0)").foregroundStyle(Theme.textDim) }
             } }
             .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
-            .frame(height: 160)
+            .frame(height: 160).dynamicTypeSize(...Theme.ringTypeLimit)
             .accessibilityIdentifier("stats.milkChart")
-            HStack(spacing: 14) {
+            StatsLegend {
                 StatsKey(color: StatsColors.formula, label: "Formula")
                 StatsKey(color: StatsColors.breastMilk, label: "Breast milk")
                 if period.days.contains(where: { $0.unspecifiedMl > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }

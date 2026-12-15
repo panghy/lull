@@ -12,7 +12,9 @@ final class AppStore {
     let clock: () -> Date
     let calendar: Calendar
 
-    private(set) var events: [EventDTO] = [] { didSet { onFeedsChanged?() } }
+    private(set) var events: [EventDTO] = [] { didSet { eventsRevision &+= 1; onFeedsChanged?() } }
+    /// Goes up with every change to `events` (Stats caches its sums by it).
+    private(set) var eventsRevision = 0
     /// Predicted feeds Log it was pressed on (this session), with the event it logged: the ghost is covered while that event exists, so
     /// Undo (or a delete) puts it back.
     /// Log it presses on predicted feeds: `FeedPrediction.loggedKey` to the event logged. Cleared on a baby switch and a wipe.

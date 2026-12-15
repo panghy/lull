@@ -421,7 +421,10 @@ struct HomeView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     if HomePages.pages(mode).contains(HomePages.stats) {
-                        page(StatsView(store: store), columnWidth: columnWidth).id(HomePages.stats)
+                        // computed only once the page scrolls into view (and kept while it is off screen); the id goes last: the pager's
+                        // position reads it from the page's outermost view
+                        page(StatsView(store: store, active: statsVisible), columnWidth: columnWidth)
+                            .onScrollVisibilityChange(threshold: 0.01) { statsVisible = $0 }.id(HomePages.stats)
                     }
                     page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
                     page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
@@ -453,6 +456,7 @@ struct HomeView: View {
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
     @State private var homePage: Int? = HomePages.initial
+    @State private var statsVisible = false
 
     /// Page 2: the day's feed, newest first, in the same column.
     private var feedPage: some View {

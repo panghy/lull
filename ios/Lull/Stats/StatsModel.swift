@@ -170,9 +170,8 @@ enum StatsEngine {
     /// morning (not a night waking, not a morning nap), else 6 am.
     static func wake(on date: Date, events: [EventDTO], calendar: Calendar) -> Date {
         let day = calendar.startOfDay(for: date)
-        let from = calendar.date(bySettingHour: wakeFromHour, minute: 0, second: 0, of: day)!
-        let until = calendar.date(bySettingHour: wakeUntilHour, minute: 0, second: 0, of: day)!
-        let fallback = calendar.date(bySettingHour: fallbackWakeHour, minute: 0, second: 0, of: day)!
+        let hour = { (h: Int) in calendar.date(bySettingHour: h, minute: 0, second: 0, of: day) ?? day.addingTimeInterval(Double(h) * 3600) }
+        let from = hour(wakeFromHour), until = hour(wakeUntilHour), fallback = hour(fallbackWakeHour)
         let inMorning = { (d: Date) in d >= from && d < until }
         if let up = events.filter({ $0.type == EventKind.dayStart && !$0.deleted && inMorning($0.start) }).map(\.start).min() { return up }
         let ends = events.compactMap { e -> Date? in
@@ -186,50 +185,52 @@ enum StatsEngine {
     /// The Stats day around `date`.
     static func window(containing date: Date, boundary: DayBoundary, events: [EventDTO], calendar: Calendar) -> DateInterval {
         let day = calendar.startOfDay(for: date)
+        let next = calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)
         switch boundary {
         case .midnight:
-            return DateInterval(start: day, end: calendar.date(byAdding: .day, value: 1, to: day)!)
+            return DateInterval(start: day, end: next)
         case .wake:
             let today = wake(on: day, events: events, calendar: calendar)
             if date < today {
-                let before = calendar.date(byAdding: .day, value: -1, to: day)!
-                return DateInterval(start: wake(on: before, events: events, calendar: calendar), end: today)
+                let before = calendar.date(byAdding: .day, value: -1, to: day) ?? day.addingTimeInterval(-86_400)
+                return safe(wake(on: before, events: events, calendar: calendar), today)
             }
-            let next = calendar.date(byAdding: .day, value: 1, to: day)!
-            return DateInterval(start: today, end: wake(on: next, events: events, calendar: calendar))
+            return safe(today, wake(on: next, events: events, calendar: calendar))
         }
     }
+
+    private static func safe(_ a: Date, _ b: Date) -> DateInterval { DateInterval(start: min(a, b), end: max(a, b)) }
 
     /// The window `n` days before (negative) or after `w`.
     static func window(_ n: Int, from w: DateInterval, boundary: DayBoundary, events: [EventDTO], calendar: Calendar) -> DateInterval {
         // a moment safely inside the target day: noon of the calendar day the window starts on, moved n days
-        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: calendar.startOfDay(for: w.start))!
-        let target = calendar.date(byAdding: .day, value: n, to: noon)!
+        let start = calendar.startOfDay(for: w.start)
+        let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: start) ?? start.addingTimeInterval(12 * 3600)
+        let target = calendar.date(byAdding: .day, value: n, to: noon) ?? noon.addingTimeInterval(Double(n) * 86_400)
         return window(containing: target, boundary: boundary, events: events, calendar: calendar)
     }
 
     // MARK: A day's sums
 
+    /// An open sleep (no end logged) counts for at most this long from its start, as Home and History treat a forgotten end.
+    static let openSleepCap: TimeInterval = 18 * 3600
+
+    /// When a sleep ends for Stats: its end, or for an open one now, at most `openSleepCap` after it began.
+    static func sleepEnd(_ e: EventDTO, now: Date) -> Date { e.end ?? min(now, e.start.addingTimeInterval(openSleepCap)) }
+
     static func day(_ w: DateInterval, events: [EventDTO], now: Date, calendar: Calendar) -> StatsDay {
         var d = StatsDay(start: w.start, end: w.end, complete: w.end <= now)
         let limit = min(w.end, now)
-        var nightStart: Date?, nightEnd: Date?
+        // the day's part of each sleep, with its kind and its whole length (overlaps are merged below)
+        var parts: [(a: Date, b: Date, night: Bool, whole: TimeInterval, startsHere: Bool)] = []
         for e in events where !e.deleted {
             switch e.type {
             case EventKind.sleep:
-                let end = e.end ?? now
+                let end = sleepEnd(e, now: now)
                 guard end > e.start else { continue }
                 let a = max(e.start, w.start), b = min(end, limit)
                 guard b > a else { continue }
-                let length = b.timeIntervalSince(a)
-                if isNight(start: e.start, end: end, calendar: calendar) {
-                    d.night += length
-                    nightStart = min(nightStart ?? a, a); nightEnd = max(nightEnd ?? b, b)
-                } else {
-                    d.naps += length
-                    if e.start >= w.start { d.napCount += 1 }
-                }
-                if length > d.longest { d.longest = length; d.longestSpan = DateInterval(start: a, end: b) }
+                parts.append((a, b, isNight(start: e.start, end: end, calendar: calendar), end.timeIntervalSince(e.start), e.start >= w.start))
             case EventKind.bottle where e.start >= w.start && e.start < w.end:
                 let taken = e.number("takenMl") ?? 0
                 d.bottles += 1; d.bottleTakenMl += taken; d.bottleOfferedMl += max(e.number("offeredMl") ?? taken, taken)
@@ -256,6 +257,29 @@ enum StatsEngine {
             default: break
             }
         }
+        // overlapping sleeps count once (a sleep logged twice, a nap logged inside the night): merged, of the longer sleep's kind
+        var merged: [(a: Date, b: Date, night: Bool, whole: TimeInterval, startsHere: Bool)] = []
+        for p in parts.sorted(by: { $0.a < $1.a }) {
+            if var last = merged.last, p.a < last.b {
+                last.b = max(last.b, p.b)
+                if p.whole > last.whole { last.night = p.night; last.whole = p.whole }
+                merged[merged.count - 1] = last
+            } else {
+                merged.append(p)
+            }
+        }
+        var nightStart: Date?, nightEnd: Date?
+        for m in merged {
+            let length = m.b.timeIntervalSince(m.a)
+            if m.night {
+                d.night += length
+                nightStart = min(nightStart ?? m.a, m.a); nightEnd = max(nightEnd ?? m.b, m.b)
+            } else {
+                d.naps += length
+                if m.startsHere { d.napCount += 1 }
+            }
+            if length > d.longest { d.longest = length; d.longestSpan = DateInterval(start: m.a, end: m.b) }
+        }
         if let a = nightStart, let b = nightEnd { d.nightSpan = DateInterval(start: a, end: b) }
         return d
     }
@@ -269,18 +293,35 @@ enum StatsEngine {
 
     // MARK: Periods
 
+    /// The live events that can touch [from, to]: a sleep may have begun up to `openSleepCap` (or its logged length) before `from`.
+    static func span(of events: [EventDTO], from: Date, to: Date) -> [EventDTO] {
+        events.filter { e in
+            guard !e.deleted, e.start <= to else { return false }
+            let end = e.type == EventKind.sleep ? (e.end ?? e.start.addingTimeInterval(openSleepCap)) : e.start
+            return end >= from
+        }
+    }
+
     /// The Day view: today so far at `offset` 0, then each day before it (complete).
     static func dayView(offset: Int, events: [EventDTO], now: Date, boundary: DayBoundary, calendar: Calendar) -> StatsDay {
-        let today = window(containing: now, boundary: boundary, events: events, calendar: calendar)
-        let w = offset == 0 ? today : window(-offset, from: today, boundary: boundary, events: events, calendar: calendar)
-        return day(w, events: events, now: now, calendar: calendar)
+        // the events from two days before the day to now: enough for its window (the wake-ups) and its sleeps
+        let base = calendar.startOfDay(for: now)
+        let from = calendar.date(byAdding: .day, value: -(offset + 2), to: base) ?? base.addingTimeInterval(-Double(offset + 2) * 86_400)
+        let near = span(of: events, from: from, to: now)
+        let today = window(containing: now, boundary: boundary, events: near, calendar: calendar)
+        let w = offset == 0 ? today : window(-offset, from: today, boundary: boundary, events: near, calendar: calendar)
+        return day(w, events: near, now: now, calendar: calendar)
     }
 
     /// A Week or a Month: at `offset` 0 the last 7 (or 30) complete days before today, with today apart; each offset steps one period back.
     static func period(_ range: StatsRange, offset: Int, events: [EventDTO], now: Date, boundary: DayBoundary, calendar: Calendar) -> StatsPeriod {
         let n = range.days
-        let today = window(containing: now, boundary: boundary, events: events, calendar: calendar)
-        let live = events.filter { !$0.deleted }
+        // the events from just before the earliest day (the previous period's first) to now, read once
+        let base = calendar.startOfDay(for: now)
+        let back = (offset + 2) * n + 2
+        let from = calendar.date(byAdding: .day, value: -back, to: base) ?? base.addingTimeInterval(-Double(back) * 86_400)
+        let live = span(of: events, from: from, to: now)
+        let today = window(containing: now, boundary: boundary, events: live, calendar: calendar)
         let end = offset * n   // days skipped before today
         let these = (1...n).reversed().map { i in
             day(window(-(end + i), from: today, boundary: boundary, events: live, calendar: calendar), events: live, now: now, calendar: calendar)

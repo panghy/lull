@@ -105,6 +105,44 @@ import XCTest
         XCTAssertEqual(StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal).naps, 75 * 60)
     }
 
+    /// An open sleep counts for at most 18 hours from its start (a forgotten end), as Home and History treat it.
+    func testAnOpenSleepIsCappedAt18Hours() {
+        let ev = [sleep("2026-12-14T08:00", nil)]
+        let now = t("2026-12-15T14:15")
+        let d14 = StatsEngine.day(StatsEngine.window(containing: t("2026-12-14T12:00"), boundary: .midnight, events: ev, calendar: cal), events: ev, now: now, calendar: cal)
+        let d15 = StatsEngine.day(StatsEngine.window(containing: now, boundary: .midnight, events: ev, calendar: cal), events: ev, now: now, calendar: cal)
+        XCTAssertEqual(d14.total, 16 * h, "8 am to midnight")
+        XCTAssertEqual(d15.total, 2 * h, "to 2 am, 18 h after it began; not to now")
+    }
+
+    /// Overlapping sleeps count once: a nap logged twice, and a nap logged inside the night (it takes the longer sleep's kind).
+    func testOverlappingSleepsCountOnce() {
+        let ev = [sleep("2026-12-14T19:00", "2026-12-15T07:00"), sleep("2026-12-15T02:00", "2026-12-15T03:00"),
+                  sleep("2026-12-15T13:00", "2026-12-15T14:00"), sleep("2026-12-15T13:00", "2026-12-15T14:00"),
+                  sleep("2026-12-15T13:30", "2026-12-15T14:30")]
+        let w = StatsEngine.window(containing: t("2026-12-15T12:00"), boundary: .midnight, events: ev, calendar: cal)
+        let d = StatsEngine.day(w, events: ev, now: t("2026-12-15T18:00"), calendar: cal)
+        XCTAssertEqual(d.night, 7 * h, "the 2 am nap is inside the night")
+        XCTAssertEqual(d.naps, 90 * 60, "1 pm to 2:30 pm once")
+        XCTAssertEqual(d.napCount, 1)
+        XCTAssertEqual(d.longest, 7 * h)
+    }
+
+    /// A period reads only the events near it, and gives the same sums as reading the whole history.
+    func testAPeriodReadsOnlyTheEventsNearIt() {
+        var ev = regularDays()
+        var old: [EventDTO] = []
+        for i in 0..<400 {
+            let day: String = String(format: "2025-%02d-%02d", 1 + i % 12, 1 + i % 28)
+            old.append(sleep(day + "T13:00", day + "T14:00"))
+        }
+        ev = old + ev
+        XCTAssertEqual(StatsEngine.span(of: ev, from: t("2026-12-01T00:00"), to: t("2026-12-15T14:15")).count, ev.count - old.count)
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .wake, calendar: cal)
+        let q = StatsEngine.period(.week, offset: 0, events: regularDays(), now: t("2026-12-15T14:15"), boundary: .wake, calendar: cal)
+        XCTAssertEqual(p, q)
+    }
+
     func testADaysFeedsAndDiapers() {
         let ev = [bottle("2026-12-15T07:30", taken: 90, offered: 120), bottle("2026-12-15T10:30", taken: 120),
                   bottle("2026-12-15T12:50", taken: 60, milk: "breast_milk"), bottle("2026-12-15T13:00", taken: 30, milk: nil),
