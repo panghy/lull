@@ -193,6 +193,8 @@ extension View {
     /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone. From the accessibility sizes up the larger page sheet, so the big text is not squeezed into a short card (the
     /// editor's rows, the Add baby questions).
     func formSheet() -> some View { modifier(FormSheetSizing()) }
+    /// The log sheets (sleep, feed): on the iPad a 560 × 720 form sheet (the page from the accessibility sizes); the phone's own sheet elsewhere.
+    func logFormSheet() -> some View { modifier(LogSheetSizing()) }
 }
 
 /// How wide a chat line gets: the thread is a centred column, the model's text at the left of it and the parent's at the right, so lines
@@ -232,6 +234,31 @@ enum PadShortcuts {
         }
     }
     static func modifiers(_ i: Item) -> EventModifiers { i.shift ? [.command, .shift] : .command }
+}
+
+private struct LogSheetSizing: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    static let padSize = CGSize(width: 560, height: 720)
+    @ViewBuilder func body(content: Content) -> some View {
+        if Theme.stacksRows(size) { content.presentationSizing(.page) }
+        else if UIDevice.current.userInterfaceIdiom == .pad {
+            content.environment(\.fixedSheetSize, true).presentationSizing(FixedSheetSize(size: Self.padSize))
+        }
+        else { content.presentationSizing(.form) }
+    }
+}
+
+extension EnvironmentValues {
+    /// The sheet has a fixed size (the log sheets on the iPad): a card in it does not fit its height to its content.
+    @Entry var fixedSheetSize = false
+}
+
+/// A form sheet of one size (the log sheets' 560 × 720 on the iPad), never larger than the window.
+private struct FixedSheetSize: PresentationSizing {
+    let size: CGSize
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        .init(width: size.width, height: size.height)
+    }
 }
 
 private struct FormSheetSizing: ViewModifier {

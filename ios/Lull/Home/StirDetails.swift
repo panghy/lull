@@ -92,7 +92,7 @@ struct StirDetailsSheet: View {
                        dismiss()
                    }) {
             VStack(alignment: .leading, spacing: 8) {
-                TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start", compact: true)
+                TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start")
                 FlowRow(spacing: 6) {
                     ForEach(StirDetail.allCases) { d in chip(d) }
                 }.glassGroup(6)

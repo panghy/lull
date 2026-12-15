@@ -122,9 +122,9 @@ struct RootView: View {
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {
             case .log: LogSheet(store: store).formSheet()
-            case .logEntry(let r): LogSheet(store: store, startRoute: r).formSheet()
-            case .feed: LogSheet(store: store, startRoute: .feed).formSheet()
-            case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).formSheet()
+            case .logEntry(let r): LogSheet(store: store, startRoute: r).logFormSheet()
+            case .feed: LogSheet(store: store, startRoute: .feed).logFormSheet()
+            case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).logFormSheet()
             case .asleep: AsleepConfirmSheet(store: store).formSheet()
             case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
             case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
