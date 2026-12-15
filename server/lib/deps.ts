@@ -1,5 +1,6 @@
 import { getDefaultAppleVerifier, type AppleVerifier } from "./auth/apple";
 import { getDefaultAppleTokenClient, type AppleTokenClient } from "./auth/apple-tokens";
+import { getDefaultStoreKitVerifier, type StoreKitVerifier } from "./billing/apple-verifier";
 import { getDefaultSecretBox, type SecretBox } from "./crypto";
 import { getDb, type Db } from "./db/client";
 import { deferAfterResponse, type Defer } from "./defer";
@@ -29,6 +30,8 @@ export interface Deps {
   publicBaseUrl?: string;
   /** OpenRouter: chat calls with the family's key, key checks and the model list. */
   openrouter: OpenRouterClient;
+  /** StoreKit 2 & ASSN v2 JWS verifier (`@apple/app-store-server-library`). */
+  storeKit: StoreKitVerifier;
   /** Runs a task after the answer is sent, not before `delayMs` have passed. */
   defer: Defer;
   now: () => Date;
@@ -59,6 +62,9 @@ const production: Deps = {
   get openrouter() {
     return getDefaultOpenRouterClient();
   },
+  get storeKit() {
+    return getDefaultStoreKitVerifier();
+  },
   defer: deferAfterResponse,
   now: () => new Date(),
 };
@@ -72,9 +78,9 @@ export function getDeps(): Deps {
   return override ?? production;
 }
 
-/** What a test must supply. The model and the deferred tasks default to the production ones. */
-export type TestDeps = Omit<Deps, "openrouter" | "defer"> &
-  Partial<Pick<Deps, "openrouter" | "defer">>;
+/** What a test must supply. The model, StoreKit verifier and deferred tasks default to production. */
+export type TestDeps = Omit<Deps, "openrouter" | "defer" | "storeKit"> &
+  Partial<Pick<Deps, "openrouter" | "defer" | "storeKit">>;
 
 /** Tests swap in a test database, a stand-in for Apple, a test key and a fixed clock. */
 export function setDepsForTests(deps: TestDeps | undefined): void {
@@ -85,6 +91,7 @@ export function setDepsForTests(deps: TestDeps | undefined): void {
   // Built on top of `deps` without copying it: a test may pass getters that must not run yet.
   const filled = Object.create(deps) as Deps;
   if (!("openrouter" in deps)) filled.openrouter = production.openrouter;
+  if (!("storeKit" in deps)) filled.storeKit = production.storeKit;
   if (!("defer" in deps)) filled.defer = production.defer;
   override = filled;
 }

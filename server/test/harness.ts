@@ -7,6 +7,14 @@ import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 
 import { APPLE_ISSUER, createAppleVerifier, type AppleVerifier } from "@/lib/auth/apple";
 import { AppleTokenRequestError, type AppleTokenClient } from "@/lib/auth/apple-tokens";
+import {
+  StoreKitVerificationError,
+  type StoreKitVerifier,
+  type VerifiedNotification,
+  type VerifiedRenewalInfo,
+  type VerifiedTransaction,
+} from "@/lib/billing/apple-verifier";
+import { APP_BUNDLE_ID } from "@/lib/billing/products";
 import { createSecretBox, type SecretBox } from "@/lib/crypto";
 import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
@@ -19,8 +27,13 @@ import { createOpenRouterMock, VALID_KEY, type OpenRouterMock } from "./openrout
 
 export const MIGRATIONS_FOLDER = path.resolve(import.meta.dirname, "../drizzle");
 
-/** Tables that hold no family data. Deleting an account leaves them alone. */
-export const GLOBAL_TABLES = ["model_price"];
+/** Tables that are decoupled from family cascade delete (billing/override/logs use ON DELETE SET NULL). */
+export const GLOBAL_TABLES = [
+  "apple_notification_log",
+  "entitlement_override",
+  "family_subscription",
+  "model_price",
+];
 export const TEST_AUDIENCE = "baby.lull.app";
 
 /** The fixed "now" every API test starts from. */
@@ -285,6 +298,21 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     params: [],
     load: () => import("@/app/api/debug/calls/route"),
   },
+  {
+    pattern: /^\/api\/billing\/status$/,
+    params: [],
+    load: () => import("@/app/api/billing/status/route"),
+  },
+  {
+    pattern: /^\/api\/billing\/sync$/,
+    params: [],
+    load: () => import("@/app/api/billing/sync/route"),
+  },
+  {
+    pattern: /^\/api\/webhooks\/apple$/,
+    params: [],
+    load: () => import("@/app/api/webhooks/apple/route"),
+  },
 ];
 
 export interface ApiResponse<T = any> {
@@ -399,6 +427,84 @@ export function createFakeAppleTokens(): FakeAppleTokens {
   return fake;
 }
 
+export interface FakeStoreKit {
+  verifier: StoreKitVerifier;
+  signTransaction(input: Partial<VerifiedTransaction> & { originalTransactionId: string; productId: string }): string;
+  signRenewalInfo(input: Partial<VerifiedRenewalInfo> & { originalTransactionId: string }): string;
+  signNotification(input: Partial<VerifiedNotification> & { notificationUUID: string; notificationType: string }): string;
+}
+
+export function createFakeStoreKit(): FakeStoreKit {
+  const transactions = new Map<string, VerifiedTransaction>();
+  const renewals = new Map<string, VerifiedRenewalInfo>();
+  const notifications = new Map<string, VerifiedNotification>();
+  let seq = 0;
+
+  return {
+    signTransaction(input) {
+      const token = `fake.tx.${++seq}`;
+      transactions.set(token, {
+        originalTransactionId: input.originalTransactionId,
+        transactionId: input.transactionId ?? `tx-${seq}`,
+        productId: input.productId,
+        bundleId: input.bundleId ?? APP_BUNDLE_ID,
+        environment: input.environment ?? "production",
+        inAppOwnershipType: input.inAppOwnershipType ?? "PURCHASED",
+        appAccountToken: input.appAccountToken,
+        expiresDate: input.expiresDate,
+        revocationDate: input.revocationDate,
+        offerType: input.offerType,
+        signedDate: input.signedDate,
+      });
+      return token;
+    },
+    signRenewalInfo(input) {
+      const token = `fake.rn.${++seq}`;
+      renewals.set(token, {
+        originalTransactionId: input.originalTransactionId,
+        autoRenewProductId: input.autoRenewProductId,
+        autoRenewStatus: input.autoRenewStatus ?? 1,
+        gracePeriodExpiresDate: input.gracePeriodExpiresDate,
+        expirationIntent: input.expirationIntent,
+        isInBillingRetryPeriod: input.isInBillingRetryPeriod,
+        environment: input.environment ?? "production",
+        signedDate: input.signedDate,
+      });
+      return token;
+    },
+    signNotification(input) {
+      const token = `fake.ntf.${++seq}`;
+      notifications.set(token, {
+        notificationUUID: input.notificationUUID,
+        notificationType: input.notificationType,
+        subtype: input.subtype,
+        environment: input.environment ?? "production",
+        signedTransactionInfo: input.signedTransactionInfo,
+        signedRenewalInfo: input.signedRenewalInfo,
+        signedDate: input.signedDate,
+      });
+      return token;
+    },
+    verifier: {
+      async verifyTransaction(jws) {
+        const found = transactions.get(jws);
+        if (!found) throw new StoreKitVerificationError("Unknown fake transaction JWS.");
+        return found;
+      },
+      async verifyRenewalInfo(jws) {
+        const found = renewals.get(jws);
+        if (!found) throw new StoreKitVerificationError("Unknown fake renewal info JWS.");
+        return found;
+      },
+      async verifyNotification(jws) {
+        const found = notifications.get(jws);
+        if (!found) throw new StoreKitVerificationError("Unknown fake notification JWS.");
+        return found;
+      },
+    },
+  };
+}
+
 export interface ReadyOptions {
   sub?: string;
   timeZone?: string;
@@ -424,6 +530,8 @@ export interface ApiTestContext {
   secrets: SecretBox;
   /** The scripted OpenRouter. A fresh one before each test. */
   openrouter: OpenRouterMock;
+  /** Fake StoreKit 2 + ASSN v2 JWS signer/verifier. A fresh one before each test. */
+  storeKit: FakeStoreKit;
   /** Tasks the server deferred until after its answer, with the time each is due. */
   deferred: { task: () => Promise<unknown>; dueAt: Date }[];
   /** Runs the deferred tasks that are due at the current clock. Returns how many ran. */
@@ -468,6 +576,7 @@ export function setupApi(): ApiTestContext {
     appleTokens: createFakeAppleTokens(),
     secrets: createSecretBox(Buffer.alloc(32, 7)),
     openrouter: createOpenRouterMock(),
+    storeKit: createFakeStoreKit(),
     deferred: [],
     async runDeferred() {
       let ran = 0;
@@ -538,6 +647,7 @@ export function setupApi(): ApiTestContext {
     openrouter: createOpenRouterClient({
       fetch: (input, init) => ctx.openrouter.fetch(input, init),
     }),
+    storeKit: ctx.storeKit.verifier,
     defer: (task, delayMs) => {
       ctx.deferred.push({ task, dueAt: new Date(current.getTime() + delayMs) });
     },
@@ -554,6 +664,7 @@ export function setupApi(): ApiTestContext {
     current = new Date(BASE_NOW);
     ctx.appleTokens = createFakeAppleTokens();
     ctx.openrouter = createOpenRouterMock();
+    ctx.storeKit = createFakeStoreKit();
     ctx.deferred = [];
     resetRateLimitsForTests();
     // Also undoes what a test changed with `useDeps`.
