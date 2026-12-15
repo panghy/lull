@@ -77,12 +77,17 @@ enum BabiesModel {
 
     /// How many babies the family may have: the server's `maxBabies` (4 today), else 8.
     static func limit(_ store: AppStore) -> Int { store.maxBabies ?? defaultLimit }
+    /// Add baby is the owner's (server #190): a caregiver does not see it.
+    static func showsAdd(_ store: AppStore) -> Bool { store.isFamilyOwner }
     static func canAdd(_ store: AppStore) -> Bool { store.babies.count < limit(store) }
 
     /// Under a disabled Add baby, and for the server's 409 `baby_limit`.
     static func limitMessage(_ store: AppStore) -> String { "Up to \(limit(store)) babies." }
     /// Only the limit has something to say.
-    static func footnote(_ store: AppStore) -> String? { canAdd(store) ? nil : limitMessage(store) }
+    static func footnote(_ store: AppStore) -> String? {
+        guard showsAdd(store) else { return "Only \(store.familyOwnerName ?? "the family's owner") can add or remove a baby." }
+        return canAdd(store) ? nil : limitMessage(store)
+    }
 
     /// "6 months · he/him"
     static func subtitle(_ b: BabyDTO, now: Date, calendar: Calendar) -> String {
@@ -122,7 +127,8 @@ extension BabyDraft {
 
     var isCurrent: Bool { baby.id == store.currentBabyID }
     /// Any baby but the last (the server refuses that one: 409 `last_baby`). Removing the one on screen shows another first.
-    var canRemove: Bool { store.babies.count > 1 }
+    /// Remove is the owner's (server #190), and never the last baby.
+    var canRemove: Bool { store.babies.count > 1 && store.isFamilyOwner }
     /// Removing the baby on screen: the one shown instead (the most recently shown, else the next in the list). Nil for another baby.
     var nextBaby: BabyDTO? { isCurrent ? store.nextBaby(after: baby.id) : nil }
     /// Save is off until something changed.
@@ -168,7 +174,7 @@ extension BabyDraft {
     /// stays on screen with the error (the parent chose to leave this one; the card offers Remove again).
     @discardableResult
     func remove() async -> Bool {
-        guard canRemove else { return false }
+        guard store.babies.count > 1 else { return false }
         if isCurrent {
             guard let next = nextBaby else { return false }
             store.switchBaby(to: next.id)
@@ -182,6 +188,7 @@ extension BabyDraft {
             return true
         } catch {
             if (error as? APIError) == .unauthorized { store.handleUnauthorized(epoch: epoch); return false }
+            if OwnerOnly.isRefusal(error) { self.error = OwnerOnly.removeNote(ownerName: store.familyOwnerName); return false }
             if let e = error as? APIError, e.code == "last_baby" { self.error = "\(name) is the only baby, so it cannot be removed."; return false }
             if let e = error as? APIError, e.isBabyNotFound { store.forgetBaby(baby.id, name: baby.name); return true }
             self.error = Self.message(error, what: "remove \(name)")

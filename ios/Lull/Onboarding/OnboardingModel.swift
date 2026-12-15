@@ -405,6 +405,7 @@ struct BackfillDraft: Equatable {
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
+            if OwnerOnly.isRefusal(error) { self.error = OwnerOnly.addNote(ownerName: store.familyOwnerName); return false }
             if let e = error as? APIError, e.code == "baby_limit" {
                 await store.refreshBabies()   // the list, and the server's limit, as they are now
                 self.error = BabiesModel.limitMessage(store); return false

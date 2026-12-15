@@ -27,15 +27,17 @@ struct BabiesSection: View {
                 Button { card = b } label: { row(b) }
                     .accessibilityIdentifier("babyRow.\(b.name ?? "")")
             }
-            Button { adding = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
-                        .overlay(Circle().stroke(Theme.textDim.opacity(0.6), lineWidth: 1.5))
-                    Text("Add baby").font(Theme.ui(16, weight: .medium))
+            if BabiesModel.showsAdd(store) {   // the owner's (#190)
+                Button { adding = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
+                            .overlay(Circle().stroke(Theme.textDim.opacity(0.6), lineWidth: 1.5))
+                        Text("Add baby").font(Theme.ui(16, weight: .medium))
+                    }
+                    .foregroundStyle(BabiesModel.canAdd(store) ? Theme.accent : Theme.textDim.opacity(0.6))
                 }
-                .foregroundStyle(BabiesModel.canAdd(store) ? Theme.accent : Theme.textDim.opacity(0.6))
+                .disabled(!BabiesModel.canAdd(store)).accessibilityIdentifier("addBaby")
             }
-            .disabled(!BabiesModel.canAdd(store)).accessibilityIdentifier("addBaby")
         } header: { SettingsGlass.header("Babies", id: "babies") } footer: {
             if let note = BabiesModel.footnote(store) { Text(note).accessibilityIdentifier("babiesFootnote") }
         }

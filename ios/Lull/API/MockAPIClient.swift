@@ -840,14 +840,14 @@ final class MockAPIClient: APIClient {
     }
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO {
         if let onSettings { await onSettings() }
-        try gate("settings"); try gate("settingsUpdate"); try missing("settings")
+        try gate("settings"); try gate("settingsUpdate"); try missing("settings"); try ownerOnly()
         lastSettingsUpdate = (model, reasoning)
         if let model { self.model = model }
         if let reasoning { self.reasoning = reasoning }
         return settingsDTO()
     }
     func setKey(_ key: String) async throws -> SettingsDTO {
-        try check(); try gate("key"); try missing("settings")
+        try check(); try gate("key"); try missing("settings"); try ownerOnly()
         // A real server checks the key with OpenRouter; the mock accepts what looks like one.
         guard key.hasPrefix("sk-or-") else { throw APIError.server(400, #"{"error":{"code":"invalid_key","message":"OpenRouter did not accept the key."}}"#) }
         keyReceived = key; self.key = key
@@ -896,6 +896,10 @@ final class MockAPIClient: APIClient {
     var hasFamilyData = true
     private var me: MemberDTO { members.first { $0.id == myID }! }
     private func requireOwner() throws { if me.role != .owner { throw Self.familyError(403, "owner_required") } }
+    /// The server refuses a caregiver the key, the model and reasoning, adding and removing a baby (#190).
+    private func ownerOnly() throws {
+        guard me.role == .owner else { throw Self.familyError(403, OwnerOnly.code) }
+    }
     static func familyError(_ status: Int, _ code: String, _ extra: String = "") -> APIError {
         .server(status, #"{"error":{"code":"\#(code)","message":"\#(code)"\#(extra)}}"#)
     }
@@ -1098,7 +1102,7 @@ final class MockAPIClient: APIClient {
     }
 
     func createBaby(_ n: NewBaby) async throws -> BabyDTO {
-        try gate("createBaby")
+        try gate("createBaby"); try ownerOnly()
         if let b = allBabies.first(where: { $0.id == n.id }) { return b }   // a retry: the stored baby
         let limit = serverMaxBabies ?? BabiesModel.defaultLimit
         guard allBabies.count < limit else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most \#(limit) babies."}}"#) }
@@ -1125,7 +1129,7 @@ final class MockAPIClient: APIClient {
     }
 
     func deleteBaby(id: String) async throws {
-        try gate("deleteBaby")
+        try gate("deleteBaby"); try ownerOnly()
         guard allBabies.contains(where: { $0.id == id }) else { return }   // idempotent
         guard allBabies.count > 1 else { throw APIError.server(409, #"{"error":{"code":"last_baby","message":"You cannot remove the only baby in the family."}}"#) }
         deletedBabies.append(id)

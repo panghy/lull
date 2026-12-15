@@ -36,6 +36,9 @@ final class AppStore {
     private(set) var statusLine: String?
     /// The signed-in member and the family's members, for who logged an entry: the family model's (set by the app). Nil until they are known.
     @ObservationIgnored var familyAccount: () -> AccountDTO? = { nil }
+    /// This phone's member owns the family (the key, the model, adding and removing a baby are the owner's; `OwnerOnly`).
+    var isFamilyOwner: Bool { OwnerOnly.isOwner(familyAccount()) }
+    var familyOwnerName: String? { OwnerOnly.ownerName(familyAccount()) }
     private(set) var decision: DecisionDTO?
     /// The choice on the banner that opened a sheet: logged (with the sheet's time) when the sheet is confirmed, dropped when it is cancelled.
     var pendingDecision: DecisionPick?
@@ -1245,9 +1248,12 @@ final class AppStore {
     static let replanUnreachableNote = "Still couldn't reach Lull. Try again in a minute."
     /// A 409 from the re-plan (`POST /plan`): setup is not finished. Says what is missing (`no_key`, `no_birth_date`, `tools_missing`),
     /// else the server's own words.
-    static func replanSetupNote(code: String?, message: String?, babyName: String?) -> String {
+    static func replanSetupNote(code: String?, message: String?, babyName: String?, isOwner: Bool = true, ownerName: String? = nil) -> String {
         switch code {
-        case "no_key": return "Setup isn't finished: add your OpenRouter key in Settings, then try again."
+        case "no_key":
+            // only the owner can add the key (server #190): a caregiver is told whom to ask
+            guard isOwner else { return "Setup isn't finished: ask \(ownerName ?? "the family's owner") to add an OpenRouter key." }
+            return "Setup isn't finished: add your OpenRouter key in Settings, then try again."
         case "no_birth_date":
             let whose = babyName.flatMap { $0.isEmpty ? nil : "\($0)'s" } ?? "your baby's"
             return "Setup isn't finished: add \(whose) birth date in Settings, then try again."
@@ -1333,7 +1339,8 @@ final class AppStore {
                 let message = OnboardingModel.serverMessage(body)
                 let outdated = e.code == "tools_missing" && toolsResent
                 let note = outdated ? Self.replanUpdateNote(message: message)
-                                    : Self.replanSetupNote(code: e.code, message: message, babyName: baby?.name)
+                                    : Self.replanSetupNote(code: e.code, message: message, babyName: baby?.name, isOwner: isFamilyOwner,
+                                                           ownerName: familyOwnerName)
                 replanNote = note
                 setStale(true)
                 announce(note)
