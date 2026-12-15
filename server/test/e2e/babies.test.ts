@@ -476,7 +476,8 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
     // Pending QStash job for Mia was cancelled.
     expect(nudges.qstash.messages.find((m) => m.id === messageId)!.state).toBe("cancelled");
 
-    // Deleting Mia again is idempotent (204), and cannot delete another family's baby.
+    // Deleting Mia again is idempotent (204), and another family's baby is also a 204 no-op
+    // without touching their row (no cross-tenant existence oracle).
     const retryDelete = await request("DELETE", `/api/babies/${miaId}`, {
       token: familyA.token,
     });
@@ -485,8 +486,7 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
     const foreignDelete = await request("DELETE", `/api/babies/${familyB.baby.id}`, {
       token: familyA.token,
     });
-    expect(foreignDelete.status).toBe(404);
-    expect(foreignDelete.body.error.code).toBe("baby_not_found");
+    expect(foreignDelete.status).toBe(204);
     expect(await ctx.db.select().from(baby).where(eq(baby.id, familyB.baby.id))).toHaveLength(1);
   });
 
@@ -621,5 +621,75 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
       errorSpy.mockRestore();
       nudges.qstash.down = false;
     }
+  });
+
+  it("refuses adding or deleting babies from a non-owner caregiver", async () => {
+    const owner = await ctx.signIn("apple-babies-owner", { displayName: "Owner" });
+    const created = await request("POST", "/api/babies", {
+      token: owner.token,
+      body: { name: "Mia", pronoun: "she" },
+    });
+    expect(created.status).toBe(201);
+    const miaId = created.body.baby.id as string;
+
+    const inv = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const caregiver = await ctx.signIn("apple-babies-caregiver", { displayName: "Caregiver" });
+    expect(
+      (await request("POST", `/api/invites/${inv.token}/accept`, { token: caregiver.token }))
+        .status,
+    ).toBe(200);
+
+    // Caregiver cannot add a baby or delete an existing baby.
+    const addAttempt = await request("POST", "/api/babies", {
+      token: caregiver.token,
+      body: { name: "Blocked" },
+    });
+    expect(addAttempt.status).toBe(403);
+    expect(addAttempt.body.error.code).toBe("owner_required");
+
+    const deleteAttempt = await request("DELETE", `/api/babies/${miaId}`, {
+      token: caregiver.token,
+    });
+    expect(deleteAttempt.status).toBe(403);
+    expect(deleteAttempt.body.error.code).toBe("owner_required");
+    expect(await ctx.db.select().from(baby).where(eq(baby.id, miaId))).toHaveLength(1);
+
+    // Caregiver can still read the baby list and edit baby fields.
+    expect((await request("GET", "/api/babies", { token: caregiver.token })).status).toBe(200);
+    expect(
+      (
+        await request("PATCH", `/api/babies/${miaId}`, {
+          token: caregiver.token,
+          body: { dreamFeed: "open" },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Once promoted to owner, the member can add and delete babies.
+    expect(
+      (await request("POST", `/api/members/${caregiver.member.id}/owner`, { token: owner.token }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await request("DELETE", `/api/babies/${miaId}`, { token: caregiver.token })).status,
+    ).toBe(204);
+    expect(await ctx.db.select().from(baby).where(eq(baby.id, miaId))).toHaveLength(0);
+  });
+
+  it("returns identical 204 responses for nonexistent and foreign baby UUIDs on DELETE /api/babies/:id", async () => {
+    const familyA = await ctx.signIn("apple-oracle-a");
+    const familyB = await ctx.signIn("apple-oracle-b");
+
+    const unknownRes = await request("DELETE", `/api/babies/${randomUUID()}`, {
+      token: familyA.token,
+    });
+    const foreignRes = await request("DELETE", `/api/babies/${familyB.baby.id}`, {
+      token: familyA.token,
+    });
+
+    expect(unknownRes.status).toBe(204);
+    expect(foreignRes.status).toBe(204);
+    expect(foreignRes.body).toEqual(unknownRes.body);
+    expect(await ctx.db.select().from(baby).where(eq(baby.id, familyB.baby.id))).toHaveLength(1);
   });
 });

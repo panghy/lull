@@ -27,6 +27,8 @@ export const badRequest = (message: string) => new HttpError(400, "invalid_reque
 export const notFound = (message: string) => new HttpError(404, "not_found", message);
 export const unauthorized = (message = "A valid device token is required.") =>
   new HttpError(401, "unauthorized", message, {}, { "www-authenticate": "Bearer" });
+export const ownerRequired = () =>
+  new HttpError(403, "owner_required", "Only a family owner can do this.");
 
 /** A JSON response that is never cached: every answer depends on the caller. */
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {

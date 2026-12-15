@@ -726,6 +726,70 @@ describe("settings", () => {
     );
     expect((await request("GET", "/api/debug/calls")).status).toBe(401);
   });
+
+  it("refuses key and settings changes from a non-owner caregiver, while still allowing read access", async () => {
+    const owner = await ctx.signIn("apple-settings-owner", { displayName: "Owner" });
+    expect((await putKey(owner.token, VALID_KEY)).status).toBe(200);
+    const [beforeFamily] = await ctx.db
+      .select()
+      .from(family)
+      .where(eq(family.id, owner.family.id));
+
+    const inv = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const caregiver = await ctx.signIn("apple-settings-caregiver", { displayName: "Caregiver" });
+    expect(
+      (await request("POST", `/api/invites/${inv.token}/accept`, { token: caregiver.token }))
+        .status,
+    ).toBe(200);
+
+    // Caregiver can still read settings (masked key, model, reasoning, cost).
+    const read = await get(caregiver.token);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ keyMasked: "sk-or-…abcd", reasoning: "medium" });
+
+    // Caregiver cannot replace the family's OpenRouter key (nor trigger outbound OpenRouter checks).
+    const attackerKey = "sk-or-v1-attacker-00000000000000000000000000009999";
+    ctx.openrouter.keys.set(attackerKey, { limitRemaining: 5 });
+    ctx.openrouter.requests.length = 0;
+
+    const swapKey = await putKey(caregiver.token, attackerKey);
+    expect(swapKey.status).toBe(403);
+    expect(swapKey.body.error.code).toBe("owner_required");
+    expect(ctx.openrouter.requests).toEqual([]);
+
+    const [afterSwapAttempt] = await ctx.db
+      .select()
+      .from(family)
+      .where(eq(family.id, owner.family.id));
+    expect(afterSwapAttempt!.openrouterKeyEncrypted).toBe(beforeFamily!.openrouterKeyEncrypted);
+
+    // Caregiver cannot change model or reasoning level.
+    const changeSettings = await patch(caregiver.token, {
+      model: "openai/gpt-6.1-sol",
+      reasoning: "high",
+    });
+    expect(changeSettings.status).toBe(403);
+    expect(changeSettings.body.error.code).toBe("owner_required");
+    expect((await get(owner.token)).body).toMatchObject({
+      model: "anthropic/claude-sonnet-5.5",
+      reasoning: "medium",
+    });
+
+    // Once promoted to owner, the member can update settings and replace the key.
+    expect(
+      (await request("POST", `/api/members/${caregiver.member.id}/owner`, { token: owner.token }))
+        .status,
+    ).toBe(200);
+    const promotedPatch = await patch(caregiver.token, {
+      model: "openai/gpt-6.1-sol",
+      reasoning: "low",
+    });
+    expect(promotedPatch.status).toBe(200);
+    expect(promotedPatch.body).toMatchObject({ model: "openai/gpt-6.1-sol", reasoning: "low" });
+    const promotedKey = await putKey(caregiver.token, attackerKey);
+    expect(promotedKey.status).toBe(200);
+    expect(promotedKey.body.keyMasked).toBe("sk-or-…9999");
+  });
 });
 
 describe("the call log", () => {

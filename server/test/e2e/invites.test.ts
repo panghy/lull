@@ -913,4 +913,25 @@ describe("caregiver invites (QR) and member management", () => {
       .where(eq(member.id, ownerA.member.id));
     expect(stillA?.token).toBeNull();
   });
+
+  it("does not let a non-owner caregiver exhaust the family invite creation rate limit", async () => {
+    const owner = await ctx.signIn("apple-rl-owner", { displayName: "Owner" });
+    const inv = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const caregiver = await ctx.signIn("apple-rl-caregiver", { displayName: "Caregiver" });
+    expect(
+      (await request("POST", `/api/invites/${inv.token}/accept`, { token: caregiver.token }))
+        .status,
+    ).toBe(200);
+
+    // Caregiver sends more than CREATE_LIMIT (10) attempts: all must fail with 403 owner_required.
+    for (let i = 0; i < 12; i += 1) {
+      const attempt = await request("POST", "/api/invites", { token: caregiver.token });
+      expect(attempt.status).toBe(403);
+      expect(attempt.body.error.code).toBe("owner_required");
+    }
+
+    // Owner's family invite bucket was not consumed by the caregiver's unauthorized attempts.
+    const ownerInvite = await request("POST", "/api/invites", { token: owner.token });
+    expect(ownerInvite.status).toBe(201);
+  });
 });
