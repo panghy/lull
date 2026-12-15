@@ -77,8 +77,10 @@ struct HomeView: View {
     @State private var zoneBarHeight: Double = 0
     @State private var pinnedRestHeight: Double = 0
     /// The ring page's scroll (how much, how much shows, how far), for the ring's centring and the "more below" hint.
-    @State private var homeScroll = HomeScroll()
+    @State private var homeScroll = HomeScroll.Signal()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
+    /// The "more below" chevron was dismissed by a scroll: for as long as Home stays in the view tree (a tab switch keeps it, a relaunch or
+    /// a fold/unfold that rebuilds Home shows the hint again once).
     @State private var chevronDismissed = false
 
     var body: some View {
@@ -269,13 +271,17 @@ struct HomeView: View {
     static let pageMargin: CGFloat = 20
     static let statusPadding: CGFloat = 14
     static func statusTextWidth(screenWidth: CGFloat) -> CGFloat { screenWidth - 2 * pageMargin - 2 * statusPadding }
-    private var fadeMask: some View {
+    private func fadeMask(chevron: Bool = false) -> some View {
         VStack(spacing: 0) {
             LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
             Color.black
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Self.fade)
+            // the "more below" chevron sits in a clear band at the foot, over no words
+            Color.clear.frame(height: chevron ? Self.chevronBand : 0)
         }
     }
+    /// The clear band the chevron sits in: its 44 pt tap target.
+    static let chevronBand: CGFloat = 44
 
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
@@ -354,9 +360,9 @@ struct HomeView: View {
         let statusScrolls = pinned && Theme.stacksRows(dynamicTypeSize)
         // the part under the ring is about 330 points; the top bar and the fade take another 60
         let side = RingMetrics.side(mode: mode, columnWidth: width, availableHeight: height - (pinned ? 390 : 400))
-        // the ring keeps its size unless a tall pinned section (a two-line banner) would hide its anchor times; then it shrinks a little,
-        // and on a short phone the zone bar scrolls under it (HomeFit)
-        // the bar shows only within the hour; its room is kept either way, so the ring never jumps
+        // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
+        // fit, to 230 pt at least, and only then does the zone bar scroll under it and the page scroll (HomeFit)
+        // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
         let window = h.zoneBar(now: now, approximate: stale)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
         let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height,
@@ -364,7 +370,7 @@ struct HomeView: View {
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
         let ringPage = VStack(spacing: 0) {
-            // The page scrolls: the ring keeps one size whatever shows under it.
+            // The ring, centred in the space above the pinned section; the page scrolls only when even a 230 pt ring does not fit.
             ScrollView {
                 VStack(spacing: 12) {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
@@ -379,26 +385,29 @@ struct HomeView: View {
                 }
                 // with room to spare the ring is centred between the chip and the status card (the leftover splits evenly); more than fits scrolls
                 .frame(minHeight: pinned ? HomeScroll.minContentHeight(visible: homeScroll.visible, padding: 6 + Self.fade) : nil)
-                .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
+                .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above
             }
             .scrollPosition($homeScrollPosition)
-            .onScrollGeometryChange(for: HomeScroll.self) { g in
-                HomeScroll(content: Double(g.contentSize.height), visible: Double(g.containerSize.height), offset: Double(g.contentOffset.y))
+            .onScrollGeometryChange(for: HomeScroll.Signal.self) { g in
+                HomeScroll(content: Double(g.contentSize.height), visible: Double(g.containerSize.height), offset: Double(g.contentOffset.y)).signal
             } action: { _, new in
                 homeScroll = new
-                if new.dismissesChevron { chevronDismissed = true }
+                if new.dismisses { chevronDismissed = true }
             }
             .scrollIndicators(.hidden)
             .refreshable { await store.pullToRefresh() }
-            .mask(fadeMask)
+            .mask(fadeMask(chevron: pinned && homeScroll.showsChevron(dismissed: chevronDismissed)))
             .accessibilityIdentifier("homeScroll")   // before the overlay, or the hint inherits it
             .overlay(alignment: .bottom) {
                 // more below than fits (large text, a short phone): a small glass chevron, until the first scroll
                 if pinned && homeScroll.showsChevron(dismissed: chevronDismissed) {
+                    // a 28 pt glass circle in a 44 pt tap target, in the clear band at the foot of the page (fadeMask), over no words
                     Button { withAnimation { homeScrollPosition.scrollTo(edge: .bottom) } } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).frame(width: 28, height: 28)
+                        Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                            .frame(width: 28, height: 28).glassButton(.plain, in: Circle())
+                            .frame(width: Self.chevronBand, height: Self.chevronBand).contentShape(Circle())
                     }
-                    .buttonStyle(.plain).glassEffect(.regular, in: .circle).padding(.bottom, 6)
+                    .buttonStyle(.plain)
                     .accessibilityLabel("More below").accessibilityIdentifier("homeMoreBelow")
                     .transition(.opacity)
                 }

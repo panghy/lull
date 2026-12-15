@@ -48,4 +48,21 @@ import XCTest
         XCTAssertTrue(HomeScroll(content: 800, visible: 500, offset: 100).moreBelow)
         XCTAssertFalse(HomeScroll(content: 800, visible: 500, offset: 300).moreBelow, "at the bottom")
     }
+
+    /// Home reads only a small signal from the scroll, so ordinary scroll frames do not redraw it: the offset moving within a threshold
+    /// gives the same signal.
+    func testTheScrollSignalChangesOnlyAtItsThresholds() {
+        let a = HomeScroll(content: 800, visible: 500.2, offset: 0).signal
+        XCTAssertEqual(a, HomeScroll(content: 800, visible: 499.9, offset: 1).signal, "a nudge and a sub-point height change: the same")
+        XCTAssertEqual(a.visible, 500)
+        XCTAssertTrue(a.showsChevron(dismissed: false))
+        let scrolled = HomeScroll(content: 800, visible: 500, offset: 5).signal
+        XCTAssertNotEqual(a, scrolled)
+        XCTAssertFalse(scrolled.showsChevron(dismissed: false))
+        XCTAssertFalse(scrolled.dismisses)
+        XCTAssertEqual(HomeScroll(content: 800, visible: 500, offset: 40).signal, HomeScroll(content: 800, visible: 500, offset: 120).signal,
+                       "past the last threshold every frame is the same signal")
+        XCTAssertTrue(HomeScroll(content: 800, visible: 500, offset: 40).signal.dismisses)
+        XCTAssertFalse(HomeScroll(content: 500, visible: 500, offset: 0).signal.showsChevron(dismissed: false))
+    }
 }

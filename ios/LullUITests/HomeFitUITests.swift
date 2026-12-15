@@ -30,6 +30,9 @@ final class HomeFitUITests: XCTestCase {
         let app = try launch(category: "UICTContentSizeCategoryAccessibilityL")
         let hint = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'homeMoreBelow' OR label == 'More below'")).firstMatch
         XCTAssertTrue(hint.waitForExistence(timeout: 8), "more below than fits")
+        XCTAssertGreaterThanOrEqual(hint.frame.height, 43.5, "a 44 pt tap target: \(hint.frame)")
+        XCTAssertGreaterThanOrEqual(hint.frame.width, 43.5)
+        XCTAssertLessThanOrEqual(hint.frame.maxY, el(app, "homeScroll").frame.maxY + 0.5, "in the page's foot, above the pinned buttons")
         el(app, "homeScroll").swipeUp()
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: hint)

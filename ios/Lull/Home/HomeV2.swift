@@ -184,6 +184,19 @@ struct HomeScroll: Equatable {
     /// A real scroll (not a nudge) dismisses the chevron for good.
     var dismissesChevron: Bool { offset > 8 }
 
+    /// What Home's body reads from the scroll: the visible height (rounded to the point) and three thresholds, never the raw offset, so an
+    /// ordinary scroll frame does not invalidate Home's body (it changes only when one of these does).
+    struct Signal: Equatable {
+        var visible = 0.0
+        var overflows = false
+        /// Scrolled past a nudge (`moreAbove`).
+        var scrolled = false
+        /// Scrolled far enough to dismiss the chevron for good (`dismissesChevron`).
+        var dismisses = false
+        func showsChevron(dismissed: Bool) -> Bool { overflows && !scrolled && !dismissed }
+    }
+    var signal: Signal { Signal(visible: visible.rounded(), overflows: overflows, scrolled: moreAbove, dismisses: dismissesChevron) }
+
     /// The gap above content of `content` points in `visible` points when it is centred: half the leftover, none when it does not fit.
     static func topGap(visible: Double, content: Double) -> Double { max(0, (visible - content) / 2) }
     /// The least height of the scrolling content: the whole visible area less its own padding, so a centred ring sits in the middle of it.
