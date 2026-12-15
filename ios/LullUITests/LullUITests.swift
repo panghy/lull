@@ -595,8 +595,7 @@ final class LullUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(identifier: "ringEntries.row")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(rows.element(boundBy: 2).label.contains("Took it slowly, burped twice"), rows.element(boundBy: 2).label)
-        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Sam"), rows.element(boundBy: 2).label)
-        XCTAssertFalse(rows.element(boundBy: 2).label.contains("Logged by"), rows.element(boundBy: 2).label)
+        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Logged by Sam"), "VoiceOver reads the bare name with its prefix: \(rows.element(boundBy: 2).label)")
         XCTAssertFalse(rows.element(boundBy: 3).label.contains("Clement"), "your own entry: no name")
         // outside: closes the popover (the system's dismiss region; the pinned header takes a tap at the very top)
         let outside = app.otherElements["PopoverDismissRegion"]
@@ -606,7 +605,7 @@ final class LullUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '60 ml'")).firstMatch
         if !row.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(row.label.contains("Sam") && row.label.contains("Took it slowly") && !row.label.contains("Logged by"), row.label)
+        XCTAssertTrue(row.label.contains("Logged by Sam") && row.label.contains("Took it slowly"), row.label)
     }
 
     @MainActor func testEditAcrossMidnight() {
