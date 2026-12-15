@@ -15,7 +15,7 @@ import { and, eq, isNotNull, lt, or } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { device, member, nudge, type NudgeKind } from "../db/schema";
 import { getDeps } from "../deps";
-import { replan } from "../planner";
+import { replan, ROUTE_MAX_DURATION_MS, runPendingReplan } from "../planner";
 import type { ApnsResult } from "../push/apns";
 
 import { INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, promptIdOf } from "./kinds";
@@ -122,16 +122,34 @@ async function fire(
   claim: { at: Date },
 ): Promise<FireResult> {
   let now = claim.at;
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   const finish = async (status: "skipped" | "moved" | "failed", detail: string): Promise<void> => {
     await db.update(nudge).set({ status, detail }).where(eq(nudge.id, row.id));
   };
+
+  const home = await familyOfBaby(db, row.babyId);
+  if (!home) {
+    await finish("skipped", "the account is gone");
+    return { outcome: "skipped", reason: "the account is gone" };
+  }
+
+  let checkedPendingReplan = false;
+  const catchUpPendingReplan = async (): Promise<boolean> => {
+    if (checkedPendingReplan) return false;
+    checkedPendingReplan = true;
+    try {
+      return await runPendingReplan(home.familyId, row.babyId, { routeDeadlineMs });
+    } catch (error) {
+      console.error(`nudge ${row.id}: the pending re-plan failed`, error);
+      return false;
+    }
+  };
   const skip = async (reason: string): Promise<FireResult> => {
+    await catchUpPendingReplan();
     await finish("skipped", reason);
     return { outcome: "skipped", reason };
   };
 
-  const home = await familyOfBaby(db, row.babyId);
-  if (!home) return skip("the account is gone");
   if (now.getTime() - row.fireAt.getTime() > TOO_LATE_MS) return skip("too late");
   if (row.kind === "dream_feed" && home.dreamFeed !== "open") return skip("dream feed is off");
 
@@ -156,9 +174,28 @@ async function fire(
   let planId = row.planId;
   let rowId = row.rowId;
 
+  const refreshClaimAndCheck = async (): Promise<FireResult | undefined> => {
+    // The model took its time. "Now" is when the plan came back, as it was for the sync
+    // that ran when the plan was saved: both must agree on whether the point has moved.
+    now = getDeps().now();
+    // A re-plan that took longer than a claim lasts: another delivery, or the sync of the
+    // new plan, may have taken the nudge. Then that one sends, and this job stops here.
+    const [mine] = await db
+      .update(nudge)
+      .set({ claimedAt: now })
+      .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)))
+      .returning({ id: nudge.id });
+    if (!mine) return { outcome: "ignored" };
+    claim.at = now;
+    checked = await check();
+    if ("skip" in checked) return skip(checked.skip);
+    return undefined;
+  };
+
   if (row.origin === "plan") {
     let current: PlanRecord | undefined;
     if (KIND_RULES[row.kind].replanFirst && !row.replanned) {
+      checkedPendingReplan = true;
       // Stored before the re-plan: a second delivery of this message must not pay for another.
       await db.update(nudge).set({ replanned: true }).where(eq(nudge.id, row.id));
       try {
@@ -171,26 +208,18 @@ async function fire(
             at: row.fireAt.toISOString(),
           },
           row.babyId,
+          { routeDeadlineMs },
         );
         current = result.plan ?? undefined;
       } catch (error) {
         // The alert matters more than the fresh plan: it goes with the stored times.
         console.error(`nudge ${row.id}: the re-plan failed`, error);
       }
-      // The model took its time. "Now" is when the plan came back, as it was for the sync
-      // that ran when the plan was saved: both must agree on whether the point has moved.
-      now = getDeps().now();
-      // A re-plan that took longer than a claim lasts: another delivery, or the sync of the
-      // new plan, may have taken the nudge. Then that one sends, and this job stops here.
-      const [mine] = await db
-        .update(nudge)
-        .set({ claimedAt: now })
-        .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)))
-        .returning({ id: nudge.id });
-      if (!mine) return { outcome: "ignored" };
-      claim.at = now;
-      checked = await check();
-      if ("skip" in checked) return skip(checked.skip);
+      const stop = await refreshClaimAndCheck();
+      if (stop) return stop;
+    } else if (await catchUpPendingReplan()) {
+      const stop = await refreshClaimAndCheck();
+      if (stop) return stop;
     }
     current ??= await latestPlan(db, row.babyId);
     if (current) {
@@ -238,6 +267,9 @@ async function fire(
       const sleepRow = open && checked.subject.sleepId ? rowForSleep(rows, open) : undefined;
       if (sleepRow && sleepRow.id !== rowId) return skip("the alert is for another sleep");
     }
+  } else if (await catchUpPendingReplan()) {
+    const stop = await refreshClaimAndCheck();
+    if (stop) return stop;
   }
   const { subject } = checked;
 
