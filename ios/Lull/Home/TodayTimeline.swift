@@ -311,7 +311,7 @@ struct TodayTimelineView: View {
                         }
                         if let toggle, footerToggle {
                             Rectangle().fill(Theme.line).frame(height: 0.5)
-                            toggleButton(toggle.footer, toggle.spoken, expanded: expanded)
+                            toggleButton(toggle.footer, toggle.spoken, expanded: expanded, header: false)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
                         }
                     }
@@ -327,7 +327,7 @@ struct TodayTimelineView: View {
     }
 
     /// "Show all 10 ⌄" / "Show less ⌃", in the lavender link colour: expanded until the next day starts.
-    private func toggleButton(_ title: String, _ spoken: String, expanded: Bool) -> some View {
+    private func toggleButton(_ title: String, _ spoken: String, expanded: Bool, header: Bool = true) -> some View {
         Button {
             let key = ComingUp.dayKey(plan: store.plan, now: store.now, calendar: store.calendar)
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { expandedDay = expanded ? "" : key }
@@ -337,7 +337,8 @@ struct TodayTimelineView: View {
                 Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold))
             }
             .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
-            .contentShape(Rectangle())
+            // in the header: a 44 pt tall target around the text, its extra height taken back so the header row keeps its look
+            .frame(minHeight: header ? 44 : nil).contentShape(Rectangle()).padding(.vertical, header ? -12 : 0)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken).accessibilityIdentifier("comingUp.toggle")

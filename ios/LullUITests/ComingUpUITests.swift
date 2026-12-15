@@ -26,8 +26,10 @@ final class ComingUpUITests: XCTestCase {
         let toggle = app.buttons["comingUp.toggle"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.label, "Show all 4 planned events")
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44, "a 44 pt target: \(toggle.frame)")
         XCTAssertFalse(breastRow(app).exists, "the later feed is hidden: the next feed is the bottle")
-        toggle.tap()
+        // a tap near the target's top edge, above the text, still counts
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         XCTAssertTrue(breastRow(app).waitForExistence(timeout: 3), "every planned event")
         XCTAssertEqual(app.buttons["comingUp.toggle"].label, "Show fewer planned events")
         app.terminate()
