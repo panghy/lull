@@ -2,6 +2,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "tempfile"
+require "time"
 require "tmpdir"
 require_relative "screenshot_helpers"
 
@@ -364,16 +365,23 @@ platform :ios do
       )
     end
 
+    # simctl requires full ISO-8601 with milliseconds and timezone offset so the status bar shows 9:41 AM Tue Dec 8 in local time.
+    status_bar_time = Time.new(2026, 12, 8, 9, 41, 0).iso8601(3)
+    expected_orientations = {}
+
     targets.each_with_index do |target, idx|
       udid = target[:udid]
+      expected_orientations[target[:prefix]] = target[:orientation]
       UI.message("Capturing #{target[:label]} (#{target[:name]}, #{target[:orientation]}, #{udid})...")
 
       Open3.capture3("xcrun", "simctl", "boot", udid)
-      Open3.capture3("xcrun", "simctl", "bootstatus", udid, "-b")
+      _, bs_err, bs_status = Open3.capture3("xcrun", "simctl", "bootstatus", udid, "-b")
+      UI.user_error!("Simulator #{target[:name]} (#{udid}) failed to boot: #{bs_err}") unless bs_status.success?
+
       Open3.capture3("xcrun", "simctl", "ui", udid, "appearance", "dark")
-      Open3.capture3(
+      sb_out, sb_err, sb_status = Open3.capture3(
         "xcrun", "simctl", "status_bar", udid, "override",
-        "--time", "2026-12-08T09:41:00",
+        "--time", status_bar_time,
         "--dataNetwork", "wifi",
         "--wifiMode", "active",
         "--wifiBars", "3",
@@ -383,6 +391,9 @@ platform :ios do
         "--batteryState", "charged",
         "--batteryLevel", "100"
       )
+      unless sb_status.success?
+        UI.user_error!("simctl status_bar override failed for #{target[:name]} (#{udid}): #{sb_err} #{sb_out}")
+      end
 
       begin
         test_env = {
@@ -419,7 +430,7 @@ platform :ios do
       end
     end
 
-    validation = ScreenshotHelpers.validate_screenshots_dir(output_dir)
+    validation = ScreenshotHelpers.validate_screenshots_dir(output_dir, expected_orientations: expected_orientations)
     unless validation[:errors].empty?
       UI.user_error!("Captured screenshots failed App Store dimension validation:\n#{validation[:errors].join("\n")}")
     end

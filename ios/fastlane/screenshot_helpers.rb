@@ -178,8 +178,13 @@ module ScreenshotHelpers
     { targets: targets, warnings: warnings }
   end
 
-  def self.allowed_dimension?(width, height)
-    APP_STORE_DIMENSIONS.include?([width.to_i, height.to_i])
+  def self.allowed_dimension?(width, height, orientation: nil)
+    w = width.to_i
+    h = height.to_i
+    return false unless APP_STORE_DIMENSIONS.include?([w, h])
+    return w > h if orientation == "landscape"
+    return h > w if orientation == "portrait"
+    true
   end
 
   def self.read_png_dimensions(path)
@@ -189,7 +194,7 @@ module ScreenshotHelpers
     bytes[16, 8].unpack("NN")
   end
 
-  def self.validate_screenshots_dir(dir)
+  def self.validate_screenshots_dir(dir, expected_orientations: {})
     files = []
     errors = []
     return { files: files, errors: errors } unless Dir.exist?(dir)
@@ -201,9 +206,12 @@ module ScreenshotHelpers
         next
       end
       w, h = dims
+      base = File.basename(path)
+      expected_orientation = expected_orientations.find { |prefix, _| base.start_with?("#{prefix}-") }&.last
       files << { path: path, width: w, height: h }
-      unless allowed_dimension?(w, h)
-        errors << "#{path}: unsupported App Store screenshot size #{w}x#{h}"
+      unless allowed_dimension?(w, h, orientation: expected_orientation)
+        hint = expected_orientation ? " (expected #{expected_orientation})" : ""
+        errors << "#{path}: unsupported App Store screenshot size #{w}x#{h}#{hint}"
       end
     end
 

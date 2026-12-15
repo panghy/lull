@@ -228,8 +228,12 @@ if command -v ruby >/dev/null 2>&1; then
     raise "unavailable device must warn, not resolve" unless missing[:targets].empty? && !missing[:warnings].empty?
 
     raise "1320x2868 must be valid" unless ScreenshotHelpers.allowed_dimension?(1320, 2868)
+    raise "1320x2868 portrait must be valid" unless ScreenshotHelpers.allowed_dimension?(1320, 2868, orientation: "portrait")
+    raise "1320x2868 must fail landscape check" if ScreenshotHelpers.allowed_dimension?(1320, 2868, orientation: "landscape")
     raise "2064x2752 must be valid" unless ScreenshotHelpers.allowed_dimension?(2064, 2752)
-    raise "2752x2064 must be valid" unless ScreenshotHelpers.allowed_dimension?(2752, 2064)
+    raise "2064x2752 must fail landscape check" if ScreenshotHelpers.allowed_dimension?(2064, 2752, orientation: "landscape")
+    raise "2752x2064 must pass landscape check" unless ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "landscape")
+    raise "2752x2064 must fail portrait check" if ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "portrait")
     raise "500x500 must be rejected" if ScreenshotHelpers.allowed_dimension?(500, 500)
   ' || fail "ScreenshotHelpers Ruby unit tests failed"
 fi

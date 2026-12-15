@@ -83,12 +83,35 @@ final class AppStoreScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    private func normalizedPNGData(from screenshot: XCUIScreenshot) -> Data {
+        let raw = screenshot.pngRepresentation
+        let image = UIImage(data: raw) ?? screenshot.image
+        let baked: UIImage
+        if image.imageOrientation == .up {
+            baked = image
+        } else {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = image.scale
+            format.opaque = true
+            let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+            baked = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+        }
+        let data = (image.imageOrientation == .up ? raw : baked.pngData()) ?? raw
+        if envValue("LULL_ORIENTATION")?.lowercased() == "landscape", let cg = baked.cgImage {
+            XCTAssertGreaterThan(cg.width, cg.height, "Landscape screenshot must have raw pixel width > height (got \(cg.width)x\(cg.height))")
+        }
+        return data
+    }
+
+    @MainActor
     private func capture(to dir: String, filename: String, settleSeconds: UInt32 = 1) throws {
         if settleSeconds > 0 { sleep(settleSeconds) }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let screenshot = XCUIScreen.main.screenshot()
         let url = URL(fileURLWithPath: dir).appendingPathComponent(filename)
-        try screenshot.pngRepresentation.write(to: url)
+        try normalizedPNGData(from: screenshot).write(to: url)
 
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = filename
