@@ -34,7 +34,6 @@ struct PlanPickerContent: View {
                 planCard(
                     tier: .standard,
                     title: "Standard",
-                    badge: "Recommended",
                     summary: "Fast, reliable everyday AI planning & chat",
                     trialText: Self.standardSubline(for: billing.product(tier: .standard, cadence: cadence)),
                     fallbackPrice: cadence == .annual ? "$119.99" : "$12.99",
@@ -43,7 +42,6 @@ struct PlanPickerContent: View {
                 planCard(
                     tier: .pro,
                     title: "Pro",
-                    badge: nil,
                     summary: "Deeper reasoning for tough nights, transitions, and chat",
                     trialText: "Upgrade anytime",
                     fallbackPrice: cadence == .annual ? "$239.99" : "$24.99",
@@ -171,7 +169,6 @@ struct PlanPickerContent: View {
     private func planCard(
         tier: BillingTier,
         title: String,
-        badge: String?,
         summary: String,
         trialText: String,
         fallbackPrice: String,
@@ -185,13 +182,6 @@ struct PlanPickerContent: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
-                    if let badge {
-                        Text(badge)
-                            .font(Theme.ui(11, weight: .semibold))
-                            .foregroundStyle(Theme.bg)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(Theme.lavender))
-                    }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
                         Text("\(price)\(cadence.shortSuffix)")

@@ -64,10 +64,7 @@ export default function HomePage() {
             gap: 14,
           }}
         >
-          <div style={{ ...cardStyle, borderColor: "rgba(181, 171, 247, 0.55)" }}>
-            <div style={{ fontSize: 12, color: "#b5abf7", fontWeight: 600, marginBottom: 4 }}>
-              RECOMMENDED
-            </div>
+          <div style={cardStyle}>
             <h3 style={{ fontSize: 18, margin: "0 0 6px" }}>Standard</h3>
             <p style={{ fontSize: 16, fontWeight: 600, margin: "0 0 6px" }}>
               $12.99/mo · $119.99/yr
