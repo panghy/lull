@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { resolveBaby } from "@/lib/account";
-import { authedRoute } from "@/lib/auth/session";
+import { authedRoute, type WidgetAction } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
 import { event } from "@/lib/db/schema";
 import { emitEventsWritten } from "@/lib/events/hooks";
@@ -28,7 +28,13 @@ function eventId(params: Params): string {
 /** The answer to an edit or a delete: the event, and the plan after the change. */
 async function answer(
   db: Db,
-  session: { familyId: string; deviceId: string; memberId: string; deviceHeader?: string },
+  session: {
+    familyId: string;
+    deviceId: string;
+    memberId: string;
+    deviceHeader?: string;
+    widgetAction?: WidgetAction;
+  },
   babyId: string,
   beforeRev: number | null,
   row: EventRow,
@@ -44,6 +50,7 @@ async function answer(
       events: [row],
       sourceDevice: session.deviceHeader,
       sourceDeviceId: session.deviceId,
+      ...(session.widgetAction ? { widgetAction: session.widgetAction } : {}),
     });
   }
   const { update, replanPending } = await planAfterEventChange(

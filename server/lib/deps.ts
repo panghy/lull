@@ -6,6 +6,7 @@ import { getDefaultSecretBox, type SecretBox } from "./crypto";
 import { getDb, type Db } from "./db/client";
 import { deferAfterResponse, type Defer } from "./defer";
 import { getDefaultOpenRouterClient, type OpenRouterClient } from "./llm/openrouter";
+import { registerLiveActivities } from "./live-activities/register";
 import { registerNudges } from "./nudges/register";
 import { getDefaultApns, type ApnsClient } from "./push/apns";
 import { registerSyncPush } from "./push/register";
@@ -78,9 +79,10 @@ const production: Deps = {
 let override: Deps | undefined;
 
 export function getDeps(): Deps {
-  // Every route starts here, so this is where the nudges and sync pushes start listening (once).
+  // Every route starts here, so this is where the nudges, sync pushes, and Live Activities start listening (once).
   registerNudges();
   registerSyncPush();
+  registerLiveActivities();
   return override ?? production;
 }
 

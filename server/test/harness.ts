@@ -275,6 +275,21 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     params: [],
     load: () => import("@/app/api/jobs/nudge/route"),
   },
+  {
+    pattern: /^\/api\/jobs\/live-activity$/,
+    params: [],
+    load: () => import("@/app/api/jobs/live-activity/route"),
+  },
+  {
+    pattern: /^\/api\/live-activities$/,
+    params: [],
+    load: () => import("@/app/api/live-activities/route"),
+  },
+  {
+    pattern: /^\/api\/live-activities\/([^/]+)$/,
+    params: ["activityId"],
+    load: () => import("@/app/api/live-activities/[activityId]/route"),
+  },
   { pattern: /^\/api\/plan$/, params: [], load: () => import("@/app/api/plan/route") },
   { pattern: /^\/api\/chat$/, params: [], load: () => import("@/app/api/chat/route") },
   {

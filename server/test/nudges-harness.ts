@@ -259,7 +259,8 @@ export function setupNudges(
       nudges.transcript.push({ at: ctx.now().toISOString(), what, ...detail });
     },
     async deliver(message: QStashMessageRecord) {
-      const response = await request("POST", "/api/jobs/nudge", {
+      const pathname = new URL(message.url).pathname;
+      const response = await request("POST", pathname, {
         rawBody: message.body,
         headers: {
           "content-type": "application/json",
@@ -272,7 +273,7 @@ export function setupNudges(
         status: response.status,
         body: response.body,
       });
-      nudges.note("qstash: message delivered to POST /api/jobs/nudge", {
+      nudges.note(`qstash: message delivered to POST ${pathname}`, {
         messageId: message.id,
         status: response.status,
         answer: response.body,

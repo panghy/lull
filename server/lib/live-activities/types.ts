@@ -1,0 +1,53 @@
+export type LiveActivityPhase =
+  | "nap"
+  | "nap_stirring"
+  | "nap_wake_soon"
+  | "nap_wake_open"
+  | "nap_should_wake"
+  | "nap_must_wake"
+  | "night_wake_soon"
+  | "put_down_soon"
+  | "put_down_ideal"
+  | "put_down_overdue"
+  | "feed_upcoming"
+  | "feed_due"
+  | "feed_breast";
+
+export type LiveActivityTargetKind =
+  | "wake_in"
+  | "wake_open"
+  | "wake_by"
+  | "wake_now"
+  | "ideal_down"
+  | "down_by"
+  | "nap_overdue"
+  | "feed_at"
+  | "feed_now"
+  | "snoozed";
+
+export interface LiveActivityAttributes {
+  babyId: string;
+}
+
+export interface LiveActivityContentState {
+  schemaVersion: 1;
+  babyName: string;
+  babyColorIndex: number;
+  showBabyName: boolean;
+  phase: LiveActivityPhase;
+  openEventId?: string;
+  planRowId?: string;
+  isNight?: boolean;
+  isBedtime?: boolean;
+  isDreamFeed?: boolean;
+  feedMethod?: "bottle" | "breast";
+  feedAmountMl?: number;
+  feedSide?: "left" | "right";
+  startedAt?: number;
+  windowStartAt?: number;
+  windowEndAt?: number;
+  targetKind?: LiveActivityTargetKind;
+  targetTimeAt?: number;
+  asleepSinceAt?: number;
+  staleAt?: number;
+}
