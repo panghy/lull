@@ -33,6 +33,7 @@ CREATE TABLE "family_subscription" (
 	"current_period_end" timestamp with time zone,
 	"auto_renew_product_id" text,
 	"grace_expires_at" timestamp with time zone,
+	"last_signed_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );

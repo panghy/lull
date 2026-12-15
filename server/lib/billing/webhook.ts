@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import type { Db, Tx } from "../db/client";
@@ -21,7 +21,7 @@ import {
 } from "./apple-verifier";
 import { resolveEntitlement } from "./entitlement";
 import { productForId } from "./products";
-import { deriveSubscriptionStatus } from "./sync";
+import { deriveSubscriptionStatus, isStaleSignedUpdate, maxSignedDate } from "./sync";
 
 export const appleWebhookBodySchema = z.strictObject({
   signedPayload: z.string().trim().min(1),
@@ -160,6 +160,9 @@ export async function handleAppleWebhook(
     }
   } catch (error) {
     if (error instanceof StoreKitVerificationError) {
+      if (error.retryable) {
+        throw new HttpError(503, "billing_verification_unavailable", error.message);
+      }
       throw new HttpError(401, "invalid_apple_notification", error.message);
     }
     throw error;
@@ -205,11 +208,25 @@ export async function handleAppleWebhook(
       return { ignored: "no_transaction_id" as const };
     }
 
+    // Serialize concurrent sync + ASSN v2 webhook inserts/updates for the same subscription.
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`family_subscription:${originalTransactionId}`}, 0))`,
+    );
+
     const [existing] = await tx
       .select()
       .from(familySubscription)
       .where(eq(familySubscription.originalTransactionId, originalTransactionId))
       .for("update");
+
+    const incomingSignedAt = maxSignedDate(
+      notification.signedDate,
+      txInfo?.signedDate,
+      renewalInfo?.signedDate,
+    );
+    if (existing && isStaleSignedUpdate(existing.lastSignedAt, incomingSignedAt)) {
+      return { ignored: "stale" as const };
+    }
 
     const product = productForId(txInfo?.productId ?? existing?.productId);
     if (!product) {
@@ -245,6 +262,7 @@ export async function handleAppleWebhook(
           autoRenewProductId: nextAutoRenew,
           graceExpiresAt,
           appAccountToken: txInfo?.appAccountToken ?? existing.appAccountToken,
+          lastSignedAt: incomingSignedAt ?? existing.lastSignedAt,
           updatedAt: now,
         })
         .where(eq(familySubscription.id, existing.id));
@@ -263,6 +281,7 @@ export async function handleAppleWebhook(
         currentPeriodEnd: txInfo?.expiresDate ?? null,
         autoRenewProductId: nextAutoRenew,
         graceExpiresAt,
+        lastSignedAt: incomingSignedAt,
         createdAt: now,
         updatedAt: now,
       });

@@ -521,6 +521,8 @@ export const familySubscription = pgTable(
     currentPeriodEnd: timestamptz("current_period_end"),
     autoRenewProductId: text("auto_renew_product_id"),
     graceExpiresAt: timestamptz("grace_expires_at"),
+    /** Latest Apple JWS `signedDate` applied to this row; guards against stale replays/out-of-order webhooks. */
+    lastSignedAt: timestamptz("last_signed_at"),
     createdAt: createdAt(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },

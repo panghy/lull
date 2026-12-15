@@ -1,5 +1,6 @@
 import { X509Certificate } from "node:crypto";
 
+import { VerificationStatus } from "@apple/app-store-server-library";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,7 +9,11 @@ import {
   APPLE_ROOT_CERTS,
   APPLE_WWDR_G6_DER,
 } from "./apple-roots";
-import { createAppleStoreKitVerifier, StoreKitVerificationError } from "./apple-verifier";
+import {
+  createAppleStoreKitVerifier,
+  shouldFallbackToSandbox,
+  StoreKitVerificationError,
+} from "./apple-verifier";
 import { APP_BUNDLE_ID } from "./products";
 
 describe("Apple PKI pinned certificates", () => {
@@ -96,5 +101,26 @@ describe("createAppleStoreKitVerifier (SignedDataVerifier wrapper)", () => {
     await expect(sandboxOnly.verifyTransaction(prodUnsigned)).rejects.toThrow(
       StoreKitVerificationError,
     );
+  });
+
+  it("falls back from Production to Sandbox on both INVALID_ENVIRONMENT and INVALID_APP_IDENTIFIER (Sandbox ASSN v2 omits appAppleId)", () => {
+    expect(shouldFallbackToSandbox(VerificationStatus.INVALID_ENVIRONMENT)).toBe(true);
+    expect(shouldFallbackToSandbox(VerificationStatus.INVALID_APP_IDENTIFIER)).toBe(true);
+    expect(shouldFallbackToSandbox(VerificationStatus.VERIFICATION_FAILURE)).toBe(false);
+    expect(shouldFallbackToSandbox(VerificationStatus.INVALID_CERTIFICATE)).toBe(false);
+    expect(shouldFallbackToSandbox(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)).toBe(false);
+  });
+
+  it("marks RETRYABLE_VERIFICATION_FAILURE as retryable so routes return 503", () => {
+    const retryable = new StoreKitVerificationError(
+      "OCSP unreachable",
+      VerificationStatus.RETRYABLE_VERIFICATION_FAILURE,
+    );
+    const fatal = new StoreKitVerificationError(
+      "Invalid signature",
+      VerificationStatus.VERIFICATION_FAILURE,
+    );
+    expect(retryable.retryable).toBe(true);
+    expect(fatal.retryable).toBe(false);
   });
 });

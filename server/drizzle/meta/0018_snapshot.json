@@ -1,5 +1,5 @@
 {
-  "id": "7bf407a8-61ac-4936-bebf-3276e6ea03fe",
+  "id": "cd4bc8d2-09d2-4bd0-b5de-ef5e4a36dae8",
   "prevId": "797e3667-5938-474d-87e3-abd0169984ab",
   "version": "7",
   "dialect": "postgresql",
@@ -949,6 +949,12 @@
         },
         "grace_expires_at": {
           "name": "grace_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_signed_at": {
+          "name": "last_signed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

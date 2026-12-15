@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { requireOwner, type Session } from "../auth/session";
@@ -67,6 +67,25 @@ function isSubscriptionRowActive(
   return false;
 }
 
+export function maxSignedDate(...dates: (Date | undefined | null)[]): Date | null {
+  let best: Date | null = null;
+  for (const d of dates) {
+    if (d && (best === null || d.getTime() > best.getTime())) {
+      best = d;
+    }
+  }
+  return best;
+}
+
+export function isStaleSignedUpdate(
+  existingLastSignedAt: Date | null,
+  incomingSignedAt: Date | null,
+): boolean {
+  if (existingLastSignedAt === null) return false;
+  if (incomingSignedAt === null) return true;
+  return incomingSignedAt.getTime() < existingLastSignedAt.getTime();
+}
+
 /**
  * Verifies both `signedTransactionInfo` and `signedRenewalInfo` via StoreKit 2 `SignedDataVerifier`,
  * rejects Apple Family Sharing, enforces 1-family attachment + subscriber ownership on Restore
@@ -91,6 +110,9 @@ export async function syncSubscription(
     ]);
   } catch (error) {
     if (error instanceof StoreKitVerificationError) {
+      if (error.retryable) {
+        throw new HttpError(503, "billing_verification_unavailable", error.message);
+      }
       throw new HttpError(401, "invalid_billing_signature", error.message);
     }
     throw error;
@@ -123,10 +145,16 @@ export async function syncSubscription(
   const status = deriveSubscriptionStatus(txInfo, renewalInfo, now);
   const autoRenewProductId = normalizeAutoRenewProductId(renewalInfo);
   const graceExpiresAt = status === "grace_period" ? (renewalInfo.gracePeriodExpiresDate ?? null) : null;
+  const incomingSignedAt = maxSignedDate(txInfo.signedDate, renewalInfo.signedDate);
 
   const detachedFamilyIds: string[] = [];
 
   await db.transaction(async (tx) => {
+    // Serialize concurrent sync + ASSN v2 webhook inserts/updates for the same subscription.
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`family_subscription:${txInfo.originalTransactionId}`}, 0))`,
+    );
+
     const [fam] = await tx
       .select({ id: family.id })
       .from(family)
@@ -189,68 +217,107 @@ export async function syncSubscription(
       );
     }
 
+    let effectiveStatus: SubscriptionStatus = status;
+
     if (existing) {
-      const sameFamily = existing.familyId === session.familyId;
-      if (!sameFamily) {
+      // Unowned rows seeded by an ASSN v2 webhook before client sync (e.g. purchased in iOS Settings
+      // without appAccountToken) are claimable on first sync; otherwise enforce ownership even within
+      // the same family so a co-owner cannot overwrite `subscriberMemberId`.
+      const isUnownedWebhookSeed =
+        existing.familyId === null &&
+        existing.subscriberAppleSub === null &&
+        existing.appAccountToken === null;
+
+      if (!isUnownedWebhookSeed) {
         const matchesSub =
           existing.subscriberAppleSub !== null &&
           caller.appleSub !== null &&
           existing.subscriberAppleSub === caller.appleSub;
         const matchesToken =
           expectedToken !== null &&
-          ((existing.appAccountToken !== null &&
-            existing.appAccountToken.toLowerCase() === expectedToken.toLowerCase()) ||
-            (existing.subscriberAppleSub === null && txToken === expectedToken.toLowerCase()));
+          existing.appAccountToken !== null &&
+          existing.appAccountToken.toLowerCase() === expectedToken.toLowerCase();
 
         if (!matchesSub && !matchesToken) {
           throw new HttpError(
             403,
             "subscription_owned_by_another_account",
-            "This subscription is linked to another Lull account and cannot be moved here.",
+            "This subscription is linked to another Lull account and cannot be modified here.",
           );
-        }
-
-        // Detaching from a prior family with remaining members grants that family 7-day grace.
-        if (existing.familyId !== null) {
-          const priorFamilyId = existing.familyId;
-          const [priorFam] = await tx
-            .select({ id: family.id, transitionGraceUntil: family.transitionGraceUntil })
-            .from(family)
-            .where(eq(family.id, priorFamilyId))
-            .for("update");
-          if (priorFam) {
-            const graceTarget = new Date(now.getTime() + TRANSITION_GRACE_MS);
-            const nextGrace =
-              priorFam.transitionGraceUntil &&
-              priorFam.transitionGraceUntil.getTime() > graceTarget.getTime()
-                ? priorFam.transitionGraceUntil
-                : graceTarget;
-            await tx
-              .update(family)
-              .set({ transitionGraceUntil: nextGrace })
-              .where(eq(family.id, priorFamilyId));
-            detachedFamilyIds.push(priorFamilyId);
-          }
         }
       }
 
-      await tx
-        .update(familySubscription)
-        .set({
-          familyId: session.familyId,
-          subscriberMemberId: session.memberId,
-          subscriberAppleSub: existing.subscriberAppleSub ?? caller.appleSub,
-          appAccountToken: txInfo.appAccountToken ?? existing.appAccountToken ?? expectedToken,
-          productId: product.productId,
-          tier: product.tier,
-          status,
-          environment: txInfo.environment,
-          currentPeriodEnd: txInfo.expiresDate ?? null,
-          autoRenewProductId,
-          graceExpiresAt,
-          updatedAt: now,
-        })
-        .where(eq(familySubscription.id, existing.id));
+      const stale = isStaleSignedUpdate(existing.lastSignedAt, incomingSignedAt);
+      const sameFamily = existing.familyId === session.familyId;
+
+      // Detaching an *active* subscription from a prior family grants that family 7-day grace.
+      if (!sameFamily && existing.familyId !== null && isSubscriptionRowActive(existing, now)) {
+        const priorFamilyId = existing.familyId;
+        const [priorFam] = await tx
+          .select({ id: family.id, transitionGraceUntil: family.transitionGraceUntil })
+          .from(family)
+          .where(eq(family.id, priorFamilyId))
+          .for("update");
+        if (priorFam) {
+          const graceTarget = new Date(now.getTime() + TRANSITION_GRACE_MS);
+          const nextGrace =
+            priorFam.transitionGraceUntil &&
+            priorFam.transitionGraceUntil.getTime() > graceTarget.getTime()
+              ? priorFam.transitionGraceUntil
+              : graceTarget;
+          await tx
+            .update(family)
+            .set({ transitionGraceUntil: nextGrace })
+            .where(eq(family.id, priorFamilyId));
+          detachedFamilyIds.push(priorFamilyId);
+        }
+      }
+
+      if (stale) {
+        // Keep authoritative newer status/fields intact (never resurrect revoked/expired state);
+        // only attach ownership/family link if moving or claiming an unowned row.
+        effectiveStatus = existing.status;
+        if (!sameFamily || existing.subscriberMemberId === null) {
+          await tx
+            .update(familySubscription)
+            .set({
+              familyId: session.familyId,
+              subscriberMemberId: session.memberId,
+              subscriberAppleSub: existing.subscriberAppleSub ?? caller.appleSub,
+              appAccountToken: existing.appAccountToken ?? txInfo.appAccountToken ?? expectedToken,
+              updatedAt: now,
+            })
+            .where(eq(familySubscription.id, existing.id));
+        }
+      } else {
+        // Guard against a same-timestamp non-revoked replay overwriting a revoked row.
+        const preserveRevoked =
+          existing.status === "revoked" &&
+          status !== "revoked" &&
+          existing.lastSignedAt !== null &&
+          incomingSignedAt !== null &&
+          incomingSignedAt.getTime() === existing.lastSignedAt.getTime();
+        effectiveStatus = preserveRevoked ? "revoked" : status;
+
+        await tx
+          .update(familySubscription)
+          .set({
+            familyId: session.familyId,
+            subscriberMemberId: session.memberId,
+            subscriberAppleSub: existing.subscriberAppleSub ?? caller.appleSub,
+            appAccountToken: txInfo.appAccountToken ?? existing.appAccountToken ?? expectedToken,
+            productId: product.productId,
+            tier: product.tier,
+            status: effectiveStatus,
+            environment: txInfo.environment,
+            currentPeriodEnd: txInfo.expiresDate ?? null,
+            autoRenewProductId,
+            graceExpiresAt: effectiveStatus === "grace_period" ? graceExpiresAt : null,
+            lastSignedAt: incomingSignedAt ?? existing.lastSignedAt,
+            updatedAt: now,
+          })
+          .where(eq(familySubscription.id, existing.id));
+      }
     } else {
       await tx.insert(familySubscription).values({
         originalTransactionId: txInfo.originalTransactionId,
@@ -265,12 +332,17 @@ export async function syncSubscription(
         currentPeriodEnd: txInfo.expiresDate ?? null,
         autoRenewProductId,
         graceExpiresAt,
+        lastSignedAt: incomingSignedAt,
         createdAt: now,
         updatedAt: now,
       });
     }
 
-    if (status === "active" || status === "trial" || status === "grace_period") {
+    if (
+      effectiveStatus === "active" ||
+      effectiveStatus === "trial" ||
+      effectiveStatus === "grace_period"
+    ) {
       await tx
         .update(family)
         .set({ transitionGraceUntil: null })

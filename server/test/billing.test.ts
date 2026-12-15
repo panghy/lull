@@ -1,6 +1,8 @@
+import { VerificationStatus } from "@apple/app-store-server-library";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { StoreKitVerificationError } from "@/lib/billing/apple-verifier";
 import {
   listCompOverrides,
   parseCompArgs,
@@ -499,5 +501,274 @@ describe("billing API (/api/billing/sync, /api/billing/status, /api/webhooks/app
     const revoked = await revokeCompOverride(ctx.db, { appleSub: "sub-beta-1" });
     expect(revoked).toBe(1);
     expect(await listCompOverrides(ctx.db, { activeOnly: false, now: ctx.now() })).toEqual([]);
+  });
+
+  it("rejects stale JWS replays and out-of-order webhooks so refunded/expired subscriptions cannot be resurrected", async () => {
+    const session = await ctx.signIn("apple-sub-replay");
+    const t1 = new Date("2026-12-08T10:00:00.000Z");
+    const t2 = new Date("2026-12-08T11:00:00.000Z");
+
+    const preRefundTx = ctx.storeKit.signTransaction({
+      originalTransactionId: "orig-replay-1",
+      productId: "baby.lull.sub.pro.annual",
+      appAccountToken: appAccountTokenForAppleSub("apple-sub-replay"),
+      expiresDate: new Date("2027-12-08T10:00:00.000Z"),
+      signedDate: t1,
+    });
+    const preRefundRn = ctx.storeKit.signRenewalInfo({
+      originalTransactionId: "orig-replay-1",
+      autoRenewProductId: "baby.lull.sub.pro.annual",
+      signedDate: t1,
+    });
+
+    const first = await request("POST", "/api/billing/sync", {
+      token: session.token,
+      body: { signedTransactionInfo: preRefundTx, signedRenewalInfo: preRefundRn },
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.tier).toBe("pro");
+
+    // Newer REFUND webhook arrives at T2
+    const refundPayload = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-replay-refund",
+      notificationType: "REFUND",
+      signedDate: t2,
+      signedTransactionInfo: ctx.storeKit.signTransaction({
+        originalTransactionId: "orig-replay-1",
+        productId: "baby.lull.sub.pro.annual",
+        revocationDate: t2,
+        signedDate: t2,
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: refundPayload } }))
+        .status,
+    ).toBe(200);
+
+    // Give the family a transition grace to ensure stale replay doesn't clear it either
+    const graceEnd = new Date("2026-12-12T00:00:00.000Z");
+    await ctx.db
+      .update(family)
+      .set({ transitionGraceUntil: graceEnd })
+      .where(eq(family.id, session.family.id));
+
+    // Replaying pre-refund JWS (T1 < T2) must NOT resurrect status="active" or clear transitionGraceUntil
+    const replayRes = await request("POST", "/api/billing/sync", {
+      token: session.token,
+      body: { signedTransactionInfo: preRefundTx, signedRenewalInfo: preRefundRn },
+    });
+    expect(replayRes.status).toBe(200);
+    const [subAfterReplay] = await ctx.db
+      .select()
+      .from(familySubscription)
+      .where(eq(familySubscription.originalTransactionId, "orig-replay-1"));
+    expect(subAfterReplay!.status).toBe("revoked");
+    expect(subAfterReplay!.lastSignedAt?.toISOString()).toBe(t2.toISOString());
+    const [famAfterReplay] = await ctx.db
+      .select()
+      .from(family)
+      .where(eq(family.id, session.family.id));
+    expect(famAfterReplay!.transitionGraceUntil?.toISOString()).toBe(graceEnd.toISOString());
+
+    // Out-of-order DID_RENEW webhook with older signedDate (T1 < T2) is ignored as stale
+    const staleWh = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-replay-stale-renew",
+      notificationType: "DID_RENEW",
+      signedDate: t1,
+      signedTransactionInfo: preRefundTx,
+      signedRenewalInfo: preRefundRn,
+    });
+    const staleRes = await request("POST", "/api/webhooks/apple", {
+      body: { signedPayload: staleWh },
+    });
+    expect(staleRes.status).toBe(200);
+    expect(staleRes.body.ignored).toBe("stale");
+    const [subAfterStale] = await ctx.db
+      .select()
+      .from(familySubscription)
+      .where(eq(familySubscription.originalTransactionId, "orig-replay-1"));
+    expect(subAfterStale!.status).toBe("revoked");
+  });
+
+  it("allows claiming an unowned webhook-seeded subscription (no appAccountToken) on first sync", async () => {
+    const t1 = new Date("2026-12-08T11:00:00.000Z");
+    const whTx = ctx.storeKit.signTransaction({
+      originalTransactionId: "orig-settings-sub",
+      productId: "baby.lull.sub.standard.monthly",
+      expiresDate: new Date("2027-01-08T11:00:00.000Z"),
+      signedDate: t1,
+    });
+    const whRn = ctx.storeKit.signRenewalInfo({
+      originalTransactionId: "orig-settings-sub",
+      autoRenewProductId: "baby.lull.sub.standard.monthly",
+      signedDate: t1,
+    });
+    const whPayload = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-settings-sub-1",
+      notificationType: "SUBSCRIBED",
+      signedDate: t1,
+      signedTransactionInfo: whTx,
+      signedRenewalInfo: whRn,
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: whPayload } })).status,
+    ).toBe(200);
+
+    const owner = await ctx.signIn("apple-sub-claimer");
+    const claim = await request("POST", "/api/billing/sync", {
+      token: owner.token,
+      body: { signedTransactionInfo: whTx, signedRenewalInfo: whRn },
+    });
+    expect(claim.status).toBe(200);
+    expect(claim.body.tier).toBe("standard");
+    expect(claim.body.isPayer).toBe(true);
+  });
+
+  it("handles concurrent POST /api/billing/sync and POST /api/webhooks/apple without 23505 unique violations", async () => {
+    const owner = await ctx.signIn("apple-sub-race");
+    const t1 = new Date("2026-12-08T12:00:00.000Z");
+    const txJws = ctx.storeKit.signTransaction({
+      originalTransactionId: "orig-race-1",
+      productId: "baby.lull.sub.standard.annual",
+      appAccountToken: appAccountTokenForAppleSub("apple-sub-race"),
+      expiresDate: new Date("2027-12-08T12:00:00.000Z"),
+      signedDate: t1,
+    });
+    const rnJws = ctx.storeKit.signRenewalInfo({
+      originalTransactionId: "orig-race-1",
+      autoRenewProductId: "baby.lull.sub.standard.annual",
+      signedDate: t1,
+    });
+    const whPayload = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-race-1",
+      notificationType: "SUBSCRIBED",
+      signedDate: t1,
+      signedTransactionInfo: txJws,
+      signedRenewalInfo: rnJws,
+    });
+
+    const [syncRes, whRes] = await Promise.all([
+      request("POST", "/api/billing/sync", {
+        token: owner.token,
+        body: { signedTransactionInfo: txJws, signedRenewalInfo: rnJws },
+      }),
+      request("POST", "/api/webhooks/apple", { body: { signedPayload: whPayload } }),
+    ]);
+
+    expect(syncRes.status).toBe(200);
+    expect(whRes.status).toBe(200);
+    const rows = await ctx.db
+      .select()
+      .from(familySubscription)
+      .where(eq(familySubscription.originalTransactionId, "orig-race-1"));
+    expect(rows.length).toBe(1);
+    expect(rows[0]!.familyId).toBe(owner.family.id);
+  });
+
+  it("prevents a same-family co-owner from overwriting subscriberMemberId on another owner's subscription", async () => {
+    const payer = await ctx.signIn("apple-sub-co-payer");
+    const inv = await request("POST", "/api/invites", { token: payer.token });
+    const coOwner = await ctx.signIn("apple-sub-co-owner");
+    await request("POST", `/api/invites/${inv.body.invite.token}/accept`, { token: coOwner.token });
+    await request("POST", `/api/members/${coOwner.member.id}/owner`, { token: payer.token });
+
+    const txJws = ctx.storeKit.signTransaction({
+      originalTransactionId: "orig-co-1",
+      productId: "baby.lull.sub.standard.monthly",
+      expiresDate: new Date("2027-01-08T12:00:00.000Z"),
+    });
+    const rnJws = ctx.storeKit.signRenewalInfo({ originalTransactionId: "orig-co-1" });
+    expect(
+      (
+        await request("POST", "/api/billing/sync", {
+          token: payer.token,
+          body: { signedTransactionInfo: txJws, signedRenewalInfo: rnJws },
+        })
+      ).status,
+    ).toBe(200);
+
+    // Co-owner in the SAME family cannot hijack subscriberMemberId
+    const hijack = await request("POST", "/api/billing/sync", {
+      token: coOwner.token,
+      body: { signedTransactionInfo: txJws, signedRenewalInfo: rnJws },
+    });
+    expect(hijack.status).toBe(403);
+    expect(hijack.body.error.code).toBe("subscription_owned_by_another_account");
+
+    const [sub] = await ctx.db
+      .select()
+      .from(familySubscription)
+      .where(eq(familySubscription.originalTransactionId, "orig-co-1"));
+    expect(sub!.subscriberMemberId).toBe(payer.member.id);
+  });
+
+  it("does NOT grant 7-day transition grace when detaching an already expired subscription", async () => {
+    const payer = await ctx.signIn("apple-sub-exp-payer");
+    const inv = await request("POST", "/api/invites", { token: payer.token });
+    const partner = await ctx.signIn("apple-sub-exp-partner");
+    await request("POST", `/api/invites/${inv.body.invite.token}/accept`, { token: partner.token });
+    await request("POST", `/api/members/${partner.member.id}/owner`, { token: payer.token });
+
+    const token = appAccountTokenForAppleSub("apple-sub-exp-payer");
+    const expTx = ctx.storeKit.signTransaction({
+      originalTransactionId: "orig-exp-move",
+      productId: "baby.lull.sub.standard.monthly",
+      appAccountToken: token,
+      expiresDate: new Date("2026-12-01T12:00:00.000Z"), // already expired
+    });
+    const expRn = ctx.storeKit.signRenewalInfo({ originalTransactionId: "orig-exp-move" });
+    await request("POST", "/api/billing/sync", {
+      token: payer.token,
+      body: { signedTransactionInfo: expTx, signedRenewalInfo: expRn },
+    });
+
+    await request("POST", "/api/account/leave", { token: payer.token });
+    const payerNew = await ctx.signIn("apple-sub-exp-payer");
+    await request("POST", "/api/billing/sync", {
+      token: payerNew.token,
+      body: { signedTransactionInfo: expTx, signedRenewalInfo: expRn },
+    });
+
+    const [oldFam] = await ctx.db.select().from(family).where(eq(family.id, payer.family.id));
+    expect(oldFam!.transitionGraceUntil).toBeNull();
+  });
+
+  it("returns HTTP 503 billing_verification_unavailable on transient RETRYABLE_VERIFICATION_FAILURE", async () => {
+    const owner = await ctx.signIn("apple-sub-ocsp");
+    ctx.useDeps({
+      storeKit: {
+        async verifyTransaction() {
+          throw new StoreKitVerificationError(
+            "OCSP responder unavailable",
+            VerificationStatus.RETRYABLE_VERIFICATION_FAILURE,
+          );
+        },
+        async verifyRenewalInfo() {
+          throw new StoreKitVerificationError(
+            "OCSP responder unavailable",
+            VerificationStatus.RETRYABLE_VERIFICATION_FAILURE,
+          );
+        },
+        async verifyNotification() {
+          throw new StoreKitVerificationError(
+            "OCSP responder unavailable",
+            VerificationStatus.RETRYABLE_VERIFICATION_FAILURE,
+          );
+        },
+      },
+    });
+
+    const syncRes = await request("POST", "/api/billing/sync", {
+      token: owner.token,
+      body: { signedTransactionInfo: "any-tx", signedRenewalInfo: "any-rn" },
+    });
+    expect(syncRes.status).toBe(503);
+    expect(syncRes.body.error.code).toBe("billing_verification_unavailable");
+
+    const whRes = await request("POST", "/api/webhooks/apple", {
+      body: { signedPayload: "any-wh" },
+    });
+    expect(whRes.status).toBe(503);
+    expect(whRes.body.error.code).toBe("billing_verification_unavailable");
   });
 });

@@ -15,11 +15,27 @@ import { APP_BUNDLE_ID } from "./products";
 
 export class StoreKitVerificationError extends Error {
   readonly status: number | undefined;
+  readonly retryable: boolean;
   constructor(message: string, status?: number) {
     super(message);
     this.name = "StoreKitVerificationError";
     this.status = status;
+    this.retryable = status === VerificationStatus.RETRYABLE_VERIFICATION_FAILURE;
   }
+}
+
+/**
+ * True when a Production verifier failure should fall through to the Sandbox verifier.
+ * Sandbox ASSN v2 payloads omit `data.appAppleId`, and `@apple/app-store-server-library` checks
+ * `appAppleId` before `environment`, throwing `INVALID_APP_IDENTIFIER` instead of
+ * `INVALID_ENVIRONMENT`. Falling through stays fail-closed because `sandboxVerifier` still
+ * validates the full Apple cert chain, `bundleId === APP_BUNDLE_ID`, and `environment === SANDBOX`.
+ */
+export function shouldFallbackToSandbox(status: number | undefined): boolean {
+  return (
+    status === VerificationStatus.INVALID_ENVIRONMENT ||
+    status === VerificationStatus.INVALID_APP_IDENTIFIER
+  );
 }
 
 export interface VerifiedTransaction {
@@ -165,11 +181,8 @@ export function createAppleStoreKitVerifier(options: AppleVerifierOptions = {}):
       try {
         return await fn(prodVerifier);
       } catch (error) {
-        if (
-          error instanceof VerificationException &&
-          error.status === VerificationStatus.INVALID_ENVIRONMENT
-        ) {
-          // Fall through to Sandbox verifier (e.g. App Review or TestFlight sandbox receipt).
+        if (error instanceof VerificationException && shouldFallbackToSandbox(error.status)) {
+          // Fall through to Sandbox verifier (e.g. App Review or TestFlight sandbox receipt/ASSN v2).
         } else {
           throw toVerificationError(error);
         }
