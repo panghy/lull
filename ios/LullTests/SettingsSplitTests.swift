@@ -4,7 +4,7 @@ import XCTest
 /// Settings on the iPad in wide landscape: the sections on the left, the selected section's detail on the right. Elsewhere one list.
 @MainActor final class SettingsSplitTests: XCTestCase {
     func testTheSectionsAndTheirNames() {
-        XCTAssertEqual(SettingsPart.allCases.map(\.title), ["Babies", "Model & key", "Notifications", "Account"])
+        XCTAssertEqual(SettingsPart.allCases.map(\.title), ["Babies", "Subscription", "Model & key", "Notifications", "Account"])
         XCTAssertEqual(SettingsPart.babies.id, "babies")
         XCTAssertEqual(Set(SettingsPart.allCases.map(\.id)).count, SettingsPart.allCases.count)
     }
@@ -16,9 +16,10 @@ import XCTest
     }
 
     func testTheSingleListHasEverySectionInTodaysOrder() {
-        // Babies, Model & key, Notifications, Account: Notifications, then sign out: the order of the list before the split
-        XCTAssertEqual(SettingsPart.listBlocks, [.babies, .stats, .modelKey, .notifications, .caregivers, .account])
+        // Babies, Subscription, Model & key (BYOK only), Notifications, Caregivers, Account, About
+        XCTAssertEqual(SettingsPart.listBlocks, [.babies, .stats, .subscription, .modelKey, .notifications, .caregivers, .account, .about])
         XCTAssertEqual(Set(SettingsPart.allCases.flatMap(\.blocks)), Set(SettingsPart.listBlocks), "every block is in some part")
+        XCTAssertEqual(SettingsPart.subscription.blocks, [.subscription])
         XCTAssertEqual(SettingsPart.modelKey.blocks, [.modelKey], "the model, the key and the cost are one card")
         XCTAssertEqual(SettingsPart.babies.blocks, [.babies, .stats], "Stats' day boundary sits under the babies")
     }
@@ -31,8 +32,8 @@ import XCTest
         XCTAssertEqual(SettingsPart.sidebarWidth, 340)
     }
 
-    func testAccountHoldsCaregiversAndAccountAndEveryBlockIsInSomePart() {
-        XCTAssertEqual(SettingsPart.account.blocks, [.caregivers, .account])
+    func testAccountHoldsCaregiversAccountAndAboutAndEveryBlockIsInSomePart() {
+        XCTAssertEqual(SettingsPart.account.blocks, [.caregivers, .account, .about])
         XCTAssertEqual(Set(SettingsPart.allCases.flatMap(\.blocks)), Set(SettingsPart.listBlocks))
     }
 }

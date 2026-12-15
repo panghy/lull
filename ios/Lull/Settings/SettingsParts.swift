@@ -2,18 +2,36 @@ import SwiftUI
 
 /// The parts of Settings. In wide landscape on the iPad they are the sidebar's rows; elsewhere they are the sections of one list.
 enum SettingsPart: String, CaseIterable, Identifiable {
-    case babies, modelKey, notifications, account
+    case babies, subscription, modelKey, notifications, account
     var id: String { rawValue }
-    /// The single list keeps its order from before the split: the cost row stays between the model and Notifications.
-    static let listBlocks: [Block] = [.babies, .stats, .modelKey, .notifications, .caregivers, .account]
+    /// The single list keeps its order from before the split, with Subscription ahead of Model & key and About at the end.
+    static let listBlocks: [Block] = [.babies, .stats, .subscription, .modelKey, .notifications, .caregivers, .account, .about]
     static let initial: SettingsPart = .babies
     /// The section list beside the detail in wide landscape.
     static let sidebarWidth = 340.0
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
+    /// Model & key is shown only once the family is confirmed on BYOK (never exposed while loading/offline or on managed/free tiers).
+    static func showsModelKey(for billing: BillingStatusDTO?) -> Bool {
+        billing?.tier == .byok
+    }
+
+    static func visibleCases(for billing: BillingStatusDTO?) -> [SettingsPart] {
+        allCases.filter { $0 != .modelKey || showsModelKey(for: billing) }
+    }
+
+    static func visibleListBlocks(for billing: BillingStatusDTO?) -> [Block] {
+        listBlocks.filter { $0 != .modelKey || showsModelKey(for: billing) }
+    }
+
+    static func fallbackSelection(current: SettingsPart, billing: BillingStatusDTO?) -> SettingsPart {
+        visibleCases(for: billing).contains(current) ? current : .subscription
+    }
+
     var title: String {
         switch self {
         case .babies: "Babies"
+        case .subscription: "Subscription"
         case .modelKey: "Model & key"
         case .notifications: "Notifications"
         case .account: "Account"
@@ -22,6 +40,7 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .babies: "figure.and.child.holdinghands"
+        case .subscription: "sparkles"
         case .modelKey: "cpu"
         case .notifications: "bell"
         case .account: "person.crop.circle"
@@ -31,6 +50,7 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .babies: Theme.lavender
+        case .subscription: Theme.lavender
         case .modelKey: Theme.lavender
         case .notifications: Theme.sunset
         case .account: Theme.sand
@@ -38,13 +58,14 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     }
 
     /// The sections of the single list that make up this part, in the list's order.
-    enum Block: Equatable { case babies, stats, modelKey, notifications, caregivers, account }
+    enum Block: Equatable { case babies, stats, subscription, modelKey, notifications, caregivers, account, about }
     var blocks: [Block] {
         switch self {
         case .babies: [.babies, .stats]
+        case .subscription: [.subscription]
         case .modelKey: [.modelKey]
         case .notifications: [.notifications]
-        case .account: [.caregivers, .account]
+        case .account: [.caregivers, .account, .about]
         }
     }
 }

@@ -367,7 +367,7 @@ import SwiftData
 
     func testSettingsSaysThatTheOldKeyStaysAtOpenRouter() {
         XCTAssertTrue(SettingsModel.connectNote.contains("old key"))
-        XCTAssertTrue(SettingsModel.connectNote.contains("openrouter.ai/keys"))
+        XCTAssertFalse(SettingsModel.connectNote.contains("openrouter.ai/keys"), "Guideline 3.1.1: no external OpenRouter URL in Settings")
     }
 
     // MARK: Settings tells failures apart

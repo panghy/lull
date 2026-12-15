@@ -891,6 +891,59 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(exists(app, "homeResumeAI"))
     }
 
+    /// Screenshots of the new public onboarding & Plan Picker flow (LULL_SHOTS_DIR=/path); skipped otherwise.
+    @MainActor func testScreenshotsOfOnboardingMonetization() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOTS_DIR"], !dir.isEmpty else {
+            throw XCTSkip("no LULL_SHOTS_DIR")
+        }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) {
+            sleep(1)
+            try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png"))
+        }
+
+        // 1. Managed onboarding flow: Baby → Plan Picker (Annual / bottom / Monthly) → Questions (no OpenRouter/Model)
+        let app = launchOnboarding(extra: ["LULL_TIER": "free"])
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        app.swipeUp()
+        shot(app, "1-onboarding-baby")
+        tap(app, "babyContinue")
+        XCTAssertTrue(exists(app, "planPicker.standard"))
+        shot(app, "2-plan-picker-annual")
+        app.swipeUp()
+        shot(app, "3-plan-picker-bottom")
+        app.swipeDown()
+        let monthly = app.segmentedControls["planPicker.cadence"].buttons["Monthly"]
+        if monthly.waitForExistence(timeout: 4) { monthly.tap() }
+        shot(app, "4-plan-picker-monthly")
+        tap(app, "planPicker.subscribe")
+        _ = app.descendants(matching: .any)["q.option.0"].firstMatch.waitForExistence(timeout: 8)
+        shot(app, "5-onboarding-managed-questions")
+        app.terminate()
+
+        // 2. Free manual-logging flow: Plan Picker → Continue free → Home
+        let freeApp = launchOnboarding(extra: ["LULL_TIER": "free"])
+        tap(freeApp, "mockSignIn")
+        let freeName = freeApp.textFields["babyName"]
+        XCTAssertTrue(freeName.waitForExistence(timeout: 8))
+        freeName.tap(); freeName.typeText("Mika")
+        tap(freeApp, "pronoun.she")
+        tap(freeApp, "birthDateChoose")
+        tap(freeApp, "feeding.breast")
+        tap(freeApp, "babyContinue")
+        XCTAssertTrue(exists(freeApp, "planPicker.free"))
+        tap(freeApp, "planPicker.free")
+        XCTAssertTrue(freeApp.staticTexts["stateTitle"].waitForExistence(timeout: 10))
+        freeApp.swipeUp()
+        shot(freeApp, "6-free-mode-home")
+    }
+
     @MainActor func exists(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 8) -> Bool {
         app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: timeout)
     }
