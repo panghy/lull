@@ -235,6 +235,21 @@ if command -v ruby >/dev/null 2>&1; then
     raise "2752x2064 must pass landscape check" unless ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "landscape")
     raise "2752x2064 must fail portrait check" if ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "portrait")
     raise "500x500 must be rejected" if ScreenshotHelpers.allowed_dimension?(500, 500)
+
+    require "tmpdir"
+    Dir.mktmpdir do |shot_dir|
+      write_png = ->(name, w, h) do
+        buf = "\x89PNG\r\n\x1a\n".b + [13].pack("N") + "IHDR".b + [w, h].pack("NN")
+        File.binwrite(File.join(shot_dir, name), buf)
+      end
+      write_png.call("iPad-13-01_Home.png", 2064, 2752)
+      write_png.call("iPad-13-Landscape-01_Home.png", 2752, 2064)
+      val = ScreenshotHelpers.validate_screenshots_dir(
+        shot_dir,
+        expected_orientations: { "iPad-13" => "portrait", "iPad-13-Landscape" => "landscape" }
+      )
+      raise "longest prefix must match landscape first, got: #{val[:errors]}" unless val[:errors].empty? && val[:files].size == 2
+    end
   ' || fail "ScreenshotHelpers Ruby unit tests failed"
 fi
 

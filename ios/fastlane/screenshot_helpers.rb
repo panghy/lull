@@ -199,6 +199,8 @@ module ScreenshotHelpers
     errors = []
     return { files: files, errors: errors } unless Dir.exist?(dir)
 
+    ordered_orientations = expected_orientations.sort_by { |prefix, _| -prefix.to_s.length }
+
     Dir.glob(File.join(dir, "**", "*.{png,PNG}")).sort.each do |path|
       dims = read_png_dimensions(path)
       unless dims
@@ -207,7 +209,7 @@ module ScreenshotHelpers
       end
       w, h = dims
       base = File.basename(path)
-      expected_orientation = expected_orientations.find { |prefix, _| base.start_with?("#{prefix}-") }&.last
+      expected_orientation = ordered_orientations.find { |prefix, _| base.start_with?("#{prefix}-") }&.last
       files << { path: path, width: w, height: h }
       unless allowed_dimension?(w, h, orientation: expected_orientation)
         hint = expected_orientation ? " (expected #{expected_orientation})" : ""
