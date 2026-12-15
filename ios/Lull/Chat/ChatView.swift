@@ -103,9 +103,9 @@ struct ChatView: View {
             chips
             inputBar
         }
-        // UI tests read what the reply bubble showed (`ChatTrace`); the demo mode only, taking no room
+        // UI tests read what the reply bubble showed (`ChatTrace`, LULL_CHAT_TRACE=1 only), taking no room
         .background(alignment: .topLeading) {
-            if AppEnvironment.shared.isMock {
+            if ChatTrace.enabled {
                 Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat trace")
                     .accessibilityValue(ChatTrace.shared.text).accessibilityIdentifier("chatTrace")
             }

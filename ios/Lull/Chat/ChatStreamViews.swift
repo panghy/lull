@@ -54,7 +54,15 @@ struct StreamingBubble: View {
 /// A test reads it after the reply, instead of catching a phase that may last under a second on a busy machine.
 @MainActor @Observable final class ChatTrace {
     static let shared = ChatTrace()
+    /// On only when a UI test asks for it (LULL_CHAT_TRACE=1), never in release or a plain demo.
+    nonisolated static let enabled: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULL_CHAT_TRACE"] == "1"
+        #else
+        false
+        #endif
+    }()
     private(set) var steps: [String] = []
-    func note(_ s: String) { if steps.last != s { steps.append(s) } }
+    func note(_ s: String) { guard Self.enabled else { return }; if steps.last != s { steps.append(s) } }
     var text: String { steps.joined(separator: ",") }
 }
