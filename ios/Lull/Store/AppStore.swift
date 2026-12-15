@@ -1236,7 +1236,7 @@ final class AppStore {
 
     /// "Try again" on a stale plan: pull, then ask the server to plan again (POST /plan, "manual", up to 120 s) only if the pull worked,
     /// nothing is on its way (its answer had no `replanAt`: the server is planning, and that pull brings the plan) and the plan is shifted or
-    /// flagged (a fresh plan needs nothing). One at a time: a pull or a tap while one runs waits for it. A pull that failed makes no model
+    /// flagged, or there is none (a fresh plan needs nothing). One at a time: a pull or a tap while one runs waits for it. A pull that failed makes no model
     /// call (the note says offline, or that Lull could not be reached); a failed re-plan keeps the plan stale with a short note. VoiceOver
     /// hears how it ended.
     func retryPlan() async {
@@ -1267,7 +1267,8 @@ final class AppStore {
         // the server is already planning (#162 retries a slow model): the `replanAt` pull brings the plan
         // the planning light stays on until it comes (the plan without `replanAt` turns it off)
         if planOnItsWay { updating = true; announce("The new plan is on its way."); return }
-        guard let status = plan?.status, status == "shifted" || status == "flagged" else { announce("Plan refreshed."); return }
+        // a fresh plan needs nothing; a shifted or flagged one, or none at all, is asked for
+        if let status = plan?.status, status != "shifted" && status != "flagged" { announce("Plan refreshed."); return }
         replanAttempts += 1
         do {
             let u = try await scoped { try await api.requestPlan(reason: "manual") }
