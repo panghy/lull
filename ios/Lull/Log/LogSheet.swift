@@ -27,6 +27,8 @@ struct LogSheet: View {
             if route == .feed {
                 // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
                 FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil, prefill: prefill)
+            } else if route == .tiles {
+                menu
             } else {
                 entries
             }
@@ -42,7 +44,7 @@ struct LogSheet: View {
         NavigationStack {
             Group {
                 switch route {
-                case .tiles: tiles
+                case .tiles: EmptyView()   // the menu is its own card (`menu`)
                 case .feed: EmptyView()
                 case .sleep: SleepEntry(store: store, close: { dismiss() }, at: at)
                 case .diaper: DiaperEntry(store: store, close: { dismiss() }, at: at)
@@ -61,11 +63,36 @@ struct LogSheet: View {
         }
     }
 
+    @State private var menuHeight: CGFloat = 0
+    /// The sheet's side safe area (the folded Duo's status strip is on one side): the same margin on both sides, clear of it.
+    @State private var sideInset: CGFloat = 0
+
+    /// The + menu, in the shared cards' look: the drag handle (swiping down or tapping outside closes it, so no Cancel), "Log" centred, the
+    /// rows full width with the same margin on both sides, and the sheet as tall as they are.
+    private var menu: some View {
+        VStack(spacing: 14) {
+            Text("Log").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader).accessibilityIdentifier("logTitle")
+            tileRows
+        }
+        .padding(.top, 22).padding(.horizontal, 20 + sideInset).padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        // settled values only: a fitted sheet and its own measurement can feed each other (seen spinning on the 17 Pro)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - menuHeight) >= 1 { menuHeight = $0 } }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .background { Color.clear.onGeometryChange(for: CGFloat.self) { max($0.safeAreaInsets.leading, $0.safeAreaInsets.trailing) } action: { sideInset = max(sideInset, $0.rounded()) } }
+        .presentationDragIndicator(.visible)
+        .presentationDetents(menuHeight > 0 ? [.height(menuHeight)] : [.medium])
+        .accessibilityElement(children: .contain).accessibilityIdentifier("logMenu")
+    }
+
     private var title: String {
         switch route { case .tiles: "Log"; case .feed: "Feed"; case .sleep: "Sleep"; case .diaper: "Diaper" }
     }
 
-    private var tiles: some View {
+    private var tileRows: some View {
         VStack(spacing: 14) {
             ForEach(Array(store.prefs.tileOrder.enumerated()), id: \.element) { i, t in
                 Button { open(t) } label: {
@@ -84,9 +111,7 @@ struct LogSheet: View {
                     .foregroundStyle(Theme.text)
                 }.accessibilityIdentifier("tile.\(t.rawValue)")
             }
-            Spacer()
         }
-        .padding(20)
     }
 
     private func open(_ t: LogPrefs.Tile) {

@@ -78,6 +78,9 @@ final class LargeTextAuditShots: XCTestCase {
             app = launch(["LULL_SHEET": "settings", "LULL_BABIES": "2"]); tap(app, "addBaby"); sleep(1); shot(app, "add-baby")
             app.swipeUp(); shot(app, "add-baby-end"); app.terminate()
         }
+        if want("log") {
+            app = launch(category: env["LULL_SHOT_CATEGORY"] ?? Self.ax2); tap(app, "logButton"); sleep(2); shot(app, "log-menu"); app.terminate()
+        }
         if want("awake") {
             app = launch(); tap(app, "btn.asleep"); tap(app, "confirm.asleep"); sleep(2); shot(app, "home-asleep")
             let awake = app.buttons["btn.awake"]
@@ -202,5 +205,38 @@ final class LargeTextAuditUITests: XCTestCase {
             XCTAssertFalse(card.frame.intersects(title.frame), "\(id): the card leaves the countdown clear: \(card.frame) vs \(title.frame)")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.97)).tap(); sleep(1)
         }
+    }
+}
+
+/// The + Log menu in the shared cards' look: a drag handle and no Cancel, "Log" centred, the rows with the same margin on both sides, the
+/// sheet as tall as its rows; a swipe down closes it. (The folded Duo showed Cancel over the header and a wide right margin.)
+final class LogMenuUITests: XCTestCase {
+    @MainActor func testTheLogMenuIsCentredSymmetricCompactAndSwipesAway() {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+        app.launch()
+        let plus = app.buttons["logButton"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10)); plus.tap()
+        let menu = app.descendants(matching: .any)["logMenu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["logCancel"].exists, "no Cancel: swipe down or tap outside")
+        let window = app.windows.firstMatch.frame
+        // the sheet: the window's width on the iPhone (the menu's own frame leaves out a side strip's safe area); the form sheet on the iPad
+        let sheet = UIDevice.current.userInterfaceIdiom == .pad ? menu.frame : window
+        let title = app.descendants(matching: .any)["logTitle"].firstMatch
+        XCTAssertEqual(title.frame.midX, sheet.midX, accuracy: 2, "Log is centred")
+        for t in ["tile.feed", "tile.sleep", "tile.diaper"] {
+            let row = app.buttons[t]
+            XCTAssertTrue(row.exists, t)
+            XCTAssertEqual(row.frame.minX - sheet.minX, sheet.maxX - row.frame.maxX, accuracy: 2, "\(t): the same margin on both sides")
+        }
+        let lastRow = app.buttons["tile.diaper"].frame
+        XCTAssertLessThan(menu.frame.maxY - lastRow.maxY, 60, "the sheet ends under its last row: \(menu.frame) vs \(lastRow)")
+        XCTAssertLessThan(menu.frame.height, window.height * 0.75)
+        // a swipe down closes it (the iPhone's sheet); on the iPad's form sheet, a tap outside
+        if UIDevice.current.userInterfaceIdiom == .pad { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).tap() } else { menu.swipeDown() }
+        let deadline = Date().addingTimeInterval(4)
+        while menu.exists && Date() < deadline { usleep(200_000) }
+        XCTAssertFalse(menu.exists, "closed without a Cancel")
     }
 }
