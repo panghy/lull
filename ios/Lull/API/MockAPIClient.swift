@@ -498,7 +498,7 @@ final class MockAPIClient: APIClient {
     /// A message already on the server (for tests).
     func addChatRow(_ m: ChatMessageDTO) { chat.append(m) }
 
-    func chatHistory() async throws -> [ChatMessageDTO] {
+    func chatHistory() async throws -> ChatHistoryDTO {
         try check(); try scope(write: false)
         chatHistoryCalls += 1
         try missing("chat")
@@ -524,7 +524,7 @@ final class MockAPIClient: APIClient {
                     ChatMessageDTO(id: "s5", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-600)),
                     ChatMessageDTO(id: "s6", kind: "model", text: "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: t.addingTimeInterval(-590))]
         }
-        return chat
+        return ChatHistoryDTO(messages: chat)
     }
 
     // MARK: Streaming chat
@@ -543,6 +543,10 @@ final class MockAPIClient: APIClient {
     var streamFirstDelayMs = 0
     /// The saved reply's text for a question that is not about a sleep, a cold or teething (the long streamed reply's final message).
     var chatReplyOverride: String?
+    /// The suggested follow-ups, one per turn in turn (none: an older server).
+    var chatSuggestions = ["When should bedtime be tonight?", "Is he getting enough day sleep?", "What if the next nap is short?",
+                           "How can I stretch the morning nap?"]
+    private var suggestionTurn = 0
     /// How many times a chat message was sent, and how many times the thread was pulled.
     private(set) var chatSendCount = 0
 
@@ -603,8 +607,12 @@ final class MockAPIClient: APIClient {
         } else {
             out.append(ChatMessageDTO(kind: "model", text: chatReplyOverride ?? "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: now))
         }
+        var suggestion: String?
+        if !chatSuggestions.isEmpty { suggestion = chatSuggestions[suggestionTurn % chatSuggestions.count]; suggestionTurn += 1 }
+        // on the turn's model row, as the server keeps it (a turn without one, a question card alone, has none)
+        if let i = out.lastIndex(where: { $0.kind == "model" }) { out[i].suggestion = suggestion } else { suggestion = nil }
         chat.append(ChatMessageDTO(kind: "parent", text: text, createdAt: now)); chat += out
-        return ChatTurn(messages: out, update: update(), events: evs)
+        return ChatTurn(messages: out, update: update(), events: evs, suggestion: suggestion)
     }
 
     private func parseTime(_ s: String) -> Date? {
