@@ -212,11 +212,14 @@ if command -v ruby >/dev/null 2>&1; then
       }
     })
 
-    res = ScreenshotHelpers.resolve_targets(simctl, %w[iphone_69 iphone_63 ipad_13 ipad_13_landscape])
-    raise "expected 4 targets, got #{res[:targets].size}" unless res[:targets].size == 4
+    res = ScreenshotHelpers.resolve_targets(simctl, ScreenshotHelpers::DEFAULT_PRESETS)
+    raise "expected 3 default targets, got #{res[:targets].size}" unless res[:targets].size == 3
     raise "must pick newest runtime" unless res[:targets][0][:udid] == "NEW-PM"
     raise "must resolve iPhone 6.3" unless res[:targets][1][:udid] == "NEW-PRO"
-    raise "must allow portrait + landscape on same iPad UDID" unless res[:targets][2][:udid] == "NEW-PAD" && res[:targets][3][:udid] == "NEW-PAD" && res[:targets][3][:orientation] == "landscape"
+    raise "default iPad target must be landscape" unless res[:targets][2][:udid] == "NEW-PAD" && res[:targets][2][:orientation] == "landscape"
+
+    both_ipad = ScreenshotHelpers.resolve_targets(simctl, %w[ipad_13 ipad_13_landscape])
+    raise "must allow portrait + landscape on same iPad UDID" unless both_ipad[:targets].size == 2 && both_ipad[:targets][0][:orientation] == "portrait" && both_ipad[:targets][1][:orientation] == "landscape"
 
     dedup = ScreenshotHelpers.resolve_targets(simctl, ["iphone_69", "iPhone 17 Pro Max"])
     raise "must deduplicate same UDID + orientation" unless dedup[:targets].size == 1

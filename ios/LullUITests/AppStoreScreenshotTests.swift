@@ -60,6 +60,10 @@ final class AppStoreScreenshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = baseMockEnv.merging(extra) { _, new in new }
         app.launch()
+        if envValue("LULL_ORIENTATION")?.lowercased() == "landscape" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            usleep(500_000)
+        }
         return app
     }
 

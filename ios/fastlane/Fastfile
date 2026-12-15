@@ -373,7 +373,7 @@ platform :ios do
       Open3.capture3("xcrun", "simctl", "ui", udid, "appearance", "dark")
       Open3.capture3(
         "xcrun", "simctl", "status_bar", udid, "override",
-        "--time", "9:41",
+        "--time", "2026-12-08T09:41:00",
         "--dataNetwork", "wifi",
         "--wifiMode", "active",
         "--wifiBars", "3",

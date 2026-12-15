@@ -7,11 +7,11 @@ Automated screenshots are generated from deterministic mocked data (`LULL_MOCK=1
 From `ios/`:
 
 ```bash
-# Default multi-device run: iPhone 6.9", iPhone 6.3", and iPad 13" (portrait)
+# Default multi-device run: iPhone 6.9", iPhone 6.3", and iPad 13" (landscape)
 bundle exec fastlane ios screenshots
 
 # Customize device presets or pass literal Xcode simulator names
-bundle exec fastlane ios screenshots devices:"iphone_69,ipad_13,ipad_13_landscape"
+bundle exec fastlane ios screenshots devices:"iphone_69,ipad_13_landscape,ipad_13"
 bundle exec fastlane ios screenshots devices:"iPhone 17 Pro Max,iPad Pro 13-inch (M5)@landscape"
 
 # Also include the Plan Picker screenshot in the public App Store listing folder

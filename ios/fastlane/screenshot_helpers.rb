@@ -1,7 +1,7 @@
 require "json"
 
 module ScreenshotHelpers
-  DEFAULT_PRESETS = %w[iphone_69 iphone_63 ipad_13].freeze
+  DEFAULT_PRESETS = %w[iphone_69 iphone_63 ipad_13_landscape].freeze
 
   PRESETS = {
     "iphone_69" => {
