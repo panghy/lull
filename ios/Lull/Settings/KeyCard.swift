@@ -18,8 +18,6 @@ struct KeyCard<Model: KeyCardModel, Extra: View>: View {
     @ViewBuilder var beforeCheck: () -> Extra
 
     var body: some View {
-        Link("Get a key at openrouter.ai/keys", destination: URL(string: "https://openrouter.ai/keys")!)
-            .font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.lavender)
         if model.hasUnsavedConnectedKey {
             PrimaryButton(title: "Save the key again", busy: model.isBusy, id: "retryConnectedKey") { Task { await model.retryKey() } }
         }

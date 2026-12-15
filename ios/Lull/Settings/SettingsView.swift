@@ -107,7 +107,7 @@ final class SettingsModel {
         }
     }
     var connector: OpenRouterConnector = .system
-    static let connectNote = "Connecting makes a new key at OpenRouter. The old key stays valid there until you delete it at openrouter.ai/keys."
+    static let connectNote = "Connecting makes a new OpenRouter key for Lull. Your old key stays valid in your OpenRouter account until you delete it."
 
     /// A key from Connect that could not be saved yet. It exists at OpenRouter already: kept in memory only, so "Save again"
     /// needs no new sign-in.
@@ -178,6 +178,8 @@ struct SettingsView: View {
     @Environment(\.inTab) private var inTab
     @Environment(\.tabActive) private var tabActive
     @Bindable private var store = AppEnvironment.shared.store
+    @Bindable private var billing = AppEnvironment.shared.billing
+    @State private var showPlanPicker = false
     @State private var showKeyCard = false
     @State private var showModelPicker = false
     @AppStorage(StatsPrefs.boundaryKey) private var statsBoundary = DayBoundary.midnight.rawValue
@@ -285,6 +287,14 @@ struct SettingsView: View {
                     .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
             }
             .settingsCard()
+        case .subscription:
+            SubscriptionSection(
+                billing: billing,
+                isOwner: store.isFamilyOwner,
+                ownerName: store.familyOwnerName,
+                onSubscribe: { showPlanPicker = true },
+                onConnectKey: { model.beginKeyCard(); showKeyCard = true }
+            )
         case .modelKey:
             Section {
                 if let s = model.settings {
@@ -400,6 +410,24 @@ struct SettingsView: View {
                 Text(family.deleteFooter).accessibilityIdentifier("accountFootnote")
             }
             .settingsCard()
+        case .about:
+            Section {
+                Link("Privacy Policy", destination: BillingCopy.privacyURL).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("about.privacy")
+                Link("Terms of Use", destination: BillingCopy.termsURL).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("about.terms")
+                Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("about.support")
+                if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
+                    NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
+                        .accessibilityIdentifier("about.founderDebug")
+                }
+            } header: { SettingsGlass.header("About", id: "about") } footer: {
+                Text(BillingCopy.nonMedicalDisclosure)
+                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    .accessibilityIdentifier("settings.nonMedicalDisclosure")
+            }
+            .settingsCard()
         }
     }
 
@@ -415,7 +443,7 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         List {
-            ForEach(SettingsPart.allCases) { p in
+            ForEach(SettingsPart.visibleCases(for: billing.status)) { p in
                 Button { part = p } label: {
                     HStack(spacing: 12) {
                         IconTile(symbol: p.icon, tint: p.tint)
@@ -459,11 +487,16 @@ struct SettingsView: View {
                         .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
                 } else {
-                    NavigationStack { titled(form(SettingsPart.listBlocks)) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
+                    NavigationStack { titled(form(SettingsPart.visibleListBlocks(for: billing.status))) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
                 }
             }
             .background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
+            .sheet(isPresented: $showPlanPicker) {
+                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                    Task { await model.load(); await store.refresh(showPlanning: true) }
+                }
+            }
             .sheet(isPresented: $showKeyCard) { keySheet.formSheet() }
             .sheet(item: $babyCard) { b in BabyCardSheet(model: BabyCardModel(baby: b, store: store, api: model.api, calendar: store.calendar)).formSheet() }
             .sheet(isPresented: $addingBaby) { AddBabySheet(store: store).formSheet() }
@@ -494,12 +527,17 @@ struct SettingsView: View {
         }
         .task {
             prepareOn = store.prefs.prepareReminders; prepareLead = store.prefs.prepareLead
+            await billing.refreshStatus()
+            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
+        }
+        .onChange(of: billing.status?.tier) { _, _ in
+            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
         }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again
-        .onChange(of: tabActive) { _, active in if active { Task { await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
+        .onChange(of: tabActive) { _, active in if active { Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
     }
 
     private func loadNotificationStatus() async {
