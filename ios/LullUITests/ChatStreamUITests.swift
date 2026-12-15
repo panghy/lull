@@ -19,6 +19,8 @@ final class ChatStreamUITests: XCTestCase {
         // the tap can land before the field has taken the last letters: once more if nothing was sent
         if !el(app, "parentText").waitForExistence(timeout: 4) { app.buttons["chatSend"].tap() }
     }
+    /// What the reply bubble showed, in order ("dots,words"): `ChatTrace`, in the demo mode.
+    @MainActor func trace(_ app: XCUIApplication) -> String { (el(app, "chatTrace").value as? String) ?? "" }
     @MainActor func streamedText(_ app: XCUIApplication) -> String? {
         // the element's own value (a snapshot's value is cut short on a long reply)
         let e = el(app, "chatReplyStreaming")
@@ -28,8 +30,6 @@ final class ChatStreamUITests: XCTestCase {
     @MainActor func testDotsThenGrowingTextThenTheFinalMessage() {
         let app = launch("1")
         send(app, "how is the day going")
-        XCTAssertTrue(el(app, "chatReplyWaiting").waitForExistence(timeout: 5), "the dots show first")
-        XCTAssertTrue(el(app, "chatDots").exists)
         // the text appears and grows
         let deadline = Date().addingTimeInterval(20)
         var first: String?
@@ -43,6 +43,8 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertTrue(grown, "the text grows")
         // the final message replaces the streamed bubble
         XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40), "the final reply")
+        // the dots showed first: read from what the bubble recorded, not caught mid-flight (a busy machine can miss a short phase)
+        XCTAssertTrue(trace(app).hasPrefix("dots,words"), "the dots, then the words: \(trace(app))")
         XCTAssertTrue((app.staticTexts["modelText"].label).hasPrefix("Today he is on track. His next nap"), "the server's own text, not the streamed words")
         XCTAssertFalse(el(app, "chatReplyStreaming").exists)
         XCTAssertFalse(el(app, "chatReplyWaiting").exists)
@@ -56,10 +58,9 @@ final class ChatStreamUITests: XCTestCase {
         var sawFirst = false
         while !sawFirst && Date() < d1 { if (streamedText(app) ?? "").hasPrefix("Let me") { sawFirst = true }; usleep(60_000) }
         XCTAssertTrue(sawFirst, "the first words stream")
-        // reset: the words are withdrawn and the dots are back
-        XCTAssertTrue(el(app, "chatReplyWaiting").waitForExistence(timeout: 10), "back to the dots")
-        XCTAssertFalse(el(app, "chatReplyStreaming").exists)
+        // reset: the words are withdrawn and the dots are back (recorded by the bubble: the dots may show for a moment only)
         XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40))
+        XCTAssertTrue(trace(app).hasPrefix("dots,words,dots,words"), "the words, the dots again, the words: \(trace(app))")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Let me check'")).firstMatch.exists, "the withdrawn words are gone")
     }
 
@@ -70,6 +71,14 @@ final class ChatStreamUITests: XCTestCase {
         if let d = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] { try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: d + "/drop.png")) }
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "parentText").count, 1, "the message was sent once")
         XCTAssertFalse(el(app, "chatReplyWaiting").exists)
+    }
+
+    /// The dots for a moment only (a fast server, or a test machine too busy to look in time): still recorded, so this never flakes.
+    @MainActor func testBriefDotsAreStillRecorded() {
+        let app = launch("1", extra: ["LULL_CHAT_FIRST_TOKEN_MS": "150"])
+        send(app, "how is the day going")
+        XCTAssertTrue(app.staticTexts["modelText"].waitForExistence(timeout: 40), "the final reply")
+        XCTAssertTrue(trace(app).hasPrefix("dots,words"), trace(app))
     }
 
     @MainActor func testTheDotsStayWhileTheServerIsSlow() {

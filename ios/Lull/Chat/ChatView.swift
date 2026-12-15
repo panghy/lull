@@ -103,6 +103,13 @@ struct ChatView: View {
             chips
             inputBar
         }
+        // UI tests read what the reply bubble showed (`ChatTrace`); the demo mode only, taking no room
+        .background(alignment: .topLeading) {
+            if AppEnvironment.shared.isMock {
+                Color.clear.frame(width: 1, height: 1).accessibilityElement().accessibilityLabel("chat trace")
+                    .accessibilityValue(ChatTrace.shared.text).accessibilityIdentifier("chatTrace")
+            }
+        }
         .background(Backdrop())
         .task { await store.refreshChat() }
         // a message started elsewhere ("Ask about this nap" on Home): in the field to edit and send, never sent by itself
