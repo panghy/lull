@@ -308,11 +308,17 @@ function recordOfTurn(turn: ChatRow[], timeZone: string): ModelMessage | undefin
   };
 }
 
+const isServerCheckTurn = (turn: ChatRow[]) =>
+  turn[0]?.kind === "trigger" &&
+  (turn[0].content as Record<string, unknown>).check === true;
+
 /**
  * The stored turns as messages for the model. The last `VERBATIM_TURNS` turns are replayed:
- * what the parent and the server said word for word, the newest `FULL_TURNS` with their tool
- * calls and results, the older ones as a short record each (`recordOfTurn`). Without that, a
- * day of re-plans makes every request carry every old plan.
+ * what the parent and the server said word for word, the newest `FULL_TURNS` plus the newest
+ * parent-initiated chat turn (so a later re-plan trigger does not collapse Lull's last answer
+ * to a 300-char record) with their tool calls and results, and the older ones as a short
+ * record each (`recordOfTurn`). Without that, a day of re-plans makes every request carry
+ * every old plan.
  *
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
@@ -323,15 +329,28 @@ export function historyMessages(
   withTools = true,
 ): ModelMessage[] {
   const turns = splitTurns(rows).slice(-VERBATIM_TURNS);
-  const older = turns.slice(0, Math.max(0, turns.length - FULL_TURNS));
-  const newest = turns.slice(older.length);
-  return [
-    ...older.map((turn) => recordOfTurn(turn, timeZone)),
-    ...newest
-      .flat()
-      .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
-      .map((row) => modelMessage(row, timeZone)),
-  ].filter((message): message is ModelMessage => message !== undefined);
+  const fullIndices = new Set<number>();
+  for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
+    fullIndices.add(i);
+  }
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turns[i]![0]?.kind === "parent") {
+      fullIndices.add(i);
+      for (let j = i + 1; j < turns.length && isServerCheckTurn(turns[j]!); j += 1) {
+        fullIndices.add(j);
+      }
+      break;
+    }
+  }
+  return turns
+    .flatMap((turn, index) =>
+      fullIndices.has(index)
+        ? turn
+            .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
+            .map((row) => modelMessage(row, timeZone))
+        : [recordOfTurn(turn, timeZone)],
+    )
+    .filter((message): message is ModelMessage => message !== undefined);
 }
 
 /** A turn as plain text, for the compaction call. */
