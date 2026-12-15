@@ -32,6 +32,8 @@ enum NoteText {
 
 /// Who logged an entry, when it was someone else: their name ("Sam"). Nothing for your own entries, an unknown member, or one without a name.
 enum LoggedBy {
+    /// What VoiceOver reads for a name shown on its own: "Logged by Sam" (or "Answered by Sam").
+    static func spoken(_ name: String, answered: Bool = false) -> String { (answered ? "Answered by " : "Logged by ") + name }
     static func text(memberId: String?, account: AccountDTO?) -> String? {
         guard let id = memberId?.lowercased(), let account else { return nil }
         // ids compared lower-cased: the event's memberId is, the account's members may not be

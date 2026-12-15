@@ -286,7 +286,7 @@ struct HistoryRow: View {
             if let dur = HistoryRowText.duration(event, now: now) {
                 Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
             }
-            if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine() }
+            if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine().accessibilityLabel(LoggedBy.spoken(loggedBy)) }
         }
     }
 

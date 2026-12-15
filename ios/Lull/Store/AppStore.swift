@@ -30,7 +30,7 @@ final class AppStore {
     /// The plan or the log changed: the predicted feeds may have (the prepare-bottle alerts follow them).
     @ObservationIgnored var onFeedsChanged: (() -> Void)?
     private(set) var statusLine: String?
-    /// The signed-in member and the family's members, for "Logged by": the family model's (set by the app). Nil until they are known.
+    /// The signed-in member and the family's members, for who logged an entry: the family model's (set by the app). Nil until they are known.
     @ObservationIgnored var familyAccount: () -> AccountDTO? = { nil }
     private(set) var decision: DecisionDTO?
     /// The choice on the banner that opened a sheet: logged (with the sheet's time) when the sheet is confirmed, dropped when it is cancelled.
