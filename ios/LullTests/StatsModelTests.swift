@@ -396,4 +396,13 @@ import XCTest
         XCTAssertEqual(StatsSelectionLegend.toggle("3|T", tapped: "4|F"), "4|F")
         XCTAssertEqual(StatsSelectionLegend.toggle("3|T", tapped: nil), "3|T", "a tap outside the bars keeps it")
     }
+
+    /// A Week or Month chart's x value is "index|letter": the tapped day comes from the index, without formatting every day's label.
+    func testATappedLabelGivesItsDayIndex() {
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("3|T"), 3)
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("29|"), 29)
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("12|15"), 12)
+        XCTAssertNil(StatsSelectionLegend.dayIndex("T"))
+        XCTAssertNil(StatsSelectionLegend.dayIndex(""))
+    }
 }

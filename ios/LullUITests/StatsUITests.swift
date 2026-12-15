@@ -192,7 +192,8 @@ final class StatsUITests: XCTestCase {
         XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap hides it")
         let bar = el(app, "stats.milkBar"), milk = el(app, "stats.milkBar.selection")
         scrollUntilHittable(app, bar)
-        bar.tap()
+        XCTAssertGreaterThanOrEqual(bar.frame.height, 43.5, "the milk bar is a 44 pt tap target: \(bar.frame)")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()   // near the top edge, above the 16 pt bar
         XCTAssertTrue(milk.waitForExistence(timeout: 2))
         XCTAssertTrue(milk.label.hasPrefix("Total "), milk.label)
         bar.tap()

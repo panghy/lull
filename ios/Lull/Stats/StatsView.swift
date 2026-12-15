@@ -393,7 +393,8 @@ struct StatsSelectionLegendView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(legend.title).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
             if !legend.keys.isEmpty {
-                StatsLegend {
+                // wrapped like a line of text, so four keys take two short rows, not four
+                StatsFlow(spacing: 14, lineSpacing: 6) {
                     ForEach(legend.keys, id: \.label) { k in StatsKey(color: StatsColors.of(k.part), label: k.label, dashed: k.part == .planned || k.part == .target) }
                 }
             }
@@ -402,6 +403,48 @@ struct StatsSelectionLegendView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(legend.spoken)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// Its subviews left to right, wrapping to a new line when the next one doesn't fit.
+struct StatsFlow: Layout {
+    var spacing: CGFloat = 14
+    var lineSpacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(width: proposal.width ?? .infinity, subviews: subviews)
+        var width: CGFloat = 0
+        for r in rows {
+            let keys: CGFloat = r.map { subviews[$0].sizeThatFits(.unspecified).width }.reduce(0, +)
+            let gaps: CGFloat = spacing * CGFloat(max(0, r.count - 1))
+            width = max(width, keys + gaps)
+        }
+        return CGSize(width: min(width, proposal.width ?? width), height: height(rows, subviews))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for r in rows(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            let h = r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+            for i in r {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (h - size.height) / 2), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+                x += size.width + spacing
+            }
+            y += h + lineSpacing
+        }
+    }
+    private func rows(width: CGFloat, subviews: Subviews) -> [[Int]] {
+        var rows: [[Int]] = [], x: CGFloat = 0
+        for i in subviews.indices {
+            let w = subviews[i].sizeThatFits(.unspecified).width
+            if rows.isEmpty || (x > 0 && x + spacing + w > width) { rows.append([i]); x = w } else { rows[rows.count - 1].append(i); x += spacing + w }
+        }
+        return rows
+    }
+    private func height(_ rows: [[Int]], _ subviews: Subviews) -> CGFloat {
+        var total: CGFloat = lineSpacing * CGFloat(max(0, rows.count - 1))
+        for r in rows { total += r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0 }
+        return total
     }
 }
 
@@ -585,12 +628,14 @@ struct StatsMilkBar: View {
                 }
                 .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 16)
                 .clipShape(Capsule())
-                .contentShape(Rectangle()).frame(minHeight: 44)
+                // a 44 pt tap target around the 16 pt bar, without moving the rows around it
+                .frame(minHeight: 44).contentShape(Rectangle())
                 .onTapGesture { selected.toggle() }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Milk \(Int(day.milkMl.rounded())) ml")
+                .accessibilityLabel("Milk, " + StatsSelectionLegend.dayMilk(day).spoken)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("stats.milkBar")
+                .padding(.vertical, -14)
             }
             if selected {
                 StatsSelectionLegendView(legend: .dayMilk(day), id: "stats.milkBar.selection")
@@ -866,7 +911,7 @@ struct StatsBarTaps: View {
                     let frame = g[plot]
                     let x = location.x - frame.origin.x
                     guard x >= 0, x <= frame.width, let label: String = proxy.value(atX: x) else { return }
-                    let day = period.days.first { StatsBaby.axisLabel($0, period: period, store: store) == label }
+                    let day = StatsSelectionLegend.dayIndex(label).flatMap { period.days.indices.contains($0) ? period.days[$0] : nil }
                     selected = StatsSelectionLegend.toggle(selected, tapped: day?.start)
                 }
                 .accessibilityHidden(true)

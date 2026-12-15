@@ -435,6 +435,12 @@ struct StatsSelectionLegend: Equatable {
         return .init(title: "Total \(total)", keys: milkKeys(d))
     }
 
+    /// The day's index from a Week or Month chart's x value, "index|letter" (see `StatsBaby.axisLabel`).
+    static func dayIndex(_ label: String) -> Int? {
+        guard let bar = label.firstIndex(of: "|") else { return nil }
+        return Int(label[..<bar])
+    }
+
     /// A tap on the selected bar clears it, a tap on another bar moves to it, and a tap off the bars keeps it.
     static func toggle<ID: Equatable>(_ current: ID?, tapped: ID?) -> ID? {
         guard let tapped else { return current }
