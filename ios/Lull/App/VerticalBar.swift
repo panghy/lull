@@ -4,6 +4,12 @@ import UIKit
 /// The folded iPhone Duo's outer display has a system vertical bar at one edge (iOS 27.1 and later). The system hosts tab bars and toolbar
 /// items there, so the compact layout uses a real `TabView` as its navigation when the window has one, and the floating bar everywhere else.
 enum VerticalBar {
+    /// The tabs in the vertical bar: the floating bar's four places. (Stats is Home's leftmost page on the compact layout.)
+    static let tabs: [RootView.Tab] = [.home, .chat, .history, .settings]
+    /// The tab shown for a selection: a Stats selection (made in a rail layout) shows Home here.
+    static func shown(_ t: RootView.Tab) -> RootView.Tab { tabs.contains(t) ? t : .home }
+    static func title(_ t: RootView.Tab) -> String { NavRail.items.first { $0.tab == t }?.title ?? "" }
+
     /// Whether the system gives this window a vertical bar: the compact layout, with an edge chosen.
     static func isAvailable(layout: LayoutMode, edge: Int) -> Bool {
         #if DEBUG
@@ -51,11 +57,11 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
     @ViewBuilder var sky: (RootView.Tab) -> Sky
     @ViewBuilder var content: (RootView.Tab) -> Content
 
-    private func title(_ t: RootView.Tab) -> String { NavRail.items.first { $0.tab == t }?.title ?? "" }
+    private func title(_ t: RootView.Tab) -> String { VerticalBar.title(t) }
 
     var body: some View {
-        TabView(selection: $selection) {
-            ForEach(RootView.Tab.allCases, id: \.self) { t in
+        TabView(selection: Binding(get: { VerticalBar.shown(selection) }, set: { selection = $0 })) {
+            ForEach(VerticalBar.tabs, id: \.self) { t in
                 Tab(title(t), systemImage: TabBarView.icons(t).off, value: t) {
                     NavigationStack {
                         ZStack { sky(t); content(t) }
@@ -66,7 +72,7 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
                                     Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
                                         .buttonStyle(.glassProminent).tint(Theme.accent)
                                         // each tab has its own + in the tree; only the shown tab's is "logButton"
-                                        .accessibilityLabel("Log").accessibilityIdentifier(selection == t ? "logButton" : "logButton.\(t.rawValue)")
+                                        .accessibilityLabel("Log").accessibilityIdentifier(VerticalBar.shown(selection) == t ? "logButton" : "logButton.\(t.rawValue)")
                                 }
                             }
                     }
