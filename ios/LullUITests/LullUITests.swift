@@ -1439,8 +1439,9 @@ final class LullUITests: XCTestCase {
         let bars = app.descendants(matching: .any).matching(identifier: "zoneBar")
         XCTAssertEqual(bars.count, 1, "one zone bar")
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "zoneBarCompact").count, 0, "no second, compact one")
-        // a banner may shrink the ring a little (never below 75%) so its anchor times stay above the pinned section and its soft edge
-        XCTAssertGreaterThanOrEqual(ring.frame.width, full * 0.75 - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
+        // a banner or the bar may shrink the ring (never below 230 pt) so its anchor times stay above the pinned section and its soft edge
+        let floor = min(full, 230)
+        XCTAssertGreaterThanOrEqual(ring.frame.width, floor - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
         if bars.firstMatch.isHittable && bars.firstMatch.frame.minY > ring.frame.maxY {
             // there is room: the bar is pinned with the status, under the ring, and stays in place when the page scrolls
             XCTAssertLessThanOrEqual(ring.frame.maxY, bars.firstMatch.frame.minY - 12, "the anchors' times are clear of the pinned section")
@@ -1461,7 +1462,7 @@ final class LullUITests: XCTestCase {
         // a running feed adds its bar; the actions stay pinned, and the ring's anchors stay clear of what is pinned
         tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
         XCTAssertTrue(app.descendants(matching: .any)["feedBar"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(ring.frame.width, full * 0.75 - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
+        XCTAssertGreaterThanOrEqual(ring.frame.width, floor - 0.5); XCTAssertLessThanOrEqual(ring.frame.width, full + 0.5)
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "the actions are pinned above the tab bar")
         XCTAssertTrue(app.buttons["feedBar.stop"].isHittable)
         let pinnedTop = [app.descendants(matching: .any)["decisionBanner"].firstMatch, app.descendants(matching: .any)["headline"].firstMatch]
@@ -1531,17 +1532,18 @@ final class LullUITests: XCTestCase {
         sleep(1)
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists, "no bar")
         let f = farRing.frame
-        XCTAssertEqual(f.minX, withBar.minX, accuracy: 0.5); XCTAssertEqual(f.minY, withBar.minY, accuracy: 0.5)
-        XCTAssertEqual(f.width, withBar.width, accuracy: 0.5, "the ring does not jump"); XCTAssertEqual(f.height, withBar.height, accuracy: 0.5)
-        // the bar's room is kept where the bar goes (between the ring and the status box): the status box sits just above the buttons, which
-        // stay where they were
+        // the bar's room is not kept: without it the ring is centred in the space there is, so it sits lower (by about half the bar) and
+        // never smaller; it stays centred across the page
+        XCTAssertEqual(f.midX, withBar.midX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(f.width, withBar.width - 0.5, "no smaller without the bar")
+        XCTAssertGreaterThanOrEqual(f.minY, withBar.minY - 0.5, "the ring moves down, not up, when the bar goes")
+        // the status box sits just above the buttons, which stay where they were
         let box = far.descendants(matching: .any)["decisionBanner"].firstMatch
         XCTAssertTrue(box.exists)
         XCTAssertGreaterThanOrEqual(box.frame.minY, f.maxY, "under the ring, not over it")
         XCTAssertEqual(far.buttons["btn.asleep"].frame.minY, buttonsY, accuracy: 0.5, "the buttons do not move")
         let gap = far.buttons["btn.asleep"].frame.minY - box.frame.maxY
-        XCTAssertEqual(gap, nearGap, accuracy: 0.5, "the status box where it is with the bar, just above the buttons: \(gap) vs \(nearGap)")
-        XCTAssertLessThanOrEqual(gap, 30, "no empty room between the status box and the buttons: \(gap)")
+        XCTAssertLessThanOrEqual(gap, max(30, nearGap + 0.5), "no empty room between the status box and the buttons: \(gap)")
         // and no bar below the fold either (a short phone scrolls it under the ring when it shows)
         far.scrollViews["homeScroll"].swipeUp()
         XCTAssertFalse(far.descendants(matching: .any)["zoneBar"].firstMatch.exists)
@@ -1553,6 +1555,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(farRing.waitForExistence(timeout: 8))
         sleep(1)
         let farFrame = farRing.frame, farHeadline = far.staticTexts["headline"].frame
+        let farBar = far.descendants(matching: .any)["zoneBar"].firstMatch.exists
         far.terminate()
         let near = launch(now: "2026-12-08T14:40")   // 55 minutes: the countdown, the longest case (a nap with its length)
         let headline = near.staticTexts["headline"]
@@ -1564,9 +1567,16 @@ final class LullUITests: XCTestCase {
             XCTAssertEqual(headline.frame.height, farHeadline.height, accuracy: 0.5, "one line: \(headline.frame.height) vs \(farHeadline.height)")
             XCTAssertLessThan(headline.frame.height, 30)
         }
+        // the zone bar comes within the hour too, and the ring is centred in the space left (it moves up by half the bar): compare the ring
+        // where only the headline differs
+        let nearBar = near.descendants(matching: .any)["zoneBar"].firstMatch.exists
         if abs(headline.frame.height - farHeadline.height) < 0.5 {
-            XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
-            XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
+            if nearBar == farBar {
+                XCTAssertEqual(ring.width, farFrame.width, accuracy: 0.5, "the ring does not shrink for the countdown")
+                XCTAssertEqual(ring.minY, farFrame.minY, accuracy: 0.5)
+            } else {
+                XCTAssertGreaterThanOrEqual(ring.width, min(farFrame.width, 230) - 0.5, "only the bar may shrink it, never below 230 pt")
+            }
         }
     }
 
@@ -2201,7 +2211,7 @@ final class LullUITests: XCTestCase {
 
     // MARK: Home: pinned header, ring higher, swipe to today's feed
 
-    /// The header (the baby chip) stays put, there is no "Today" heading, and the ring starts right under the chip.
+    /// The header (the baby chip) stays put, there is no "Today" heading, and the ring sits under the chip.
     @MainActor func testHomeHeaderIsPinnedWithNoTodayHeadingAndTheRingIsHigh() {
         let app = launch(extra: ["LULL_BABIES": "2"])
         let chip = app.buttons["babyChip"].firstMatch
@@ -2213,7 +2223,9 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(chip.frame.minY, before.minY, accuracy: 1, "the header does not scroll")
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         app.scrollViews["homeScroll"].swipeDown()
-        XCTAssertLessThanOrEqual(ring.frame.minY - before.maxY, 30, "the ring is right under the header")
+        // the ring is under the header, centred between it and the status (HomeFitUITests checks the centring)
+        XCTAssertGreaterThanOrEqual(ring.frame.minY, before.maxY - 0.5, "the ring is under the header")
+        XCTAssertLessThan(ring.frame.minY, app.buttons["btn.asleep"].frame.minY, "and above the buttons")
     }
 
     /// The sky behind Home: it is drawn (the debug probe says which scene), hidden from VoiceOver, and the ring and the buttons take
