@@ -257,7 +257,7 @@ struct HistoryRow: View {
     let palette: RingPalette
     var title: String?
     var detail: String?
-    /// "Logged by you" / "Logged by Sam", small on the right; nil when not known.
+    /// Who logged it when it was someone else ("Sam"), small on the right; nil for your own entries or when not known.
     var loggedBy: String? = nil
 
     @Environment(\.dynamicTypeSize) private var type
@@ -286,7 +286,7 @@ struct HistoryRow: View {
             if let dur = HistoryRowText.duration(event, now: now) {
                 Text(dur).font(Theme.ui(14).monospacedDigit()).foregroundStyle(Theme.textDim)
             }
-            if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine() }
+            if let loggedBy { Text(loggedBy).font(Theme.ui(12)).foregroundStyle(Theme.textDim).oneLine().accessibilityLabel(LoggedBy.spoken(loggedBy)) }
         }
     }
 

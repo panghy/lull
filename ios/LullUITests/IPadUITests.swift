@@ -579,8 +579,8 @@ final class IPadUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(identifier: "padGroup.row")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(rows.element(boundBy: 2).label.contains("Took it slowly, burped twice"), rows.element(boundBy: 2).label)
-        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Logged by Sam"), rows.element(boundBy: 2).label)
-        XCTAssertTrue(rows.element(boundBy: 3).label.contains("Logged by you"), rows.element(boundBy: 3).label)
+        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Sam"), rows.element(boundBy: 2).label)
+        XCTAssertFalse(rows.element(boundBy: 3).label.contains("Logged by"), "your own entry: no name")
         XCUIDevice.shared.orientation = .portrait
     }
 

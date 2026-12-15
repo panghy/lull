@@ -26,7 +26,7 @@ struct YourNameRow: View {
                 if saved { Image(systemName: "checkmark").foregroundStyle(Theme.accent).accessibilityLabel("Saved").accessibilityIdentifier("yourNameSaved") }
             }
             if let error { Text(error).font(Theme.ui(13)).foregroundStyle(Theme.coral).accessibilityIdentifier("yourNameError") }
-            else { Text("Shown as “Logged by \(DisplayName.clean(name).isEmpty ? "…" : DisplayName.clean(name))” to the rest of the family.").font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
+            else { Text("Shown as “\(DisplayName.clean(name).isEmpty ? "…" : DisplayName.clean(name))” next to what you log, to the rest of the family.").font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
         }
         .onAppear { name = stored }
         .onChange(of: stored) { _, s in if !focused { name = s } }

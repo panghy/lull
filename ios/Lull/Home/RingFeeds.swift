@@ -369,7 +369,7 @@ struct RingEntriesPopover: View {
                                         Text(n).font(Theme.ui(13).italic()).foregroundStyle(Theme.text.opacity(0.85)).lineLimit(2)
                                             .accessibilityLabel("Note: \(n)")
                                     }
-                                    if let by = store.loggedBy(e) { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
+                                    if let by = store.loggedBy(e) { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityLabel(LoggedBy.spoken(by)) }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)

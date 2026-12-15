@@ -203,7 +203,7 @@ struct EventForm: View {
     let now: Date
     var allowTypeChange: Bool
     var error: String? = nil
-    /// "Logged by you" / "Logged by Sam", under the note; nil when not known.
+    /// Who logged it when it was someone else ("Sam"), under the note; nil for your own entries or when not known.
     var loggedBy: String? = nil
     /// Delete, at the end of the form (it scrolls with it): never a bar pinned over a short sheet's last rows, or a band behind it.
     var onDelete: (() -> Void)? = nil
@@ -256,10 +256,10 @@ struct EventForm: View {
                     NoteField(text: $draft.note, id: "editNote")
                         .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 } footer: {
-                    if let loggedBy { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("loggedBy") }
+                    if let loggedBy { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityLabel(LoggedBy.spoken(loggedBy)).accessibilityIdentifier("loggedBy") }
                 }
             } else if let loggedBy {
-                Section { } footer: { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("loggedBy") }
+                Section { } footer: { Text(loggedBy).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityLabel(LoggedBy.spoken(loggedBy)).accessibilityIdentifier("loggedBy") }
             }
             if let error {
                 Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }

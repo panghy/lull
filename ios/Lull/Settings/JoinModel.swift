@@ -13,7 +13,7 @@ final class JoinModel {
         /// The account has data of its own: joining leaves it (and deletes it when nobody else is in it).
         case confirmLeave(willDelete: Bool)
         case accepting
-        /// Joined: the last step asks for the name that "Logged by" shows.
+        /// Joined: the last step asks for the name shown next to what this member logs.
         case naming(MemberDTO)
         case failed(Failure)
     }

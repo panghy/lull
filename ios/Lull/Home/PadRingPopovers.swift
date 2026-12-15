@@ -202,7 +202,7 @@ struct PadEntryGroupPopover: View {
                                 Text(n).font(Theme.ui(14).italic()).foregroundStyle(Theme.text.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
                                     .accessibilityLabel("Note: \(n)")
                             }
-                            if let by = r.loggedBy { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
+                            if let by = r.loggedBy { Text(by).font(Theme.ui(12)).foregroundStyle(Theme.textDim).accessibilityLabel(LoggedBy.spoken(by)) }
                         }
                         Spacer(minLength: 8)
                         Button("Edit") { onEdit(r.id) }

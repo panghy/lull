@@ -18,8 +18,10 @@ enum TodayTimeline {
         var time: Date
         var title: String
         var detail: String
-        /// The third line: "Logged by Sam · “He pushed the last bit away.”", "Answered by you".
+        /// The third line: who logged it when it was someone else, and the note: "Sam · “He pushed the last bit away.”".
         var footnote: String? = nil
+        /// What VoiceOver reads for the footnote: the name with "Logged by" / "Answered by" ("Logged by Sam, note: …").
+        var spokenFootnote: String? = nil
         /// Right-aligned: a sleep's length ("1 h 34", "2 h 9 so far").
         var trailing: String? = nil
         var symbol: Symbol
@@ -80,11 +82,16 @@ enum TodayTimeline {
 
         // MARK: Earlier
         func footnote(_ e: EventDTO, answered: Bool = false) -> String? {
-            var by = LoggedBy.text(memberId: e.memberId, account: account)
-            if answered, let b = by { by = b.replacingOccurrences(of: "Logged by", with: "Answered by") }
+            let by = LoggedBy.text(memberId: e.memberId, account: account)
             let note = EventText.note(e).map { "“\($0)”" }
             let parts = [by, note].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+        func spokenFootnote(_ e: EventDTO, answered: Bool = false) -> String? {
+            let by = LoggedBy.text(memberId: e.memberId, account: account).map { LoggedBy.spoken($0, answered: answered) }
+            let note = EventText.note(e).map { "note: \($0)" }
+            let parts = [by, note].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: ", ")
         }
         /// What happened from `start` until (not including) `end`, newest first, with its summary. `nightOnly`: every sleep in it is
         /// the night's. `wake`: the wake-up row to add, when it is inside the window.
@@ -98,7 +105,7 @@ enum TodayTimeline {
                     let row = RingEntryText.row(entry, calendar: calendar)
                     let isDiaper = e.type == EventKind.diaper
                     past.append(Entry(id: (isDiaper ? "diaper-" : "feed-") + e.id, kind: isDiaper ? .diaper : .feed, time: e.start, title: isDiaper ? "Diaper" : row.title,
-                                      detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e),
+                                      detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e), spokenFootnote: spokenFootnote(e),
                                       symbol: .glyph(entry.kind), isFuture: false, eventIDs: [e.id]))
                 case EventKind.sleep:
                     let location = e.text("location").map { " · " + $0.replacingOccurrences(of: "_", with: " ").lowercased() } ?? ""
@@ -113,11 +120,11 @@ enum TodayTimeline {
                         detail = "since \(clock(e.start))" + location
                         trailing = shortDuration(now.timeIntervalSince(e.start)) + " so far"
                     }
-                    past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), trailing: trailing,
+                    past.append(Entry(id: "sleep-\(e.id)", kind: .sleep, time: e.start, title: title, detail: detail, footnote: footnote(e), spokenFootnote: spokenFootnote(e), trailing: trailing,
                                       symbol: .sleep, isFuture: false, eventIDs: [e.id], sortTime: e.end ?? now))
                 case EventKind.decision:
                     past.append(Entry(id: "decision-\(e.id)", kind: .decision, time: e.start, title: DecisionText.question(e, baby: baby),
-                                      detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true),
+                                      detail: "\(clock(e.start)) → " + DecisionText.answer(e, baby: baby), footnote: footnote(e, answered: true), spokenFootnote: spokenFootnote(e, answered: true),
                                       symbol: .decision, isFuture: false, eventIDs: [e.id]))
                 default: break
                 }
@@ -286,7 +293,7 @@ struct TodayTimelineView: View {
     }
 
     private func label(_ r: TodayTimeline.Entry) -> Text {
-        r.spoken.map { Text($0) } ?? Text([r.title, r.detail, r.trailing, r.footnote].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        r.spoken.map { Text($0) } ?? Text([r.title, r.detail, r.trailing, r.spokenFootnote ?? r.footnote].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private func rowContent(_ r: TodayTimeline.Entry, palette: RingPalette) -> some View {

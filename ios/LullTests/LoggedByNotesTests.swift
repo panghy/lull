@@ -83,9 +83,9 @@ import SwiftData
     let unnamed = MemberDTO(id: "m3", displayName: nil, role: .caregiver)
     var account: AccountDTO { AccountDTO(member: me, members: [me, sam, unnamed]) }
 
-    func testLoggedBySaysYouTheMembersNameOrNothing() {
-        XCTAssertEqual(LoggedBy.text(memberId: "m1", account: account), "Logged by you")
-        XCTAssertEqual(LoggedBy.text(memberId: "M2", account: account), "Logged by Sam", "ids are compared lower-cased")
+    func testLoggedByIsTheOtherMembersNameOrNothing() {
+        XCTAssertNil(LoggedBy.text(memberId: "m1", account: account), "your own entry: nothing")
+        XCTAssertEqual(LoggedBy.text(memberId: "M2", account: account), "Sam", "ids are compared lower-cased")
         XCTAssertNil(LoggedBy.text(memberId: "m3", account: account), "a member without a name: nothing")
         XCTAssertNil(LoggedBy.text(memberId: "m9", account: account), "unknown: nothing")
         XCTAssertNil(LoggedBy.text(memberId: nil, account: account))
@@ -94,8 +94,8 @@ import SwiftData
         XCTAssertNil(LoggedBy.text(memberId: "m4", account: blank))
         let upper = AccountDTO(member: MemberDTO(id: "M1", displayName: "Clement", role: .owner),
                                members: [MemberDTO(id: "M1", displayName: "Clement", role: .owner), MemberDTO(id: "M2", displayName: "Sam", role: .caregiver)])
-        XCTAssertEqual(LoggedBy.text(memberId: "m1", account: upper), "Logged by you", "the account's ids may be upper-case")
-        XCTAssertEqual(LoggedBy.text(memberId: "m2", account: upper), "Logged by Sam")
+        XCTAssertNil(LoggedBy.text(memberId: "m1", account: upper), "the account's ids may be upper-case")
+        XCTAssertEqual(LoggedBy.text(memberId: "m2", account: upper), "Sam")
     }
 
     func testTheEventCarriesItsMemberButNeverSendsIt() throws {
@@ -126,7 +126,7 @@ import SwiftData
         let b = EventDTO(type: EventKind.diaper, start: clockNow.addingTimeInterval(60), end: clockNow.addingTimeInterval(60), payload: ["kind": "wet"], memberId: "m1")
         let g = PadEntryGroup(entries: [a, b], events: [a, b], isNight: false, calendar: cal, account: account)
         XCTAssertEqual(g.rows.map(\.note), ["slow", nil])
-        XCTAssertEqual(g.rows.map(\.loggedBy), ["Logged by Sam", "Logged by you"])
+        XCTAssertEqual(g.rows.map(\.loggedBy), ["Sam", nil])
         XCTAssertEqual(PadEntryGroup(entries: [a], events: [a], isNight: false, calendar: cal).rows.first?.loggedBy, nil, "no members known")
     }
 
@@ -140,8 +140,8 @@ import SwiftData
         XCTAssertNil(store.loggedBy(event), "before the members are known")
         mock.addPartner()
         await family.load()
-        XCTAssertEqual(store.loggedBy(event), "Logged by Sam")
-        XCTAssertEqual(store.loggedBy(EventDTO(type: EventKind.diaper, start: clockNow, payload: ["kind": "wet"], memberId: "M-ME")), "Logged by you")
+        XCTAssertEqual(store.loggedBy(event), "Sam")
+        XCTAssertNil(store.loggedBy(EventDTO(type: EventKind.diaper, start: clockNow, payload: ["kind": "wet"], memberId: "M-ME")))
         XCTAssertEqual(DisplayName.problem(""), "Add your name.")
         XCTAssertEqual(DisplayName.problem(String(repeating: "a", count: 41)), "At most 40 characters.")
         XCTAssertNil(DisplayName.problem("  Alex  "))

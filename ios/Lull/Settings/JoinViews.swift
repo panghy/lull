@@ -130,7 +130,7 @@ struct JoinSheet: View {
             Spacer(minLength: 0)
             Text("You joined").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             Text("What should the family call you?").font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
-            Text("Shown next to what you log, as “Logged by”.").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+            Text("Shown to the rest of the family next to what you log.").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             TextField("Your name", text: $name).focused($nameFocused).textContentType(.givenName).submitLabel(.done)
                 .onSubmit { Task { _ = await join.saveName(name) } }
                 .padding(14).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))

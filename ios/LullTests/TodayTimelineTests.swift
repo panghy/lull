@@ -108,8 +108,8 @@ import XCTest
         XCTAssertEqual(feeds.map(\.eventIDs), [["a"], ["b"], ["c"]], "close feeds are not merged")
         XCTAssertEqual(feeds[0].title, "Bottle")
         XCTAssertEqual(feeds[0].detail, "12:50 pm · 90 ml formula")
-        XCTAssertEqual(feeds[0].footnote, "Logged by Sam · “He pushed the last bit away.”")
-        XCTAssertEqual(feeds[1].footnote, "Logged by you")
+        XCTAssertEqual(feeds[0].footnote, "Sam · “He pushed the last bit away.”")
+        XCTAssertNil(feeds[1].footnote, "your own entry: no name")
         XCTAssertNil(feeds[2].footnote, "no member, no note: no third line")
     }
 
@@ -119,7 +119,7 @@ import XCTest
         let e = build([d], now: t(13)).last!.entries.first { $0.kind == .decision }
         XCTAssertEqual(e?.title, "Wake Arden?")
         XCTAssertEqual(e?.detail, "12:30 pm → 10 more minutes")
-        XCTAssertEqual(e?.footnote, "Answered by you")
+        XCTAssertNil(e?.footnote, "your own answer: no name")
         XCTAssertEqual(e?.eventIDs, ["d"])
     }
 
