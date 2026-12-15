@@ -1204,8 +1204,8 @@ export class LiveRun {
     };
   }
 
-  /** Writes the three files. Called after every step. */
-  write(): void {
+  /** Writes the three files and returns the summary that was written. Called after every step. */
+  write() {
     const { outDir } = this.options;
     mkdirSync(outDir, { recursive: true });
     const put = (name: string, text: string) =>
@@ -1232,6 +1232,7 @@ export class LiveRun {
       )}\n`,
     );
     put("timeline.md", this.timeline(summary));
+    return summary;
   }
 
   private timeline(summary: ReturnType<LiveRun["summary"]>): string {
@@ -1420,6 +1421,5 @@ export async function runLive(ctx: ApiTestContext, scenario: LiveScenario, optio
     run.write();
     throw error;
   }
-  run.write();
-  return run.summary();
+  return run.write();
 }
