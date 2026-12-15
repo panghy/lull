@@ -467,6 +467,44 @@ describe("chat", () => {
     });
     expect(mandatoryCalls.body[0]).toMatchObject({ purpose: "compact", reasoning: "low" });
   });
+
+  it("keeps the newest parent chat answer and tool results in full after a re-plan trigger turn", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const longAnswer =
+      "Step 1: dim the lights and pause two minutes. Step 2: rest a calm hand on his chest. " +
+      "Step 3: pick up only if crying escalates, soothe until drowsy, then set him back down awake. " +
+      "Step 4: once breathing slows, step back quietly without restarting the routine. " +
+      "Step 5: if he is still wide awake after twenty minutes, take a short reset in low light.";
+    expect(longAnswer.length).toBeGreaterThan(300);
+
+    // 1. Parent asks a chat question; Lull reads events and gives a long (>300-char) answer.
+    ctx.openrouter.script(calls(tool("get_events", { hours: 24 })), say(longAnswer));
+    const first = await chat(token, "Walk me through the bedtime steps.");
+    expect(first.status).toBe(200);
+
+    // 2. A cue event triggers a re-plan turn (the newest turn is now a trigger turn).
+    await ctx.advance(5 * 60_000);
+    ctx.openrouter.script(calls(plan(NAP, "Midday nap around 12:45."), reply("Plan updated.")));
+    await push(token, [event("cue", at("11:05"), { kind: "yawning" })]);
+
+    // 3. Parent follows up; the model request still sees the full chat answer and tool results.
+    await ctx.advance(5 * 60_000);
+    ctx.openrouter.script(say("Step 3 means picking up only when crying climbs."));
+    const followup = await chat(token, "What did you mean by step 3?");
+    expect(followup.status).toBe(200);
+
+    const messages = ctx.openrouter.chats.at(-1)!.body.messages;
+    expect(messages).toContainEqual({ role: "assistant", content: longAnswer });
+    const getEventsCall = messages
+      .flatMap((m) => m.tool_calls ?? [])
+      .find((c) => c.function.name === "get_events");
+    expect(getEventsCall).toBeDefined();
+    expect(messages.some((m) => m.role === "tool" && m.tool_call_id === getEventsCall!.id)).toBe(
+      true,
+    );
+  });
 });
 
 describe("model questions", () => {

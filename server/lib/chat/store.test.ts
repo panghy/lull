@@ -120,6 +120,112 @@ describe("the stored thread as model messages", () => {
     ]);
   });
 
+  it("keeps the newest parent-initiated chat turn in full even after later trigger turns", () => {
+    const longAnswer =
+      "Step 1: pause two minutes and listen. Step 2: place a steady hand on his chest. " +
+      "Step 3: pick up only if crying escalates, calm until drowsy, and put back down awake. " +
+      "Step 4: if he settles within ten minutes, leave the room quietly and avoid turning on bright lights. " +
+      "Step 5: if he is still awake after twenty minutes, take a short break in dim light and try once more.";
+    expect(longAnswer.length).toBeGreaterThan(300);
+
+    const rows = [
+      // Older parent chat turn — should become a compact record.
+      chatRow("parent", { text: "How were naps yesterday?" }, "2026-12-08T18:00:00Z"),
+      chatRow("model_text", { text: "Three short naps." }),
+      // Newest parent chat turn — must stay in full (tool call, tool result, and full answer).
+      chatRow("parent", { text: "Walk me through the bedtime ladder." }, "2026-12-08T19:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("g1", "get_events", { hours: 24 })],
+        },
+      }),
+      chatRow("tool_result", {
+        toolCallId: "g1",
+        name: "get_events",
+        content: '{"events":[{"type":"sleep","durationMin":45}]}',
+      }),
+      chatRow("model_text", { text: longAnswer }),
+      // Intermediate trigger turn — should become a compact record.
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T19:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p1", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p1", name: "update_plan", content: '{"saved":true}' }),
+      // Newest trigger turn — kept in full (FULL_TURNS = 1).
+      chatRow("trigger", { text: "Logged diaper wet." }, "2026-12-08T20:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p2", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p2", name: "update_plan", content: '{"saved":true}' }),
+    ];
+
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      {
+        role: "user",
+        content: 'Parent (13:00): How were naps yesterday?\nLull then: said: "Three short naps."',
+      },
+      { role: "user", content: "Parent (14:00): Walk me through the bedtime ladder." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call("g1", "get_events", { hours: 24 })],
+      },
+      {
+        role: "tool",
+        tool_call_id: "g1",
+        content: '{"events":[{"type":"sleep","durationMin":45}]}',
+      },
+      { role: "assistant", content: longAnswer },
+      {
+        role: "user",
+        content: "[14:30] Logged bottle 120 ml.\nLull then: update_plan ()",
+      },
+      { role: "user", content: "[15:00] Logged diaper wet." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call("p2", "update_plan", { rows: [] })],
+      },
+      { role: "tool", tool_call_id: "p2", content: '{"saved":true}' },
+    ]);
+  });
+
+  it("also keeps a server-check retry belonging to the newest parent chat turn in full", () => {
+    const longRewrittenAnswer =
+      "After checking the schedule, here is the full evening plan in plain words: ".repeat(6);
+    expect(longRewrittenAnswer.length).toBeGreaterThan(300);
+
+    const rows = [
+      chatRow("parent", { text: "Explain the evening plan." }, "2026-12-08T19:00:00Z"),
+      chatRow(
+        "trigger",
+        { text: "Server check: rewrite without internal id.", check: true },
+        "2026-12-08T19:00:05Z",
+      ),
+      chatRow("model_text", { text: longRewrittenAnswer }),
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T20:00:00Z"),
+      chatRow("model_text", { text: "Plan updated." }),
+    ];
+
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      { role: "user", content: "Parent (14:00): Explain the evening plan." },
+      { role: "user", content: "[14:00] Server check: rewrite without internal id." },
+      { role: "assistant", content: longRewrittenAnswer },
+      { role: "user", content: "[15:00] Logged bottle 120 ml." },
+      { role: "assistant", content: "Plan updated." },
+    ]);
+  });
+
   it("replays an older turn as a record: what happened, what Lull did and said, no arguments", () => {
     const planArgs = {
       rows: [
