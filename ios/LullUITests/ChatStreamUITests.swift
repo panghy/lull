@@ -18,6 +18,7 @@ final class ChatStreamUITests: XCTestCase {
         if !el(app, "parentText").waitForExistence(timeout: 4) { app.buttons["chatSend"].tap() }
     }
     @MainActor func streamedText(_ app: XCUIApplication) -> String? {
+        // the element's own value (a snapshot's value is cut short on a long reply)
         let e = el(app, "chatReplyStreaming")
         return e.exists ? (e.value as? String) : nil
     }
@@ -91,8 +92,8 @@ final class ChatStreamUITests: XCTestCase {
 
     /// The bottom of `e` is inside the thread's visible area (a reply taller than the screen: its last line shows).
     @MainActor func bottomShows(_ app: XCUIApplication, _ e: XCUIElement) -> Bool {
-        guard e.exists else { return false }
-        let scroll = el(app, "chatScroll").frame, f = e.frame
+        guard let f = (try? e.snapshot())?.frame else { return false }   // one snapshot: the bubble can go between two reads
+        let scroll = el(app, "chatScroll").frame
         return f.maxY <= scroll.maxY + 2 && f.maxY > scroll.minY + 20
     }
     @MainActor func waitForText(_ app: XCUIApplication, containing s: String, timeout: TimeInterval = 30) -> Bool {
@@ -138,12 +139,9 @@ final class ChatStreamUITests: XCTestCase {
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
         for _ in 0..<6 where !bottomShows(app, bubble) && !bottomShows(app, final) { scroll.swipeUp(velocity: .fast) }
         XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "back at the bottom")
-        if bubble.exists, let now = streamedText(app) {
-            let next = (1...30).first { !now.contains("Paragraph \($0):") } ?? 30
-            _ = waitForText(app, containing: "Paragraph \(min(next + 2, 30)):", timeout: 10)
-            usleep(300_000)
-            XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "following again")
-        }
+        // a little later: still in view, the streaming reply or (if it has finished) its final message
+        sleep(2)
+        XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "following again")
         XCTAssertTrue(final.waitForExistence(timeout: 30))
         sleep(1)
         XCTAssertTrue(bottomShows(app, final), "the final message's last line shows")

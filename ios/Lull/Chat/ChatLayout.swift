@@ -39,13 +39,31 @@ enum ChatColors {
     static var pill: Color { Theme.statusCard }
 }
 
-/// Whether the thread follows the reply (pinned to the bottom). A send pins it; only the reader's own scroll (a drag, and the glide after
-/// it) changes it: away from the bottom unpins, back at the bottom pins again. The growing reply, the keyboard and the app's own scrolls
-/// change the geometry with no scroll of the reader's, so they never unpin.
-struct ChatPin {
+/// Whether the thread follows the reply (pinned to the bottom). A send pins it. Any scroll away from the bottom unpins it when it is not
+/// the content growing or shrinking, or the visible area changing (the keyboard): the reader's drag, but also a VoiceOver scroll (a
+/// three-finger swipe, focus moving to an earlier bubble) and the status bar's tap to the top, which have no drag phase. Reaching the
+/// bottom again, any way, pins it.
+struct ChatPin: Equatable {
     private(set) var pinned = true
     private var readerScrolling = false
+
+    /// The thread's geometry: its content's height, the visible area's height, how far it is scrolled, and where the bottom is (where
+    /// the app's own scroll to the bottom lands).
+    struct Geo: Equatable { var contentHeight: CGFloat; var containerHeight: CGFloat; var offsetY: CGFloat; var maxOffsetY: CGFloat }
+    /// Within this of the end counts as the bottom.
+    static let slack: CGFloat = 48
+    /// A move up smaller than this is the scroll view settling (an animation's last frames), not someone scrolling.
+    static let minimumScroll: CGFloat = 12
+
     mutating func sent() { pinned = true }
     mutating func phase(_ p: ScrollPhase) { readerScrolling = p == .interacting || p == .decelerating }
-    mutating func geometry(atBottom: Bool) { if readerScrolling { pinned = atBottom } }
+
+    mutating func geometry(from old: Geo, to new: Geo) {
+        let atBottom = new.offsetY >= new.maxOffsetY - Self.slack
+        if atBottom { pinned = true; return }
+        if readerScrolling { pinned = false; return }
+        // no drag: the view moved up while neither the content nor the visible area changed size, so someone scrolled it
+        let sameContent = abs(new.contentHeight - old.contentHeight) < 0.5, sameArea = abs(new.containerHeight - old.containerHeight) < 0.5
+        if sameContent && sameArea && new.offsetY < old.offsetY - Self.minimumScroll { pinned = false }
+    }
 }

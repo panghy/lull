@@ -62,15 +62,20 @@ struct ChatView: View {
                 .simultaneousGesture(TapGesture().onEnded { keepFocusUntil = .distantPast; focused = false })
                 .onScrollPhaseChange { _, phase in
                     if phase == .interacting { keepFocusUntil = .distantPast }
-                    pin.phase(phase)
+                    updatePin { $0.phase(phase) }
                 }
                 .accessibilityIdentifier("chatScroll")
                 .onAppear { toBottom(animated: false) }
-                // whether the reader is at the bottom: their own scroll there pins the thread, away from it unpins (see ChatPin)
-                .onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 48 } action: { _, atBottomNow in pin.geometry(atBottom: atBottomNow) }
+                // reaching the bottom pins the thread; a scroll away from it that is not the content or the keyboard unpins (see ChatPin)
+                .onScrollGeometryChange(for: ChatPin.Geo.self) { g in
+                    // the bottom is where scrollTo(edge: .bottom) lands: the content's end at the visible area's end (the bottom inset, 48 pt
+                    // with the keyboard up, is below it; measured on the simulator, the app's own scroll settled 48 pt above the inset's end)
+                    ChatPin.Geo(contentHeight: g.contentSize.height, containerHeight: g.containerSize.height, offsetY: g.contentOffset.y,
+                                maxOffsetY: g.contentSize.height - g.containerSize.height)
+                } action: { old, new in updatePin { $0.geometry(from: old, to: new) } }
                 // a new row (the message sent, a work line, a receipt, the final reply): pinned, the thread follows; a send pins it
                 .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in
-                    if rows.last?.kind == "parent" { pin.sent() }
+                    if rows.last?.kind == "parent" { updatePin { $0.sent() } }
                     if pin.pinned { toBottom() }
                 }
                 // the reply as it streams (its words, a work line, a reset): pinned, its last line stays in view, with no animation per word
@@ -110,6 +115,12 @@ struct ChatView: View {
     }
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
+
+    /// Changes the pin, and writes it only when it changed (the geometry reports every scroll frame).
+    private func updatePin(_ change: (inout ChatPin) -> Void) {
+        var p = pin; change(&p)
+        if p != pin { pin = p }
+    }
 
     /// To the newest line. After this layout pass, so a row that just arrived (or the keyboard's inset) is measured; no animation with
     /// Reduce Motion.
@@ -413,4 +424,6 @@ enum ChatQuestionLayout {
         return q.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) != m.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+
 
