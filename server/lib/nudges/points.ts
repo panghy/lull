@@ -75,17 +75,86 @@ export function planRows(rows: unknown): PlanRowTimes[] {
 }
 
 const isDreamFeed = (row: PlanRowTimes) => row.kind === "dream_feed";
+const isFeedRow = (row: PlanRowTimes) => row.kind === "feed";
 const isSleepRow = (row: PlanRowTimes) => row.kind === "nap" || row.kind === "bedtime";
 
+export interface PlanPointsOptions {
+  /** Only babies with `baby.dreamFeed === "open"` get a `dream_feed` nudge. */
+  dreamFeedOpen?: boolean;
+  /**
+   * Non-deleted milk feeds (`feed_bottle` / `feed_breast`) logged at or before `now`.
+   * Each feed covers the nearest eligible feed or dream-feed row whose window starts at most
+   * 1 hour after the feed (`startAt >= (earliest ?? likely) - 1 h`), matching the app's
+   * `FeedPredictions.list` rule; a covered `dream_feed` row gets no nudge.
+   */
+  feeds?: { startAt: Date }[];
+}
+
+/**
+ * Ids of `feed` and `dream_feed` rows already accounted for by a logged milk feed.
+ * Matches `FeedPredictions.list` on iOS: each feed goes to one row — of the rows it can be
+ * (`startAt >= (earliest ?? likely) - 1 h`), the one whose `likely` time is nearest.
+ */
+export function coveredFeedRowIds(
+  rows: PlanRowTimes[],
+  feeds: { startAt: Date }[],
+  dreamFeedOpen: boolean,
+): Set<string> {
+  const taken = new Set<string>();
+  if (feeds.length === 0) return taken;
+  const candidates = rows
+    .filter(
+      (row) =>
+        row.likely !== undefined && (isFeedRow(row) || (isDreamFeed(row) && dreamFeedOpen)),
+    )
+    .sort((a, b) => a.likely!.getTime() - b.likely!.getTime());
+  if (candidates.length === 0) return taken;
+  for (const feed of feeds) {
+    const t = feed.startAt.getTime();
+    let best: PlanRowTimes | undefined;
+    let bestDistance = Infinity;
+    for (const row of candidates) {
+      const windowStart = (row.earliest ?? row.likely!).getTime();
+      if (t < windowStart - HOUR_MS) continue;
+      const distance = Math.abs(row.likely!.getTime() - t);
+      if (distance < bestDistance) {
+        best = row;
+        bestDistance = distance;
+      }
+    }
+    if (best) taken.add(best.id);
+  }
+  return taken;
+}
+
+/**
+ * True when any unseen milk feed started from 1 hour before `row`'s window onward
+ * (`startAt >= (earliest ?? likely) - 1 h`). Matches iOS `FeedPredictions.list`'s overdue
+ * suppression rule once `likely <= now`.
+ */
+export function hasFeedFromWindowLead(
+  row: PlanRowTimes,
+  feeds: { startAt: Date }[],
+): boolean {
+  const anchor = row.earliest ?? row.likely;
+  if (!anchor || feeds.length === 0) return false;
+  const cutoff = anchor.getTime() - HOUR_MS;
+  return feeds.some((feed) => feed.startAt.getTime() >= cutoff);
+}
+
 /** Every point of the plan that gets a nudge, earliest first. */
-export function planPoints(rows: PlanRowTimes[]): PlanPoint[] {
+export function planPoints(rows: PlanRowTimes[], options: PlanPointsOptions = {}): PlanPoint[] {
+  const dreamFeedOpen = options.dreamFeedOpen === true;
+  const coveredFeeds = coveredFeedRowIds(rows, options.feeds ?? [], dreamFeedOpen);
   const points: PlanPoint[] = [];
   const add = (kind: NudgeKind, at: Date | undefined, rowId: string) => {
     if (at) points.push({ kind, at, rowId });
   };
   for (const row of rows) {
     if (isDreamFeed(row)) {
-      add("dream_feed", row.likely, row.id);
+      if (dreamFeedOpen && !coveredFeeds.has(row.id)) {
+        add("dream_feed", row.likely, row.id);
+      }
       continue;
     }
     if (!isSleepRow(row)) continue;

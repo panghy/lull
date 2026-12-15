@@ -8,7 +8,7 @@
  * The subject gives the `apns-collapse-id` (a newer prompt about the same thing replaces the
  * older one on the phone) and is the key the no-nag rules count by.
  */
-import { and, desc, eq, gte, isNull, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, nudge, type NudgeKind } from "../db/schema";
@@ -61,6 +61,33 @@ export async function readSleepState(db: Db | Tx, babyId: string, now: Date): Pr
     }
   }
   return { open, lastEnded };
+}
+
+/**
+ * Non-deleted milk feeds (`feed_bottle` / `feed_breast`) logged in the last 24 h up to `now`.
+ * When `afterRev` is passed (a plan's `logRev`), only feeds the plan did not see
+ * (`event.rev > afterRev`) are returned, matching iOS `FeedKnowledge.planSaw`.
+ */
+export async function readRecentFeeds(
+  db: Db | Tx,
+  babyId: string,
+  now: Date,
+  afterRev?: number,
+): Promise<{ startAt: Date }[]> {
+  return db
+    .select({ startAt: event.startAt })
+    .from(event)
+    .where(
+      and(
+        eq(event.babyId, babyId),
+        inArray(event.type, ["feed_bottle", "feed_breast"]),
+        isNull(event.deletedAt),
+        gte(event.startAt, new Date(now.getTime() - 24 * 3_600_000)),
+        lte(event.startAt, now),
+        ...(afterRev !== undefined ? [gt(event.rev, afterRev)] : []),
+      ),
+    )
+    .orderBy(asc(event.startAt));
 }
 
 /**

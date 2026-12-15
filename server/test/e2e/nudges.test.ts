@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { asc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { device, nudge } from "@/lib/db/schema";
+import { device, event, nudge } from "@/lib/db/schema";
+import { latestPlanRow } from "@/lib/planner/plans";
 
 import { fakePlanner, savePlan } from "../fake-planner";
 import { request, setupApi } from "../harness";
@@ -45,13 +46,13 @@ function nap(id: string, likely: string, gradient: Gradient) {
   };
 }
 
-function dreamFeed(likely: string) {
+function dreamFeed(likely: string, earliest = likely, latest = likely) {
   return {
     id: "dream-feed",
     kind: "dream_feed",
-    earliest: t(likely),
+    earliest: t(earliest),
     likely: t(likely),
-    latest: t(likely),
+    latest: t(latest),
   };
 }
 
@@ -115,7 +116,8 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
   const rows = () => ctx.db.select().from(nudge).orderBy(asc(nudge.fireAt), asc(nudge.createdAt));
 
   it("a re-plan cancels the old nudges and schedules the new ones", async () => {
-    const { familyId } = await parent();
+    const { token, familyId } = await parent();
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
 
     // The first plan of the afternoon: one nudge per gradient point, and the dream feed.
     const first = await savePlan(familyId, [
@@ -549,6 +551,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
 
   it("sends the dream feed once, at attention level, and not again after an answer", async () => {
     const { token, familyId } = await parent();
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
     ctx.setNow(t("19:00"));
     const night = await log(token, "sleep", t("19:00"));
     await savePlan(familyId, [nap("bedtime", "19:00", {}), dreamFeed("22:30")]);
@@ -575,6 +578,144 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
 
     expect(res!.body).toEqual({ outcome: "skipped", reason: "the parent answered the dream feed" });
     expect(nudges.apns.pushes).toHaveLength(1);
+  });
+
+  it("skips dream_feed nudges unless baby.dreamFeed is open, and drops dream_feed rows when PATCH /babies/:id turns it off", async () => {
+    const { token, familyId, babyId } = await parent();
+    ctx.setNow(t("19:00"));
+    await log(token, "sleep", t("19:00"));
+
+    // 1) dreamFeed is null (default) -> dream_feed nudge is not scheduled.
+    await savePlan(familyId, [
+      nap("bedtime", "19:00", {}),
+      dreamFeed("22:30", "22:00", "23:00"),
+    ]);
+    expect(pending()).toEqual([]);
+
+    // 2) Turn dreamFeed "open" -> saving plan schedules the dream_feed nudge.
+    await request("PATCH", `/api/babies/${babyId}`, { token, body: { dreamFeed: "open" } });
+    const planWithDream = await savePlan(familyId, [
+      nap("bedtime", "19:00", {}),
+      {
+        id: "feed-night",
+        kind: "feed",
+        earliest: t("02:30"),
+        likely: t("03:00"),
+        latest: t("03:30"),
+      },
+      dreamFeed("22:30", "22:00", "23:00"),
+    ]);
+    expect(pending()).toEqual([t("22:30")]);
+
+    // 3) PATCH /api/babies/:id sets dreamFeed "off" -> drops dream_feed row from current plan
+    //    (keeping sleep + regular feed rows and preserving createdAt) and cancels the pending nudge!
+    ctx.setNow(t("20:00"));
+    const patched = await request("PATCH", `/api/babies/${babyId}`, {
+      token,
+      body: { dreamFeed: "off" },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.baby.dreamFeed).toBe("off");
+    expect(pending()).toEqual([]);
+
+    // The dropped-dream-feed plan row preserves the prior plan's createdAt so iOS's
+    // FeedKnowledge fallback does not treat another phone's recent feeds as seen.
+    const storedAfterPatch = await latestPlanRow(ctx.db, babyId);
+    expect((storedAfterPatch?.rows as any[]).map((r) => r.kind)).toEqual(["bedtime", "feed"]);
+    expect(storedAfterPatch?.createdAt.toISOString()).toBe(planWithDream.createdAt.toISOString());
+
+    const synced = await request("GET", "/api/sync", { token });
+    expect(synced.status).toBe(200);
+    expect(synced.body.update.plan.rows.map((r: any) => r.kind)).toEqual(["bedtime", "feed"]);
+
+    // Advancing to 22:30 sends nothing.
+    await nudges.advanceTo(t("22:30"));
+    expect(nudges.apns.pushes).toHaveLength(0);
+  });
+
+  it("skips dream_feed push when a feed was logged from an hour before its window onward (nearest eligible row)", async () => {
+    const { token, familyId } = await parent();
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
+    ctx.setNow(t("19:00"));
+    await log(token, "sleep", t("19:00"));
+    await savePlan(familyId, [
+      nap("bedtime", "19:00", {}),
+      {
+        id: "feed-evening",
+        kind: "feed",
+        earliest: t("20:00"),
+        likely: t("20:30"),
+        latest: t("21:00"),
+      },
+      dreamFeed("22:30", "22:00", "23:00"),
+    ]);
+    expect(pending()).toEqual([t("22:30")]);
+
+    // Feed at 21:05 is closer to feed-evening (20:30) than dream_feed (22:30) -> nudge stays scheduled!
+    ctx.setNow(t("21:05"));
+    await log(token, "feed_bottle", t("21:05"), {
+      payload: { offeredMl: 120, takenMl: 120 },
+    });
+    expect(pending()).toEqual([t("22:30")]);
+
+    // Feed at 21:40 is within 1 h of 22:00 and closer to dream_feed (22:30) -> nudge is cancelled!
+    ctx.setNow(t("21:40"));
+    const feedId = await log(token, "feed_bottle", t("21:40"), {
+      payload: { offeredMl: 120, takenMl: 120 },
+    });
+    expect(pending()).toEqual([]);
+
+    // Undoing the 21:40 feed restores the scheduled nudge, and removing the 21:05 feed too lets 22:30 fire.
+    ctx.setNow(t("21:41"));
+    await request("DELETE", `/api/events/${feedId}`, { token });
+    expect(pending()).toEqual([t("22:30")]);
+
+    // With the unseen 21:05 feed still present (>= earliest 22:00 - 1 h), firing at 22:30 skips
+    // by the iOS overdue rule (even though 21:05 was closer to the 20:30 feed row at schedule time).
+    const [skippedRes] = await nudges.advanceTo(t("22:30"));
+    expect(skippedRes!.body).toEqual({ outcome: "skipped", reason: "a feed was already logged" });
+    expect(nudges.apns.pushes).toHaveLength(0);
+  });
+
+  it("ignores feeds the plan already saw (event.rev <= plan.logRev) when scheduling and firing dream_feed", async () => {
+    const { token, familyId } = await parent();
+    await request("PATCH", "/api/baby", { token, body: { dreamFeed: "open" } });
+    ctx.setNow(t("19:00"));
+    await log(token, "sleep", t("19:00"));
+
+    // Feed logged at 21:30 BEFORE the plan is saved -> event.rev <= plan.logRev (seen by the plan).
+    ctx.setNow(t("21:30"));
+    await log(token, "feed_bottle", t("21:30"), { payload: { offeredMl: 90, takenMl: 90 } });
+    await savePlan(familyId, [nap("bedtime", "19:00", {}), dreamFeed("22:30", "22:00", "23:00")]);
+    expect(pending()).toEqual([t("22:30")]);
+
+    await nudges.advanceTo(t("22:30"));
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(nudges.apns.pushes[0]!.payload.kind).toBe("dream_feed");
+  });
+
+  it("skips a firing dream_feed job if a feed was logged or dreamFeed was turned off before delivery", async () => {
+    const { token, familyId, babyId } = await parent();
+    await request("PATCH", `/api/babies/${babyId}`, { token, body: { dreamFeed: "open" } });
+    ctx.setNow(t("19:00"));
+    await log(token, "sleep", t("19:00"));
+    await savePlan(familyId, [nap("bedtime", "19:00", {}), dreamFeed("22:30", "22:00", "23:00")]);
+    expect(pending()).toEqual([t("22:30")]);
+
+    // Simulate a feed written right before QStash delivers (bypassing cancel): fireNudge skips it.
+    await ctx.db.insert(event).values({
+      id: randomUUID(),
+      babyId,
+      type: "feed_breast",
+      startAt: new Date(t("21:30")),
+      payload: {},
+      rev: 99,
+      createdAt: new Date(t("21:30")),
+      updatedAt: new Date(t("21:30")),
+    });
+    const [res] = await nudges.advanceTo(t("22:30"));
+    expect(res!.body).toEqual({ outcome: "skipped", reason: "a feed was already logged" });
+    expect(nudges.apns.pushes).toHaveLength(0);
   });
 
   it("does not quiet anything at night", async () => {

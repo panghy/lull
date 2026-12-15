@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { clock, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
-import { matchingPoint, planPoints, planRows, rowForSleep } from "./points";
+import {
+  hasFeedFromWindowLead,
+  matchingPoint,
+  planPoints,
+  planRows,
+  rowForSleep,
+} from "./points";
 
 const t = (time: string) => `2026-12-08T${time}:00.000Z`;
 const at = (time: string) => new Date(t(time));
@@ -38,8 +44,8 @@ const PLAN = [
 ];
 
 describe("planPoints", () => {
-  it("takes the three gradient points of each sleep row and the dream feed, earliest first", () => {
-    expect(planPoints(planRows(PLAN))).toEqual([
+  it("takes the three gradient points of each sleep row and, when dreamFeedOpen is true, the dream feed, earliest first", () => {
+    expect(planPoints(planRows(PLAN), { dreamFeedOpen: true })).toEqual([
       { kind: "must_put_down", at: at("15:10"), rowId: "nap-2" },
       { kind: "should_wake", at: at("16:15"), rowId: "nap-2" },
       { kind: "must_wake", at: at("16:30"), rowId: "nap-2" },
@@ -48,12 +54,80 @@ describe("planPoints", () => {
     ]);
   });
 
+  it("skips dream_feed unless dreamFeedOpen is true", () => {
+    const withoutDream = [
+      { kind: "must_put_down", at: at("15:10"), rowId: "nap-2" },
+      { kind: "should_wake", at: at("16:15"), rowId: "nap-2" },
+      { kind: "must_wake", at: at("16:30"), rowId: "nap-2" },
+      { kind: "must_put_down", at: at("19:20"), rowId: "bedtime" },
+    ];
+    expect(planPoints(planRows(PLAN))).toEqual(withoutDream);
+    expect(planPoints(planRows(PLAN), { dreamFeedOpen: false })).toEqual(withoutDream);
+  });
+
+  it("skips dream_feed when a feed was logged from an hour before its window onward (nearest eligible row)", () => {
+    const rows = planRows([
+      {
+        id: "feed-evening",
+        kind: "feed",
+        earliest: t("20:00"),
+        likely: t("20:30"),
+        latest: t("21:00"),
+      },
+      {
+        id: "dream",
+        kind: "dream_feed",
+        earliest: t("22:00"),
+        likely: t("22:30"),
+        latest: t("23:00"),
+      },
+    ]);
+
+    // 61 min before dream feed earliest (20:59) -> dream feed stays.
+    expect(planPoints(rows, { dreamFeedOpen: true, feeds: [{ startAt: at("20:59") }] })).toEqual([
+      { kind: "dream_feed", at: at("22:30"), rowId: "dream" },
+    ]);
+    // 21:05 is within 1 h before dream's window, but closer to feed-evening (35 m vs 85 m) -> covers feed-evening only.
+    expect(
+      planPoints(rows, {
+        dreamFeedOpen: true,
+        feeds: [{ startAt: at("20:25") }, { startAt: at("21:05") }],
+      }),
+    ).toEqual([{ kind: "dream_feed", at: at("22:30"), rowId: "dream" }]);
+    // 21:40 is closer to dream (50 m vs 70 m) -> covers dream_feed -> skipped.
+    expect(planPoints(rows, { dreamFeedOpen: true, feeds: [{ startAt: at("21:40") }] })).toEqual(
+      [],
+    );
+    // Inside or after the dream window -> skipped.
+    expect(planPoints(rows, { dreamFeedOpen: true, feeds: [{ startAt: at("22:15") }] })).toEqual(
+      [],
+    );
+    expect(planPoints(rows, { dreamFeedOpen: true, feeds: [{ startAt: at("22:45") }] })).toEqual(
+      [],
+    );
+
+    // Without an earlier feed row, exactly 1 h before earliest (21:00) covers dream_feed.
+    const dreamOnly = planRows([PLAN[2]!]);
+    expect(
+      planPoints(dreamOnly, { dreamFeedOpen: true, feeds: [{ startAt: at("20:59") }] }),
+    ).toEqual([{ kind: "dream_feed", at: at("22:30"), rowId: "dream" }]);
+    expect(
+      planPoints(dreamOnly, { dreamFeedOpen: true, feeds: [{ startAt: at("21:00") }] }),
+    ).toEqual([]);
+
+    // Overdue window-lead check matches any feed at or after earliest - 1 h regardless of earlier rows.
+    const dreamRow = rows[1]!;
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("20:59") }])).toBe(false);
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("21:00") }])).toBe(true);
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("21:05") }])).toBe(true);
+  });
+
   it("has no put-down point for a row whose sleep has started", () => {
     // He is asleep, or has slept: "put him down" has nothing to say for this row.
     const [nap, ...rest] = PLAN;
     const rows = planRows([{ ...nap, sleepEventId: "sleep-1" }, ...rest]);
 
-    expect(planPoints(rows)).toEqual([
+    expect(planPoints(rows, { dreamFeedOpen: true })).toEqual([
       { kind: "should_wake", at: at("16:15"), rowId: "nap-2" },
       { kind: "must_wake", at: at("16:30"), rowId: "nap-2" },
       { kind: "must_put_down", at: at("19:20"), rowId: "bedtime" },
@@ -184,7 +258,7 @@ describe("rowForSleep", () => {
 });
 
 describe("matchingPoint", () => {
-  const points = planPoints(planRows(PLAN));
+  const points = planPoints(planRows(PLAN), { dreamFeedOpen: true });
 
   it("finds the same kind on the same row, wherever the planner moved it", () => {
     expect(

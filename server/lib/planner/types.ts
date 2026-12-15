@@ -65,6 +65,7 @@ export interface PromptPoint {
 
 export interface SavedPlan {
   id: string;
+  seq?: number;
   familyId: string;
   babyId: string;
   rows: PlanRow[];
@@ -74,6 +75,8 @@ export interface SavedPlan {
   /** The kind of the reason that made this plan. */
   trigger: string;
   dayStart: Date | null;
+  /** Highest baby event `rev` seen when this plan was made. */
+  logRev: number;
   createdAt: Date;
   /** The gradient points to prompt at: sorted by time, future only, no-nag rules applied. */
   prompts: PromptPoint[];
@@ -102,8 +105,10 @@ export interface PlanSavedEvent {
   /**
    * `night`: no call of the model. The server saved the plan in force again, with the same
    * rows, because the night opened or closed by the clock when the app read the plan.
+   * `profile`: no call of the model. The server dropped rows disabled by a profile switch
+   * (such as turning `dreamFeed` off).
    */
-  reason: ReplanReason | { kind: "night" };
+  reason: ReplanReason | { kind: "night" } | { kind: "profile" };
   /** Optional `X-Lull-Device` header (device id or APNs push token) from the request. */
   sourceDevice?: string;
   /** The device whose request triggered this save, when known (so sync pushes skip it). */
