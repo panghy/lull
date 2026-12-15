@@ -129,40 +129,58 @@ describe("automatic retry for failed plan turns", () => {
     let clockMs = Date.parse(utc("11:05"));
     ctx.setNow(new Date(clockMs).toISOString());
 
-    // Initial failure -> schedules retry 1 at +1 min.
+    // Initial failure -> schedules retry 1 at +1 min (within 75 s -> advertised in replanAt).
     ctx.openrouter.script({ fail: "timeout" });
     const initial = await push(token, [event("cue", at("11:05"), { kind: "yawning" })]);
     const retry1At = clockMs + 60_000;
     expect(initial.body.update.replanAt).toBe(new Date(retry1At).toISOString());
 
-    // Retry 1 at +1 min fails -> schedules retry 2 at +3 min.
+    // Retry 1 at +1 min fails -> schedules retry 2 at +3 min (> 75 s -> NOT advertised in replanAt).
     clockMs = retry1At;
     ctx.setNow(new Date(clockMs).toISOString());
     ctx.openrouter.script({ fail: 503 });
     const r1 = await request("GET", "/api/sync", { token });
     const retry2At = clockMs + 180_000;
     expect(r1.body.update.plan.status).toBe("shifted");
-    expect(r1.body.update.replanAt).toBe(new Date(retry2At).toISOString());
+    expect(r1.body.update.replanAt).toBeUndefined();
+    const [stateAfterR1] = await ctx.db
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, baby.id));
+    expect(stateAfterR1!.planRetryCount).toBe(2);
+    expect(stateAfterR1!.retryAfter?.toISOString()).toBe(new Date(retry2At).toISOString());
 
-    // Sync before +3 min does not call OpenRouter.
-    ctx.setNow(new Date(clockMs + 120_000).toISOString());
+    // Sync with > 75 s remaining does not call OpenRouter and does not advertise replanAt.
+    ctx.setNow(new Date(clockMs + 60_000).toISOString());
     const early2 = await request("GET", "/api/sync", { token });
-    expect(early2.body.update.replanAt).toBe(new Date(retry2At).toISOString());
+    expect(early2.body.update.replanAt).toBeUndefined();
     expect(ctx.openrouter.chats).toHaveLength(callsStart + 2);
 
-    // Retry 2 at +3 min fails -> schedules retry 3 at +10 min.
+    // Once within 75 s of the retry time (30 s left), replanAt is advertised without calling yet.
+    ctx.setNow(new Date(clockMs + 150_000).toISOString());
+    const soon2 = await request("GET", "/api/sync", { token });
+    expect(soon2.body.update.replanAt).toBe(new Date(retry2At).toISOString());
+    expect(ctx.openrouter.chats).toHaveLength(callsStart + 2);
+
+    // Retry 2 at +3 min fails -> schedules retry 3 at +10 min (> 75 s -> NOT advertised in replanAt).
     clockMs = retry2At;
     ctx.setNow(new Date(clockMs).toISOString());
     ctx.openrouter.script({ fail: "timeout" });
     const r2 = await request("GET", "/api/sync", { token });
     const retry3At = clockMs + 600_000;
     expect(r2.body.update.plan.status).toBe("shifted");
-    expect(r2.body.update.replanAt).toBe(new Date(retry3At).toISOString());
+    expect(r2.body.update.replanAt).toBeUndefined();
+    const [stateAfterR2] = await ctx.db
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, baby.id));
+    expect(stateAfterR2!.planRetryCount).toBe(3);
+    expect(stateAfterR2!.retryAfter?.toISOString()).toBe(new Date(retry3At).toISOString());
 
-    // Sync before +10 min does not call OpenRouter.
+    // Sync before +10 min (5 min remaining > 75 s) does not call OpenRouter or advertise replanAt.
     ctx.setNow(new Date(clockMs + 300_000).toISOString());
     const early3 = await request("GET", "/api/sync", { token });
-    expect(early3.body.update.replanAt).toBe(new Date(retry3At).toISOString());
+    expect(early3.body.update.replanAt).toBeUndefined();
     expect(ctx.openrouter.chats).toHaveLength(callsStart + 3);
 
     // Retry 3 at +10 min fails -> stops retrying; no replanAt, pending cleared.
@@ -341,11 +359,18 @@ describe("automatic retry for failed plan turns", () => {
     expect(failed.body.update.replanAt).toBe(utc("21:06"));
 
     // 21:15: the dream_feed nudge (replanFirst: false) fires after the 21:06 retry is due.
-    // The nudge job runs the due retry first, refreshing the plan to fresh.
-    ctx.openrouter.script(
-      calls(plan(nightRows, "Refreshed by nudge job."), reply("Plan refreshed.")),
-    );
+    // The push MUST be sent before the catch-up retry calls OpenRouter, and the retry still
+    // refreshes the plan to fresh.
+    let pushesBeforeRetryCall = -1;
+    ctx.openrouter.respond = () => {
+      pushesBeforeRetryCall = nudges.apns.pushes.length;
+      return calls(plan(nightRows, "Refreshed by nudge job."), reply("Plan refreshed."));
+    };
     await nudges.advanceTo(utc("21:15"));
+    ctx.openrouter.respond = undefined;
+
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(pushesBeforeRetryCall).toBe(1);
 
     const latestPlans = await ctx.db
       .select({ status: planTable.status })
@@ -420,5 +445,53 @@ describe("automatic retry for failed plan turns", () => {
     expect(state!.pendingSince).toBeNull();
     expect(state!.planRetryCount).toBe(0);
     expect(state!.retryAfter).toBeNull();
+  });
+
+  it("retries a transiently failed forced re-plan (POST /api/plan) with no pending event ids", async () => {
+    const { token, baby } = await seedFreshPlan("retry-forced-replan");
+    const t0 = Date.parse(utc("11:05"));
+    ctx.setNow(new Date(t0).toISOString());
+
+    ctx.openrouter.script({ fail: "timeout" });
+    const forced = await request("POST", "/api/plan", { token, body: { reason: "manual" } });
+    const retryAt = new Date(t0 + PLAN_RETRY_BACKOFF_MS[0]).toISOString();
+    expect(forced.status).toBe(200);
+    expect(forced.body.plan.status).toBe("shifted");
+    expect(forced.body.statusLine).toBe(SHIFTED_STATUS);
+    expect(forced.body.replanAt).toBe(retryAt);
+
+    const [stateAfterFail] = await ctx.db
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, baby.id));
+    expect(stateAfterFail!.pendingSince).not.toBeNull();
+    expect(stateAfterFail!.pendingEventIds).toEqual([]);
+    expect(stateAfterFail!.planRetryCount).toBe(1);
+    expect(stateAfterFail!.retryAfter?.toISOString()).toBe(retryAt);
+
+    // After the 1 min backoff, GET /api/plan runs the retry with empty event ids and refreshes.
+    const callsAfterFail = ctx.openrouter.chats.length;
+    ctx.setNow(retryAt);
+    ctx.openrouter.script(
+      calls(plan(NAP_REFRESHED, "Refreshed forced plan."), reply("Plan updated.")),
+    );
+    const retried = await request("GET", "/api/plan", { token });
+    expect(retried.status).toBe(200);
+    expect(retried.body.plan.status).toBe("fresh");
+    expect(retried.body.statusLine).toBe("Refreshed forced plan.");
+    expect(retried.body.replanAt).toBeUndefined();
+    expect(ctx.openrouter.chats).toHaveLength(callsAfterFail + 1);
+    expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain(
+      "The log or the profile changed since your last plan.",
+    );
+
+    const [stateAfterOk] = await ctx.db
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, baby.id));
+    expect(stateAfterOk!.pendingSince).toBeNull();
+    expect(stateAfterOk!.pendingEventIds).toEqual([]);
+    expect(stateAfterOk!.planRetryCount).toBe(0);
+    expect(stateAfterOk!.retryAfter).toBeNull();
   });
 });
