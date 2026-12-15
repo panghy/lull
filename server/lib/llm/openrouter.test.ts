@@ -98,7 +98,14 @@ describe("the OpenRouter client", () => {
         ],
       },
       finishReason: "tool_calls",
-      usage: { promptTokens: 10, completionTokens: 5, reasoningTokens: 2, costUsd: 0.001 },
+      usage: {
+        promptTokens: 10,
+        completionTokens: 5,
+        reasoningTokens: 2,
+        cachedTokens: null,
+        cacheWriteTokens: null,
+        costUsd: 0.001,
+      },
     });
   });
 
@@ -113,9 +120,100 @@ describe("the OpenRouter client", () => {
       promptTokens: null,
       completionTokens: null,
       reasoningTokens: null,
+      cachedTokens: null,
+      cacheWriteTokens: null,
       costUsd: null,
     });
     expect(result.message).toEqual({ role: "assistant", content: "ok" });
+  });
+
+  it("parses cached_tokens and cache_write_tokens from JSON and SSE usage payloads", async () => {
+    const { openrouter: jsonClient } = client(() =>
+      json({
+        id: "gen-cache-json",
+        model: "anthropic/claude-sonnet-5.5",
+        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 4000,
+          completion_tokens: 120,
+          prompt_tokens_details: {
+            cached_tokens: 3100,
+            cache_write_tokens: 450,
+          },
+          completion_tokens_details: { reasoning_tokens: 30 },
+          cost: 0.0021,
+        },
+      }),
+    );
+
+    const jsonRes = await jsonClient.chat(KEY, { model: "anthropic/claude-sonnet-5.5", messages: [] });
+    expect(jsonRes.usage).toEqual({
+      promptTokens: 4000,
+      completionTokens: 120,
+      reasoningTokens: 30,
+      cachedTokens: 3100,
+      cacheWriteTokens: 450,
+      costUsd: 0.0021,
+    });
+
+    // Direct Anthropic-style fallback fields work too.
+    const { openrouter: fallbackClient } = client(() =>
+      json({
+        id: "gen-cache-fallback",
+        model: "anthropic/claude-sonnet-5.5",
+        choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 2500,
+          completion_tokens: 80,
+          cache_read_input_tokens: 1800,
+          cache_creation_input_tokens: 500,
+        },
+      }),
+    );
+    const fallbackRes = await fallbackClient.chat(KEY, {
+      model: "anthropic/claude-sonnet-5.5",
+      messages: [],
+    });
+    expect(fallbackRes.usage).toEqual({
+      promptTokens: 2500,
+      completionTokens: 80,
+      reasoningTokens: null,
+      cachedTokens: 1800,
+      cacheWriteTokens: 500,
+      costUsd: null,
+    });
+
+    // SSE streaming final usage chunk also carries cached and cache write tokens.
+    const { openrouter: sseClient } = client(() =>
+      sse([
+        `data: ${JSON.stringify({
+          id: "gen-cache-sse",
+          model: "anthropic/claude-sonnet-5.5",
+          choices: [{ delta: { role: "assistant", content: "Hi!" } }],
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          id: "gen-cache-sse",
+          model: "anthropic/claude-sonnet-5.5",
+          choices: [{ delta: {}, finish_reason: "stop" }],
+          usage: {
+            prompt_tokens: 5000,
+            completion_tokens: 40,
+            prompt_tokens_details: { cached_tokens: 4200, cache_write_tokens: 0 },
+            cost: 0.0014,
+          },
+        })}\n\n`,
+        "data: [DONE]\n\n",
+      ]),
+    );
+    const sseRes = await sseClient.chat(KEY, { model: "anthropic/claude-sonnet-5.5", messages: [] });
+    expect(sseRes.usage).toEqual({
+      promptTokens: 5000,
+      completionTokens: 40,
+      reasoningTokens: null,
+      cachedTokens: 4200,
+      cacheWriteTokens: 0,
+      costUsd: 0.0014,
+    });
   });
 
   it.each([
