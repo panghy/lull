@@ -649,6 +649,36 @@ describe("prompt points", () => {
     ]);
   });
 
+  it("after 'skip' drops the must-put-down prompt for that row immediately while leaving other rows untouched", () => {
+    const bedtime = row("bedtime", "bedtime", t("19:30"), {
+      gradient: { idealDown: t("19:20"), mustDownBy: t("19:45"), ladder: [] },
+    });
+    const awake = { ...input, rows: [next, bedtime], openSleepId: null };
+    const skipped = [decision("skip", t("14:50"), { promptId: "nap-4:must_down_by" })];
+
+    expect(ids(promptPoints({ ...awake, decisions: skipped }))).toEqual([
+      "bedtime:must_down_by@19:45",
+    ]);
+    // Even with a prior snooze, skip silences the row completely.
+    expect(
+      ids(
+        promptPoints({
+          ...awake,
+          decisions: [
+            decision("ten_more", t("14:45"), { promptId: "nap-4:must_down_by" }),
+            ...skipped,
+          ],
+        }),
+      ),
+    ).toEqual(["bedtime:must_down_by@19:45"]);
+    // Deleting the skip decision (Undo) restores nap-4's prompt.
+    const undone = [{ ...skipped[0]!, deletedAt: new Date(t("14:51")) }];
+    expect(ids(promptPoints({ ...awake, decisions: undone }))).toEqual([
+      "nap-4:must_down_by@18:00",
+      "bedtime:must_down_by@19:45",
+    ]);
+  });
+
   it("after 'not tired' allows one more must-put-down prompt, then none", () => {
     const awake = { ...input, rows: [next], openSleepId: null };
     const once = [decision("not_tired", t("14:50"), { promptId: "nap-4:must_down_by" })];

@@ -13,7 +13,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNull, lte } from "drizzle-orm";
 import type { Db, Tx } from "../db/client";
 import { event, nudge, type NudgeKind } from "../db/schema";
 
-import { KIND_RULES } from "./kinds";
+import { KIND_RULES, parsePromptId } from "./kinds";
 import type { LoggedSleepSpan } from "./points";
 import type { SubjectHistory } from "./policy";
 
@@ -153,11 +153,22 @@ export async function readHistory(
       row.sentAt ? [{ kind: row.kind, origin: row.origin, sentAt: row.sentAt }] : [],
     ),
     decisions: decisions.flatMap((row) => {
-      const { choice, sleepId } = row.payload as { choice?: unknown; sleepId?: unknown };
+      const { choice, sleepId, promptId } = row.payload as {
+        choice?: unknown;
+        sleepId?: unknown;
+        promptId?: unknown;
+      };
       if (typeof choice !== "string") return [];
       // An answer that names another sleep is not about this one.
       if (subject.sleepId && typeof sleepId === "string" && sleepId !== subject.sleepId) return [];
-      return [{ choice, at: row.startAt }];
+      const named = parsePromptId(promptId);
+      return [
+        {
+          choice,
+          at: row.startAt,
+          ...(named ? { rowId: named.rowId, kind: named.kind } : {}),
+        },
+      ];
     }),
   };
 }

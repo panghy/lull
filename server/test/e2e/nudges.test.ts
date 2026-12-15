@@ -502,6 +502,52 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(nudges.apns.pushes).toHaveLength(2);
   });
 
+  it('after "Skip" on a put-down card, must_put_down is silenced for that nap while bedtime still fires', async () => {
+    const { token, familyId } = await parent();
+    await log(token, "sleep", t("10:00"), { endAt: t("11:30") });
+    await savePlan(familyId, [
+      nap("nap-2", "13:15", { mustDownBy: "13:30" }),
+      { ...nap("bedtime", "19:00", { mustDownBy: "19:20" }), kind: "bedtime" },
+    ]);
+
+    // Parent taps Skip on the in-app put-down card at idealDown (before mustDownBy).
+    ctx.setNow(t("13:15"));
+    const skipId = await log(token, "decision", t("13:15"), {
+      payload: { choice: "skip", promptId: "nap-2:must_down_by" },
+    });
+
+    // Even if the plan wasn't updated to drop nap-2, must_put_down is skipped without a replan or push.
+    const [nap2Skipped] = await nudges.advanceTo(t("13:30"));
+    expect(nap2Skipped!.body).toEqual({
+      outcome: "skipped",
+      reason: "the parent skipped this nap",
+    });
+    expect(fakePlanner.replans).toHaveLength(0);
+    expect(nudges.apns.pushes).toHaveLength(0);
+
+    // Bedtime later in the same wake window is NOT silenced by skipping nap-2.
+    const [bedtimeFired] = await nudges.advanceTo(t("19:20"));
+    expect(bedtimeFired!.body).toMatchObject({ outcome: "sent", devices: 1 });
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(nudges.apns.pushes[0]!.payload.decisionId).toBe("bedtime:must_down_by");
+
+    // Undo (deleting a skip decision before mustDownBy) restores put-down alerts for that row.
+    ctx.setNow(t("19:25"));
+    await log(token, "sleep", t("19:25"), { endAt: t("20:00") });
+    ctx.setNow(t("20:05"));
+    await savePlan(familyId, [nap("nap-3", "21:15", { mustDownBy: "21:30" })]);
+    const skip3Id = await log(token, "decision", t("21:15"), {
+      payload: { choice: "skip", promptId: "nap-3:must_down_by" },
+    });
+    ctx.setNow(t("21:16"));
+    await request("DELETE", `/api/events/${skip3Id}`, { token });
+    const [nap3Restored] = await nudges.advanceTo(t("21:30"));
+    expect(nap3Restored!.body).toMatchObject({ outcome: "sent", devices: 1 });
+    expect(nudges.apns.pushes).toHaveLength(2);
+    expect(nudges.apns.pushes[1]!.payload.decisionId).toBe("nap-3:must_down_by");
+    expect(skipId).toBeTruthy();
+  });
+
   it('after "He\'s not tired" only one more "put him down" goes for that sleep', async () => {
     const { token, familyId } = await parent();
     await savePlan(familyId, [nap("nap-2", "13:15", { mustDownBy: "13:30" })]);
