@@ -162,7 +162,7 @@ final class AppStore {
     private(set) var currentBabyID: String?
     /// Every baby in the family, oldest first, as `GET /api/babies` last said.
     private(set) var babies: [BabyDTO] = []
-    /// How many babies the family may have, as the server last said (nil: it never did; `BabiesModel.limit` falls back to 4).
+    /// How many babies the family may have, as the server last said (nil: it never did; `BabiesModel.limit` falls back to 8, the limit before the server sent one).
     private(set) var maxBabies: Int?
     /// A short notice after the baby on screen was removed on another phone. Cleared by the view.
     var babyNotice: String?
