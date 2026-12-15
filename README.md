@@ -1,9 +1,12 @@
 # Lull
 
-Lull is an iOS app that logs a baby's day and keeps a flexible plan for the rest of it.
-A language model makes the plan, using the family's own OpenRouter key.
+Lull is an iOS app that logs a baby's day and keeps a flexible AI sleep plan for the rest of it.
+Manual logging, history, and caregiver sync stay free forever; AI planning and Ask Lull chat are
+backed by a single family-wide App Store subscription (Standard, Pro, or BYOK with your own
+OpenRouter key).
 
-This repo is private. The app is tested through TestFlight.
+- Website: [lull.family](https://lull.family) ([Privacy Policy](https://lull.family/privacy) · [Terms of Use](https://lull.family/terms) · [Support](https://lull.family/support))
+- License: Source-available, All Rights Reserved — see [`LICENSE`](LICENSE).
 
 ## Layout
 
