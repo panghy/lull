@@ -71,6 +71,8 @@ final class MockAPIClient: APIClient {
     var planFlaggedNote: String?
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
+    /// The first pull works, the next ones answer 503 until a re-plan (POST /plan) works.
+    var syncDownAfterFirst = false
     /// The next PUT is stored by the server, then fails with this error (the response was lost).
     var putStoredThenFail: APIError?
     /// Events pushed so far, over all pushes.
@@ -326,6 +328,7 @@ final class MockAPIClient: APIClient {
 
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         try gate("snapshot"); try scope(write: false)
+        if syncDownAfterFirst, !syncRequests.isEmpty { throw APIError.server(503, "unavailable") }
         syncRequests.append(since)
         let after = since.flatMap(Int.init) ?? 0
         let size = min(limit, pageLimit ?? limit)
@@ -720,6 +723,7 @@ final class MockAPIClient: APIClient {
         }
         planReasons.append(reason)
         if let onPlan { await onPlan() }
+        syncDownAfterFirst = false
         let t = clock()
         let nap = t.addingTimeInterval(100 * 60)
         let bed = max(at(19, 10), t.addingTimeInterval(5 * 3600))

@@ -109,6 +109,11 @@ final class AppEnvironment {
                 default: mock.streamScript = words.map { .delta($0) }
                 }
             }
+            // LULL_STALE_PLAN=1: the first pull works, the next ones fail (503) until a re-plan works: Home's plan goes stale.
+            // LULL_REPLAN_FAIL=1: the first re-plan (POST /plan) fails as a model timeout. LULL_REPLAN_DELAY=<seconds>: each re-plan takes that long.
+            if env["LULL_STALE_PLAN"] == "1" { mock.syncDownAfterFirst = true }
+            if env["LULL_REPLAN_FAIL"] == "1" { mock.failOnce["plan"] = .server(504, #"{"error":{"code":"model_timeout","message":"The model took too long."}}"#) }
+            if let d = Double(env["LULL_REPLAN_DELAY"] ?? "") { mock.onPlan = { try? await Task.sleep(for: .seconds(d)) } }
             // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
@@ -139,6 +144,8 @@ final class AppEnvironment {
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
+        // LULL_STALE_PLAN=1: a second pull, a moment after the launch's, fails: the plan on screen is stale
+        if isMock, env["LULL_STALE_PLAN"] == "1" { Task { [store] in try? await Task.sleep(for: .seconds(2)); await store.refresh() } }
         if isMock, env["LULL_FAMILY"] == "sam-later", let mock = api as? MockAPIClient {
             let family = family
             Task { try? await Task.sleep(for: .seconds(4)); mock.simulateJoin(name: "Sam"); await family.load() }
