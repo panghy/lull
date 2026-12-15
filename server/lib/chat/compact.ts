@@ -5,11 +5,16 @@
 import { eq } from "drizzle-orm";
 
 import { findBabyById } from "../account";
-import { family as familyTable } from "../db/schema";
+import { family as familyTable, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import { logCall } from "../llm/calls";
-import { defaultModel } from "../llm/models";
-import { COMPACT_TIMEOUT_MS, OpenRouterError, STREAM_IDLE_TIMEOUT_MS } from "../llm/openrouter";
+import { cachedModel, defaultModel } from "../llm/models";
+import {
+  COMPACT_TIMEOUT_MS,
+  OpenRouterError,
+  STREAM_IDLE_TIMEOUT_MS,
+  type ChatRequest,
+} from "../llm/openrouter";
 import { COMPACT_PROMPT } from "../planner/prompt";
 import { readState, saveSummary } from "../planner/state";
 import { openFamilyKey } from "../settings";
@@ -49,12 +54,19 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
     .join("\n\n")
     .slice(-MAX_INPUT_CHARS);
   const model = family.model ?? (await defaultModel(db));
+  // Summarization does not need deep reasoning: use the lowest effort the model supports
+  // ("none" when reasoning can be disabled, "low" when the model requires reasoning).
+  const cached = await cachedModel(db, model);
+  const reasoningLevel: ReasoningLevel = cached?.reasoningMandatory ? "low" : "off";
+  const reasoning: ChatRequest["reasoning"] = cached?.reasoningMandatory
+    ? { effort: "low" }
+    : { effort: "none" };
   const record = {
     familyId,
     memberId: null,
     purpose: "compact" as const,
     model,
-    reasoning: family.reasoningLevel,
+    reasoning: reasoningLevel,
     toolCalls: [],
     validation: null,
     at: now(),
@@ -65,6 +77,7 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
       key,
       {
         model,
+        reasoning,
         messages: [
           { role: "system", content: COMPACT_PROMPT },
           {

@@ -218,8 +218,8 @@ function modelMessage(row: ChatRow, timeZone: string): ModelMessage | undefined 
   }
 }
 
-/** The newest turns keep their tool calls and results; older ones are replayed as a short record. */
-export const FULL_TURNS = 3;
+/** The newest turn keeps its tool calls and results; older ones are replayed as a short record. */
+export const FULL_TURNS = 1;
 const RECORD_TEXT_CHARS = 300;
 
 const cut = (text: string, max = RECORD_TEXT_CHARS) =>
