@@ -120,9 +120,6 @@ struct HomeView: View {
             case .upForTheDay: UpForTheDaySheet(store: store).formSheet()
             }
         }
-        .overlay(alignment: .top) {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in savedLine(now: store.now) }
-        }
         // someone joined the family: a quiet one-time banner under the header
         .overlay(alignment: .top) {
             if let n = family.joinNotice {
@@ -444,8 +441,6 @@ struct HomeView: View {
                 .padding(.horizontal, Self.pageMargin)
                 // the bar comes and goes (on the hour before its event) in its own place, with a short ease; nothing else moves
                 .animation(.easeInOut(duration: 0.25), value: hasBar)
-                // the toast sits above the buttons, so they do not move under the thumb
-                .overlay(alignment: .top) { babyToastLayer.alignmentGuide(.top) { d in d[.bottom] + 8 } }
             }
         }
         let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
@@ -453,7 +448,7 @@ struct HomeView: View {
         // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
         // the dots above the bar.
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20).frame(width: columnWidth)
+            topBar.padding(.horizontal, 20).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
             // the pages span the whole width (a swipe works beside the column too); their content is the column
             // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
             // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
@@ -481,8 +476,6 @@ struct HomeView: View {
         }
         .frame(width: outerWidth)
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
-        // iPad portrait: the buttons scroll with the ring, so the toast floats at the foot of the column
-        .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16 + Self.dotsHeight).frame(width: columnWidth) } }
     }
 
     /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
@@ -510,16 +503,6 @@ struct HomeView: View {
         .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
     }
 
-    /// "Now showing Mia" with Undo, for 5 seconds after a switch.
-    private var babyToastLayer: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            if let t = babyToast, t.visible(at: store.now) {
-                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
-                    .padding(.horizontal, 20)
-            }
-        }
-    }
-
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
     /// column, the status, the buttons and the cards.
     private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
@@ -528,7 +511,7 @@ struct HomeView: View {
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
-                topBar
+                topBar.zIndex(1)
                 Spacer(minLength: 0)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
                 if let bar = visibleZoneBar(h, now: now, stale: stale) {
@@ -552,8 +535,6 @@ struct HomeView: View {
             }
             .frame(width: side)
             .padding(.vertical, 14)
-            // the toast at the foot of the status column, clear of the ring and the zone bar
-            .overlay(alignment: .bottom) { babyToastLayer.padding(.horizontal, -20).padding(.bottom, 14) }
         }
         .padding(.horizontal, 28).padding(.top, 14)
     }
@@ -563,7 +544,7 @@ struct HomeView: View {
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
         let metrics = RingMetrics(side: RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: size.height - 190))
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20)
+            topBar.padding(.horizontal, 20).zIndex(1)
             ScrollView {
                 VStack(spacing: 14) {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
@@ -579,16 +560,54 @@ struct HomeView: View {
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("homeScroll")
         }
-        .overlay(alignment: .top) { babyToastLayer.padding(.top, 44) }
     }
 
-    /// The baby's name chip: pinned at the top of every page, top left (no heading).
+    /// The baby's name chip: pinned at the top of every page, top left (no heading). Beside it, for a few seconds, the undo capsule ("Diaper
+    /// saved · Undo", "Now showing Mia · Undo"): trailing on the iPhone, centred over the ring column on the iPad and the unfolded Duo, and
+    /// just below the chip row, centred, when it does not fit there (`UndoCapsuleFit`).
     private var topBar: some View {
-        HStack {
+        HeaderCapsuleLayout(alignment: UndoCapsuleFit.alignment(mode)) {
             BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
-            Spacer()
+            // ticks once a second only while a message can show, so the chip does not redraw every second at rest
+            if capsuleDeadline != nil && !capsuleRetired {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in headerCapsule(now: store.now) }
+            }
         }
         .frame(minHeight: 40)
+        // retire the timer when the last message runs out
+        .task(id: capsuleDeadline) {
+            capsuleRetired = false
+            guard let d = capsuleDeadline else { return }
+            if UndoCapsuleFit.ticks(deadline: d, now: store.now) { try? await Task.sleep(for: .seconds(d.timeIntervalSince(store.now) + 0.2)) }
+            if !Task.isCancelled { capsuleRetired = true }
+        }
+    }
+    /// When the saved line and the baby toast have both run out (nil: neither has been shown).
+    private var capsuleDeadline: Date? {
+        UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: AppStore.savedLineSeconds,
+                                toastAt: babyToast?.at, toastSeconds: BabySwitcher.Toast.seconds)
+    }
+    @State private var capsuleRetired = false
+
+    /// The capsule for the newer live message, if any.
+    @ViewBuilder private func headerCapsule(now: Date) -> some View {
+        let saved = store.visibleSaved(now: now)
+        let toast = babyToast.flatMap { $0.visible(at: now) ? $0 : nil }
+        let message = UndoCapsuleFit.pick(savedAt: saved?.at, toastAt: toast?.at)
+        Group {
+            if message == .saved, let saved {
+                UndoCapsule(text: saved.text, textID: "savedLine", canUndo: saved.canUndo, undoID: "undo", mark: {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(UndoCapsule<EmptyView>.savedCheck)
+                        .accessibilityHidden(true)
+                }, onUndo: { store.undoLastSaved() })
+                .id("saved-\(saved.at.timeIntervalSince1970)")
+                .transition(.undoCapsule(reduceMotion: reduceMotion))
+            } else if message == .toast, let t = toast {
+                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
+                    .id("toast-\(t.at.timeIntervalSince1970)")
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3), value: message)
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
@@ -760,22 +779,6 @@ struct HomeView: View {
                     }
                 }
             }
-        }
-    }
-
-    /// "Diaper saved · Undo", for a few seconds.
-    @ViewBuilder private func savedLine(now: Date) -> some View {
-        if let saved = store.visibleSaved(now: now) {
-            HStack {
-                Text(saved.text).font(Theme.ui(15, weight: .medium)).accessibilityIdentifier("savedLine")
-                Spacer()
-                if saved.canUndo {
-                    Button("Undo") { store.undoLastSaved() }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("undo")
-                }
-            }
-            .padding(.horizontal, 16).frame(minHeight: 48)
-            .background(Capsule().fill(Theme.cardHi)).overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 8).padding(.top, 36)
-            .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
