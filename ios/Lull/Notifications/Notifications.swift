@@ -124,8 +124,8 @@ final class LocalNudges {
             c.title = p.title; c.body = p.body; c.categoryIdentifier = p.category
             c.threadIdentifier = "lull"
             if let id = babyID() { c.userInfo = ["babyId": id] }
-            // Always .active, never time-sensitive: they come through when the parent has allowed Lull in a Focus.
-            c.interruptionLevel = .active
+            // "act" points (must put down, must wake) are time-sensitive; should wake and dream feed stay .active.
+            c.interruptionLevel = p.act ? .timeSensitive : .active
             c.sound = .default
             let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: p.date)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
+import { clock, INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
 import {
   hasFeedFromWindowLead,
   matchingPoint,
   planPoints,
   planRows,
   rowForSleep,
+  sleepSatisfiesPutDown,
 } from "./points";
 
 const t = (time: string) => `2026-12-08T${time}:00.000Z`;
@@ -443,5 +444,127 @@ describe("the words of a nudge", () => {
         }
       }
     }
+  });
+});
+
+describe("INTERRUPTION_LEVEL and sleepSatisfiesPutDown", () => {
+  it("maps act nudges (must_put_down, must_wake) to time-sensitive and attention nudges to active", () => {
+    expect(INTERRUPTION_LEVEL[KIND_RULES.must_put_down.level]).toBe("time-sensitive");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.must_wake.level]).toBe("time-sensitive");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.should_wake.level]).toBe("active");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.dream_feed.level]).toBe("active");
+    expect(INTERRUPTION_LEVEL.info).toBe("passive");
+  });
+
+  it("does not let a pre-bedtime catnap ending before mustDownBy satisfy bedtime", () => {
+    const rows = planRows([
+      {
+        id: "bedtime",
+        kind: "bedtime",
+        earliest: t("18:45"),
+        likely: t("19:00"),
+        gradient: { cueFrom: t("18:40"), mustDownBy: t("19:20") },
+      },
+    ]);
+    const bedtime = rows[0]!;
+
+    // 25-min catnap 18:45–19:10 started after the 18:40 cue, but ended before 19:20 mustDownBy.
+    expect(
+      sleepSatisfiesPutDown(rows, bedtime, [
+        { id: "catnap", startAt: at("18:45"), endAt: at("19:10") },
+      ]),
+    ).toBe(false);
+
+    // Still open at 19:20 -> satisfies bedtime.
+    expect(
+      sleepSatisfiesPutDown(rows, bedtime, [{ id: "bed-sleep", startAt: at("18:55"), endAt: null }]),
+    ).toBe(true);
+
+    // Real sleep (>= 20 min) that ran across 19:20 -> satisfies bedtime.
+    expect(
+      sleepSatisfiesPutDown(rows, bedtime, [
+        { id: "bed-sleep", startAt: at("18:55"), endAt: at("19:20") },
+      ]),
+    ).toBe(true);
+
+    // False start (< 20 min) even straddling 19:20 -> does not satisfy bedtime.
+    expect(
+      sleepSatisfiesPutDown(rows, bedtime, [
+        { id: "false-start", startAt: at("19:10"), endAt: at("19:25") },
+      ]),
+    ).toBe(false);
+  });
+
+  it("does not let a late earlier nap tied to another row satisfy the next nap", () => {
+    const rows = planRows([
+      {
+        id: "nap-1",
+        kind: "nap",
+        likely: t("10:30"),
+        sleepEventId: "late-nap-1",
+        gradient: { cueFrom: t("10:15"), mustDownBy: t("10:45") },
+      },
+      {
+        id: "nap-2",
+        kind: "nap",
+        earliest: t("12:40"),
+        likely: t("12:45"),
+        gradient: { cueFrom: t("12:30"), mustDownBy: t("13:00") },
+      },
+    ]);
+    const nap2 = rows[1]!;
+
+    // Late nap-1 started after nap-2's 12:30 cue and even ran past 13:00, but belongs to nap-1.
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "late-nap-1", startAt: at("12:35"), endAt: at("13:05") },
+      ]),
+    ).toBe(false);
+
+    // Untied sleep closer to an untied earlier row also belongs to that earlier row, not nap-2.
+    const untied = planRows([
+      { id: "nap-1", kind: "nap", likely: t("11:30"), gradient: { mustDownBy: t("11:45") } },
+      {
+        id: "nap-2",
+        kind: "nap",
+        likely: t("13:00"),
+        gradient: { cueFrom: t("12:30"), mustDownBy: t("13:15") },
+      },
+    ]);
+    expect(
+      sleepSatisfiesPutDown(untied, untied[1]!, [
+        { id: "nap-1-sleep", startAt: at("12:00"), endAt: at("13:20") },
+      ]),
+    ).toBe(false);
+
+    // Nap-2's own real sleep running across 13:00 satisfies nap-2.
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "nap-2-sleep", startAt: at("12:40"), endAt: at("13:10") },
+      ]),
+    ).toBe(true);
+
+    // Nap-2's own real nap (>= 20 min) started at or after cueFrom (12:30) and ended before
+    // mustDownBy (13:00) also satisfies nap-2, so a failed re-plan cannot fire "Put him down now".
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "nap-2-in-window", startAt: at("12:32"), endAt: at("12:55") },
+      ]),
+    ).toBe(true);
+
+    // A short false start (< 20 min) inside nap-2's window does not satisfy nap-2.
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "nap-2-false-start", startAt: at("12:35"), endAt: at("12:50") },
+      ]),
+    ).toBe(false);
+
+    // An earlier nap before cueFrom (even if not in rows) that ended before mustDownBy does not satisfy nap-2.
+    const nap2Only = rows.slice(1);
+    expect(
+      sleepSatisfiesPutDown(nap2Only, nap2, [
+        { id: "earlier-nap", startAt: at("11:00"), endAt: at("12:00") },
+      ]),
+    ).toBe(false);
   });
 });

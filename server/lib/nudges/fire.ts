@@ -25,6 +25,7 @@ import {
   planPoints,
   planRows,
   rowForSleep,
+  sleepSatisfiesPutDown,
 } from "./points";
 import { mayFire } from "./policy";
 import {
@@ -169,6 +170,20 @@ async function fire(
   let checked = await check();
   if ("skip" in checked) return skip(checked.skip);
 
+  if (row.origin === "plan" && row.kind === "must_put_down") {
+    const existing = await latestPlan(db, row.babyId);
+    if (existing) {
+      const existingRows = planRows(existing.rows);
+      const existingPoint = matchingPoint(planPoints(existingRows), row);
+      const existingRow = existingPoint
+        ? existingRows.find((candidate) => candidate.id === existingPoint.rowId)
+        : undefined;
+      if (existingRow && sleepSatisfiesPutDown(existingRows, existingRow, checked.state.recentSleeps)) {
+        return skip("this row's sleep already happened");
+      }
+    }
+  }
+
   // The time the alert speaks of. A re-plan may change it.
   let at = row.fireAt;
   let planId = row.planId;
@@ -241,6 +256,12 @@ async function fire(
           hasFeedFromWindowLead(matchedRow, feeds)
         ) {
           return skip("a feed was already logged");
+        }
+      }
+      if (row.kind === "must_put_down") {
+        const matchedRow = rows.find((candidate) => candidate.id === point.rowId);
+        if (matchedRow && sleepSatisfiesPutDown(rows, matchedRow, checked.state.recentSleeps)) {
+          return skip("this row's sleep already happened");
         }
       }
       if (point.at.getTime() - now.getTime() > MOVED_AFTER_MS) {

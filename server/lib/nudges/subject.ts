@@ -14,13 +14,16 @@ import type { Db, Tx } from "../db/client";
 import { event, nudge, type NudgeKind } from "../db/schema";
 
 import { KIND_RULES } from "./kinds";
+import type { LoggedSleepSpan } from "./points";
 import type { SubjectHistory } from "./policy";
 
 export interface SleepState {
   /** The sleep in progress: the latest sleep event, when it has no end. */
   open?: { id: string; startAt: Date };
   /** The latest sleep that has ended. */
-  lastEnded?: { id: string; endAt: Date };
+  lastEnded?: { id: string; startAt: Date; endAt: Date };
+  /** Recent non-deleted sleeps started at or before `now` (latest first, `endAt` null while open). */
+  recentSleeps: LoggedSleepSpan[];
 }
 
 export interface Subject {
@@ -48,19 +51,21 @@ export async function readSleepState(db: Db | Tx, babyId: string, now: Date): Pr
     .orderBy(desc(event.startAt))
     .limit(20);
 
-  const latest = sleeps[0];
-  const open =
-    latest && (latest.endAt === null || latest.endAt.getTime() > now.getTime())
-      ? { id: latest.id, startAt: latest.startAt }
-      : undefined;
+  const recentSleeps: LoggedSleepSpan[] = sleeps.map((sleep) => ({
+    id: sleep.id,
+    startAt: sleep.startAt,
+    endAt: sleep.endAt && sleep.endAt.getTime() <= now.getTime() ? sleep.endAt : null,
+  }));
+  const latest = recentSleeps[0];
+  const open = latest && latest.endAt === null ? { id: latest.id, startAt: latest.startAt } : undefined;
   let lastEnded: SleepState["lastEnded"];
-  for (const sleep of sleeps) {
-    if (sleep.endAt === null || sleep.endAt.getTime() > now.getTime()) continue;
+  for (const sleep of recentSleeps) {
+    if (sleep.endAt === null) continue;
     if (!lastEnded || sleep.endAt.getTime() > lastEnded.endAt.getTime()) {
-      lastEnded = { id: sleep.id, endAt: sleep.endAt };
+      lastEnded = { id: sleep.id, startAt: sleep.startAt, endAt: sleep.endAt };
     }
   }
-  return { open, lastEnded };
+  return { open, lastEnded, recentSleeps };
 }
 
 /**

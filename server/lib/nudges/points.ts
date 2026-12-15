@@ -167,6 +167,49 @@ export function planPoints(rows: PlanRowTimes[], options: PlanPointsOptions = {}
   return points.sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
+/** Ended sleeps shorter than this are false starts and do not satisfy a planned put-down row. */
+export const MIN_REAL_SLEEP_MS = 20 * 60_000;
+
+export interface LoggedSleepSpan {
+  id: string;
+  startAt: Date;
+  /** Null while the sleep is still in progress at `now`. */
+  endAt: Date | null;
+}
+
+/**
+ * True when a logged sleep already satisfies `row`'s `must_put_down` alert: the sleep belongs
+ * to this row (`rowForSleep(rows, sleep)?.id === row.id`), and is either:
+ * - still open,
+ * - a real sleep (>= 20 min) that ran at least until `row.mustDownBy`, or
+ * - for a `nap` row, a real sleep (>= 20 min) that started at or after the row's cue
+ *   (`cueFrom ?? earliest ?? likely`), so a failed re-plan cannot fire "Put him down now"
+ *   right after the nap ends.
+ *
+ * A pre-bedtime catnap ending before `mustDownBy`, a short false start (< 20 min), or a late
+ * earlier nap tied to another row returns false so `must_put_down` still fires when needed.
+ */
+export function sleepSatisfiesPutDown(
+  rows: PlanRowTimes[],
+  row: PlanRowTimes,
+  sleeps: readonly LoggedSleepSpan[],
+): boolean {
+  if (!row.mustDownBy || sleeps.length === 0) return false;
+  const mustDownMs = row.mustDownBy.getTime();
+  const cueMs = (row.cueFrom ?? row.earliest ?? row.likely)?.getTime();
+  for (const sleep of sleeps) {
+    if (rowForSleep(rows, sleep)?.id !== row.id) continue;
+    if (sleep.endAt === null) return true;
+    const durationMs = sleep.endAt.getTime() - sleep.startAt.getTime();
+    if (durationMs < MIN_REAL_SLEEP_MS) continue;
+    if (sleep.endAt.getTime() >= mustDownMs) return true;
+    if (row.kind === "nap" && cueMs !== undefined && sleep.startAt.getTime() >= cueMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The row a sleep belongs to: the row the planner tied to that sleep event, or else, by the
  * app's own rule (HomeModel `nearestSleepRow`), a sleep row whose put-down window, widened by
