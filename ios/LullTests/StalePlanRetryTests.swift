@@ -266,7 +266,9 @@ import SwiftData
     /// On its way: the planning light (`updating`) stays on until the replanAt pull brings the plan, then goes off.
     func testOnItsWayTheLightGoesOffWhenTheReplanAtPullBringsThePlan() async throws {
         let (s, mock) = try await makeStale()
-        s.replanPullDelay = 0
+        // a short real wait: with none, the pulls (all still answering `replanAt`) run back to back before `retryPlan` returns, the chain
+        // gives up at its cap and the light goes off before it can be checked
+        s.replanPullDelay = 0.5
         mock.replanAt = now   // the pull's answer: the server is planning
         await s.retryPlan()
         XCTAssertEqual(mock.planReasons, [], "no forced turn")

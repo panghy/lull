@@ -682,7 +682,8 @@ final class LullUITests: XCTestCase {
         // then it settles: the light goes, and the pull worked, so there is no stale message either
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: app.descendants(matching: .any)["updating"].firstMatch)
-        waitForExpectations(timeout: 15)
+        // the slow pull alone is 4 s; on a loaded machine (a load average in the hundreds) the settle took over 15 s
+        waitForExpectations(timeout: 30)
         XCTAssertFalse(app.staticTexts["planStale"].exists)
     }
 
