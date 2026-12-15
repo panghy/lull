@@ -107,4 +107,96 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["tab.stats"].exists, "Stats is Home's first page on the phone")
     }
+
+    // MARK: A touched bar
+
+    /// A tap on a day's column in a Week chart: the column's centre, low enough to hit a bar (the y axis is on the right).
+    @MainActor func tapDay(_ chart: XCUIElement, column: Int, of count: Int = 7) {
+        chart.coordinate(withNormalizedOffset: CGVector(dx: (Double(column) + 0.5) / Double(count) * 0.88, dy: 0.85)).tap()
+    }
+
+    @MainActor func scrollUntilHittable(_ app: XCUIApplication, _ e: XCUIElement) {
+        for _ in 0..<6 where !(e.exists && e.isHittable) { el(app, "statsView").swipeUp() }
+    }
+
+    @MainActor func openStats(_ app: XCUIApplication) {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let tab = app.buttons["tab.stats"]; XCTAssertTrue(tab.waitForExistence(timeout: 10)); tab.tap()
+        } else {
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 10)); app.swipeRight()
+        }
+        XCTAssertTrue(el(app, "stats.sleepChart").waitForExistence(timeout: 5))
+    }
+
+    /// Week: a tap on a sleep bar shows that day's date, total, night and naps in the legend; a second tap clears it; switching the range
+    /// clears it too; and the page still scrolls and pages.
+    @MainActor func testATouchedSleepBarShowsItsDayInTheLegend() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad side-by-side has its own test")
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        openStats(app)
+        let chart = el(app, "stats.sleepChart"), legend = el(app, "stats.sleepChart.selection")
+        XCTAssertFalse(legend.exists, "nothing touched yet")
+        tapDay(chart, column: 5)
+        XCTAssertTrue(legend.waitForExistence(timeout: 3), "the legend shows the touched day")
+        XCTAssertNotNil(legend.label.range(of: #"^\w{3} \d{1,2} \w{3} · \d+ h"#, options: .regularExpression), legend.label)
+        XCTAssertTrue(legend.label.contains("Night ") && legend.label.contains("Naps "), legend.label)
+        let first = legend.label
+        tapDay(chart, column: 2)
+        XCTAssertTrue(legend.waitForExistence(timeout: 2))
+        XCTAssertNotEqual(legend.label, first, "another day moves the selection")
+        tapDay(chart, column: 2)
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap on the same day clears it")
+        // the range clears it
+        tapDay(chart, column: 4)
+        XCTAssertTrue(legend.waitForExistence(timeout: 2))
+        app.buttons["stats.range.month"].tap(); app.buttons["stats.range.week"].tap()
+        XCTAssertTrue(chart.waitForExistence(timeout: 3))
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a new range starts with nothing touched")
+        // still scrolls and still pages
+        tapDay(chart, column: 4)
+        let milk = el(app, "stats.milkChart")
+        scrollUntilHittable(app, milk)
+        XCTAssertTrue(milk.isHittable, "the page scrolls up past the charts")
+        for _ in 0..<6 { el(app, "statsView").swipeDown() }
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["btn.asleep"].isHittable, "Home still pages back to the ring")
+    }
+
+    @MainActor func testATouchedMilkBarShowsItsDayInTheLegend() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        openStats(app)
+        let chart = el(app, "stats.milkChart"), legend = el(app, "stats.milkChart.selection")
+        scrollUntilHittable(app, chart)
+        tapDay(chart, column: 5)
+        XCTAssertTrue(legend.waitForExistence(timeout: 3))
+        XCTAssertNotNil(legend.label.range(of: #"^\w{3} \d{1,2} \w{3} · (\d+ ml|\d+ min breast|Nothing logged)"#, options: .regularExpression), legend.label)
+        tapDay(chart, column: 5)
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap clears it")
+    }
+
+    /// Day: a tap on the sleep meter shows the total with night and naps; another hides it. The milk bar shows its total the same way.
+    @MainActor func testTheDayMeterAndMilkBarShowTheirTotals() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        openStats(app)
+        app.buttons["stats.range.day"].tap()
+        let meter = el(app, "stats.dayMeter"), legend = el(app, "stats.dayMeter.selection")
+        XCTAssertTrue(meter.waitForExistence(timeout: 3))
+        meter.tap()
+        XCTAssertTrue(legend.waitForExistence(timeout: 2))
+        XCTAssertTrue(legend.label.hasPrefix("Total "), legend.label)
+        XCTAssertTrue(legend.label.contains("Night ") && legend.label.contains("Naps "), legend.label)
+        meter.tap()
+        XCTAssertFalse(legend.waitForExistence(timeout: 1), "a second tap hides it")
+        let bar = el(app, "stats.milkBar"), milk = el(app, "stats.milkBar.selection")
+        scrollUntilHittable(app, bar)
+        XCTAssertGreaterThanOrEqual(bar.frame.height, 43.5, "the milk bar is a 44 pt tap target: \(bar.frame)")
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()   // near the top edge, above the 16 pt bar
+        XCTAssertTrue(milk.waitForExistence(timeout: 2))
+        XCTAssertTrue(milk.label.hasPrefix("Total "), milk.label)
+        bar.tap()
+        XCTAssertFalse(milk.waitForExistence(timeout: 1))
+    }
 }

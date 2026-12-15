@@ -395,3 +395,77 @@ private extension EventDTO {
         return []
     }
 }
+
+/// A part of a Stats chart, for its legend key's colour.
+enum StatsPart: Equatable { case night, naps, planned, target, formula, breastMilk, unspecified }
+
+/// The legend under a chart while one of its bars (or the Day view's meter) is touched: that bar's total and its parts.
+struct StatsSelectionLegend: Equatable {
+    struct Key: Equatable { var part: StatsPart; var label: String }
+    var title: String
+    var keys: [Key]
+    /// What VoiceOver reads: the title, then each key.
+    var spoken: String { ([title] + keys.map(\.label)).joined(separator: ", ") }
+
+    static let nothing = "Nothing logged"
+
+    /// A Week or Month sleep bar: "Tue 10 Dec · 13 h 45" with Night and Naps.
+    static func sleepDay(_ d: StatsDay, date: String) -> Self {
+        guard d.sleepLogged else { return .init(title: "\(date) · \(nothing)", keys: []) }
+        return .init(title: "\(date) · \(StatsText.hm(d.total))", keys: sleepKeys(d))
+    }
+
+    /// A Week or Month milk bar: "Tue 10 Dec · 780 ml", the breast minutes alongside, and the non-zero milk types.
+    static func milkDay(_ d: StatsDay, date: String) -> Self {
+        guard let total = milkTotal(d) else { return .init(title: "\(date) · \(nothing)", keys: []) }
+        return .init(title: "\(date) · \(total)", keys: milkKeys(d))
+    }
+
+    /// The Day view's sleep meter: "Total 13 h 58" with Night, Naps, and Planned and Target when there are some.
+    static func dayMeter(_ d: StatsDay, planned: TimeInterval, band: TargetBand?) -> Self {
+        var keys = sleepKeys(d, always: true)
+        if planned > 0 { keys.append(.init(part: .planned, label: "Planned \(StatsText.hm(planned))")) }
+        if let band { keys.append(.init(part: .target, label: "Target \(band.label)")) }
+        return .init(title: "Total \(StatsText.hm(d.total))", keys: keys)
+    }
+
+    /// The Day view's milk bar: "Total 780 ml" with the non-zero milk types.
+    static func dayMilk(_ d: StatsDay) -> Self {
+        guard let total = milkTotal(d) else { return .init(title: nothing, keys: []) }
+        return .init(title: "Total \(total)", keys: milkKeys(d))
+    }
+
+    /// The day's index from a Week or Month chart's x value, "index|letter" (see `StatsBaby.axisLabel`).
+    static func dayIndex(_ label: String) -> Int? {
+        guard let bar = label.firstIndex(of: "|") else { return nil }
+        return Int(label[..<bar])
+    }
+
+    /// A tap on the selected bar clears it, a tap on another bar moves to it, and a tap off the bars keeps it.
+    static func toggle<ID: Equatable>(_ current: ID?, tapped: ID?) -> ID? {
+        guard let tapped else { return current }
+        return tapped == current ? nil : tapped
+    }
+
+    private static func sleepKeys(_ d: StatsDay, always: Bool = false) -> [Key] {
+        [Key(part: .night, label: "Night \(StatsText.hm(d.night))"), Key(part: .naps, label: "Naps \(StatsText.hm(d.naps))")]
+            .enumerated().filter { always || [d.night, d.naps][$0.offset] > 0 }.map(\.element)
+    }
+
+    private static func ml(_ v: Double) -> String { "\(Int(v.rounded())) ml" }
+
+    private static func milkKeys(_ d: StatsDay) -> [Key] {
+        [(StatsPart.formula, "Formula", d.formulaMl), (.breastMilk, "Breast milk", d.breastMilkMl), (.unspecified, "Not specified", d.unspecifiedMl)]
+            .filter { $0.2 > 0 }.map { Key(part: $0.0, label: "\($0.1) \(ml($0.2))") }
+    }
+
+    /// "780 ml", "390 ml · 45 min breast", "45 min breast", "2 breastfeeds"; nil when nothing was logged.
+    private static func milkTotal(_ d: StatsDay) -> String? {
+        let minutes = Int(d.breastMinutes.rounded())
+        let breast = minutes > 0 ? "\(minutes) min breast" : nil
+        if d.milkMl > 0 { return [ml(d.milkMl), breast].compactMap { $0 }.joined(separator: " · ") }
+        if let breast { return breast }
+        if d.breastFeeds > 0 { return d.breastFeeds == 1 ? "1 breastfeed" : "\(d.breastFeeds) breastfeeds" }
+        return nil
+    }
+}

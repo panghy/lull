@@ -329,4 +329,80 @@ import XCTest
         _ = memo.sums(for: key(revision: 2, minute: 3), active: true, compute: compute)
         XCTAssertEqual(computed, 2, "and not again while nothing changed")
     }
+
+    // MARK: A touched bar's legend
+
+    func legendDay(night: Double = 0, naps: Double = 0, formula: Double = 0, breastMilk: Double = 0, unspecified: Double = 0,
+                   bottles: Int = 0, breastFeeds: Int = 0, breastMinutes: Double = 0) -> StatsDay {
+        var d = StatsDay(start: t("2026-12-10T00:00"), end: t("2026-12-11T00:00"), complete: true)
+        d.night = night; d.naps = naps; d.formulaMl = formula; d.breastMilkMl = breastMilk; d.unspecifiedMl = unspecified
+        d.bottles = bottles; d.breastFeeds = breastFeeds; d.breastMinutes = breastMinutes
+        return d
+    }
+
+    func testATouchedSleepBarShowsItsDateTotalNightAndNaps() {
+        let l = StatsSelectionLegend.sleepDay(legendDay(night: 10 * h + 15 * 60, naps: 3 * h + 30 * 60), date: "Tue 10 Dec")
+        XCTAssertEqual(l.title, "Tue 10 Dec · 13 h 45")
+        XCTAssertEqual(l.keys, [.init(part: .night, label: "Night 10 h 15"), .init(part: .naps, label: "Naps 3 h 30")])
+        XCTAssertEqual(l.spoken, "Tue 10 Dec · 13 h 45, Night 10 h 15, Naps 3 h 30")
+    }
+
+    func testATouchedSleepBarOnAnEmptyDaySaysNothingLogged() {
+        let l = StatsSelectionLegend.sleepDay(legendDay(), date: "Tue 10 Dec")
+        XCTAssertEqual(l.title, "Tue 10 Dec · Nothing logged")
+        XCTAssertEqual(l.keys, [])
+        XCTAssertEqual(l.spoken, "Tue 10 Dec · Nothing logged")
+    }
+
+    func testATouchedMilkBarShowsItsTotalAndOnlyTheNonZeroParts() {
+        let l = StatsSelectionLegend.milkDay(legendDay(formula: 480, breastMilk: 300, bottles: 5), date: "Tue 10 Dec")
+        XCTAssertEqual(l.title, "Tue 10 Dec · 780 ml")
+        XCTAssertEqual(l.keys, [.init(part: .formula, label: "Formula 480 ml"), .init(part: .breastMilk, label: "Breast milk 300 ml")])
+        let all = StatsSelectionLegend.milkDay(legendDay(formula: 200, breastMilk: 100, unspecified: 90, bottles: 4, breastFeeds: 2, breastMinutes: 45),
+                                               date: "Tue 10 Dec")
+        XCTAssertEqual(all.title, "Tue 10 Dec · 390 ml · 45 min breast", "breast minutes ride along with the milk")
+        XCTAssertEqual(all.keys.map(\.label), ["Formula 200 ml", "Breast milk 100 ml", "Not specified 90 ml"])
+    }
+
+    func testATouchedMilkBarOnABreastOnlyDayShowsTheMinutes() {
+        let l = StatsSelectionLegend.milkDay(legendDay(breastFeeds: 3, breastMinutes: 45), date: "Tue 10 Dec")
+        XCTAssertEqual(l.title, "Tue 10 Dec · 45 min breast", "0 ml, breastfed: the minutes, not 0 ml")
+        XCTAssertEqual(l.keys, [])
+        XCTAssertEqual(StatsSelectionLegend.milkDay(legendDay(), date: "Tue 10 Dec").title, "Tue 10 Dec · Nothing logged")
+    }
+
+    func testTheTouchedDayMeterShowsTheTotalWithPlannedAndTargetWhenThereAreSome() {
+        let d = legendDay(night: 10 * h + 40 * 60, naps: 3 * h + 18 * 60)
+        let plain = StatsSelectionLegend.dayMeter(d, planned: 0, band: nil)
+        XCTAssertEqual(plain.title, "Total 13 h 58")
+        XCTAssertEqual(plain.keys, [.init(part: .night, label: "Night 10 h 40"), .init(part: .naps, label: "Naps 3 h 18")])
+        let full = StatsSelectionLegend.dayMeter(d, planned: h + 15 * 60, band: TargetBand(low: 12, high: 16, source: .aasm))
+        XCTAssertEqual(full.keys.map(\.label), ["Night 10 h 40", "Naps 3 h 18", "Planned 1 h 15", "Target 12–16 h"])
+        XCTAssertEqual(full.keys.map(\.part), [.night, .naps, .planned, .target])
+    }
+
+    func testTheTouchedDayMilkBarShowsTheTotal() {
+        let l = StatsSelectionLegend.dayMilk(legendDay(formula: 480, breastMilk: 300, bottles: 5))
+        XCTAssertEqual(l.title, "Total 780 ml")
+        XCTAssertEqual(l.keys.map(\.label), ["Formula 480 ml", "Breast milk 300 ml"])
+        XCTAssertEqual(StatsSelectionLegend.dayMilk(legendDay(breastFeeds: 1, breastMinutes: 20)).title, "Total 20 min breast")
+        XCTAssertEqual(StatsSelectionLegend.dayMilk(legendDay()).title, "Nothing logged")
+    }
+
+    /// A tap on the selected bar clears it; a tap on another moves the selection.
+    func testTappingTheSelectedBarAgainClearsIt() {
+        XCTAssertEqual(StatsSelectionLegend.toggle(nil, tapped: "3|T"), "3|T")
+        XCTAssertNil(StatsSelectionLegend.toggle("3|T", tapped: "3|T"))
+        XCTAssertEqual(StatsSelectionLegend.toggle("3|T", tapped: "4|F"), "4|F")
+        XCTAssertEqual(StatsSelectionLegend.toggle("3|T", tapped: nil), "3|T", "a tap outside the bars keeps it")
+    }
+
+    /// A Week or Month chart's x value is "index|letter": the tapped day comes from the index, without formatting every day's label.
+    func testATappedLabelGivesItsDayIndex() {
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("3|T"), 3)
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("29|"), 29)
+        XCTAssertEqual(StatsSelectionLegend.dayIndex("12|15"), 12)
+        XCTAssertNil(StatsSelectionLegend.dayIndex("T"))
+        XCTAssertNil(StatsSelectionLegend.dayIndex(""))
+    }
 }
