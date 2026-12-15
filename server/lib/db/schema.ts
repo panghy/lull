@@ -118,6 +118,9 @@ export const device = pgTable(
       .notNull()
       .default("production"),
     liveActivityStartToken: text("live_activity_start_token"),
+    lastLiveActivityStartTs: bigint("last_live_activity_start_ts", { mode: "number" })
+      .notNull()
+      .default(0),
     platform: text("platform").$type<DevicePlatform>().notNull().default("iphone"),
     appBuild: text("app_build"),
     /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
@@ -128,6 +131,7 @@ export const device = pgTable(
   (t) => [
     uniqueIndex("device_token_hash_key").on(t.tokenHash),
     uniqueIndex("device_apns_token_key").on(t.apnsToken),
+    uniqueIndex("device_live_activity_start_token_key").on(t.liveActivityStartToken),
     index("device_member_idx").on(t.memberId),
   ],
 );
@@ -568,4 +572,67 @@ export const appleNotificationLog = pgTable(
     receivedAt: timestamptz("received_at").notNull().defaultNow(),
   },
   (t) => [index("apple_notification_log_original_tx_idx").on(t.originalTransactionId)],
+);
+
+/** Active per-activity APNs Live Activity update/end token registered by a device for one baby. */
+export const liveActivityToken = pgTable(
+  "live_activity_token",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deviceId: uuid("device_id")
+      .notNull()
+      .references(() => device.id, { onDelete: "cascade" }),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    activityId: text("activity_id").notNull(),
+    pushToken: text("push_token").notNull(),
+    apnsEnvironment: text("apns_environment")
+      .$type<ApnsEnvironment>()
+      .notNull()
+      .default("production"),
+    lastPushTimestamp: bigint("last_push_timestamp", { mode: "number" }).notNull().default(0),
+    suppressUpdatesUntil: timestamptz("suppress_updates_until"),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("live_activity_token_device_activity_key").on(t.deviceId, t.activityId),
+    index("live_activity_token_baby_idx").on(t.babyId),
+  ],
+);
+
+export type LiveActivityJobKind =
+  | "put_down_soon"
+  | "put_down_ideal"
+  | "put_down_overdue"
+  | "put_down_end"
+  | "feed_upcoming"
+  | "feed_due"
+  | "feed_end"
+  | "wake_soon"
+  | "wake_window_open"
+  | "wake_open_end"
+  | "wake_should"
+  | "wake_must"
+  | "snooze_resume";
+
+export type LiveActivityJobStatus = "pending" | "firing" | "fired" | "skipped" | "cancelled";
+
+/** Scheduled Live Activity lead-time and boundary transitions backed by QStash. */
+export const liveActivityJob = pgTable(
+  "live_activity_job",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    babyId: uuid("baby_id")
+      .notNull()
+      .references(() => baby.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<LiveActivityJobKind>().notNull(),
+    planRowId: text("plan_row_id"),
+    fireAt: timestamptz("fire_at").notNull(),
+    qstashId: text("qstash_id"),
+    status: text("status").$type<LiveActivityJobStatus>().notNull(),
+    claimedAt: timestamptz("claimed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("live_activity_job_baby_status_idx").on(t.babyId, t.status)],
 );

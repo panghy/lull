@@ -21,6 +21,7 @@ import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
 import { setDepsForTests, type Deps } from "@/lib/deps";
 import { createOpenRouterClient } from "@/lib/llm/openrouter";
+import { resetLiveActivityStateForTests } from "@/lib/live-activities/sync";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
@@ -274,6 +275,21 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     pattern: /^\/api\/jobs\/nudge$/,
     params: [],
     load: () => import("@/app/api/jobs/nudge/route"),
+  },
+  {
+    pattern: /^\/api\/jobs\/live-activity$/,
+    params: [],
+    load: () => import("@/app/api/jobs/live-activity/route"),
+  },
+  {
+    pattern: /^\/api\/live-activities$/,
+    params: [],
+    load: () => import("@/app/api/live-activities/route"),
+  },
+  {
+    pattern: /^\/api\/live-activities\/([^/]+)$/,
+    params: ["activityId"],
+    load: () => import("@/app/api/live-activities/[activityId]/route"),
   },
   { pattern: /^\/api\/plan$/, params: [], load: () => import("@/app/api/plan/route") },
   { pattern: /^\/api\/chat$/, params: [], load: () => import("@/app/api/chat/route") },
@@ -733,6 +749,7 @@ export function setupApi(): ApiTestContext {
     ctx.storeKit = createFakeStoreKit();
     ctx.deferred = [];
     resetRateLimitsForTests();
+    resetLiveActivityStateForTests();
     // Also undoes what a test changed with `useDeps`.
     setDepsForTests(defaultDeps());
     await testDb!.reset();

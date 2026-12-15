@@ -7,6 +7,8 @@ import {
   baby,
   device,
   family,
+  liveActivityJob,
+  liveActivityToken,
   member,
   nudge,
   type DreamFeedPreference,
@@ -14,6 +16,12 @@ import {
 } from "./db/schema";
 import { parseEventId } from "./events/validation";
 import { badRequest, HttpError, unauthorized } from "./http";
+import {
+  endDeletedBabyLiveActivities,
+  scheduleFamilyLiveActivitySync,
+  scheduleLiveActivitySync,
+  type DeletedBabyTokenSnapshot,
+} from "./live-activities/sync";
 import { PRONOUNS } from "./pronoun";
 import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
@@ -242,6 +250,9 @@ async function signInOnce(
 
   const fields = input.device ?? {};
   if (fields.apnsToken) await releaseApnsToken(tx, fields.apnsToken, undefined);
+  if (fields.liveActivityStartToken) {
+    await releaseLiveActivityStartToken(tx, fields.liveActivityStartToken, undefined);
+  }
   const { token, tokenHash } = newDeviceToken();
   const [deviceRow] = await tx
     .insert(device)
@@ -300,6 +311,36 @@ async function releaseApnsToken(tx: Tx, apnsToken: string, exceptDeviceId: strin
       exceptDeviceId === undefined
         ? eq(device.apnsToken, apnsToken)
         : and(eq(device.apnsToken, apnsToken), ne(device.id, exceptDeviceId)),
+    );
+}
+
+/**
+ * Mirrors `releaseApnsToken` for `device.liveActivityStartToken` so re-installs / re-sign-ins
+ * cleanly take over the ActivityKit push-to-start token without colliding on its unique index.
+ */
+async function releaseLiveActivityStartToken(
+  tx: Tx,
+  startToken: string,
+  exceptDeviceId: string | undefined,
+) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`la_start:${startToken}`}, 0))`);
+  await tx
+    .select({ id: device.id })
+    .from(device)
+    .where(
+      exceptDeviceId === undefined
+        ? eq(device.liveActivityStartToken, startToken)
+        : or(eq(device.liveActivityStartToken, startToken), eq(device.id, exceptDeviceId)),
+    )
+    .orderBy(asc(device.id))
+    .for("update");
+  await tx
+    .update(device)
+    .set({ liveActivityStartToken: null })
+    .where(
+      exceptDeviceId === undefined
+        ? eq(device.liveActivityStartToken, startToken)
+        : and(eq(device.liveActivityStartToken, startToken), ne(device.id, exceptDeviceId)),
     );
 }
 
@@ -401,7 +442,7 @@ export async function updateDevice(
   fields: DeviceFields,
 ): Promise<typeof device.$inferSelect> {
   return db.transaction(async (tx) => {
-    if (fields.apnsToken) {
+    if (fields.apnsToken || fields.liveActivityStartToken) {
       // Taking over a token also writes to another device row. Delete account removes this
       // member's device rows too, in its own order, so the two must take turns: this lock on
       // the member row makes the delete wait, or shows that the account is already gone.
@@ -411,7 +452,10 @@ export async function updateDevice(
         .where(eq(member.id, session.memberId))
         .for("key share");
       if (!owner) throw unauthorized();
-      await releaseApnsToken(tx, fields.apnsToken, session.deviceId);
+      if (fields.apnsToken) await releaseApnsToken(tx, fields.apnsToken, session.deviceId);
+      if (fields.liveActivityStartToken) {
+        await releaseLiveActivityStartToken(tx, fields.liveActivityStartToken, session.deviceId);
+      }
     }
     const [row] = await tx
       .update(device)
@@ -457,7 +501,7 @@ export async function createBaby(
   now: Date,
 ): Promise<{ baby: typeof baby.$inferSelect; created: boolean }> {
   validateBabyDates(fields, now);
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [owner] = await tx
       .select({ id: family.id })
       .from(family)
@@ -517,6 +561,14 @@ export async function createBaby(
     }
     return { baby: created, created: true };
   });
+  if (result.created) {
+    scheduleFamilyLiveActivitySync(session.familyId, {
+      priority: 5,
+      syncJobs: false,
+      allowStart: false,
+    });
+  }
+  return result;
 }
 
 export interface BabyUpdateResult {
@@ -536,7 +588,7 @@ export async function updateBabyById(
   const id = parseEventId(babyId);
   if (!id) throw babyNotFound();
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [before] = await tx
       .select({ dreamFeed: baby.dreamFeed })
       .from(baby)
@@ -559,6 +611,14 @@ export async function updateBabyById(
     if (!row) throw babyNotFound();
     return { baby: row, previousDreamFeed: before.dreamFeed };
   });
+  if (patch.name !== undefined || patch.dreamFeed !== undefined) {
+    scheduleLiveActivitySync(result.baby.id, {
+      priority: 5,
+      syncJobs: patch.dreamFeed !== undefined,
+      allowStart: patch.dreamFeed !== undefined,
+    });
+  }
+  return result;
 }
 
 /** Changes the baby selected by `X-Lull-Baby` (or the sole baby). Backwards-compatible alias. */
@@ -592,7 +652,7 @@ export async function deleteBabyById(
   const id = parseEventId(babyId);
   if (!id) throw badRequest("The baby id must be a UUID.");
 
-  const { deleted, qstashIds } = await db.transaction(async (tx) => {
+  const { deleted, qstashIds, tokenSnapshots, remainingSiblingId } = await db.transaction(async (tx) => {
     const [owner] = await tx
       .select({ id: family.id })
       .from(family)
@@ -602,34 +662,88 @@ export async function deleteBabyById(
     await requireOwner(tx, session);
 
     const babies = await tx
-      .select({ id: baby.id })
+      .select({ id: baby.id, name: baby.name, colorIndex: baby.colorIndex })
       .from(baby)
       .where(eq(baby.familyId, session.familyId));
-    if (!babies.some((row) => row.id === id)) {
-      return { deleted: false, qstashIds: [] as string[] };
+    const target = babies.find((row) => row.id === id);
+    if (!target) {
+      return {
+        deleted: false,
+        qstashIds: [] as string[],
+        tokenSnapshots: [] as DeletedBabyTokenSnapshot[],
+        remainingSiblingId: undefined as string | undefined,
+      };
     }
     if (babies.length <= 1) {
       throw new HttpError(409, "last_baby", "You cannot remove the only baby in the family.");
     }
 
-    const pendingNudges = await tx
-      .select({ qstashId: nudge.qstashId })
-      .from(nudge)
-      .where(and(eq(nudge.babyId, id), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)));
-    const ids = pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : []));
+    const [pendingNudges, pendingLaJobs, activeTokens] = await Promise.all([
+      tx
+        .select({ qstashId: nudge.qstashId })
+        .from(nudge)
+        .where(and(eq(nudge.babyId, id), eq(nudge.status, "pending"), isNotNull(nudge.qstashId))),
+      tx
+        .select({ qstashId: liveActivityJob.qstashId })
+        .from(liveActivityJob)
+        .where(
+          and(
+            eq(liveActivityJob.babyId, id),
+            eq(liveActivityJob.status, "pending"),
+            isNotNull(liveActivityJob.qstashId),
+          ),
+        ),
+      tx
+        .select({
+          deviceId: liveActivityToken.deviceId,
+          pushToken: liveActivityToken.pushToken,
+          apnsEnvironment: liveActivityToken.apnsEnvironment,
+          lastPushTimestamp: liveActivityToken.lastPushTimestamp,
+        })
+        .from(liveActivityToken)
+        .where(eq(liveActivityToken.babyId, id)),
+    ]);
+
+    const ids = [
+      ...pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
+      ...pendingLaJobs.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
+    ];
+    const snapshots: DeletedBabyTokenSnapshot[] = activeTokens.map((tok) => ({
+      deviceId: tok.deviceId,
+      pushToken: tok.pushToken,
+      apnsEnvironment: tok.apnsEnvironment,
+      lastPushTimestamp: tok.lastPushTimestamp,
+      babyName: target.name?.trim() || "Baby",
+      babyColorIndex: Math.max(0, Math.min(7, target.colorIndex)),
+      showBabyName: babies.length >= 2,
+    }));
+    const remainingSiblingId =
+      babies.length === 2 ? babies.find((row) => row.id !== id)?.id : undefined;
 
     await tx.delete(baby).where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)));
-    return { deleted: true, qstashIds: ids };
+    return { deleted: true, qstashIds: ids, tokenSnapshots: snapshots, remainingSiblingId };
   });
 
   if (deleted && qstash && qstashIds.length > 0) {
     await Promise.all(
       qstashIds.map((messageId) =>
         qstash.cancel(messageId).catch((error) => {
-          console.error("could not cancel QStash nudge for deleted baby", { babyId: id }, error);
+          console.error("could not cancel QStash job for deleted baby", { babyId: id }, error);
         }),
       ),
     );
+  }
+  if (deleted && tokenSnapshots.length > 0) {
+    await endDeletedBabyLiveActivities(tokenSnapshots).catch((error) => {
+      console.error("could not end Live Activities for deleted baby", { babyId: id }, error);
+    });
+  }
+  if (deleted && remainingSiblingId) {
+    scheduleLiveActivitySync(remainingSiblingId, {
+      priority: 5,
+      syncJobs: false,
+      allowStart: false,
+    });
   }
   return { deleted, id };
 }

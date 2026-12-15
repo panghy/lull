@@ -17,6 +17,9 @@ export const DEVICE_TOKEN_PREFIX = "lull_dt_";
 export const LULL_DEVICE_HEADER = "x-lull-device";
 /** Optional header selecting which baby a baby-scoped request targets. */
 export const LULL_BABY_HEADER = "x-lull-baby";
+/** Optional header marking Lock Screen LiveActivityIntent mutations (`commit` or `undo`). */
+export const LULL_WIDGET_ACTION_HEADER = "x-lull-widget-action";
+export type WidgetAction = "commit" | "undo";
 const DEVICE_TOKEN_PATTERN = /^lull_dt_[A-Za-z0-9_-]{43}$/;
 const LAST_SEEN_STEP_MS = 3_600_000;
 
@@ -29,6 +32,8 @@ export interface Session {
   deviceHeader?: string;
   /** Value of `X-Lull-Baby`, when present (target baby UUID). */
   babyHeader?: string;
+  /** Value of `X-Lull-Widget-Action`, when `commit` or `undo`. */
+  widgetAction?: WidgetAction;
 }
 
 export function newDeviceToken(): { token: string; tokenHash: string } {
@@ -74,6 +79,9 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
   const deviceHeader = rawDeviceHeader ? rawDeviceHeader.slice(0, 256) : undefined;
   const rawBabyHeader = request.headers.get(LULL_BABY_HEADER)?.trim();
   const babyHeader = rawBabyHeader ? rawBabyHeader.slice(0, 128) : undefined;
+  const rawWidgetAction = request.headers.get(LULL_WIDGET_ACTION_HEADER)?.trim().toLowerCase();
+  const widgetAction: WidgetAction | undefined =
+    rawWidgetAction === "commit" || rawWidgetAction === "undo" ? rawWidgetAction : undefined;
   return {
     deviceId: row.deviceId,
     memberId: row.memberId,
@@ -81,6 +89,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     role: row.role,
     ...(deviceHeader ? { deviceHeader } : {}),
     ...(babyHeader ? { babyHeader } : {}),
+    ...(widgetAction ? { widgetAction } : {}),
   };
 }
 

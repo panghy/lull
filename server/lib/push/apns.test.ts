@@ -123,6 +123,45 @@ describe("APNs client", () => {
     expect(JSON.parse(sent[0]!.body)).toEqual(payload);
   });
 
+  it("sends a liveactivity push with .push-type.liveactivity topic and priority 10 by default", async () => {
+    const { client, sent } = clientWith(ok);
+    const payload = {
+      aps: {
+        timestamp: 1796731200,
+        event: "update",
+        "content-state": { schemaVersion: 1, phase: "nap" },
+      },
+    };
+
+    const result = await client.send({
+      deviceToken: TOKEN,
+      environment: "production",
+      payload,
+      pushType: "liveactivity",
+    });
+
+    expect(result).toEqual({ ok: true, apnsId: "id-1" });
+    expect(sent).toHaveLength(1);
+    const { authorization: _auth, ...headers } = sent[0]!.headers;
+    expect(headers).toEqual({
+      "apns-topic": "baby.lull.app.push-type.liveactivity",
+      "apns-push-type": "liveactivity",
+      "apns-priority": "10",
+      "content-type": "application/json",
+    });
+
+    await client.send({
+      deviceToken: TOKEN,
+      environment: "sandbox",
+      payload,
+      pushType: "liveactivity",
+      priority: 5,
+    });
+    expect(sent[1]!.origin).toBe("https://api.sandbox.push.apple.com");
+    expect(sent[1]!.headers["apns-priority"]).toBe("5");
+    expect(sent[1]!.headers["apns-topic"]).toBe("baby.lull.app.push-type.liveactivity");
+  });
+
   it("reuses the provider token for 40 minutes, then makes a new one", async () => {
     const { client, sent, clock } = clientWith(ok);
 

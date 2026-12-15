@@ -23,7 +23,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
  */
 const PROVIDER_TOKEN_MS = 40 * 60_000;
 
-export type ApnsPushType = "alert" | "background";
+export type ApnsPushType = "alert" | "background" | "liveactivity";
 
 export interface ApnsNotification {
   /** Hex, as the app registered it. */
@@ -124,9 +124,11 @@ export function createApnsClient(config: ApnsConfig): ApnsClient {
 
       const pushType = notification.pushType ?? "alert";
       const priority = notification.priority ?? (pushType === "background" ? 5 : 10);
+      const topic =
+        pushType === "liveactivity" ? `${config.topic}.push-type.liveactivity` : config.topic;
       const headers: Record<string, string> = {
         authorization: `bearer ${token}`,
-        "apns-topic": config.topic,
+        "apns-topic": topic,
         "apns-push-type": pushType,
         "apns-priority": String(priority),
         "content-type": "application/json",

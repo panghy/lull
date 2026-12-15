@@ -10,6 +10,8 @@ import {
   event,
   familySubscription,
   importJob,
+  liveActivityJob,
+  liveActivityToken,
   llmCall,
   modelPrice,
   nudge,
@@ -25,6 +27,7 @@ interface Session {
   token: string;
   family: { id: string };
   member: { id: string };
+  device: { id: string };
   baby: { id: string };
 }
 
@@ -101,6 +104,20 @@ async function fillEveryTable(db: Db, session: Session): Promise<void> {
     .values({ babyId, memberId, kind: "parent", visible: true, content: "hello" });
   await db.insert(llmCall).values({ familyId, memberId, purpose: "plan", model: "test/model" });
   await db.insert(plannerState).values({ babyId, statusLine: "Next nap around 1:40." });
+  await db.insert(liveActivityToken).values({
+    deviceId: session.device.id,
+    babyId,
+    activityId: `act-${babyId}`,
+    pushToken: "ab".repeat(32),
+    apnsEnvironment: "production",
+  });
+  await db.insert(liveActivityJob).values({
+    babyId,
+    kind: "put_down_soon",
+    planRowId: "nap-1",
+    fireAt: new Date("2026-12-08T14:00:00Z"),
+    status: "pending",
+  });
   await request("POST", "/api/invites", { token: session.token });
 }
 

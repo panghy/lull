@@ -26,6 +26,8 @@ import {
   familySubscription,
   importJob,
   invite,
+  liveActivityJob,
+  liveActivityToken,
   llmCall,
   member,
   nudge,
@@ -36,6 +38,10 @@ import {
 import { getDeps } from "./deps";
 import { parseEventId } from "./events/validation";
 import { badRequest, HttpError, notFound, ownerRequired, unauthorized } from "./http";
+import {
+  endDeletedBabyLiveActivities,
+  type DeletedBabyTokenSnapshot,
+} from "./live-activities/sync";
 import { scheduleSyncPush } from "./push/sync";
 import type { QStashClient } from "./qstash";
 
@@ -123,13 +129,79 @@ async function collectPendingFamilyNudges(tx: Tx, familyId: string): Promise<str
     .where(eq(baby.familyId, familyId));
   if (babies.length === 0) return [];
   const babyIds = babies.map((row) => row.id);
-  const pending = await tx
-    .select({ qstashId: nudge.qstashId })
-    .from(nudge)
-    .where(
-      and(inArray(nudge.babyId, babyIds), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)),
-    );
-  return pending.flatMap((row) => (row.qstashId ? [row.qstashId] : []));
+  const [pendingNudges, pendingLaJobs] = await Promise.all([
+    tx
+      .select({ qstashId: nudge.qstashId })
+      .from(nudge)
+      .where(
+        and(inArray(nudge.babyId, babyIds), eq(nudge.status, "pending"), isNotNull(nudge.qstashId)),
+      ),
+    tx
+      .select({ qstashId: liveActivityJob.qstashId })
+      .from(liveActivityJob)
+      .where(
+        and(
+          inArray(liveActivityJob.babyId, babyIds),
+          eq(liveActivityJob.status, "pending"),
+          isNotNull(liveActivityJob.qstashId),
+        ),
+      ),
+  ]);
+  return [
+    ...pendingNudges.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
+    ...pendingLaJobs.flatMap((row) => (row.qstashId ? [row.qstashId] : [])),
+  ];
+}
+
+async function collectLiveActivityTokenSnapshots(
+  tx: Tx,
+  familyId: string,
+  memberId?: string,
+): Promise<DeletedBabyTokenSnapshot[]> {
+  const babies = await tx
+    .select({ id: baby.id, name: baby.name, colorIndex: baby.colorIndex })
+    .from(baby)
+    .where(eq(baby.familyId, familyId));
+  if (babies.length === 0) return [];
+  const babyIds = babies.map((row) => row.id);
+  const babyById = new Map(babies.map((row) => [row.id, row]));
+  const showBabyName = babies.length >= 2;
+
+  const rows = memberId
+    ? await tx
+        .select({
+          babyId: liveActivityToken.babyId,
+          deviceId: liveActivityToken.deviceId,
+          pushToken: liveActivityToken.pushToken,
+          apnsEnvironment: liveActivityToken.apnsEnvironment,
+          lastPushTimestamp: liveActivityToken.lastPushTimestamp,
+        })
+        .from(liveActivityToken)
+        .innerJoin(device, eq(device.id, liveActivityToken.deviceId))
+        .where(and(eq(device.memberId, memberId), inArray(liveActivityToken.babyId, babyIds)))
+    : await tx
+        .select({
+          babyId: liveActivityToken.babyId,
+          deviceId: liveActivityToken.deviceId,
+          pushToken: liveActivityToken.pushToken,
+          apnsEnvironment: liveActivityToken.apnsEnvironment,
+          lastPushTimestamp: liveActivityToken.lastPushTimestamp,
+        })
+        .from(liveActivityToken)
+        .where(inArray(liveActivityToken.babyId, babyIds));
+
+  return rows.map((row) => {
+    const b = babyById.get(row.babyId);
+    return {
+      deviceId: row.deviceId,
+      pushToken: row.pushToken,
+      apnsEnvironment: row.apnsEnvironment,
+      lastPushTimestamp: row.lastPushTimestamp,
+      babyName: b?.name?.trim() || "Baby",
+      babyColorIndex: Math.max(0, Math.min(7, b?.colorIndex ?? 0)),
+      showBabyName,
+    };
+  });
 }
 
 function isSubscriptionActiveAt(
@@ -584,8 +656,23 @@ export async function acceptInvite(
       callerHasDetachedActiveSub = detachedSubs.some((sub) => isSubscriptionActiveAt(sub, now));
     }
 
+    const tokenSnapshots = await collectLiveActivityTokenSnapshots(
+      tx,
+      oldFamilyId,
+      isLastMemberOfOldFamily ? undefined : session.memberId,
+    );
+
     if (!isLastMemberOfOldFamily) {
       await detachMemberFromFamily(tx, oldFamilyId, session.memberId);
+      const memberDevices = await tx
+        .select({ id: device.id })
+        .from(device)
+        .where(eq(device.memberId, session.memberId));
+      if (memberDevices.length > 0) {
+        await tx
+          .delete(liveActivityToken)
+          .where(inArray(liveActivityToken.deviceId, memberDevices.map((d) => d.id)));
+      }
     }
 
     const [moved] = await tx
@@ -625,12 +712,22 @@ export async function acceptInvite(
       oldFamilyId,
       isLastMemberOfOldFamily,
       cancelledNudgeIds,
+      tokenSnapshots,
     };
   });
 
   await cancelPendingNudges(qstash, outcome.cancelledNudgeIds, {
     oldFamilyId: outcome.oldFamilyId,
   });
+  if (outcome.tokenSnapshots.length > 0) {
+    await endDeletedBabyLiveActivities(outcome.tokenSnapshots).catch((error) => {
+      console.error(
+        "could not end Live Activities after invite acceptance",
+        { oldFamilyId: outcome.oldFamilyId },
+        error,
+      );
+    });
+  }
 
   scheduleSyncPush(outcome.targetFamilyId, {
     excludeDevice: session.deviceHeader,
@@ -657,7 +754,7 @@ export async function removeMember(
   const id = parseEventId(targetMemberId);
   if (!id) throw badRequest("The member id must be a UUID.");
 
-  await db.transaction(async (tx) => {
+  const tokenSnapshots = await db.transaction(async (tx) => {
     const [fam] = await tx
       .select({ id: family.id })
       .from(family)
@@ -699,6 +796,7 @@ export async function removeMember(
       members.length > 1,
     );
     await detachMemberFromFamily(tx, session.familyId, id);
+    const snapshots = await collectLiveActivityTokenSnapshots(tx, session.familyId, id);
     // Revoke all sessions and clear push tokens before deleting the member row.
     await tx
       .update(device)
@@ -706,7 +804,14 @@ export async function removeMember(
       .where(eq(device.memberId, id));
     await tx.delete(device).where(eq(device.memberId, id));
     await tx.delete(member).where(and(eq(member.id, id), eq(member.familyId, session.familyId)));
+    return snapshots;
   });
+
+  if (tokenSnapshots.length > 0) {
+    await endDeletedBabyLiveActivities(tokenSnapshots).catch((error) => {
+      console.error("could not end Live Activities for removed member", { memberId: id }, error);
+    });
+  }
 
   scheduleSyncPush(session.familyId, {
     excludeDevice: session.deviceHeader,
@@ -888,6 +993,11 @@ export async function leaveFamily(
         true,
       );
       await detachMemberFromFamily(tx, session.familyId, session.memberId);
+      const tokenSnapshots = await collectLiveActivityTokenSnapshots(
+        tx,
+        session.familyId,
+        session.memberId,
+      );
       await tx
         .update(device)
         .set({ apnsToken: null, liveActivityStartToken: null })
@@ -899,6 +1009,7 @@ export async function leaveFamily(
       return {
         deletedFamily: false as const,
         cancelledNudgeIds: [] as string[],
+        tokenSnapshots,
       };
     }
 
@@ -910,14 +1021,23 @@ export async function leaveFamily(
       now,
       false,
     );
-    const cancelledNudgeIds = await collectPendingFamilyNudges(tx, session.familyId);
+    const [cancelledNudgeIds, tokenSnapshots] = await Promise.all([
+      collectPendingFamilyNudges(tx, session.familyId),
+      collectLiveActivityTokenSnapshots(tx, session.familyId),
+    ]);
     await tx.delete(family).where(eq(family.id, session.familyId));
     return {
       deletedFamily: true as const,
       cancelledNudgeIds,
+      tokenSnapshots,
     };
   });
 
+  if (outcome.tokenSnapshots.length > 0) {
+    await endDeletedBabyLiveActivities(outcome.tokenSnapshots).catch((error) => {
+      console.error("could not end Live Activities on family leave", { familyId: session.familyId }, error);
+    });
+  }
   if (outcome.deletedFamily) {
     await cancelPendingNudges(deps.qstash, outcome.cancelledNudgeIds, {
       familyId: session.familyId,

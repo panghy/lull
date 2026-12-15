@@ -54,6 +54,7 @@ import type { EventWriter } from "../events/store";
 import { applyCacheBreakpoints } from "../llm/cache";
 import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
+import { scheduleLiveActivitySync } from "../live-activities/sync";
 import {
   CHAT_TIMEOUT_MS,
   formatFailureDetail,
@@ -1290,6 +1291,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       ...(input.sourceDevice ? { sourceDevice: input.sourceDevice } : {}),
       ...(input.sourceDeviceId ? { sourceDeviceId: input.sourceDeviceId } : {}),
     });
+  }
+  // Post-commit Live Activity sync for chat-logged events (without excluding any device).
+  if (draft.events.size > 0) {
+    scheduleLiveActivitySync(babyId, { priority: 10, syncJobs: true });
   }
 
   // The model's event ids, re-read so the answer carries any plannedRow snapshot merged when

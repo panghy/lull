@@ -2,6 +2,7 @@
  * A hook for code that must react to event writes without being part of the event store:
  * the nudges cancel and snooze prompts when a `decision` event arrives.
  */
+import type { WidgetAction } from "../auth/session";
 import type { EventRow } from "../serialize";
 
 export interface EventsWritten {
@@ -12,6 +13,8 @@ export interface EventsWritten {
   sourceDevice?: string;
   /** The device that sent the write, when known (so silent sync pushes skip it). */
   sourceDeviceId?: string;
+  /** Optional `X-Lull-Widget-Action` header (`commit` or `undo`) from a Lock Screen intent. */
+  widgetAction?: WidgetAction;
 }
 
 export type EventsWrittenListener = (written: EventsWritten) => Promise<void>;

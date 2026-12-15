@@ -80,6 +80,8 @@ describe("database schema", () => {
       "family_subscription",
       "import_job",
       "invite",
+      "live_activity_job",
+      "live_activity_token",
       "llm_call",
       "member",
       "model_price",

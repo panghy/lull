@@ -48,6 +48,7 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     ),
     sourceDevice: session.deviceHeader,
     sourceDeviceId: session.deviceId,
+    ...(session.widgetAction ? { widgetAction: session.widgetAction } : {}),
   });
   const { update, replanPending } = await planAfterEventChange(
     session.familyId,
