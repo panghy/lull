@@ -33,6 +33,8 @@ enum TodayTimeline {
         /// Where it sits in "Earlier": an ended sleep where it ended (the 7:10 to 11:40 pm night above a 10:30 pm feed), the rest at
         /// their time.
         var sortTime: Date? = nil
+        /// In "Coming up": what kind of planned event it is (the collapsed list shows the next of each).
+        var role: ComingUp.Role? = nil
     }
 
     struct Section: Identifiable, Equatable {
@@ -57,9 +59,11 @@ enum TodayTimeline {
                 // when and how long, the length the ring draws for it (with or without the plan's gradient)
                 let minutes = DayRingGeometry.plannedNapMinutes(row)
                 let detail = "~\(clock(at)) for ~\(HomeModel.durationText(TimeInterval(minutes * 60)))"
-                up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Next nap", detail: detail, symbol: .sleep, isFuture: true))
+                up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Next nap", detail: detail, symbol: .sleep, isFuture: true,
+                                role: .nap))
             } else {
-                up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Bedtime", detail: "~\(clock(at))", symbol: .bedtime, isFuture: true))
+                up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Bedtime", detail: "~\(clock(at))", symbol: .bedtime, isFuture: true,
+                                role: .bedtime))
             }
         }
         // predicted feeds and the dream feed: "~2:40 pm for ~120 ml" (the window and the reason are on the ring's card)
@@ -74,7 +78,7 @@ enum TodayTimeline {
             up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? (f.isDreamFeed ? f.dueLabel : "\(name) · feed now") : name,
                             detail: detail,
                             symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
-                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? "")))
+                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
@@ -224,16 +228,65 @@ enum TodayTimeline {
 /// The feed's sections: a heading in the Settings section style (the summary quiet on its right), then a frosted card with hairline
 /// dividers. A row: its icon in a circle (dashed for what is coming up), the title, the detail, a third line for who logged it and the
 /// note, and a sleep's length on the right.
+/// "Coming up", collapsed by default: the next nap, the next feed (bottle or breast, whichever comes first), the dream feed and bedtime,
+/// in time order; every planned event when expanded. The choice is kept on the phone until the next day starts (the plan's day start).
+enum ComingUp {
+    enum Role: Equatable { case nap, feed, dreamFeed, bedtime }
+
+    /// The next entry of each kind, in time order (the entries are in time order).
+    static func collapsed(_ all: [TodayTimeline.Entry]) -> [TodayTimeline.Entry] {
+        var seen: [Role] = []
+        return all.filter { e in
+            guard let r = e.role else { return true }
+            if seen.contains(r) { return false }
+            seen.append(r); return true
+        }
+    }
+    static func hiddenCount(_ all: [TodayTimeline.Entry]) -> Int { all.count - collapsed(all).count }
+    static func rows(_ all: [TodayTimeline.Entry], expanded: Bool) -> [TodayTimeline.Entry] {
+        expanded || hiddenCount(all) == 0 ? all : collapsed(all)
+    }
+
+    /// The toggle's words: in the header ("Show all 10"), in a footer row at accessibility sizes ("6 more planned"), and for VoiceOver.
+    struct Toggle: Equatable { var header: String; var footer: String; var spoken: String }
+    /// Nil when nothing is hidden.
+    static func toggle(_ all: [TodayTimeline.Entry], expanded: Bool) -> Toggle? {
+        let hidden = hiddenCount(all)
+        guard hidden > 0 else { return nil }
+        return expanded ? Toggle(header: "Show less", footer: "Show less", spoken: "Show fewer planned events")
+                        : Toggle(header: "Show all \(all.count)", footer: "\(hidden) more planned", spoken: "Show all \(all.count) planned events")
+    }
+
+    /// The day the choice belongs to: the plan's day start (the wake-up) when it has come, else the calendar day.
+    static func dayKey(plan: PlanDTO?, now: Date, calendar: Calendar) -> String {
+        let start = plan?.dayStart.flatMap { $0 <= now && now.timeIntervalSince($0) < 36 * 3600 ? $0 : nil } ?? calendar.startOfDay(for: now)
+        return String(Int(start.timeIntervalSince1970))
+    }
+    static func isExpanded(stored: String, plan: PlanDTO?, now: Date, calendar: Calendar) -> Bool {
+        !stored.isEmpty && stored == dayKey(plan: plan, now: now, calendar: calendar)
+    }
+    static let storageKey = "comingUpExpandedDay"
+}
+
 struct TodayTimelineView: View {
     @Bindable var store: AppStore
     var open: (TodayTimeline.Entry) -> Void = { _ in }
+    @AppStorage(ComingUp.storageKey) private var expandedDay = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let sections = TodayTimeline.sections(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
                                               feeds: store.feedPredictions, account: store.familyAccount())
         let palette: RingPalette = store.home.isNight ? .night : .day
+        let expanded = ComingUp.isExpanded(stored: expandedDay, plan: store.plan, now: store.now, calendar: store.calendar)
         VStack(alignment: .leading, spacing: 18) {
             ForEach(sections) { section in
+                let comingUp = section.id == .comingUp
+                let toggle = comingUp ? ComingUp.toggle(section.entries, expanded: expanded) : nil
+                let entries = comingUp ? ComingUp.rows(section.entries, expanded: expanded) : section.entries
+                // the toggle in the header, on the right; at accessibility sizes, where the header cannot hold both, a footer row
+                let footerToggle = typeSize.isAccessibilitySize
                 VStack(alignment: .leading, spacing: 8) {
                     // the summary on the heading's right when it fits on the line (the 17 Pro's usual day), else under it, wrapping (the SE)
                     ViewThatFits(in: .horizontal) {
@@ -241,17 +294,25 @@ struct TodayTimelineView: View {
                             heading(section)
                             Spacer(minLength: 8)
                             if let summary = section.summary { summaryText(summary).lineLimit(1).fixedSize() }
+                            if let toggle, !footerToggle { toggleButton(toggle.header, toggle.spoken, expanded: expanded).fixedSize() }
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             heading(section)
                             if let summary = section.summary { summaryText(summary).fixedSize(horizontal: false, vertical: true) }
+                            if let toggle, !footerToggle { toggleButton(toggle.header, toggle.spoken, expanded: expanded) }
                         }
                     }
                     .padding(.horizontal, 6)
                     VStack(spacing: 0) {
-                        ForEach(Array(section.entries.enumerated()), id: \.element.id) { i, r in
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { i, r in
                             if i > 0 { Rectangle().fill(Theme.line).frame(height: 0.5) }
                             row(r, palette: palette)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                        }
+                        if let toggle, footerToggle {
+                            Rectangle().fill(Theme.line).frame(height: 0.5)
+                            toggleButton(toggle.footer, toggle.spoken, expanded: expanded, header: false)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
                         }
                     }
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -263,6 +324,24 @@ struct TodayTimelineView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityIdentifier("todayTimeline")   // keeps each row's own id
+    }
+
+    /// "Show all 10 ⌄" / "Show less ⌃", in the lavender link colour: expanded until the next day starts.
+    private func toggleButton(_ title: String, _ spoken: String, expanded: Bool, header: Bool = true) -> some View {
+        Button {
+            let key = ComingUp.dayKey(plan: store.plan, now: store.now, calendar: store.calendar)
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { expandedDay = expanded ? "" : key }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold))
+            }
+            .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+            // in the header: a 44 pt tall target around the text, its extra height taken back so the header row keeps its look
+            .frame(minHeight: header ? 44 : nil).contentShape(Rectangle()).padding(.vertical, header ? -12 : 0)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(spoken).accessibilityIdentifier("comingUp.toggle")
     }
 
     private func heading(_ section: TodayTimeline.Section) -> some View {
