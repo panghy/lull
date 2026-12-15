@@ -48,7 +48,8 @@ final class VerticalBarUITests: XCTestCase {
 
     @MainActor func testEveryTabOpensFromTheBarAndThePlusOpensTheLogSheet() throws {
         let app = try launch()
-        for (id, probe) in [("chat", "chatInput"), ("history", "dayTitle"), ("settings", "keyRow")] {
+        // Settings' probe is its first section: Model & key is below the fold since #197
+        for (id, probe) in [("chat", "chatInput"), ("history", "dayTitle"), ("settings", "addBaby")] {
             tab(app, id).tap()
             let found = app.descendants(matching: .any)[probe].firstMatch.waitForExistence(timeout: 8)
             XCTAssertTrue(found, "\(id) shows its page")
