@@ -72,7 +72,8 @@ struct RootView: View {
     @State private var windowSize: CGSize = .zero
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
-    private var selection: Binding<Tab> { Binding(get: { tabs.current }, set: { tabs.select($0) }) }
+    /// The bars' selection: a tap on the tab that shows still reaches here (Home tapped again goes back to the ring).
+    private var selection: Binding<Tab> { Binding(get: { tabs.current }, set: { tabs.tap($0) }) }
 
     var body: some View {
         // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
@@ -174,7 +175,7 @@ struct RootView: View {
             Button("Log") { if allowed("Log") { sheet = .log } }.accessibilityIdentifier("shortcut.log").keyboardShortcut(KeyEquivalent("n"), modifiers: .command)
             Button("Asleep") { if allowed("Asleep") { sheet = .asleep } }.accessibilityIdentifier("shortcut.asleep").keyboardShortcut(KeyEquivalent("s"), modifiers: [.command, .shift])
             Button(PadShortcuts.title(PadShortcuts.item(titled: "Awake")!, wake: WakeKind.of(store.home, now: store.now))) { if allowed("Awake") { openAwakeSheet() } }.accessibilityIdentifier("shortcut.awake").keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
-            Button("Home") { tabs.select(.home) }.accessibilityIdentifier("shortcut.home").keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
+            Button("Home") { tabs.tap(.home) }.accessibilityIdentifier("shortcut.home").keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
             Button("Chat") { tabs.select(.chat) }.accessibilityIdentifier("shortcut.chat").keyboardShortcut(KeyEquivalent("2"), modifiers: .command)
             Button("Log list") { tabs.select(.history) }.accessibilityIdentifier("shortcut.loglist").keyboardShortcut(KeyEquivalent("3"), modifiers: .command)
             Button("Settings") { tabs.select(.settings) }.accessibilityIdentifier("shortcut.settings").keyboardShortcut(KeyEquivalent("4"), modifiers: .command)
@@ -195,7 +196,7 @@ struct RootView: View {
                              },
                              openChat: { text in store.chatDraft = text; tabs.select(.chat) },
                              openSettings: { tabs.select(.settings) })
-                .environment(\.tabActive, tabs.isActive(.home)).environment(\.statsHandoff, tabs.statsHandoff)
+                .environment(\.tabActive, tabs.isActive(.home)).environment(\.statsHandoff, tabs.statsHandoff).environment(\.homeRetap, tabs.homeRetap)
         case .chat:
             PadChatPage(store: store, openAsleep: { sheet = .asleep }, openAwake: openAwakeSheet, openFeed: { sheet = .feed },
                         openStir: { sheet = .stir(store.home.openSleep?.id) }) {

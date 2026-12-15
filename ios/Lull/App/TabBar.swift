@@ -5,6 +5,7 @@ import UserNotifications
 private struct InTabKey: EnvironmentKey { static let defaultValue = false }
 private struct TabActiveKey: EnvironmentKey { static let defaultValue = true }
 private struct StatsHandoffKey: EnvironmentKey { static let defaultValue = 0 }
+private struct HomeRetapKey: EnvironmentKey { static let defaultValue = 0 }
 extension EnvironmentValues {
     /// False for a tab that is kept alive but not the one shown. A page reloads when it becomes active again.
     var tabActive: Bool {
@@ -15,6 +16,11 @@ extension EnvironmentValues {
     var statsHandoff: Int {
         get { self[StatsHandoffKey.self] }
         set { self[StatsHandoffKey.self] = newValue }
+    }
+    /// `TabState.homeRetap`: Home goes back to the ring when it goes up.
+    var homeRetap: Int {
+        get { self[HomeRetapKey.self] }
+        set { self[HomeRetapKey.self] = newValue }
     }
     var inTab: Bool {
         get { self[InTabKey.self] }
@@ -34,6 +40,14 @@ struct TabState: Equatable {
     mutating func fit(_ mode: LayoutMode) {
         guard !mode.usesRail && current == .stats else { return }
         select(.home); statsHandoff += 1
+    }
+    /// Goes up when Home is tapped while it already shows (in the tab bar, the rail or with ⌘1): Home goes back to the ring.
+    private(set) var homeRetap = 0
+    /// A tab chosen by the person: it is selected, and Home chosen again while it shows also asks Home to go back to the ring. Coming to
+    /// Home from another tab only selects it (Home keeps the page it was on).
+    mutating func tap(_ t: RootView.Tab) {
+        if t == .home && current == .home { homeRetap += 1 }
+        select(t)
     }
     /// A notification tap: the decision it is about is on Home.
     mutating func openHome() { select(.home) }
