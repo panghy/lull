@@ -66,11 +66,13 @@ final class UndoCapsuleUITests: XCTestCase {
         if capsule.frame.minY < chip.frame.maxY {
             XCTAssertEqual(capsule.frame.midY, chip.frame.midY, accuracy: 4, "in the chip's row, not rising from the bottom")
             XCTAssertGreaterThanOrEqual(capsule.frame.minX, chip.frame.maxX + 7)
+            XCTAssertGreaterThan(el(app, "dayRing").frame.minY, capsule.frame.maxY - 1, "beside the chip it covers nothing under the row")
         } else {
             XCTAssertLessThan(capsule.frame.minY, chip.frame.maxY + 20, "just below the chip row, not rising from the bottom")
+            XCTAssertTrue(app.buttons["babyToastUndo"].isHittable, "Undo takes taps where it floats")
             XCTAssertEqual(capsule.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "centred")
         }
-        XCTAssertGreaterThan(el(app, "dayRing").frame.minY, capsule.frame.maxY - 1, "it covers nothing under it")
+        // below the chip it floats over the top of the page for its few seconds; the page does not move for it
         XCTAssertEqual(app.staticTexts["babyToast"].label, "Now showing Mia")
         shot(app, "iphone-toast")
         app.buttons["babyToastUndo"].tap()
@@ -80,8 +82,14 @@ final class UndoCapsuleUITests: XCTestCase {
     @MainActor func testAtALargeTextSizeItDropsBelowTheChipRowCentred() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "phone only")
         let app = launch(size: "UICTContentSizeCategoryAccessibilityL")
+        let ring = el(app, "dayRing")
+        XCTAssertTrue(ring.waitForExistence(timeout: 10))
+        sleep(1)
+        let before = ring.frame
         logDiaper(app)
         let capsule = el(app, "undoCapsule"), chip = app.buttons["babyChip"].firstMatch
+        XCTAssertEqual(ring.frame.minY, before.minY, accuracy: 0.5, "the capsule floats below the chip: Home does not move for it")
+        XCTAssertEqual(ring.frame.height, before.height, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(capsule.frame.minY, chip.frame.maxY, "below the chip row")
         XCTAssertEqual(capsule.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "centred")
         XCTAssertLessThanOrEqual(capsule.frame.width, 360.5)

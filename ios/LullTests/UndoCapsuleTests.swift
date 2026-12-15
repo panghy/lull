@@ -35,9 +35,11 @@ final class UndoCapsuleTests: XCTestCase {
         XCTAssertEqual(UndoCapsuleFit.place(row: 420, chip: 150, capsule: 260, alignment: .centred), .below(x: 80))
     }
 
-    func testBelowAddsARowUnderTheChip() {
+    /// Below the chip the capsule floats over the page: the header row keeps the chip's height, so Home does not move for it.
+    func testBelowDoesNotGrowTheRow() {
         XCTAssertEqual(UndoCapsuleFit.rowHeight(chip: 40, capsule: 44, placement: .beside(x: 0)), 44, "beside: the taller of the two")
-        XCTAssertEqual(UndoCapsuleFit.rowHeight(chip: 40, capsule: 44, placement: .below(x: 0)), 40 + UndoCapsuleFit.gap + 44)
+        XCTAssertEqual(UndoCapsuleFit.rowHeight(chip: 40, capsule: 44, placement: .below(x: 0)), 40, "below: the chip's row only")
+        XCTAssertEqual(UndoCapsuleFit.belowY(chip: 40), 40 + UndoCapsuleFit.gap)
         XCTAssertEqual(UndoCapsuleFit.rowHeight(chip: 40, capsule: nil, placement: nil), 40, "no capsule: the chip row as it was")
     }
 
@@ -49,5 +51,17 @@ final class UndoCapsuleTests: XCTestCase {
         XCTAssertEqual(UndoCapsuleFit.pick(savedAt: t0, toastAt: nil), .saved)
         XCTAssertEqual(UndoCapsuleFit.pick(savedAt: nil, toastAt: t0), .toast)
         XCTAssertNil(UndoCapsuleFit.pick(savedAt: nil, toastAt: nil))
+    }
+
+    /// The header ticks once a second only while a message can show: the saved line or the toast, until both have run out.
+    func testTheTimerRunsOnlyWhileAMessageCanShow() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        XCTAssertNil(UndoCapsuleFit.deadline(savedAt: nil, savedSeconds: 8, toastAt: nil, toastSeconds: 5))
+        XCTAssertEqual(UndoCapsuleFit.deadline(savedAt: t0, savedSeconds: 8, toastAt: nil, toastSeconds: 5), t0.addingTimeInterval(8))
+        XCTAssertEqual(UndoCapsuleFit.deadline(savedAt: t0, savedSeconds: 8, toastAt: t0.addingTimeInterval(6), toastSeconds: 5),
+                       t0.addingTimeInterval(11), "the later of the two")
+        XCTAssertTrue(UndoCapsuleFit.ticks(deadline: t0.addingTimeInterval(8), now: t0))
+        XCTAssertFalse(UndoCapsuleFit.ticks(deadline: t0.addingTimeInterval(8), now: t0.addingTimeInterval(8)))
+        XCTAssertFalse(UndoCapsuleFit.ticks(deadline: nil, now: t0))
     }
 }

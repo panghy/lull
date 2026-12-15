@@ -28,11 +28,22 @@ nonisolated enum UndoCapsuleFit {
         return .below(x: max(0, centred))
     }
 
+    /// The header row's height: the chip's, or the capsule's beside it if taller. Below the chip the capsule floats over the page and adds
+    /// nothing, so Home never moves for it.
     static func rowHeight(chip: CGFloat, capsule: CGFloat?, placement: Placement?) -> CGFloat {
         guard let capsule, let placement else { return chip }
-        if case .below = placement { return chip + gap + capsule }
+        if case .below = placement { return chip }
         return max(chip, capsule)
     }
+    /// Below the chip: the capsule's top, from the row's top.
+    static func belowY(chip: CGFloat) -> CGFloat { chip + gap }
+
+    /// When the last message (the saved line, the toast) runs out, or nil when there is none.
+    static func deadline(savedAt: Date?, savedSeconds: TimeInterval, toastAt: Date?, toastSeconds: TimeInterval) -> Date? {
+        [savedAt.map { $0.addingTimeInterval(savedSeconds) }, toastAt.map { $0.addingTimeInterval(toastSeconds) }].compactMap { $0 }.max()
+    }
+    /// The header ticks (once a second, to retire the capsule on time) only until then.
+    static func ticks(deadline: Date?, now: Date) -> Bool { deadline.map { now < $0 } ?? false }
 
     /// Both showing (a switch right after a log, or the other way): the newer one.
     static func pick(savedAt: Date?, toastAt: Date?) -> Message? {
@@ -66,7 +77,7 @@ struct HeaderCapsuleLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let m = measure(ProposedViewSize(width: bounds.width, height: nil), subviews)
-        let rowHeight = max(m.chip.height, m.placement.map { if case .beside = $0 { return m.capsule?.height ?? 0 } else { return 0 } } ?? 0)
+        let rowHeight = UndoCapsuleFit.rowHeight(chip: m.chip.height, capsule: m.capsule?.height, placement: m.placement)
         subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.minY + rowHeight / 2), anchor: .leading,
                               proposal: ProposedViewSize(m.chip))
         guard subviews.count > 1, let size = m.capsule, let p = m.placement else { return }
@@ -74,7 +85,8 @@ struct HeaderCapsuleLayout: Layout {
         case .beside(let x):
             subviews[1].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + rowHeight / 2), anchor: .leading, proposal: ProposedViewSize(size))
         case .below(let x):
-            subviews[1].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + m.chip.height + UndoCapsuleFit.gap), anchor: .topLeading,
+            // under the row, outside its bounds: it floats over the page (the header is drawn above it, so it takes the taps)
+            subviews[1].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + UndoCapsuleFit.belowY(chip: m.chip.height)), anchor: .topLeading,
                               proposal: ProposedViewSize(size))
         }
     }
@@ -108,6 +120,8 @@ struct UndoCapsule<Mark: View>: View {
         .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("undoCapsule")
+        // VoiceOver hears it as it comes (the capsule is new for each message: it has its own id)
+        .onAppear { AccessibilityNotification.Announcement(text).post() }
     }
 }
 

@@ -448,7 +448,7 @@ struct HomeView: View {
         // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
         // the dots above the bar.
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20).frame(width: columnWidth)
+            topBar.padding(.horizontal, 20).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
             // the pages span the whole width (a swipe works beside the column too); their content is the column
             // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
             // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
@@ -511,7 +511,7 @@ struct HomeView: View {
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
-                topBar
+                topBar.zIndex(1)
                 Spacer(minLength: 0)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
                 if let bar = visibleZoneBar(h, now: now, stale: stale) {
@@ -544,7 +544,7 @@ struct HomeView: View {
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
         let metrics = RingMetrics(side: RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: size.height - 190))
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20)
+            topBar.padding(.horizontal, 20).zIndex(1)
             ScrollView {
                 VStack(spacing: 14) {
                     ringBlock(h, now: now, stale: stale, metrics: metrics)
@@ -566,28 +566,48 @@ struct HomeView: View {
     /// saved · Undo", "Now showing Mia · Undo"): trailing on the iPhone, centred over the ring column on the iPad and the unfolded Duo, and
     /// just below the chip row, centred, when it does not fit there (`UndoCapsuleFit`).
     private var topBar: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let now = store.now
-            let saved = store.visibleSaved(now: now)
-            let toast = babyToast.flatMap { $0.visible(at: now) ? $0 : nil }
-            let message = UndoCapsuleFit.pick(savedAt: saved?.at, toastAt: toast?.at)
-            HeaderCapsuleLayout(alignment: UndoCapsuleFit.alignment(mode)) {
-                BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
-                if message == .saved, let saved {
-                    UndoCapsule(text: saved.text, textID: "savedLine", canUndo: saved.canUndo, undoID: "undo", mark: {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(UndoCapsule<EmptyView>.savedCheck)
-                            .accessibilityHidden(true)
-                    }, onUndo: { store.undoLastSaved() })
-                    .id("saved-\(saved.at.timeIntervalSince1970)")
-                    .transition(.undoCapsule(reduceMotion: reduceMotion))
-                } else if message == .toast, let t = toast {
-                    BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
-                        .id("toast-\(t.at.timeIntervalSince1970)")
-                }
+        HeaderCapsuleLayout(alignment: UndoCapsuleFit.alignment(mode)) {
+            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openSettings)
+            // ticks once a second only while a message can show, so the chip does not redraw every second at rest
+            if capsuleDeadline != nil && !capsuleRetired {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in headerCapsule(now: store.now) }
             }
-            .frame(minHeight: 40)
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3), value: message)
         }
+        .frame(minHeight: 40)
+        // retire the timer when the last message runs out
+        .task(id: capsuleDeadline) {
+            capsuleRetired = false
+            guard let d = capsuleDeadline else { return }
+            if UndoCapsuleFit.ticks(deadline: d, now: store.now) { try? await Task.sleep(for: .seconds(d.timeIntervalSince(store.now) + 0.2)) }
+            if !Task.isCancelled { capsuleRetired = true }
+        }
+    }
+    /// When the saved line and the baby toast have both run out (nil: neither has been shown).
+    private var capsuleDeadline: Date? {
+        UndoCapsuleFit.deadline(savedAt: store.lastSaved?.at, savedSeconds: AppStore.savedLineSeconds,
+                                toastAt: babyToast?.at, toastSeconds: BabySwitcher.Toast.seconds)
+    }
+    @State private var capsuleRetired = false
+
+    /// The capsule for the newer live message, if any.
+    @ViewBuilder private func headerCapsule(now: Date) -> some View {
+        let saved = store.visibleSaved(now: now)
+        let toast = babyToast.flatMap { $0.visible(at: now) ? $0 : nil }
+        let message = UndoCapsuleFit.pick(savedAt: saved?.at, toastAt: toast?.at)
+        Group {
+            if message == .saved, let saved {
+                UndoCapsule(text: saved.text, textID: "savedLine", canUndo: saved.canUndo, undoID: "undo", mark: {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(UndoCapsule<EmptyView>.savedCheck)
+                        .accessibilityHidden(true)
+                }, onUndo: { store.undoLastSaved() })
+                .id("saved-\(saved.at.timeIntervalSince1970)")
+                .transition(.undoCapsule(reduceMotion: reduceMotion))
+            } else if message == .toast, let t = toast {
+                BabyToastView(toast: t, store: store) { t.undo(store); withAnimation { babyToast = nil } }
+                    .id("toast-\(t.at.timeIntervalSince1970)")
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3), value: message)
     }
 
     /// Once, for an account that has a baby but no pronoun yet.
