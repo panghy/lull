@@ -704,7 +704,7 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["decision.let_sleep"].exists)
         tap(app, "tab.settings")
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 5))
+        settingsRow(app, "keyRow")
         // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it
         let cost = app.staticTexts["todayCost"], amount = app.staticTexts["$0.083"]
         for _ in 0..<6 where !(cost.exists || amount.exists) { app.swipeUp(velocity: .slow) }
@@ -818,7 +818,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasOneKeyCardLikeOnboarding() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(exists(app, "keyRow"))
+        settingsRow(app, "keyRow")
         XCTAssertFalse(app.buttons["Save key"].exists, "the old Save key button is gone")
         XCTAssertFalse(app.secureTextFields["Or paste a new key"].exists, "and the old paste field")
         tap(app, "keyRow")     // the one row for the key leads to Change key
@@ -947,6 +947,19 @@ final class LullUITests: XCTestCase {
 
     @MainActor func exists(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 8) -> Bool {
         app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: timeout)
+    }
+
+    /// Settings has opened: its first section (Babies, with Add baby) shows.
+    @MainActor func settingsOpened(_ app: XCUIApplication) -> Bool { exists(app, "addBaby") }
+
+    /// A Settings row below the first screenful: Model & key sits under Babies, Stats and Subscription (#197), and the list builds a row only
+    /// near the screen, so scroll down to it (slowly: a fast swipe flings a small screen past it).
+    @MainActor @discardableResult func settingsRow(_ app: XCUIApplication, _ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let el = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(settingsOpened(app), "Settings opened", file: file, line: line)
+        for _ in 0..<8 where !(el.exists && el.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(el.exists && el.isHittable, "\(id) in Settings", file: file, line: line)
+        return el
     }
 
     /// Sign in, baby, key, model, model questions, back-fill, first plan, notifications, then Home with a plan.
@@ -1503,7 +1516,7 @@ final class LullUITests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["cue.yawning"].exists, "no cue chips")
         XCTAssertFalse(app.buttons["settingsButton"].exists, "Settings moved into the bar")
-        tap(app, "tab.settings"); XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
+        tap(app, "tab.settings"); XCTAssertTrue(settingsOpened(app))
         tap(app, "tab.history"); XCTAssertTrue(app.descendants(matching: .any)["logList"].firstMatch.waitForExistence(timeout: 8))
         tap(app, "tab.chat"); XCTAssertTrue(app.textFields["chatInput"].waitForExistence(timeout: 8))
         tap(app, "tab.home"); XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
@@ -2205,7 +2218,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasTheFourSectionsAndTheDeleteWarning() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(settingsOpened(app))
         let heads = ["babies", "modelKey", "notifications", "account"]
         var seen = Set<String>()
         for _ in 0..<14 {
@@ -2227,7 +2240,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsHasNoNightModeAndNoBabiesFootnote() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(settingsOpened(app))
         XCTAssertFalse(app.descendants(matching: .any)["nightMode"].exists, "no night mode picker")
         XCTAssertFalse(app.staticTexts["Night"].exists, "no Night section")
         XCTAssertFalse(app.descendants(matching: .any)["babiesFootnote"].exists, "no footer under the babies")
@@ -2239,7 +2252,7 @@ final class LullUITests: XCTestCase {
         let app = launch()
         tap(app, "tab.settings")
         let del = app.buttons["deleteAccount"]
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(settingsOpened(app))
         var n = 0
         while !del.isHittable && n < 12 { app.swipeUp(); n += 1 }
         XCTAssertTrue(del.isHittable, "Delete account can be reached")
@@ -2289,7 +2302,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug() {
         let app = launch()
         tap(app, "tab.settings")
-        XCTAssertTrue(exists(app, "keyRow"))
+        settingsRow(app, "keyRow")
         XCTAssertFalse(app.buttons["keyCardOpen"].exists, "Change key is behind the row")
         XCTAssertFalse(app.descendants(matching: .any)["debugLink"].exists, "and so is Debug")
         let row = app.descendants(matching: .any)["keyRow"].firstMatch
@@ -2302,7 +2315,7 @@ final class LullUITests: XCTestCase {
     /// cached tokens.
     @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
         let app = launch(now: "2026-12-08T14:10")
-        tap(app, "tab.settings"); tap(app, "keyRow"); tap(app, "debugLink")
+        tap(app, "tab.settings"); settingsRow(app, "keyRow").tap(); tap(app, "debugLink")
         let whens = app.staticTexts.matching(identifier: "debugCall.when")
         XCTAssertTrue(whens.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)
