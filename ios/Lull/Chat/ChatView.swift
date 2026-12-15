@@ -51,6 +51,7 @@ struct ChatView: View {
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
                     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+                    .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
                     .scrollTargetLayout()   // the rows (and the bottom marker) are what the position scrolls to
                 }
                 .scrollPosition($position)

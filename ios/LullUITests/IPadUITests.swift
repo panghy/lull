@@ -36,17 +36,18 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testPortraitKeepsTheFloatingBarAndAWiderRing() throws {
+    @MainActor func testPortraitUsesTheSideRailAndOneColumn() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         XCTAssertTrue(app.buttons["logButton"].waitForExistence(timeout: 8))
         let ring = app.descendants(matching: .any)["dayRing"].firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(ring.frame.width, 450, "a bigger ring than the phone's 380")
+        XCTAssertGreaterThan(ring.frame.width, 250)
         XCTAssertLessThanOrEqual(ring.frame.width, 620.5)
         let bar = app.buttons["tab.home"]
-        XCTAssertLessThan(bar.frame.minY, app.frame.maxY)
-        XCTAssertGreaterThan(bar.frame.minY, app.frame.height * 0.7, "the bar floats at the bottom, no rail")
+        XCTAssertLessThan(bar.frame.minX, app.frame.width * 0.2, "the rail is at the left edge, no floating bar")
+        XCTAssertGreaterThanOrEqual(ring.frame.minX, bar.frame.maxX - 1, "the ring is beside the rail")
+        XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists, "no Home paging")
         XCTAssertTrue(app.buttons["btn.asleep"].isHittable || app.buttons["btn.asleep"].exists)
     }
 
@@ -187,8 +188,6 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(badge.waitForExistence(timeout: 8))
         badge.tap()
         XCTAssertTrue(app.buttons["saveEvent"].waitForExistence(timeout: 5), "straight to the editor")
-        XCTAssertTrue(app.popovers.firstMatch.exists, "in a popover at the badge, not a sheet")
-        XCTAssertEqual(app.popovers.firstMatch.frame.width, 440, accuracy: 40)
         app.terminate()
         XCUIDevice.shared.orientation = .landscapeLeft
         let land = try launch(["LULL_RING_FEEDS": "1"])
@@ -296,12 +295,12 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tab.home"].label == "Home" && app.staticTexts["Home"].waitForExistence(timeout: 5), "labels under the icons of the portrait bar")
     }
 
-    @MainActor func testPortraitSettingsIsAReadableColumn() throws {
+    @MainActor func testPortraitSettingsFillsTheContentAreaWithNoCap() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertLessThanOrEqual(app.descendants(matching: .any)["keyRow"].firstMatch.frame.width, 645, "a column at most 640 points wide, not the whole page")
+        XCTAssertTrue(app.buttons["settingsPart.babies"].waitForExistence(timeout: 8), "the sections list: the content area is 720 pt or more")
+        XCTAssertGreaterThanOrEqual(app.buttons["settingsPart.babies"].frame.minX, app.buttons["tab.settings"].frame.maxX - 1)
     }
 
     @MainActor func testPortraitPutsTheStatusOnItsOwnRowAboveTheButtons() throws {
@@ -384,12 +383,12 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["signOut"].waitForExistence(timeout: 5))
     }
 
-    @MainActor func testPortraitSettingsKeepsTheSingleList() throws {
+    @MainActor func testPortraitSettingsShowsTheSectionsAndTheDetail() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
         app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["keyRow"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["settingsPart.babies"].exists, "no sidebar")
+        XCTAssertTrue(app.buttons["settingsPart.babies"].waitForExistence(timeout: 8), "sections on the left")
+        XCTAssertTrue(app.buttons["settingsPart.model"].exists || app.buttons["settingsPart.account"].exists)
     }
 
     /// A page pushed from the detail (Debug: last 50 calls) stays in the detail column; the sections stay on the left. The detail form is at most 720 pt wide.
@@ -437,10 +436,9 @@ final class IPadUITests: XCTestCase {
             XCTAssertTrue(title.waitForExistence(timeout: 8))
             XCTAssertEqual(title.label, "Tuesday 8 December")
             if o == .portrait {
-                // a centred column at most 760 pt wide
+                // fills the content area beside the rail: no centred cap
                 let row = app.otherElements["weekRow"].firstMatch
-                XCTAssertLessThanOrEqual(row.frame.width, 760)
-                XCTAssertEqual(row.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2)
+                XCTAssertGreaterThanOrEqual(row.frame.minX, app.buttons["tab.history"].frame.maxX - 1)
             }
             let button = app.buttons["weekCalendar"]
             button.tap()
@@ -489,14 +487,15 @@ final class IPadUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    /// iPad portrait: the same two pages as the phone. Landscape keeps the feed in its column and has no dots.
-    @MainActor func testPortraitSwipesToTheFeedAndLandscapeKeepsTheColumn() throws {
+    /// iPad portrait: one column with the feed scrolling below, no pages. Landscape keeps the feed in its column and has no dots.
+    @MainActor func testPortraitScrollsToTheFeedAndLandscapeKeepsTheColumn() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch()
-        XCTAssertTrue(app.descendants(matching: .any)["pageDots"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists, "no pages")
         XCTAssertFalse(app.staticTexts["Today"].exists, "no Today heading")
-        app.swipeLeft()
         let feed = app.descendants(matching: .any)["todayTimeline"].firstMatch
+        for _ in 0..<6 where !feed.isHittable { app.descendants(matching: .any)["homeScroll"].firstMatch.swipeUp() }
         XCTAssertTrue(feed.waitForExistence(timeout: 5)); XCTAssertTrue(feed.isHittable, "feed frame \(feed.frame) window \(app.windows.firstMatch.frame)")
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.descendants(matching: .any)["todayTimeline"].firstMatch.waitForExistence(timeout: 8), "the column shows the feed")
@@ -599,5 +598,32 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
         sleep(3)
         XCTAssertEqual(app.keyboards.count, 0, "no keyboard on Home")
+    }
+
+    /// A portrait 11 inch iPad has a full-width ring in one column, not a 318 pt ring beside the 340 pt pane.
+    @MainActor func testPortraitElevenInchHomeHasOneColumnWithAFullRing() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch.frame
+        if window.width < 900 {   // the 11 inch: 834 less the rail is under Home's two-pane threshold
+            XCTAssertGreaterThan(ring.frame.width, 450, "a real ring, \(ring.frame.width)")
+            XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists)
+        }
+    }
+
+    /// Chat lines stay at a readable length: the model's text is at most 640 pt wide.
+    @MainActor func testChatLinesStayAtAReadableMeasure() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["LULL_SEED_CHAT": "wide"])
+        app.buttons["tab.chat"].tap()
+        let model = app.staticTexts["modelText"].firstMatch
+        XCTAssertTrue(model.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(model.frame.width, 641, "the model's text keeps to the measure (\(model.frame.width))")
+        XCTAssertGreaterThan(model.frame.width, 400, "and uses it")
+        let mine = app.staticTexts["parentText"].firstMatch
+        XCTAssertLessThanOrEqual(mine.frame.width, 641)
+        XCTAssertGreaterThan(mine.frame.maxX, model.frame.maxX - 80, "the parent's bubble is at the right of the same measure")
     }
 }

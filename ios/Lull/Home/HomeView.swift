@@ -69,6 +69,7 @@ struct HomeView: View {
     }
 
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
@@ -84,8 +85,15 @@ struct HomeView: View {
                 let stale = store.planStaleShown
                 switch mode {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
-                case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height, container: geo.size.width)
                 case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
+                case .rail:
+                    // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
+                    // room, else one column that scrolls: the ring, the status and buttons, then the feed
+                    if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width) {
+                        wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
+                    } else {
+                        railColumnLayout(h, now: now, stale: stale, size: geo.size)
+                    }
                 }
             }
         }
@@ -407,21 +415,34 @@ struct HomeView: View {
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, 20).frame(width: columnWidth)
             // the pages span the whole width (a swipe works beside the column too); their content is the column
+            // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
+            // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
-                    ringPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.ring)
-                    feedPage.frame(width: columnWidth).containerRelativeFrame(.horizontal).id(HomePages.feed)
+                    page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
+                    page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
                 }
                 .scrollTargetLayout()
             }
+            .ignoresSafeArea(.container, edges: .horizontal)
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
             .scrollPosition(id: $homePage)
             HomePageDots(page: homePage).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
         // iPad portrait: the buttons scroll with the ring, so the toast floats at the foot of the column
         .overlay(alignment: .bottom) { if !pinned { babyToastLayer.padding(.bottom, 16 + Self.dotsHeight).frame(width: columnWidth) } }
     }
+
+    /// One page of the pager: the column, kept inside the safe area, in a page as wide as the scroll view.
+    private func page<V: View>(_ content: V, columnWidth: CGFloat?) -> some View {
+        content.frame(width: columnWidth)
+            .padding(.leading, pageInsets.leading).padding(.trailing, pageInsets.trailing)
+            .containerRelativeFrame(.horizontal)
+    }
+    /// The side safe areas the pager runs under, measured on the page's column (which respects them).
+    @State private var pageInsets = EdgeInsets()
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
@@ -447,8 +468,7 @@ struct HomeView: View {
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
     /// column, the status, the buttons and the cards.
-    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
-        let side = LayoutMode.sideColumnWidth
+    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
         let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 190))
         return HStack(alignment: .top, spacing: 28) {
@@ -482,6 +502,30 @@ struct HomeView: View {
             .overlay(alignment: .bottom) { babyToastLayer.padding(.horizontal, -20).padding(.bottom, 14) }
         }
         .padding(.horizontal, 28).padding(.top, 14)
+    }
+
+    /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
+    /// the buttons, then the cards and the day's feed under them, all scrolling together.
+    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: size.height - 190))
+        return VStack(spacing: 0) {
+            topBar.padding(.horizontal, 20)
+            ScrollView {
+                VStack(spacing: 14) {
+                    ringBlock(h, now: now, stale: stale, metrics: metrics)
+                    if let bar = visibleZoneBar(h, now: now, stale: stale) {
+                        ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
+                    }
+                    statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false)
+                    scrollingCards(h, now: now, stale: stale)
+                    TodayTimelineView(store: store, open: openTimeline)
+                }
+                .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 24)
+            }
+            .scrollIndicators(.hidden)
+            .accessibilityIdentifier("homeScroll")
+        }
+        .overlay(alignment: .top) { babyToastLayer.padding(.top, 44) }
     }
 
     /// The baby's name chip: pinned at the top of every page, top left (no heading).

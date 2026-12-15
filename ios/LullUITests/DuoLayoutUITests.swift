@@ -1,0 +1,168 @@
+import XCTest
+
+/// The layout beside the rail (the unfolded iPhone Duo and windows like it). The Duo's simulator runtime (27.1) is not installed on this
+/// Mac, so these run on an iPad simulator with LULL_WINDOW making the app lay out in a window of the Duo's size, centred on the screen.
+final class DuoLayoutUITests: XCTestCase {
+    @MainActor func launch(_ window: String, landscape: Bool = false, extra: [String: String] = [:]) throws -> XCUIApplication {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad simulator only (a window stands in for the Duo)")
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_WINDOW": window].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+    @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    /// The window's frame on the screen: the rail's left edge and the content's right edge.
+    @MainActor func windowFrame(_ app: XCUIApplication, width: Double, height: Double) -> CGRect {
+        let s = app.windows.firstMatch.frame
+        return CGRect(x: (s.width - width) / 2, y: (s.height - height) / 2, width: width, height: height)
+    }
+
+    // MARK: Portrait: 669 x 951
+
+    @MainActor func testPortraitHasTheRailAndOneHomeColumnWithNoPaging() throws {
+        let app = try launch("669x951")
+        let w = windowFrame(app, width: 669, height: 951)
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10), "the rail")
+        XCTAssertEqual(app.buttons["tab.home"].frame.minX, w.minX, accuracy: 40, "at the window's left edge")
+        XCTAssertFalse(el(app, "pageDots").exists, "no page dots: Home does not page")
+        let ring = el(app, "dayRing")
+        XCTAssertTrue(ring.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(ring.frame.minX, app.buttons["tab.home"].frame.maxX - 1, "the ring is beside the rail")
+        XCTAssertLessThanOrEqual(ring.frame.maxX, w.maxX + 1, "and inside the window")
+        // the buttons are under the ring in the same column, and the day's feed under them (scrolling), not on a page to the right
+        let asleep = el(app, "btn.asleep")
+        XCTAssertTrue(asleep.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(asleep.frame.minY, ring.frame.midY, "under the ring")
+        XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX + 1)
+        let scroll = el(app, "homeScroll")
+        for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
+        XCTAssertTrue(el(app, "todayTimeline").exists, "the feed is below, in the same column")
+        XCTAssertLessThanOrEqual(el(app, "todayTimeline").frame.maxX, w.maxX + 1)
+    }
+
+    /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
+    @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        var left = CGFloat.infinity, right = -CGFloat.infinity
+        for type in [XCUIElement.ElementType.staticText, .textField, .button, .switch, .image] {
+            for e in app.descendants(matching: type).allElementsBoundByIndex where e.exists && !e.frame.isEmpty && e.isHittable {
+                let id = e.identifier
+                if id.hasPrefix("tab.") || id == "logButton" || e.frame.maxX <= railRight + 1 { continue }   // the rail itself
+                left = min(left, e.frame.minX); right = max(right, e.frame.maxX)
+            }
+        }
+        return (left, right)
+    }
+
+    @MainActor func testEveryTabFillsTheSameContentAreaBesideTheRail() throws {
+        let app = try launch("669x951")
+        let w = windowFrame(app, width: 669, height: 951)
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
+        let railRight = app.buttons["tab.home"].frame.maxX
+        var frames: [String: CGRect] = [:], bounds: [String: (CGFloat, CGFloat)] = [:]
+        XCTAssertTrue(el(app, "homeScroll").waitForExistence(timeout: 8))
+        frames["home"] = el(app, "homeScroll").frame; bounds["home"] = contentBounds(app, railRight: railRight)
+        app.buttons["tab.chat"].tap(); XCTAssertTrue(el(app, "chatScroll").waitForExistence(timeout: 8)); sleep(1)
+        frames["chat"] = el(app, "chatScroll").frame; bounds["chat"] = contentBounds(app, railRight: railRight)
+        app.buttons["tab.history"].tap(); XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8)); sleep(1)
+        frames["history"] = el(app, "logList").frame; bounds["history"] = contentBounds(app, railRight: railRight)
+        app.buttons["tab.settings"].tap(); XCTAssertTrue(el(app, "settingsForm").waitForExistence(timeout: 8)); sleep(1)
+        frames["settings"] = el(app, "settingsForm").frame; bounds["settings"] = contentBounds(app, railRight: railRight)
+        // every tab's page is the same size and place
+        let rights = frames.values.map(\.maxX)
+        XCTAssertLessThanOrEqual((rights.max() ?? 0) - (rights.min() ?? 0), 2, "the same right edge on every tab: \(frames)")
+        // what each shows starts at about the same place beside the rail (a page's own padding differs by a few points)
+        let contentLefts = bounds.values.map(\.0)
+        XCTAssertLessThanOrEqual((contentLefts.max() ?? 0) - (contentLefts.min() ?? 0), 40, "about the same left edge on every tab: \(bounds)")
+        // and what each shows stays beside the rail and inside the window, out to near the right edge (no 680 or 760 column)
+        for (tab, b) in bounds {
+            XCTAssertGreaterThanOrEqual(b.0, railRight - 1, "\(tab): content starts beside the rail, not under it (\(b), rail right \(railRight))")
+            XCTAssertLessThanOrEqual(b.1, w.maxX + 1, "\(tab): inside the window")
+            XCTAssertGreaterThanOrEqual(b.1, w.maxX - 48, "\(tab): fills the content area to its right edge (\(b))")
+        }
+    }
+
+    // MARK: Landscape: 951 x 669
+
+    @MainActor func testLandscapeShowsTheRingAndATwoPaneRightColumn() throws {
+        let app = try launch("951x669", landscape: true)
+        let w = windowFrame(app, width: 951, height: 669)
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
+        let ring = el(app, "dayRing"), asleep = el(app, "btn.asleep")
+        XCTAssertTrue(ring.waitForExistence(timeout: 8)); XCTAssertTrue(asleep.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(asleep.frame.minX, ring.frame.maxX - 40, "the buttons are in the right pane, beside the ring")
+        XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX + 1)
+        XCTAssertFalse(el(app, "pageDots").exists)
+        // the right pane is 340 wide: the two buttons share it
+        let right = max(asleep.frame.maxX, el(app, "btn.feeding").frame.maxX), left = min(asleep.frame.minX, el(app, "btn.feeding").frame.minX)
+        XCTAssertEqual(right - left, 340, accuracy: 30, "a 340 pt pane")
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(el(app, "settingsPart.babies").waitForExistence(timeout: 8), "Settings: the sections list beside the detail")
+    }
+
+    // MARK: Folded: 466
+
+    @MainActor func testTheFoldedScreenIsTheIPhoneLayout() throws {
+        let app = try launch("466x1000")
+        XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10))
+        XCTAssertTrue(el(app, "pageDots").waitForExistence(timeout: 5), "the iPhone's two pages")
+        XCTAssertTrue(el(app, "logButton").exists, "with the floating bar")
+    }
+
+    // MARK: The pages do not peek
+
+    /// A safe area on one side only (a notch, a hinge) used to push the second page into view at the screen's edge.
+    @MainActor func testTheNextHomePageDoesNotPeekWhenTheSafeAreaIsOnOneSide() throws {
+        for window in ["528x1000"] {   // less the 62 pt safe area: the iPhone layout (466); the wider windows use the rail and do not page
+            let app = try launch(window, extra: ["LULL_SAFE_LEADING": "62"])
+            let w = windowFrame(app, width: Double(window.split(separator: "x")[0])!, height: 1000)
+                        XCTAssertTrue(el(app, "pageDots").waitForExistence(timeout: 10), "\(window) pages")
+            let feed = el(app, "feedScroll")
+            XCTAssertTrue(feed.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(feed.frame.minX, w.maxX - 0.5, "\(window): the feed page starts at the window's right edge, none of it shows (minX \(feed.frame.minX), edge \(w.maxX))")
+            app.terminate()
+        }
+    }
+
+    /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
+    @MainActor func testShots() throws {
+        let shotDir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let dir = shotDir!
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        for (tag, window, landscape) in [("portrait", "669x951", false), ("landscape", "951x669", true), ("folded", "466x1000", false)] {
+            let app = try launch(window, landscape: landscape)
+            XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10))
+            func shot(_ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png")) }
+            shot("1-home")
+            for (id, name) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
+                app.buttons[id].tap(); sleep(1); shot(name)
+            }
+            app.terminate()
+        }
+    }
+
+    /// Screenshots of a whole device (no window stand-in): the iPad full screen in both orientations, or the Duo simulator as it stands.
+    /// LULL_SHOT_DIR=/path and LULL_SHOT_TAG=name; skipped otherwise.
+    @MainActor func testDeviceShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        let shotDir = env["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let tag0 = env["LULL_SHOT_TAG"] ?? "device"
+        try FileManager.default.createDirectory(atPath: shotDir!, withIntermediateDirectories: true)
+        for (o, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
+            XCUIDevice.shared.orientation = o
+            let app = XCUIApplication()
+            app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SEED_CHAT": env["LULL_SHOT_CHAT"] ?? ""]
+            app.launch()
+            XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 12))
+            sleep(3)   // the rotation has settled
+            func shot(_ n: String) { sleep(2); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir!)/\(tag0)-\(name)-\(n).png")) }
+            shot("1-home")
+            for (id, n) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
+                if app.buttons[id].waitForExistence(timeout: 3) { app.buttons[id].tap(); sleep(1); shot(n) }
+            }
+            app.terminate()
+        }
+    }
+}

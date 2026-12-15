@@ -48,6 +48,7 @@ struct LogListView: View {
     @State private var selectedID: String?
     private var selected: EventDTO? { selectedID.flatMap { id in store.events.first { $0.id == id && !$0.deleted } } }
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
     @State private var selection: HistorySelection
@@ -66,7 +67,7 @@ struct LogListView: View {
     private var ringPalette: RingPalette { store.home.isNight ? .night : .day }
     /// A row opens its entry: beside the list on the wide iPad, else in a sheet.
     private func open(_ e: EventDTO) {
-        if LogDetail.usesSplit(mode) { selectedID = e.id }
+        if LogDetail.usesSplit(mode, contentWidth: contentWidth) { selectedID = e.id }
         else if e.type == EventKind.decision { viewingDecision = e } else { editing = e }
     }
     private var marked: Set<Date> { HistoryDay.daysWithEntries(store.events, calendar: store.calendar) }
@@ -82,9 +83,9 @@ struct LogListView: View {
     }
 
     var body: some View {
-        if LogDetail.usesSplit(mode) {
+        if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: 430)
+                listPane.frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
                 Rectangle().fill(Theme.line).frame(width: 1)
                 detailPane.frame(maxWidth: .infinity).background(Backdrop())
             }
@@ -92,7 +93,8 @@ struct LogListView: View {
             // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
             .padding(.leading, 1)
         } else {
-            listPane
+            // beside the rail the page's navigation stack must not spread under it (see the split's padding above)
+            listPane.padding(.leading, mode.usesRail ? 1 : 0)
         }
     }
 
@@ -156,14 +158,13 @@ struct LogListView: View {
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
             .contentMargins(.bottom, mode.usesRail ? 0 : 96, for: .scrollContent)
-            .frame(maxWidth: mode.historyWidth.map { CGFloat($0) }).frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
             .background(Backdrop())
             // the week row stays under the title; the list fades out under it
             .safeAreaBar(edge: .top) {
                 HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,
                                showCalendar: $showCalendar, calendarIsPopover: calendarIsPopover) { calendarView }
                     .padding(.horizontal, 16).padding(.bottom, 6)
-                    .frame(maxWidth: mode.historyWidth.map { CGFloat($0) + 32 }).frame(maxWidth: .infinity)
             }
             .sheet(isPresented: Binding(get: { showCalendar && !calendarIsPopover }, set: { showCalendar = $0 })) {
                 calendarView.presentationDetents([.medium, .large]).presentationBackground(.regularMaterial)

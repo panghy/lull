@@ -10,9 +10,9 @@ import XCTest
     }
 
     func testOnlyWideLandscapeSplits() {
-        XCTAssertTrue(SettingsPart.usesSplit(.wide))
-        XCTAssertFalse(SettingsPart.usesSplit(.portrait))
-        XCTAssertFalse(SettingsPart.usesSplit(.compact), "the iPhone keeps today's single list")
+        XCTAssertTrue(SettingsPart.usesSplit(.wide, contentWidth: 1100))
+        XCTAssertFalse(SettingsPart.usesSplit(.rail, contentWidth: 700))
+        XCTAssertFalse(SettingsPart.usesSplit(.compact, contentWidth: 800), "the iPhone keeps today's single list")
     }
 
     func testTheSingleListHasEverySectionInTodaysOrder() {
@@ -29,7 +29,6 @@ import XCTest
 
     func testTheSidebarIsAbout340PointsAndPortraitIsA640Column() {
         XCTAssertEqual(SettingsPart.sidebarWidth, 340)
-        XCTAssertEqual(PadSettings.width(.portrait), 640)
     }
 
     func testAccountHoldsCaregiversAndAccountAndEveryBlockIsInSomePart() {

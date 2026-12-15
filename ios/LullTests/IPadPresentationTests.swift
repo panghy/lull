@@ -15,14 +15,14 @@ import XCTest
     }
 
     func testTheLogSplitsIntoListAndDetailOnlyInWideLandscape() {
-        XCTAssertTrue(LogDetail.usesSplit(.wide))
-        XCTAssertFalse(LogDetail.usesSplit(.portrait))
-        XCTAssertFalse(LogDetail.usesSplit(.compact))
+        XCTAssertTrue(LogDetail.usesSplit(.wide, contentWidth: 1100))
+        XCTAssertFalse(LogDetail.usesSplit(.rail, contentWidth: 700))
+        XCTAssertFalse(LogDetail.usesSplit(.compact, contentWidth: 800))
     }
 
     func testPopoversReplaceSheetsOnlyBeyondTheIPhoneLayout() {
         XCTAssertFalse(RingPopover.usesPopover(.compact))
-        XCTAssertTrue(RingPopover.usesPopover(.portrait))
+        XCTAssertTrue(RingPopover.usesPopover(.rail))
         XCTAssertTrue(RingPopover.usesPopover(.wide))
     }
 

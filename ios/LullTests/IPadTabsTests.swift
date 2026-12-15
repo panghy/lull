@@ -5,23 +5,11 @@ import SwiftUI
 /// iPad layouts of every tab: Chat with a Today-at-a-glance panel, Settings in a readable column, labels on the portrait bar, the status
 /// beside the buttons in portrait, and the keyboard shortcuts.
 @MainActor final class IPadTabsTests: XCTestCase {
-    func testChatIsAColumnOf760PointsWithAGlancePanelInWideLandscape() {
+    func testChatFillsTheContentAreaWithAGlancePanelOf340InWideLandscape() {
         XCTAssertEqual(PadChat.layout(.compact), .plain)
-        XCTAssertEqual(PadChat.layout(.portrait), .column)
+        XCTAssertEqual(PadChat.layout(.rail), .plain)
         XCTAssertEqual(PadChat.layout(.wide), .columnWithGlance)
-        XCTAssertEqual(PadChat.columnWidth, 760)
-        XCTAssertEqual(PadChat.glanceWidth, 380)
-    }
-
-    func testSettingsIsAReadableColumnOnTheIPad() {
-        XCTAssertNil(PadSettings.width(.compact))
-        XCTAssertEqual(PadSettings.width(.portrait), 640)
-        XCTAssertNil(PadSettings.width(.wide), "wide is a split view that fills the page")
-    }
-
-    func testOnlyThePortraitBarHasLabels() {
-        XCTAssertFalse(LayoutMode.compact.barShowsLabels)
-        XCTAssertTrue(LayoutMode.portrait.barShowsLabels)
+        XCTAssertEqual(PadChat.glanceWidth, 340)
     }
 
     func testTheKeyboardShortcuts() {

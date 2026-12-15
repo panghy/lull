@@ -64,12 +64,13 @@ struct RootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
                 if !layoutMode.usesRail && !keyboardUp {
-                    TabBarView(selection: selection, openLog: { sheet = .log }).frame(maxWidth: layoutMode.barWidth.map { CGFloat($0) })
+                    TabBarView(selection: selection, openLog: { sheet = .log })
                 }
             }
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.layoutMode, layoutMode)
+        .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)
@@ -162,7 +163,6 @@ struct RootView: View {
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
-                .frame(maxWidth: PadSettings.width(layoutMode).map { CGFloat($0) }).frame(maxWidth: .infinity)
         }
     }
 
