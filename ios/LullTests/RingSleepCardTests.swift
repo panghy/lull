@@ -105,7 +105,7 @@ import SwiftUI
     func testAPlannedNapWithNoGradientUsesItsOwnTime() throws {
         let row = PlanRow(id: "n", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 10))
         let c = try XCTUnwrap(PlannedSleepCard(row: row, calendar: cal))
-        XCTAssertEqual(c.summary, "~2:55 pm", "no should-wake: no length")
+        XCTAssertEqual(c.summary, "~2:55 pm for ~1 h 5 min", "no should-wake: the length the ring draws (65 min), as Coming up says")
     }
 
     func testTheCurrentSleepsCardSaysWhenItBeganHowLongAndTheWakeWindow() throws {

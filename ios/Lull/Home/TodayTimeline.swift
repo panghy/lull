@@ -52,11 +52,9 @@ enum TodayTimeline {
         for row in (plan?.rows ?? []) where row.isSleep && row.likely > now {
             let at = row.gradient?.idealDown ?? row.likely
             if row.kind == PlanKind.nap {
-                var detail = "~\(clock(at))"
-                if let gr = row.gradient, let down = gr.idealDown, let wake = gr.shouldWakeBy, wake > down {
-                    let minutes = Int((wake.timeIntervalSince(down) / 60 / 5).rounded()) * 5
-                    if minutes > 0 { detail += " for ~\(HomeModel.durationText(TimeInterval(minutes * 60)))" }
-                }
+                // when and how long, the length the ring draws for it (with or without the plan's gradient)
+                let minutes = DayRingGeometry.plannedNapMinutes(row)
+                let detail = "~\(clock(at)) for ~\(HomeModel.durationText(TimeInterval(minutes * 60)))"
                 up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Next nap", detail: detail, symbol: .sleep, isFuture: true))
             } else {
                 up.append(Entry(id: "plan-\(row.id)", kind: .planned, time: at, title: "Bedtime", detail: "~\(clock(at))", symbol: .bedtime, isFuture: true))
