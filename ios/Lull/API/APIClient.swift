@@ -135,8 +135,8 @@ protocol APIClient: AnyObject {
     func babies() async throws -> BabyList
     /// `POST /api/babies`. 409 `baby_limit` at the family's limit (`BabiesModel.limit`).
     func createBaby(_ baby: NewBaby) async throws -> BabyDTO
-    /// `PATCH /api/babies/:id`. 404 `baby_not_found`.
-    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabyDTO
+    /// `PATCH /api/babies/:id`. 404 `baby_not_found`. `replanAt` when the change makes the server plan again (the Dream feed switch).
+    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabySaved
     /// `DELETE /api/babies/:id`: for good, with the baby's log, plan and chat. 409 `last_baby`.
     func deleteBaby(id: String) async throws
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
@@ -280,9 +280,9 @@ final class HTTPAPIClient: APIClient {
         let r: BabyResponse = try await BabyScope.$current.withValue(nil) { try await send("POST", "babies", baby) }
         return r.baby
     }
-    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabyDTO {
+    func updateBaby(id: String, _ fields: BabyFields) async throws -> BabySaved {
         let r: BabyResponse = try await BabyScope.$current.withValue(nil) { try await send("PATCH", "babies/\(id)", fields) }
-        return r.baby
+        return BabySaved(baby: r.baby, replanAt: r.replanAt)
     }
     func deleteBaby(id: String) async throws {
         _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "babies/\(id)") }

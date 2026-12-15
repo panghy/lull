@@ -1109,16 +1109,19 @@ final class MockAPIClient: APIClient {
         return b
     }
 
-    func updateBaby(id: String, _ f: BabyFields) async throws -> BabyDTO {
+    /// Seconds after a Dream feed switch change that the server's re-plan is ready (`replanAt`); nil: an older server, which sends none.
+    var dreamFeedReplanIn: TimeInterval?
+    func updateBaby(id: String, _ f: BabyFields) async throws -> BabySaved {
         try gate("baby")
         guard var b = allBabies.first(where: { $0.id == id }) else {
             throw APIError.server(404, #"{"error":{"code":"baby_not_found","message":"There is no such baby."}}"#)
         }
+        let switchChanged = f.dreamFeed != nil && f.dreamFeed != b.dreamFeed
         b.name = f.name; b.birthDate = f.birthDate; b.dueDate = f.dueDate; b.feedingTypes = f.feedingTypes
         if let p = f.pronoun { b.pronoun = p.rawValue }
         if let d = f.dreamFeed { b.dreamFeed = d }
         if b.id == baby.id { baby = b } else if let i = otherBabies.firstIndex(where: { $0.id == id }) { otherBabies[i] = b }
-        return b
+        return BabySaved(baby: b, replanAt: switchChanged ? dreamFeedReplanIn.map { clock().addingTimeInterval($0) } : nil)
     }
 
     func deleteBaby(id: String) async throws {

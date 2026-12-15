@@ -591,6 +591,13 @@ final class AppStore {
 
     // MARK: Re-plan pull
 
+    /// A change to the baby made the server plan again (the Dream feed switch: `replanAt` in the PATCH's answer): the planning light, and a
+    /// pull after that time, as after an event write. Only for the baby on screen; nil (an older server) changes nothing.
+    func expectReplan(at: Date?, baby id: String) {
+        guard let at, id.lowercased() == currentBabyID else { return }
+        if handleReplan(PlanUpdate(replanAt: at), fromReplanPull: false) { updating = true }
+    }
+
     /// Seconds after `replanAt` that the pull waits, so the server's call has finished.
     var replanPullDelay: TimeInterval = 3
     /// The planner re-arms `replanAt` (now + 5 s) while a call runs, at most 60 s: a slow call takes several pulls.

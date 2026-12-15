@@ -206,4 +206,101 @@ import SwiftData
         XCTAssertTrue(card.draft.dreamFeedOn)
         XCTAssertTrue(card.changed)
     }
+
+    // MARK: The re-plan after the switch (server #180)
+
+    /// Changing the switch: the server answers with `replanAt` and plans again; the phone shows the planning light and pulls the plan after
+    /// that time, as after an event write.
+    func testTheSwitchsReplanAtShowsThePlanningLightAndPullsThePlan() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        mock.dreamFeedReplanIn = 0.1
+        let pulls = mock.planPulls
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.dreamFeedOn = true
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertTrue(store.isPlanning, "the planning light, as after a write")
+        try? await Task.sleep(for: .seconds(0.6))
+        XCTAssertGreaterThan(mock.planPulls, pulls, "the plan was pulled after replanAt")
+        XCTAssertFalse(store.isPlanning, "and the light is off once it came")
+    }
+
+    /// An older server sends no `replanAt`: nothing changes.
+    func testAnOlderServerSendsNoReplanAt() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        mock.dreamFeedReplanIn = nil
+        let pulls = mock.planPulls
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.dreamFeedOn = true
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertFalse(store.isPlanning)
+        try? await Task.sleep(for: .seconds(0.4))
+        XCTAssertEqual(mock.planPulls, pulls)
+    }
+
+    /// A name change (no re-plan on the server): no light.
+    func testAnotherEditDoesNotWaitForAPlan() async throws {
+        let (store, mock) = try await make()
+        mock.dreamFeedReplanIn = 0.1
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.name = "Theodore"
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertFalse(store.isPlanning)
+    }
+
+    func testTheAnswerDecodesWithAndWithoutReplanAt() throws {
+        let baby = #"{"id":"b1","name":"Theo","feedingTypes":[],"colorIndex":0}"#
+        let with = try LullJSON.decoder.decode(BabyResponse.self, from: Data(#"{"baby":\#(baby),"replanAt":"2026-12-15T14:20:05Z"}"#.utf8))
+        XCTAssertNotNil(with.replanAt)
+        XCTAssertNil(try LullJSON.decoder.decode(BabyResponse.self, from: Data(#"{"baby":\#(baby)}"#.utf8)).replanAt)
+    }
+
+    /// The re-plan left the plan as it was (no newer `createdAt`): the light ends at the first pull whose answer has no `replanAt`, not at
+    /// the chain's cap.
+    func testAnUnchangedPlanEndsTheWaitAtTheFirstPull() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        mock.usePlan(PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: clockNow.addingTimeInterval(3000), likely: clockNow.addingTimeInterval(3600), latest: clockNow.addingTimeInterval(4200))], dayStart: clockNow.addingTimeInterval(-3600), createdAt: clockNow.addingTimeInterval(-600)))
+        await store.refresh()
+        let created = store.plan?.createdAt
+        mock.dreamFeedReplanIn = 0.1
+        let pulls = mock.planPulls
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.dreamFeedOn = true
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertTrue(store.isPlanning)
+        let deadline = Date().addingTimeInterval(3)
+        while store.isPlanning && Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(store.isPlanning, "the light ends at the first answer without replanAt")
+        XCTAssertEqual(mock.planPulls, pulls + 1, "one pull, not a chain")
+        XCTAssertEqual(store.plan?.createdAt, created, "the same plan")
+    }
+
+    /// Switched off: the server copies the plan without its dream-feed row, keeping `createdAt`. The pull shows that copy and ends the wait.
+    func testTheOffCopyWithTheSameCreatedAtShowsAndEndsTheWait() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        let created = clockNow.addingTimeInterval(-600)
+        let df = PlanRow(id: "dream-feed", kind: PlanKind.dreamFeed, earliest: clockNow.addingTimeInterval(7200), likely: clockNow.addingTimeInterval(9000),
+                         latest: clockNow.addingTimeInterval(10_800))
+        mock.usePlan(PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: clockNow.addingTimeInterval(3000), likely: clockNow.addingTimeInterval(3600), latest: clockNow.addingTimeInterval(4200)), df], dayStart: clockNow.addingTimeInterval(-3600), createdAt: created))
+        await store.refresh()
+        XCTAssertEqual(store.plan?.rows.map(\.id), ["n1", "dream-feed"])
+        // the switch is on (saved, no re-plan asked for yet)
+        let on = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        on.draft.dreamFeedOn = true
+        let first = await on.save(); XCTAssertTrue(first)
+        // switched off: the server re-plans by copying the plan without its dream-feed row, with the same createdAt
+        mock.dreamFeedReplanIn = 0.1
+        mock.usePlan(PlanDTO(rows: [PlanRow(id: "n1", kind: PlanKind.nap, earliest: clockNow.addingTimeInterval(3000), likely: clockNow.addingTimeInterval(3600), latest: clockNow.addingTimeInterval(4200))], dayStart: clockNow.addingTimeInterval(-3600), createdAt: created))
+        let off = BabyCardModel(baby: try XCTUnwrap(store.babies.first), store: store, api: mock, calendar: cal)
+        off.draft.dreamFeedOn = false
+        let saved = await off.save(); XCTAssertTrue(saved)
+        XCTAssertTrue(store.isPlanning)
+        let deadline = Date().addingTimeInterval(3)
+        while store.isPlanning && Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(store.isPlanning)
+        XCTAssertEqual(store.plan?.rows.map(\.id), ["n1"], "the copy without the dream feed shows")
+    }
 }

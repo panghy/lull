@@ -151,7 +151,8 @@ extension BabyDraft {
         do {
             let saved = try await api.updateBaby(id: baby.id, draft.fields(calendar: calendar))
             guard store.currentEpoch == epoch || store.babies.contains(where: { $0.id == baby.id }) else { return false }
-            store.babyEdited(saved)
+            store.babyEdited(saved.baby)
+            store.expectReplan(at: saved.replanAt, baby: saved.baby.id)   // the Dream feed switch: the server plans again
             return true
         } catch {
             if (error as? APIError) == .unauthorized { store.handleUnauthorized(epoch: epoch); return false }
