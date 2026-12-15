@@ -130,3 +130,57 @@ export async function settleNight(
   });
   return { ...context, plan: saved };
 }
+
+/**
+ * Drops `dream_feed` rows from the baby's current saved plan without a model call (for example
+ * when `PATCH /api/babies/:id` or `PATCH /api/baby` turns `dreamFeed` off). Saving a new plan
+ * row also supersedes any concurrent in-flight turn that started while `dreamFeed` was `"open"`.
+ */
+export async function dropDreamFeedFromPlan(
+  db: Db,
+  familyId: string,
+  babyId: string,
+  now: Date,
+  sourceDeviceId?: string,
+  sourceDevice?: string,
+): Promise<boolean> {
+  const saved = await db.transaction(async (tx) => {
+    const [stillExists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("no key update");
+    if (!stillExists) return undefined;
+    const latest = await latestPlanRow(tx, babyId);
+    if (!latest) return undefined;
+    const currentRows = latest.rows as PlanRow[];
+    const filtered = currentRows.filter((row) => row.kind !== "dream_feed");
+    if (filtered.length === currentRows.length) return undefined;
+    const createdAt = new Date(Math.max(now.getTime(), latest.createdAt.getTime()));
+    const inserted = await insertPlan(tx, {
+      babyId,
+      rows: filtered,
+      status: latest.status,
+      note: latest.note,
+      trigger: latest.trigger,
+      model: latest.model,
+      reasoning: latest.reasoning,
+      dayStart: latest.dayStart,
+      night: latest.night,
+      nightRuledOut: latest.nightRuledOut ?? [],
+      logRev: latest.logRev,
+      createdAt,
+    });
+    return { inserted, previousPlanId: latest.id };
+  });
+  if (!saved) return false;
+
+  await emitPlanSaved({
+    plan: await toSavedPlan(db, saved.inserted, familyId, now),
+    previousPlanId: saved.previousPlanId,
+    reason: { kind: "profile" },
+    ...(sourceDevice ? { sourceDevice } : {}),
+    ...(sourceDeviceId ? { sourceDeviceId } : {}),
+  });
+  return true;
+}

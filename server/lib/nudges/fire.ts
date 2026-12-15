@@ -21,7 +21,14 @@ import type { ApnsResult } from "../push/apns";
 import { INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, promptIdOf } from "./kinds";
 import { matchingPoint, planPoints, planRows, rowForSleep } from "./points";
 import { mayFire } from "./policy";
-import { readHistory, readSleepState, subjectOf, type SleepState, type Subject } from "./subject";
+import {
+  readHistory,
+  readRecentFeeds,
+  readSleepState,
+  subjectOf,
+  type SleepState,
+  type Subject,
+} from "./subject";
 import {
   familyOfBaby,
   CLAIM_MS,
@@ -120,6 +127,7 @@ async function fire(
   const home = await familyOfBaby(db, row.babyId);
   if (!home) return skip("the account is gone");
   if (now.getTime() - row.fireAt.getTime() > TOO_LATE_MS) return skip("too late");
+  if (row.kind === "dream_feed" && home.dreamFeed !== "open") return skip("dream feed is off");
 
   /** Steps 3 and 4: what the log and the no-nag rules say at this moment. */
   const check = async (): Promise<{ subject: Subject; state: SleepState } | { skip: string }> => {
@@ -181,8 +189,22 @@ async function fire(
     current ??= await latestPlan(db, row.babyId);
     if (current) {
       const rows = planRows(current.rows);
-      const point = matchingPoint(planPoints(rows), row);
-      if (!point) return skip("the plan no longer has this point");
+      const dreamFeedOpen = home.dreamFeed === "open";
+      const feeds =
+        row.kind === "dream_feed" && dreamFeedOpen
+          ? await readRecentFeeds(db, row.babyId, now)
+          : [];
+      const point = matchingPoint(planPoints(rows, { dreamFeedOpen, feeds }), row);
+      if (!point) {
+        if (
+          row.kind === "dream_feed" &&
+          dreamFeedOpen &&
+          matchingPoint(planPoints(rows, { dreamFeedOpen: true }), row)
+        ) {
+          return skip("a feed was already logged");
+        }
+        return skip("the plan no longer has this point");
+      }
       if (point.at.getTime() - now.getTime() > MOVED_AFTER_MS) {
         await finish("moved", `moved to ${point.at.toISOString()}`);
         // The plan's own sync has scheduled the new time. Once more, in case it could not.

@@ -44,7 +44,10 @@ export async function handleDecisions(written: EventsWritten): Promise<void> {
   const decisions = written.events
     .filter((row) => row.type === "decision")
     .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
-  if (decisions.length === 0) return;
+  const feedBabies = written.events
+    .filter((row) => row.type === "feed_bottle" || row.type === "feed_breast")
+    .map((row) => row.babyId);
+  if (decisions.length === 0 && feedBabies.length === 0) return;
   const services = nudgeServices(getDeps());
   if (!services) return;
 
@@ -58,8 +61,10 @@ export async function handleDecisions(written: EventsWritten): Promise<void> {
     if (choice === "ten_more") await snooze(services, decision);
     if (choice === "let_sleep") await cancelWakeSnoozes(services, decision);
   }
-  // Also for a deleted answer (Undo): what it had stopped may come back.
-  for (const babyId of new Set(decisions.map((row) => row.babyId))) await syncNudges(babyId);
+  // Re-sync nudges for babies with decisions or logged/edited/undone feeds (so a feed within
+  // 1 h before a dream-feed window cancels its pending nudge at once, and Undo restores it).
+  const babyIds = new Set([...decisions.map((row) => row.babyId), ...feedBabies]);
+  for (const babyId of babyIds) await syncNudges(babyId);
 }
 
 /**

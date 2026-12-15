@@ -13,7 +13,7 @@ import { and, asc, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 
 import type { ApnsClient } from "../push/apns";
 import type { Db, Tx } from "../db/client";
-import { baby, family, nudge, plan } from "../db/schema";
+import { baby, family, nudge, plan, type DreamFeedPreference } from "../db/schema";
 import { getDeps, type Deps } from "../deps";
 import { visibleLength, writtenName, type BabyNaming } from "../pronoun";
 import type { QStashClient } from "../qstash";
@@ -28,7 +28,13 @@ import {
   type PlanRowTimes,
 } from "./points";
 import { mayFire } from "./policy";
-import { readHistory, readSleepState, subjectOf, type SleepState } from "./subject";
+import {
+  readHistory,
+  readRecentFeeds,
+  readSleepState,
+  subjectOf,
+  type SleepState,
+} from "./subject";
 
 export const NUDGE_JOB_PATH = "/api/jobs/nudge";
 /**
@@ -92,13 +98,22 @@ function usableAlertName(name: string | null): string | null {
 export async function familyOfBaby(
   db: Db | Tx,
   babyId: string,
-): Promise<({ familyId: string; timeZone: string; alertPrefix?: string } & BabyNaming) | undefined> {
+): Promise<
+  | ({
+      familyId: string;
+      timeZone: string;
+      dreamFeed: DreamFeedPreference | null;
+      alertPrefix?: string;
+    } & BabyNaming)
+  | undefined
+> {
   const [row] = await db
     .select({
       familyId: family.id,
       timeZone: family.timeZone,
       name: baby.name,
       pronoun: baby.pronoun,
+      dreamFeed: baby.dreamFeed,
     })
     .from(baby)
     .innerJoin(family, eq(family.id, baby.familyId))
@@ -156,7 +171,11 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
     if (!home || !current) return undefined;
 
     const rows = planRows(current.rows);
-    let points = planPoints(rows).filter((point) => point.at.getTime() > now.getTime() - GRACE_MS);
+    const dreamFeedOpen = home.dreamFeed === "open";
+    const feeds = dreamFeedOpen ? await readRecentFeeds(tx, babyId, now) : [];
+    let points = planPoints(rows, { dreamFeedOpen, feeds }).filter(
+      (point) => point.at.getTime() > now.getTime() - GRACE_MS,
+    );
 
     // For the sleep in progress more is known now: he needs no "put him down" for it, and a
     // wake prompt the no-nag rules already forbid is not scheduled.

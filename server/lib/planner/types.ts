@@ -102,8 +102,10 @@ export interface PlanSavedEvent {
   /**
    * `night`: no call of the model. The server saved the plan in force again, with the same
    * rows, because the night opened or closed by the clock when the app read the plan.
+   * `profile`: no call of the model. The server dropped rows disabled by a profile switch
+   * (such as turning `dreamFeed` off).
    */
-  reason: ReplanReason | { kind: "night" };
+  reason: ReplanReason | { kind: "night" } | { kind: "profile" };
   /** Optional `X-Lull-Device` header (device id or APNs push token) from the request. */
   sourceDevice?: string;
   /** The device whose request triggered this save, when known (so sync pushes skip it). */
