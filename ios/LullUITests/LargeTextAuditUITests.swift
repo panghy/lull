@@ -338,3 +338,24 @@ final class GlassContrastUITests: XCTestCase {
         check(app, ["logButton"], minimum: 3, inset: 14, "night")
     }
 }
+
+extension LargeTextAuditShots {
+
+    /// The decision cards (option A) on Home: Home's own put-down and wake cards at the ideal time, and the server's, at the default size
+    /// and at AX2. LULL_SHOT_DIR as above.
+    @MainActor func testDecisionCardShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tag = env["LULL_SHOT_TAG"] ?? "decision"
+        for (size, name) in [("UICTContentSizeCategoryL", "default"), (Self.ax2, "ax2")] {
+            for (extra, what) in [(["LULL_IDEAL": "down"], "putdown"), (["LULL_IDEAL": "wake"], "wake"), (["LULL_DECISION": "1"], "server")] {
+                let app = launch(extra, category: size)
+                XCTAssertTrue(el(app, "decisionBanner").waitForExistence(timeout: 10), "\(what) at \(name)")
+                sleep(2)
+                try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(what)-\(name).png"))
+                app.terminate()
+            }
+        }
+    }
+}

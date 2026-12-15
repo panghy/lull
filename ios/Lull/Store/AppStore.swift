@@ -748,6 +748,21 @@ final class AppStore {
         return d
     }
 
+    /// The one decision card on Home: the server's (unless 10 more hid it for 10 minutes), else Home's own at the ideal time
+    /// (`IdealTimeCards`). Never two.
+    func homeDecision(now: Date) -> DecisionDTO? {
+        if let d = visibleDecision(decision, now: now), !snoozed(d.id, now: now) { return d }
+        return IdealTimeCards.card(rows: plan?.rows ?? [], openSleep: home.openSleep, events: events, now: now, baby: ref)
+    }
+
+    /// A 10 more on this prompt (here or on another phone) in the last 10 minutes.
+    private func snoozed(_ id: String, now: Date) -> Bool {
+        events.contains { e in
+            e.type == EventKind.decision && !e.deleted && e.text("choice") == "ten_more" && e.text("promptId") == id
+                && e.start <= now && now < e.start.addingTimeInterval(IdealTimeCards.snooze)
+        }
+    }
+
     // MARK: Events
 
     @discardableResult
@@ -1529,9 +1544,12 @@ final class AppStore {
 
     /// A tap on a banner button. Putting down, Waking now and Feeding open the normal sheets (returned here) and log nothing until the parent
     /// confirms there; the others are logged at once. Notification buttons have no screen and log directly (`handleNotificationAction`).
+    /// `shown` is the card the choice was on (`homeDecision`): the server's, or Home's own at the ideal time. 10 more hides the card for
+    /// 10 minutes, then it comes back; Home's own cards are answered in the log only (`IdealTimeCards`).
     @discardableResult
-    func choose(_ action: DecisionAction) -> DecisionFollowUp? {
-        let d = decision
+    func choose(_ action: DecisionAction, in shown: DecisionDTO? = nil) -> DecisionFollowUp? {
+        let d = shown ?? decision
+        let local = d.map { IdealTimeCards.isLocal($0.id) } ?? false
         let pick = DecisionPick(decisionId: d?.id, question: d?.text ?? DecisionText.question(promptId: d?.id, category: nil, choice: action.choice, baby: ref),
                                 answer: action.label, choice: action.choice, category: nil, sleepId: nil)
         var follow: DecisionFollowUp?
@@ -1539,14 +1557,24 @@ final class AppStore {
         switch action.choice {
         case "putting_down" where home.openSleep == nil: follow = .asleep
         case "waking_now":
-            if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: now) { follow = .awake(c); p.sleepId = s.id }
+            // Home's own wake card names no sleep: the server's prompts for the nap (its pushes) stay as they are
+            if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: now) { follow = .awake(c); p.sleepId = local ? nil : s.id }
         case "feeding" where feed == nil: follow = .feed
         default: break
         }
         if let follow { pendingDecision = p; return follow }
-        markAnswered(d?.id)
-        applyDecision(choice: action.choice, context: d.map { ["decisionId": $0.id] } ?? [:], question: pick.question, answer: pick.answer)
-        decision = nil
+        // 10 more: the card comes back in 10 minutes (`snoozed`), so it is not marked answered
+        let snooze = action.choice == "ten_more"
+        if !local && !snooze { markAnswered(d?.id) }
+        var context = d.map { ["decisionId": $0.id] } ?? [:]
+        if local, let d {
+            // Skip and Let him sleep answer the server's prompts for the row, so its pushes stop (IdealTimeCards.answerContext)
+            let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: home.openSleep?.id)
+            context["decisionId"] = c.promptId
+            if let sid = c.sleepId { context["sleepId"] = sid }
+        }
+        applyDecision(choice: action.choice, context: context, question: pick.question, answer: pick.answer)
+        if !snooze, let d, decision?.id == d.id { decision = nil }
         saveExtra()
         return nil
     }
@@ -1581,7 +1609,7 @@ final class AppStore {
     func completeDecision(_ choice: String, at time: Date) {
         guard let p = pendingDecision, p.choice == choice else { return }
         pendingDecision = nil
-        markAnswered(p.decisionId)
+        if let id = p.decisionId, !IdealTimeCards.isLocal(id) { markAnswered(id) }
         logDecision(choice: p.choice, context: ["decisionId": p.decisionId, "sleepId": p.sleepId, "category": p.category].compactMapValues { $0 }, question: p.question, answer: p.answer, at: time)
         if decision?.id == p.decisionId { decision = nil }
         saveExtra()
@@ -1589,6 +1617,7 @@ final class AppStore {
 
     func markStaleForTesting() { setStale(true) }
     func setDecisionForTesting(_ d: DecisionDTO?) { decision = d }
+    func setPlanForTesting(_ p: PlanDTO) { plan = p; basePlan = p }
 
     /// Logs the decision event and, for the actions that are also state changes, the sleep or feed (the notification buttons).
     /// `context` (decision id, sleep id, category) is copied into the decision event's payload.
