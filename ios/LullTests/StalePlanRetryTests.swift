@@ -145,6 +145,42 @@ import SwiftData
         XCTAssertEqual(registered, 1)
     }
 
+    /// tools_missing again after the tool list was sent again: this version lacks a tool the server now needs; a re-send cannot fix it.
+    func testToolsMissingAgainAfterAResendSaysToUpdate() async throws {
+        let (s, mock) = try await makeStale()
+        var registered = 0
+        s.registerTools = { registered += 1 }
+        let refusal = APIError.server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@2."}}"#)
+        mock.failOnce["plan"] = refusal
+        await s.retryPlan()
+        XCTAssertEqual(s.staleNote, AppStore.replanSetupNote(code: "tools_missing", message: nil, babyName: nil), "the first time: send it again")
+        XCTAssertEqual(registered, 1)
+        s.allowReplanNowForTesting()
+        mock.failOnce["plan"] = refusal
+        await s.retryPlan()
+        XCTAssertEqual(s.staleNote, "Update Lull to keep planning. The app does not list update_plan@2.")
+        XCTAssertEqual(spoken.last, s.staleNote)
+        // a plan that works clears it: a later tools_missing is a first time again
+        s.allowReplanNowForTesting()
+        await s.retryPlan()
+        XCTAssertNil(s.staleNote)
+        // stale again (a shifted plan and failed pulls, as at the start), then tools_missing once more
+        shift(mock)
+        mock.failAlways["snapshot"] = .server(503, "unavailable")
+        await s.refresh(); await s.refresh()
+        mock.failAlways["snapshot"] = nil
+        s.allowReplanNowForTesting()
+        mock.failOnce["plan"] = refusal
+        await s.retryPlan()
+        XCTAssertEqual(s.staleNote, AppStore.replanSetupNote(code: "tools_missing", message: nil, babyName: nil), "a first time again")
+        XCTAssertEqual(registered, 2, "and the list is sent again")
+    }
+
+    func testTheUpdateNoteWithoutAServerMessage() {
+        XCTAssertEqual(AppStore.replanUpdateNote(message: nil), "Update Lull to keep planning.")
+        XCTAssertEqual(AppStore.replanUpdateNote(message: "  "), "Update Lull to keep planning.")
+    }
+
     func testOfflineSaysSoAndMakesNoModelCall() async throws {
         let (s, mock) = try await makeStale()
         mock.offline = true

@@ -1255,8 +1255,16 @@ final class AppStore {
             return "Setup isn't finished, so Lull can't plan yet."
         }
     }
+    /// `tools_missing` again after the tool list was sent again: this version lacks a tool the server now needs, which a re-send cannot
+    /// fix. The server's message names the tool.
+    static func replanUpdateNote(message: String?) -> String {
+        guard let m = message?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty else { return "Update Lull to keep planning." }
+        return "Update Lull to keep planning. \(m)"
+    }
     /// `tools_missing`: sends this phone's tool list again (the app sets it), so the next try can work.
     @ObservationIgnored var registerTools: (() async -> Void)?
+    /// The tool list was sent again after a `tools_missing`, and no plan has worked since.
+    @ObservationIgnored private var toolsResent = false
     /// Says how a Try again (or a pull to refresh on a stale plan) ended, for VoiceOver. Tests replace it.
     @ObservationIgnored var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
     @ObservationIgnored private var replanJob: Task<Void, Never>?
@@ -1312,6 +1320,7 @@ final class AppStore {
             guard epoch == myEpoch else { return }
             apply(u)
             replanNote = nil
+            toolsResent = false
             markSynced()
             announce("Plan refreshed.")
         } catch {
@@ -1319,11 +1328,14 @@ final class AppStore {
             if let e = error as? APIError, e == .unauthorized { expireSession(); return }
             // a 409: setup is not finished (no key, no birth date, the tool list missing): say what, not "slow"
             if let e = error as? APIError, case .server(409, let body) = e {
-                let note = Self.replanSetupNote(code: e.code, message: OnboardingModel.serverMessage(body), babyName: baby?.name)
+                let message = OnboardingModel.serverMessage(body)
+                let outdated = e.code == "tools_missing" && toolsResent
+                let note = outdated ? Self.replanUpdateNote(message: message)
+                                    : Self.replanSetupNote(code: e.code, message: message, babyName: baby?.name)
                 replanNote = note
                 setStale(true)
                 announce(note)
-                if e.code == "tools_missing" { await registerTools?() }
+                if e.code == "tools_missing" && !toolsResent { await registerTools?(); toolsResent = true }
                 return
             }
             // the plan stays as it is, and stale: the model (or the connection) was too slow this time
@@ -1822,7 +1834,7 @@ final class AppStore {
         try? context.delete(model: CacheBlob.self)
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
-        activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil; replanNote = nil; lastPullOffline = false
+        activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil; replanNote = nil; toolsResent = false; lastPullOffline = false
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
         stopRetries()   // no retry of the signed-out account's pull, and the back-off starts again
         let hadPronoun = baby?.pronoun != nil
