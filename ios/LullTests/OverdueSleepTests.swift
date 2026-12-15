@@ -124,6 +124,61 @@ import XCTest
         XCTAssertNil(HomeModel.statusDetail(statusLine: "Next nap", headline: "Next nap", home: calm, plan: plan(), now: t(14)), "not the headline again")
     }
 
+    // MARK: The server's put-down guard (#188: sleepSatisfiesPutDown)
+
+    /// A sleep counts for a row only if it is that row's (the row the planner tied to it, else the nearest untied row by its likely
+    /// time), and is a real sleep (20 min or more) that ran until the down-by; a nap (not bedtime) also counts if it began after the cue.
+    func overdue(_ now: Date, events: [EventDTO], plan: PlanDTO) -> OverdueSleep? {
+        OverdueSleep.find(home: HomeModel.make(events: events, plan: plan, now: now, calendar: cal), plan: plan, now: now)
+    }
+
+    /// Bedtime: cue 6:40, ideal 7:00, down by 7:20.
+    func bedPlan() -> PlanDTO {
+        PlanDTO(rows: [PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20),
+                               gradient: Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20)))], dayStart: t(7), createdAt: t(7))
+    }
+
+    /// Nap 1 near 11:30 (down by 11:45); nap 2: cue 12:30, ideal 1:00, down by 1:15.
+    func twoNaps(nap1Tied: String? = nil) -> PlanDTO {
+        var n1 = PlanRow(id: "n1", kind: PlanKind.nap, earliest: t(11, 15), likely: t(11, 30), latest: t(11, 45),
+                         gradient: Gradient(cueFrom: t(11, 15), idealDown: t(11, 30), mustDownBy: t(11, 45)))
+        n1.sleepEventId = nap1Tied
+        let n2 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(12, 40), likely: t(13), latest: t(13, 15),
+                         gradient: Gradient(cueFrom: t(12, 30), idealDown: t(13), mustDownBy: t(13, 15)))
+        return PlanDTO(rows: [n1, n2], dayStart: t(7), createdAt: t(7))
+    }
+
+    func testABedtimeCatnapThatEndsBeforeDownByIsNotBedtime() throws {
+        let catnap = [EventDTO(type: EventKind.sleep, start: t(18, 45), end: t(19, 10))]   // 25 min, after the cue
+        let o = try XCTUnwrap(overdue(t(19, 10), events: catnap, plan: bedPlan()), "a catnap is not bedtime: still due")
+        XCTAssertEqual(o.label, "Bedtime now")
+        XCTAssertEqual(o.row.id, "bed")
+    }
+
+    func testALateEarlierNapDoesNotCountForTheNextNap() throws {
+        // untied: 12:00 is nearer nap 1's 11:30 than nap 2's 1:00
+        let late = [EventDTO(type: EventKind.sleep, start: t(12), end: t(12, 40))]
+        let o = try XCTUnwrap(overdue(t(13, 5), events: late, plan: twoNaps()), "nap 2 still due")
+        XCTAssertEqual(o.row.id, "n2")
+        // tied by the planner to nap 1, though it began after nap 2's cue and ran past its ideal time
+        let tied = [EventDTO(id: "late-1", type: EventKind.sleep, start: t(12, 35), end: t(13, 5))]
+        let p = try XCTUnwrap(overdue(t(13, 10), events: tied, plan: twoNaps(nap1Tied: "late-1")), "nap 2 still due")
+        XCTAssertEqual(p.row.id, "n2")
+    }
+
+    func testANapInsideItsOwnWindowCountsThoughItEndsBeforeDownBy() {
+        let own = [EventDTO(type: EventKind.sleep, start: t(12, 32), end: t(12, 55))]   // after nap 2's 12:30 cue, 23 min
+        XCTAssertNil(overdue(t(13, 5), events: own, plan: twoNaps()), "he had nap 2")
+        let short = [EventDTO(type: EventKind.sleep, start: t(12, 32), end: t(12, 45))]   // 13 min: a false start
+        XCTAssertEqual(overdue(t(13, 5), events: short, plan: twoNaps())?.row.id, "n2")
+    }
+
+    /// A real nap of its own that ran until the down-by counts whenever it began.
+    func testARealSleepThatRanUntilDownByCounts() {
+        let across = [EventDTO(type: EventKind.sleep, start: t(12, 20), end: t(13, 16))]   // before the cue, across 1:15
+        XCTAssertNil(overdue(t(13, 20), events: across, plan: twoNaps()))
+    }
+
     /// Home's model is passed in: the same Coming up.
     func testComingUpTakesTheHomeModel() {
         let now = t(15, 0)

@@ -88,7 +88,7 @@ struct HomeModel: Equatable {
     /// When the night closes (the bedtime row's can-wake-from, else 5:00 AM), while it is night.
     var nightCloseAt: Date?
     /// Finished sleeps of the last day and a half: whether a planned nap was had (`OverdueSleep`).
-    var pastSleeps: [DateInterval] = []
+    var pastSleeps: [EventDTO] = []
 
     var title: String {
         switch phase {
@@ -105,9 +105,9 @@ struct HomeModel: Equatable {
         let openFeed = live.filter { $0.type == EventKind.breast && $0.end == nil && $0.start <= now }
             .max(by: { $0.start < $1.start })
         let rows = (plan?.rows ?? []).sorted { $0.likely < $1.likely }
-        let past = sleeps.compactMap { e -> DateInterval? in
-            guard let end = e.end, end <= now, end > e.start, now.timeIntervalSince(end) < 36 * 3600 else { return nil }
-            return DateInterval(start: e.start, end: end)
+        let past = sleeps.filter { e in
+            guard let end = e.end else { return false }
+            return end <= now && end > e.start && now.timeIntervalSince(end) < 36 * 3600
         }
 
         var nightInfo = nightStatus(sleeps: sleeps, openSleep: openSleep, plan: plan, now: now, calendar: calendar)
