@@ -649,13 +649,27 @@ caps its turn budget to the remaining route time minus a 10 s safety margin, and
 than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a
 pull at or after `replanAt` (`/api/sync` or `/api/plan`) runs it with a fresh route budget.
 
+When a plan turn fails transiently (`timeout` or `unavailable`, not cancelled and not
+superseded, and without already saving a fresh or flagged plan), the server keeps the pending
+batch with exponential backoff (**1 min**, **3 min**, **10 min**; 3 retries total, then stops
+until the next event). `update.replanAt` (`nextPlanAt`) advertises the retry only when it is
+due within **75 s** (covering the first 1 min retry, so the app's planning light honestly means
+"retrying now"); longer backoffs (3 min, 10 min) are not advertised until within 75 s and run
+on foreground `GET /api/sync` / `GET /api/plan` pulls, pull-to-refresh, or the nudge job (after
+the nudge push is sent, under the same 120 s route deadline rules), rather than holding a
+serverless function open across the backoff. Non-transient
+failures (missing/invalid key, 401/402/400 from OpenRouter, or validation drops) do not retry.
+Success, a chat turn that saves a fresh/flagged plan, or a new event resets the retry count and
+backoff. Every attempt is logged in `llm_call` (`purpose: "plan"`) so Settings → Debug shows it.
+
 `replanAt` in an update is:
 
 1. While a planner call is running (the delayed call, or a turn of another request): 5 s
    from now, and not after the time the call is given up as dead (120 s after it started). A
    pull during the call gets the old plan with a new `replanAt`, so the app keeps pulling
    until the call is done.
-2. Otherwise, while a call is waiting: the end of the debounce window.
+2. Otherwise, while a call is waiting: the end of the debounce window, or an automatic retry
+   time (`retry_after`) when it is due within 75 s.
 3. Otherwise absent.
 
 Two turns can run at the same time (an event and a chat message). A plan is saved only when

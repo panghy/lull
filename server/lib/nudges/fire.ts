@@ -15,7 +15,7 @@ import { and, eq, isNotNull, lt, or } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { device, member, nudge, type NudgeKind } from "../db/schema";
 import { getDeps } from "../deps";
-import { replan } from "../planner";
+import { replan, ROUTE_MAX_DURATION_MS, runPendingReplan } from "../planner";
 import type { ApnsResult } from "../push/apns";
 
 import { INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, promptIdOf } from "./kinds";
@@ -122,16 +122,34 @@ async function fire(
   claim: { at: Date },
 ): Promise<FireResult> {
   let now = claim.at;
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   const finish = async (status: "skipped" | "moved" | "failed", detail: string): Promise<void> => {
     await db.update(nudge).set({ status, detail }).where(eq(nudge.id, row.id));
   };
+
+  const home = await familyOfBaby(db, row.babyId);
+  if (!home) {
+    await finish("skipped", "the account is gone");
+    return { outcome: "skipped", reason: "the account is gone" };
+  }
+
+  let checkedPendingReplan = false;
+  const catchUpPendingReplan = async (): Promise<boolean> => {
+    if (checkedPendingReplan) return false;
+    checkedPendingReplan = true;
+    try {
+      return await runPendingReplan(home.familyId, row.babyId, { routeDeadlineMs });
+    } catch (error) {
+      console.error(`nudge ${row.id}: the pending re-plan failed`, error);
+      return false;
+    }
+  };
   const skip = async (reason: string): Promise<FireResult> => {
+    await catchUpPendingReplan();
     await finish("skipped", reason);
     return { outcome: "skipped", reason };
   };
 
-  const home = await familyOfBaby(db, row.babyId);
-  if (!home) return skip("the account is gone");
   if (now.getTime() - row.fireAt.getTime() > TOO_LATE_MS) return skip("too late");
   if (row.kind === "dream_feed" && home.dreamFeed !== "open") return skip("dream feed is off");
 
@@ -159,6 +177,7 @@ async function fire(
   if (row.origin === "plan") {
     let current: PlanRecord | undefined;
     if (KIND_RULES[row.kind].replanFirst && !row.replanned) {
+      checkedPendingReplan = true;
       // Stored before the re-plan: a second delivery of this message must not pay for another.
       await db.update(nudge).set({ replanned: true }).where(eq(nudge.id, row.id));
       try {
@@ -171,6 +190,7 @@ async function fire(
             at: row.fireAt.toISOString(),
           },
           row.babyId,
+          { routeDeadlineMs },
         );
         current = result.plan ?? undefined;
       } catch (error) {
@@ -227,6 +247,7 @@ async function fire(
         await finish("moved", `moved to ${point.at.toISOString()}`);
         // The plan's own sync has scheduled the new time. Once more, in case it could not.
         await syncNudges(row.babyId);
+        await catchUpPendingReplan();
         return { outcome: "moved", to: point.at.toISOString() };
       }
       if (point.at.getTime() > at.getTime()) at = point.at;
@@ -291,6 +312,7 @@ async function fire(
       return { outcome: "retry", reason };
     }
     await finish("failed", reason);
+    await catchUpPendingReplan();
     return { outcome: "failed", reason };
   }
 
@@ -308,6 +330,8 @@ async function fire(
       detail: delivered < results.length ? describeFailures(results) : null,
     })
     .where(eq(nudge.id, row.id));
+  // Run any due pending plan retry strictly AFTER the time-critical push is sent and recorded.
+  await catchUpPendingReplan();
   return { outcome: "sent", devices: delivered, collapseId: subject.key };
 }
 

@@ -473,6 +473,10 @@ export const plannerState = pgTable("planner_state", {
   pendingEventIds: jsonb("pending_event_ids").$type<string[]>().notNull().default([]),
   /** Consecutive post-claim prepare failures for the current pending batch; reset on success. */
   pendingFailures: integer("pending_failures").notNull().default(0),
+  /** Consecutive transient plan-turn failures for the current pending batch; reset on success or new event. */
+  planRetryCount: integer("plan_retry_count").notNull().default(0),
+  /** Earliest time an automatic plan retry may run (exponential backoff); null for normal debounce. */
+  retryAfter: timestamptz("retry_after"),
   statusLine: text("status_line"),
   /** The open decision card: id, text, actions, deadline, shownAt. */
   decision: jsonb("decision"),

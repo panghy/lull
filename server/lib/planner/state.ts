@@ -2,7 +2,7 @@
  * The planner's state per baby: the debounce window and the lease that keeps two planner
  * calls from running at once, the one-line status, and the open decision card.
  */
-import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { baby, plannerState } from "../db/schema";
@@ -13,6 +13,8 @@ import type { DecisionRecord } from "./types";
 export const DEBOUNCE_MS = 20_000;
 /** A call holds the lease this long at most; aligned with route maxDuration (120 s). */
 export const LEASE_MS = 120_000;
+/** Backoff delays before each automatic retry of a transiently failed plan turn (1 m, 3 m, 10 m). */
+export const PLAN_RETRY_BACKOFF_MS = [60_000, 180_000, 600_000] as const;
 
 export type PlannerStateRow = typeof plannerState.$inferSelect;
 
@@ -51,7 +53,7 @@ export async function claimCall(
   babyId: string,
   now: Date,
   force: boolean,
-  options: { keepPending?: boolean } = {},
+  options: { keepPending?: boolean; resetRetry?: boolean } = {},
 ): Promise<ClaimResult> {
   const leaseUntil = new Date(now.getTime() + LEASE_MS);
   const windowStart = new Date(now.getTime() - DEBOUNCE_MS);
@@ -91,7 +93,10 @@ export async function claimCall(
         set: {
           lastCallAt: now,
           leaseUntil,
-          ...(options.keepPending ? {} : { pendingSince: null, pendingEventIds: [] }),
+          ...(options.keepPending
+            ? {}
+            : { pendingSince: null, pendingEventIds: [], retryAfter: null }),
+          ...(options.resetRetry ? { planRetryCount: 0, retryAfter: null } : {}),
         },
         setWhere: force ? free : and(free, outsideWindow),
       })
@@ -143,6 +148,8 @@ export async function markPending(
         set: {
           pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
           pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+          planRetryCount: 0,
+          retryAfter: null,
         },
       })
       .returning();
@@ -153,7 +160,13 @@ export async function markPending(
 export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
   await db
     .update(plannerState)
-    .set({ pendingSince: null, pendingEventIds: [], pendingFailures: 0 })
+    .set({
+      pendingSince: null,
+      pendingEventIds: [],
+      pendingFailures: 0,
+      planRetryCount: 0,
+      retryAfter: null,
+    })
     .where(eq(plannerState.babyId, babyId));
 }
 
@@ -183,7 +196,13 @@ export async function removePending(
       .update(plannerState)
       .set(
         remaining.length === 0
-          ? { pendingSince: null, pendingEventIds: [], pendingFailures: 0 }
+          ? {
+              pendingSince: null,
+              pendingEventIds: [],
+              pendingFailures: 0,
+              planRetryCount: 0,
+              retryAfter: null,
+            }
           : { pendingEventIds: remaining },
       )
       .where(eq(plannerState.babyId, babyId));
@@ -244,15 +263,112 @@ export async function recordPendingFailure(
   });
 }
 
+export async function resetPlanRetry(db: Db | Tx, babyId: string): Promise<void> {
+  await db
+    .update(plannerState)
+    .set({ planRetryCount: 0, retryAfter: null })
+    .where(eq(plannerState.babyId, babyId));
+}
+
+/**
+ * Clears pending state only when it represents an automatic retry (`retry_after IS NOT NULL`),
+ * so a new event marked pending concurrently is never lost.
+ */
+export async function clearPendingIfRetry(db: Db | Tx, babyId: string): Promise<void> {
+  await db
+    .update(plannerState)
+    .set({
+      pendingSince: null,
+      pendingEventIds: [],
+      pendingFailures: 0,
+      planRetryCount: 0,
+      retryAfter: null,
+    })
+    .where(and(eq(plannerState.babyId, babyId), isNotNull(plannerState.retryAfter)));
+}
+
+/**
+ * Records a transient plan-turn failure (timeout or unavailable) and schedules an automatic
+ * retry with exponential backoff (`PLAN_RETRY_BACKOFF_MS`: 1 min, 3 min, 10 min). Once all
+ * retries have failed, resets `planRetryCount` and `retryAfter` without re-marking pending
+ * and returns `undefined`.
+ */
+export async function recordPlanRetry(
+  db: Db,
+  babyId: string,
+  eventIds: string[],
+  now: Date,
+): Promise<Date | undefined> {
+  return db.transaction(async (tx) => {
+    const [exists] = await tx
+      .select({ id: baby.id })
+      .from(baby)
+      .where(eq(baby.id, babyId))
+      .for("key share");
+    if (!exists) return undefined;
+    const [before] = await tx
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId))
+      .for("no key update");
+    const mergedIds = [...new Set([...(before?.pendingEventIds ?? []), ...eventIds])];
+    // If a new event arrived while this turn was running (`pendingSince != null` with no
+    // `retryAfter`), keep it on the normal debounce schedule (no retry backoff) and include
+    // the failed turn's event ids alongside it.
+    if (before?.pendingSince && !before.retryAfter) {
+      const [row] = await tx
+        .update(plannerState)
+        .set({ pendingEventIds: mergedIds, planRetryCount: 0, retryAfter: null })
+        .where(eq(plannerState.babyId, babyId))
+        .returning();
+      return replanDueAt(row!, now) ?? now;
+    }
+    const count = before?.planRetryCount ?? 0;
+    if (count >= PLAN_RETRY_BACKOFF_MS.length) {
+      await resetPlanRetry(tx, babyId);
+      return undefined;
+    }
+    const retryAfter = new Date(now.getTime() + PLAN_RETRY_BACKOFF_MS[count]!);
+    const [row] = await tx
+      .insert(plannerState)
+      .values({
+        babyId,
+        pendingSince: now,
+        pendingEventIds: mergedIds,
+        planRetryCount: count + 1,
+        retryAfter,
+      })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          pendingSince: before?.pendingSince ?? now,
+          pendingEventIds: mergedIds,
+          planRetryCount: count + 1,
+          retryAfter,
+        },
+      })
+      .returning();
+    return replanDueAt(row!, now) ?? retryAfter;
+  });
+}
+
 /** When the pending call may start, or undefined when nothing is pending. */
 export function replanDueAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
   if (!state?.pendingSince) return undefined;
   const afterWindow = state.lastCallAt ? state.lastCallAt.getTime() + DEBOUNCE_MS : now.getTime();
-  return new Date(Math.max(afterWindow, state.pendingSince.getTime()));
+  const retryAt = state.retryAfter?.getTime() ?? 0;
+  return new Date(Math.max(afterWindow, state.pendingSince.getTime(), retryAt));
 }
 
 /** While a call is running, the app is asked to pull again this soon. */
 export const RUNNING_RECHECK_MS = 5_000;
+/**
+ * Only advertise an automatic retry in `update.replanAt` when due within this window (aligned
+ * with iOS's 75 s `maxReplanSpan`, covering the first 1 min retry). Longer backoffs (3 min,
+ * 10 min) are not advertised so the app's planning light honestly means "retrying now"; they
+ * run on foreground `/sync`, nudge jobs, or pull-to-refresh.
+ */
+export const RETRY_ADVERTISE_WINDOW_MS = 75_000;
 
 /**
  * `update.replanAt`: when the app should pull again because a newer plan may be on its way.
@@ -260,15 +376,22 @@ export const RUNNING_RECHECK_MS = 5_000;
  * - A planner call is running (it holds the lease): shortly from now, and not after the end
  *   of the lease. The app pulls, and gets this again until the call is done. Without it, a
  *   pull during the call would return the old plan and nothing to wait for.
- * - Otherwise, a call is waiting for the end of the debounce window: that moment.
- * - Otherwise undefined: the plan in the update is the newest there will be for now.
+ * - Otherwise, a call is waiting for the end of the debounce window, or an automatic retry is
+ *   due within `RETRY_ADVERTISE_WINDOW_MS` (75 s): that moment.
+ * - Otherwise undefined: the plan in the update is the newest there will be for now (or a
+ *   longer retry backoff will run on the next foreground pull or nudge job).
  */
 export function nextPlanAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
   const leaseEnd = state?.leaseUntil?.getTime();
   if (leaseEnd !== undefined && leaseEnd > now.getTime()) {
     return new Date(Math.min(now.getTime() + RUNNING_RECHECK_MS, leaseEnd));
   }
-  return replanDueAt(state, now);
+  const dueAt = replanDueAt(state, now);
+  if (!dueAt) return undefined;
+  if (state?.retryAfter && dueAt.getTime() - now.getTime() > RETRY_ADVERTISE_WINDOW_MS) {
+    return undefined;
+  }
+  return dueAt;
 }
 
 export async function saveStatus(

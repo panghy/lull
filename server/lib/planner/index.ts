@@ -37,14 +37,17 @@ import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt
 import {
   claimCall,
   clearPending,
+  clearPendingIfRetry,
   DEBOUNCE_MS,
   markPending,
   readState,
   recordPendingFailure,
+  recordPlanRetry,
   releaseCall,
   removePending,
   replanDueAt,
   resetPendingFailures,
+  resetPlanRetry,
   saveStatus,
 } from "./state";
 import { nightCloseTime, type Night } from "./night";
@@ -150,26 +153,54 @@ function deferPendingReplan(
   getDeps().defer(() => runPendingReplan(familyId, babyId, { routeDeadlineMs }), delayMs);
 }
 
+/** True when a plan turn failed transiently and did not already save a fresh/flagged model plan. */
+function isTransientPlanFailure(turn: TurnResult): boolean {
+  return (
+    (turn.failure === "timeout" || turn.failure === "unavailable") &&
+    turn.planOutcome !== "fresh" &&
+    turn.planOutcome !== "flagged"
+  );
+}
+
 async function afterTurn(
   familyId: string,
   babyId: string,
   turn: TurnResult,
-  options: { chat?: boolean; canPlan?: boolean; eventIds?: string[]; routeDeadlineMs?: number } = {},
+  options: {
+    chat?: boolean;
+    plan?: boolean;
+    canPlan?: boolean;
+    eventIds?: string[];
+    routeDeadlineMs?: number;
+  } = {},
 ): Promise<void> {
   const { db, defer, now } = getDeps();
   // A plan the server saved only to tie a sleep to its row is not a plan of the model.
   const leftThePlanAlone = options.chat === true && turn.planMayChange && !turn.planAttempted;
   const at = now();
+  const savedModelPlan =
+    !turn.superseded && (turn.planOutcome === "fresh" || turn.planOutcome === "flagged");
   if (turn.superseded || (leftThePlanAlone && options.canPlan === true)) {
     const ids = [...(options.eventIds ?? []), ...turn.events.map((row) => row.id)];
     await markPending(db, babyId, ids, at);
+  } else if (options.plan === true && isTransientPlanFailure(turn)) {
+    // Transient failure (timeout/unavailable) on a plan turn: restore pending with backoff so
+    // the next /sync, /plan poll (via update.replanAt), or nudge job retries it when due.
+    await recordPlanRetry(db, babyId, options.eventIds ?? [], at);
+  } else {
+    if (savedModelPlan) await clearPendingIfRetry(db, babyId);
+    if (options.plan === true || savedModelPlan) {
+      await resetPlanRetry(db, babyId);
+    }
   }
   // Whatever is waiting now (marked here, or an event that was waiting before a chat turn
-  // moved the window) gets its call when the window ends.
+  // moved the window) gets its call when the window ends — except backoff retries
+  // (`retryAfter !== null`), which are driven by `replanAt` polls, /sync, and the nudge job
+  // rather than holding a serverless invocation open across 1–10 minute backoffs.
   const state = await readState(db, babyId);
   if (state?.pendingFailures) await resetPendingFailures(db, babyId);
   const dueAt = replanDueAt(state, at);
-  if (dueAt) {
+  if (dueAt && !state?.retryAfter) {
     deferPendingReplan(
       familyId,
       babyId,
@@ -232,8 +263,12 @@ export async function replan(
   familyId: string,
   reason: ReplanReason,
   babyId: string,
+  options: { routeDeadlineMs?: number } = {},
 ): Promise<ReplanResult> {
-  const result = await forcedReplan(familyId, babyId, reason, undefined, { strict: false });
+  const result = await forcedReplan(familyId, babyId, reason, undefined, {
+    strict: false,
+    routeDeadlineMs: options.routeDeadlineMs,
+  });
   return { plan: result.plan, outcome: result.outcome };
 }
 
@@ -268,12 +303,12 @@ async function forcedReplan(
   // Claim first, then read the log: a turn that reads first could clear the mark of an event
   // that arrived in between, and that event would never be planned for.
   const babyRow = { id: ready.babyId };
-  const { claimed } = await claimCall(db, babyRow.id, now(), true);
-  if (!claimed && !options.strict) {
+  const claim = await claimCall(db, babyRow.id, now(), true, { resetRetry: true });
+  if (!claim.claimed && !options.strict) {
     const row = await latestPlanRow(db, babyRow.id);
     return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
   }
-  const turn = await withLease(babyRow.id, claimed, async () => {
+  const turn = await withLease(babyRow.id, claim.claimed, async () => {
     const prepared = await prepare(familyId, babyRow.id, deviceId);
     const blocked = blocker(prepared, "update_plan");
     if (blocked) {
@@ -300,7 +335,11 @@ async function forcedReplan(
     });
   });
   if (turn && !turn.cancelled) {
-    await afterTurn(familyId, babyRow.id, turn, { routeDeadlineMs });
+    await afterTurn(familyId, babyRow.id, turn, {
+      plan: true,
+      eventIds: claim.clearedPendingIds,
+      routeDeadlineMs,
+    });
   }
   if (turn?.plan) return { plan: turn.plan, outcome: turn.planOutcome };
   const row = await latestPlanRow(db, babyRow.id);
@@ -805,7 +844,10 @@ export async function planAfterEvents(
       }
     }
     const pendingState = await readState(db, babyId);
-    if (pendingState && pendingState.pendingEventIds.length > 0) {
+    // Only drop newly logged events from a normal debounced batch (`retryAfter === null`).
+    // When `retryAfter` is set, the earlier turn already saved a shifted plan (which may have
+    // linked a sleep row), so deleting that event must still run a re-plan to undo its effect.
+    if (pendingState && pendingState.pendingEventIds.length > 0 && !pendingState.retryAfter) {
       const pendingSet = new Set(pendingState.pendingEventIds);
       const lastCallMs = pendingState.lastCallAt?.getTime() ?? null;
       const pendingNewToDrop = deletedChanges
@@ -851,7 +893,7 @@ export async function planAfterEvents(
   );
   // Claim first (atomically capturing any cleared pending batch), then read the plan and log.
   const at = now();
-  const claim = await claimCall(db, babyId, at, false);
+  const claim = await claimCall(db, babyId, at, false, { resetRetry: true });
   if (!claim.claimed) {
     const dueAt = await markPending(db, babyId, eventIds, at);
     if (dueAt) {
@@ -906,7 +948,11 @@ export async function planAfterEvents(
     return NO_IN_FLIGHT_CANCEL;
   }
   if (!turn) return NO_IN_FLIGHT_CANCEL;
-  await afterTurn(familyId, babyId, turn, { eventIds: claimedEventIds, routeDeadlineMs });
+  await afterTurn(familyId, babyId, turn, {
+    plan: true,
+    eventIds: claimedEventIds,
+    routeDeadlineMs,
+  });
   await scheduleLateUndoReplan(
     familyId,
     babyId,
@@ -914,9 +960,11 @@ export async function planAfterEvents(
     activeResult.skippedDeletedIds,
     routeDeadlineMs,
   );
-  // Events that arrived while this call ran wait for the end of the window.
+  // Events that arrived while this call ran wait for the end of the window (skip backoff retries).
   const state = await readState(db, babyId);
-  if (state?.pendingSince) deferPendingReplan(familyId, babyId, DEBOUNCE_MS, routeDeadlineMs);
+  if (state?.pendingSince && !state.retryAfter) {
+    deferPendingReplan(familyId, babyId, DEBOUNCE_MS, routeDeadlineMs);
+  }
   return NO_IN_FLIGHT_CANCEL;
 }
 
@@ -965,6 +1013,7 @@ export async function runPendingReplan(
     const current = await readState(db, resolvedBabyId);
     if (
       current?.pendingSince &&
+      !current.retryAfter &&
       current.leaseUntil &&
       current.leaseUntil.getTime() > at.getTime()
     ) {
@@ -1070,6 +1119,7 @@ export async function runPendingReplan(
   }
   if (!turn) return false;
   await afterTurn(familyId, resolvedBabyId, turn, {
+    plan: true,
     eventIds: [...pendingIds],
     routeDeadlineMs: options.routeDeadlineMs,
   });
