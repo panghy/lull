@@ -115,9 +115,9 @@ struct SegmentRow: View {
             ForEach(options, id: \.id) { o in
                 Button { selection = o.id } label: {
                     Text(o.title).font(Theme.ui(16, weight: .medium)).frame(maxWidth: .infinity, minHeight: 48)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(selection == o.id ? Theme.lavender : Theme.card))
-                        .foregroundStyle(selection == o.id ? Theme.bg : Theme.text)
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
+                        .glassButton(selection == o.id ? .selected(Theme.lavender) : .plain,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(Theme.text)
                 }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(o.id)")
             }
         }
@@ -275,8 +275,9 @@ struct FeedEntry: View {
                 ForEach(BottleAmount.presets, id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
                         Text("\(p)").frame(maxWidth: .infinity, minHeight: 48)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ml == p ? Theme.lavender : Theme.card))
-                            .foregroundStyle(ml == p ? Theme.bg : Theme.text).font(Theme.ui(17, weight: .semibold))
+                            .glassButton(ml == p ? .selected(Theme.lavender) : .plain,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
             }
@@ -377,8 +378,8 @@ struct LocationChips: View {
                 ForEach(["crib", "contact", "stroller", "car"], id: \.self) { l in
                     Button { location = l } label: {
                         Text(l.capitalized).font(Theme.ui(15, weight: .medium)).padding(.horizontal, 16).frame(minHeight: 44)
-                            .background(Capsule().fill(location == l ? Theme.lavender : Theme.card))
-                            .foregroundStyle(location == l ? Theme.bg : Theme.text)
+                            .glassButton(location == l ? .selected(Theme.lavender) : .plain, in: Capsule())
+                            .foregroundStyle(Theme.text)
                     }.buttonStyle(.plain).accessibilityIdentifier("loc.\(l)")
                 }
             }

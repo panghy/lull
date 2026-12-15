@@ -220,8 +220,8 @@ struct EventForm: View {
                             Button { draft.type = t.0 } label: {
                                 Text(t.1).font(Theme.ui(15, weight: .medium))
                                     .padding(.horizontal, 14).frame(minHeight: 44)
-                                    .background(Capsule().fill(draft.type == t.0 ? Theme.lavender : Theme.card))
-                                    .foregroundStyle(draft.type == t.0 ? Theme.bg : Theme.text)
+                                    .glassButton(draft.type == t.0 ? .selected(Theme.lavender) : .plain, in: Capsule())
+                                    .foregroundStyle(Theme.text)
                             }.buttonStyle(.plain).accessibilityIdentifier("type.\(t.0)")
                         } }
                     }

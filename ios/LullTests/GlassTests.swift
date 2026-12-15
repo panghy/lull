@@ -2,7 +2,7 @@ import XCTest
 import SwiftUI
 @testable import Lull
 
-/// Liquid Glass: only the main action is tinted; the other is plain glass. Everything else on Home stays opaque content.
+/// Liquid Glass: every button is see-through glass (ButtonGlass); only the main action is tinted, a picked option a little less, the rest plain.
 @MainActor final class GlassTests: XCTestCase {
     func testTheMainActionIsTheOneThatChangesTheState() {
         XCTAssertEqual(HomeAction.main(for: .awake), .asleep)
@@ -39,17 +39,10 @@ import SwiftUI
     }
     func blend(_ top: [Double], _ alpha: Double, over base: [Double]) -> [Double] { zip(top, base).map { $0 * alpha + $1 * (1 - alpha) } }
 
-    /// The choice labels sit on a fill over the sand-tinted glass over the backdrop: at least 4.5:1 in every state, with the glass counted
-    /// as lightening the backdrop by 25% (a cautious allowance for the system's own highlight).
-    func testTheBannerChoiceLabelsAreReadableOnTheirFill() {
-        for tint in [StateTint.awake, .asleep, .night] {
-            let p = tint.palette
-            let glass = blend([1, 1, 1], 0.25, over: rgb(p.bgTop))
-            let tinted = blend(rgb(Theme.sand), 0.4, over: glass)
-            let fill = blend(rgb(GlassStyle.choiceFill), GlassStyle.choiceFillOpacity, over: tinted)
-            let label = rgb(p.text)
-            let (a, b) = (lum(label), lum(fill))
-            XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5, "\(tint): the label on its fill")
-        }
+    // The labels' contrast on the real glass is measured on the screen: GlassContrastUITests.
+
+    func testTheBrightSunIsTintedLessThanTheLavender() {
+        XCTAssertLessThan(ButtonGlass.tintOpacity(for: Theme.sun), ButtonGlass.tintOpacity(for: Theme.lavender))
+        XCTAssertEqual(ButtonGlass.tintOpacity(for: Theme.lavender), 0.32)
     }
 }

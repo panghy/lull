@@ -108,8 +108,7 @@ struct StirDetailsSheet: View {
         } label: {
             Text(d.label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 14).frame(minHeight: 46)   // at least 44 pt on screen (the inset sheet draws slightly smaller)
-                .background(Capsule().fill(on ? Theme.lavender.opacity(0.22) : Theme.card))
-                .overlay(Capsule().stroke(on ? Theme.lavender : Theme.line, lineWidth: on ? 2 : 1))
+                .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])

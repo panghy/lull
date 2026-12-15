@@ -287,8 +287,7 @@ struct NudgeStyle: ButtonStyle {
             .font(Theme.ui(18, weight: .semibold))
             .foregroundStyle(enabled ? Theme.text : Theme.textDim.opacity(0.4))
             .frame(minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(highlight ? Theme.cardHi : Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(highlight ? Theme.lavender : Theme.line))
+            .glassButton(highlight ? .selected(Theme.lavender) : .plain, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
