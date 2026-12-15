@@ -203,7 +203,7 @@ struct EventForm: View {
     let now: Date
     var allowTypeChange: Bool
     var error: String? = nil
-    /// "Logged by you" / "Logged by Sam", under the note; nil when not known.
+    /// Who logged it when it was someone else ("Sam"), under the note; nil for your own entries or when not known.
     var loggedBy: String? = nil
     /// Delete, at the end of the form (it scrolls with it): never a bar pinned over a short sheet's last rows, or a band behind it.
     var onDelete: (() -> Void)? = nil

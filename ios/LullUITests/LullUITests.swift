@@ -543,7 +543,7 @@ final class LullUITests: XCTestCase {
 
     // MARK: Notes and "Logged by"
 
-    /// A note typed in the bottle sheet: one line in History with "Logged by you", and in the editor.
+    /// A note typed in the bottle sheet: one line in History, and in the editor (your own entry carries no name).
     @MainActor func testANoteFromTheLogSheetShowsInHistoryAndTheEditor() {
         let app = launch()
         tap(app, "logButton"); tap(app, "tile.feed")
@@ -556,15 +556,13 @@ final class LullUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '90 ml'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         XCTAssertTrue(row.label.contains("Note: slow feeder today"), row.label)
-        let deadline = Date().addingTimeInterval(8)   // who logged it comes back with the server's answer
-        while !row.label.contains("Logged by you") && Date() < deadline { usleep(300_000) }
-        XCTAssertTrue(row.label.contains("Logged by you"), row.label)
+        XCTAssertFalse(row.label.contains("Logged by"), "your own entry carries no name: \(row.label)")
         row.tap()
         let edit = app.textFields["editNote"]
         if !edit.waitForExistence(timeout: 2) { app.swipeUp() }   // below the times on a small phone
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         XCTAssertEqual(edit.value as? String, "slow feeder today")
-        XCTAssertEqual(app.staticTexts["loggedBy"].label, "Logged by you")
+        XCTAssertFalse(app.staticTexts["loggedBy"].exists, "your own entry carries no name")
     }
 
     /// Your name, in Settings → Account: saved on Done; an empty name is refused on the phone.
@@ -597,9 +595,9 @@ final class LullUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(identifier: "ringEntries.row")
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(rows.element(boundBy: 2).label.contains("Took it slowly, burped twice"), rows.element(boundBy: 2).label)
-        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Logged by Sam"), rows.element(boundBy: 2).label)
-        XCTAssertTrue(rows.element(boundBy: 3).label.contains("Logged by you"), rows.element(boundBy: 3).label)
-        XCTAssertFalse(rows.element(boundBy: 0).label.contains("Logged by"), "unknown: nothing")
+        XCTAssertTrue(rows.element(boundBy: 2).label.contains("Sam"), rows.element(boundBy: 2).label)
+        XCTAssertFalse(rows.element(boundBy: 2).label.contains("Logged by"), rows.element(boundBy: 2).label)
+        XCTAssertFalse(rows.element(boundBy: 3).label.contains("Clement"), "your own entry: no name")
         // outside: closes the popover (the system's dismiss region; the pinned header takes a tap at the very top)
         let outside = app.otherElements["PopoverDismissRegion"]
         if outside.exists { outside.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap() }
@@ -608,7 +606,7 @@ final class LullUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier == 'logRow.feed_bottle' AND label CONTAINS '60 ml'")).firstMatch
         if !row.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 8))
-        XCTAssertTrue(row.label.contains("Logged by Sam") && row.label.contains("Took it slowly"), row.label)
+        XCTAssertTrue(row.label.contains("Sam") && row.label.contains("Took it slowly") && !row.label.contains("Logged by"), row.label)
     }
 
     @MainActor func testEditAcrossMidnight() {

@@ -257,7 +257,7 @@ struct HistoryRow: View {
     let palette: RingPalette
     var title: String?
     var detail: String?
-    /// "Logged by you" / "Logged by Sam", small on the right; nil when not known.
+    /// Who logged it when it was someone else ("Sam"), small on the right; nil for your own entries or when not known.
     var loggedBy: String? = nil
 
     @Environment(\.dynamicTypeSize) private var type

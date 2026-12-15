@@ -30,15 +30,15 @@ enum NoteText {
     }
 }
 
-/// "Logged by you", "Logged by Sam", or nothing (no member, an unknown one, or one without a name).
+/// Who logged an entry, when it was someone else: their name ("Sam"). Nothing for your own entries, an unknown member, or one without a name.
 enum LoggedBy {
     static func text(memberId: String?, account: AccountDTO?) -> String? {
         guard let id = memberId?.lowercased(), let account else { return nil }
         // ids compared lower-cased: the event's memberId is, the account's members may not be
-        if id == account.member.id.lowercased() { return "Logged by you" }
+        if id == account.member.id.lowercased() { return nil }
         guard let m = account.members.first(where: { $0.id.lowercased() == id }) else { return nil }
         let name = m.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? nil : "Logged by \(name)"
+        return name.isEmpty ? nil : name
     }
 }
 

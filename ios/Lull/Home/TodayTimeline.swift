@@ -18,7 +18,7 @@ enum TodayTimeline {
         var time: Date
         var title: String
         var detail: String
-        /// The third line: "Logged by Sam · “He pushed the last bit away.”", "Answered by you".
+        /// The third line: who logged it when it was someone else, and the note: "Sam · “He pushed the last bit away.”".
         var footnote: String? = nil
         /// Right-aligned: a sleep's length ("1 h 34", "2 h 9 so far").
         var trailing: String? = nil
@@ -80,8 +80,7 @@ enum TodayTimeline {
 
         // MARK: Earlier
         func footnote(_ e: EventDTO, answered: Bool = false) -> String? {
-            var by = LoggedBy.text(memberId: e.memberId, account: account)
-            if answered, let b = by { by = b.replacingOccurrences(of: "Logged by", with: "Answered by") }
+            let by = LoggedBy.text(memberId: e.memberId, account: account)
             let note = EventText.note(e).map { "“\($0)”" }
             let parts = [by, note].compactMap { $0 }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")

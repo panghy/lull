@@ -1807,6 +1807,6 @@ struct OfflineLine: Equatable {
 // MARK: "Logged by"
 
 extension AppStore {
-    /// "Logged by you", "Logged by Sam", or nil, from the family's members (`FamilyModel`, through `familyAccount`).
+    /// The other member's name ("Sam"), or nil for your own entries and unknown members, from the family's members (`FamilyModel`, through `familyAccount`).
     func loggedBy(_ e: EventDTO) -> String? { LoggedBy.text(memberId: e.memberId, account: familyAccount()) }
 }
