@@ -137,33 +137,53 @@ struct LullLockScreenCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                babyRow
-                HStack(spacing: 6) {
-                    Image(systemName: p.symbol).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+    /// The phase and the timer side by side; at the accessibility sizes the timer goes under the phase, so neither is cut short.
+    @ViewBuilder private var header: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                clock(alignment: .leading)
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                title
+                Spacer(minLength: 8)
+                clock(alignment: .trailing)
+            }
+        }
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            babyRow
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: p.symbol).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+                if typeSize.isAccessibilitySize {
+                    Text(p.phaseLabel).font(LullActivityFont.ui(15, .semibold)).fixedSize(horizontal: false, vertical: true)
+                } else {
                     Text(p.phaseLabel).font(LullActivityFont.ui(15, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
                 }
-                .foregroundStyle(p.tint.color)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(p.accessibilityLabel)
-            Spacer(minLength: 8)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if let badge = p.badge {
-                    Text(badge).font(LullActivityFont.ui(11, .semibold)).foregroundStyle(LullPalette.onAccent)
-                        .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(p.tint.color))
-                }
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
-                    .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
-                    .foregroundStyle(LullPalette.text)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .frame(maxWidth: 140, alignment: .trailing)
-            }
-            .accessibilityHidden(true)
+            .foregroundStyle(p.tint.color)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.accessibilityLabel)
+    }
+
+    private func clock(alignment: Alignment) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let badge = p.badge {
+                Text(badge).font(LullActivityFont.ui(11, .semibold)).foregroundStyle(LullPalette.onAccent)
+                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(p.tint.color))
+            }
+            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
+                .foregroundStyle(LullPalette.text)
+                .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .frame(maxWidth: alignment == .leading ? .infinity : 140, alignment: alignment)
+        }
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var babyRow: some View {
@@ -199,6 +219,31 @@ struct LullWatchCard: View {
     let p: LullActivityPresentation
 
     var body: some View {
+        Group {
+            if let undo = p.undo {
+                // the hold: the baby and what was just logged, as on the Lock Screen and in the Island
+                VStack(alignment: .leading, spacing: 3) {
+                    if let name = p.babyName {
+                        HStack(spacing: 5) { LullBabyDot(index: p.babyColorIndex, size: 6); Text(name).lineLimit(1) }
+                            .font(LullActivityFont.ui(12, .semibold)).foregroundStyle(LullPalette.text)
+                    }
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .semibold))
+                        Text(undo.label).font(LullActivityFont.ui(13, .semibold)).lineLimit(2)
+                    }
+                    .foregroundStyle(p.tint.color)
+                }
+            } else {
+                running
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.accessibilityLabel)
+    }
+
+    private var running: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
                 Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.tint.color)
@@ -214,19 +259,70 @@ struct LullWatchCard: View {
             if p.babyName != nil {
                 Text(p.phaseLabel).font(LullActivityFont.ui(12, .medium)).foregroundStyle(p.tint.color).lineLimit(1)
             }
-            if p.undo == nil {
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
-                    .font(LullActivityFont.display(22, .semibold))
-                    .foregroundStyle(LullPalette.text)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-            }
-            if let t = p.undo?.label ?? p.targetLabel {
+            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                .font(LullActivityFont.display(22, .semibold))
+                .foregroundStyle(LullPalette.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            if let t = p.targetLabel {
                 Text(t).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .accessibilityElement(children: .ignore)
+    }
+}
+
+// MARK: Dynamic Island
+
+/// Compact leading: the phase icon (and the baby's dot with two babies or more); a check during the Undo hold.
+struct LullIslandCompactLeading: View {
+    let p: LullActivityPresentation
+    var body: some View {
+        HStack(spacing: 4) {
+            if p.undo != nil {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.tint.color)
+            } else {
+                Image(systemName: p.symbol).foregroundStyle(p.tint.color)
+            }
+            if p.babyName != nil { LullBabyDot(index: p.babyColorIndex, size: 6) }
+        }
+        .accessibilityLabel(p.accessibilityLabel)
+    }
+}
+
+/// Compact trailing: the live timer; "Undo" during the hold (nothing ticks then).
+struct LullIslandCompactTrailing: View {
+    let p: LullActivityPresentation
+    var body: some View {
+        Group {
+            if p.undo != nil {
+                Text("Undo").font(LullActivityFont.ui(14, .semibold))
+            } else {
+                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound).font(LullActivityFont.ui(14, .semibold))
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        .foregroundStyle(p.tint.color)
+        .frame(maxWidth: 56)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Minimal: with two babies or more, only the baby's initial on its colour (two cards side by side tell the babies apart); otherwise the
+/// phase icon, or a check during the hold.
+struct LullIslandMinimal: View {
+    let p: LullActivityPresentation
+    var body: some View {
+        Group {
+            if p.babyName != nil {
+                ZStack {
+                    Circle().fill(LullBabyColours.colour(p.babyColorIndex))
+                    Text(p.babyInitial).font(.system(size: 11, weight: .bold)).foregroundStyle(LullPalette.onAccent)
+                }
+            } else if p.undo != nil {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(p.tint.color)
+            } else {
+                Image(systemName: p.symbol).foregroundStyle(p.tint.color)
+            }
+        }
         .accessibilityLabel(p.accessibilityLabel)
     }
 }

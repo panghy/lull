@@ -20,7 +20,7 @@ struct LullLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        Image(systemName: p.symbol).foregroundStyle(p.tint.color)
+                        Image(systemName: p.undo != nil ? "checkmark.circle.fill" : p.symbol).foregroundStyle(p.tint.color)
                         if let name = p.babyName {
                             LullBabyDot(index: p.babyColorIndex)
                             Text(name).font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
@@ -58,20 +58,11 @@ struct LullLiveActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                HStack(spacing: 4) {
-                    Image(systemName: p.symbol).foregroundStyle(p.tint.color)
-                    if p.babyName != nil { LullBabyDot(index: p.babyColorIndex, size: 6) }
-                }
-                .accessibilityLabel(p.accessibilityLabel)
+                LullIslandCompactLeading(p: p)
             } compactTrailing: {
-                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
-                    .font(LullActivityFont.ui(14, .semibold))
-                    .foregroundStyle(p.tint.color)
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 56)
-                    .accessibilityHidden(true)
+                LullIslandCompactTrailing(p: p)
             } minimal: {
-                LullMinimalView(p: p)
+                LullIslandMinimal(p: p)
             }
             .widgetURL(LullDeepLink.baby(context.attributes.babyId).url)
             .keylineTint(p.tint.color)
@@ -91,27 +82,6 @@ struct LullActivityContent: View {
         case .small: LullWatchCard(p: p)
         default: LullLockScreenCard(p: p, isStale: context.isStale)
         }
-    }
-}
-
-/// The minimal Island: the baby's initial on its colour when there are several babies (two activities side by side), else the phase icon.
-struct LullMinimalView: View {
-    let p: LullActivityPresentation
-    var body: some View {
-        Group {
-            if p.babyName != nil {
-                ZStack {
-                    Circle().fill(LullBabyColours.colour(p.babyColorIndex))
-                    Text(p.babyInitial).font(.system(size: 11, weight: .bold)).foregroundStyle(LullPalette.onAccent)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: p.symbol).font(.system(size: 7, weight: .bold)).foregroundStyle(p.tint.color)
-                }
-            } else {
-                Image(systemName: p.symbol).foregroundStyle(p.tint.color)
-            }
-        }
-        .accessibilityLabel(p.accessibilityLabel)
     }
 }
 
