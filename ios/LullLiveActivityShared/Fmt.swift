@@ -1,0 +1,60 @@
+import Foundation
+
+/// Times and durations as Lull writes them, in the phone's own 12- or 24-hour style. Shared with the Live Activity, so the Lock Screen
+/// says a time the way the app does.
+nonisolated enum Fmt {
+    /// Tests set this; nil means the phone's own setting.
+    nonisolated(unsafe) static var use24hOverride: Bool?
+    static var phoneUses24h: Bool { use24hOverride ?? uses24Hour() }
+
+    /// "1:10" (no suffix: the reader knows the day part), or "13:10" when the phone is set to 24-hour time.
+    static func clock(_ d: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: d)
+        let h = c.hour ?? 0, m = c.minute ?? 0
+        if phoneUses24h { return String(format: "%02d:%02d", h, m) }
+        let h12 = h % 12 == 0 ? 12 : h % 12
+        return m == 0 ? "\(h12):00" : String(format: "%d:%02d", h12, m)
+    }
+    /// A time in a sentence (the Home headline): "5:25pm" on a 12-hour phone, "17:25" on a 24-hour one.
+    static func headlineClock(_ d: Date, calendar: Calendar = .current) -> String {
+        if phoneUses24h { return clock(d, calendar: calendar) }
+        let h = calendar.component(.hour, from: d)
+        return clock(d, calendar: calendar) + (h < 12 ? "am" : "pm")
+    }
+    /// A time as the zone bar shows it: "1:10" with a small "PM", or "13:10" in the phone's 24-hour style.
+    struct ZoneClock: Equatable {
+        var main: String
+        var suffix: String?
+        var text: String { suffix.map { main + " " + $0 } ?? main }
+    }
+    static func zoneClock(_ d: Date, calendar: Calendar = .current, use24h: Bool = phoneUses24h) -> ZoneClock {
+        let h = calendar.component(.hour, from: d), m = calendar.component(.minute, from: d)
+        if use24h { return ZoneClock(main: String(format: "%02d:%02d", h, m), suffix: nil) }
+        return ZoneClock(main: String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m), suffix: h < 12 ? "AM" : "PM")
+    }
+    /// Whether the phone shows 24-hour time (Settings, General, Date & Time, or the region's style).
+    static func uses24Hour(locale: Locale = .autoupdatingCurrent) -> Bool {
+        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "h a").contains("a")
+    }
+    static func clockAmPm(_ d: Date, calendar: Calendar = .current) -> String {
+        let h = calendar.component(.hour, from: d)
+        if phoneUses24h { return clock(d, calendar: calendar) }
+        return clock(d, calendar: calendar) + (h < 12 ? " am" : " pm")
+    }
+    static func duration(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        if m < 60 { return "\(m) min" }
+        return String(format: "%d h %02d", m / 60, m % 60)
+    }
+    static func timer(_ s: TimeInterval) -> String {
+        let t = max(0, Int(s))
+        let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+    }
+    static func dayTitle(_ d: Date, now: Date, calendar: Calendar = .current) -> String {
+        if calendar.isDate(d, inSameDayAs: now) { return "Today" }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "Yesterday" }
+        let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"; f.calendar = calendar
+        return f.string(from: d)
+    }
+}

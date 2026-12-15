@@ -1,0 +1,223 @@
+import AppIntents
+import SwiftUI
+
+/// The Live Activity's faces, shared so the app's tests can draw them too. Only native timers move: `Text(timerInterval:)` and
+/// `ProgressView(timerInterval:)` keep ticking on the Lock Screen while the card itself is not drawn again.
+nonisolated enum LullActivityFont {
+    /// Fraunces for the timers and headlines, Inter for the labels, as in the app; both scale with the text size.
+    static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold, relativeTo style: Font.TextStyle = .title2) -> Font {
+        .custom("Fraunces", size: size, relativeTo: style).weight(weight)
+    }
+    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .subheadline) -> Font {
+        .custom("Inter", size: size, relativeTo: style).weight(weight)
+    }
+}
+
+extension LullActivityPresentation.Tint {
+    var color: Color {
+        switch self {
+        case .lavender: LullPalette.lavender
+        case .sand: LullPalette.sand
+        case .coral: LullPalette.coral
+        case .mint: LullPalette.mint
+        case .sun: LullPalette.sun
+        }
+    }
+}
+
+/// The running number: count up, count down, or the still feeding time of a paused feed.
+struct LullActivityClockText: View {
+    let clock: LullActivityPresentation.Clock
+    /// The start of the countdown's range (the bar's), so the text does not reserve room for hours it will never show.
+    var countdownFrom: Date?
+
+    var body: some View {
+        switch clock {
+        case .countUp(let from):
+            Text(timerInterval: from...from.addingTimeInterval(12 * 3600), countsDown: false).monospacedDigit()
+        case .countDown(let to):
+            Text(timerInterval: min(countdownFrom ?? to.addingTimeInterval(-2 * 3600), to)...to, countsDown: true).monospacedDigit()
+        case .paused(let seconds):
+            Text(Fmt.timer(TimeInterval(seconds))).monospacedDigit()
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+/// The zone bar: a native progress over a fixed range on the phase's gradient, or a solid bar when the phase has no end.
+struct LullZoneBar: View {
+    let track: LullActivityPresentation.Track
+    let tint: Color
+    var height: CGFloat = 6
+
+    var body: some View {
+        switch track {
+        case .progress(let range):
+            ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
+                .progressViewStyle(.linear)
+                .tint(tint)
+                .background(Capsule().fill(LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.38)], startPoint: .leading, endPoint: .trailing)))
+                .accessibilityHidden(true)
+        case .solid:
+            Capsule().fill(tint).frame(height: height).accessibilityHidden(true)
+        }
+    }
+}
+
+/// The baby's colour dot.
+struct LullBabyDot: View {
+    let index: Int
+    var size: CGFloat = 8
+    var body: some View { Circle().fill(LullBabyColours.colour(index)).frame(width: size, height: size).accessibilityHidden(true) }
+}
+
+/// One of the card's buttons: a dark secondary pill or a filled primary one, equal widths.
+struct LullActivityPillButton: View {
+    let pill: LullActivityPresentation.Pill
+
+    var body: some View {
+        Group {
+            if let link = pill.link {
+                Link(destination: link) { label }
+            } else {
+                Button(intent: LullActivityIntent(pill.request)) { label }.buttonStyle(.plain)
+            }
+        }
+        .accessibilityLabel(pill.accessibilityLabel)
+    }
+
+    private var label: some View {
+        Text(pill.title)
+            .font(LullActivityFont.ui(15, .semibold, relativeTo: .subheadline))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(pill.prominent ? LullPalette.onAccent : LullPalette.text)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .padding(.horizontal, 8)
+            .background(Capsule().fill(pill.prominent ? pill.tint.color : LullPalette.pill))
+            .contentShape(Capsule())
+    }
+}
+
+/// The Lock Screen card (also StandBy and the expanded Island's lower half): phase and timer, the zone bar with one target, two buttons.
+struct LullLockScreenCard: View {
+    let p: LullActivityPresentation
+    var isStale = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let undo = p.undo {
+                Text(undo.label)
+                    .font(LullActivityFont.ui(14, .medium))
+                    .foregroundStyle(LullPalette.dim)
+                    .lineLimit(2)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    LullZoneBar(track: p.track, tint: p.tint.color)
+                    targetRow
+                }
+            }
+            if !p.pills.isEmpty {
+                let pills = HStack(spacing: 8) { ForEach(Array(p.pills.enumerated()), id: \.offset) { LullActivityPillButton(pill: $0.element) } }
+                if typeSize.isAccessibilitySize {
+                    VStack(spacing: 6) { ForEach(Array(p.pills.enumerated()), id: \.offset) { LullActivityPillButton(pill: $0.element) } }
+                } else { pills }
+            }
+        }
+        .padding(16)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let name = p.babyName {
+                    HStack(spacing: 6) {
+                        LullBabyDot(index: p.babyColorIndex)
+                        Text(name).font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: p.symbol).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+                    Text(p.phaseLabel).font(LullActivityFont.ui(15, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(p.tint.color)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(p.accessibilityLabel)
+            Spacer(minLength: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let badge = p.badge {
+                    Text(badge).font(LullActivityFont.ui(11, .semibold)).foregroundStyle(LullPalette.onAccent)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(p.tint.color))
+                }
+                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                    .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
+                    .foregroundStyle(LullPalette.text)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: 140, alignment: .trailing)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var targetRow: some View {
+        HStack(spacing: 6) {
+            if isStale {
+                Text(p.staleLine)
+            } else if let since = p.asleepSince {
+                Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
+            } else if let t = p.targetLabel {
+                Text(t)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(LullActivityFont.ui(13, .medium))
+        .foregroundStyle(LullPalette.dim)
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .monospacedDigit()
+        .accessibilityHidden(true)
+    }
+}
+
+/// The Apple Watch Smart Stack (`.small`): the icon, the baby, the timer and the one target, no buttons.
+struct LullWatchCard: View {
+    let p: LullActivityPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.tint.color)
+                if let name = p.babyName {
+                    LullBabyDot(index: p.babyColorIndex, size: 6)
+                    Text(name).lineLimit(1)
+                } else {
+                    Text(p.phaseLabel).lineLimit(1)
+                }
+            }
+            .font(LullActivityFont.ui(12, .semibold))
+            .foregroundStyle(LullPalette.text)
+            if p.babyName != nil {
+                Text(p.phaseLabel).font(LullActivityFont.ui(12, .medium)).foregroundStyle(p.tint.color).lineLimit(1)
+            }
+            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                .font(LullActivityFont.display(22, .semibold))
+                .foregroundStyle(LullPalette.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            if let t = p.undo?.label ?? p.targetLabel {
+                Text(t).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(p.accessibilityLabel)
+    }
+}
+
+extension LullActivityPresentation.Track {
+    var lowerBound: Date? { if case .progress(let r) = self { return r.lowerBound }; return nil }
+}

@@ -1,0 +1,268 @@
+import Foundation
+
+/// What a Live Activity shows for one content state: the words, the colour, the timer, the bar and the buttons. Pure values: the views
+/// draw them, the tests read them.
+///
+/// The card cannot tick a model of its own while the phone is locked (it is drawn again only on an update or a push), so every running
+/// number is a native timer anchored to a time (`Clock`), and the bar is a native timer progress over a fixed range (`Track`). `now` is
+/// read only for the VoiceOver sentence.
+nonisolated struct LullActivityPresentation: Equatable {
+    enum Tint: Equatable { case lavender, sand, coral, mint, sun }
+
+    enum Clock: Equatable {
+        /// Counts up from the time (asleep for, feeding for, overdue for).
+        case countUp(from: Date)
+        /// Counts down to the time.
+        case countDown(to: Date)
+        /// A paused breast feed: the feeding seconds, still.
+        case paused(seconds: Int)
+        case none
+    }
+
+    enum Track: Equatable {
+        /// `ProgressView(timerInterval:)` over the semantic track.
+        case progress(ClosedRange<Date>)
+        /// A phase with no bounded end: a solid accent bar, never a frozen countdown.
+        case solid
+    }
+
+    struct Pill: Equatable {
+        var title: String
+        var request: LullActivityRequest
+        var prominent: Bool
+        var tint: Tint
+        var accessibilityLabel: String
+        /// A button that opens the app instead of acting (Log feed with no amount to log).
+        var link: URL? = nil
+    }
+
+    var babyId: String
+    /// Set when the family has two babies or more.
+    var babyName: String?
+    var babyColorIndex: Int
+    var babyInitial: String
+    var phaseLabel: String
+    var symbol: String
+    var tint: Tint
+    var clock: Clock
+    var targetLabel: String?
+    /// "Asleep · <timer>" under a feed that runs during a sleep.
+    var asleepSince: Date?
+    /// "Paused".
+    var badge: String?
+    var track: Track
+    var pills: [Pill]
+    var undo: UndoBanner?
+    var accessibilityLabel: String
+    var bodyURL: URL
+    /// What the card says once its stale date has passed with no update (offline, or a late push).
+    var staleLine: String
+
+    init(babyId: String, state s: LullActivityAttributes.ContentState, now: Date = Date(), calendar: Calendar = .current) {
+        self.babyId = babyId
+        let phase = s.phaseKind ?? .nap
+        let name = s.babyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        babyName = s.showBabyName ? (name.isEmpty ? "Baby" : name) : nil
+        babyColorIndex = s.babyColorIndex
+        babyInitial = name.first.map { String($0).uppercased() } ?? "B"
+        bodyURL = LullDeepLink.baby(babyId).url
+        staleLine = phase.isSleep ? "Still asleep? Open Lull" : (phase == .feedBreast ? "Still feeding? Open Lull" : "Open Lull for the latest")
+        tint = Self.tint(phase)
+        symbol = Self.symbol(phase)
+        phaseLabel = Self.phaseLabel(phase, s)
+        badge = s.localFeedPausedSec != nil && phase == .feedBreast ? "Paused" : nil
+        asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
+        clock = Self.clock(phase, s)
+        targetLabel = Self.targetLabel(phase, s, calendar: calendar)
+        if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
+        undo = s.localUndo
+        if let u = s.localUndo {
+            pills = [Pill(title: "Undo", request: LullActivityRequest(babyId: babyId, action: .undo, token: u.token), prominent: true, tint: tint,
+                          accessibilityLabel: "Undo: \(u.label)")]
+        } else {
+            pills = Self.pills(phase, s, babyId: babyId, tint: tint)
+        }
+        accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: targetLabel, undo: s.localUndo,
+                                         phase: phase, state: s, now: now, calendar: calendar)
+    }
+
+    // MARK: Words and colours
+
+    static func tint(_ p: LullActivityPhase) -> Tint {
+        switch p {
+        case .nap, .napStirring, .napWakeSoon, .napWakeOpen, .nightWakeSoon: .lavender
+        case .putDownSoon, .putDownIdeal, .napShouldWake, .feedDue: .sand
+        case .putDownOverdue, .napMustWake: .coral
+        case .feedBreast, .feedUpcoming: .mint
+        }
+    }
+
+    /// Moon while asleep, sunrise for the wake zone, a crescent with stars before a put-down, a drop for feeds.
+    static func symbol(_ p: LullActivityPhase) -> String {
+        switch p {
+        case .nap, .napStirring: "moon.zzz.fill"
+        case .napWakeSoon, .napWakeOpen, .napShouldWake, .napMustWake, .nightWakeSoon: "sun.horizon.fill"
+        case .putDownSoon, .putDownIdeal, .putDownOverdue: "moon.stars.fill"
+        case .feedUpcoming, .feedDue, .feedBreast: "drop.fill"
+        }
+    }
+
+    static func phaseLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState) -> String {
+        let bed = s.isBedtime == true, dream = s.isDreamFeed == true
+        switch p {
+        case .nap: return "Asleep"
+        case .napStirring: return "Stirring"
+        case .napWakeSoon, .nightWakeSoon: return "Wake soon"
+        case .napWakeOpen: return "Can wake"
+        case .napShouldWake: return "Time to wake"
+        case .napMustWake: return "Wake now"
+        case .putDownSoon: return bed ? "Bedtime soon" : "Nap soon"
+        case .putDownIdeal: return bed ? "Bedtime now" : "Nap now"
+        case .putDownOverdue: return bed ? "Bedtime overdue" : "Nap overdue"
+        case .feedUpcoming: return dream ? "Dream feed soon" : "Feed soon"
+        case .feedDue: return dream ? "Dream feed now" : "Feed now"
+        case .feedBreast:
+            switch s.feedSide { case "left": return "Feeding · Left"; case "right": return "Feeding · Right"; default: return "Feeding" }
+        }
+    }
+
+    static func clock(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState) -> Clock {
+        if p == .feedBreast, let paused = s.localFeedPausedSec { return .paused(seconds: paused) }
+        let target = s.targetDate
+        switch s.target {
+        case .snoozed: if let target { return .countDown(to: target) }
+        case .wakeIn, .feedAt: if let target { return .countDown(to: target) }
+        case .idealDown where p == .putDownSoon: if let target { return .countDown(to: target) }
+        case .downBy: if let target { return .countDown(to: target) }
+        default: break
+        }
+        switch p {
+        case .putDownIdeal, .putDownOverdue, .feedDue:
+            // due: how long since it was due (the target is the ideal or likely time)
+            if let target { return .countUp(from: target) }
+        default:
+            if let started = s.startedDate { return .countUp(from: started) }
+        }
+        return .none
+    }
+
+    static func targetLabel(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, calendar: Calendar) -> String? {
+        let t = s.targetDate.map { Fmt.clock($0, calendar: calendar) }
+        switch s.target {
+        case .wakeIn: return t.map { "Ideal wake \($0)" }
+        case .wakeBy: return t.map { "Wake by \($0)" }
+        case .wakeOpen: return "Can wake anytime"
+        case .wakeNow: return "Wake now"
+        case .idealDown: return t.map { "Ideal \($0)" }
+        case .downBy: return t.map { "Down by \($0)" }
+        case .napOverdue: return t.map { "Was due \($0)" }
+        case .snoozed: return t.map { "Snoozed until \($0)" }
+        case .feedAt, .feedNow:
+            let what = feedName(s)
+            guard let t else { return what }
+            return s.target == .feedNow ? "\(what) · due \(t)" : "\(what) · \(t)"
+        case nil:
+            if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(Fmt.clock(started, calendar: calendar))" }
+            return nil
+        }
+    }
+
+    /// "Bottle ~120 ml", "Dream feed ~110 ml", "Breast feed", "Feed".
+    static func feedName(_ s: LullActivityAttributes.ContentState) -> String {
+        let amount = s.feedAmountMl.map { " ~\($0) ml" } ?? ""
+        if s.isDreamFeed == true { return "Dream feed" + (s.feedMethod == "breast" ? "" : amount) }
+        switch s.feedMethod {
+        case "bottle": return "Bottle" + amount
+        case "breast": return "Breast feed"
+        default: return "Feed" + amount
+        }
+    }
+
+    // MARK: Buttons
+
+    static func pills(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, babyId: String, tint: Tint) -> [Pill] {
+        func req(_ a: LullActivityAction, point: String? = nil, amount: Int? = nil) -> LullActivityRequest {
+            LullActivityRequest(babyId: babyId, action: a, eventId: s.openEventId, rowId: s.planRowId, isNight: s.night, amountMl: amount, point: point)
+        }
+        func secondary(_ title: String, _ r: LullActivityRequest, _ spoken: String) -> Pill {
+            Pill(title: title, request: r, prominent: false, tint: tint, accessibilityLabel: spoken)
+        }
+        func primary(_ title: String, _ r: LullActivityRequest, _ spoken: String, tint t: Tint? = nil, link: URL? = nil) -> Pill {
+            Pill(title: title, request: r, prominent: true, tint: t ?? tint, accessibilityLabel: spoken, link: link)
+        }
+        let awake = primary("Awake", req(.awake), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)
+        switch p {
+        case .nap, .napWakeSoon, .napWakeOpen, .nightWakeSoon:
+            return [secondary("Stirring", req(.stir), "Log stirring"), awake]
+        case .napStirring:
+            return [secondary("Back asleep", req(.settle), "Back asleep"), awake]
+        case .napShouldWake, .napMustWake:
+            let point = p == .napMustWake ? "must_wake" : "should_wake"
+            return [secondary("10 min", req(.tenMore, point: point), "Ten more minutes"),
+                    primary("Awake", req(.wakeNow), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)]
+        case .putDownSoon, .putDownIdeal, .putDownOverdue:
+            return [secondary("10 min", req(.tenMore, point: "must_down_by"), "Ten more minutes"), primary("Asleep", req(.asleep), "Asleep: start the sleep")]
+        case .feedUpcoming, .feedDue:
+            let dream = s.isDreamFeed == true
+            let second = dream ? secondary("Skip", req(.skip), "Skip the dream feed")
+                               : secondary("10 min", req(.tenMore, point: "feed"), "Ten more minutes")
+            if s.feedMethod == "bottle" {
+                if let ml = s.feedAmountMl {
+                    return [second, primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle")]
+                }
+                let link = s.planRowId.map { LullDeepLink.feed(baby: babyId, rowId: $0).url } ?? LullDeepLink.baby(babyId).url
+                return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: link)]
+            }
+            return [second, primary("Start feed", req(.startFeed), "Start a breast feed")]
+        case .feedBreast:
+            let paused = s.localFeedPausedSec != nil
+            return [paused ? secondary("Resume", req(.resumeFeed), "Resume the feed") : secondary("Pause", req(.pauseFeed), "Pause the feed"),
+                    primary("Done", req(.done), "Done: end the feed")]
+        }
+    }
+
+    // MARK: VoiceOver
+
+    static func spoken(name: String?, phaseLabel: String, clock: Clock, target: String?, undo: UndoBanner?, phase: LullActivityPhase,
+                       state s: LullActivityAttributes.ContentState, now: Date, calendar: Calendar) -> String {
+        if let undo { return [name, "\(undo.label). Undo available"].compactMap { $0 }.joined(separator: ". ") }
+        var parts: [String] = []
+        if let name { parts.append(name) }
+        let label = phaseLabel.replacingOccurrences(of: " · ", with: ", ")
+        switch clock {
+        case .countDown(let to):
+            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) : label
+            parts.append("\(lead) in \(minutes(to.timeIntervalSince(now)))")
+        case .countUp(let from):
+            let since = minutes(now.timeIntervalSince(from))
+            parts.append(phase == .putDownOverdue || phase == .putDownIdeal || phase == .feedDue ? "\(label), due \(since) ago" : "\(label) for \(since)")
+        case .paused(let seconds): parts.append("\(label), paused at \(minutes(TimeInterval(seconds)))")
+        case .none: parts.append(label)
+        }
+        if let t = s.targetDate, s.target != nil {
+            let at = Fmt.clockAmPm(t, calendar: calendar)
+            switch s.target {
+            case .feedAt, .feedNow: parts.append("\(feedName(s).replacingOccurrences(of: "~", with: "about ").replacingOccurrences(of: " ml", with: " millilitres")) at \(at)")
+            case .wakeIn: parts.append("ideal wake at \(at)")
+            case .idealDown: parts.append("ideal at \(at)")
+            case .downBy: parts.append("down by \(at)")
+            case .wakeBy: parts.append("wake by \(at)")
+            case .napOverdue: parts.append("was due at \(at)")
+            case .snoozed: parts.append("snoozed until \(at)")
+            default: if let target { parts.append(target) }
+            }
+        } else if let target { parts.append(target) }
+        if let since = s.asleepSince, phase == .feedBreast || phase.isFeedPrompt { parts.append("asleep since \(Fmt.clockAmPm(since, calendar: calendar))") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// "45 minutes", "1 hour 5 minutes", "under a minute".
+    static func minutes(_ seconds: TimeInterval) -> String {
+        let m = Int((max(0, seconds) / 60).rounded(.up))
+        if m < 1 { return "under a minute" }
+        if m < 60 { return m == 1 ? "1 minute" : "\(m) minutes" }
+        let h = m / 60, r = m % 60
+        let hours = h == 1 ? "1 hour" : "\(h) hours"
+        return r == 0 ? hours : "\(hours) \(r) minute\(r == 1 ? "" : "s")"
+    }
+}
