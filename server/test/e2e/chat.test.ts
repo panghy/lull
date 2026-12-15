@@ -282,20 +282,21 @@ describe("chat", () => {
     const messages = ctx.openrouter.chats[2]!.body.messages;
     expect(messages.map((m) => m.role)).toEqual([
       "system",
+      "system",
       "user",
       "assistant",
       "tool",
       "assistant",
       "user",
     ]);
-    expect(messages[1]!.content).toBe("Parent (7:10): he had a rough night");
-    expect(messages[2]!.tool_calls!.map((c) => c.function.name)).toEqual(["set_profile_fact"]);
-    expect(messages[3]).toMatchObject({
+    expect(messageText(messages[2]!.content)).toBe("Parent (7:10): he had a rough night");
+    expect(messages[3]!.tool_calls!.map((c) => c.function.name)).toEqual(["set_profile_fact"]);
+    expect(messages[4]).toMatchObject({
       role: "tool",
-      tool_call_id: messages[2]!.tool_calls![0]!.id,
+      tool_call_id: messages[3]!.tool_calls![0]!.id,
     });
-    expect(messages[4]?.role).toBe("assistant");
-    expect(messageText(messages[4]!.content)).toBe("Sorry to hear. I will go gently today.");
+    expect(messages[5]?.role).toBe("assistant");
+    expect(messageText(messages[5]!.content)).toBe("Sorry to hear. I will go gently today.");
     // Only the newest turn carries the context; old turns are short.
     expect(
       messages.filter((m) => messageText(m.content).startsWith("Context (JSON):")),
@@ -397,8 +398,8 @@ describe("chat", () => {
     await ctx.advance(60_000);
     await chat(token, "one more");
     const next = ctx.openrouter.chats.at(-1)!.body.messages;
-    expect(next[1]?.role).toBe("system");
-    expect(messageText(next[1]!.content)).toBe(
+    expect(next[2]?.role).toBe("system");
+    expect(messageText(next[2]!.content)).toBe(
       "Summary of the earlier conversation:\nHe likes the pacifier. Bedtime is 7:15. The parent wants fewer questions.",
     );
     const parents = next.filter(

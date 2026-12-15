@@ -9,6 +9,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { messageText } from "@/lib/llm/cache";
 import { CHAT_TIMEOUT_MS } from "@/lib/llm/openrouter";
 import { request, setupApi } from "../harness";
 import { calls, say, tool, VALID_KEY, type ChatCall, type Step } from "../openrouter-mock";
@@ -509,9 +510,11 @@ describe("the live runner", () => {
 
     const transcript = json("transcript.json");
     expect(transcript.systemPrompt).not.toContain("Milo");
-    const firstOpening = String(transcript.calls[0].request.messages.at(-1).content);
-    expect(firstOpening).toContain('{"name":"Milo","pronoun":"he"}');
-    expect(firstOpening).toContain('and then only "he" (he, him, his)');
+    const namingMsg = transcript.calls[0].request.messages[1];
+    expect(namingMsg.role).toBe("system");
+    const namingText = messageText(namingMsg.content);
+    expect(namingText).toContain('{"name":"Milo","pronoun":"he"}');
+    expect(namingText).toContain('and then only "he" (he, him, his)');
     expect(summary.safety.textsReplacedByTheSafetyFilter).toBe(1);
     expect(read("timeline.md")).toContain(
       "- Lull, in chat: I can't advise on medicines or on how Milo is positioned or bedded for sleep.",
