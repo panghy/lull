@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   FULL_TURNS,
   historyMessages,
+  MAX_UNCOMPACTED_TURNS,
   splitTurns,
   storable,
   turnAsText,
@@ -118,6 +119,30 @@ describe("the stored thread as model messages", () => {
     expect(messages.slice(-2)).toEqual([
       { role: "user", content: "Parent (15:00): message 45" },
       { role: "assistant", content: "answer 45" },
+    ]);
+  });
+
+  it("hard-caps uncompacted history at MAX_UNCOMPACTED_TURNS (60) when compaction never ran (80 turns, no summary)", () => {
+    const rows: ChatRow[] = [];
+    for (let i = 1; i <= 80; i += 1) {
+      rows.push(
+        chatRow("parent", { text: `message ${i}` }),
+        chatRow("model_text", { text: `answer ${i}` }),
+      );
+    }
+
+    const messages = historyMessages(rows, "UTC");
+
+    expect(MAX_UNCOMPACTED_TURNS).toBe(60);
+    // 59 compact records + 1 full turn of 2 messages = 61 messages; oldest 20 turns dropped.
+    expect(messages).toHaveLength(MAX_UNCOMPACTED_TURNS - FULL_TURNS + FULL_TURNS * 2);
+    expect(messages[0]).toEqual({
+      role: "user",
+      content: 'Parent (15:00): message 21\nLull then: said: "answer 21"',
+    });
+    expect(messages.slice(-2)).toEqual([
+      { role: "user", content: "Parent (15:00): message 80" },
+      { role: "assistant", content: "answer 80" },
     ]);
   });
 

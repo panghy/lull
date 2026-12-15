@@ -876,7 +876,8 @@ route budget.
    `google/*`), OpenRouter calls attach `cache_control: { type: "ephemeral" }` multipart blocks
    only on `system`/`user` messages — on `messages[1]`, the end of the immutable conversation
    history prefix (summary + older record turns, kept append-only between compactions so turns
-   41–50 never shift the cached prefix), and the nearest `user`/`system` message at the end of
+   41–50 never shift the cached prefix, with a 60-turn hard safety cap if compaction is skipped
+   or failing), and the nearest `user`/`system` message at the end of
    conversation history before the dynamic opening message (and on `COMPACT_PROMPT` for
    compaction calls), capped at 4 breakpoints (Anthropic's limit). OpenAI and other
    automatic-caching providers keep plain string messages with the same byte-stable prefix.

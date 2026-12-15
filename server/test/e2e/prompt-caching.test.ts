@@ -11,8 +11,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { COMPACT_SLACK_TURNS, VERBATIM_TURNS } from "@/lib/chat/store";
-import { llmCall } from "@/lib/db/schema";
+import { compactIfNeeded } from "@/lib/chat/compact";
+import { COMPACT_SLACK_TURNS, MAX_UNCOMPACTED_TURNS, VERBATIM_TURNS } from "@/lib/chat/store";
+import { chatMessage, llmCall } from "@/lib/db/schema";
 import {
   countCacheBreakpoints,
   EPHEMERAL_CACHE,
@@ -273,6 +274,63 @@ describe("OpenRouter prompt caching", () => {
     ]);
     expect(countCacheBreakpoints(compactCall!.body.messages)).toBe(1);
   }, 60_000);
+
+  it("caps history at 60 turns when 80 turns accumulate with no summary, and lets over-cap compaction bypass only the slow-turn skip", async () => {
+    const session = await ctx.signInReady({ sub: "cache-hard-cap" });
+    ctx.setNow(utc("08:00"));
+
+    // Seed 55 uncompacted turns (above normal >50 compaction threshold, below 60 hard cap):
+    // onlyIfOverCap (used after slow >=30 s turns) skips compaction.
+    const makeRows = (from: number, to: number) => {
+      const out = [];
+      for (let i = from; i <= to; i += 1) {
+        const ts = new Date(Date.parse(utc("08:00")) + i * 60_000);
+        out.push(
+          {
+            babyId: session.baby.id,
+            kind: "parent" as const,
+            visible: true,
+            content: { text: `seed ${i}` },
+            createdAt: ts,
+          },
+          {
+            babyId: session.baby.id,
+            kind: "model_text" as const,
+            visible: true,
+            content: { text: `reply ${i}` },
+            createdAt: ts,
+          },
+        );
+      }
+      return out;
+    };
+
+    await ctx.db.insert(chatMessage).values(makeRows(1, 55));
+    expect(await compactIfNeeded(session.family.id, session.baby.id, { onlyIfOverCap: true })).toBe(
+      false,
+    );
+    expect(ctx.openrouter.chats).toHaveLength(0);
+
+    // Seed up to 80 uncompacted turns with no summary:
+    // the request caps history to the newest 60 turns (turns 21..80, dropping 1..20).
+    await ctx.db.insert(chatMessage).values(makeRows(56, 80));
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(say("Got it.\nSuggest: How is today going?"));
+    await chat(session.token, "turn 81");
+
+    const turn81Call = ctx.openrouter.chats[0]!;
+    const historyMsgs = turn81Call.body.messages.slice(2, -1);
+    // 59 compact records (turns 21..79) + 1 full turn (turn 80: user + assistant) = 61 messages.
+    expect(historyMsgs).toHaveLength(MAX_UNCOMPACTED_TURNS + 1);
+    expect(messageText(historyMsgs[0]!.content)).toContain("seed 21");
+    expect(messageText(historyMsgs[0]!.content)).not.toContain("seed 1\n");
+
+    // Over the 60-turn hard cap, onlyIfOverCap DOES run compaction.
+    ctx.openrouter.script(say("Compact summary of turns 1..41."));
+    expect(await compactIfNeeded(session.family.id, session.baby.id, { onlyIfOverCap: true })).toBe(
+      true,
+    );
+  });
 
   it("persists cachedTokens & cacheWriteTokens, surfaces them in GET /api/debug/calls, uses them in cost estimation, and logs them", async () => {
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});

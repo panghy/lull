@@ -169,6 +169,11 @@ export async function listChat(db: Db, babyId: string, now: Date): Promise<ChatM
 export const VERBATIM_TURNS = 40;
 /** Compaction runs when this many turns are waiting beyond the verbatim ones. */
 export const COMPACT_SLACK_TURNS = 10;
+/**
+ * Hard safety cap on uncompacted turns replayed to the model when compaction has been skipped
+ * or failing (well above the >50 compaction trigger so turns 1..50 stay strictly append-only).
+ */
+export const MAX_UNCOMPACTED_TURNS = VERBATIM_TURNS + 2 * COMPACT_SLACK_TURNS;
 /** The stored result of a read tool is cut to this length; the model can read again. */
 export const STORED_RESULT_CHARS = 2_000;
 
@@ -350,7 +355,7 @@ export function historyMessagesWithBoundary(
   timeZone: string,
   withTools = true,
 ): HistoryWithBoundary {
-  const turns = splitTurns(rows);
+  const turns = splitTurns(rows).slice(-MAX_UNCOMPACTED_TURNS);
   const fullIndices = new Set<number>();
   for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
     fullIndices.add(i);

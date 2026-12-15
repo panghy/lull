@@ -209,17 +209,17 @@ async function afterTurn(
       options.routeDeadlineMs,
     );
   }
-  // Only fold old chat turns when this turn succeeded promptly, no follow-up re-plan is waiting,
-  // and enough route budget remains for a compaction call, so compaction never competes with a
-  // struggling model or a pending re-plan's route budget.
+  // Only fold old chat turns when this turn succeeded, no follow-up re-plan is waiting,
+  // and enough route budget remains for a compaction call. After slow turns (>= 30 s), skip
+  // normal >50 compaction unless the thread has already crossed the 60-turn hard cap.
   const remainingForCompact = availableRouteBudgetMs(options.routeDeadlineMs);
   if (
     turn.reached &&
     !dueAt &&
-    turn.durationMs < COMPACT_SKIP_TURN_MS &&
     (remainingForCompact === undefined || remainingForCompact >= COMPACT_TIMEOUT_MS)
   ) {
-    defer(() => compactIfNeeded(familyId, babyId), 0);
+    const onlyIfOverCap = turn.durationMs >= COMPACT_SKIP_TURN_MS;
+    defer(() => compactIfNeeded(familyId, babyId, { onlyIfOverCap }), 0);
   }
 }
 
