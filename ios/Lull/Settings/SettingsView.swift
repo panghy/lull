@@ -20,6 +20,8 @@ final class SettingsModel {
     /// The key, the model and reasoning are the owner's (server #190); a caregiver sees them read-only with this note.
     var canChange: Bool { store.isFamilyOwner }
     var ownerNote: String? { canChange ? nil : OwnerOnly.note(ownerName: store.familyOwnerName) }
+    /// A reasoning setting as it is read: "Medium" (the control's titles; a caregiver sees it as text).
+    static func reasoningTitle(_ r: String) -> String { r.capitalized }
 
     /// "Connected, ends 7e2b", "Connected" when the server does not say the end, or "Not set".
     var keyStatus: String {
@@ -303,11 +305,18 @@ struct SettingsView: View {
                     if let note = s.modelNote {
                         Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
-                        Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
-                            ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
-                        }.pickerStyle(.segmented).labelsHidden().disabled(!model.canChange).accessibilityIdentifier("reasoning")
+                    if model.canChange {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
+                            Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
+                                ForEach(["off", "low", "medium", "high"], id: \.self) { Text(SettingsModel.reasoningTitle($0)).tag($0) }
+                            }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
+                        }
+                    } else {
+                        // a caregiver: plain text, like the model row (the owner's, #190)
+                        LabelValueRow(label: Text("How hard it thinks").foregroundStyle(Theme.text),
+                                      value: Text(SettingsModel.reasoningTitle(s.reasoning)).foregroundStyle(Theme.textDim).oneLine())
+                            .accessibilityElement(children: .combine).accessibilityIdentifier("reasoningReadOnly")
                     }
                 } else if let e = model.error {
                     Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")

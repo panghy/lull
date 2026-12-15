@@ -63,6 +63,8 @@ import SwiftData
         let model = SettingsModel(api: mock, store: store)
         XCTAssertFalse(model.canChange)
         XCTAssertEqual(model.ownerNote, "Only Jordan can change this.")
+        XCTAssertEqual(SettingsModel.reasoningTitle("medium"), "Medium", "read as text: 'How hard it thinks: Medium'")
+        XCTAssertEqual(SettingsModel.reasoningTitle("off"), "Off")
         let m = await model.setModel("x/y")
         XCTAssertEqual(m, "Only Jordan can change this.", "a refusal (the row is read-only, but a stale screen may try)")
         await model.setKey("sk-or-new")

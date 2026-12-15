@@ -59,7 +59,9 @@ final class CaregiverUITests: XCTestCase {
         XCTAssertEqual(el(app, "ownerNote").label, "Only Jordan can change this.")
         XCTAssertTrue(el(app, "modelReadOnly").exists)
         XCTAssertFalse(el(app, "modelPicker").exists, "the model is not a picker")
-        XCTAssertFalse(el(app, "reasoning").isEnabled, "reasoning is read-only")
+        XCTAssertFalse(el(app, "reasoning").exists, "reasoning is not a control")
+        XCTAssertTrue(el(app, "reasoningReadOnly").exists)
+        XCTAssertTrue(el(app, "reasoningReadOnly").label.contains("Medium"), el(app, "reasoningReadOnly").label)
         tap(app, "keyRow")
         XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8))
         XCTAssertFalse(el(app, "keyCardOpen").exists, "no Change key")
@@ -81,7 +83,7 @@ final class CaregiverUITests: XCTestCase {
         let app = openSettings(["LULL_FAMILY": "caregiver"])
         shot(app, "c1-babies")
         // a short drag: the model section and its note above the tab bar
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         XCTAssertTrue(el(app, "ownerNote").exists); shot(app, "c2-model-key")
         tap(app, "keyRow"); XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8)); shot(app, "c3-key-page")
     }
