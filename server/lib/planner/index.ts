@@ -9,6 +9,7 @@ import { and, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { babyNotFound } from "../account";
 import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "../chat/store";
 import type { ChatStreamEvent } from "../chat/stream";
+import { DEFAULT_CHAT_SUGGESTION } from "../chat/suggestion";
 import { compactIfNeeded } from "../chat/compact";
 import { event } from "../db/schema";
 import { getDeps } from "../deps";
@@ -1290,6 +1291,7 @@ export interface ChatTurnJson {
   messages: ChatMessageJson[];
   update: ReturnType<typeof updateJson>;
   events?: ReturnType<typeof eventJson>[];
+  suggestion?: string | null;
 }
 
 async function chatTurnJson(
@@ -1299,11 +1301,15 @@ async function chatTurnJson(
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
+  const suggestion =
+    [...messages].reverse().find((message) => typeof message.suggestion === "string")?.suggestion ??
+    DEFAULT_CHAT_SUGGESTION;
   return {
     // The app already shows the parent's own words.
     messages: messages.filter((message) => message.kind !== "parent"),
     update: updateJson(await loadContext(db, familyId, now(), babyId)),
     ...(turn && turn.events.length > 0 ? { events: turn.events.map(eventJson) } : {}),
+    suggestion,
   };
 }
 
