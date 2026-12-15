@@ -65,7 +65,15 @@ import SwiftUI
         XCTAssertEqual(LogTiles.hex(.feed, night: false), 0x93DCC4); XCTAssertEqual(LogTiles.hex(.feed, night: true), 0x7FC2AE)
         XCTAssertEqual(LogTiles.hex(.sleep, night: false), 0xB5ABF7); XCTAssertEqual(LogTiles.hex(.sleep, night: true), 0x9A90DA)
         XCTAssertEqual(LogTiles.hex(.diaper, night: false), 0xF2B48C); XCTAssertEqual(LogTiles.hex(.diaper, night: true), 0xD59C7A)
-        XCTAssertEqual(LogTiles.tintOpacity(night: false), 0.18); XCTAssertEqual(LogTiles.tintOpacity(night: true), 0.14)
+        XCTAssertEqual(LogTiles.tintOpacity(night: false), 0.22); XCTAssertEqual(LogTiles.tintOpacity(night: true), 0.16)
+    }
+
+    /// The tiles sit on a dark backing (not tinted glass on the glass sheet, which washed out on device), and the last line is the text
+    /// colour, softened, never the dim one.
+    func testTheTilesHaveADarkBackingAndAReadableLastLine() {
+        XCTAssertGreaterThanOrEqual(LogTiles.backingOpacity(night: false), 0.4)
+        XCTAssertGreaterThan(LogTiles.backingOpacity(night: true), LogTiles.backingOpacity(night: false), "darker at night")
+        XCTAssertGreaterThanOrEqual(LogTiles.lineOpacity, 0.8)
     }
 
     func testRowsFromXXXLargeUp() {
