@@ -125,11 +125,15 @@ def verify_signed_ipa!(ipa_path)
     UI.user_error!("Signed entitlements did not contain XML plist") unless xml_start
     ent_xml = ent_out[xml_start..]
 
-    unless ent_xml.include?("<key>aps-environment</key>") && ent_xml.include?("<string>production</string>")
-      UI.user_error!("Signed IPA entitlements missing aps-environment=production")
+    json_out, json_err, json_status = Open3.capture3("plutil", "-convert", "json", "-o", "-", "-", stdin_data: ent_xml)
+    UI.user_error!("Failed to parse signed entitlements plist: #{json_err}") unless json_status.success?
+    entitlements = JSON.parse(json_out)
+
+    unless entitlements["aps-environment"] == "production"
+      UI.user_error!("Signed IPA entitlements missing aps-environment=production (got #{entitlements['aps-environment'].inspect})")
     end
 
-    unless ent_xml.include?("<key>com.apple.developer.usernotifications.time-sensitive</key>") && ent_xml.include?("<true/>")
+    unless entitlements["com.apple.developer.usernotifications.time-sensitive"] == true
       UI.user_error!("Signed IPA entitlements missing com.apple.developer.usernotifications.time-sensitive=true")
     end
 
@@ -199,41 +203,49 @@ platform :ios do
     )
   end
 
-  desc "Download current App Store Connect metadata into ios/fastlane/metadata (scrubs local phone PII)"
+  desc "Download current App Store Connect metadata into ios/fastlane/metadata (scrubs local PII/demo files)"
   lane :metadata_pull do |options|
     api_key = asc_api_key
     pull_screenshots = to_bool(options[:screenshots], false)
 
-    Tempfile.create(["asc-api-key-", ".json"]) do |tf|
-      File.chmod(0o600, tf.path)
-      tf.write(JSON.generate(api_key))
-      tf.flush
+    begin
+      Tempfile.create(["asc-api-key-", ".json"]) do |tf|
+        File.chmod(0o600, tf.path)
+        tf.write(JSON.generate(api_key))
+        tf.flush
 
-      Dir.chdir(IOS_DIR) do
-        sh(
-          "bundle", "exec", "fastlane", "deliver", "download_metadata",
-          "--api_key_path", tf.path,
-          "--app_identifier", "baby.lull.app",
-          "--metadata_path", "./fastlane/metadata",
-          "--force"
-        )
-
-        if pull_screenshots
+        Dir.chdir(IOS_DIR) do
           sh(
-            "bundle", "exec", "fastlane", "deliver", "download_screenshots",
+            "bundle", "exec", "fastlane", "deliver", "download_metadata",
             "--api_key_path", tf.path,
             "--app_identifier", "baby.lull.app",
-            "--screenshots_path", "./fastlane/screenshots",
+            "--metadata_path", "./fastlane/metadata",
             "--force"
           )
+
+          if pull_screenshots
+            sh(
+              "bundle", "exec", "fastlane", "deliver", "download_screenshots",
+              "--api_key_path", tf.path,
+              "--app_identifier", "baby.lull.app",
+              "--screenshots_path", "./fastlane/screenshots",
+              "--force"
+            )
+          end
         end
       end
-    end
-
-    phone_file = File.join(FASTLANE_DIR, "metadata", "review_information", "phone_number.txt")
-    if File.exist?(phone_file)
-      File.delete(phone_file)
-      UI.important("Removed pulled review_information/phone_number.txt so personal PII is never committed to git.")
+    ensure
+      scrubbed = []
+      %w[phone_number.txt demo_user.txt demo_password.txt].each do |filename|
+        path = File.join(FASTLANE_DIR, "metadata", "review_information", filename)
+        if File.exist?(path)
+          File.delete(path)
+          scrubbed << filename
+        end
+      end
+      unless scrubbed.empty?
+        UI.important("Removed pulled review_information/#{scrubbed.join(', ')} so PII/demo files are never committed to git.")
+      end
     end
   end
 
@@ -247,6 +259,7 @@ platform :ios do
 
     wait_processing = to_bool(options[:wait_processing], true)
     distribute_external = to_bool(options[:distribute_external], false)
+    submit_beta_review = to_bool(options[:submit_beta_review], distribute_external)
     changelog = (options[:changelog] || ENV["TESTFLIGHT_CHANGELOG"]).to_s.strip
     groups_raw = (options[:groups] || ENV.fetch("TESTFLIGHT_GROUPS", "Family")).to_s
     groups = groups_raw.split(",").map(&:strip).reject(&:empty?)
@@ -256,6 +269,7 @@ platform :ios do
       ipa: ipa_path,
       skip_waiting_for_build_processing: !wait_processing,
       distribute_external: distribute_external,
+      submit_beta_review: submit_beta_review,
       uses_non_exempt_encryption: false
     }
 

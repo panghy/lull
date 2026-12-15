@@ -52,7 +52,7 @@ bundle exec fastlane ios validate
 # Push version-controlled metadata (+ screenshots if present under fastlane/screenshots/) to ASC
 bundle exec fastlane ios metadata
 
-# Pull latest metadata down from App Store Connect (automatically scrubs review_information/phone_number.txt)
+# Pull latest metadata down from App Store Connect (automatically scrubs review_information phone/demo files)
 bundle exec fastlane ios metadata_pull
 # Optional: also pull screenshots
 bundle exec fastlane ios metadata_pull screenshots:true
