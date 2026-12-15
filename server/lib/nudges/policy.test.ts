@@ -118,10 +118,65 @@ describe("no-nag rules", () => {
         sent: [sent(kind, "15:20")],
         decisions: [
           chose(stop === "let_sleep" ? "not_tired" : "let_sleep", "15:01"),
-          chose("skip", "15:02"),
+          chose(kind === "must_put_down" ? "feeding" : "skip", "15:02"),
         ],
       });
       expect(mayFire(plan(kind), other, NOW)).toEqual({ send: true });
+    });
+  });
+
+  describe("must put down after skip", () => {
+    it("is completely silent (0 further sends) after skip, for both plan and snooze", () => {
+      const skippedBeforeSend = history({ decisions: [chose("skip", "15:01")] });
+      const reason = "the parent skipped this nap";
+      expect(mayFire(plan("must_put_down"), skippedBeforeSend, NOW)).toEqual({
+        send: false,
+        reason,
+      });
+      expect(mayFire(snooze("must_put_down"), skippedBeforeSend, NOW)).toEqual({
+        send: false,
+        reason,
+      });
+
+      const skippedAfterSend = history({
+        sent: [sent("must_put_down", "15:00")],
+        decisions: [chose("not_tired", "15:01"), chose("skip", "15:02")],
+      });
+      expect(mayFire(plan("must_put_down"), skippedAfterSend, NOW)).toEqual({
+        send: false,
+        reason,
+      });
+      expect(mayFire(snooze("must_put_down"), skippedAfterSend, NOW)).toEqual({
+        send: false,
+        reason,
+      });
+    });
+
+    it("scopes a prompt-identified skip to its own row and group", () => {
+      const skippedNap3 = history({
+        decisions: [{ choice: "skip", at: at("15:01"), rowId: "nap-3", kind: "must_put_down" }],
+      });
+      expect(
+        mayFire({ kind: "must_put_down", origin: "plan", rowId: "nap-3" }, skippedNap3, NOW),
+      ).toEqual({ send: false, reason: "the parent skipped this nap" });
+      // Skipping nap-3 must not silence bedtime later in the same wake window, or dream_feed.
+      expect(
+        mayFire({ kind: "must_put_down", origin: "plan", rowId: "bedtime" }, skippedNap3, NOW),
+      ).toEqual({ send: true });
+      expect(
+        mayFire({ kind: "dream_feed", origin: "plan", rowId: "dream-feed" }, skippedNap3, NOW),
+      ).toEqual({ send: true });
+
+      // Skipping a dream_feed must not silence must_put_down.
+      const skippedDream = history({
+        decisions: [{ choice: "skip", at: at("15:01"), rowId: "dream-feed", kind: "dream_feed" }],
+      });
+      expect(
+        mayFire({ kind: "must_put_down", origin: "plan", rowId: "bedtime" }, skippedDream, NOW),
+      ).toEqual({ send: true });
+      expect(
+        mayFire({ kind: "dream_feed", origin: "plan", rowId: "dream-feed" }, skippedDream, NOW),
+      ).toEqual({ send: false, reason: "the parent answered the dream feed" });
     });
   });
 

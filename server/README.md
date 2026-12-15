@@ -409,7 +409,7 @@ from what was really pushed and from the `decision` events:
 
 | Kind | Sends |
 |---|---|
-| `must_put_down` | At most 2. After `not_tired`: one more only. |
+| `must_put_down` | At most 2. After `not_tired`: one more only. None after `skip`. |
 | `should_wake` | 1, plus one re-fire after `ten_more`. None after `let_sleep`, none once `must_wake` went. |
 | `must_wake` | At most 2. After `let_sleep`: one reminder only. |
 | `dream_feed` | 1. None after `feeding` or `skip`. |

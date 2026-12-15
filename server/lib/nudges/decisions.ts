@@ -172,7 +172,8 @@ async function snooze(services: NudgeServices, decision: EventRow): Promise<void
     );
     if ("none" in found || found.subject.key !== prompt.collapseId) return undefined;
     const history = await readHistory(tx, decision.babyId, found.subject);
-    if (!mayFire({ kind: prompt.kind, origin: "snooze" }, history, fireAt).send) return undefined;
+    if (!mayFire({ kind: prompt.kind, origin: "snooze", rowId: prompt.rowId }, history, fireAt).send)
+      return undefined;
 
     const copy = nudgeCopy(prompt.kind, fireAt, home.timeZone, home, {
       alertPrefix: home.alertPrefix,

@@ -689,6 +689,7 @@ export interface PromptInput {
  * - "Let him sleep": no more wake prompts for that sleep, except one "must wake" reminder.
  *   Once that reminder's time has passed, or after a second "let him sleep", there are none.
  * - "Not tired": one more "must put down" prompt for that sleep, then none.
+ * - "Skip": no more "must put down" prompts for that sleep (or dream feed prompts for a dream feed).
  * - "10 more min": the answered prompt comes back once, ten minutes after the answer.
  *
  * A sleep that has not started has only its put-down prompt; the sleep in progress has only
@@ -741,6 +742,7 @@ export function promptPoints(input: PromptInput): PromptPoint[] {
     const notStarted = sleepEventId === null;
     const letSleep = about.filter((fact) => fact.choice === "let_sleep");
     const notTired = about.filter((fact) => fact.choice === "not_tired");
+    const skipped = about.some((fact) => fact.choice === "skip");
 
     for (const { point, key } of POINT_OF) {
       const iso = gradient[key] as string | undefined;
@@ -752,6 +754,7 @@ export function promptPoints(input: PromptInput): PromptPoint[] {
         if (point !== "must_wake_by" || letSleep.length > 1) continue;
         if (oneMoreHasFired(row, key, letSleep[0]!.at, input)) continue;
       }
+      if (!isWake && skipped) continue;
       if (!isWake && notTired.length > 0) {
         if (notTired.length > 1 || oneMoreHasFired(row, key, notTired[0]!.at, input)) continue;
       }

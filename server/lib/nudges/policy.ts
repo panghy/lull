@@ -7,7 +7,7 @@
  *
  * | Kind          | Sends                                                                    |
  * |---------------|--------------------------------------------------------------------------|
- * | must_put_down | At most 2. After "He's not tired": one more only.                        |
+ * | must_put_down | At most 2. After "He's not tired": one more only. None after "Skip".     |
  * | should_wake   | 1, plus the re-fire of "10 more min". None after "Let him sleep", none   |
  * |               | once must_wake was sent.                                                 |
  * | must_wake     | At most 2. After "Let him sleep": one reminder only.                     |
@@ -16,6 +16,8 @@
  * Two sends of one kind are at least 5 minutes apart.
  */
 import type { NudgeKind } from "../db/schema";
+
+import { KIND_RULES } from "./kinds";
 
 export interface SentNudge {
   kind: NudgeKind;
@@ -27,6 +29,10 @@ export interface AnsweredDecision {
   /** One of the app's choices: `let_sleep`, `not_tired`, `ten_more`, `feeding`, `skip`, … */
   choice: string;
   at: Date;
+  /** Set when the decision carried a `<rowId>:<point>` prompt id. */
+  rowId?: string;
+  /** Set when the decision carried a `<rowId>:<point>` prompt id. */
+  kind?: NudgeKind;
 }
 
 export interface SubjectHistory {
@@ -51,14 +57,27 @@ const STOP_CHOICE: Partial<Record<NudgeKind, string>> = {
 };
 
 export function mayFire(
-  nudge: { kind: NudgeKind; origin: "plan" | "snooze" },
+  nudge: { kind: NudgeKind; origin: "plan" | "snooze"; rowId?: string | null },
   history: SubjectHistory,
   now: Date,
 ): Verdict {
   const sameKind = history.sent.filter((sent) => sent.kind === nudge.kind);
+  const group = KIND_RULES[nudge.kind].group;
+  const decisionApplies = (decision: AnsweredDecision): boolean => {
+    if (decision.kind !== undefined && KIND_RULES[decision.kind].group !== group) return false;
+    if (
+      nudge.kind === "must_put_down" &&
+      decision.rowId !== undefined &&
+      nudge.rowId &&
+      decision.rowId !== nudge.rowId
+    ) {
+      return false;
+    }
+    return true;
+  };
   const chose = (choice: string) =>
     history.decisions
-      .filter((decision) => decision.choice === choice)
+      .filter((decision) => decision.choice === choice && decisionApplies(decision))
       .sort((a, b) => a.at.getTime() - b.at.getTime())[0];
 
   const last = Math.max(...sameKind.map((sent) => sent.sentAt.getTime()));
@@ -81,6 +100,9 @@ export function mayFire(
     }
     case "must_wake":
     case "must_put_down": {
+      if (nudge.kind === "must_put_down" && chose("skip")) {
+        return no("the parent skipped this nap");
+      }
       if (sameKind.length >= MAX_ACT_SENDS) return no("already sent twice");
       const stop = chose(STOP_CHOICE[nudge.kind]!);
       if (stop && sameKind.some((sent) => sent.sentAt.getTime() > stop.at.getTime())) {

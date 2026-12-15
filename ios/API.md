@@ -254,7 +254,8 @@ The server's nudges are built ([`server/README.md`](../server/README.md), "Nudge
 
 The server does not quiet pushes at night. The server acts on the `decision` event the app
 writes: `ten_more` re-fires the prompt once, 10 minutes after the event's `startAt`; `let_sleep` stops the should-wake
-prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one more "put him down". Send `promptId`
+prompts for that sleep and leaves one must-wake reminder; `not_tired` leaves one more "put him down"; `skip` silences
+"put him down" (and the dream feed). Send `promptId`
 (the push's `decisionId`), `sleepId` and `category` as the app does now: the server uses them to find the prompt.
 
 ### Silent sync push

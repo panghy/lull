@@ -237,7 +237,8 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         if (point.rowId !== sleepRow.id) return true;
         if (KIND_RULES[point.kind].group === "down") return false;
         if (KIND_RULES[point.kind].group !== "wake") return true;
-        return mayFire({ kind: point.kind, origin: "plan" }, history, point.at).send;
+        return mayFire({ kind: point.kind, origin: "plan", rowId: point.rowId }, history, point.at)
+          .send;
       });
     }
 
@@ -288,7 +289,7 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
         !onItsWay &&
         !points.some((point) => point.kind === overdue.kind && point.rowId === overdue.rowId) &&
         !history.sent.some((sent) => sent.kind === overdue.kind) &&
-        mayFire({ kind: overdue.kind, origin: "plan" }, history, now).send;
+        mayFire({ kind: overdue.kind, origin: "plan", rowId: overdue.rowId }, history, now).send;
       if (dueNow) points.unshift({ ...overdue, at: now });
     }
 
