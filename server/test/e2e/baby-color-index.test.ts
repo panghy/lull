@@ -122,18 +122,20 @@ describe("baby colorIndex", () => {
     expect(takesZero.status).toBe(201);
     expect(takesZero.body.baby.colorIndex).toBe(0);
 
-    // Fill up to 8 babies -> indices are 0..7 with no duplicates.
-    for (let i = 0; i < 4; i += 1) {
-      const next = await request("POST", "/api/babies", {
-        token: familyA.token,
-        body: { name: `Extra ${i}` },
-      });
-      expect(next.status).toBe(201);
-    }
+    // Full at 4 babies -> indices are 0..3 with no duplicates, and a 5th is refused.
     const full = await request("GET", "/api/babies", { token: familyA.token });
     expect(
-      full.body.babies.map((b: { colorIndex: number }) => b.colorIndex).sort((a: number, b: number) => a - b),
-    ).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      full.body.babies
+        .map((b: { colorIndex: number }) => b.colorIndex)
+        .sort((a: number, b: number) => a - b),
+    ).toEqual([0, 1, 2, 3]);
+
+    const fifth = await request("POST", "/api/babies", {
+      token: familyA.token,
+      body: { name: "Extra 0" },
+    });
+    expect(fifth.status).toBe(409);
+    expect(fifth.body.error.code).toBe("baby_limit");
 
     // Family B's palette is independent of Family A.
     const famBSecond = await request("POST", "/api/babies", {

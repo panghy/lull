@@ -19,7 +19,7 @@ import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
 
 /** Maximum number of babies allowed in a single family. */
-export const MAX_BABIES_PER_FAMILY = 8;
+export const MAX_BABIES_PER_FAMILY = 4;
 /** Maximum length of a member's editable display name. */
 export const MAX_DISPLAY_NAME_CHARS = 40;
 
@@ -487,7 +487,7 @@ export async function createBaby(
       throw new HttpError(
         409,
         "baby_limit",
-        `A family can have at most ${MAX_BABIES_PER_FAMILY} babies.`,
+        `A family can have up to ${MAX_BABIES_PER_FAMILY} babies.`,
       );
     }
 
