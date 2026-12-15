@@ -69,6 +69,7 @@ struct HomeView: View {
     }
 
     @Environment(\.layoutMode) private var mode
+    @Environment(\.contentWidth) private var contentWidth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
@@ -88,7 +89,7 @@ struct HomeView: View {
                 case .rail:
                     // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
                     // room, else one column that scrolls: the ring, the status and buttons, then the feed
-                    if LayoutMode.hasSecondPane(.rail, contentWidth: geo.size.width) {
+                    if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width) {
                         wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
                     } else {
                         railColumnLayout(h, now: now, stale: stale, size: geo.size)

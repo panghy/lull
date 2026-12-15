@@ -24,6 +24,18 @@ enum LayoutMode: Equatable {
     /// screen that has a second pane shows it, this wide.
     static let secondPaneMinContent = 720.0
     static let secondaryPaneWidth = 340.0
+    /// Home's own threshold: its ring column (the content less the 340 pt pane and the page's margins) must be a real ring, at least 420 pt.
+    static let homePanePadding = 84.0
+    static let homeRingMin = 420.0
+    static let homeSecondPaneMinContent = homeRingMin + secondaryPaneWidth + homePanePadding   // 844
+    static func homeRingColumn(contentWidth: Double) -> Double { contentWidth - secondaryPaneWidth - homePanePadding }
+    static func homeHasSecondPane(_ mode: LayoutMode, contentWidth: Double) -> Bool {
+        switch mode {
+        case .wide: true
+        case .rail: contentWidth >= homeSecondPaneMinContent
+        case .compact: false
+        }
+    }
     /// Whether the content area (the width of the page beside the rail) has room for a screen's second pane.
     static func hasSecondPane(_ mode: LayoutMode, contentWidth: Double) -> Bool {
         switch mode {
@@ -176,6 +188,13 @@ extension View {
     /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone. From the accessibility sizes up the larger page sheet, so the big text is not squeezed into a short card (the
     /// editor's rows, the Add baby questions).
     func formSheet() -> some View { modifier(FormSheetSizing()) }
+}
+
+/// How wide a chat line gets: the thread is a centred column, the model's text at the left of it and the parent's at the right, so lines
+/// stay readable on a 13 inch iPad. The iPhone is narrower than this and fills its width.
+enum ChatLayout {
+    static let textMeasure = 640.0
+    static let columnWidth = textMeasure + 32
 }
 
 /// Chat on the iPad: the conversation fills the content area; in wide landscape a Today-at-a-glance panel beside it.

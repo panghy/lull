@@ -515,6 +515,13 @@ final class MockAPIClient: APIClient {
             }
             chat = long
         }
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "wide" {
+            // long lines, to see how wide a chat line gets on a big screen
+            let t = clock()
+            let long = String(repeating: "Today he is on track and his next nap is planned near 3:45, a little after his usual window, so there is time for a feed first. ", count: 4)
+            chat = [ChatMessageDTO(id: "w1", kind: "parent", text: String(long.prefix(260)), createdAt: t.addingTimeInterval(-3000)),
+                    ChatMessageDTO(id: "w2", kind: "model", text: long, createdAt: t.addingTimeInterval(-2990))]
+        }
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),

@@ -153,7 +153,7 @@ final class DuoLayoutUITests: XCTestCase {
         for (o, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
             XCUIDevice.shared.orientation = o
             let app = XCUIApplication()
-            app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+            app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SEED_CHAT": env["LULL_SHOT_CHAT"] ?? ""]
             app.launch()
             XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 12))
             func shot(_ n: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir!)/\(tag0)-\(name)-\(n).png")) }

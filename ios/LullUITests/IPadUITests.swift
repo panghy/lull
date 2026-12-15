@@ -599,4 +599,31 @@ final class IPadUITests: XCTestCase {
         sleep(3)
         XCTAssertEqual(app.keyboards.count, 0, "no keyboard on Home")
     }
+
+    /// A portrait 11 inch iPad has a full-width ring in one column, not a 318 pt ring beside the 340 pt pane.
+    @MainActor func testPortraitElevenInchHomeHasOneColumnWithAFullRing() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch()
+        let ring = app.descendants(matching: .any)["dayRing"].firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch.frame
+        if window.width < 900 {   // the 11 inch: 834 less the rail is under Home's two-pane threshold
+            XCTAssertGreaterThan(ring.frame.width, 450, "a real ring, \(ring.frame.width)")
+            XCTAssertFalse(app.descendants(matching: .any)["pageDots"].exists)
+        }
+    }
+
+    /// Chat lines stay at a readable length: the model's text is at most 640 pt wide.
+    @MainActor func testChatLinesStayAtAReadableMeasure() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["LULL_SEED_CHAT": "wide"])
+        app.buttons["tab.chat"].tap()
+        let model = app.staticTexts["modelText"].firstMatch
+        XCTAssertTrue(model.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(model.frame.width, 641, "the model's text keeps to the measure (\(model.frame.width))")
+        XCTAssertGreaterThan(model.frame.width, 400, "and uses it")
+        let mine = app.staticTexts["parentText"].firstMatch
+        XCTAssertLessThanOrEqual(mine.frame.width, 641)
+        XCTAssertGreaterThan(mine.frame.maxX, model.frame.maxX - 80, "the parent's bubble is at the right of the same measure")
+    }
 }

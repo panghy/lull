@@ -51,6 +51,27 @@ import SwiftUI
         XCTAssertTrue(LayoutMode.rail.usesRail)
     }
 
+    /// Home has its own threshold: two panes only when the ring's column is a real ring (at least 420 pt), else one scrolling column.
+    func testHomeShowsTwoPanesOnlyWhenTheRingColumnIsAtLeast420() {
+        XCTAssertEqual(LayoutMode.homeRingColumn(contentWidth: 742), 742 - 340 - LayoutMode.homePanePadding, "11 inch portrait")
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.rail, contentWidth: 742), "11 inch portrait: one column, a full width ring")
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: 859), "the Duo in landscape (859): the ring column is 435")
+        XCTAssertEqual(LayoutMode.homeSecondPaneMinContent, 844)
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.rail, contentWidth: LayoutMode.homeSecondPaneMinContent - 1))
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: LayoutMode.homeSecondPaneMinContent))
+        XCTAssertGreaterThanOrEqual(LayoutMode.homeRingColumn(contentWidth: LayoutMode.homeSecondPaneMinContent), 420)
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: 1032 - 92), "an iPad in landscape at 1032 wide, still a rail window")
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.wide, contentWidth: 1100))
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.compact, contentWidth: 2000))
+        // History and Settings keep 720
+        XCTAssertTrue(LayoutMode.hasSecondPane(.rail, contentWidth: 720)); XCTAssertFalse(LayoutMode.hasSecondPane(.rail, contentWidth: 719))
+    }
+
+    func testChatLinesStayReadableOnALargeIPad() {
+        XCTAssertEqual(ChatLayout.textMeasure, 640)
+        XCTAssertEqual(ChatLayout.columnWidth, 640 + 32, "the measure and the 16 pt margins")
+    }
+
     func testTheRailLayoutFillsItsContentAreaWithNoPerScreenCaps() {
         let r = LayoutMode.rail
         XCTAssertEqual(PadChat.layout(r), .plain, "Chat fills it too (no 760 column)")
