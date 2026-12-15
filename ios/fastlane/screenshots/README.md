@@ -1,6 +1,6 @@
 # App Store & App Review Screenshots
 
-Automated screenshots are generated from deterministic mocked data (`LULL_MOCK=1`, fixed clock `2026-12-08T14:10`, dark appearance, clean Apple `9:41` status bar) by [`ios/LullUITests/AppStoreScreenshotTests.swift`](../../LullUITests/AppStoreScreenshotTests.swift) and orchestrated by `fastlane ios screenshots`.
+Automated screenshots are generated from deterministic mocked data (`LULL_MOCK=1`, fixed clock `2026-12-08T15:30` inside Nap 3's window so the sleep-zone bar is visible, dark appearance, clean Apple `9:41` status bar) by [`ios/LullUITests/AppStoreScreenshotTests.swift`](../../LullUITests/AppStoreScreenshotTests.swift) and orchestrated by `fastlane ios screenshots`.
 
 ## Generate Screenshots
 

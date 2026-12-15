@@ -12,7 +12,8 @@ import XCTest
 /// - `LULL_ORIENTATION`: `portrait` (default) or `landscape`.
 /// - `LULL_INCLUDE_PLAN_PICKER_IN_LISTING`: `1` to also copy the Plan Picker screenshot into `LULL_APPSTORE_SHOTS_DIR`.
 final class AppStoreScreenshotTests: XCTestCase {
-    private static let fixedNow = "2026-12-08T14:10"
+    // 3:30 PM sits inside Nap 3's 3:20–4:00 PM window so Home's sleep-zone bar (zoneBar) is visible with the knob inside the gradient.
+    private static let fixedNow = "2026-12-08T15:30"
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -105,10 +106,11 @@ final class AppStoreScreenshotTests: XCTestCase {
         let prefix = envValue("LULL_SHOT_PREFIX") ?? (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
         let includePlanPickerInListing = envValue("LULL_INCLUDE_PLAN_PICKER_IN_LISTING") == "1"
 
-        // 1. Home (Live day ring, sleep/feed arc, predicted bottle, calm AI plan status)
+        // 1. Home (Live day ring, sleep-zone bar, sleep/feed arc, predicted bottle, calm AI plan status)
         let homeApp = launchMock()
         XCTAssertTrue(homeApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertTrue(homeApp.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+        XCTAssertTrue(homeApp.descendants(matching: .any)["zoneBar"].firstMatch.waitForExistence(timeout: 8), "zoneBar must be visible on Home")
         try capture(to: listingDir, filename: "\(prefix)-01_Home.png", settleSeconds: 2)
 
         // 2. Today Timeline (iPhone compact pager) or Quick Log popover (iPad rail layout, where Home has no pager)
