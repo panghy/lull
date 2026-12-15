@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_CHAT_SUGGESTION, extractChatSuggestion } from "./suggestion";
+import {
+  DEFAULT_CHAT_SUGGESTION,
+  DEFAULT_CHAT_SUGGESTIONS,
+  defaultChatSuggestion,
+  extractChatSuggestion,
+} from "./suggestion";
 
 describe("extractChatSuggestion", () => {
   it("extracts a final Suggest: line and strips it plus preceding blank lines from the body", () => {
@@ -29,6 +34,36 @@ describe("extractChatSuggestion", () => {
       text: "Logged.",
       suggestion: "What does the ring show?",
     });
+  });
+
+  it("strips bold and bulleted Suggest: marker variants (**Suggest:**, - Suggest:, - **Suggest:**)", () => {
+    for (const raw of [
+      "Nap at 2:30.\n**Suggest:** Log a 120 ml bottle",
+      "Nap at 2:30.\n**Suggest**: Log a 120 ml bottle",
+      "Nap at 2:30.\n**Suggest: Log a 120 ml bottle**",
+      "Nap at 2:30.\n- Suggest: Log a 120 ml bottle",
+      "Nap at 2:30.\n* Suggest: Log a 120 ml bottle",
+      "Nap at 2:30.\n- **Suggest:** Log a 120 ml bottle",
+      "Nap at 2:30.\n- **Suggest**: Log a 120 ml bottle",
+    ]) {
+      expect(extractChatSuggestion(raw, { babyName: "Milo" }), raw).toEqual({
+        text: "Nap at 2:30.",
+        suggestion: "Log a 120 ml bottle",
+      });
+    }
+  });
+
+  it("rotates default fallback suggestions deterministically by turn index", () => {
+    expect(DEFAULT_CHAT_SUGGESTIONS).toEqual([
+      "What can you do?",
+      "How is today going?",
+      "Log a feed for me",
+    ]);
+    expect(defaultChatSuggestion()).toBe("What can you do?");
+    expect(defaultChatSuggestion(0)).toBe("What can you do?");
+    expect(defaultChatSuggestion(1)).toBe("How is today going?");
+    expect(defaultChatSuggestion(2)).toBe("Log a feed for me");
+    expect(defaultChatSuggestion(3)).toBe("What can you do?");
   });
 
   it("returns suggestion: null when the marker is missing", () => {

@@ -323,6 +323,38 @@ describe("StreamTextGate (leak-safe release)", () => {
     ).toBe("Nap around 2:30.");
     expect(events.some((e) => e.type === "reset")).toBe(false);
   });
+
+  it("strips bold and bulleted Suggest: lines (**Suggest:**, - Suggest:, - **Suggest:**) split across chunks", () => {
+    const cases: string[][] = [
+      ["Nap at 2:30.\n*", "*Sug", "gest:** Log a 120 ml bottle"],
+      ["Nap at 2:30.\n**Sug", "gest**:", " Log a 120 ml bottle"],
+      ["Nap at 2:30.\n-", " Sug", "gest: Log a 120 ml bottle"],
+      ["Nap at 2:30.\n- *", "*Suggest:**", " Log a 120 ml bottle"],
+    ];
+    for (const chunks of cases) {
+      const gate = createStreamTextGate({ babyName: "Milo" });
+      const events = collect(gate, chunks);
+      expect(
+        events
+          .filter((e) => e.type === "delta")
+          .map((e) => e.text)
+          .join(""),
+        chunks.join("|"),
+      ).toBe("Nap at 2:30.");
+      expect(events.some((e) => e.type === "reset"), chunks.join("|")).toBe(false);
+    }
+
+    // Normal bold or bulleted lines are released cleanly once disambiguated.
+    const normalGate = createStreamTextGate({ babyName: "Milo" });
+    const normalEvents = collect(normalGate, ["First.\n**N", "ap** at 2:30.\n- ", "Feed at 4:00."]);
+    expect(
+      normalEvents
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("First.\n**Nap** at 2:30.\n- Feed at 4:00.");
+    expect(normalEvents.some((e) => e.type === "reset")).toBe(false);
+  });
 });
 
 describe("JsonStringFieldExtractor", () => {
