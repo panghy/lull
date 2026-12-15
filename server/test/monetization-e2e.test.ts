@@ -425,5 +425,83 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       .where(eq(familySubscription.originalTransactionId, targetOrig));
     expect(targetSubAfter!.familyId).toBe(targetOwner.family.id);
     expect(targetSubAfter!.tier).toBe("pro");
+
+    // 5. acceptInvite also warns duplicateSubscriptionWarning when caller already has a detached active sub
+    const detachedPayer = await ctx.signIn("sub-detached-joiner");
+    await ctx.db.insert(familySubscription).values({
+      originalTransactionId: `orig-det-${randomUUID()}`,
+      familyId: null,
+      subscriberMemberId: null,
+      subscriberAppleSub: "sub-detached-joiner",
+      appAccountToken: appAccountTokenForAppleSub("sub-detached-joiner"),
+      productId: "baby.lull.sub.standard.monthly",
+      tier: "standard",
+      status: "active",
+      environment: "production",
+      currentPeriodEnd: new Date("2027-01-15T12:00:00.000Z"),
+    });
+    const invTarget2 = await request("POST", "/api/invites", { token: targetOwner.token });
+    const detachedJoin = await request("POST", `/api/invites/${invTarget2.body.invite.token}/accept`, {
+      token: detachedPayer.token,
+    });
+    expect(detachedJoin.status).toBe(200);
+    expect(detachedJoin.body.duplicateSubscriptionWarning).toBe(true);
+  });
+
+  it("preserves parent answers and medical safety doctorLine when answerQuestion hits 429 cap, and returns steppedDown on POST /api/billing/sync", async () => {
+    const session = await ctx.signInReady({ sub: "sub-safety-cap", tier: "standard", key: false });
+
+    // Seed $7.00 managed spend (above $6.50 Standard step-down) and 20 chat calls in the last hour
+    await ctx.db.insert(llmCall).values(
+      Array.from({ length: 20 }, (_, i) => ({
+        familyId: session.family.id,
+        purpose: "chat" as const,
+        model: "managed/standard-model",
+        costUsd: i === 0 ? "7.000000" : "0.010000",
+        billingMode: "managed" as const,
+        createdAt: new Date(ctx.now().getTime() - (i + 1) * 60_000),
+      })),
+    );
+
+    // POST /api/billing/sync must preserve steppedDown: true (matching GET /api/billing/status)
+    const txJws = ctx.storeKit.signTransaction({
+      originalTransactionId: `test-orig-${session.family.id}`,
+      productId: "baby.lull.sub.standard.monthly",
+      appAccountToken: appAccountTokenForAppleSub("sub-safety-cap"),
+      expiresDate: new Date("2027-01-15T12:00:00.000Z"),
+      signedDate: ctx.now(),
+    });
+    const rnJws = ctx.storeKit.signRenewalInfo({
+      originalTransactionId: `test-orig-${session.family.id}`,
+      autoRenewProductId: "baby.lull.sub.standard.monthly",
+      signedDate: ctx.now(),
+    });
+    const syncBilling = await request("POST", "/api/billing/sync", {
+      token: session.token,
+      body: { signedTransactionInfo: txJws, signedRenewalInfo: rnJws },
+    });
+    expect(syncBilling.status).toBe(200);
+    expect(syncBilling.body.steppedDown).toBe(true);
+
+    // Answering a fever check-in while chat burst-capped (429) must NOT drop the answer or doctorLine
+    const [qRow] = await ctx.db
+      .insert(question)
+      .values({
+        babyId: session.baby.id,
+        questions: [{ id: "q1", text: "How is he feeling?", options: ["Fine", "Fever"], allowText: true }],
+        askedAt: ctx.now(),
+        expiresAt: new Date("2026-12-09T12:00:00.000Z"),
+        status: "open",
+      })
+      .returning();
+    const ansRes = await request("POST", `/api/questions/${qRow!.id}/answers`, {
+      token: session.token,
+      body: { answers: [{ itemId: "q1", text: "High fever of 103F", skipped: false }] },
+    });
+    expect(ansRes.status).toBe(200);
+    expect(ctx.openrouter.chats.length).toBe(0);
+    expect(
+      ansRes.body.messages.some((m: { safety?: string }) => m.safety === "doctor"),
+    ).toBe(true);
   });
 });

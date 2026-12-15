@@ -13,12 +13,13 @@ import {
   type VerifiedRenewalInfo,
   type VerifiedTransaction,
 } from "./apple-verifier";
-import { billingStatusJson, type BillingStatusResponse } from "./entitlement";
+import { billingStatusJson, resolveEntitlement, type BillingStatusResponse } from "./entitlement";
 import {
   appAccountTokenForAppleSub,
   productForId,
   TRANSITION_GRACE_MS,
 } from "./products";
+import { isManagedSteppedDown } from "./routing";
 
 export const billingSyncBodySchema = z.strictObject({
   signedTransactionInfo: z.string().trim().min(1),
@@ -396,5 +397,7 @@ export async function syncSubscription(
     scheduleSyncPush(priorId, {});
   }
 
-  return billingStatusJson(db, session, now);
+  const entitlement = await resolveEntitlement(db, session.familyId, now);
+  const steppedDown = await isManagedSteppedDown(db, session.familyId, entitlement, now);
+  return billingStatusJson(db, session, now, { steppedDown });
 }

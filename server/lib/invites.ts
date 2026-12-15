@@ -194,7 +194,7 @@ async function detachMemberSubscriptions(
       .select({ transitionGraceUntil: family.transitionGraceUntil })
       .from(family)
       .where(eq(family.id, oldFamilyId))
-      .for("update");
+      .for("no key update");
     if (oldFam) {
       const graceTarget = new Date(now.getTime() + TRANSITION_GRACE_MS);
       const nextGrace =
@@ -562,7 +562,7 @@ export async function acceptInvite(
 
     // Detach any subscriptions paid by the joining member from their old family (granting 7-day
     // transition grace if other members remain) without overwriting the target family's plan.
-    const { detachedActive: callerHadActiveSub } = await detachMemberSubscriptions(
+    const { detachedActive: detachedOldSub } = await detachMemberSubscriptions(
       tx,
       oldFamilyId,
       session.memberId,
@@ -570,6 +570,19 @@ export async function acceptInvite(
       now,
       !isLastMemberOfOldFamily,
     );
+    let callerHasDetachedActiveSub = detachedOldSub;
+    if (!callerHasDetachedActiveSub && caller.appleSub) {
+      const detachedSubs = await tx
+        .select()
+        .from(familySubscription)
+        .where(
+          and(
+            isNull(familySubscription.familyId),
+            eq(familySubscription.subscriberAppleSub, caller.appleSub),
+          ),
+        );
+      callerHasDetachedActiveSub = detachedSubs.some((sub) => isSubscriptionActiveAt(sub, now));
+    }
 
     if (!isLastMemberOfOldFamily) {
       await detachMemberFromFamily(tx, oldFamilyId, session.memberId);
@@ -606,7 +619,7 @@ export async function acceptInvite(
         member: moved,
         members,
         babies,
-        duplicateSubscriptionWarning: callerHadActiveSub && targetEntitlement.isActive,
+        duplicateSubscriptionWarning: callerHasDetachedActiveSub && targetEntitlement.isActive,
       },
       targetFamilyId,
       oldFamilyId,

@@ -1645,12 +1645,7 @@ export async function answerQuestion(
   const said = outcome.lines.join("\n");
   const set: QuestionRow = outcome.set;
 
-  const canCallModel =
-    prepared.entitlement.isActive &&
-    (prepared.entitlement.tier !== "byok" || prepared.key !== undefined);
-  if (!outcome.done || !outcome.anyAnswered || !canCallModel) {
-    // No model turn yet (or none possible): the answers go into the thread now, with the
-    // doctor line when they call for it.
+  const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
     const rows = await insertChatRows(
       db,
       babyId,
@@ -1685,24 +1680,41 @@ export async function answerQuestion(
       });
     }
     return chatTurnJson(familyId, babyId, { rows, events: [] });
+  };
+
+  const canCallModel =
+    prepared.entitlement.isActive &&
+    (prepared.entitlement.tier !== "byok" || prepared.key !== undefined);
+  if (!outcome.done || !outcome.anyAnswered || !canCallModel) {
+    return persistAnswersWithoutModel();
   }
 
   const onboarding = set.purpose === "onboarding";
   const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
-  const turn = await parentTurn(familyId, babyId, deviceId, {
-    purpose: onboarding ? "onboarding_answers" : "chat",
-    reason: { kind: "answers", questionId: set.id },
-    text: said,
-    instruction:
-      (onboarding
-        ? ONBOARDING_ANSWERS_PROMPT
-        : "The parent has finished answering your questions. Act on the answers now: save " +
-          "lasting facts, log or edit events when the answer tells you what happened (for " +
-          "example, logging a settled event or ending a sleep after a stir), log a status if " +
-          "this was a teething or unwell check-in, and update the plan if it changes.") + `\n\n${all}`,
-    memberId,
-    sourceDevice,
-  });
+  let turn: TurnResult;
+  try {
+    turn = await parentTurn(familyId, babyId, deviceId, {
+      purpose: onboarding ? "onboarding_answers" : "chat",
+      reason: { kind: "answers", questionId: set.id },
+      text: said,
+      instruction:
+        (onboarding
+          ? ONBOARDING_ANSWERS_PROMPT
+          : "The parent has finished answering your questions. Act on the answers now: save " +
+            "lasting facts, log or edit events when the answer tells you what happened (for " +
+            "example, logging a settled event or ending a sleep after a stir), log a status if " +
+            "this was a teething or unwell check-in, and update the plan if it changes.") + `\n\n${all}`,
+      memberId,
+      sourceDevice,
+    });
+  } catch (error) {
+    // applyAnswers() already marked the question done: if a billing/rate-limit/availability gate
+    // blocks the follow-up model turn, still persist the parent's answers and any safety doctorLine.
+    if (error instanceof HttpError && [402, 409, 429, 503].includes(error.status)) {
+      return persistAnswersWithoutModel();
+    }
+    throw error;
+  }
   if (outcome.dreamFeedUpdated !== undefined) {
     scheduleSyncPush(familyId, {
       excludeDevice: sourceDevice,
