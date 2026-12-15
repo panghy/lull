@@ -56,6 +56,7 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
 
     const listA = await request("GET", "/api/babies", { token: familyA.token });
     expect(listA.status).toBe(200);
+    expect(listA.body.maxBabies).toBe(4);
     expect(listA.body.babies.map((b: { id: string }) => b.id)).toEqual([
       familyA.baby.id,
       second.body.baby.id,
@@ -64,6 +65,7 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
 
     const listB = await request("GET", "/api/babies", { token: familyB.token });
     expect(listB.status).toBe(200);
+    expect(listB.body.maxBabies).toBe(4);
     expect(listB.body.babies.map((b: { id: string }) => b.id)).toEqual([familyB.baby.id]);
   });
 
@@ -96,12 +98,12 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
     expect(foreign.body.error.code).toBe("id_in_use");
   });
 
-  it("enforces the 8-baby limit atomically and still allows idempotent retries at 8", async () => {
+  it("enforces the 4-baby limit atomically, allows retries at 4, and frees a slot on delete", async () => {
     const session = await ctx.signIn();
     const lastId = randomUUID();
 
-    // Sign-in created baby #1. Add #2 through #7.
-    for (let i = 2; i <= 7; i += 1) {
+    // Sign-in created baby #1. Add #2 and #3.
+    for (let i = 2; i <= 3; i += 1) {
       await ctx.advance(1_000);
       const res = await request("POST", "/api/babies", {
         token: session.token,
@@ -110,40 +112,160 @@ describe("multiple babies CRUD and X-Lull-Baby", () => {
       expect(res.status).toBe(201);
     }
 
-    // Two concurrent adds at 7: only one succeeds (8 total), the other gets 409 baby_limit.
+    // Two concurrent adds at 3: only one succeeds (4th ok), the other gets 409 baby_limit.
     const [a, b] = await Promise.all([
       request("POST", "/api/babies", {
         token: session.token,
-        body: { id: lastId, name: "Baby 8A" },
+        body: { id: lastId, name: "Baby 4A" },
       }),
       request("POST", "/api/babies", {
         token: session.token,
-        body: { name: "Baby 8B" },
+        body: { name: "Baby 4B" },
       }),
     ]);
     const statuses = [a.status, b.status].sort();
     expect(statuses).toEqual([201, 409]);
     const rejected = a.status === 409 ? a : b;
-    expect(rejected.body.error.code).toBe("baby_limit");
+    expect(rejected.body.error).toEqual({
+      code: "baby_limit",
+      message: "A family can have up to 4 babies.",
+    });
 
     const list = await request("GET", "/api/babies", { token: session.token });
-    expect(list.body.babies).toHaveLength(8);
+    expect(list.body.maxBabies).toBe(4);
+    expect(list.body.babies).toHaveLength(4);
 
-    // A 9th add gets 409 baby_limit, while retrying an existing id returns 200.
-    const ninth = await request("POST", "/api/babies", {
+    // A 5th add gets 409 baby_limit, while retrying an existing id returns 200.
+    const fifth = await request("POST", "/api/babies", {
       token: session.token,
-      body: { name: "Baby 9" },
+      body: { name: "Baby 5" },
     });
-    expect(ninth.status).toBe(409);
-    expect(ninth.body.error.code).toBe("baby_limit");
+    expect(fifth.status).toBe(409);
+    expect(fifth.body.error).toEqual({
+      code: "baby_limit",
+      message: "A family can have up to 4 babies.",
+    });
 
-    const existingId = list.body.babies[7].id as string;
+    const existingId = list.body.babies[3].id as string;
     const retry = await request("POST", "/api/babies", {
       token: session.token,
       body: { id: existingId, name: "Retry" },
     });
     expect(retry.status).toBe(200);
     expect(retry.body.baby.id).toBe(existingId);
+
+    // Deleting a baby frees a slot so a new baby can be added, and a subsequent 5th is refused.
+    const removed = await request("DELETE", `/api/babies/${existingId}`, {
+      token: session.token,
+    });
+    expect(removed.status).toBe(204);
+
+    const replacement = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "Baby 4 Replacement" },
+    });
+    expect(replacement.status).toBe(201);
+
+    const overAgain = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "Baby 5 Again" },
+    });
+    expect(overAgain.status).toBe(409);
+    expect(overAgain.body.error.code).toBe("baby_limit");
+
+    const finalList = await request("GET", "/api/babies", { token: session.token });
+    expect(finalList.body.babies).toHaveLength(4);
+  });
+
+  it("never exceeds 4 babies under a burst of concurrent creates", async () => {
+    const session = await ctx.signIn();
+
+    // Sign-in created baby #1. Fire 5 concurrent adds: only 3 succeed (total 4), 2 get 409.
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, idx) =>
+        request("POST", "/api/babies", {
+          token: session.token,
+          body: { name: `Burst ${idx + 1}` },
+        }),
+      ),
+    );
+    const created = results.filter((r) => r.status === 201);
+    const limited = results.filter((r) => r.status === 409);
+    expect(created).toHaveLength(3);
+    expect(limited).toHaveLength(2);
+    for (const r of limited) {
+      expect(r.body.error).toEqual({
+        code: "baby_limit",
+        message: "A family can have up to 4 babies.",
+      });
+    }
+
+    const list = await request("GET", "/api/babies", { token: session.token });
+    expect(list.body.babies).toHaveLength(4);
+  });
+
+  it("keeps existing families with more than 4 babies intact but blocks adding until below 4", async () => {
+    const session = await ctx.signIn();
+    const familyId = session.family.id as string;
+
+    // Seed 4 more babies directly (total 5, colorIndex 0..4) to simulate a pre-cap family.
+    const seededIds: string[] = [];
+    for (let slot = 1; slot <= 4; slot += 1) {
+      const id = randomUUID();
+      seededIds.push(id);
+      await ctx.db.insert(baby).values({
+        id,
+        familyId,
+        name: `Legacy ${slot + 1}`,
+        colorIndex: slot,
+        createdAt: new Date(ctx.now().getTime() + slot * 1_000),
+      });
+    }
+
+    const before = await request("GET", "/api/babies", { token: session.token });
+    expect(before.status).toBe(200);
+    expect(before.body.maxBabies).toBe(4);
+    expect(before.body.babies).toHaveLength(5);
+
+    // Adding a 6th is refused, while retrying an existing id still returns 200.
+    const sixth = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "Sixth" },
+    });
+    expect(sixth.status).toBe(409);
+    expect(sixth.body.error).toEqual({
+      code: "baby_limit",
+      message: "A family can have up to 4 babies.",
+    });
+
+    const retryExisting = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { id: seededIds[3], name: "Ignored" },
+    });
+    expect(retryExisting.status).toBe(200);
+    expect(retryExisting.body.baby.id).toBe(seededIds[3]);
+
+    // Deleting 1 baby leaves 4: still at the limit.
+    expect(
+      (await request("DELETE", `/api/babies/${seededIds[0]}`, { token: session.token })).status,
+    ).toBe(204);
+    const stillFull = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "Still Full" },
+    });
+    expect(stillFull.status).toBe(409);
+    expect(stillFull.body.error.code).toBe("baby_limit");
+
+    // Deleting a 2nd baby leaves 3 (colorIndex 0, 3, 4): adding succeeds and reuses slot 1.
+    expect(
+      (await request("DELETE", `/api/babies/${seededIds[1]}`, { token: session.token })).status,
+    ).toBe(204);
+    const added = await request("POST", "/api/babies", {
+      token: session.token,
+      body: { name: "New Fourth" },
+    });
+    expect(added.status).toBe(201);
+    expect(added.body.baby.colorIndex).toBe(1);
   });
 
   it("edits a baby by id and returns 404 baby_not_found for unknown or foreign ids", async () => {

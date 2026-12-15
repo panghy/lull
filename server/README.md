@@ -14,8 +14,8 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
-| `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`). |
-| `POST /api/babies` | Adds a baby to the family (idempotent on optional client `id`; up to 8 atomically, `409 baby_limit`). `201` (or `200` on retry). |
+| `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`), plus `maxBabies` (`4`). |
+| `POST /api/babies` | Adds a baby to the family (idempotent on optional client `id`; up to 4 atomically, `409 baby_limit`). `201` (or `200` on retry). |
 | `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date, feeding types and `dreamFeed` preference (`404 baby_not_found`). |
 | `DELETE /api/babies/:id` | Hard-deletes a baby and cascades their data (keeps `llm_call` rows; idempotent `204`; refuses the last baby with `409 last_baby`). `204`. |
 | `GET /api/baby` | Returns `{ baby }` for `X-Lull-Baby` (or the family's oldest baby without the header). |
@@ -60,7 +60,7 @@ An error is `{ "error": { "code": "...", "message": "..." } }`:
 | 404 | `not_found` | No such event or question in this family (or for the selected baby). |
 | 404 | `baby_not_found` | `X-Lull-Baby` or `/api/babies/:id` names a baby that does not exist in this family (for example, removed on another phone). |
 | 409 | `app_update_required` | A baby-scoped write arrived without `X-Lull-Baby` while the family has 2 or more babies. |
-| 409 | `baby_limit` | `POST /api/babies` when the family already has 8 babies. |
+| 409 | `baby_limit` | `POST /api/babies` when the family already has 4 or more babies (`"A family can have up to 4 babies."`). |
 | 409 | `id_in_use` | `POST /api/babies` with a client `id` belonging to another family (or an event `id` already owned by another baby/family). |
 | 409 | `last_baby` | `DELETE /api/babies/:id` on the family's only remaining baby. |
 | 409 | `stale` | An edit is older than the stored event. The body also has the stored `event`. |
@@ -137,18 +137,18 @@ device that registers it last keeps it.
 
 ### Babies
 
-A family has **1 to 8 babies**, each with its own event log, profile facts, plan, planner state,
+A family has **1 to 4 babies** (existing families with more keep theirs but cannot add until below 4), each with its own event log, profile facts, plan, planner state,
 questions, chat thread and nudges.
 
-- `GET /api/babies` returns `{ "babies": [ … ] }` ordered by `createdAt ASC, id ASC`. Each baby carries a read-only `colorIndex` (`0`–`7`), assigned at creation as the lowest slot not used by the family's other babies and never changed afterwards so removing a baby does not shift the remaining babies' colours.
+- `GET /api/babies` returns `{ "babies": [ … ], "maxBabies": 4 }` ordered by `createdAt ASC, id ASC`. Each baby carries a read-only `colorIndex` (`0`–`3` for new babies; `0`–`7` preserved for existing families), assigned at creation as the lowest slot not used by the family's other babies and never changed afterwards so removing a baby does not shift the remaining babies' colours.
 - `POST /api/babies` accepts an optional client-generated `id` (UUID) plus any of `name`,
   `pronoun` (`"he"`, `"she"`, `"they"` or `null`), `birthDate` (`YYYY-MM-DD`), `dueDate`
   (`YYYY-MM-DD` or `null`), `feedingTypes` (`breast`, `formula`, `solids`) and `dreamFeed`
   (`"open"`, `"off"`, or `null`). Creating a new
   baby returns `201 { "baby": … }`. Retrying with the same `id` in the same family returns
   `200 { "baby": … }` with the stored baby unchanged without creating a duplicate (a foreign
-  `id` returns `409 id_in_use`). The 8-baby cap (`409 baby_limit`) is enforced atomically under
-  a family row lock.
+  `id` returns `409 id_in_use`). The 4-baby cap (`409 baby_limit`, `"A family can have up to 4 babies."`) is enforced atomically under
+  a family row lock; deleting a baby frees a slot.
 - `PATCH /api/babies/:id` takes at least one of the profile fields and returns `{ "baby": … }`
   (`404 baby_not_found` if unknown or in another family). A field that is not sent stays as it
   is. `GET /api/baby` returns `{ "baby": … }` and `PATCH /api/baby` updates the baby named by
