@@ -479,8 +479,9 @@ struct DebugView: View {
         List(model.calls) { c in
             VStack(alignment: .leading, spacing: 3) {
                 HStack { Text(c.purpose.capitalized).font(Theme.ui(15, weight: .semibold)); Spacer()
-                    Text(c.outcome).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
-                Text(c.model).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                    Text(DebugCallText.outcome(c)).font(Theme.ui(12)).foregroundStyle(c.outcome == "ok" ? Theme.textDim : Theme.sand) }
+                Text(DebugCallText.time(c.createdAt, now: model.store.now, calendar: model.store.calendar) + " · " + c.model).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                    .accessibilityIdentifier("debugCall.when")
                 Text([c.totalTokens.map { "\($0) tok" }, c.costUsd.map { String(format: "$%.4f", $0) }, c.latencyMs.map { "\($0) ms" }, c.tools.map { $0.joined(separator: ", ") }]
                     .compactMap { $0 }.joined(separator: " · ")).font(Theme.ui(12)).foregroundStyle(Theme.textDim)
             }.listRowBackground(Theme.card)
@@ -488,5 +489,28 @@ struct DebugView: View {
         .scrollContentBackground(.hidden).background(Backdrop())
         .navigationTitle("Debug").navigationBarTitleDisplayMode(.inline)
         .task { await model.loadCalls() }
+        .refreshable { await model.loadCalls() }
+    }
+}
+
+/// A debug row's words: when the call ran, and its outcome with a timeout's kind.
+enum DebugCallText {
+    /// "8:13 pm" today, "Yesterday 10:02 pm", else "Dec 12, 10:02 pm", in the phone's time zone (24-hour phones: "22:02").
+    static func time(_ d: Date, now: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent) -> String {
+        let clock = Fmt.clockAmPm(d, calendar: calendar)
+        if calendar.isDate(d, inSameDayAs: now) { return clock }
+        if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "Yesterday \(clock)" }
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
+        f.setLocalizedDateFormatFromTemplate("MMMd")
+        return "\(f.string(from: d)), \(clock)"
+    }
+
+    /// The outcome; a timeout says which: "timeout · idle" (no token for 20 s) or "timeout · total" (the turn's cap).
+    static func outcome(_ c: DebugCall) -> String {
+        guard c.outcome == "timeout" else { return c.outcome }
+        let notes = (c.validation ?? "").split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+        if notes.contains("idle_timeout") { return "timeout · idle" }
+        if notes.contains("total_timeout") { return "timeout · total" }
+        return c.outcome
     }
 }
