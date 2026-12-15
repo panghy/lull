@@ -69,19 +69,22 @@ import SwiftData
                                 requestNotifications: { true }, billing: billing)
         fillBaby(m)
         _ = await m.saveBaby()
-        XCTAssertTrue(await m.chooseManagedPlan(tier: .standard, cadence: .monthly))
+        let bought = await m.chooseManagedPlan(tier: .standard, cadence: .monthly)
+        XCTAssertTrue(bought)
         m.questionSet = QuestionDTO(id: MockAPIClient.onboardingSetID,
                                     items: [QuestionItem(id: "i1", text: "Wake time?", options: ["7am"])],
                                     askedAt: clockNow, expiresAt: clockNow.addingTimeInterval(3600))
         m.answerQuestion(option: "7am")
-        XCTAssertTrue(await m.submitAnswers())
+        let submitted = await m.submitAnswers()
+        XCTAssertTrue(submitted)
         XCTAssertEqual(m.step, .backfill)
         XCTAssertTrue(m.answersSent)
 
         // Back from backfill after answers were sent goes to baby (skipping planPicker), and Continue goes straight back to backfill.
         m.back()
         XCTAssertEqual(m.step, .baby)
-        XCTAssertTrue(await m.saveBaby())
+        let resaved = await m.saveBaby()
+        XCTAssertTrue(resaved)
         XCTAssertEqual(m.step, .backfill, "already-answered questions are never reopened")
     }
 
@@ -100,9 +103,11 @@ import SwiftData
         XCTAssertEqual(m.activeSteps, [.baby, .planPicker, .key, .model, .questions, .backfill, .plan, .notifications])
 
         m.keyText = "sk-or-v1-testkey123456"
-        XCTAssertTrue(await m.saveKey())
+        let keySaved = await m.saveKey()
+        XCTAssertTrue(keySaved)
         XCTAssertEqual(m.step, .model)
-        XCTAssertTrue(await m.saveModel())
+        let modelSaved = await m.saveModel()
+        XCTAssertTrue(modelSaved)
         XCTAssertEqual(m.step, .questions)
 
         m.back()
