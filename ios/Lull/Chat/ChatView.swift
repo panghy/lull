@@ -207,10 +207,7 @@ struct ChatView: View {
             // a paragraph at a time, each with its slice of the bubble; one message to VoiceOver (the whole reply) and to Copy
             // long-press a paragraph: Copy copies the whole reply (the menu works on that paragraph's slice, never the whole reply: a menu
             // on a reply thousands of points tall held the main thread for over 30 s)
-            ReplyBubble(text: m.text, copy: ChatParagraphs.spoken(m.text))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(ChatParagraphs.spoken(m.text))
-                .accessibilityAddTraits(.isStaticText)
+            ReplyMessage(text: m.text)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
         }
     }

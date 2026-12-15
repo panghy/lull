@@ -166,6 +166,7 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertTrue(final.label.hasPrefix("Paragraph 1:"), "read whole, from the first paragraph: \(final.label.prefix(40))")
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'Paragraph 12:'")).count, 1,
                        "one element for the whole reply")
+        // VoiceOver's Copy on the message: neither XCUITest nor a hosted view lists SwiftUI's custom actions without VoiceOver running, so it is checked by hand
         // a long-press on a paragraph in view (the reply is taller than the screen)
         el(app, "chatScroll").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7)).press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5), "Copy on the reply")

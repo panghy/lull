@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Lull
 
 /// A chat reply is drawn one Text per paragraph (split at blank lines), so no single text grows to thousands of points and only the last
@@ -43,4 +44,20 @@ import XCTest
         let end = ReplySlice.radii(first: false, last: true)
         XCTAssertEqual([end.topLeading, end.topTrailing, end.bottomLeading, end.bottomTrailing], [0, 0, 6, 20])
     }
+
+    /// A one-paragraph reply's bubble hugs its text; a reply of several paragraphs has slices that share the full width.
+    func testAShortReplyHugsItsTextAndALongOneSharesTheWidth() {
+        func width(_ text: String) -> CGFloat {
+            UIHostingController(rootView: ReplyBubble(text: text)).sizeThatFits(in: CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude)).width
+        }
+        XCTAssertLessThan(width("Okay."), 120, "hugs a short reply")
+        XCTAssertEqual(width("Okay.\n\nAnd a second paragraph."), 300, accuracy: 0.5, "the slices share the width")
+    }
+
+    /// Slices overlap by a pixel so no hairline shows between them: each but the last draws its fill a pixel past its bottom.
+    func testSlicesOverlapByAPixel() {
+        XCTAssertEqual(ReplySlice.overlap(last: false, scale: 3), 1.0 / 3, accuracy: 0.0001)
+        XCTAssertEqual(ReplySlice.overlap(last: true, scale: 3), 0)
+    }
+
 }

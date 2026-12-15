@@ -102,6 +102,19 @@ enum ChatParagraphs {
 /// A reply in its bubble, a slice per paragraph: each paragraph is a Text with its own share of the bubble's background and outline, so no
 /// single view or layer is thousands of points tall (on the SE at the accessibility sizes a 30-paragraph reply as one bubble, over 10,000 pt,
 /// was not drawn at all). The slices meet with no gap and no line between them.
+/// A saved reply: its bubble, and one message to VoiceOver (the whole reply, with Copy, as the long-press offers it on its paragraphs).
+struct ReplyMessage: View {
+    let text: String
+    var body: some View {
+        let whole = ChatParagraphs.spoken(text)
+        ReplyBubble(text: text, copy: whole)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(whole)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityAction(named: "Copy") { UIPasteboard.general.string = whole }
+    }
+}
+
 struct ReplyBubble: View {
     let text: String
     /// What Copy copies (the whole reply), on a long-press of any paragraph; nil: no menu (a reply still streaming).
@@ -110,7 +123,8 @@ struct ReplyBubble: View {
         let parts = ChatParagraphs.split(text)
         VStack(spacing: 0) {
             ForEach(parts) { p in
-                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1)
+                // one paragraph: the bubble hugs its text; several: the slices share the full width, one bubble
+                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1)
                 if let copy {
                     slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
                 } else {
@@ -126,7 +140,13 @@ struct ReplySlice: View {
     let text: String
     let first: Bool
     let last: Bool
+    /// Takes the full width (a reply of several paragraphs); else hugs the text.
+    var fill = true
+    @Environment(\.displayScale) private var scale
 
+    /// How far a slice's fill reaches past its bottom: a pixel into the next slice (which draws over it), so no hairline shows where
+    /// slice heights fall between pixels; none for the last.
+    static func overlap(last: Bool, scale: CGFloat) -> CGFloat { last ? 0 : 1 / max(scale, 1) }
     struct Radii { var topLeading: CGFloat; var topTrailing: CGFloat; var bottomLeading: CGFloat; var bottomTrailing: CGFloat }
     /// The bubble's corners (ChatView.bubble, Lull's side): the first slice has its top ones, the last its bottom ones.
     static func radii(first: Bool, last: Bool) -> Radii {
@@ -138,15 +158,18 @@ struct ReplySlice: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: r.topLeading, bottomLeadingRadius: r.bottomLeading,
                                            bottomTrailingRadius: r.bottomTrailing, topTrailingRadius: r.topTrailing, style: .continuous)
         Text(text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
             // 12 pt between paragraphs, 11 pt inside the bubble's top and bottom
             .padding(.horizontal, 14).padding(.top, first ? 11 : 6).padding(.bottom, last ? 11 : 6)
-            .background(shape.fill(Theme.card))
-            // the outline: an open edge (where the next slice joins) is drawn past the slice and clipped away
-            .overlay {
-                shape.strokeBorder(Theme.line, lineWidth: 1)
-                    .padding(.top, first ? 0 : -2).padding(.bottom, last ? 0 : -2)
+            .background(alignment: .top) {
+                shape.fill(Theme.card).padding(.bottom, -Self.overlap(last: last, scale: scale))
             }
-            .clipped()
+            // the outline: an open edge (where the next slice joins) is drawn past the slice and clipped away; only the outline is
+            // clipped, so the fill can reach a pixel into the next slice
+            .overlay {
+                Color.clear
+                    .overlay { shape.strokeBorder(Theme.line, lineWidth: 1).padding(.top, first ? 0 : -2).padding(.bottom, last ? 0 : -2) }
+                    .clipped()
+            }
     }
 }
