@@ -119,18 +119,13 @@ struct BabyToastView: View {
     let toast: BabySwitcher.Toast
     @Bindable var store: AppStore
     var onUndo: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        HStack(spacing: 10) {
+        // the same capsule as Home's header (UndoCapsule)
+        UndoCapsule(text: toast.text, textID: "babyToast", undoID: "babyToastUndo", mark: {
             if let b = store.babies.first(where: { $0.id == toast.to }) { BabyAvatar(baby: b, babies: store.babies, size: 24) }
-            Text(toast.text).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text).accessibilityIdentifier("babyToast")
-            Spacer()
-            Button("Undo", action: onUndo).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.accent)
-                .frame(minHeight: 44).accessibilityIdentifier("babyToastUndo")
-        }
-        .padding(.horizontal, 14).frame(minHeight: 50)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.cardHi)).overlay(RoundedRectangle(cornerRadius: 16).stroke(Theme.line))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
+        }, onUndo: onUndo)
+        .transition(.undoCapsule(reduceMotion: reduceMotion))
     }
 }
 
