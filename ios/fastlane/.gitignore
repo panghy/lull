@@ -1,0 +1,13 @@
+# Fastlane generated outputs
+report.xml
+Preview.html
+test_output/
+screenshots/**/*.html
+
+# Never commit local API keys or personal reviewer contact details
+*.p8
+*.pem
+api_key*.json
+metadata/review_information/phone_number.txt
+metadata/review_information/demo_user.txt
+metadata/review_information/demo_password.txt

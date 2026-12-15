@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Tests for check-fastlane.sh. Run: scripts/check-fastlane.test.sh
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+
+seed_valid() {
+  local root="$1"
+  mkdir -p "$root/fastlane/metadata/en-US" "$root/fastlane/metadata/review_information"
+  cat >"$root/Gemfile" <<'EOF'
+source "https://rubygems.org"
+gem "fastlane", "~> 2.228"
+EOF
+  cat >"$root/fastlane/Appfile" <<'EOF'
+app_identifier("baby.lull.app")
+team_id("6947A73B2N")
+EOF
+  cat >"$root/fastlane/Deliverfile" <<'EOF'
+app_identifier("baby.lull.app")
+submit_for_review(false)
+EOF
+  cat >"$root/fastlane/Fastfile" <<'EOF'
+default_platform(:ios)
+platform :ios do
+  lane :validate do
+    UI.message("ok")
+  end
+end
+EOF
+  printf '2026 Clement Pang\n' >"$root/fastlane/metadata/copyright.txt"
+  printf 'LIFESTYLE\n' >"$root/fastlane/metadata/primary_category.txt"
+  printf 'UTILITIES\n' >"$root/fastlane/metadata/secondary_category.txt"
+  printf 'Lull: Nap Planner\n' >"$root/fastlane/metadata/en-US/name.txt"
+  printf 'Restful nights & calm days\n' >"$root/fastlane/metadata/en-US/subtitle.txt"
+  printf 'baby,sleep,nap,tracker\n' >"$root/fastlane/metadata/en-US/keywords.txt"
+  printf 'Calm baby sleep tracker.\n' >"$root/fastlane/metadata/en-US/promotional_text.txt"
+  printf 'Full description of Lull.\n' >"$root/fastlane/metadata/en-US/description.txt"
+  printf 'Initial release.\n' >"$root/fastlane/metadata/en-US/release_notes.txt"
+  printf 'https://lull.family\n' >"$root/fastlane/metadata/en-US/marketing_url.txt"
+  printf 'https://lull.family/support\n' >"$root/fastlane/metadata/en-US/support_url.txt"
+  printf 'https://lull.family/privacy\n' >"$root/fastlane/metadata/en-US/privacy_url.txt"
+  printf 'Clement\n' >"$root/fastlane/metadata/review_information/first_name.txt"
+  printf 'Pang\n' >"$root/fastlane/metadata/review_information/last_name.txt"
+  printf 'hello@lull.family\n' >"$root/fastlane/metadata/review_information/email_address.txt"
+  printf 'Sign in with Apple to test.\n' >"$root/fastlane/metadata/review_information/notes.txt"
+}
+
+# 1. Valid fixture passes
+seed_valid "$tmp/valid"
+out="$("$here/check-fastlane.sh" "$tmp/valid")" || fail "valid fixture must pass"
+[[ "$out" == *"fastlane check passed"* ]] || fail "unexpected pass output: $out"
+
+# 2. Subtitle over 30 chars fails
+seed_valid "$tmp/long-subtitle"
+printf 'This subtitle has 31 characters\n' >"$tmp/long-subtitle/fastlane/metadata/en-US/subtitle.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/long-subtitle" 2>&1)"; then
+  fail "31-char subtitle must fail"
+fi
+[[ "$err" == *"subtitle.txt"* ]] || fail "must name subtitle.txt, got: $err"
+
+# 3. Subtitle containing standalone "AI" fails
+seed_valid "$tmp/ai-subtitle"
+printf 'Calm AI baby sleep planner\n' >"$tmp/ai-subtitle/fastlane/metadata/en-US/subtitle.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/ai-subtitle" 2>&1)"; then
+  fail "subtitle with AI must fail"
+fi
+[[ "$err" == *"subtitle.txt"* ]] || fail "must name subtitle.txt for AI guard, got: $err"
+
+# 4. Keywords over 100 chars fails
+seed_valid "$tmp/long-keywords"
+printf '%0101d\n' 0 | tr '0' 'a' >"$tmp/long-keywords/fastlane/metadata/en-US/keywords.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/long-keywords" 2>&1)"; then
+  fail "101-char keywords must fail"
+fi
+[[ "$err" == *"keywords.txt"* ]] || fail "must name keywords.txt, got: $err"
+
+# 5. Promotional text over 170 chars fails
+seed_valid "$tmp/long-promo"
+printf '%0171d\n' 0 | tr '0' 'a' >"$tmp/long-promo/fastlane/metadata/en-US/promotional_text.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/long-promo" 2>&1)"; then
+  fail "171-char promotional_text must fail"
+fi
+[[ "$err" == *"promotional_text.txt"* ]] || fail "must name promotional_text.txt, got: $err"
+
+# 6. Committed phone_number.txt fails
+seed_valid "$tmp/phone-pii"
+printf '+15551234567\n' >"$tmp/phone-pii/fastlane/metadata/review_information/phone_number.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/phone-pii" 2>&1)"; then
+  fail "committed phone_number.txt must fail"
+fi
+[[ "$err" == *"phone_number.txt"* ]] || fail "must name phone_number.txt, got: $err"
+
+# 7. Committed OpenRouter key fails
+seed_valid "$tmp/leaked-key"
+printf 'Use key sk-or-v1-deadbeef1234567890 for testing.\n' >"$tmp/leaked-key/fastlane/metadata/review_information/notes.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/leaked-key" 2>&1)"; then
+  fail "committed OpenRouter key must fail"
+fi
+[[ "$err" == *"secret"* ]] || fail "must report secret hygiene failure, got: $err"
+
+# 8. Committed .p8 key file fails
+seed_valid "$tmp/leaked-p8"
+printf 'fake\n' >"$tmp/leaked-p8/fastlane/AuthKey_ABC123.p8"
+if err="$("$here/check-fastlane.sh" "$tmp/leaked-p8" 2>&1)"; then
+  fail "committed .p8 key must fail"
+fi
+[[ "$err" == *".p8"* ]] || fail "must report .p8 file, got: $err"
+
+# 9. Medical category fails
+seed_valid "$tmp/medical-cat"
+printf 'MEDICAL\n' >"$tmp/medical-cat/fastlane/metadata/primary_category.txt"
+if err="$("$here/check-fastlane.sh" "$tmp/medical-cat" 2>&1)"; then
+  fail "MEDICAL category must fail"
+fi
+[[ "$err" == *"primary_category.txt"* ]] || fail "must name primary_category.txt, got: $err"
+
+# 10. Invalid Ruby syntax fails when ruby is available
+tests=9
+if command -v ruby >/dev/null 2>&1; then
+  tests=10
+  seed_valid "$tmp/bad-ruby"
+  printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
+  if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then
+    fail "invalid Ruby syntax must fail"
+  fi
+  [[ "$err" == *"Fastfile"* ]] || fail "must name Fastfile on syntax error, got: $err"
+fi
+
+echo "check-fastlane: $tests tests passed"

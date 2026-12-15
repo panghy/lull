@@ -1,0 +1,34 @@
+A calm baby sleep plan that adapts with your real day—not a rigid schedule.
+
+Lull logs naps, nights, feeds, diapers, and cues in under 10 seconds with one hand in dim light, syncs across your whole family in real time, and keeps a flexible AI plan for the rest of the day as things actually happen.
+
+CALM, AT-A-GLANCE HOME
+• Live day ring shows elapsed awake or sleep time, soft put-down and wake windows, and what is coming up next—without overwhelming tables or false precision.
+• Built for 3 a.m.: dark-first design, large tap targets, effortless back-dating across midnight, and free edits anytime.
+• Stir guidance right when you need it, plus timely reminders when a nap window opens or a nap runs long.
+
+ADAPTIVE AI PLANNING & ASK LULL CHAT
+• Your baby's day isn't a spreadsheet. Log a short nap, an early wake, a yawn, or a bottle and Lull adjusts the rest of the day's plan and explains why in one calm sentence.
+• Ask Lull in plain language ("He's teething and fought his second nap—should bedtime move earlier?") and push back anytime. Lull adapts to your family's preferences.
+• On Standard and Pro plans, Lull automatically selects and continuously upgrades the underlying AI models—zero setup required.
+
+BUILT FOR THE WHOLE FAMILY
+• Invite up to 6 caregivers (partners, grandparents, nannies) with a quick QR code. Everyone shares one family subscription and sees live updates and who logged each entry.
+• Works across iPhone and iPad.
+
+FREE MANUAL LOGGING FOREVER
+• Download free and use manual sleep, feeding, diaper, and note logging, full history, Today timeline, and caregiver sync at no cost—even if you never subscribe or later pause an AI plan.
+
+SUBSCRIPTION OPTIONS (ONE PLAN COVERS UP TO 6 CAREGIVERS)
+• Standard — $12.99/month or $119.99/year (7-day free trial for eligible new subscribers): Fast, reliable everyday AI planning, proactive nudges, and Ask Lull chat.
+• Pro — $24.99/month or $239.99/year: Deeper AI reasoning for tough nights, nap transitions, and detailed Ask Lull conversations.
+• BYOK (Bring Your Own Key) — $1.99/month or $19.99/year (7-day free trial for eligible new subscribers): Cloud sync, smart nudges, and full Lull features powered by your own OpenRouter API key and model choice.
+
+Payment is charged to your Apple Account at confirmation of purchase (or at the end of a free trial, if eligible). Subscriptions renew automatically unless canceled at least 24 hours before the end of the current billing period. Manage or cancel anytime in iOS Settings > Apple Account > Subscriptions. Any unused portion of a free trial is forfeited when you purchase a subscription.
+
+NOT MEDICAL ADVICE
+Lull is a parenting sleep-tracking and planning tool, not medical advice. It never recommends medications or dosages and cannot diagnose or treat any condition. Always follow safe-sleep guidelines and consult your pediatrician for medical concerns.
+
+Privacy Policy: https://lull.family/privacy
+Terms of Use: https://lull.family/terms
+Support: https://lull.family/support

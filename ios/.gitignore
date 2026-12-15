@@ -3,3 +3,5 @@ Local.xcconfig
 build/
 DerivedData/
 *.xcuserstate
+.bundle/
+vendor/bundle/

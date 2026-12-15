@@ -1,0 +1,81 @@
+# Fastlane for Lull (iOS)
+
+Version-controlled App Store metadata, screenshots, TestFlight uploads, and App Store releases for `baby.lull.app` (Apple ID `6844405353`, Team `6947A73B2N`).
+
+## Prerequisites
+
+- macOS with Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
+- Ruby 3.x + Bundler (`cd ios && bundle install`)
+- An **App Store Connect API Key** (never commit keys, `.env` files, personal phone numbers, or OpenRouter keys)
+
+## 1. Create an App Store Connect API Key
+
+1. Open [App Store Connect](https://appstoreconnect.apple.com) → **Users and Access** → **Integrations** → **App Store Connect API** → **Team Keys**.
+2. Click **Generate API Key**, name it e.g. `Lull Fastlane`, and assign the **App Manager** role.
+3. Download the `.p8` file once (`AuthKey_<KEY_ID>.p8`) and store it outside the repository (for example `~/.appstoreconnect/AuthKey_<KEY_ID>.p8`, `chmod 600`).
+4. Note the **Key ID** and **Issuer ID** from the top of the page.
+
+## 2. Configure Local Environment Variables
+
+Export the credentials in your shell (or a gitignored `ios/.env.local` sourced before running Fastlane):
+
+```bash
+export ASC_KEY_ID="YOUR_KEY_ID"
+export ASC_ISSUER_ID="YOUR_ISSUER_UUID"
+
+# Choose ONE of the following:
+export ASC_KEY_FILEPATH="$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8"
+# OR for CI / headless runners (base64-encoded .p8 content):
+# export ASC_KEY_CONTENT="$(base64 < "$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8" | tr -d '\n')"
+```
+
+### Optional Environment Variables
+
+| Variable | Purpose |
+|---|---|
+| `APP_REVIEW_PHONE` | Reviewer contact phone number (injected at runtime; never committed in git). |
+| `APP_REVIEW_NOTES_BYOK_KEY` | Optional capped OpenRouter test key appended to App Review notes at upload time (never committed). |
+| `APP_REVIEW_FIRST_NAME` / `LAST_NAME` / `EMAIL` | Override defaults from `metadata/review_information/`. |
+| `TESTFLIGHT_GROUPS` | Comma-separated TestFlight groups for `beta` (default: `Family`). |
+| `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta`. |
+| `FASTLANE_TEST_DESTINATION` | Simulator destination for unit tests & screenshots (default: `platform=iOS Simulator,name=iPhone 17 Pro`). |
+| `FASTLANE_DELIVER_FORCE` | Set to `false` to inspect the HTML metadata preview before uploading (default: `true`). |
+
+## 3. Lanes
+
+Run all commands from `ios/`:
+
+```bash
+# Validate metadata character limits, public-repo secret hygiene, and Ruby syntax (no Apple auth needed)
+bundle exec fastlane ios validate
+
+# Push version-controlled metadata (+ screenshots if present under fastlane/screenshots/) to ASC
+bundle exec fastlane ios metadata
+
+# Pull latest metadata down from App Store Connect (automatically scrubs review_information/phone_number.txt)
+bundle exec fastlane ios metadata_pull
+# Optional: also pull screenshots
+bundle exec fastlane ios metadata_pull screenshots:true
+
+# Build Release IPA (runs xcodegen, LullTests, and pre-upload IPA verification) and upload to TestFlight
+bundle exec fastlane ios beta
+# Optional flags:
+# bundle exec fastlane ios beta changelog:"Sandbox billing test" groups:"Family"
+# bundle exec fastlane ios beta skip_tests:true wait_processing:false
+
+# Build Release IPA + upload binary, metadata, and screenshots to App Store Connect
+# submit_for_review defaults to false so submission is always explicit
+bundle exec fastlane ios release
+# To also submit for App Review explicitly:
+# bundle exec fastlane ios release submit_for_review:true
+
+# Capture XCUITest screenshots into ios/build/fastlane/screenshots.xcresult
+bundle exec fastlane ios screenshots
+```
+
+## How This Integrates with `ios/project.yml`
+
+- **XcodeGen:** Build lanes run `xcodegen generate` automatically (`Lull.xcodeproj` stays gitignored).
+- **Build numbers:** `ios/project.yml` runs a pre-signing `Set build number` script on `Release` builds that sets `CFBundleVersion` to UTC `yymmddHHMM`, so every archive gets a unique, rising build number without editing tracked files.
+- **Pre-upload IPA checks:** Before uploading to TestFlight or App Store Connect, `Fastfile` inspects the signed `.ipa` to verify `PrivacyInfo.xcprivacy` passes `plutil -lint`, local `Products.storekit` is **not** bundled, and signed entitlements include `aps-environment = production` and `com.apple.developer.usernotifications.time-sensitive = true`.
+- **Subscriptions & Privacy Labels:** Subscription SKUs (`Lull Family Plans`) and App Privacy Nutrition Labels are managed in App Store Connect and documented in `ios/APP_STORE_REVIEW_NOTES.md`.

@@ -1,0 +1,29 @@
+Thank you for reviewing Lull!
+
+SIGN IN & TESTING OVERVIEW
+Lull uses Sign in with Apple. No pre-created demo credentials are required—you can sign in with any Apple Account or Sandbox Apple Account and immediately test all flows:
+
+1. Free Manual Logging (No Purchase Required):
+   - After Sign in with Apple and entering a baby profile, tap "Continue free (manual logging)" on the Plan screen.
+   - You can log sleeps, feeds, diapers, stirs, and notes, view History and Today timeline, edit/back-date entries, and add a second baby with no purchase required.
+
+2. Managed AI Subscriptions (Standard & Pro — StoreKit 2 Sandbox):
+   - From Onboarding or Settings > Subscription, choose Standard ($12.99/mo or $119.99/yr, 7-day free trial) or Pro ($24.99/mo or $239.99/yr).
+   - Completing purchase in Sandbox verifies both signedTransactionInfo and signedRenewalInfo on our server (https://lull.family/api/billing/sync), activates AI planning and Ask Lull chat immediately, and requires zero external API keys.
+   - Restore Purchases and Manage Subscription are available on the Plan screen and in Settings > Subscription.
+
+3. BYOK Subscription Tier (Guideline 3.1.1 Clarification):
+   - Lull also offers an optional BYOK (Bring Your Own Key) subscription tier ($1.99/mo or $19.99/yr, 7-day free trial) inside the SAME Apple App Store Subscription Group.
+   - BYOK is NOT an alternative payment mechanism or bypass: access to Lull's cloud sync, push nudges, and AI planner features still requires an active Apple In-App Purchase subscription. BYOK simply allows developers and advanced users who already have an OpenRouter API key to supply their own inference credentials and pick their own model.
+   - There are no external links to purchase credits, sign up for external billing, or bypass Apple IAP anywhere in the app.
+
+4. Family Sharing (Up to 6 Caregivers Included):
+   - Apple Family Sharing is intentionally disabled on our SKUs because a single Lull subscription already covers the subscriber's whole Lull family (up to 6 caregivers) via Settings > Caregivers QR invite.
+
+5. Non-Medical Positioning (Guideline 1.4.1):
+   - Lull is a consumer baby sleep-tracking and schedule-planning utility, not a medical device or clinical service. It never recommends medications or dosages, enforces safe-sleep guidelines, directs parents to consult a pediatrician on medical red flags, and displays a clear non-medical disclaimer during onboarding, in Settings, and in our Terms of Use.
+
+6. Account Deletion (Guideline 5.1.1(v)):
+   - Full in-app account deletion (including Sign in with Apple token revocation) is available under Settings > Account > Delete account.
+
+Contact: hello@lull.family

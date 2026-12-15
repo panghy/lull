@@ -60,10 +60,12 @@ jobs:
       - run: pnpm build
 
   shared:
-    name: shared (schemas parse)
+    name: shared (schemas & fastlane)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/check-schemas.test.sh
       - run: scripts/check-schemas.sh
+      - run: scripts/check-fastlane.test.sh
+      - run: REQUIRE_RUBY=1 scripts/check-fastlane.sh

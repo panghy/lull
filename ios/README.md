@@ -32,6 +32,20 @@ xcodebuild test -scheme Lull -destination 'platform=iOS Simulator,name=iPhone 17
 `ServerContractTests` holds the contract with the real server (README examples, the wire through a stubbed `URLSession`,
 sync paging, push results, delete clocks, the routes the server does not have yet). `AppleSignInTests` covers the nonce.
 
+## Upload to TestFlight & App Store (Fastlane)
+
+App Store metadata, TestFlight uploads, and App Store releases are version-controlled under [`fastlane/`](fastlane/README.md). From `ios/`:
+
+```bash
+bundle install
+bundle exec fastlane ios validate       # check metadata limits, secret hygiene, and Ruby syntax
+bundle exec fastlane ios metadata       # sync App Store Connect metadata (+ screenshots when present)
+bundle exec fastlane ios beta           # run LullTests, archive, verify IPA, upload to TestFlight
+bundle exec fastlane ios release        # upload binary + metadata to App Store Connect (no auto-submit)
+```
+
+See [`fastlane/README.md`](fastlane/README.md) for App Store Connect API Key setup and optional environment variables.
+
 ## Upload to TestFlight (Xcode Organizer)
 
 Prerequisites: Xcode 26 or later, XcodeGen (`brew install xcodegen`), and the developer account signed in to Xcode.

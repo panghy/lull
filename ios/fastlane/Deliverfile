@@ -1,0 +1,24 @@
+app_identifier("baby.lull.app")
+metadata_path("./fastlane/metadata")
+screenshots_path("./fastlane/screenshots")
+
+# Always keep App Store submission and release explicit
+submit_for_review(false)
+automatic_release(false)
+
+# Skip interactive HTML confirmation by default (override with FASTLANE_DELIVER_FORCE=false)
+force(ENV.fetch("FASTLANE_DELIVER_FORCE", "true") == "true")
+
+# Precheck does not support App Store Connect API key authentication
+run_precheck_before_submit(false)
+precheck_include_in_app_purchases(false)
+
+# Avoid overwriting ASC screenshots unless explicitly requested with files present
+overwrite_screenshots(false)
+
+# Matches ITSAppUsesNonExemptEncryption=false (project.yml) & NSPrivacyTracking=false (PrivacyInfo.xcprivacy)
+submission_information({
+  add_id_info_uses_idfa: false,
+  export_compliance_uses_encryption: false,
+  export_compliance_encryption_updated: false
+})
