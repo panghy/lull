@@ -7,10 +7,11 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 import { findFamily } from "./account";
+import { requireOwner, type Session } from "./auth/session";
 import type { Db } from "./db/client";
 import { family, type ReasoningLevel } from "./db/schema";
 import { getDeps } from "./deps";
-import { HttpError } from "./http";
+import { HttpError, unauthorized } from "./http";
 import { todayCostUsd } from "./llm/calls";
 import {
   defaultModel,
@@ -123,10 +124,12 @@ export async function settingsJson(
 
 export async function patchSettings(
   db: Db,
-  familyId: string,
+  session: Session,
   patch: z.output<typeof settingsPatchSchema>,
   now: Date,
 ) {
+  await requireOwner(db, session);
+  const { familyId } = session;
   // The model the family already has may be sent again (onboarding sends the model and the
   // reasoning level together), also when OpenRouter has dropped it or it has no tools.
   const chosen = (await findFamily(db, familyId)).model;
@@ -156,13 +159,24 @@ export async function patchSettings(
     ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
   };
   if (Object.keys(changes).length > 0) {
-    await db.update(family).set(changes).where(eq(family.id, familyId));
+    await db.transaction(async (tx) => {
+      const [fam] = await tx
+        .select({ id: family.id })
+        .from(family)
+        .where(eq(family.id, familyId))
+        .for("no key update");
+      if (!fam) throw unauthorized();
+      await requireOwner(tx, session);
+      await tx.update(family).set(changes).where(eq(family.id, familyId));
+    });
   }
   return settingsJson(db, familyId, now);
 }
 
-/** Checks a key with OpenRouter, then stores it sealed. Nothing is stored for a refused key. */
-export async function saveKey(db: Db, familyId: string, rawKey: string, now: Date) {
+/** Checks a key with OpenRouter, then stores it sealed (owner only). Nothing is stored for a refused key. */
+export async function saveKey(db: Db, session: Session, rawKey: string, now: Date) {
+  await requireOwner(db, session);
+  const { familyId } = session;
   const key = rawKey.trim();
   if (key.length < 20 || key.length > 300 || /\s/.test(key) || !isStorableText(key)) {
     throw new HttpError(400, "invalid_key", "That does not look like an OpenRouter key.");
@@ -192,10 +206,18 @@ export async function saveKey(db: Db, familyId: string, rawKey: string, now: Dat
     );
   }
 
-  await findFamily(db, familyId);
-  await db
-    .update(family)
-    .set({ openrouterKeyEncrypted: secrets.encrypt(key, keyContext(familyId)) })
-    .where(eq(family.id, familyId));
+  await db.transaction(async (tx) => {
+    const [fam] = await tx
+      .select({ id: family.id })
+      .from(family)
+      .where(eq(family.id, familyId))
+      .for("no key update");
+    if (!fam) throw unauthorized();
+    await requireOwner(tx, session);
+    await tx
+      .update(family)
+      .set({ openrouterKeyEncrypted: secrets.encrypt(key, keyContext(familyId)) })
+      .where(eq(family.id, familyId));
+  });
   return settingsJson(db, familyId, now, { creditLeftUsd });
 }

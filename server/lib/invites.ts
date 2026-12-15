@@ -31,7 +31,7 @@ import {
   question,
 } from "./db/schema";
 import { parseEventId } from "./events/validation";
-import { badRequest, HttpError, notFound, unauthorized } from "./http";
+import { badRequest, HttpError, notFound, ownerRequired, unauthorized } from "./http";
 import { scheduleSyncPush } from "./push/sync";
 import type { QStashClient } from "./qstash";
 
@@ -87,10 +87,6 @@ function familyFull(): HttpError {
     "family_full",
     `This family already has the maximum of ${MAX_MEMBERS_PER_FAMILY} caregivers.`,
   );
-}
-
-function ownerRequired(): HttpError {
-  return new HttpError(403, "owner_required", "Only a family owner can do this.");
 }
 
 function ownerMustTransfer(): HttpError {

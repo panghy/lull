@@ -15,9 +15,9 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
 | `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`), plus `maxBabies` (`4`). |
-| `POST /api/babies` | Adds a baby to the family (idempotent on optional client `id`; up to 4 atomically, `409 baby_limit`). `201` (or `200` on retry). |
+| `POST /api/babies` | Owner only (`403 owner_required`). Adds a baby to the family (idempotent on optional client `id`; up to 4 atomically, `409 baby_limit`). `201` (or `200` on retry). |
 | `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date, feeding types and `dreamFeed` preference (`404 baby_not_found`). Changing `dreamFeed` (`"open"` ↔ `"off"`/`null`) schedules a re-plan and returns `replanAt`. |
-| `DELETE /api/babies/:id` | Hard-deletes a baby and cascades their data (keeps `llm_call` rows; idempotent `204`; refuses the last baby with `409 last_baby`). `204`. |
+| `DELETE /api/babies/:id` | Owner only (`403 owner_required`). Hard-deletes a baby and cascades their data (keeps `llm_call` rows; idempotent `204` for unknown/foreign UUIDs; refuses the last baby with `409 last_baby`). `204`. |
 | `GET /api/baby` | Returns `{ baby }` for `X-Lull-Baby` (or the family's oldest baby without the header). |
 | `PATCH /api/baby` | Alias for `PATCH /api/babies/:id` targeting `X-Lull-Baby` (or the family's oldest baby at 1 baby; `409 app_update_required` without the header at 2+ babies). |
 | `POST /api/events` | Pushes events. Safe to repeat. |
@@ -40,9 +40,9 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
 | `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
 | `GET /api/settings` | Key (masked), credit left, model (and whether OpenRouter still lists it), reasoning level, tool support, today's cost, shortlist. |
-| `PATCH /api/settings` | Changes the model or the reasoning level. |
+| `PATCH /api/settings` | Owner only (`403 owner_required`). Changes the model or the reasoning level. |
 | `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
-| `PUT /api/settings/key` | Checks an OpenRouter key and stores it encrypted. |
+| `PUT /api/settings/key` | Owner only (`403 owner_required`). Checks an OpenRouter key and stores it encrypted. |
 | `GET /api/debug/calls` | The last 50 model calls. |
 | `GET /.well-known/apple-app-site-association` | Not an API route. Apple App Site Association JSON (`webcredentials` + `applinks` scoped to `/openrouter/callback` for `6947A73B2N.baby.lull.app`, overridable via `APPLE_APP_ID`), also served at `/apple-app-site-association`. Enables `ASWebAuthenticationSession.Callback.https(host: "lull.family", path: "/openrouter/callback")`. |
 | `GET /openrouter/callback` | Not an API route. Callback page for OpenRouter's OAuth PKCE `callback_url`. iOS intercepts the HTTPS URL inside `ASWebAuthenticationSession` via Associated Domains before this route is reached. If it is reached anyway, it serves a static non-cached HTML page that never redirects and never reflects query parameters. |
@@ -158,14 +158,14 @@ questions, chat thread and nudges.
   `replanAt` so the app shows the planning light. `GET /api/baby` returns `{ "baby": … }` and
   `PATCH /api/baby` updates the baby named by `X-Lull-Baby` (or the oldest baby while the family
   has 1 baby) with the same `dreamFeed` re-plan behavior.
-- `DELETE /api/babies/:id` answers `204` and cannot be undone: it cancels any pending QStash
-  nudges for that baby and deletes the baby row, cascading its `event`, `profile_fact`, `plan`,
-  `planner_state`, `question`, `chat_message` and `nudge` rows. `llm_call` rows are **kept**
-  (they hold no message content, and keeping them keeps family cost and `/api/debug/calls`
-  accurate). Deleting the family's last remaining baby is refused with `409 last_baby`.
-  Deleting an already-deleted baby is idempotent and returns `204`; another family's baby id
-  returns `404 baby_not_found` without deleting it (`400 invalid_request` if `:id` is not a
-  UUID).
+- `DELETE /api/babies/:id` (owner only, `403 owner_required`) answers `204` and cannot be undone:
+  it cancels any pending QStash nudges for that baby and deletes the baby row, cascading its
+  `event`, `profile_fact`, `plan`, `planner_state`, `question`, `chat_message` and `nudge` rows.
+  `llm_call` rows are **kept** (they hold no message content, and keeping them keeps family cost
+  and `/api/debug/calls` accurate). Deleting the family's last remaining baby is refused with
+  `409 last_baby`. Deleting an already-deleted, unknown, or other-family baby UUID is idempotent
+  and returns `204` without touching foreign rows or disclosing cross-family existence
+  (`400 invalid_request` if `:id` is not a UUID).
 - Adding, editing or removing a baby sends a family-level silent sync push (`babiesChanged: true`)
   so the family's other phones refresh `GET /api/babies` and notice removals.
 

@@ -2,10 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { and, eq, lt } from "drizzle-orm";
 
-import type { Db } from "../db/client";
-import { device, member } from "../db/schema";
+import type { Db, Tx } from "../db/client";
+import { device, member, type MemberRole } from "../db/schema";
 import { getDeps } from "../deps";
-import { route, unauthorized } from "../http";
+import { ownerRequired, route, unauthorized } from "../http";
 
 /**
  * Device tokens are opaque: a prefix and 32 random bytes. The server stores only the
@@ -24,6 +24,7 @@ export interface Session {
   deviceId: string;
   memberId: string;
   familyId: string;
+  role: MemberRole;
   /** Value of `X-Lull-Device`, when present (registered device id or APNs push token). */
   deviceHeader?: string;
   /** Value of `X-Lull-Baby`, when present (target baby UUID). */
@@ -51,6 +52,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
       deviceId: device.id,
       memberId: member.id,
       familyId: member.familyId,
+      role: member.role,
       lastSeenAt: device.lastSeenAt,
     })
     .from(device)
@@ -76,9 +78,21 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     deviceId: row.deviceId,
     memberId: row.memberId,
     familyId: row.familyId,
+    role: row.role,
     ...(deviceHeader ? { deviceHeader } : {}),
     ...(babyHeader ? { babyHeader } : {}),
   };
+}
+
+/** Verifies the signed-in caller still belongs to the family and holds the `owner` role. */
+export async function requireOwner(db: Db | Tx, session: Session): Promise<void> {
+  const [caller] = await db
+    .select({ id: member.id, role: member.role })
+    .from(member)
+    .where(and(eq(member.id, session.memberId), eq(member.familyId, session.familyId)))
+    .limit(1);
+  if (!caller) throw unauthorized();
+  if (caller.role !== "owner") throw ownerRequired();
 }
 
 export interface AuthedContext {

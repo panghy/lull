@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { newDeviceToken, type Session } from "./auth/session";
+import { newDeviceToken, requireOwner, type Session } from "./auth/session";
 import type { Db, Tx } from "./db/client";
 import {
   baby,
@@ -464,6 +464,7 @@ export async function createBaby(
       .where(eq(family.id, session.familyId))
       .for("no key update");
     if (!owner) throw unauthorized();
+    await requireOwner(tx, session);
 
     if (fields.id) {
       const [existingById] = await tx
@@ -577,9 +578,10 @@ export async function updateBaby(
 
 /**
  * Hard-deletes a baby and cascades their data (events, profile facts, plans, planner state,
- * questions, chat, nudges), while keeping family-wide `llm_call` rows. Refuses deleting the
- * family's last remaining baby (`409 last_baby`). Idempotent: deleting an already-deleted or
- * unknown UUID returns without error.
+ * questions, chat, nudges), while keeping family-wide `llm_call` rows (owner only). Refuses
+ * deleting the family's last remaining baby (`409 last_baby`). Idempotent: deleting an
+ * already-deleted, unknown, or other-family UUID returns without error and without disclosing
+ * cross-family existence.
  */
 export async function deleteBabyById(
   db: Db,
@@ -597,18 +599,13 @@ export async function deleteBabyById(
       .where(eq(family.id, session.familyId))
       .for("no key update");
     if (!owner) throw unauthorized();
+    await requireOwner(tx, session);
 
     const babies = await tx
       .select({ id: baby.id })
       .from(baby)
       .where(eq(baby.familyId, session.familyId));
     if (!babies.some((row) => row.id === id)) {
-      const [foreign] = await tx
-        .select({ id: baby.id })
-        .from(baby)
-        .where(eq(baby.id, id))
-        .limit(1);
-      if (foreign) throw babyNotFound();
       return { deleted: false, qstashIds: [] as string[] };
     }
     if (babies.length <= 1) {

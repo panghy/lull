@@ -1,7 +1,7 @@
 import { babyPatchSchema, deleteBabyById, updateBabyById } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { getDeps } from "@/lib/deps";
-import { json, parse, readJson } from "@/lib/http";
+import { json, noContent, parse, readJson } from "@/lib/http";
 import { syncNudges } from "@/lib/nudges/sync";
 import { scheduleProfileReplan } from "@/lib/planner";
 import { dropDreamFeedFromPlan } from "@/lib/planner/settle";
@@ -55,9 +55,9 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
 });
 
 /**
- * Hard-deletes a baby and cascades their data (keeping family-wide `llm_call` rows). Refuses
- * deleting the family's last baby (`409 last_baby`). Idempotent: deleting an already-deleted
- * baby returns `204`.
+ * Hard-deletes a baby and cascades their data (keeping family-wide `llm_call` rows, owner only).
+ * Refuses deleting the family's last baby (`409 last_baby`). Idempotent: deleting an
+ * already-deleted, unknown, or foreign baby UUID returns `204` without touching other families.
  */
 export const DELETE = authedRoute<Params>(async (_request, { db, session }, params) => {
   const { deleted, id } = await deleteBabyById(db, session, params.id, getDeps().qstash);
@@ -69,5 +69,5 @@ export const DELETE = authedRoute<Params>(async (_request, { db, session }, para
       babiesChanged: true,
     });
   }
-  return new Response(null, { status: 204 });
+  return noContent();
 });
