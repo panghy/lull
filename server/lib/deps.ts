@@ -1,6 +1,7 @@
 import { getDefaultAppleVerifier, type AppleVerifier } from "./auth/apple";
 import { getDefaultAppleTokenClient, type AppleTokenClient } from "./auth/apple-tokens";
 import { getDefaultStoreKitVerifier, type StoreKitVerifier } from "./billing/apple-verifier";
+import { getDefaultManagedConfig, type ManagedConfig } from "./billing/routing";
 import { getDefaultSecretBox, type SecretBox } from "./crypto";
 import { getDb, type Db } from "./db/client";
 import { deferAfterResponse, type Defer } from "./defer";
@@ -32,6 +33,8 @@ export interface Deps {
   openrouter: OpenRouterClient;
   /** StoreKit 2 & ASSN v2 JWS verifier (`@apple/app-store-server-library`). */
   storeKit: StoreKitVerifier;
+  /** Managed tier OpenRouter key, model slot IDs, and fair-use thresholds (from env). */
+  managedConfig: ManagedConfig;
   /** Runs a task after the answer is sent, not before `delayMs` have passed. */
   defer: Defer;
   now: () => Date;
@@ -65,6 +68,9 @@ const production: Deps = {
   get storeKit() {
     return getDefaultStoreKitVerifier();
   },
+  get managedConfig() {
+    return getDefaultManagedConfig();
+  },
   defer: deferAfterResponse,
   now: () => new Date(),
 };
@@ -78,9 +84,9 @@ export function getDeps(): Deps {
   return override ?? production;
 }
 
-/** What a test must supply. The model, StoreKit verifier and deferred tasks default to production. */
-export type TestDeps = Omit<Deps, "openrouter" | "defer" | "storeKit"> &
-  Partial<Pick<Deps, "openrouter" | "defer" | "storeKit">>;
+/** What a test must supply. The model, StoreKit verifier, managed config and deferred tasks default to production. */
+export type TestDeps = Omit<Deps, "openrouter" | "defer" | "storeKit" | "managedConfig"> &
+  Partial<Pick<Deps, "openrouter" | "defer" | "storeKit" | "managedConfig">>;
 
 /** Tests swap in a test database, a stand-in for Apple, a test key and a fixed clock. */
 export function setDepsForTests(deps: TestDeps | undefined): void {
@@ -92,6 +98,7 @@ export function setDepsForTests(deps: TestDeps | undefined): void {
   const filled = Object.create(deps) as Deps;
   if (!("openrouter" in deps)) filled.openrouter = production.openrouter;
   if (!("storeKit" in deps)) filled.storeKit = production.storeKit;
+  if (!("managedConfig" in deps)) filled.managedConfig = production.managedConfig;
   if (!("defer" in deps)) filled.defer = production.defer;
   override = filled;
 }

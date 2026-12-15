@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { family, llmCall, modelPrice } from "@/lib/db/schema";
 
-import { countRows, request, setupApi } from "../harness";
+import { countRows, GLOBAL_TABLES, request, setupApi, TEST_MANAGED_CONFIG } from "../harness";
 import { calls, say, VALID_KEY } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -863,6 +863,12 @@ describe("the call log", () => {
   it("lists the last 50 calls, newest first, without the key or the messages", async () => {
     const session = await ctx.signInReady();
     const other = await ctx.signInReady({ sub: "apple-sub-2" });
+    ctx.useDeps({
+      managedConfig: {
+        ...TEST_MANAGED_CONFIG,
+        thresholds: { ...TEST_MANAGED_CONFIG.thresholds, chatBurstHourlyCap: 200, chatBurstDailyCap: 200 },
+      },
+    });
     ctx.setNow(utc("08:00"));
     ctx.openrouter.respond = () => say("Hello.");
     for (let i = 0; i < 52; i += 1) {
@@ -932,7 +938,7 @@ describe("the call log", () => {
     await request("DELETE", "/api/account", { token: session.token });
 
     const counts = await countRows(ctx.db);
-    delete counts.model_price;
+    for (const table of GLOBAL_TABLES) delete counts[table];
     expect(
       Object.values(counts).every((n) => n === 0),
       JSON.stringify(counts),

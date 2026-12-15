@@ -11,6 +11,7 @@
  */
 import { and, asc, desc, eq, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 
+import { resolveEntitlement } from "../billing/entitlement";
 import type { ApnsClient } from "../push/apns";
 import type { Db, Tx } from "../db/client";
 import { baby, family, nudge, plan, type DreamFeedPreference } from "../db/schema";
@@ -179,7 +180,37 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
       return undefined;
     }
     const current = saved ?? newest;
-    if (!home || !current) return undefined;
+    if (!home) return undefined;
+
+    // Defense-in-depth: lapsed/free families get no scheduled nudges; cancel any leftover pending ones.
+    const entitlement = await resolveEntitlement(tx, home.familyId, now);
+    if (!entitlement.isActive) {
+      const pending = await tx
+        .select()
+        .from(nudge)
+        .where(and(eq(nudge.babyId, babyId), eq(nudge.status, "pending")));
+      if (pending.length > 0) {
+        await tx
+          .update(nudge)
+          .set({ status: "cancelled", detail: "subscription lapsed" })
+          .where(
+            and(
+              inArray(
+                nudge.id,
+                pending.map((row) => row.id),
+              ),
+              eq(nudge.status, "pending"),
+            ),
+          );
+      }
+      return {
+        kept: 0,
+        publish: [] as NudgeRecord[],
+        publishAgain: [] as NudgeRecord[],
+        cancel: pending,
+      };
+    }
+    if (!current) return undefined;
 
     const rows = planRows(current.rows);
     const dreamFeedOpen = home.dreamFeed === "open";

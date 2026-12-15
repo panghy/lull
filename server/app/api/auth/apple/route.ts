@@ -1,5 +1,7 @@
 import { signIn, signInSchema } from "@/lib/account";
 import { storeAppleRefreshToken } from "@/lib/auth/apple-grant";
+import { resolveEntitlement } from "@/lib/billing/entitlement";
+import { isManagedTier } from "@/lib/billing/products";
 import { getDeps } from "@/lib/deps";
 import { json, parse, readJson, route } from "@/lib/http";
 import { babyJson, deviceJson, familyJson, memberJson } from "@/lib/serialize";
@@ -19,15 +21,17 @@ export const POST = route(async (request) => {
   const deps = getDeps();
 
   const identity = await deps.apple.verify(identityToken, { nonce });
-  const result = await signIn(deps.db, identity.sub, input, deps.now());
+  const now = deps.now();
+  const result = await signIn(deps.db, identity.sub, input, now);
   if (authorizationCode !== undefined) {
     await storeAppleRefreshToken(deps, result.member.id, authorizationCode, identity.audience);
   }
+  const entitlement = await resolveEntitlement(deps.db, result.family.id, now);
 
   return json({
     token: result.token,
     created: result.created,
-    family: familyJson(result.family),
+    family: familyJson(result.family, { managed: isManagedTier(entitlement.tier) }),
     member: memberJson(result.member),
     device: deviceJson(result.device),
     baby: babyJson(result.baby),

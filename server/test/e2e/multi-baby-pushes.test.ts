@@ -6,7 +6,7 @@ import { plan as planTable } from "@/lib/db/schema";
 import { emitPlanSaved } from "@/lib/planner/hooks";
 import type { PlanRow, SavedPlan } from "@/lib/planner/types";
 
-import { request, setupApi } from "../harness";
+import { grantTestSubscription, request, setupApi } from "../harness";
 import { setupNudges } from "../nudges-harness";
 import { calls } from "../openrouter-mock";
 import { at, event, plan as planTool, reply, row as planRow, utc } from "../planner-helpers";
@@ -199,6 +199,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
 
   it("numbers unnamed or overlong-name babies as Baby, Baby 2, Baby 3 in creation order", async () => {
     const session = await ctx.signIn("unnamed-family-sub");
+    await grantTestSubscription(ctx, session, "byok", "unnamed-family-sub");
     await request("PATCH", "/api/device", {
       token: session.token,
       body: { apnsToken: TOKEN_A },

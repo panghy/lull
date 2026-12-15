@@ -10,7 +10,7 @@ import { messageText } from "@/lib/llm/cache";
 import { safeReplacement } from "@/lib/planner/guards";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
-import { request, setupApi } from "../harness";
+import { grantTestSubscription, request, setupApi } from "../harness";
 import { calls, say, tool, type ChatCall } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -518,6 +518,7 @@ describe("the events API with a planner", () => {
 
   it("needs the birth date before it plans", async () => {
     const session = await ctx.signIn("apple-no-baby", { device: { toolManifest: FULL_MANIFEST } });
+    await grantTestSubscription(ctx, session, "byok", "apple-no-baby");
     await request("PUT", "/api/settings/key", {
       token: session.token,
       body: { key: "sk-or-v1-test-0000000000000000000000000000abcd" },

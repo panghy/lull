@@ -7,7 +7,7 @@ import { device, event, nudge } from "@/lib/db/schema";
 import { latestPlanRow } from "@/lib/planner/plans";
 
 import { fakePlanner, savePlan } from "../fake-planner";
-import { request, setupApi } from "../harness";
+import { grantTestSubscription, request, setupApi } from "../harness";
 import { APNS_TOPIC, setupNudges } from "../nudges-harness";
 
 // The planner is scripted: these tests are about what the server does with a plan.
@@ -71,6 +71,7 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
   /** A signed-in parent whose phone is registered for pushes, and who calls the baby "he". */
   async function parent(body: Record<string, unknown> = {}) {
     const session = await ctx.signIn("apple-sub-1", body);
+    await grantTestSubscription(ctx, session, "byok", "apple-sub-1");
     await request("PATCH", "/api/device", {
       token: session.token,
       body: { apnsToken: APNS_TOKEN },
@@ -1279,6 +1280,7 @@ describe("POST /api/jobs/nudge", () => {
 
   async function scheduled() {
     const session = await ctx.signIn();
+    await grantTestSubscription(ctx, session, "byok", "apple-sub-1");
     await request("PATCH", "/api/device", {
       token: session.token,
       body: { apnsToken: APNS_TOKEN },

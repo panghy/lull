@@ -5,11 +5,12 @@
 import { eq } from "drizzle-orm";
 
 import { findBabyById } from "../account";
-import { family as familyTable, type ReasoningLevel } from "../db/schema";
+import { resolveEntitlement } from "../billing/entitlement";
+import { enforceLlmCaps, resolveExecution } from "../billing/routing";
+import { family as familyTable } from "../db/schema";
 import { getDeps } from "../deps";
 import { applyCacheBreakpoints } from "../llm/cache";
 import { logCall } from "../llm/calls";
-import { cachedModel, defaultModel } from "../llm/models";
 import {
   COMPACT_TIMEOUT_MS,
   OpenRouterError,
@@ -67,8 +68,29 @@ export async function compactIfNeeded(
     ? MAX_UNCOMPACTED_TURNS
     : VERBATIM_TURNS + COMPACT_SLACK_TURNS;
   if (turns.length <= threshold) return false;
-  const key = openFamilyKey(family);
-  if (key === undefined) return false;
+  const at = now();
+  const entitlement = await resolveEntitlement(db, familyId, at);
+  const execution = await resolveExecution(db, {
+    family,
+    entitlement,
+    callType: "compact",
+    isMorningBatch: false,
+    now: at,
+    byokKey: openFamilyKey(family),
+  });
+  if (!execution.ok) return false;
+  try {
+    await enforceLlmCaps(db, {
+      familyId,
+      entitlement,
+      billingMode: execution.billingMode,
+      purpose: "compact",
+      steppedDown: execution.steppedDown,
+      now: at,
+    });
+  } catch {
+    return false;
+  }
 
   const old = turns.slice(0, turns.length - VERBATIM_TURNS);
   const throughSeq = old.at(-1)!.at(-1)!.seq;
@@ -77,23 +99,20 @@ export async function compactIfNeeded(
     .filter(Boolean)
     .join("\n\n")
     .slice(-MAX_INPUT_CHARS);
-  const model = family.model ?? (await defaultModel(db));
-  // Summarization does not need deep reasoning: use the lowest effort the model supports
-  // ("none" when reasoning can be disabled, "low" when the model requires reasoning).
-  const cached = await cachedModel(db, model);
-  const reasoningLevel: ReasoningLevel = cached?.reasoningMandatory ? "low" : "off";
-  const reasoning: ChatRequest["reasoning"] = cached?.reasoningMandatory
-    ? { effort: "low" }
-    : { effort: "none" };
+  const { key, model, reasoning: reasoningLevel, billingMode, slot: managedSlot } = execution;
+  const reasoning: ChatRequest["reasoning"] =
+    reasoningLevel === "off" ? { effort: "none" } : { effort: reasoningLevel };
   const record = {
     familyId,
     memberId: null,
     purpose: "compact" as const,
     model,
     reasoning: reasoningLevel,
+    billingMode,
+    managedSlot,
     toolCalls: [],
     validation: null,
-    at: now(),
+    at,
   };
   const started = performance.now();
   try {

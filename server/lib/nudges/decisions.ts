@@ -10,6 +10,7 @@
  */
 import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
+import { resolveEntitlement } from "../billing/entitlement";
 import { baby, nudge } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventsWritten } from "../events/hooks";
@@ -50,6 +51,26 @@ export async function handleDecisions(written: EventsWritten): Promise<void> {
   if (decisions.length === 0 && feedBabies.length === 0) return;
   const services = nudgeServices(getDeps());
   if (!services) return;
+
+  const { db, now } = getDeps();
+  const entitlement = await resolveEntitlement(db, written.familyId, now());
+  if (!entitlement.isActive) {
+    // Still allow Undo/Let-sleep cancellations and syncNudges cleanup, but never schedule a snooze.
+    for (const decision of decisions) {
+      const { choice } = decision.payload as DecisionPayload;
+      if (decision.deletedAt) {
+        if (choice === "ten_more") await cancelSnoozeOf(services, decision);
+      } else if (choice === "let_sleep") {
+        await cancelWakeSnoozes(services, decision);
+      }
+    }
+    const affectedBabies = new Set([
+      ...decisions.map((row) => row.babyId),
+      ...feedBabies,
+    ]);
+    for (const babyId of affectedBabies) await syncNudges(babyId);
+    return;
+  }
 
   for (const decision of decisions) {
     const { choice } = decision.payload as DecisionPayload;
