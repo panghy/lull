@@ -685,7 +685,18 @@ struct BabyFields: Encodable, Equatable {
     }
 }
 
-struct BabyResponse: Decodable { var baby: BabyDTO }
+/// A baby PATCH's answer: the baby, and `replanAt` when the change makes the server plan again (the Dream feed switch, server #180; an
+/// older server never sends it).
+struct BabyResponse: Decodable {
+    var baby: BabyDTO
+    var replanAt: Date? = nil
+}
+
+/// A saved baby, and when the plan the change asked for will be ready (`replanAt`), if it asked for one.
+struct BabySaved: Equatable {
+    var baby: BabyDTO
+    var replanAt: Date? = nil
+}
 
 /// The part of the `POST /api/auth/apple` answer the app uses: the device token, `member.id`, and the baby
 /// (an empty profile means the account is new and onboarding starts).

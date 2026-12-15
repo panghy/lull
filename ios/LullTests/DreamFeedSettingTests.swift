@@ -206,4 +206,53 @@ import SwiftData
         XCTAssertTrue(card.draft.dreamFeedOn)
         XCTAssertTrue(card.changed)
     }
+
+    // MARK: The re-plan after the switch (server #180)
+
+    /// Changing the switch: the server answers with `replanAt` and plans again; the phone shows the planning light and pulls the plan after
+    /// that time, as after an event write.
+    func testTheSwitchsReplanAtShowsThePlanningLightAndPullsThePlan() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        mock.dreamFeedReplanIn = 0.1
+        let pulls = mock.planPulls
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.dreamFeedOn = true
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertTrue(store.isPlanning, "the planning light, as after a write")
+        try? await Task.sleep(for: .seconds(0.6))
+        XCTAssertGreaterThan(mock.planPulls, pulls, "the plan was pulled after replanAt")
+        XCTAssertFalse(store.isPlanning, "and the light is off once it came")
+    }
+
+    /// An older server sends no `replanAt`: nothing changes.
+    func testAnOlderServerSendsNoReplanAt() async throws {
+        let (store, mock) = try await make()
+        store.replanPullDelay = 0.05
+        mock.dreamFeedReplanIn = nil
+        let pulls = mock.planPulls
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.dreamFeedOn = true
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertFalse(store.isPlanning)
+        try? await Task.sleep(for: .seconds(0.4))
+        XCTAssertEqual(mock.planPulls, pulls)
+    }
+
+    /// A name change (no re-plan on the server): no light.
+    func testAnotherEditDoesNotWaitForAPlan() async throws {
+        let (store, mock) = try await make()
+        mock.dreamFeedReplanIn = 0.1
+        let card = BabyCardModel(baby: theo, store: store, api: mock, calendar: cal)
+        card.draft.name = "Theodore"
+        let saved = await card.save(); XCTAssertTrue(saved)
+        XCTAssertFalse(store.isPlanning)
+    }
+
+    func testTheAnswerDecodesWithAndWithoutReplanAt() throws {
+        let baby = #"{"id":"b1","name":"Theo","feedingTypes":[],"colorIndex":0}"#
+        let with = try LullJSON.decoder.decode(BabyResponse.self, from: Data(#"{"baby":\#(baby),"replanAt":"2026-12-15T14:20:05Z"}"#.utf8))
+        XCTAssertNotNil(with.replanAt)
+        XCTAssertNil(try LullJSON.decoder.decode(BabyResponse.self, from: Data(#"{"baby":\#(baby)}"#.utf8)).replanAt)
+    }
 }
