@@ -105,6 +105,46 @@ import SwiftData
         XCTAssertEqual(spoken, [AppStore.replanSlowNote, "Plan refreshed."])
     }
 
+    /// A 409 setup refusal from the re-plan: a note that says setup isn't finished, and what is missing, not "the model is slow".
+    func testASetupRefusalSaysWhatIsMissing() async throws {
+        for (code, expected) in [("no_key", AppStore.replanSetupNote(code: "no_key", message: nil, babyName: nil)),
+                                 ("no_birth_date", AppStore.replanSetupNote(code: "no_birth_date", message: nil, babyName: nil))] {
+            let (s, mock) = try await makeStale()
+            mock.failOnce["plan"] = .server(409, #"{"error":{"code":"\#(code)","message":"refused"}}"#)
+            await s.retryPlan()
+            XCTAssertEqual(s.staleNote, expected, code)
+            XCTAssertNotEqual(s.staleNote, AppStore.replanSlowNote)
+            XCTAssertTrue(s.staleLineShown, "the plan is still not refreshed")
+            XCTAssertEqual(spoken.last, expected)
+            spoken = []
+        }
+    }
+
+    func testTheSetupNotesWording() {
+        XCTAssertEqual(AppStore.replanSetupNote(code: "no_key", message: nil, babyName: "Theo"),
+                       "Setup isn't finished: add your OpenRouter key in Settings, then try again.")
+        XCTAssertEqual(AppStore.replanSetupNote(code: "no_birth_date", message: nil, babyName: "Theo"),
+                       "Setup isn't finished: add Theo's birth date in Settings, then try again.")
+        XCTAssertEqual(AppStore.replanSetupNote(code: "no_birth_date", message: nil, babyName: nil),
+                       "Setup isn't finished: add your baby's birth date in Settings, then try again.")
+        XCTAssertEqual(AppStore.replanSetupNote(code: "tools_missing", message: "The app does not list update_plan@1.", babyName: nil),
+                       "Setup isn't finished: this phone hasn't told Lull what it can do yet. Try again in a minute.")
+        XCTAssertEqual(AppStore.replanSetupNote(code: "something_new", message: "Choose a model first.", babyName: nil),
+                       "Setup isn't finished: Choose a model first.", "an unknown refusal: the server's own words")
+        XCTAssertEqual(AppStore.replanSetupNote(code: nil, message: nil, babyName: nil), "Setup isn't finished, so Lull can't plan yet.")
+    }
+
+    /// The phone's tool list is missing on the server: the app sends it again, so the next try can work.
+    func testToolsMissingSendsTheToolListAgain() async throws {
+        let (s, mock) = try await makeStale()
+        var registered = 0
+        s.registerTools = { registered += 1 }
+        mock.failOnce["plan"] = .server(409, #"{"error":{"code":"tools_missing","message":"The app does not list update_plan@1."}}"#)
+        await s.retryPlan()
+        XCTAssertEqual(s.staleNote, AppStore.replanSetupNote(code: "tools_missing", message: nil, babyName: nil))
+        XCTAssertEqual(registered, 1)
+    }
+
     func testOfflineSaysSoAndMakesNoModelCall() async throws {
         let (s, mock) = try await makeStale()
         mock.offline = true

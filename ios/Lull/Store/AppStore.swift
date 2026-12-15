@@ -1241,6 +1241,22 @@ final class AppStore {
     static let replanSlowNote = "Still couldn't refresh — the model is slow. Try again in a minute."
     static let replanOfflineNote = "You're offline. The plan refreshes once you're back."
     static let replanUnreachableNote = "Still couldn't reach Lull. Try again in a minute."
+    /// A 409 from the re-plan (`POST /plan`): setup is not finished. Says what is missing (`no_key`, `no_birth_date`, `tools_missing`),
+    /// else the server's own words.
+    static func replanSetupNote(code: String?, message: String?, babyName: String?) -> String {
+        switch code {
+        case "no_key": return "Setup isn't finished: add your OpenRouter key in Settings, then try again."
+        case "no_birth_date":
+            let whose = babyName.flatMap { $0.isEmpty ? nil : "\($0)'s" } ?? "your baby's"
+            return "Setup isn't finished: add \(whose) birth date in Settings, then try again."
+        case "tools_missing": return "Setup isn't finished: this phone hasn't told Lull what it can do yet. Try again in a minute."
+        default:
+            if let m = message?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty { return "Setup isn't finished: \(m)" }
+            return "Setup isn't finished, so Lull can't plan yet."
+        }
+    }
+    /// `tools_missing`: sends this phone's tool list again (the app sets it), so the next try can work.
+    @ObservationIgnored var registerTools: (() async -> Void)?
     /// Says how a Try again (or a pull to refresh on a stale plan) ended, for VoiceOver. Tests replace it.
     @ObservationIgnored var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
     @ObservationIgnored private var replanJob: Task<Void, Never>?
@@ -1301,6 +1317,15 @@ final class AppStore {
         } catch {
             guard epoch == myEpoch else { return }
             if let e = error as? APIError, e == .unauthorized { expireSession(); return }
+            // a 409: setup is not finished (no key, no birth date, the tool list missing): say what, not "slow"
+            if let e = error as? APIError, case .server(409, let body) = e {
+                let note = Self.replanSetupNote(code: e.code, message: OnboardingModel.serverMessage(body), babyName: baby?.name)
+                replanNote = note
+                setStale(true)
+                announce(note)
+                if e.code == "tools_missing" { await registerTools?() }
+                return
+            }
             // the plan stays as it is, and stale: the model (or the connection) was too slow this time
             replanNote = Self.replanSlowNote
             setStale(true)

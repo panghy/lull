@@ -199,6 +199,8 @@ final class DeviceRegistrar {
         catch {}
     }
     private var manifestInFlight = false
+    /// The server says it has no tool list for this phone (409 `tools_missing`): send it again, even if it went once.
+    func resendManifest() async { manifestSent = false; await registerManifest() }
 
     func register(token: String, build: String) async {
         self.token = token; self.build = build; registered = false
