@@ -70,18 +70,40 @@ import SwiftData
         XCTAssertFalse(list(night() + [bottle("b", t(21, 30))], now: t(22, 45)).contains { $0.id == "df" })
     }
 
-    /// A dream feed is optional: due only inside its window, gone after it, never "Feed now" for hours.
-    func testADreamFeedIsNeverOverdueItGoesAfterItsWindow() {
-        XCTAssertTrue(list(night(), now: t(23)).contains { $0.id == "df" && $0.isDueNow }, "at the end of its window: still due")
-        XCTAssertFalse(list(night(), now: t(23, 30)).contains { $0.id == "df" }, "11:30 pm, nothing logged: gone")
-        XCTAssertFalse(list(night(), now: t(26)).contains { $0.id == "df" }, "2 am: still gone")
-        var stale = dreamRow(); stale.dueNow = true
-        XCTAssertFalse(list(night(), now: t(23, 30), plan: plan(stale)).contains { $0.id == "df" }, "even if marked dueNow")
+    /// Past its window the dream feed stays in the list as "Dream feed now" until a feed is logged; the ring's centre and the headline do
+    /// not nag about it.
+    func testPastItsWindowTheDreamFeedStaysInTheListButTheRingDoesNotNag() throws {
+        XCTAssertTrue(list(night(), now: t(23)).contains { $0.id == "df" && $0.isDueNow && !$0.isPastWindow }, "at the end of its window: due")
+        let late = try XCTUnwrap(list(night(), now: t(23, 30)).first { $0.id == "df" }, "11:30 pm, nothing logged: still listed")
+        XCTAssertTrue(late.isDueNow); XCTAssertTrue(late.isPastWindow)
+        XCTAssertTrue(list(night(), now: t(26)).contains { $0.id == "df" }, "2 am: still there until a feed is logged")
+        XCTAssertFalse(list(night() + [bottle("b", t(26, 10))], now: t(26, 20)).contains { $0.id == "df" }, "a feed logged: gone")
         let c = centre(night(), now: t(23, 30))
-        XCTAssertFalse(c.isDue); XCTAssertEqual(c.label, "Asleep for", "not Feed now")
+        XCTAssertFalse(c.isDue); XCTAssertEqual(c.label, "Asleep for", "the centre does not nag")
         let h = HomeModel.make(events: night(), plan: plan(), now: t(23, 30), calendar: cal)
         let line = h.headlineLine(now: t(23, 30), calendar: cal, plan: plan(), feeds: list(night(), now: t(23, 30)))?.text ?? ""
         XCTAssertFalse(line.contains("now"), line)
+        XCTAssertFalse(ring(night(), now: t(23, 30)).predictedFeeds.contains { $0.id == "df" }, "no ghost on the ring past its window")
+    }
+
+    func testTheLateDreamFeedGoesWhenSwitchedOffSkippedOrTheNightEnds() {
+        XCTAssertFalse(list(night(), now: t(23, 30), dreamFeedOn: false).contains { $0.id == "df" }, "the switch off")
+        let skip = EventDTO(type: EventKind.decision, start: t(22, 35), payload: ["choice": "skip", "promptId": "df:dream_feed", "category": "DREAM_FEED"])
+        XCTAssertFalse(list(night() + [skip], now: t(23, 30)).contains { $0.id == "df" }, "skipped from its nudge")
+        let lastNightsSkip = EventDTO(type: EventKind.decision, start: t(-2), payload: ["choice": "skip", "promptId": "df:dream_feed"])
+        XCTAssertTrue(list(night() + [lastNightsSkip], now: t(23, 30)).contains { $0.id == "df" }, "a skip from the night before is not this one")
+        // the morning: woke at 6:30 (the night's sleep ended), now 7:00 and awake
+        let morning = [sleep("s1", t(8, 56), t(9, 50)), sleep("n1", t(19, 5), t(30, 30))]
+        XCTAssertFalse(list(morning, now: t(31)).contains { $0.id == "df" }, "the night is over")
+    }
+
+    func testTheComingUpRowSaysWasDue() throws {
+        let feeds = list(night(), now: t(23, 30))
+        let up = try XCTUnwrap(TodayTimeline.sections(events: night(), plan: plan(), now: t(23, 30), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
+                                                      feeds: feeds).first { $0.id == .comingUp })
+        let row = try XCTUnwrap(up.entries.first { $0.id == "predicted-df" })
+        XCTAssertEqual(row.title, "Dream feed now")
+        XCTAssertTrue(row.detail.hasSuffix("was due 10:30 pm"), row.detail)
     }
 
     // MARK: The ring

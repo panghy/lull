@@ -171,6 +171,40 @@ struct HomeFit: Equatable {
 /// What the ring's centre says: within 60 minutes of the next event a countdown ("Nap in" 18 min, "Bedtime in" 42 min, "Wake in" 25 min,
 /// "Dream feed in" 20 min), with the window in the chip under it; otherwise, or once the event is overdue, the elapsed time as before
 /// ("Awake for", "Asleep for"; stirring is asleep). Whole minutes, rounded up, so it never says 0 before the time.
+/// A planned nap (or bedtime) whose ideal put-down time passed with no sleep since its cue: it stays on Home until it is over. "Nap now"
+/// until its down-by time, then "Nap overdue"; gone at the nap's planned end (`DayRingGeometry.plannedNapSpan`; bedtime: its down-by),
+/// or once a sleep began after its cue (the wake-up is after the cue), or while asleep.
+struct OverdueSleep: Equatable {
+    var row: PlanRow
+    var ideal: Date
+    /// The plan's must-down-by, when it gives one (said in the detail).
+    var downBy: Date?
+    var end: Date
+    var pastDownBy: Bool
+    var isBedtime: Bool { row.kind == PlanKind.bedtime }
+    var label: String { (isBedtime ? "Bedtime" : "Nap") + (pastDownBy ? " overdue" : " now") }
+    /// "was due 2:55 pm · down by 3:10 pm".
+    func detail(calendar: Calendar) -> String {
+        "was due \(Fmt.clockAmPm(ideal, calendar: calendar))" + (downBy.map { " · down by \(Fmt.clockAmPm($0, calendar: calendar))" } ?? "")
+    }
+
+    /// The latest overdue planned sleep, if any.
+    static func find(home h: HomeModel, plan: PlanDTO?, now: Date) -> OverdueSleep? {
+        guard h.phase == .awake, h.sinceKnown else { return nil }
+        let all = (plan?.rows ?? []).filter(\.isSleep).compactMap { r -> OverdueSleep? in
+            let g = r.gradient, ideal = g?.idealDown ?? r.likely
+            guard ideal <= now else { return nil }
+            // a sleep since its cue: the wake-up came after it (he napped, a short one too)
+            guard h.since < (g?.cueFrom ?? r.earliest) else { return nil }
+            let downBy = g?.mustDownBy ?? r.latest
+            let end = r.kind == PlanKind.nap ? DayRingGeometry.plannedNapSpan(r).end : downBy
+            guard now < end else { return nil }
+            return OverdueSleep(row: r, ideal: ideal, downBy: g?.mustDownBy, end: end, pastDownBy: now >= downBy)
+        }
+        return all.max { $0.ideal < $1.ideal }
+    }
+}
+
 struct RingCentre: Equatable {
     var label: String
     /// Nil when nothing says when the day began (no plan, nothing logged).
@@ -210,13 +244,18 @@ struct RingCentre: Equatable {
     /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" ("Dream feed in")
     /// within the hour (awake, asleep or stirring: night feeds too); else the elapsed time. `feeds` nil: not known, the plan's dream feeds
     /// count down; known: only a dream feed still predicted (not fed, not due).
-    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds: [FeedPrediction]? = nil) {
+    init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds allFeeds: [FeedPrediction]? = nil) {
+        // a dream feed past its window is listed in Coming up only: the centre does not nag about it
+        let feeds = allFeeds?.filter { !$0.isPastWindow }
         let ahead = Set((feeds ?? []).filter { $0.isDreamFeed && !$0.isDueNow }.map(\.id))
         let next = RingCentre.events(home: h, plan: plan, calendar: calendar)
             .filter { e in feeds == nil || e.dreamFeedRowID.map(ahead.contains) ?? true }
             .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
             .min { $0.0.at < $1.0.at }
-        if let (e, left) = next {
+        if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
+            // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
+            self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+        } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
         } else if let feeds, let due = feeds.first(where: \.isDueNow) {
             self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
@@ -382,6 +421,7 @@ extension HomeModel {
     func headlineLine(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> HeadlineLine? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
         func dur(_ s: TimeInterval) -> String { Self.durationText(s) }
+        let feeds = feeds.filter { !$0.isPastWindow }   // a dream feed past its window: Coming up only
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow) {
@@ -403,6 +443,14 @@ extension HomeModel {
             }
             return HeadlineLine("Wake by \(clock(by)).")
         case .awake:
+            // a planned sleep whose time passed with no sleep: "Nap now · was due 2:55 · down by 3:10", "Nap overdue · was due 2:55"
+            if let over = OverdueSleep.find(home: self, plan: plan, now: now) {
+                let due = clock(over.ideal)
+                if over.pastDownBy { return HeadlineLine("\(over.label) · was due \(due)", sentence: "\(over.label). It was due at \(due).") }
+                let by = over.downBy.map { clock($0) }
+                return HeadlineLine("\(over.label) · was due \(due)" + (by.map { " · down by \($0)" } ?? ""),
+                                    sentence: "\(over.label). It was due at \(due)" + (by.map { ", down by \($0)" } ?? "") + ".")
+            }
             guard sinceKnown, let next = sleepRow ?? upcoming.first(where: { $0.isSleep }) else { return nil }
             let g = next.gradient
             let inWindow = g?.cueFrom.map { now >= $0 } ?? false

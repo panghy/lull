@@ -167,7 +167,8 @@ struct DayRingModel: Equatable {
                             runningFeed: running, labels: labels, planIsStale: planIsStale,
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
                             diapers: diapers, stirs: stirs,
-                            predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge, dreamFeedOn: dreamFeedOn).filter { $0.at >= g.start && $0.at <= g.end })
+                            predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge, dreamFeedOn: dreamFeedOn)
+                                .filter { $0.at >= g.start && $0.at <= g.end && !$0.isPastWindow })   // a dream feed past its window: listed only
     }
 }
 

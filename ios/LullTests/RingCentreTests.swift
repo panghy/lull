@@ -54,10 +54,11 @@ import XCTest
         XCTAssertEqual(centre(napped(), now: t(13, 55)).label, "Nap in", "exactly 60 minutes: counting")
     }
 
+    /// The ideal 2:55 has passed with no sleep: "Nap now" over the elapsed time (never a negative countdown).
     func testOverdueShowsTheElapsedTimeNotANegativeCountdown() {
-        let c = centre(napped(), now: t(15, 2))   // the ideal 2:55 has passed
+        let c = centre(napped(), now: t(15, 2))
         XCTAssertFalse(c.isCountdown)
-        XCTAssertEqual(c.label, "Awake for")
+        XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isDue); XCTAssertEqual(c.elapsedLabel, "Awake for")
         XCTAssertEqual(c.seconds, (2 * 60 + 24) * 60)
     }
 

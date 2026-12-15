@@ -53,7 +53,15 @@ enum TodayTimeline {
 
         // MARK: Coming up
         var up: [Entry] = []
-        for row in (plan?.rows ?? []) where row.isSleep && row.likely > now {
+        // a planned sleep whose time passed with no sleep stays, first, until it is over: "Nap now", "was due 2:55 pm · down by 3:10 pm"
+        let over = OverdueSleep.find(home: HomeModel.make(events: events, plan: plan, now: now, calendar: calendar), plan: plan, now: now)
+        if let o = over {
+            let detail = o.detail(calendar: calendar)
+            up.append(Entry(id: "plan-\(o.row.id)", kind: .planned, time: now, title: o.label, detail: detail,
+                            symbol: o.isBedtime ? .bedtime : .sleep, isFuture: true, spoken: "\(o.label), \(detail)",
+                            role: o.isBedtime ? .bedtime : .nap))
+        }
+        for row in (plan?.rows ?? []) where row.isSleep && row.likely > now && row.id != over?.row.id {
             let at = row.gradient?.idealDown ?? row.likely
             if row.kind == PlanKind.nap {
                 // when and how long, the length the ring draws for it (with or without the plan's gradient)
