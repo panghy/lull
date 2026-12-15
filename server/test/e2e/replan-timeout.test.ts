@@ -628,6 +628,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
         { fail: 503, message: "compact provider error" },
       );
       await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+      ctx.setNow(utc("10:11"));
       await ctx.runDeferred();
 
       const debug = await request("GET", "/api/debug/calls", { token: session.token });
