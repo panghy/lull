@@ -237,6 +237,8 @@ export interface TurnInput {
   cancelIfDeleted?: string[];
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
   onStreamEvent?: (event: ChatStreamEvent) => void;
+  /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
+  budgetMs?: number;
 }
 
 export interface TurnResult {
@@ -456,12 +458,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     return true;
   };
 
+  const turnBudgetMs = input.budgetMs ?? CHAT_TIMEOUT_MS;
   for (let step = 0; step < MAX_STEPS; step += 1) {
     if (input.signal?.aborted) {
       cancelled = true;
       break;
     }
-    const remaining = CHAT_TIMEOUT_MS - (performance.now() - startedAt);
+    const remaining = turnBudgetMs - (performance.now() - startedAt);
     if (remaining < 500) {
       failure = new OpenRouterError("timeout", "the turn ran out of time", undefined, "total_timeout");
       console.warn("openrouter turn budget exhausted before next step", {

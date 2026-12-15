@@ -644,8 +644,10 @@ Every model call (plan, chat, onboarding, and compaction) streams from OpenRoute
 (60 s for compaction; routes set `maxDuration = 120`). Timeouts log `outcome: "timeout"`
 and distinguish `idle_timeout` vs `total_timeout` in `llm_call.validation` (and server logs),
 while upstream 5xx/network errors log `outcome: "unavailable"`. The call at the end of a debounce window runs
-after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
-not run yet.
+after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
+caps its turn budget to the remaining route time minus a 10 s safety margin, and if less
+than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a
+pull at or after `replanAt` (`/api/sync` or `/api/plan`) runs it with a fresh route budget.
 
 `replanAt` in an update is:
 

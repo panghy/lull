@@ -14,6 +14,7 @@ import { event } from "../db/schema";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";
 import { HttpError } from "../http";
+import { CHAT_TIMEOUT_MS, COMPACT_TIMEOUT_MS } from "../llm/openrouter";
 import { scheduleSyncPush } from "../push/sync";
 import {
   answeredLines,
@@ -121,12 +122,39 @@ async function withLease<T>(babyId: string, claimed: boolean, work: () => Promis
  */
 /** Skip background compaction after a turn that already took this long, leaving route budget safe. */
 const COMPACT_SKIP_TURN_MS = 30_000;
+/** Matches `export const maxDuration = 120` on the LLM routes. */
+export const ROUTE_MAX_DURATION_MS = 120_000;
+/** Safety margin before `maxDuration` so DB writes, pushes, and unwind finish cleanly. */
+export const DEFERRED_SAFETY_MARGIN_MS = 10_000;
+/** Minimum remaining model budget required to claim a deferred/trailing re-plan in the same route. */
+export const MIN_DEFERRED_BUDGET_MS = 30_000;
+
+function availableRouteBudgetMs(routeDeadlineMs: number | undefined, delayMs = 0): number | undefined {
+  if (routeDeadlineMs === undefined) return undefined;
+  return routeDeadlineMs - (performance.now() + delayMs) - DEFERRED_SAFETY_MARGIN_MS;
+}
+
+/**
+ * Schedules a deferred `runPendingReplan` only when enough time remains in the current route
+ * invocation after `delayMs` for a meaningful turn (`>= MIN_DEFERRED_BUDGET_MS` plus safety
+ * margin). Otherwise leaves `pending_since` intact for the next `/api/sync` or `/api/plan`.
+ */
+function deferPendingReplan(
+  familyId: string,
+  babyId: string,
+  delayMs: number,
+  routeDeadlineMs: number | undefined,
+): void {
+  const available = availableRouteBudgetMs(routeDeadlineMs, delayMs);
+  if (available !== undefined && available < MIN_DEFERRED_BUDGET_MS) return;
+  getDeps().defer(() => runPendingReplan(familyId, babyId, { routeDeadlineMs }), delayMs);
+}
 
 async function afterTurn(
   familyId: string,
   babyId: string,
   turn: TurnResult,
-  options: { chat?: boolean; canPlan?: boolean; eventIds?: string[] } = {},
+  options: { chat?: boolean; canPlan?: boolean; eventIds?: string[]; routeDeadlineMs?: number } = {},
 ): Promise<void> {
   const { db, defer, now } = getDeps();
   // A plan the server saved only to tie a sleep to its row is not a plan of the model.
@@ -142,11 +170,23 @@ async function afterTurn(
   if (state?.pendingFailures) await resetPendingFailures(db, babyId);
   const dueAt = replanDueAt(state, at);
   if (dueAt) {
-    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    deferPendingReplan(
+      familyId,
+      babyId,
+      Math.max(0, dueAt.getTime() - at.getTime()),
+      options.routeDeadlineMs,
+    );
   }
-  // Only fold old chat turns when this turn succeeded promptly and no follow-up re-plan is waiting,
-  // so compaction never competes with a struggling model or a pending re-plan's route budget.
-  if (turn.reached && !dueAt && turn.durationMs < COMPACT_SKIP_TURN_MS) {
+  // Only fold old chat turns when this turn succeeded promptly, no follow-up re-plan is waiting,
+  // and enough route budget remains for a compaction call, so compaction never competes with a
+  // struggling model or a pending re-plan's route budget.
+  const remainingForCompact = availableRouteBudgetMs(options.routeDeadlineMs);
+  if (
+    turn.reached &&
+    !dueAt &&
+    turn.durationMs < COMPACT_SKIP_TURN_MS &&
+    (remainingForCompact === undefined || remainingForCompact >= COMPACT_TIMEOUT_MS)
+  ) {
     defer(() => compactIfNeeded(familyId, babyId), 0);
   }
 }
@@ -208,8 +248,10 @@ async function forcedReplan(
     shiftBy?: EventRow | null;
     memberId?: string | null;
     sourceDevice?: string;
+    routeDeadlineMs?: number;
   },
 ): Promise<ReplanResult> {
+  const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
   const { db, now } = getDeps();
   // A request that cannot plan is refused before anything is claimed.
   const ready = await readiness(familyId, babyId, deviceId);
@@ -257,7 +299,9 @@ async function forcedReplan(
       sourceDeviceId: deviceId,
     });
   });
-  if (turn && !turn.cancelled) await afterTurn(familyId, babyRow.id, turn);
+  if (turn && !turn.cancelled) {
+    await afterTurn(familyId, babyRow.id, turn, { routeDeadlineMs });
+  }
   if (turn?.plan) return { plan: turn.plan, outcome: turn.planOutcome };
   const row = await latestPlanRow(db, babyRow.id);
   return { plan: row ? await toSavedPlan(db, row, familyId, now()) : null, outcome: "unchanged" };
@@ -294,8 +338,14 @@ export async function replanNow(
       latest.createdAt.getTime() >= state.lastCallAt.getTime();
     if (justMade) return currentUpdate(familyId, babyId, deviceId, sourceDevice);
   }
-  await forcedReplan(familyId, babyId, { kind }, deviceId, { strict: true, memberId, sourceDevice });
-  return currentUpdate(familyId, babyId, deviceId, sourceDevice);
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
+  await forcedReplan(familyId, babyId, { kind }, deviceId, {
+    strict: true,
+    memberId,
+    sourceDevice,
+    routeDeadlineMs,
+  });
+  return currentUpdate(familyId, babyId, deviceId, sourceDevice, { routeDeadlineMs });
 }
 
 /* ---- Events ------------------------------------------------------------------------------- */
@@ -512,8 +562,9 @@ async function afterCancelledEventTurn(
     pendingSince: null,
     claimAt: new Date(0),
   },
+  routeDeadlineMs?: number,
 ): Promise<void> {
-  const { db, defer, now } = getDeps();
+  const { db, now } = getDeps();
   const at = now();
   const candidateIds = [...new Set([...cleared.pendingIds, ...liveTriggerIds])];
   const surviving =
@@ -550,12 +601,17 @@ async function afterCancelledEventTurn(
   if (toRestore.length > 0 || (cleared.pendingIds.length === 0 && cleared.pendingSince !== null)) {
     const dueAt = await markPending(db, babyId, toRestore, cleared.pendingSince ?? at);
     if (dueAt) {
-      defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+      deferPendingReplan(
+        familyId,
+        babyId,
+        Math.max(0, dueAt.getTime() - at.getTime()),
+        routeDeadlineMs,
+      );
     }
     return;
   }
   const state = await readState(db, babyId);
-  if (state?.pendingSince) defer(() => runPendingReplan(familyId, babyId), DEBOUNCE_MS);
+  if (state?.pendingSince) deferPendingReplan(familyId, babyId, DEBOUNCE_MS, routeDeadlineMs);
 }
 
 /**
@@ -568,13 +624,19 @@ async function scheduleLateUndoReplan(
   babyId: string,
   aborted: boolean,
   skippedDeletedIds: string[],
+  routeDeadlineMs?: number,
 ): Promise<void> {
   if (!aborted || skippedDeletedIds.length === 0) return;
-  const { db, defer, now } = getDeps();
+  const { db, now } = getDeps();
   const at = now();
   const dueAt = await markPending(db, babyId, skippedDeletedIds, at);
   if (dueAt) {
-    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    deferPendingReplan(
+      familyId,
+      babyId,
+      Math.max(0, dueAt.getTime() - at.getTime()),
+      routeDeadlineMs,
+    );
   }
 }
 
@@ -587,6 +649,7 @@ async function eventTurn(
     cancelIfDeleted?: string[];
     sourceDevice?: string;
     sourceDeviceId?: string;
+    budgetMs?: number;
   } = {},
 ): Promise<TurnResult> {
   const { context } = prepared;
@@ -609,6 +672,7 @@ async function eventTurn(
     sourceDeviceId: options.sourceDeviceId,
     signal: options.signal,
     cancelIfDeleted: options.cancelIfDeleted,
+    budgetMs: options.budgetMs,
   });
 }
 
@@ -628,12 +692,18 @@ async function prepareClaimed(
   deviceId: string | undefined,
   eventIds: string[],
   at: Date,
+  routeDeadlineMs?: number,
 ): Promise<Prepared | null> {
-  const { db, defer } = getDeps();
+  const { db } = getDeps();
   const restore = async (): Promise<boolean> => {
     const dueAt = await recordPendingFailure(db, babyId, eventIds, at, MAX_PREPARE_RETRIES);
     if (!dueAt) return false;
-    defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+    deferPendingReplan(
+      familyId,
+      babyId,
+      Math.max(0, dueAt.getTime() - at.getTime()),
+      routeDeadlineMs,
+    );
     return true;
   };
   let prepared: Prepared;
@@ -687,9 +757,11 @@ export async function planAfterEvents(
   memberId: string | null,
   changes: ChangedEvent[],
   sourceDevice?: string,
+  options: { routeDeadlineMs?: number } = {},
 ): Promise<PlanAfterEventsOutcome> {
   if (changes.length === 0) return NO_IN_FLIGHT_CANCEL;
-  const { db, defer, now } = getDeps();
+  const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
+  const { db, now } = getDeps();
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) return NO_IN_FLIGHT_CANCEL;
 
@@ -783,7 +855,12 @@ export async function planAfterEvents(
   if (!claim.claimed) {
     const dueAt = await markPending(db, babyId, eventIds, at);
     if (dueAt) {
-      defer(() => runPendingReplan(familyId, babyId), Math.max(0, dueAt.getTime() - at.getTime()));
+      deferPendingReplan(
+        familyId,
+        babyId,
+        Math.max(0, dueAt.getTime() - at.getTime()),
+        routeDeadlineMs,
+      );
     }
     return NO_IN_FLIGHT_CANCEL;
   }
@@ -796,7 +873,14 @@ export async function planAfterEvents(
   let abortedBeforeTurn = false;
   const activeResult = await withLease(babyId, true, () =>
     withActiveEventTurn(babyId, liveTriggerIds, createdTriggerRevs, clearedPending, async (signal) => {
-      const prepared = await prepareClaimed(familyId, babyId, deviceId, claimedEventIds, at);
+      const prepared = await prepareClaimed(
+        familyId,
+        babyId,
+        deviceId,
+        claimedEventIds,
+        at,
+        routeDeadlineMs,
+      );
       if (!prepared) return null;
       if (signal.aborted) {
         abortedBeforeTurn = true;
@@ -812,30 +896,42 @@ export async function planAfterEvents(
   );
   const turn = activeResult.value;
   if (abortedBeforeTurn || turn?.cancelled) {
-    await afterCancelledEventTurn(familyId, babyId, liveTriggerIds, clearedPending);
+    await afterCancelledEventTurn(
+      familyId,
+      babyId,
+      liveTriggerIds,
+      clearedPending,
+      routeDeadlineMs,
+    );
     return NO_IN_FLIGHT_CANCEL;
   }
   if (!turn) return NO_IN_FLIGHT_CANCEL;
-  await afterTurn(familyId, babyId, turn, { eventIds: claimedEventIds });
+  await afterTurn(familyId, babyId, turn, { eventIds: claimedEventIds, routeDeadlineMs });
   await scheduleLateUndoReplan(
     familyId,
     babyId,
     activeResult.aborted,
     activeResult.skippedDeletedIds,
+    routeDeadlineMs,
   );
   // Events that arrived while this call ran wait for the end of the window.
   const state = await readState(db, babyId);
-  if (state?.pendingSince) defer(() => runPendingReplan(familyId, babyId), DEBOUNCE_MS);
+  if (state?.pendingSince) deferPendingReplan(familyId, babyId, DEBOUNCE_MS, routeDeadlineMs);
   return NO_IN_FLIGHT_CANCEL;
 }
 
 /**
  * The one call at the end of a debounce window, for the events that arrived inside it. Does
- * nothing when the baby is gone, the window is still open, a call is running, or nothing is
- * waiting.
+ * nothing when the baby is gone, the window is still open, a call is running, nothing is
+ * waiting, or too little time remains in the enclosing route invocation (`routeDeadlineMs`)
+ * to run a model call safely (leaving `pending_since` intact for the next `/sync` or `/plan`).
  */
-export async function runPendingReplan(familyId: string, babyId: string): Promise<boolean> {
-  const { db, now, defer } = getDeps();
+export async function runPendingReplan(
+  familyId: string,
+  babyId: string,
+  options: { routeDeadlineMs?: number } = {},
+): Promise<boolean> {
+  const { db, now } = getDeps();
   const ready = await readiness(familyId, babyId);
   if (!ready) return false;
   const resolvedBabyId = ready.babyId;
@@ -849,17 +945,30 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
     return false;
   }
 
+  // Respect the enclosing route's maxDuration: if less than MIN_DEFERRED_BUDGET_MS remains
+  // after leaving DEFERRED_SAFETY_MARGIN_MS, do not claim — leave pending_since for the next
+  // /api/sync or /api/plan so Vercel never kills the call after pending_event_ids was cleared.
+  const available = availableRouteBudgetMs(options.routeDeadlineMs);
+  if (available !== undefined && available < MIN_DEFERRED_BUDGET_MS) {
+    console.warn("skipping deferred replan: insufficient route budget", {
+      availableBudgetMs: Math.round(available),
+    });
+    return false;
+  }
+  const budgetMs =
+    available === undefined ? undefined : Math.min(CHAT_TIMEOUT_MS, Math.max(0, available));
+
   // Claim first (atomically capturing the cleared pending batch), then read the plan and log.
   const claim = await claimCall(db, resolvedBabyId, at, false);
   if (!claim.claimed) {
-    // A call is still running: look again when it must be over.
+    // A call is still running: look again when it must be over (if the route still has budget).
     const current = await readState(db, resolvedBabyId);
     if (
       current?.pendingSince &&
       current.leaseUntil &&
       current.leaseUntil.getTime() > at.getTime()
     ) {
-      defer(() => runPendingReplan(familyId, resolvedBabyId), DEBOUNCE_MS);
+      deferPendingReplan(familyId, resolvedBabyId, DEBOUNCE_MS, options.routeDeadlineMs);
     }
     return false;
   }
@@ -877,7 +986,14 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
     skippedDeletedIds: [],
   };
   const turn = await withLease(resolvedBabyId, true, async () => {
-    const prepared = await prepareClaimed(familyId, resolvedBabyId, undefined, [...pendingIds], at);
+    const prepared = await prepareClaimed(
+      familyId,
+      resolvedBabyId,
+      undefined,
+      [...pendingIds],
+      at,
+      options.routeDeadlineMs,
+    );
     if (!prepared) return null;
     const liveIds = new Set(prepared.context.events.map((row) => row.id));
     const liveChanges: ChangedEvent[] = prepared.context.events
@@ -920,7 +1036,11 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
             abortedBeforeTurn = true;
             return null;
           }
-          return eventTurn(prepared, changes, null, { signal, cancelIfDeleted: liveTriggerIds });
+          return eventTurn(prepared, changes, null, {
+            signal,
+            cancelIfDeleted: liveTriggerIds,
+            budgetMs,
+          });
         },
       );
       activeMeta = { aborted: result.aborted, skippedDeletedIds: result.skippedDeletedIds };
@@ -935,19 +1055,30 @@ export async function runPendingReplan(familyId: string, babyId: string): Promis
       },
       memberId: null,
       fallback: true,
+      budgetMs,
     });
   });
   if (abortedBeforeTurn || turn?.cancelled) {
-    await afterCancelledEventTurn(familyId, resolvedBabyId, liveTriggerIds, clearedPending);
+    await afterCancelledEventTurn(
+      familyId,
+      resolvedBabyId,
+      liveTriggerIds,
+      clearedPending,
+      options.routeDeadlineMs,
+    );
     return false;
   }
   if (!turn) return false;
-  await afterTurn(familyId, resolvedBabyId, turn, { eventIds: [...pendingIds] });
+  await afterTurn(familyId, resolvedBabyId, turn, {
+    eventIds: [...pendingIds],
+    routeDeadlineMs: options.routeDeadlineMs,
+  });
   await scheduleLateUndoReplan(
     familyId,
     resolvedBabyId,
     activeMeta.aborted,
     activeMeta.skippedDeletedIds,
+    options.routeDeadlineMs,
   );
   return true;
 }
@@ -972,6 +1103,7 @@ export async function planAfterEventChange(
   changes: ChangedEvent[],
   options: { sourceDevice?: string; beforeRev?: number | null; afterRev?: number } = {},
 ): Promise<EventWritePlanResult> {
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   let outcome: PlanAfterEventsOutcome = NO_IN_FLIGHT_CANCEL;
   try {
     outcome = await planAfterEvents(
@@ -981,6 +1113,7 @@ export async function planAfterEventChange(
       memberId,
       changes,
       options.sourceDevice,
+      { routeDeadlineMs },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
@@ -988,7 +1121,9 @@ export async function planAfterEventChange(
   }
   let update: ReturnType<typeof updateJson> | undefined;
   try {
-    update = await currentUpdate(familyId, babyId, deviceId, options.sourceDevice);
+    update = await currentUpdate(familyId, babyId, deviceId, options.sourceDevice, {
+      routeDeadlineMs,
+    });
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
     if (error instanceof HttpError && error.code === "baby_not_found") {
@@ -1042,14 +1177,17 @@ export async function planAfterEventsSafely(
   changes: ChangedEvent[],
   sourceDevice?: string,
 ): Promise<ReturnType<typeof updateJson> | undefined> {
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   try {
-    await planAfterEvents(familyId, babyId, deviceId, memberId, changes, sourceDevice);
+    await planAfterEvents(familyId, babyId, deviceId, memberId, changes, sourceDevice, {
+      routeDeadlineMs,
+    });
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
     console.error("the planner failed after an event write", error);
   }
   try {
-    return await currentUpdate(familyId, babyId, deviceId, sourceDevice);
+    return await currentUpdate(familyId, babyId, deviceId, sourceDevice, { routeDeadlineMs });
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
     if (error instanceof HttpError && error.code === "baby_not_found") return undefined;
@@ -1069,14 +1207,16 @@ export async function currentUpdate(
   babyId: string,
   deviceId?: string,
   sourceDevice?: string,
+  options: { routeDeadlineMs?: number } = {},
 ) {
+  const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
   const { db, now } = getDeps();
   let context = await loadContext(db, familyId, now(), babyId);
   const dueAt = replanDueAt(context.state, context.now);
   if (dueAt && dueAt.getTime() <= context.now.getTime()) {
     let reload = false;
     try {
-      reload = await runPendingReplan(familyId, babyId);
+      reload = await runPendingReplan(familyId, babyId, { routeDeadlineMs });
     } catch (error) {
       if (error instanceof HttpError && error.status === 401) throw error;
       console.error("the pending replan failed during a plan read", error);
@@ -1138,6 +1278,7 @@ async function parentTurn(
     memberId: string;
   },
 ): Promise<TurnResult> {
+  const routeDeadlineMs = performance.now() + ROUTE_MAX_DURATION_MS;
   const { db, now } = getDeps();
   // Refuse before claiming; then claim first and read the log after (see `forcedReplan`).
   // The pending mark stays: this turn may only say "you're welcome", and an event that is
@@ -1164,7 +1305,11 @@ async function parentTurn(
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
   });
   if (!turn.cancelled) {
-    await afterTurn(familyId, babyRow.id, turn, { chat: input.purpose === "chat", canPlan });
+    await afterTurn(familyId, babyRow.id, turn, {
+      chat: input.purpose === "chat",
+      canPlan,
+      routeDeadlineMs,
+    });
     // When this turn saved a plan, `onPlanSaved` already scheduled the sync push.
     if (!turn.plan && turn.rows.length > 0) {
       scheduleSyncPush(familyId, {
