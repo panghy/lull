@@ -132,6 +132,33 @@ function cutAtWhitespace(text: string, budget: number): string {
 }
 
 /**
+ * Classifies a line-start prefix against the accepted `Suggest:` marker variants
+ * (`Suggest:`, `**Suggest:**`, `**Suggest**:`, `- Suggest:`, `* Suggest:`, `• Suggest:`,
+ * `- **Suggest:**`, `- **Suggest**:`).
+ */
+const SUGGEST_MARKER_HEADS = ["suggest:", "**suggest:", "**suggest**:"] as const;
+
+function classifySuggestLinePrefix(rawPrefix: string): "match" | "prefix" | "no" {
+  let s = rawPrefix.replace(/^[ \t]+/, "").toLowerCase();
+  if (s.length === 0) return "prefix";
+
+  // Optional bullet prefix (`- `, `• `, `* `). A lone `*` may still become `**Suggest:`.
+  if (s === "-" || s === "•" || s === "*") return "prefix";
+  if (/^[-•*][ \t]+/.test(s)) {
+    s = s.replace(/^[-•*][ \t]+/, "");
+    if (s.length === 0) return "prefix";
+  }
+
+  for (const head of SUGGEST_MARKER_HEADS) {
+    if (s.startsWith(head)) return "match";
+  }
+  for (const head of SUGGEST_MARKER_HEADS) {
+    if (head.startsWith(s)) return "prefix";
+  }
+  return "no";
+}
+
+/**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
  *
  * Every whitespace-delimited token is held until a trailing whitespace character arrives (or
@@ -179,8 +206,9 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
       if (atLineStart) {
         if (ch === "\n" || ch === "\r") {
           if (linePrefix.length > 0) {
-            const trimmed = linePrefix.replace(/^[ \t]+/, "").toLowerCase();
-            if (trimmed.startsWith("suggest:")) {
+            const state = classifySuggestLinePrefix(linePrefix);
+            const trimmed = linePrefix.replace(/^[ \t]+/, "");
+            if (state === "match") {
               linePrefix = "";
             } else if (trimmed.length === 0) {
               pendingBreaks += linePrefix + ch;
@@ -197,11 +225,11 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
           continue;
         }
         linePrefix += ch;
-        const trimmed = linePrefix.replace(/^[ \t]+/, "").toLowerCase();
-        if (trimmed.startsWith("suggest:")) {
+        const state = classifySuggestLinePrefix(linePrefix);
+        if (state === "match") {
           inSuggestLine = true;
           linePrefix = "";
-        } else if (trimmed.length > 0 && !"suggest:".startsWith(trimmed)) {
+        } else if (state === "no") {
           atLineStart = false;
           out += (hasBody ? pendingBreaks : "") + linePrefix;
           hasBody = true;
@@ -223,8 +251,8 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
   const flushLineFilter = (): string => {
     let out = "";
     if (!inSuggestLine && atLineStart && linePrefix.length > 0) {
-      const trimmed = linePrefix.replace(/^[ \t]+/, "").toLowerCase();
-      if (trimmed.length > 0 && !trimmed.startsWith("suggest:")) {
+      const trimmed = linePrefix.replace(/^[ \t]+/, "");
+      if (trimmed.length > 0 && classifySuggestLinePrefix(linePrefix) !== "match") {
         out = (hasBody ? pendingBreaks : "") + linePrefix;
       }
     }

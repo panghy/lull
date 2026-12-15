@@ -16,13 +16,30 @@ import {
 import { storable } from "./store";
 import { hasSecretKeyLeak } from "./stream";
 
-/** Sensible fallback suggestion when the thread is empty or the model omits/fails validation. */
-export const DEFAULT_CHAT_SUGGESTION = "What can you do?";
+/**
+ * Default fallback suggestions rotated deterministically per turn when the model omits or fails
+ * validation. Index 0 is also used when a thread is empty.
+ */
+export const DEFAULT_CHAT_SUGGESTIONS = [
+  "What can you do?",
+  "How is today going?",
+  "Log a feed for me",
+] as const;
+
+/** Sensible fallback suggestion when the thread is empty. */
+export const DEFAULT_CHAT_SUGGESTION = DEFAULT_CHAT_SUGGESTIONS[0];
+
+/** Deterministically picks a fallback suggestion for `seed` (typically the parent-turn index). */
+export function defaultChatSuggestion(seed = 0): string {
+  const n = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0;
+  return DEFAULT_CHAT_SUGGESTIONS[n % DEFAULT_CHAT_SUGGESTIONS.length]!;
+}
 
 const MAX_SUGGESTION_CHARS = 64;
 const MAX_SUGGESTION_WORDS = 10;
 
-const SUGGEST_LINE_RE = /^[ \t]*suggest:[ \t]*(.*)$/i;
+const SUGGEST_LINE_RE =
+  /^[ \t]*(?:[-•*][ \t]+)?(?:\*\*suggest(?::\*\*|\*\*:|:)|suggest:)[ \t]*(.*)$/i;
 
 /** Reject numbered internal plan row ids (nap-2, feed-1, feed-n1) in suggestion chips. */
 const PLAN_ROW_ID_RE = /\b(?:nap-\d+|feed-n?\d+)\b/i;
@@ -45,6 +62,10 @@ function unwrapCandidate(raw: string): string {
   let out = storable(raw).trim();
   // Strip a leading list bullet if the model formatted the line as "- …" or "• …".
   out = out.replace(/^[-•*]\s+/, "").trim();
+  // Strip an unmatched trailing bold marker from lines formatted like `**Suggest: Log a bottle**`.
+  if (out.endsWith("**") && !out.startsWith("**")) {
+    out = out.slice(0, -2).trim();
+  }
   // Unwrap simple matching markdown emphasis or surrounding quotes.
   for (let i = 0; i < 3; i += 1) {
     const before = out;

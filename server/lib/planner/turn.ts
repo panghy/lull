@@ -30,7 +30,7 @@ import {
   type ChatStreamEvent,
   type TextGateOutput,
 } from "../chat/stream";
-import { DEFAULT_CHAT_SUGGESTION, extractChatSuggestion } from "../chat/suggestion";
+import { defaultChatSuggestion, extractChatSuggestion } from "../chat/suggestion";
 import type { Db, Tx } from "../db/client";
 import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
@@ -795,7 +795,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     chatSuggestion = null;
   }
   if (isParentTurn && chatSuggestion === null) {
-    chatSuggestion = DEFAULT_CHAT_SUGGESTION;
+    const parentTurnIndex = stored.filter((row) => row.kind === "parent").length;
+    chatSuggestion = defaultChatSuggestion(parentTurnIndex);
   }
   if (gate) {
     if (failure === undefined && !gate.isBlocked && said !== undefined) {
@@ -1141,7 +1142,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         content: {
           text: toFix ?? CHAT_FAILED_TEXT,
           byServer: true,
-          suggestion: DEFAULT_CHAT_SUGGESTION,
+          ...(chatSuggestion ? { suggestion: chatSuggestion } : {}),
         },
       });
     }
