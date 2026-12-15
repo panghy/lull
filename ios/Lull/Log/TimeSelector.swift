@@ -238,12 +238,31 @@ struct NudgeStyle: ButtonStyle {
     var accent: Color = Theme.lavender
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Theme.ui(18, weight: .semibold))
-            .foregroundStyle(Theme.text)
-            .frame(minHeight: 48)
-            .glassButton(highlight ? .selected(accent) : .plain, in: Capsule())
-            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.32)
+        Group {
+            if enabled {
+                configuration.label.font(Theme.ui(18, weight: .semibold)).foregroundStyle(Theme.text).frame(minHeight: 48)
+                    .glassButton(highlight ? .selected(accent) : .plain, in: Capsule())
+            } else {
+                configuration.label.font(Theme.ui(18, weight: .semibold)).modifier(NudgeLook(enabled: false))
+            }
+        }
+        .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// A nudge's look: the shared light glass when on; off (+1 and +5 at now) a faint flat capsule with the label at 32%. Liquid Glass is drawn in
+/// its own layer, so an opacity around it does not dim it: the label's colour and the fill carry the dimming.
+struct NudgeLook: ViewModifier {
+    let enabled: Bool
+    static let offOpacity = 0.32
+    func body(content: Content) -> some View {
+        if enabled {
+            content.foregroundStyle(Theme.text).frame(minHeight: 48).glassButton(.plain, in: Capsule())
+        } else {
+            content.foregroundStyle(Theme.text.opacity(Self.offOpacity)).frame(minHeight: 48)
+                .background(Capsule().fill(.white.opacity(0.03)))
+                .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.6))
+        }
     }
 }
 
@@ -294,10 +313,7 @@ struct NudgeButton: View {
     var body: some View {
         Text(title).frame(maxWidth: .infinity)
             .font(Theme.ui(18, weight: .semibold))
-            .foregroundStyle(Theme.text)
-            .frame(minHeight: 48)
-            .glassButton(.plain, in: Capsule())
-            .opacity(enabled ? 1 : 0.32)
+            .modifier(NudgeLook(enabled: enabled))
             .contentShape(Capsule())
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .gesture(DragGesture(minimumDistance: 0)

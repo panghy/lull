@@ -194,7 +194,8 @@ extension View {
     /// editor's rows, the Add baby questions).
     func formSheet() -> some View { modifier(FormSheetSizing()) }
     /// The log sheets (sleep, feed): on the iPad a 560 × 720 form sheet (the page from the accessibility sizes); the phone's own sheet elsewhere.
-    func logFormSheet() -> some View { modifier(LogSheetSizing()) }
+    /// `regular`: the presenting window's width class (inside the sheet it reads compact on the iPad).
+    func logFormSheet(regular: Bool) -> some View { modifier(LogSheetSizing(regular: regular)) }
 }
 
 /// How wide a chat line gets: the thread is a centred column, the model's text at the left of it and the parent's at the right, so lines
@@ -236,13 +237,26 @@ enum PadShortcuts {
     static func modifiers(_ i: Item) -> EventModifiers { i.shift ? [.command, .shift] : .command }
 }
 
+/// The log sheets' size where the window is regular width (an iPad, not a narrow Split View or Slide Over, which get the phone's sheet):
+/// 560 × 720, never larger than the window less a margin (40 pt across, 80 pt down) for a short Stage Manager window.
+enum LogSheetSize {
+    static let preferred = CGSize(width: 560, height: 720)
+    static func size(in window: CGSize) -> CGSize {
+        CGSize(width: min(preferred.width, window.width - 40), height: min(preferred.height, window.height - 80))
+    }
+    static var windowSize: CGSize {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)?.bounds.size
+            ?? preferred
+    }
+}
+
 private struct LogSheetSizing: ViewModifier {
     @Environment(\.dynamicTypeSize) private var size
-    static let padSize = CGSize(width: 560, height: 720)
+    let regular: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if Theme.stacksRows(size) { content.presentationSizing(.page) }
-        else if UIDevice.current.userInterfaceIdiom == .pad {
-            content.environment(\.fixedSheetSize, true).presentationSizing(FixedSheetSize(size: Self.padSize))
+        else if regular {
+            content.environment(\.fixedSheetSize, true).presentationSizing(FixedSheetSize(size: LogSheetSize.size(in: LogSheetSize.windowSize)))
         }
         else { content.presentationSizing(.form) }
     }

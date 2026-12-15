@@ -352,6 +352,29 @@ final class GlassContrastUITests: XCTestCase {
         }
     }
 
+    /// At now +1 and +5 are off and look it: their labels are at 32% (Liquid Glass ignores an opacity around it, so they once stayed at full
+    /// strength), while −1 stays readable.
+    @MainActor func testAtNowPlusOneAndPlusFiveAreVisiblyDimmed() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch()
+        app.buttons["btn.asleep"].tap()
+        XCTAssertTrue(app.buttons["start.plus1"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
+        sleep(2)
+        let shot = XCUIScreen.main.screenshot()
+        for id in ["start.plus1", "start.plus5", "start.minus1"] {
+            print("CONTRAST at now \(id) \(String(format: "%.2f", contrast(shot, app.buttons[id].frame, inset: 6)))")
+        }
+        // the label at 32%: under 3:1 (it reads as off) and at least four times fainter than −1, which stays at 4.5:1 and up
+        let on = contrast(shot, app.buttons["start.minus1"].frame, inset: 6)
+        XCTAssertGreaterThanOrEqual(on, 4.5, "−1 readable")
+        for id in ["start.plus1", "start.plus5"] {
+            let off = contrast(shot, app.buttons[id].frame, inset: 6)
+            XCTAssertLessThan(off, 3, "\(id) dimmed")
+            XCTAssertLessThan(off * 4, on, "\(id) clearly fainter than −1")
+        }
+    }
+
     @MainActor func testTheGlassButtonLabelsAreReadable() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         var app = launch()

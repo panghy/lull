@@ -41,4 +41,11 @@ import SwiftUI
         XCTAssertEqual(SleepEntry.actionTitle(start: t, end: t.addingTimeInterval(30)), "Log sleep")
         XCTAssertEqual(SleepEntry.actionTitle(start: t, end: t.addingTimeInterval(94 * 60)), "Log sleep · \(Fmt.duration(94 * 60))")
     }
+
+    func testTheIPadSheetIs560By720AndNeverLargerThanTheWindow() {
+        XCTAssertEqual(LogSheetSize.size(in: CGSize(width: 1032, height: 1376)), CGSize(width: 560, height: 720), "a full iPad")
+        XCTAssertEqual(LogSheetSize.size(in: CGSize(width: 1376, height: 1032)), CGSize(width: 560, height: 720), "landscape")
+        // a short Stage Manager window: 40 pt of margin across, 80 pt down
+        XCTAssertEqual(LogSheetSize.size(in: CGSize(width: 580, height: 700)), CGSize(width: 540, height: 620))
+    }
 }
