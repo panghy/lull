@@ -15,6 +15,8 @@ struct RootView: View {
 
     enum Sheet: Identifiable {
         case log, feed, asleep
+        /// An entry picked on the iPad's + popover (the sheet opens on it).
+        case logEntry(LogSheet.Route)
         /// A predicted feed's Log it: the Feeding card, prefilled with it.
         case predictedFeed(FeedPrefill)
         /// The Stirring card, opened from the glance panel in Chat (Home opens its own).
@@ -22,11 +24,29 @@ struct RootView: View {
         /// The confirm sheet is built when it opens, from the sleep as it was then.
         case awake(SleepConfirm)
         var id: String {
-            switch self { case .log: "log"; case .feed, .predictedFeed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
+            switch self { case .log, .logEntry: "log"; case .feed, .predictedFeed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
         }
     }
     /// Stats is a rail destination only: on the phone it is Home's first page (`HomePages`).
     enum Tab: String, CaseIterable { case home, stats, chat, history, settings }
+
+    /// The + : on the iPad a glass popover from the + with the three tiles (a sheet when the window is compact); on the iPhone the sheet.
+    @State private var logPopover = false
+    /// The entry picked on the popover: its sheet opens once the popover has gone.
+    @State private var pickedEntry: LogSheet.Route?
+    private func openLog() { if RingPopover.usesPopover(layoutMode) { logPopover = true } else { sheet = .log } }
+    private func logPanel() -> AnyView {
+        AnyView(
+            LogTilesPanel(store: store) { t in
+                pickedEntry = switch t { case .feed: .feed; case .sleep: .sleep; case .diaper: .diaper }
+                logPopover = false
+            }
+            .padding(16).frame(width: 460)
+            .onDisappear { if let r = pickedEntry { pickedEntry = nil; sheet = .logEntry(r) } }
+            .presentationCompactAdaptation(.sheet)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("logMenu")
+        )
+    }
     @State private var tabs = TabState()
     @State private var keyboardUp = false
     /// The system vertical bar's edge for this window (the folded iPhone Duo); unspecified on every other device.
@@ -68,12 +88,12 @@ struct RootView: View {
         }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
-                if layoutMode.usesRail { NavRailView(selection: selection, openLog: { sheet = .log }) }
+                if layoutMode.usesRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
                 if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
-                    TabBarView(selection: selection, openLog: { sheet = .log })
+                    TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
                 }
             }
             .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }
@@ -96,6 +116,7 @@ struct RootView: View {
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {
             case .log: LogSheet(store: store).formSheet()
+            case .logEntry(let r): LogSheet(store: store, startRoute: r).formSheet()
             case .feed: LogSheet(store: store, startRoute: .feed).formSheet()
             case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).formSheet()
             case .asleep: AsleepConfirmSheet(store: store).formSheet()

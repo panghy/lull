@@ -27,6 +27,8 @@ struct LogSheet: View {
             if route == .feed {
                 // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
                 FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil, prefill: prefill)
+            } else if route == .tiles {
+                menu
             } else {
                 entries
             }
@@ -42,7 +44,7 @@ struct LogSheet: View {
         NavigationStack {
             Group {
                 switch route {
-                case .tiles: tiles
+                case .tiles: EmptyView()   // the panel is its own sheet (`menu`)
                 case .feed: EmptyView()
                 case .sleep: SleepEntry(store: store, close: { dismiss() }, at: at)
                 case .diaper: DiaperEntry(store: store, close: { dismiss() }, at: at)
@@ -65,28 +67,35 @@ struct LogSheet: View {
         switch route { case .tiles: "Log"; case .feed: "Feed"; case .sleep: "Sleep"; case .diaper: "Diaper" }
     }
 
-    private var tiles: some View {
-        VStack(spacing: 14) {
-            ForEach(Array(store.prefs.tileOrder.enumerated()), id: \.element) { i, t in
-                Button { open(t) } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: icon(t)).font(.system(size: i == 0 ? 30 : 24)).frame(width: 44)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(name(t)).font(Theme.display(i == 0 ? 28 : 22, weight: .medium))
-                            if t == .feed, store.feed != nil { Text("Timer running").font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.sun) }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(Theme.textDim)
-                    }
-                    .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: i == 0 ? 110 : 84)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(i == 0 ? Theme.cardHi : Theme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line))
-                    .foregroundStyle(Theme.text)
-                }.accessibilityIdentifier("tile.\(t.rawValue)")
+    @State private var menuHeight: CGFloat = 0
+    @State private var bottomInset: CGFloat = 0
+    /// The sheet's side safe areas (the folded Duo's status strip is on one side): the other side gets the difference as padding, so the
+    /// margins match and the tiles stay clear of the strip.
+    @State private var sideInsets: (leading: CGFloat, trailing: CGFloat) = (0, 0)
+
+    /// The + panel: three tiles in a compact glass sheet with a drag handle, no title and no Cancel (a swipe down or a tap outside closes
+    /// it), as tall as the tiles plus the bottom safe area (SheetFit, as the cards).
+    private var menu: some View {
+        LogTilesPanel(store: store) { open($0) }
+            .padding(.top, 26).padding(.horizontal, 16).padding(.bottom, 4)
+            .padding(.leading, max(0, sideInsets.trailing - sideInsets.leading))
+            .padding(.trailing, max(0, sideInsets.leading - sideInsets.trailing))
+            .fixedSize(horizontal: false, vertical: true)
+            // settled values only: a fitted sheet and its own measurement must not feed each other
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - menuHeight) >= 1 { menuHeight = $0 } }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: [CGFloat].self) { [$0.safeAreaInsets.leading.rounded(), $0.safeAreaInsets.trailing.rounded()] } action: { v in
+                if abs(v[0] - sideInsets.leading) >= 1 || abs(v[1] - sideInsets.trailing) >= 1 { sideInsets = (v[0], v[1]) }
             }
-            Spacer()
-        }
-        .padding(20)
+            // the window's home indicator inset (not the sheet's: a clamped sheet's own inset grows with it, seen at 147 pt on the Duo)
+            .onAppear { bottomInset = Self.windowBottomInset }
+            .presentationDragIndicator(.visible)
+            .presentationDetents(menuHeight > 0 ? [.height(SheetFit.height(content: menuHeight, bottomInset: bottomInset))] : [.medium])
+            .accessibilityElement(children: .contain).accessibilityIdentifier("logMenu")
+    }
+
+    static var windowBottomInset: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)?.safeAreaInsets.bottom ?? 0
     }
 
     private func open(_ t: LogPrefs.Tile) {
@@ -95,12 +104,6 @@ struct LogSheet: View {
         case .sleep: route = .sleep
         case .diaper: route = .diaper
         }
-    }
-    private func icon(_ t: LogPrefs.Tile) -> String {
-        switch t { case .feed: "drop.fill"; case .sleep: "moon.zzz.fill"; case .diaper: "checkmark.circle" }
-    }
-    private func name(_ t: LogPrefs.Tile) -> String {
-        switch t { case .feed: "Feed"; case .sleep: "Sleep"; case .diaper: "Diaper" }
     }
 }
 
@@ -218,7 +221,7 @@ struct FeedEntry: View {
         if past {
             return ("Log feed", Theme.lavender, "pastSave", end > start, {
                 let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
-                store.prefs.feedKind = .breast; store.prefs.used(.feed)
+                store.prefs.feedKind = .breast
                 var p: [String: JSONValue] = ["sides": .array(sides)]
                 if let n = NoteText.clean(note) { p["note"] = .string(n) }
                 logged(store.log(EventKind.breast, start: start, end: end, payload: p))
