@@ -116,7 +116,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             pediatrician for medical concerns.
           </p>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
-            <span>© 2026 Lull</span>
+            <span>© 2026 Clement Pang (Lull)</span>
             <a href="/privacy" style={linkStyle}>
               Privacy Policy
             </a>

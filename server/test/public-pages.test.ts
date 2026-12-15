@@ -43,20 +43,32 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(privacyMetadata.title).toBe("Privacy Policy");
     const html = render(PrivacyPage);
     expect(html).toContain("Privacy Policy");
+    expect(html).toContain("Clement Pang");
     expect(html).toContain("hello@lull.family");
     expect(html).toContain("Sign in with Apple");
-    expect(html).toContain("Purchase History");
+    expect(html).toContain("Purchase");
     expect(html).toContain("Baby profiles");
     expect(html).toContain("APNs");
+    expect(html).toContain("Vercel");
+    expect(html).toContain("Neon");
+    expect(html).toContain("Upstash QStash");
+    expect(html).toContain("OpenRouter");
+    expect(html).toContain("Children");
+    expect(html).toContain("originalTransactionId");
+    expect(html).toContain("California");
     expect(html).toContain("Delete account");
     expect(html).toMatch(/do not sell|never sell|no cross-app tracking/i);
     expect(html).toContain("not medical advice");
   });
 
-  it("renders /terms with non-medical disclaimer and auto-renewing App Store subscription terms", () => {
+  it("renders /terms with non-medical disclaimer, Apple third-party terms, Texas law, and subscription terms", () => {
     expect(termsMetadata.title).toBe("Terms of Use");
     const html = render(TermsPage);
     expect(html).toContain("Terms of Use");
+    expect(html).toContain("Clement Pang");
+    expect(html).toContain("State of Texas, USA");
+    expect(html).toContain("third-party beneficiaries");
+    expect(html).toContain("reportaproblem.apple.com");
     expect(html).toContain("hello@lull.family");
     expect(html).toContain("not medical advice");
     expect(html).toContain("24 hours");

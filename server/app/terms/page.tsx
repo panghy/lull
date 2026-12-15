@@ -18,100 +18,136 @@ export default function TermsPage() {
   return (
     <SiteShell>
       <h1 style={headingStyle}>Terms of Use</h1>
-      <p style={{ ...mutedStyle, marginTop: 0 }}>Effective date: December 15, 2026 · Operator: Lull</p>
-
-      <div style={{ ...cardStyle, borderColor: "rgba(252, 212, 102, 0.45)", marginBottom: 24 }}>
-        <strong>Important — Not Medical Advice:</strong> Lull is a sleep planning and tracking
-        tool, not medical advice, diagnosis, or treatment. AI-generated sleep windows and chat
-        responses are informational only and may be inaccurate. Always consult a qualified
-        pediatrician or healthcare professional regarding your baby&apos;s health, feeding, fever,
-        or medical concerns.
-      </div>
-
-      <h2 style={sectionTitleStyle}>1. Free manual logging &amp; paid AI plans</h2>
-      <p>
-        Lull is free to download. Manual logging of sleep, feeds, diapers, and notes, full history,
-        the Today timeline, and caregiver sync remain free forever, even if a paid subscription
-        lapses or is canceled.
+      <p style={{ ...mutedStyle, marginTop: 0 }}>
+        Effective date: December 15, 2026 · Operator: Clement Pang (&ldquo;Lull&rdquo;) · Contact:{" "}
+        <a href="mailto:hello@lull.family" style={accentLinkStyle}>
+          hello@lull.family
+        </a>
       </p>
 
-      <h2 style={sectionTitleStyle}>2. Auto-renewing App Store subscriptions</h2>
+      <div style={{ ...cardStyle, borderColor: "rgba(252, 212, 102, 0.45)", marginBottom: 24 }}>
+        <strong>1. Not Medical Advice (Important):</strong> Lull is a parenting sleep-tracking and
+        schedule-planning tool.{" "}
+        <strong>
+          Lull does not provide medical advice, diagnosis, or treatment, and is not a substitute for
+          professional pediatric care.
+        </strong>{" "}
+        AI-generated sleep plans and chat replies are informational suggestions based on the events
+        you log and general age ranges — they can be wrong and must always be evaluated with your
+        own judgment. Always follow safe-sleep practices (back to sleep on a firm, flat surface with
+        nothing loose in the sleep space). If your baby has a fever, trouble breathing, reduced wet
+        diapers, poor feeding, is unusually hard to wake, or causes you any medical concern, contact
+        your pediatrician or emergency services immediately.
+      </div>
+
+      <h2 style={sectionTitleStyle}>2. Free Manual Logging &amp; Auto-Renewing Subscriptions</h2>
       <p>
-        AI sleep planning, proactive nudges, and Ask Lull chat require an active Lull subscription
-        purchased through Apple&apos;s App Store:
+        Lull is free to download. Manual event logging (sleep, feeds, diapers, cues, stirs, notes),
+        history viewing, and caregiver sync remain free even without an active subscription.
+      </p>
+      <p>
+        Optional family-wide subscriptions unlock adaptive AI planning, proactive AI nudges, and Ask
+        Lull chat for your whole Lull family (up to 6 caregivers):
       </p>
       <ul>
         <li>
-          <strong>Standard:</strong> $12.99/month or $119.99/year (7-day free trial for eligible
-          new subscribers).
+          <strong>Standard:</strong> $12.99/month or $119.99/year (7-day free trial for eligible new
+          subscribers).
         </li>
         <li>
-          <strong>Pro:</strong> $24.99/month or $239.99/year (no free trial; upgrade anytime).
+          <strong>Pro:</strong> $24.99/month or $239.99/year.
         </li>
         <li>
           <strong>BYOK (Bring Your Own Key):</strong> $1.99/month or $19.99/year (7-day free trial
-          for eligible new subscribers).
+          for eligible new subscribers); requires your own OpenRouter API key, and your OpenRouter
+          inference costs are billed directly by OpenRouter.
         </li>
       </ul>
+      <p>
+        <strong>Billing, Trials &amp; Renewal:</strong>
+      </p>
       <ul>
         <li>
-          Payment is charged to your Apple Account at confirmation of purchase (or after any
-          applicable free trial ends).
+          Payment is charged to your Apple Account at confirmation of purchase (or when a free trial
+          ends, if eligible).
         </li>
         <li>
-          Subscriptions automatically renew for the same duration unless canceled at least{" "}
+          Subscriptions renew automatically unless canceled at least{" "}
           <strong>24 hours before the end of the current period</strong>.
         </li>
         <li>
-          You can manage or cancel your subscription anytime in your Apple Account Settings.
-          Leaving a family or deleting your Lull account does not automatically cancel an active
-          Apple subscription.
+          Manage or cancel anytime in <strong>iOS Settings → Apple Account → Subscriptions</strong>.
+          Deleting the app or deleting your Lull account does <strong>not</strong> automatically
+          cancel an Apple subscription.
         </li>
         <li>
-          Apple Family Sharing is not enabled on Lull subscriptions because one Lull subscription
-          already covers your whole Lull family (up to 6 caregivers invited inside the app).
+          Refunds are handled directly by Apple at{" "}
+          <a href="https://reportaproblem.apple.com" style={accentLinkStyle}>
+            reportaproblem.apple.com
+          </a>
+          .
+        </li>
+        <li>
+          <strong>Apple Family Sharing is not enabled</strong> on Lull subscriptions because one
+          Lull subscription already covers up to 6 invited caregivers inside the app.
         </li>
       </ul>
 
-      <h2 style={sectionTitleStyle}>3. Managed AI models &amp; fair use</h2>
-      <p>
-        On Standard and Pro plans, Lull selects and continuously upgrades the underlying AI models
-        without promising any specific model name or third-party vendor. To keep plans sustainable
-        for all families, unusually heavy usage may temporarily step down to a faster model until
-        your rolling usage window refreshes. Manual logging is never affected.
-      </p>
-
-      <h2 style={sectionTitleStyle}>4. Grace periods &amp; family changes</h2>
+      <h2 style={sectionTitleStyle}>3. Managed AI Models &amp; Fair Use</h2>
       <ul>
         <li>
-          <strong>Billing Grace Period:</strong> If an Apple renewal payment fails, AI planning
-          remains active for up to 16 days while Apple retries payment.
+          On Standard and Pro plans, Lull selects, routes, and continuously upgrades the underlying
+          AI models automatically; we do not guarantee any specific third-party model or vendor.
         </li>
         <li>
-          <strong>Family Transition Grace:</strong> If the paying member leaves or is removed from
-          a shared family, their subscription detaches immediately and remaining family members
-          receive 7 days of uninterrupted AI planning so a remaining owner can subscribe.
+          To keep subscriptions sustainable for every family, managed tiers are subject to automated
+          fair-use and burst protections. If a family&apos;s usage significantly exceeds normal
+          household patterns, Lull may temporarily route requests to a faster model (without cutting
+          off access) until the rolling allowance refreshes, or rate-limit excessive automated or
+          off-topic requests.
+        </li>
+        <li>
+          You agree to use Ask Lull strictly for baby sleep and care planning and not to resell,
+          scrape, or automate Lull as a general-purpose AI proxy.
         </li>
       </ul>
 
-      <h2 style={sectionTitleStyle}>5. BYOK tier terms</h2>
+      <h2 style={sectionTitleStyle}>4. Billing Grace &amp; Family Changes</h2>
+      <ul>
+        <li>
+          If a renewal payment fails, Apple provides a <strong>16-day Billing Grace Period</strong>{" "}
+          during which AI planning continues uninterrupted while you update your payment method.
+        </li>
+        <li>
+          If a paying member leaves or deletes their account, their Apple subscription is detached
+          from the old family and the remaining caregivers receive a{" "}
+          <strong>7-day transition grace period</strong> to start a new plan.
+        </li>
+        <li>
+          If a subscription expires without renewal, AI planning and chat pause while manual
+          logging, history, and caregiver sync remain accessible.
+        </li>
+      </ul>
+
+      <h2 style={sectionTitleStyle}>5. Disclaimers, Limitation of Liability &amp; Apple Terms</h2>
       <p>
-        The BYOK tier requires both an active Lull BYOK subscription and your own OpenRouter API
-        key. You are responsible for your OpenRouter account, usage charges, and compliance with
-        OpenRouter&apos;s terms.
+        Lull is provided &ldquo;as is&rdquo; and &ldquo;as available&rdquo; without warranties of
+        any kind. To the maximum extent permitted by law, Lull is not liable for indirect,
+        incidental, special, or consequential damages arising from your use of the app or reliance
+        on AI-generated plans.
+      </p>
+      <p>
+        These Terms are between you and Clement Pang, not Apple Inc. (&ldquo;Apple&rdquo;). Apple
+        has no obligation to furnish maintenance or support for Lull. To the extent Lull fails to
+        conform to any applicable warranty, you may notify Apple for a refund of the purchase price
+        (if any), and Apple has no other warranty obligation. Apple and its subsidiaries are
+        third-party beneficiaries of these Terms and may enforce them against you.
       </p>
 
-      <h2 style={sectionTitleStyle}>6. Acceptable use &amp; liability</h2>
+      <h2 style={sectionTitleStyle}>6. Governing Law &amp; Contact</h2>
       <p>
-        Lull is provided &ldquo;as is&rdquo; without warranties of any kind. To the maximum extent
-        permitted by law, Lull is not liable for indirect, incidental, or consequential damages
-        arising from use of the app. We may suspend accounts that attempt to abuse or circumvent
-        service limits.
-      </p>
-
-      <h2 style={sectionTitleStyle}>7. Contact</h2>
-      <p>
-        Questions about these terms? Email{" "}
+        These Terms are governed by the laws of the <strong>State of Texas, USA</strong>, without
+        regard to conflict-of-law rules. Questions? Email{" "}
         <a href="mailto:hello@lull.family" style={accentLinkStyle}>
           hello@lull.family
         </a>
