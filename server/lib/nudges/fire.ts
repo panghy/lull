@@ -174,24 +174,6 @@ async function fire(
   let planId = row.planId;
   let rowId = row.rowId;
 
-  const refreshClaimAndCheck = async (): Promise<FireResult | undefined> => {
-    // The model took its time. "Now" is when the plan came back, as it was for the sync
-    // that ran when the plan was saved: both must agree on whether the point has moved.
-    now = getDeps().now();
-    // A re-plan that took longer than a claim lasts: another delivery, or the sync of the
-    // new plan, may have taken the nudge. Then that one sends, and this job stops here.
-    const [mine] = await db
-      .update(nudge)
-      .set({ claimedAt: now })
-      .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)))
-      .returning({ id: nudge.id });
-    if (!mine) return { outcome: "ignored" };
-    claim.at = now;
-    checked = await check();
-    if ("skip" in checked) return skip(checked.skip);
-    return undefined;
-  };
-
   if (row.origin === "plan") {
     let current: PlanRecord | undefined;
     if (KIND_RULES[row.kind].replanFirst && !row.replanned) {
@@ -215,11 +197,20 @@ async function fire(
         // The alert matters more than the fresh plan: it goes with the stored times.
         console.error(`nudge ${row.id}: the re-plan failed`, error);
       }
-      const stop = await refreshClaimAndCheck();
-      if (stop) return stop;
-    } else if (await catchUpPendingReplan()) {
-      const stop = await refreshClaimAndCheck();
-      if (stop) return stop;
+      // The model took its time. "Now" is when the plan came back, as it was for the sync
+      // that ran when the plan was saved: both must agree on whether the point has moved.
+      now = getDeps().now();
+      // A re-plan that took longer than a claim lasts: another delivery, or the sync of the
+      // new plan, may have taken the nudge. Then that one sends, and this job stops here.
+      const [mine] = await db
+        .update(nudge)
+        .set({ claimedAt: now })
+        .where(and(eq(nudge.id, row.id), eq(nudge.status, "firing"), eq(nudge.claimedAt, claim.at)))
+        .returning({ id: nudge.id });
+      if (!mine) return { outcome: "ignored" };
+      claim.at = now;
+      checked = await check();
+      if ("skip" in checked) return skip(checked.skip);
     }
     current ??= await latestPlan(db, row.babyId);
     if (current) {
@@ -256,6 +247,7 @@ async function fire(
         await finish("moved", `moved to ${point.at.toISOString()}`);
         // The plan's own sync has scheduled the new time. Once more, in case it could not.
         await syncNudges(row.babyId);
+        await catchUpPendingReplan();
         return { outcome: "moved", to: point.at.toISOString() };
       }
       if (point.at.getTime() > at.getTime()) at = point.at;
@@ -267,9 +259,6 @@ async function fire(
       const sleepRow = open && checked.subject.sleepId ? rowForSleep(rows, open) : undefined;
       if (sleepRow && sleepRow.id !== rowId) return skip("the alert is for another sleep");
     }
-  } else if (await catchUpPendingReplan()) {
-    const stop = await refreshClaimAndCheck();
-    if (stop) return stop;
   }
   const { subject } = checked;
 
@@ -323,6 +312,7 @@ async function fire(
       return { outcome: "retry", reason };
     }
     await finish("failed", reason);
+    await catchUpPendingReplan();
     return { outcome: "failed", reason };
   }
 
@@ -340,6 +330,8 @@ async function fire(
       detail: delivered < results.length ? describeFailures(results) : null,
     })
     .where(eq(nudge.id, row.id));
+  // Run any due pending plan retry strictly AFTER the time-critical push is sent and recorded.
+  await catchUpPendingReplan();
   return { outcome: "sent", devices: delivered, collapseId: subject.key };
 }
 

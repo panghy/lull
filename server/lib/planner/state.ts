@@ -362,6 +362,13 @@ export function replanDueAt(state: PlannerStateRow | undefined, now: Date): Date
 
 /** While a call is running, the app is asked to pull again this soon. */
 export const RUNNING_RECHECK_MS = 5_000;
+/**
+ * Only advertise an automatic retry in `update.replanAt` when due within this window (aligned
+ * with iOS's 75 s `maxReplanSpan`, covering the first 1 min retry). Longer backoffs (3 min,
+ * 10 min) are not advertised so the app's planning light honestly means "retrying now"; they
+ * run on foreground `/sync`, nudge jobs, or pull-to-refresh.
+ */
+export const RETRY_ADVERTISE_WINDOW_MS = 75_000;
 
 /**
  * `update.replanAt`: when the app should pull again because a newer plan may be on its way.
@@ -369,15 +376,22 @@ export const RUNNING_RECHECK_MS = 5_000;
  * - A planner call is running (it holds the lease): shortly from now, and not after the end
  *   of the lease. The app pulls, and gets this again until the call is done. Without it, a
  *   pull during the call would return the old plan and nothing to wait for.
- * - Otherwise, a call is waiting for the end of the debounce window: that moment.
- * - Otherwise undefined: the plan in the update is the newest there will be for now.
+ * - Otherwise, a call is waiting for the end of the debounce window, or an automatic retry is
+ *   due within `RETRY_ADVERTISE_WINDOW_MS` (75 s): that moment.
+ * - Otherwise undefined: the plan in the update is the newest there will be for now (or a
+ *   longer retry backoff will run on the next foreground pull or nudge job).
  */
 export function nextPlanAt(state: PlannerStateRow | undefined, now: Date): Date | undefined {
   const leaseEnd = state?.leaseUntil?.getTime();
   if (leaseEnd !== undefined && leaseEnd > now.getTime()) {
     return new Date(Math.min(now.getTime() + RUNNING_RECHECK_MS, leaseEnd));
   }
-  return replanDueAt(state, now);
+  const dueAt = replanDueAt(state, now);
+  if (!dueAt) return undefined;
+  if (state?.retryAfter && dueAt.getTime() - now.getTime() > RETRY_ADVERTISE_WINDOW_MS) {
+    return undefined;
+  }
+  return dueAt;
 }
 
 export async function saveStatus(
