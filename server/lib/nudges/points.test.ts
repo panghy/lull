@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { clock, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
+import { clock, INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
 import {
   hasFeedFromWindowLead,
   matchingPoint,
   planPoints,
   planRows,
   rowForSleep,
+  sleepStartedSinceCue,
 } from "./points";
 
 const t = (time: string) => `2026-12-08T${time}:00.000Z`;
@@ -443,5 +444,51 @@ describe("the words of a nudge", () => {
         }
       }
     }
+  });
+});
+
+describe("INTERRUPTION_LEVEL and sleepStartedSinceCue", () => {
+  it("maps act nudges (must_put_down, must_wake) to time-sensitive and attention nudges to active", () => {
+    expect(INTERRUPTION_LEVEL[KIND_RULES.must_put_down.level]).toBe("time-sensitive");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.must_wake.level]).toBe("time-sensitive");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.should_wake.level]).toBe("active");
+    expect(INTERRUPTION_LEVEL[KIND_RULES.dream_feed.level]).toBe("active");
+    expect(INTERRUPTION_LEVEL.info).toBe("passive");
+  });
+
+  it("detects when a sleep started at or after the row's cueFrom / earliest / likely time", () => {
+    const withCue = planRows([
+      {
+        id: "nap-2",
+        kind: "nap",
+        earliest: t("12:40"),
+        likely: t("12:45"),
+        gradient: { cueFrom: t("12:30"), mustDownBy: t("13:00") },
+      },
+    ])[0]!;
+    expect(sleepStartedSinceCue(withCue, undefined)).toBe(false);
+    expect(sleepStartedSinceCue(withCue, at("11:00"))).toBe(false);
+    expect(sleepStartedSinceCue(withCue, at("12:29"))).toBe(false);
+    expect(sleepStartedSinceCue(withCue, at("12:30"))).toBe(true);
+    expect(sleepStartedSinceCue(withCue, at("12:35"))).toBe(true);
+
+    // Falls back to earliest, then likely, when cueFrom is absent.
+    const noCue = planRows([
+      {
+        id: "nap-3",
+        kind: "nap",
+        earliest: t("14:40"),
+        likely: t("14:50"),
+        gradient: { mustDownBy: t("15:00") },
+      },
+    ])[0]!;
+    expect(sleepStartedSinceCue(noCue, at("14:39"))).toBe(false);
+    expect(sleepStartedSinceCue(noCue, at("14:40"))).toBe(true);
+
+    const likelyOnly = planRows([
+      { id: "nap-4", kind: "nap", likely: t("16:50"), gradient: { mustDownBy: t("17:00") } },
+    ])[0]!;
+    expect(sleepStartedSinceCue(likelyOnly, at("16:49"))).toBe(false);
+    expect(sleepStartedSinceCue(likelyOnly, at("16:50"))).toBe(true);
   });
 });

@@ -24,6 +24,7 @@ import {
   planPoints,
   planRows,
   rowForSleep,
+  sleepStartedSinceCue,
   type PlanPoint,
   type PlanRowTimes,
 } from "./points";
@@ -188,8 +189,15 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
     );
 
     // For the sleep in progress more is known now: he needs no "put him down" for it, and a
-    // wake prompt the no-nag rules already forbid is not scheduled.
+    // wake prompt the no-nag rules already forbid is not scheduled. Also skip `must_put_down`
+    // for any row where a sleep has already started since its cue (even if it already ended).
     const state = await readSleepState(tx, babyId, now);
+    const rowsById = new Map(rows.map((row) => [row.id, row]));
+    points = points.filter((point) => {
+      if (point.kind !== "must_put_down") return true;
+      const matched = rowsById.get(point.rowId);
+      return !(matched && sleepStartedSinceCue(matched, state.latestSleepStartAt));
+    });
     const sleepRow = state.open && rowForSleep(rows, state.open);
     const found = subjectOf("should_wake", state, babyId);
     if (sleepRow && "subject" in found) {
@@ -412,6 +420,7 @@ function overdueActPoint(
   let latest: PlanPoint | undefined;
   for (const row of rows) {
     if ((row.kind !== "nap" && row.kind !== "bedtime") || row.sleepEventId) continue;
+    if (sleepStartedSinceCue(row, state.latestSleepStartAt)) continue;
     if (!overdue(row.mustDownBy, state.lastEnded?.endAt)) continue;
     if (!latest || row.mustDownBy.getTime() > latest.at.getTime()) {
       latest = { kind: "must_put_down", at: row.mustDownBy, rowId: row.id };

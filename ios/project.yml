@@ -64,6 +64,7 @@ targets:
         com.apple.developer.applesignin: [Default]
         # the OpenRouter sign-in's https callback (lull.family serves the apple-app-site-association)
         com.apple.developer.associated-domains: ["webcredentials:lull.family", "applinks:lull.family"]
+        com.apple.developer.usernotifications.time-sensitive: true
   LullTests:
     type: bundle.unit-test
     platform: iOS

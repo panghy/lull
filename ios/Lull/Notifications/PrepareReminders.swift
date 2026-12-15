@@ -70,7 +70,7 @@ final class PrepareReminders {
         var info: [String: Any] = ["prediction": p.key]
         if let id = babyID() { info["babyId"] = id }
         c.userInfo = info
-        // as the other alerts: they come through when the parent has allowed Lull in a Focus, never time-sensitive
+        // Prepare reminders are never time-sensitive: only must-put-down and must-wake alerts use .timeSensitive.
         c.interruptionLevel = .active
         c.sound = .default
         return c

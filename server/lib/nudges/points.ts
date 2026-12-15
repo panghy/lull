@@ -168,6 +168,20 @@ export function planPoints(rows: PlanRowTimes[], options: PlanPointsOptions = {}
 }
 
 /**
+ * True when any logged sleep started at or after this sleep row's cue time
+ * (`cueFrom ?? earliest ?? likely`), so a `must_put_down` alert for this row is moot even if
+ * that sleep has already ended.
+ */
+export function sleepStartedSinceCue(
+  row: PlanRowTimes,
+  latestSleepStartAt: Date | undefined,
+): boolean {
+  if (!latestSleepStartAt) return false;
+  const cueAt = row.cueFrom ?? row.earliest ?? row.likely;
+  return cueAt !== undefined && latestSleepStartAt.getTime() >= cueAt.getTime();
+}
+
+/**
  * The row a sleep belongs to: the row the planner tied to that sleep event, or else, by the
  * app's own rule (HomeModel `nearestSleepRow`), a sleep row whose put-down window, widened by
  * 2 h before and 1 h after, holds the sleep's start. The nearest `likely` wins.

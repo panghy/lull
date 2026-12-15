@@ -93,13 +93,14 @@ export function parsePromptId(promptId: unknown): { rowId: string; kind: NudgeKi
 }
 
 /**
- * The `interruption-level` of the push. No level is time-sensitive (decided 2026-12-11): a parent
- * who wants Lull's alerts during a Focus allows Lull in that Focus.
+ * The `interruption-level` of the push. `act` nudges (`must_put_down`, `must_wake`) are
+ * `time-sensitive` so they break through Focus and Scheduled Summary; `should_wake` and
+ * `dream_feed` (`attention`) stay `active`.
  */
-export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active"> = {
+export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active" | "time-sensitive"> = {
   info: "passive",
   attention: "active",
-  act: "active",
+  act: "time-sensitive",
 };
 
 /** A time as the app shows it: "4:00", "3:45" (12-hour, no am or pm), in the family's zone. */

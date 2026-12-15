@@ -18,10 +18,16 @@ import UserNotifications
     func testAtNightEveryBackupAlertIsAsInTheDaytime() {
         let n = LocalNudges(); n.calendar = utc
         let r = Dictionary(uniqueKeysWithValues: n.requests(plan: plan(), events: [], now: at(12)).map { ($0.identifier, $0) })
-        for id in ["local.bed.down", "local.bed.should", "local.bed.must", "local.df.dream"] {
+        let expected: [(String, UNNotificationInterruptionLevel)] = [
+            ("local.bed.down", .timeSensitive),
+            ("local.bed.should", .active),
+            ("local.bed.must", .timeSensitive),
+            ("local.df.dream", .active),
+        ]
+        for (id, level) in expected {
             let c = r[id]?.content
             XCTAssertNotNil(c, "\(id) is scheduled at night too")
-            XCTAssertEqual(c?.interruptionLevel, .active, id)
+            XCTAssertEqual(c?.interruptionLevel, level, id)
             XCTAssertNotNil(c?.sound, "\(id) has its sound: nothing is quieted at night")
         }
     }
@@ -35,11 +41,19 @@ import UserNotifications
         XCTAssertEqual(d.string(forKey: "other"), "keep", "only the night keys go")
     }
 
-    func testTheAppNeverUsesTimeSensitiveAlerts() throws {
+    func testActAlertsUseTimeSensitiveAndEntitlementIsPresent() throws {
         let root = #filePath.replacingOccurrences(of: "LullTests/NightModeRemovedTests.swift", with: "")
         let plist = try XCTUnwrap(NSDictionary(contentsOfFile: root + "Lull/Resources/Lull.entitlements"))
-        XCTAssertNil(plist["com.apple.developer.usernotifications.time-sensitive"], "parents allow Lull in the Focus themselves")
-        let source = try String(contentsOfFile: root + "Lull/Notifications/Notifications.swift", encoding: .utf8)
-        XCTAssertFalse(source.contains(".timeSensitive"), "no time-sensitive level and no time-sensitive authorization")
+        XCTAssertEqual(plist["com.apple.developer.usernotifications.time-sensitive"] as? Bool, true,
+                       "must-put-down and must-wake alerts need the Time Sensitive entitlement")
+        let n = LocalNudges(); n.calendar = utc
+        let nap = PlanRow(id: "nap-2", kind: "nap", earliest: at(13, 45), likely: at(14), latest: at(14, 15),
+                          gradient: Gradient(mustDownBy: at(14, 15), shouldWakeBy: at(15, 30), mustWakeBy: at(15, 45)))
+        let df = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: at(22), likely: at(22, 30), latest: at(23), gradient: nil)
+        let reqs = Dictionary(uniqueKeysWithValues: n.requests(plan: PlanDTO(rows: [nap, df], createdAt: at(11)), events: [], now: at(12)).map { ($0.identifier, $0) })
+        XCTAssertEqual(reqs["local.nap-2.down"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertEqual(reqs["local.nap-2.must"]?.content.interruptionLevel, .timeSensitive)
+        XCTAssertEqual(reqs["local.nap-2.should"]?.content.interruptionLevel, .active)
+        XCTAssertEqual(reqs["local.df.dream"]?.content.interruptionLevel, .active)
     }
 }
