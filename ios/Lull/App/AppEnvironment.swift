@@ -91,6 +91,8 @@ final class AppEnvironment {
             if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
             // LULL_CHAT_STREAM=1: the chat reply streams (dots, then words); =reset: words, a reset, then the words again; =slow: the dots
             // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled); =long: a reply several screens long.
+            // LULL_CHAT_REPLY: the mock's reply text (a short one, or paragraphs with blank lines between them)
+            if let reply = env["LULL_CHAT_REPLY"] { mock.chatReplyOverride = reply.replacingOccurrences(of: "\\n", with: "\n") }
             if let mode = env["LULL_CHAT_STREAM"] {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
                 // slow on purpose: a UI test needs seconds to look at each stage

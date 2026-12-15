@@ -83,3 +83,93 @@ struct ChatPin: Equatable {
         if sameContent && sameArea && movedUp && (atTop || voiceOver) { pinned = false }
     }
 }
+
+/// A reply's paragraphs, split at blank lines: it is drawn one Text per paragraph, so no single text grows to thousands of points (on the
+/// SE at the accessibility sizes a 30-paragraph reply as one Text hung the app, or made the scroll view jump), and as it streams only the
+/// last paragraph changes. The ids are the paragraphs' places, so the ones already there keep theirs.
+enum ChatParagraphs {
+    struct Part: Identifiable, Equatable { let id: Int; let text: String }
+    static func split(_ text: String) -> [Part] {
+        text.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .newlines) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .enumerated().map { Part(id: $0.offset, text: $0.element) }
+    }
+    /// What VoiceOver reads and Copy copies: the whole reply.
+    static func spoken(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+/// A reply in its bubble, a slice per paragraph: each paragraph is a Text with its own share of the bubble's background and outline, so no
+/// single view or layer is thousands of points tall (on the SE at the accessibility sizes a 30-paragraph reply as one bubble, over 10,000 pt,
+/// was not drawn at all). The slices meet with no gap and no line between them.
+/// A saved reply: its bubble, and one message to VoiceOver (the whole reply, with Copy, as the long-press offers it on its paragraphs).
+struct ReplyMessage: View {
+    let text: String
+    var body: some View {
+        let whole = ChatParagraphs.spoken(text)
+        ReplyBubble(text: text, copy: whole)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(whole)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityAction(named: "Copy") { UIPasteboard.general.string = whole }
+    }
+}
+
+struct ReplyBubble: View {
+    let text: String
+    /// What Copy copies (the whole reply), on a long-press of any paragraph; nil: no menu (a reply still streaming).
+    var copy: String? = nil
+    var body: some View {
+        let parts = ChatParagraphs.split(text)
+        VStack(spacing: 0) {
+            ForEach(parts) { p in
+                // one paragraph: the bubble hugs its text; several: the slices share the full width, one bubble
+                let slice = ReplySlice(text: p.text, first: p.id == 0, last: p.id == parts.count - 1, fill: parts.count > 1)
+                if let copy {
+                    slice.contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = copy } }
+                } else {
+                    slice
+                }
+            }
+        }
+    }
+}
+
+/// One paragraph of a reply with its slice of the bubble (see ReplyBubble).
+struct ReplySlice: View {
+    let text: String
+    let first: Bool
+    let last: Bool
+    /// Takes the full width (a reply of several paragraphs); else hugs the text.
+    var fill = true
+    @Environment(\.displayScale) private var scale
+
+    /// How far a slice's fill reaches past its bottom: a pixel into the next slice (which draws over it), so no hairline shows where
+    /// slice heights fall between pixels; none for the last.
+    static func overlap(last: Bool, scale: CGFloat) -> CGFloat { last ? 0 : 1 / max(scale, 1) }
+    struct Radii { var topLeading: CGFloat; var topTrailing: CGFloat; var bottomLeading: CGFloat; var bottomTrailing: CGFloat }
+    /// The bubble's corners (ChatView.bubble, Lull's side): the first slice has its top ones, the last its bottom ones.
+    static func radii(first: Bool, last: Bool) -> Radii {
+        Radii(topLeading: first ? 20 : 0, topTrailing: first ? 20 : 0, bottomLeading: last ? 6 : 0, bottomTrailing: last ? 20 : 0)
+    }
+
+    var body: some View {
+        let r = Self.radii(first: first, last: last)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: r.topLeading, bottomLeadingRadius: r.bottomLeading,
+                                           bottomTrailingRadius: r.bottomTrailing, topTrailingRadius: r.topTrailing, style: .continuous)
+        Text(text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
+            .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
+            // 12 pt between paragraphs, 11 pt inside the bubble's top and bottom
+            .padding(.horizontal, 14).padding(.top, first ? 11 : 6).padding(.bottom, last ? 11 : 6)
+            .background(alignment: .top) {
+                shape.fill(Theme.card).padding(.bottom, -Self.overlap(last: last, scale: scale))
+            }
+            // the outline: an open edge (where the next slice joins) is drawn past the slice and clipped away; only the outline is
+            // clipped, so the fill can reach a pixel into the next slice
+            .overlay {
+                Color.clear
+                    .overlay { shape.strokeBorder(Theme.line, lineWidth: 1).padding(.top, first ? 0 : -2).padding(.bottom, last ? 0 : -2) }
+                    .clipped()
+            }
+    }
+}

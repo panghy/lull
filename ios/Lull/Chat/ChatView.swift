@@ -204,10 +204,10 @@ struct ChatView: View {
             .padding(.horizontal, 14).padding(.vertical, 12).background(Self.bubble(mine: false).fill(Theme.lavenderSolid)).foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chatQuestion")
         default:
-            Text(m.text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
-                .padding(.horizontal, 14).padding(.vertical, 11)
-                .background(Self.bubble(mine: false).fill(Theme.card))
-                .overlay(Self.bubble(mine: false).stroke(Theme.line))
+            // a paragraph at a time, each with its slice of the bubble; one message to VoiceOver (the whole reply) and to Copy
+            // long-press a paragraph: Copy copies the whole reply (the menu works on that paragraph's slice, never the whole reply: a menu
+            // on a reply thousands of points tall held the main thread for over 30 s)
+            ReplyMessage(text: m.text)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
         }
     }
@@ -430,6 +430,7 @@ enum ChatQuestionLayout {
         return q.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) != m.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
 
 
 
