@@ -17,6 +17,12 @@ final class SettingsModel {
     let store: AppStore
     init(api: APIClient, store: AppStore? = nil) { self.api = api; self.store = store ?? AppEnvironment.shared.store }
 
+    /// The key, the model and reasoning are the owner's (server #190); a caregiver sees them read-only with this note.
+    var canChange: Bool { store.isFamilyOwner }
+    var ownerNote: String? { canChange ? nil : OwnerOnly.note(ownerName: store.familyOwnerName) }
+    /// A reasoning setting as it is read: "Medium" (the control's titles; a caregiver sees it as text).
+    static func reasoningTitle(_ r: String) -> String { r.capitalized }
+
     /// "Connected, ends 7e2b", "Connected" when the server does not say the end, or "Not set".
     var keyStatus: String {
         guard let masked = settings?.keyMasked, !masked.isEmpty else { return "Not set" }
@@ -82,7 +88,8 @@ final class SettingsModel {
         } catch {
             if expired(error, epoch: e) { return nil }
             let message: String
-            if Self.notBuilt(error) { message = "Settings are not available yet." }
+            if OwnerOnly.isRefusal(error) { message = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { message = "Settings are not available yet." }
             // a refusal says why in the server's words ("This model cannot call tools, so Lull cannot plan with it.")
             else if case .server(let code, let body)? = error as? APIError, code == 400 || code == 422 { message = OnboardingModel.serverMessage(body) ?? "That model was not accepted." }
             else { message = "Could not save that. Try again." }
@@ -93,7 +100,11 @@ final class SettingsModel {
     func setReasoning(_ r: String) async {
         let e = store.currentEpoch
         do { let s = try await api.updateSettings(model: nil, reasoning: r); if store.currentEpoch == e { settings = s } }
-        catch { if !expired(error, epoch: e), Self.notBuilt(error) { self.error = "Settings are not available yet." } }
+        catch {
+            if expired(error, epoch: e) { return }
+            if OwnerOnly.isRefusal(error) { self.error = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { self.error = "Settings are not available yet." }
+        }
     }
     var connector: OpenRouterConnector = .system
     static let connectNote = "Connecting makes a new key at OpenRouter. The old key stays valid there until you delete it at openrouter.ai/keys."
@@ -138,6 +149,7 @@ final class SettingsModel {
             if store.currentEpoch == e { if let saved { settings = saved }; keyError = nil; keyText = ""; keySavedCount += 1 }
         } catch {
             if expired(error, epoch: e) { return }
+            if OwnerOnly.isRefusal(error) { keyError = OwnerOnly.note(ownerName: store.familyOwnerName); return }
             if connected, KeySaveFailure.isRetriable(error) { pendingConnectedKey = key }
             self.keyError = KeySaveFailure.message(error, connected: connected)
         }
@@ -213,10 +225,15 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Key", value: model.keyStatus).accessibilityIdentifier("keyMasked")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
-                // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
-                Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
-                Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
-                if model.hasUnsavedConnectedKey {
+                if let note = model.ownerNote {
+                    // a caregiver: the key is the owner's (#190)
+                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("keyOwnerNote")
+                } else {
+                    // One button: the card has Connect with OpenRouter first and a pasted key second, like onboarding's key step.
+                    Button("Change key") { model.beginKeyCard(); showKeyCard = true }.accessibilityIdentifier("keyCardOpen")
+                    Text(SettingsModel.connectNote).font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.canChange, model.hasUnsavedConnectedKey {
                     HStack {
                         Text("A new key is waiting to be saved.").font(Theme.ui(13)).foregroundStyle(Theme.sand)
                         Spacer()
@@ -272,23 +289,34 @@ struct SettingsView: View {
             Section {
                 if let s = model.settings {
                     // One row: it opens the searchable list (Recommended on top, then every model that can call tools).
-                    Button { showModelPicker = true } label: {
-                        HStack(spacing: 12) {
-                            IconTile(symbol: "sparkles", tint: Theme.lavender)
-                            LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
-                                          value: Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).oneLine())
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim)
-                        }
-                    }.accessibilityIdentifier("modelPicker")
+                    let modelRow = HStack(spacing: 12) {
+                        IconTile(symbol: "sparkles", tint: Theme.lavender)
+                        LabelValueRow(label: Text("Model").foregroundStyle(Theme.text),
+                                      value: Text(ModelPicker.displayName(for: s.model, shortlist: s.shortlist, chosen: model.chosenNames)).foregroundStyle(Theme.textDim).oneLine())
+                        if model.canChange { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textDim) }
+                    }
+                    if model.canChange {
+                        Button { showModelPicker = true } label: { modelRow }.accessibilityIdentifier("modelPicker")
+                    } else {
+                        // a caregiver: read-only (the owner's, #190)
+                        modelRow.accessibilityElement(children: .combine).accessibilityIdentifier("modelReadOnly")
+                    }
                     if let e = model.modelError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelError") }
                     if let note = s.modelNote {
                         Label(note, systemImage: "exclamationmark.triangle").foregroundStyle(Theme.sand).font(Theme.ui(13)).accessibilityIdentifier("modelNote")
                     }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
-                        Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
-                            ForEach(["off", "low", "medium", "high"], id: \.self) { Text($0.capitalized).tag($0) }
-                        }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
+                    if model.canChange {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("How hard it thinks").font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("reasoningLabel")
+                            Picker("Reasoning", selection: Binding(get: { s.reasoning }, set: { v in Task { await model.setReasoning(v) } })) {
+                                ForEach(["off", "low", "medium", "high"], id: \.self) { Text(SettingsModel.reasoningTitle($0)).tag($0) }
+                            }.pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("reasoning")
+                        }
+                    } else {
+                        // a caregiver: plain text, like the model row (the owner's, #190)
+                        LabelValueRow(label: Text("How hard it thinks").foregroundStyle(Theme.text),
+                                      value: Text(SettingsModel.reasoningTitle(s.reasoning)).foregroundStyle(Theme.textDim).oneLine())
+                            .accessibilityElement(children: .combine).accessibilityIdentifier("reasoningReadOnly")
                     }
                 } else if let e = model.error {
                     Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("settingsLoadError")
@@ -310,6 +338,11 @@ struct SettingsView: View {
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                 LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
             } header: { SettingsGlass.header("Model & key", id: "modelKey") }
+            footer: {
+                if let note = model.ownerNote {
+                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("ownerNote")
+                }
+            }
             .settingsCard()
         case .notifications:
             Section {

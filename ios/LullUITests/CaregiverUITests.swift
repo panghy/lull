@@ -50,6 +50,44 @@ final class CaregiverUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'removeMember.' OR identifier BEGINSWITH 'manageMember.'")).firstMatch.exists)
     }
 
+    /// The key, the model and reasoning, adding and removing a baby are the owner's (#190): a caregiver sees them read-only, and who can.
+    @MainActor func testACaregiverSeesTheModelAndKeyReadOnly() throws {
+        let app = openSettings(["LULL_FAMILY": "caregiver"])
+        XCTAssertFalse(el(app, "addBaby").exists, "no Add baby")
+        XCTAssertEqual(el(app, "babiesFootnote").label, "Only Jordan can add or remove a baby.")
+        scrollTo(app, "ownerNote")
+        XCTAssertEqual(el(app, "ownerNote").label, "Only Jordan can change this.")
+        XCTAssertTrue(el(app, "modelReadOnly").exists)
+        XCTAssertFalse(el(app, "modelPicker").exists, "the model is not a picker")
+        XCTAssertFalse(el(app, "reasoning").exists, "reasoning is not a control")
+        XCTAssertTrue(el(app, "reasoningReadOnly").exists)
+        XCTAssertTrue(el(app, "reasoningReadOnly").label.contains("Medium"), el(app, "reasoningReadOnly").label)
+        tap(app, "keyRow")
+        XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8))
+        XCTAssertFalse(el(app, "keyCardOpen").exists, "no Change key")
+        XCTAssertTrue(el(app, "debugLink").exists, "Debug stays")
+        app.terminate()
+        let owner = openSettings(["LULL_FAMILY": "sam"])
+        XCTAssertTrue(el(owner, "addBaby").exists)
+        scrollTo(owner, "modelPicker")
+        XCTAssertFalse(el(owner, "ownerNote").exists)
+    }
+
+    /// Dark shots of Settings as a caregiver (run with LULL_SHOT_DIR and the simulator in dark mode).
+    @MainActor func testCaregiverSettingsShots() throws {
+        let shotDir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let dir = shotDir!
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        func shot(_ app: XCUIApplication, _ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
+        let app = openSettings(["LULL_FAMILY": "caregiver"])
+        shot(app, "c1-babies")
+        // a short drag: the model section and its note above the tab bar
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(el(app, "ownerNote").exists); shot(app, "c2-model-key")
+        tap(app, "keyRow"); XCTAssertTrue(el(app, "keyOwnerNote").waitForExistence(timeout: 8)); shot(app, "c3-key-page")
+    }
+
     @MainActor func testTheLastOwnerCannotLeaveWithoutHandingOver() throws {
         let app = openSettings(["LULL_FAMILY": "sam"])
         scrollTo(app, "leaveFamily")
