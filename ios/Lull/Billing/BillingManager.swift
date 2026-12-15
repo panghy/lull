@@ -4,7 +4,7 @@ import StoreKit
 
 struct StoreKitReceiptPayload: Sendable {
     var signedTransactionInfo: String
-    var signedRenewalInfo: String?
+    var signedRenewalInfo: String
     var finish: @Sendable () async -> Void
 }
 
@@ -34,15 +34,15 @@ final class LiveStoreKitBackend: StoreKitBackend {
             cachedProducts[p.id] = p
             guard let tier = BillingProductID.tier(for: p.id), let cadence = BillingProductID.cadence(for: p.id) else { continue }
             let intro = p.subscription?.introductoryOffer
-            let hasFreeTrial = intro?.paymentMode == .freeTrial
-            let trialText: String? = hasFreeTrial ? Self.trialDescription(intro?.period) : nil
+            let eligible = (intro?.paymentMode == .freeTrial) ? (await p.subscription?.isEligibleForIntroOffer ?? false) : false
+            let trialText: String? = eligible ? Self.trialDescription(intro?.period) : nil
             out.append(BillingProductInfo(
                 id: p.id,
                 tier: tier,
                 cadence: cadence,
                 price: p.price,
                 displayPrice: p.displayPrice,
-                hasIntroFreeTrial: hasFreeTrial,
+                hasIntroFreeTrial: eligible,
                 introTrialDescription: trialText
             ))
         }
@@ -67,7 +67,9 @@ final class LiveStoreKitBackend: StoreKitBackend {
         let result = try await product.purchase(options: options)
         switch result {
         case .success(let verification):
-            let renewalJWS = await Self.renewalJWS(for: product, verification: verification)
+            guard let renewalJWS = await Self.renewalJWS(for: product, verification: verification) else {
+                throw StoreKitBackendError.renewalInfoUnavailable
+            }
             let payload = StoreKitReceiptPayload(
                 signedTransactionInfo: verification.jwsRepresentation,
                 signedRenewalInfo: renewalJWS,
@@ -107,11 +109,8 @@ final class LiveStoreKitBackend: StoreKitBackend {
         }
         guard let best else { return nil }
         let product = cachedProducts[best.productID]
-        let renewalJWS: String?
-        if let product {
-            renewalJWS = await Self.renewalJWS(for: product, verification: best.verification)
-        } else {
-            renewalJWS = nil
+        guard let renewalJWS = await Self.renewalJWS(for: product, verification: best.verification) else {
+            throw StoreKitBackendError.renewalInfoUnavailable
         }
         return StoreKitReceiptPayload(
             signedTransactionInfo: best.verification.jwsRepresentation,
@@ -137,11 +136,9 @@ final class LiveStoreKitBackend: StoreKitBackend {
                 if self.cachedProducts[tx.productID] == nil {
                     _ = try? await self.loadProducts()
                 }
-                let renewalJWS: String?
-                if let product = self.cachedProducts[tx.productID] {
-                    renewalJWS = await Self.renewalJWS(for: product, verification: verification)
-                } else {
-                    renewalJWS = nil
+                guard let renewalJWS = await Self.renewalJWS(for: self.cachedProducts[tx.productID], verification: verification) else {
+                    // Leave transaction unfinished so StoreKit retries when subscription status is ready.
+                    continue
                 }
                 let payload = StoreKitReceiptPayload(
                     signedTransactionInfo: verification.jwsRepresentation,
@@ -157,21 +154,23 @@ final class LiveStoreKitBackend: StoreKitBackend {
         }
     }
 
-    private static func renewalJWS(for product: Product, verification: VerificationResult<Transaction>) async -> String? {
-        guard let statuses = try? await product.subscription?.status else { return nil }
-        let origID: UInt64? = switch verification {
-        case .verified(let tx): tx.originalID
-        case .unverified(let tx, _): tx.originalID
+    private static func renewalJWS(for product: Product?, verification: VerificationResult<Transaction>) async -> String? {
+        let tx: Transaction
+        switch verification {
+        case .verified(let t): tx = t
+        case .unverified(let t, _): tx = t
         }
-        if let origID, let matching = statuses.first(where: { s in
+        if let direct = await tx.subscriptionStatus {
+            return direct.renewalInfo.jwsRepresentation
+        }
+        guard let statuses = try? await product?.subscription?.status else { return nil }
+        guard let matching = statuses.first(where: { s in
             switch s.transaction {
-            case .verified(let t): t.originalID == origID
-            case .unverified(let t, _): t.originalID == origID
+            case .verified(let t): t.originalID == tx.originalID
+            case .unverified(let t, _): t.originalID == tx.originalID
             }
-        }) {
-            return matching.renewalInfo.jwsRepresentation
-        }
-        return statuses.first?.renewalInfo.jwsRepresentation
+        }) else { return nil }
+        return matching.renewalInfo.jwsRepresentation
     }
 
     private static func trialDescription(_ period: Product.SubscriptionPeriod?) -> String {
@@ -188,6 +187,7 @@ final class LiveStoreKitBackend: StoreKitBackend {
 
 enum StoreKitBackendError: Error {
     case productUnavailable
+    case renewalInfoUnavailable
 }
 
 /// Deterministic StoreKit backend for `LULL_MOCK=1` and unit tests.
@@ -198,7 +198,7 @@ final class MockStoreKitBackend: StoreKitBackend {
     var lastPurchaseAppAccountToken: UUID?
     var purchaseCancelled = false
     var purchasePending = false
-    var restorableReceipt: (tx: String, renewal: String?)?
+    var restorableReceipt: (tx: String, renewal: String)?
     private(set) var finishCallCount = 0
 
     static let defaultCatalog: [BillingProductInfo] = [
@@ -277,6 +277,8 @@ final class BillingManager {
     var isManaged: Bool { status?.isManaged == true }
     var isPayer: Bool { status?.isPayer == true }
     var payerName: String? { status?.payerName }
+    var payerMemberId: String? { status?.payerMemberId }
+    var hasSubscriptionPayer: Bool { status?.source == .subscription }
 
     func product(tier: BillingTier, cadence: BillingCadence) -> BillingProductInfo? {
         products.first { $0.tier == tier && $0.cadence == cadence }
@@ -396,14 +398,16 @@ final class BillingManager {
     }
 
     private func apply(_ next: BillingStatusDTO) {
-        let becameFree = next.isFree && !wasFree
         status = next
         wasFree = next.isFree
-        if becameFree { onBecameFree?() }
+        if next.isFree { onBecameFree?() }
         onStatusChanged?(next)
     }
 
     static func message(for error: Error) -> String {
+        if let sk = error as? StoreKitBackendError, sk == .renewalInfoUnavailable {
+            return "Apple subscription status is still updating. Try again in a moment."
+        }
         if let e = error as? APIError {
             if e == .offline { return "No connection. Check your connection and try again." }
             switch e.code {

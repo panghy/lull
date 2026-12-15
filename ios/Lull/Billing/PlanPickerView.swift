@@ -36,7 +36,7 @@ struct PlanPickerContent: View {
                     title: "Standard",
                     badge: "Recommended",
                     summary: "Fast, reliable everyday AI planning & chat",
-                    trialText: trialLabel(for: .standard) ?? "7-day free trial",
+                    trialText: Self.standardSubline(for: billing.product(tier: .standard, cadence: cadence)),
                     fallbackPrice: cadence == .annual ? "$119.99" : "$12.99",
                     id: "planPicker.standard"
                 )
@@ -129,24 +129,42 @@ struct PlanPickerContent: View {
     }
 
     private var primaryButtonTitle: String {
-        if selectedTier == .standard {
-            return "Start 7-day free trial"
-        }
-        return "Subscribe to Pro"
+        Self.primaryTitle(tier: selectedTier, product: billing.product(tier: selectedTier, cadence: cadence))
     }
 
     private var byokLinkLabel: String {
-        let price = displayPrice(for: .byok, fallback: cadence == .annual ? "$19.99" : "$1.99")
-        let savings = cadence == .annual ? billing.annualSavingsPercent(for: .byok).map { " · Save \($0)%" } ?? "" : ""
-        return "Bring your own OpenRouter key (BYOK · \(price)\(cadence.shortSuffix)\(savings) · 7-day trial)"
+        let product = billing.product(tier: .byok, cadence: cadence)
+        let price = product?.displayPrice ?? (cadence == .annual ? "$19.99" : "$1.99")
+        let savings = cadence == .annual ? billing.annualSavingsPercent(for: .byok) : nil
+        return Self.byokLinkText(price: price, cadence: cadence, savingsPercent: savings, product: product)
+    }
+
+    static func primaryTitle(tier: BillingTier, product: BillingProductInfo?) -> String {
+        if let product, product.hasIntroFreeTrial {
+            let trial = product.introTrialDescription ?? "free trial"
+            return "Start \(trial)"
+        }
+        return "Subscribe to \(tier.displayName)"
+    }
+
+    static func standardSubline(for product: BillingProductInfo?) -> String {
+        if let product, product.hasIntroFreeTrial {
+            return product.introTrialDescription ?? "Free trial"
+        }
+        return "Cancel anytime"
+    }
+
+    static func byokLinkText(price: String, cadence: BillingCadence, savingsPercent: Int?, product: BillingProductInfo?) -> String {
+        var parts = ["BYOK", "\(price)\(cadence.shortSuffix)"]
+        if let savingsPercent { parts.append("Save \(savingsPercent)%") }
+        if let product, product.hasIntroFreeTrial {
+            parts.append(product.introTrialDescription ?? "Free trial")
+        }
+        return "Bring your own OpenRouter key (\(parts.joined(separator: " · ")))"
     }
 
     private func displayPrice(for tier: BillingTier, fallback: String) -> String {
         billing.product(tier: tier, cadence: cadence)?.displayPrice ?? fallback
-    }
-
-    private func trialLabel(for tier: BillingTier) -> String? {
-        billing.product(tier: tier, cadence: cadence)?.introTrialDescription
     }
 
     @ViewBuilder

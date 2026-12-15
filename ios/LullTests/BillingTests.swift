@@ -174,7 +174,7 @@ import SwiftData
         XCTAssertNil(call.model)
         XCTAssertNil(call.costUsd)
         XCTAssertEqual(call.billingMode, "managed")
-        XCTAssertEqual(DebugCallText.tokens(call, locale: Locale(identifier: "en_US_POSIX")), "1,200 tok · 950 ms · update_plan")
+        XCTAssertEqual(DebugCallText.tokens(call, locale: Locale(identifier: "en_US")), "1,200 tok · 950 ms · update_plan")
     }
 
     func testAPIErrorSubscriptionRequiredDistinctFrom409() {
@@ -264,6 +264,7 @@ import SwiftData
         XCTAssertNotNil(store.plan, "seeded active store starts with a plan")
 
         let manager = BillingManager(api: mock, backend: MockStoreKitBackend())
+        store.isFreeMode = { manager.isFree }
         var becameFreeCount = 0
         manager.onBecameFree = {
             becameFreeCount += 1
@@ -283,6 +284,30 @@ import SwiftData
         XCTAssertNil(store.decision)
         XCTAssertNil(store.question)
         XCTAssertFalse(store.planNotRefreshed)
+
+        // Subsequent sync/refresh in free mode must never re-hydrate stale AI plan rows.
+        await store.refresh()
+        XCTAssertNil(store.plan, "sync in free mode must not re-hydrate stale plan rows")
+        XCTAssertNil(store.statusLine)
+    }
+
+    func testPlanPickerHidesFreeTrialCopyWhenIntroOfferIneligible() {
+        let ineligibleStd = BillingProductInfo(id: BillingProductID.standardAnnual, tier: .standard, cadence: .annual,
+                                               price: Decimal(string: "119.99")!, displayPrice: "$119.99",
+                                               hasIntroFreeTrial: false, introTrialDescription: nil)
+        let ineligibleByok = BillingProductInfo(id: BillingProductID.byokAnnual, tier: .byok, cadence: .annual,
+                                                price: Decimal(string: "19.99")!, displayPrice: "$19.99",
+                                                hasIntroFreeTrial: false, introTrialDescription: nil)
+        let eligibleStd = BillingProductInfo(id: BillingProductID.standardMonthly, tier: .standard, cadence: .monthly,
+                                             price: Decimal(string: "12.99")!, displayPrice: "$12.99",
+                                             hasIntroFreeTrial: true, introTrialDescription: "7-day free trial")
+
+        XCTAssertEqual(PlanPickerContent.primaryTitle(tier: .standard, product: eligibleStd), "Start 7-day free trial")
+        XCTAssertEqual(PlanPickerContent.primaryTitle(tier: .standard, product: ineligibleStd), "Subscribe to Standard")
+        XCTAssertEqual(PlanPickerContent.standardSubline(for: ineligibleStd), "Cancel anytime")
+        let byokText = PlanPickerContent.byokLinkText(price: "$19.99", cadence: .annual, savingsPercent: 16, product: ineligibleByok)
+        XCTAssertFalse(byokText.localizedCaseInsensitiveContains("trial"), "ineligible BYOK must not advertise a free trial")
+        XCTAssertTrue(byokText.contains("Save 16%"))
     }
 
     func testStoreChatAndReplanHandle402SubscriptionRequired() async throws {
@@ -312,6 +337,15 @@ import SwiftData
 
         XCTAssertTrue(family.deleteConfirmation.contains("won't cancel your Apple subscription"))
         XCTAssertTrue(family.leaveConfirmation.contains("won't cancel your Apple subscription"))
+
+        // Payer removal warning works by payerMemberId even when the payer has no displayName.
+        family.isPayer = { false }
+        family.hasSubscriptionPayer = { true }
+        let namelessPayer = MemberDTO(id: "m-payer", displayName: nil, role: .owner)
+        let otherCaregiver = MemberDTO(id: "m-other", displayName: "Alex", role: .caregiver)
+        family.payerMemberId = { "m-payer" }
+        XCTAssertTrue(family.removeConfirmation(for: namelessPayer).contains("detaches their subscription"))
+        XCTAssertFalse(family.removeConfirmation(for: otherCaregiver).contains("detaches their subscription"))
 
         mock.prepareInvite(token: "tok-dup", inviter: "Jordan", babies: ["Theo"])
         mock.hasFamilyData = false

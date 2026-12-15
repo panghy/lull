@@ -311,7 +311,7 @@ final class AppStore {
                 try? context.save()
                 since = page.cursor
                 saveBlob("cursor", page.cursor, baby: id)
-                if let p = page.update?.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
+                if !isFreeMode(), let p = page.update?.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
                 if let b = page.baby, let i = babies.firstIndex(where: { $0.id == id }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
                 if !page.hasMore || page.cursor == from { break }
             }
@@ -478,16 +478,20 @@ final class AppStore {
         feedPauses = blob("feedPauses", [String: FeedPause].self) ?? [:]
         baby = blob("baby", BabyDTO.self) ?? babies.first { $0.id == currentBabyID }
         pronounCardDone = blob("pronounCardDone", Bool.self) ?? false
-        plan = blob("plan", PlanDTO.self)
-        basePlan = blob("basePlan", PlanDTO.self) ?? plan
-        answered = blob("answered", [String].self) ?? []
-        let extra = blob("extra", PlanUpdate.self)
-        statusLine = extra?.statusLine; decision = notAnswered(extra?.decision); question = extra?.question
-        activeStatuses = extra?.activeStatuses ?? []
+        if isFreeMode() {
+            plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; activeStatuses = []; planNotRefreshed = false
+        } else {
+            plan = blob("plan", PlanDTO.self)
+            basePlan = blob("basePlan", PlanDTO.self) ?? plan
+            answered = blob("answered", [String].self) ?? []
+            let extra = blob("extra", PlanUpdate.self)
+            statusLine = extra?.statusLine; decision = notAnswered(extra?.decision); question = extra?.question
+            activeStatuses = extra?.activeStatuses ?? []
+            planNotRefreshed = blob("stale", Bool.self) ?? false
+        }
         chat = blob("chat", [ChatMessageDTO].self) ?? []
         chatSuggestion = ChatHistoryDTO.latest(in: chat)
         dismissedDoctorIDs = blob("doctorDismissed", [String].self) ?? []
-        planNotRefreshed = blob("stale", Bool.self) ?? false
     }
 
     /// Events cached by an older build have upper-case ids, `breast`/`bottle` types and string-only payloads.
@@ -568,6 +572,7 @@ final class AppStore {
     /// brings the real answer. An answer without `replanAt` ends the wait only if it is newer than the plan that
     /// started it: an unrelated or older answer leaves the pending pull alone.
     private func apply(_ u: PlanUpdate, fromReplanPull: Bool = false) {
+        if isFreeMode() { clearPlanForFreeMode(); return }
         if let rev = u.plan?.logRev {
             logRevKnown = true
             // a plan that did not see all of this phone's writes is dropped: it is not shown and not kept as the plan
@@ -1016,6 +1021,7 @@ final class AppStore {
 
     /// The plan in the answer to another baby's write: kept in that baby's cache, for the switcher and for when it is shown.
     private func keepPlan(_ u: PlanUpdate, forBaby id: String) {
+        guard !isFreeMode() else { return }
         guard let p = u.plan, let b = Self.header(id) else { return }
         if let rev = p.logRev, rev < barrier(forBaby: id).minRev { return }   // that baby's plan that has not seen its writes
         saveBlob("plan", p, baby: b); saveBlob("basePlan", p, baby: b)
@@ -1840,16 +1846,25 @@ final class AppStore {
     var onMembersChanged: (() -> Void)?
     /// Set by the app: a 402 `subscription_required` arrived on an AI route; refresh billing status.
     var onSubscriptionRequired: (() -> Void)?
+    /// Set by the app: true when authoritative billing status is `free` (suppresses stale plan hydration across syncs & baby switches).
+    var isFreeMode: () -> Bool = { false }
 
-    /// Clears stale AI plan rows, prompts, and pending replans when the family's entitlement transitions to `free`.
+    /// Clears stale AI plan rows, prompts, and pending replans across all babies when the family's entitlement is `free`.
     func clearPlanForFreeMode() {
         replanTask?.cancel(); replanTask = nil; replanPulls = 0
         plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil
         planNotRefreshed = false; replanNote = nil; updating = false
-        saveBlob("plan", PlanDTO?.none)
-        saveBlob("basePlan", PlanDTO?.none)
-        saveBlob("extra", PlanUpdate?.none)
-        saveBlob("stale", false)
+        let ids: [String?] = [nil, currentBabyID] + babies.map { Optional($0.id.lowercased()) }
+        var cleared: Set<String> = []
+        for id in ids {
+            let marker = id ?? ""
+            if cleared.contains(marker) { continue }
+            cleared.insert(marker)
+            saveBlob("plan", PlanDTO?.none, baby: id)
+            saveBlob("basePlan", PlanDTO?.none, baby: id)
+            saveBlob("extra", PlanUpdate?.none, baby: id)
+            saveBlob("stale", false, baby: id)
+        }
     }
 
     func wipeLocal() {

@@ -172,6 +172,8 @@ final class AppEnvironment {
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
         family.isPayer = { [billing] in billing.isPayer }
         family.payerName = { [billing] in billing.payerName }
+        family.payerMemberId = { [billing] in billing.payerMemberId }
+        family.hasSubscriptionPayer = { [billing] in billing.hasSubscriptionPayer }
         let sessionRef = session
         join = JoinModel(api: api, signedIn: { sessionRef.token != nil })
         join.onJoined = { [store, billing] r in
@@ -183,6 +185,7 @@ final class AppEnvironment {
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
+        store.isFreeMode = { [billing] in billing.isFree }
         store.onSubscriptionRequired = { [billing] in Task { await billing.refreshStatus() } }
         billing.onBecameFree = { [weak self] in
             self?.store.clearPlanForFreeMode()

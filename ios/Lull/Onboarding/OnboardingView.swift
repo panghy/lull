@@ -46,7 +46,10 @@ struct OnboardingView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .task { await model.loadExistingBaby() }
+        .task {
+            model.billing?.startListening()
+            await model.loadExistingBaby()
+        }
     }
 
     private var header: some View {

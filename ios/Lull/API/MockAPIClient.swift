@@ -832,7 +832,7 @@ final class MockAPIClient: APIClient {
         try gate("billingStatus"); try missing("billing")
         return billingStatusValue
     }
-    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String?) async throws -> BillingStatusDTO {
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
         try gate("billingSync"); try missing("billing"); try ownerOnly()
         syncBillingCalls.append(BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))
         let productID = signedTransactionInfo.hasPrefix("mock-tx-") ? String(signedTransactionInfo.dropFirst("mock-tx-".count)) : BillingProductID.standardMonthly

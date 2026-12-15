@@ -128,6 +128,7 @@ struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
     var transitionGraceUntil: Date?
     var isPayer: Bool
     var payerName: String?
+    var payerMemberId: String? = nil
     var isComplimentary: Bool
     var overrideReason: String?
     var showBillingGraceBanner: Bool
@@ -203,7 +204,7 @@ struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
 
 struct BillingSyncRequest: Encodable, Equatable, Sendable {
     var signedTransactionInfo: String
-    var signedRenewalInfo: String?
+    var signedRenewalInfo: String
 }
 
 struct BillingProductInfo: Identifiable, Equatable, Hashable, Sendable {

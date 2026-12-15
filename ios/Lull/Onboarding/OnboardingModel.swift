@@ -156,6 +156,7 @@ struct BackfillDraft: Equatable {
     var step: Step = .baby
     private(set) var path: Path
     private(set) var planPickerSkipped: Bool
+    private(set) var subscribedInOnboarding = false
     var busy = false
     /// What the parent sees under the buttons. Never set for routes the server does not have yet.
     var error: String?
@@ -295,7 +296,7 @@ struct BackfillDraft: Equatable {
 
     private var stepBeforeQuestions: Step {
         if path == .byok { return .model }
-        return planPickerSkipped ? .baby : .planPicker
+        return (planPickerSkipped || subscribedInOnboarding) ? .baby : .planPicker
     }
 
     func back() {
@@ -303,7 +304,7 @@ struct BackfillDraft: Equatable {
         pendingConnectedKey = nil
         switch step {
         case .planPicker: step = .baby
-        case .key: step = planPickerSkipped ? .baby : .planPicker
+        case .key: step = (planPickerSkipped || subscribedInOnboarding) ? .baby : .planPicker
         case .model: step = .key
         case .questions:
             // Inside the question set, Back reopens the previous question and drops its answer. Only the first
@@ -448,10 +449,10 @@ struct BackfillDraft: Equatable {
             if let billing {
                 if billing.status == nil { await billing.refreshStatus() }
                 if let s = billing.status, s.isActive {
-                    planPickerSkipped = true
+                    if !subscribedInOnboarding { planPickerSkipped = true }
                     if s.isManaged {
                         path = .managed
-                        step = .questions
+                        step = answersSent ? .backfill : .questions
                     } else {
                         path = .byok
                         step = .key
@@ -495,9 +496,10 @@ struct BackfillDraft: Equatable {
         guard let billing else { return false }
         let ok = await billing.purchase(tier: tier, cadence: cadence)
         if ok {
+            subscribedInOnboarding = true
             path = .managed
             error = nil
-            step = .questions
+            step = answersSent ? .backfill : .questions
         }
         return ok
     }
@@ -507,6 +509,7 @@ struct BackfillDraft: Equatable {
         guard let billing else { return false }
         let ok = await billing.purchase(tier: .byok, cadence: cadence)
         if ok {
+            subscribedInOnboarding = true
             path = .byok
             error = nil
             step = .key
@@ -519,10 +522,11 @@ struct BackfillDraft: Equatable {
         guard let billing else { return false }
         let ok = await billing.restorePurchases()
         if ok, let s = billing.status, s.isActive {
+            subscribedInOnboarding = true
             error = nil
             if s.isManaged {
                 path = .managed
-                step = .questions
+                step = answersSent ? .backfill : .questions
             } else {
                 path = .byok
                 step = .key

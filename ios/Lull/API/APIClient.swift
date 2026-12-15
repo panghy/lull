@@ -165,7 +165,7 @@ protocol APIClient: AnyObject {
     /// `GET /api/billing/status`: authoritative family entitlement tier, status, and banner flags.
     func billingStatus() async throws -> BillingStatusDTO
     /// `POST /api/billing/sync`: verifies both StoreKit 2 JWS payloads and returns updated billing status.
-    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String?) async throws -> BillingStatusDTO
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO
 }
 
 extension APIClient {
@@ -424,7 +424,7 @@ final class HTTPAPIClient: APIClient {
         try await send("POST", "plan", ["reason": reason], timeout: Self.modelCallTimeout)
     }
     func billingStatus() async throws -> BillingStatusDTO { try await get("billing/status") }
-    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String?) async throws -> BillingStatusDTO {
+    func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
         try await send("POST", "billing/sync", BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))
     }
 }

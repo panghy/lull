@@ -43,6 +43,12 @@ import SwiftData
         XCTAssertEqual(m.step, .planPicker)
         XCTAssertEqual(m.activeSteps, [.baby, .planPicker, .questions, .backfill, .plan, .notifications])
 
+        // Back from planPicker before subscribing returns to baby.
+        m.back()
+        XCTAssertEqual(m.step, .baby)
+        _ = await m.saveBaby()
+        XCTAssertEqual(m.step, .planPicker)
+
         let bought = await m.chooseManagedPlan(tier: .standard, cadence: .monthly)
         XCTAssertTrue(bought)
         XCTAssertEqual(m.path, .managed)
@@ -50,11 +56,33 @@ import SwiftData
         XCTAssertFalse(m.activeSteps.contains(.key))
         XCTAssertFalse(m.activeSteps.contains(.model))
 
-        // Back from first question returns to planPicker (never .model)
-        m.back()
-        XCTAssertEqual(m.step, .planPicker)
+        // Back from first question after subscribing skips planPicker and returns to baby (never traps on planPicker or .model).
         m.back()
         XCTAssertEqual(m.step, .baby)
+        _ = await m.saveBaby()
+        XCTAssertEqual(m.step, .questions)
+    }
+
+    func testManagedBackAfterAnswersSentDoesNotReopenClosedQuestions() async throws {
+        let (store, mock, billing) = try makeEnv(tier: .free)
+        let m = OnboardingModel(store: store, api: mock, calendar: cal, now: { self.clockNow },
+                                requestNotifications: { true }, billing: billing)
+        fillBaby(m)
+        _ = await m.saveBaby()
+        XCTAssertTrue(await m.chooseManagedPlan(tier: .standard, cadence: .monthly))
+        m.questionSet = QuestionDTO(id: MockAPIClient.onboardingSetID,
+                                    items: [QuestionItem(id: "i1", text: "Wake time?", options: ["7am"])],
+                                    askedAt: clockNow, expiresAt: clockNow.addingTimeInterval(3600))
+        m.answerQuestion(option: "7am")
+        XCTAssertTrue(await m.submitAnswers())
+        XCTAssertEqual(m.step, .backfill)
+        XCTAssertTrue(m.answersSent)
+
+        // Back from backfill after answers were sent goes to baby (skipping planPicker), and Continue goes straight back to backfill.
+        m.back()
+        XCTAssertEqual(m.step, .baby)
+        XCTAssertTrue(await m.saveBaby())
+        XCTAssertEqual(m.step, .backfill, "already-answered questions are never reopened")
     }
 
     func testBYOKPathIncludesKeyAndModelStepsAndWalksBackCleanly() async throws {
@@ -82,9 +110,7 @@ import SwiftData
         m.back()
         XCTAssertEqual(m.step, .key)
         m.back()
-        XCTAssertEqual(m.step, .planPicker)
-        m.back()
-        XCTAssertEqual(m.step, .baby)
+        XCTAssertEqual(m.step, .baby, "already subscribed BYOK user skips planPicker on Back")
     }
 
     func testFreePathSkipsAIAndFinishesToHome() async throws {
