@@ -193,6 +193,7 @@ final class AppEnvironment {
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
         }
+        store.registerTools = { [weak self] in await self?.registrar.resendManifest() }
         store.onPronounChanged = { [weak self] in
             NotificationSetup.register(baby: self?.store.ref ?? .they)   // the buttons say him, her or them
             self?.rescheduleBackupNudges()
