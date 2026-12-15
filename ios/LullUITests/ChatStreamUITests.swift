@@ -4,6 +4,8 @@ import XCTest
 final class ChatStreamUITests: XCTestCase {
     @MainActor func launch(_ mode: String, extra: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        // a text size for the whole class (TEST_RUNNER_CHAT_TEXT_SIZE=UICTContentSizeCategoryAccessibilityXL on the SE)
+        if let size = ProcessInfo.processInfo.environment["CHAT_TEXT_SIZE"] { app.launchArguments = ["-UIPreferredContentSizeCategoryName", size] }
         app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat", "LULL_CHAT_STREAM": mode].merging(extra) { $1 }
         app.launch()
         return app

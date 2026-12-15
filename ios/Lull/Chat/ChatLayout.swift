@@ -39,16 +39,23 @@ enum ChatColors {
     static var pill: Color { Theme.statusCard }
 }
 
-/// Whether the thread follows the reply (pinned to the bottom). A send pins it. Any scroll away from the bottom unpins it when it is not
-/// the content growing or shrinking, or the visible area changing (the keyboard): the reader's drag, but also a VoiceOver scroll (a
-/// three-finger swipe, focus moving to an earlier bubble) and the status bar's tap to the top, which have no drag phase. Reaching the
-/// bottom again, any way, pins it.
+/// Whether the thread follows the reply (pinned to the bottom). A send pins it. The reader's scroll away from the bottom unpins it: a drag
+/// (and its glide), the status bar's tap to the top, and with VoiceOver running any move up (a three-finger swipe, focus moving to an
+/// earlier bubble), which have no drag phase. The content growing or shrinking, the keyboard, and the app's own scroll never unpin it, nor
+/// does the scroll view's own jump to the middle of a very tall reply at the accessibility sizes (seen on the SE: 7,300 pt with no drag).
+/// Reaching the bottom again, any way, pins it.
 struct ChatPin: Equatable {
     private(set) var pinned = true
     private var readerScrolling = false
+    /// VoiceOver is running: a move up with no drag is its scroll.
+    var voiceOver = false
+    /// The app's own animated scroll to the bottom runs until then (or until the scroll view is idle, or at the bottom): its frames never
+    /// unpin. The deadline keeps a scroll that never moved (already at the bottom) from hiding a later one.
+    private var appScrollingUntil = Date.distantPast
+    static let appScrollTime: TimeInterval = 0.5
 
-    /// The thread's geometry: its content's height, the visible area's height, how far it is scrolled, and where the bottom is (where
-    /// the app's own scroll to the bottom lands).
+    /// The thread's geometry: its content's height, the visible area's height, how far it is scrolled, and how far it can be (the
+    /// bottom: the content's end plus the bottom inset, where scrollTo(edge: .bottom) lands).
     struct Geo: Equatable { var contentHeight: CGFloat; var containerHeight: CGFloat; var offsetY: CGFloat; var maxOffsetY: CGFloat }
     /// Within this of the end counts as the bottom.
     static let slack: CGFloat = 48
@@ -56,14 +63,23 @@ struct ChatPin: Equatable {
     static let minimumScroll: CGFloat = 12
 
     mutating func sent() { pinned = true }
-    mutating func phase(_ p: ScrollPhase) { readerScrolling = p == .interacting || p == .decelerating }
+    /// The app starts an animated scroll to the bottom.
+    mutating func appScrollStarted(at now: Date = Date()) { appScrollingUntil = now.addingTimeInterval(Self.appScrollTime) }
+    mutating func phase(_ p: ScrollPhase) {
+        readerScrolling = p == .interacting || p == .decelerating
+        if p == .idle || readerScrolling { appScrollingUntil = .distantPast }
+    }
 
-    mutating func geometry(from old: Geo, to new: Geo) {
+    mutating func geometry(from old: Geo, to new: Geo, now: Date = Date()) {
         let atBottom = new.offsetY >= new.maxOffsetY - Self.slack
-        if atBottom { pinned = true; return }
+        if atBottom { pinned = true; appScrollingUntil = .distantPast; return }
         if readerScrolling { pinned = false; return }
-        // no drag: the view moved up while neither the content nor the visible area changed size, so someone scrolled it
+        // the app's own animated scroll passes above the bottom on its way (seen: 48 pt): not someone scrolling
+        if now < appScrollingUntil { return }
+        // no drag: the view moved up while neither the content nor the visible area changed size; that is the reader when it lands at
+        // the top (the status bar's tap) or VoiceOver is running (its scrolls have no drag)
         let sameContent = abs(new.contentHeight - old.contentHeight) < 0.5, sameArea = abs(new.containerHeight - old.containerHeight) < 0.5
-        if sameContent && sameArea && new.offsetY < old.offsetY - Self.minimumScroll { pinned = false }
+        let movedUp = new.offsetY < old.offsetY - Self.minimumScroll, atTop = new.offsetY <= Self.slack
+        if sameContent && sameArea && movedUp && (atTop || voiceOver) { pinned = false }
     }
 }
