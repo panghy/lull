@@ -179,8 +179,12 @@ export interface LoggedSleepSpan {
 
 /**
  * True when a logged sleep already satisfies `row`'s `must_put_down` alert: the sleep belongs
- * to this row (`rowForSleep(rows, sleep)?.id === row.id`), and is either still open or a real
- * sleep (>= 20 min) that ran at least until `row.mustDownBy`.
+ * to this row (`rowForSleep(rows, sleep)?.id === row.id`), and is either:
+ * - still open,
+ * - a real sleep (>= 20 min) that ran at least until `row.mustDownBy`, or
+ * - for a `nap` row, a real sleep (>= 20 min) that started at or after the row's cue
+ *   (`cueFrom ?? earliest ?? likely`), so a failed re-plan cannot fire "Put him down now"
+ *   right after the nap ends.
  *
  * A pre-bedtime catnap ending before `mustDownBy`, a short false start (< 20 min), or a late
  * earlier nap tied to another row returns false so `must_put_down` still fires when needed.
@@ -192,11 +196,14 @@ export function sleepSatisfiesPutDown(
 ): boolean {
   if (!row.mustDownBy || sleeps.length === 0) return false;
   const mustDownMs = row.mustDownBy.getTime();
+  const cueMs = (row.cueFrom ?? row.earliest ?? row.likely)?.getTime();
   for (const sleep of sleeps) {
     if (rowForSleep(rows, sleep)?.id !== row.id) continue;
     if (sleep.endAt === null) return true;
     const durationMs = sleep.endAt.getTime() - sleep.startAt.getTime();
-    if (durationMs >= MIN_REAL_SLEEP_MS && sleep.endAt.getTime() >= mustDownMs) {
+    if (durationMs < MIN_REAL_SLEEP_MS) continue;
+    if (sleep.endAt.getTime() >= mustDownMs) return true;
+    if (row.kind === "nap" && cueMs !== undefined && sleep.startAt.getTime() >= cueMs) {
       return true;
     }
   }

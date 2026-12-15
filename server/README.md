@@ -385,8 +385,9 @@ Levels map to the push's `interruption-level`: `act` (`must_put_down`, `must_wak
       that died is taken over after two minutes; a delivery before that is answered 503.
    2. It reads the log. A wake alert needs a sleep in progress; "put him down" needs no sleep in
       progress and no real sleep (>= 20 min) belonging to that row (`rowForSleep`) that already ran
-      across `mustDownBy` (so a pre-bedtime catnap ending before `mustDownBy`, a short false start,
-      or a late earlier nap tied to another row does not silence it).
+      across `mustDownBy` — or, for a `nap` row, started at or after its cue (`cueFrom ?? earliest ?? likely`) —
+      so a pre-bedtime catnap ending before `mustDownBy`, a short false start, or a late earlier
+      nap tied to another row does not silence it.
    3. It applies the no-nag rules below.
    4. For the three sleep points it **re-makes the plan first** (`replan(familyId, { kind:
       "hard_limit", … }, babyId)`), so the alert is right after hours without the app. If the new plan

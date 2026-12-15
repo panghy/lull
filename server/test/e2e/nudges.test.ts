@@ -790,7 +790,25 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     expect(nudges.apns.pushes[0]!.payload.decisionId).toBe("nap-2:must_down_by");
     expect(nudges.apns.pushes[0]!.payload.aps["interruption-level"]).toBe("time-sensitive");
 
-    // Case 2 (delayed delivery after row's own sleep ran across mustDownBy): nap-3 mustDownBy 15:00,
+    // Case 2a (in-window real nap for this row): nap-2b cue 13:30, mustDownBy 14:00, baby took
+    // a real 23-min nap 13:32-13:55 belonging to this row. Even if both re-plans fail (plan stays
+    // stale), must_put_down at 14:00 is skipped without firing a time-sensitive push.
+    ctx.setNow(t("13:10"));
+    await savePlan(familyId, [
+      nap("nap-2b", "13:45", { cueFrom: "13:30", mustDownBy: "14:00" }),
+    ]);
+    ctx.setNow(t("13:55"));
+    await log(token, "sleep", t("13:32"), { endAt: t("13:55") });
+    const replansBeforeInWindow = fakePlanner.replans.length;
+    const [skippedInWindow] = await nudges.advanceTo(t("14:00"));
+    expect(skippedInWindow!.body).toEqual({
+      outcome: "skipped",
+      reason: "this row's sleep already happened",
+    });
+    expect(fakePlanner.replans).toHaveLength(replansBeforeInWindow);
+    expect(nudges.apns.pushes).toHaveLength(1);
+
+    // Case 2b (delayed delivery after row's own sleep ran across mustDownBy): nap-3 mustDownBy 15:00,
     // baby slept 14:35-15:05 (30 min, ended after 15:00), QStash delivers at 15:06 -> skipped!
     ctx.setNow(t("14:00"));
     await savePlan(familyId, [

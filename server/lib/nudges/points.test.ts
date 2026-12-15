@@ -543,5 +543,28 @@ describe("INTERRUPTION_LEVEL and sleepSatisfiesPutDown", () => {
         { id: "nap-2-sleep", startAt: at("12:40"), endAt: at("13:10") },
       ]),
     ).toBe(true);
+
+    // Nap-2's own real nap (>= 20 min) started at or after cueFrom (12:30) and ended before
+    // mustDownBy (13:00) also satisfies nap-2, so a failed re-plan cannot fire "Put him down now".
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "nap-2-in-window", startAt: at("12:32"), endAt: at("12:55") },
+      ]),
+    ).toBe(true);
+
+    // A short false start (< 20 min) inside nap-2's window does not satisfy nap-2.
+    expect(
+      sleepSatisfiesPutDown(rows, nap2, [
+        { id: "nap-2-false-start", startAt: at("12:35"), endAt: at("12:50") },
+      ]),
+    ).toBe(false);
+
+    // An earlier nap before cueFrom (even if not in rows) that ended before mustDownBy does not satisfy nap-2.
+    const nap2Only = rows.slice(1);
+    expect(
+      sleepSatisfiesPutDown(nap2Only, nap2, [
+        { id: "earlier-nap", startAt: at("11:00"), endAt: at("12:00") },
+      ]),
+    ).toBe(false);
   });
 });
