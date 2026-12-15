@@ -22,6 +22,7 @@ struct HomeView: View {
     /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
     @Environment(\.tabActive) private var tabActive
     @Environment(\.statsHandoff) private var statsHandoff
+    @Environment(\.homeRetap) private var homeRetap
     @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
@@ -84,6 +85,8 @@ struct HomeView: View {
     /// The ring page's scroll (how much, how much shows, how far), for the ring's centring and the "more below" hint.
     @State private var homeScroll = HomeScroll.Signal()
     @State private var homeScrollPosition = ScrollPosition(edge: .top)
+    /// The one-column page beside the rail: Home tapped again scrolls it back to the ring.
+    @State private var railScrollPosition = ScrollPosition(edge: .top)
     /// The "more below" chevron was dismissed by a scroll: for as long as Home stays in the view tree (a tab switch keeps it, a relaunch or
     /// a fold/unfold that rebuilds Home shows the hint again once).
     @State private var chevronDismissed = false
@@ -111,6 +114,14 @@ struct HomeView: View {
         }
         // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page now if it shows, else on its next appearance
         // deferred, as on appearing: the pager's first scroll (its default anchor) cannot override it
+        // Home's tab tapped again: back to the ring (the pager's ring page, the top of the page), animated unless Reduce Motion is on
+        .onChange(of: homeRetap) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                homePage = HomePages.afterRetap(homePage)
+                homeScrollPosition.scrollTo(edge: .top)
+                railScrollPosition.scrollTo(edge: .top)
+            }
+        }
         .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
         .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
@@ -569,6 +580,7 @@ struct HomeView: View {
                 .padding(.horizontal, 20).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)
             }
             .scrollIndicators(.hidden)
+            .scrollPosition($railScrollPosition)
             // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body
             .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railVisible) >= 1 { railVisible = $0 } }
             .accessibilityIdentifier("homeScroll")

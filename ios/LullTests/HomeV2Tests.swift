@@ -321,6 +321,32 @@ import UserNotifications
         XCTAssertEqual(tabs.alive, [.home, .chat, .settings], "a tab that was opened is kept: its draft and state survive the switch")
     }
 
+    /// Tapping Home while Home shows sends it back to the ring; coming to Home from another tab only selects it.
+    func testTappingHomeAgainGoesBackToTheRing() {
+        var tabs = TabState()
+        tabs.tap(.home)
+        XCTAssertEqual(tabs.homeRetap, 1, "Home tapped while it shows")
+        tabs.tap(.chat)
+        XCTAssertEqual(tabs.current, .chat)
+        XCTAssertEqual(tabs.homeRetap, 1, "another tab: no re-tap")
+        tabs.tap(.home)
+        XCTAssertEqual(tabs.current, .home)
+        XCTAssertEqual(tabs.homeRetap, 1, "from Chat to Home: only selects Home")
+        tabs.tap(.home)
+        XCTAssertEqual(tabs.homeRetap, 2, "and again: back to the ring")
+        tabs.tap(.stats); tabs.tap(.stats)
+        XCTAssertEqual(tabs.homeRetap, 2, "only Home re-taps")
+        tabs.openHome()
+        XCTAssertEqual(tabs.homeRetap, 2, "a notification opens Home without a re-tap")
+    }
+
+    func testARetapTurnsThePagerBackToTheRing() {
+        XCTAssertEqual(HomePages.afterRetap(HomePages.stats), HomePages.ring)
+        XCTAssertEqual(HomePages.afterRetap(HomePages.feed), HomePages.ring)
+        XCTAssertEqual(HomePages.afterRetap(HomePages.ring), HomePages.ring)
+        XCTAssertEqual(HomePages.afterRetap(nil), HomePages.initial)
+    }
+
     func testANotificationTapGoesToHome() {
         var tabs = TabState()
         tabs.select(.settings)

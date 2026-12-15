@@ -652,6 +652,8 @@ enum HomePages {
     static let feed = 1
     static let stats = 2
     static let initial = ring
+    /// The page after Home's tab is tapped again: the ring, from Stats or the day's feed.
+    static func afterRetap(_ page: Int?) -> Int? { initial }
     static func usesPages(_ mode: LayoutMode) -> Bool { mode == .compact }
     static func pages(_ mode: LayoutMode) -> [Int] { mode == .compact ? [stats, ring, feed] : [ring, feed] }
     static func name(_ page: Int) -> String { page == stats ? "stats" : page == feed ? "today's feed" : "the ring" }
