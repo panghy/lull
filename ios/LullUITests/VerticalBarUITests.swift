@@ -71,7 +71,9 @@ final class VerticalBarUITests: XCTestCase {
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
     @MainActor func testShots() throws {
         let env = ProcessInfo.processInfo.environment
-        let dir = try XCTUnwrap(env["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }, "LULL_SHOT_DIR not set")
+        let shotDir = env["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let dir = shotDir!
         let tag = env["LULL_SHOT_TAG"] ?? "bar"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         let app = try launch()
