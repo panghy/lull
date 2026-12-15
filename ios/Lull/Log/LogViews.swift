@@ -158,7 +158,7 @@ struct LogListView: View {
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
             .contentMargins(.bottom, mode.usesRail ? 0 : 96, for: .scrollContent)
-                        .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
             .background(Backdrop())
             // the week row stays under the title; the list fades out under it
             .safeAreaBar(edge: .top) {
