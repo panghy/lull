@@ -38,7 +38,9 @@ export ASC_KEY_FILEPATH="$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8"
 | `APP_REVIEW_FIRST_NAME` / `LAST_NAME` / `EMAIL` | Override defaults from `metadata/review_information/`. |
 | `TESTFLIGHT_GROUPS` | Comma-separated TestFlight groups for `beta` (default: `Family`). |
 | `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta`. |
-| `FASTLANE_TEST_DESTINATION` | Simulator destination for unit tests & screenshots (default: `platform=iOS Simulator,name=iPhone 17 Pro`). |
+| `FASTLANE_TEST_DESTINATION` | Simulator destination for unit tests (default: `platform=iOS Simulator,name=iPhone 17 Pro`). |
+| `FASTLANE_SCREENSHOT_DEVICES` | Comma-separated presets (`iphone_69`, `iphone_65`, `iphone_63`, `ipad_13`, `ipad_13_landscape`) or simulator names for `screenshots` (default: `iphone_69,iphone_63,ipad_13`). |
+| `FASTLANE_SCREENSHOT_LOCALE` | Target locale folder under `fastlane/screenshots/` (default: `en-US`). |
 | `FASTLANE_DELIVER_FORCE` | Set to `false` to inspect the HTML metadata preview before uploading (default: `true`). |
 
 ## 3. Lanes
@@ -46,7 +48,7 @@ export ASC_KEY_FILEPATH="$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8"
 Run all commands from `ios/`:
 
 ```bash
-# Validate metadata character limits, public-repo secret hygiene, and Ruby syntax (no Apple auth needed)
+# Validate metadata character limits, public-repo secret hygiene, screenshot PNG dimensions, and Ruby syntax (no Apple auth needed)
 bundle exec fastlane ios validate
 
 # Push version-controlled metadata (+ screenshots if present under fastlane/screenshots/) to ASC
@@ -69,8 +71,10 @@ bundle exec fastlane ios release
 # To also submit for App Review explicitly:
 # bundle exec fastlane ios release submit_for_review:true
 
-# Capture XCUITest screenshots into ios/build/fastlane/screenshots.xcresult
+# Capture automated mocked App Store + App Review screenshots across iPhone 6.9", iPhone 6.3", and iPad 13"
 bundle exec fastlane ios screenshots
+# Optional custom devices (including iPad landscape):
+# bundle exec fastlane ios screenshots devices:"iphone_69,ipad_13,ipad_13_landscape"
 ```
 
 ## How This Integrates with `ios/project.yml`

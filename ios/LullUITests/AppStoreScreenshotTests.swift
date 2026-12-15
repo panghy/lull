@@ -1,0 +1,180 @@
+import XCTest
+
+/// Deterministic mocked App Store & App Review screenshot suite.
+///
+/// Runs only when `LULL_APPSTORE_SHOTS_DIR` (or `TEST_RUNNER_LULL_APPSTORE_SHOTS_DIR`) is set;
+/// skipped automatically during normal `xcodebuild test` runs.
+///
+/// Environment variables (pass with `TEST_RUNNER_` prefix via `xcodebuild`):
+/// - `LULL_APPSTORE_SHOTS_DIR`: destination directory for App Store listing PNGs (required to run).
+/// - `LULL_REVIEW_SHOTS_DIR`: optional destination directory for App Review PNGs (Plan Picker + Settings Subscription).
+/// - `LULL_SHOT_PREFIX`: filename prefix for this device (e.g. `iPhone-6.9`, `iPad-13`).
+/// - `LULL_ORIENTATION`: `portrait` (default) or `landscape`.
+/// - `LULL_INCLUDE_PLAN_PICKER_IN_LISTING`: `1` to also copy the Plan Picker screenshot into `LULL_APPSTORE_SHOTS_DIR`.
+final class AppStoreScreenshotTests: XCTestCase {
+    private static let fixedNow = "2026-12-08T14:10"
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    override func tearDown() async throws {
+        if await MainActor.run(body: { UIDevice.current.userInterfaceIdiom == .pad }) {
+            await MainActor.run { XCUIDevice.shared.orientation = .portrait }
+        }
+    }
+
+    private func envValue(_ key: String) -> String? {
+        let env = ProcessInfo.processInfo.environment
+        let raw = env[key] ?? env["TEST_RUNNER_\(key)"]
+        guard let raw, !raw.isEmpty else { return nil }
+        return raw
+    }
+
+    private var baseMockEnv: [String: String] {
+        [
+            "LULL_MOCK": "1",
+            "LULL_NOW": Self.fixedNow,
+            "LULL_LAST_NIGHT": "1",
+            "LULL_RING_FEEDS": "1",
+            "LULL_FEED_PREDICTIONS": "1",
+            "LULL_PARTNER": "1",
+            "LULL_FAMILY": "sam",
+            "LULL_TIER": "standard",
+        ]
+    }
+
+    @MainActor
+    private func applyOrientation() {
+        let desired = envValue("LULL_ORIENTATION")?.lowercased() ?? "portrait"
+        if desired == "landscape" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        } else {
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
+    @MainActor
+    private func launchMock(extra: [String: String] = [:]) -> XCUIApplication {
+        applyOrientation()
+        let app = XCUIApplication()
+        app.launchEnvironment = baseMockEnv.merging(extra) { _, new in new }
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    private func tap(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 8) {
+        let el = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(el.waitForExistence(timeout: timeout), "\(id) not found")
+        el.tap()
+    }
+
+    @MainActor
+    private func capture(to dir: String, filename: String, settleSeconds: UInt32 = 1) throws {
+        if settleSeconds > 0 { sleep(settleSeconds) }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let screenshot = XCUIScreen.main.screenshot()
+        let url = URL(fileURLWithPath: dir).appendingPathComponent(filename)
+        try screenshot.pngRepresentation.write(to: url)
+
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = filename
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testCaptureAppStoreScreenshots() throws {
+        guard let listingDir = envValue("LULL_APPSTORE_SHOTS_DIR") else {
+            throw XCTSkip("Set LULL_APPSTORE_SHOTS_DIR to capture App Store screenshots")
+        }
+
+        let reviewDir = envValue("LULL_REVIEW_SHOTS_DIR")
+        let prefix = envValue("LULL_SHOT_PREFIX") ?? (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+        let includePlanPickerInListing = envValue("LULL_INCLUDE_PLAN_PICKER_IN_LISTING") == "1"
+
+        // 1. Home (Live day ring, sleep/feed arc, predicted bottle, calm AI plan status)
+        let homeApp = launchMock()
+        XCTAssertTrue(homeApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(homeApp.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+        try capture(to: listingDir, filename: "\(prefix)-01_Home.png", settleSeconds: 2)
+
+        // 2. Today Timeline (iPhone pager) or Quick Log popover (iPad, where Home already shows the timeline beside the ring)
+        let timelineAlreadyVisible = homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.exists
+            && homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.isHittable
+        if timelineAlreadyVisible {
+            tap(homeApp, "logButton")
+            XCTAssertTrue(homeApp.descendants(matching: .any)["logMenu"].firstMatch.waitForExistence(timeout: 6))
+            try capture(to: listingDir, filename: "\(prefix)-02_QuickLog.png", settleSeconds: 1)
+        } else {
+            homeApp.swipeLeft()
+            XCTAssertTrue(homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.waitForExistence(timeout: 8))
+            try capture(to: listingDir, filename: "\(prefix)-02_Timeline.png", settleSeconds: 1)
+        }
+        homeApp.terminate()
+
+        // 3. Ask Lull Chat (calm adaptive conversation + follow-up suggestions)
+        let chatApp = launchMock(extra: ["LULL_SHEET": "chat", "LULL_SEED_CHAT": "1"])
+        XCTAssertTrue(chatApp.descendants(matching: .any)["modelText"].firstMatch.waitForExistence(timeout: 12))
+        try capture(to: listingDir, filename: "\(prefix)-03_Chat.png", settleSeconds: 1)
+        chatApp.terminate()
+
+        // 4. Stats (14-day sleep, feed, and diaper patterns)
+        let statsApp = launchMock(extra: ["LULL_STATS_HISTORY": "14", "LULL_SHEET": "stats"])
+        let statsView = statsApp.descendants(matching: .any)["statsView"].firstMatch
+        if !statsView.waitForExistence(timeout: 4) {
+            // Compact layout puts Stats on the left page of Home rather than in the tab bar.
+            XCTAssertTrue(statsApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
+            statsApp.swipeRight()
+            XCTAssertTrue(statsView.waitForExistence(timeout: 8))
+        }
+        try capture(to: listingDir, filename: "\(prefix)-04_Stats.png", settleSeconds: 2)
+        statsApp.terminate()
+
+        // 5. Log History & Whole-Family Caregiver Sync (shows partner Sam's logged bottle + sleeps + diapers)
+        let historyApp = launchMock(extra: ["LULL_SHEET": "list"])
+        let bottleRow = historyApp.descendants(matching: .any)["logRow.feed_bottle"].firstMatch
+        let sleepRow = historyApp.descendants(matching: .any)["logRow.sleep"].firstMatch
+        XCTAssertTrue(bottleRow.waitForExistence(timeout: 10) || sleepRow.waitForExistence(timeout: 4))
+        try capture(to: listingDir, filename: "\(prefix)-05_History.png", settleSeconds: 1)
+        historyApp.terminate()
+
+        // 6. App Review screenshots (Plan Picker & Settings Subscription — clean managed Standard posture)
+        if reviewDir != nil || includePlanPickerInListing {
+            let onboardingApp = launchMock(extra: ["LULL_ONBOARDING": "1", "LULL_TIER": "free"])
+            tap(onboardingApp, "mockSignIn")
+            let nameField = onboardingApp.textFields["babyName"]
+            XCTAssertTrue(nameField.waitForExistence(timeout: 8))
+            nameField.tap()
+            nameField.typeText("Mika")
+            tap(onboardingApp, "pronoun.she")
+            tap(onboardingApp, "birthDateChoose")
+            tap(onboardingApp, "feeding.breast")
+            tap(onboardingApp, "babyContinue")
+            XCTAssertTrue(onboardingApp.descendants(matching: .any)["planPicker.standard"].firstMatch.waitForExistence(timeout: 8))
+            if let reviewDir {
+                try capture(to: reviewDir, filename: "\(prefix)-review_01_PlanPicker.png", settleSeconds: 1)
+            }
+            if includePlanPickerInListing {
+                try capture(to: listingDir, filename: "\(prefix)-06_Plans.png", settleSeconds: 1)
+            }
+            onboardingApp.terminate()
+        }
+
+        if let reviewDir {
+            let settingsApp = launchMock(extra: ["LULL_SHEET": "settings", "LULL_TIER": "standard"])
+            let subPart = settingsApp.descendants(matching: .any)["settingsPart.subscription"].firstMatch
+            if subPart.waitForExistence(timeout: 4) && subPart.isHittable {
+                subPart.tap()
+            }
+            let statusRow = settingsApp.descendants(matching: .any)["subscription.statusRow"].firstMatch
+            if !statusRow.waitForExistence(timeout: 6) {
+                settingsApp.swipeUp()
+                XCTAssertTrue(statusRow.waitForExistence(timeout: 6))
+            }
+            try capture(to: reviewDir, filename: "\(prefix)-review_02_Settings_Subscription.png", settleSeconds: 1)
+            settingsApp.terminate()
+        }
+    }
+}
