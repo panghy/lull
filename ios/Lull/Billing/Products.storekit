@@ -1,0 +1,282 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : "https://lull.family/privacy"
+      }
+    ]
+  },
+  "identifier" : "E4A9F2D1-7C3B-4A8E-9D6F-1B2C3D4E5F60",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6740000001",
+    "_developerTeamID" : "6947A73B2N",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 756000000,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21489101",
+      "localizations" : [
+        {
+          "customAppName" : "Lull",
+          "description" : "One subscription covers your whole family (up to 6 caregivers).",
+          "displayName" : "Lull Family",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "Lull Family",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "24.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6740001001",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Deeper reasoning for tough nights, transitions, and chat. One plan covers your whole family.",
+              "displayName" : "Lull Pro (Monthly)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.pro.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Pro Monthly",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "239.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6740001002",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Deeper reasoning for tough nights, transitions, and chat. One plan covers your whole family.",
+              "displayName" : "Lull Pro (Annual)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.pro.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Pro Annual",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "12.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6740001003",
+          "introductoryOffer" : {
+            "internalID" : "6740002001",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "Fast, reliable everyday AI planning & chat. One plan covers your whole family.",
+              "displayName" : "Lull Standard (Monthly)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.standard.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Standard Monthly",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "119.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6740001004",
+          "introductoryOffer" : {
+            "internalID" : "6740002002",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "Fast, reliable everyday AI planning & chat. One plan covers your whole family.",
+              "displayName" : "Lull Standard (Annual)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.standard.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Standard Annual",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "1.99",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "6740001005",
+          "introductoryOffer" : {
+            "internalID" : "6740002003",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "Connect your own OpenRouter API key. One plan covers your whole family.",
+              "displayName" : "Lull BYOK (Monthly)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.byok.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "BYOK Monthly",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "19.99",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "6740001006",
+          "introductoryOffer" : {
+            "internalID" : "6740002004",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "Connect your own OpenRouter API key. One plan covers your whole family.",
+              "displayName" : "Lull BYOK (Annual)",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "baby.lull.sub.byok.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "BYOK Annual",
+          "subscriptionGroupID" : "21489101",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

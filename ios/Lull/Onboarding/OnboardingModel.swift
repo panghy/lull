@@ -137,11 +137,13 @@ struct BackfillDraft: Equatable {
 /// The first-run flow after sign-in (spec section 7, no QR): baby, key, model and reasoning, the model's questions,
 /// today's back-fill, the first plan, and the notification permission. The view only shows `step`.
 @MainActor @Observable final class OnboardingModel {
-    enum Step: Int, CaseIterable { case baby, key, model, questions, backfill, plan, notifications }
+    enum Step: Int, CaseIterable { case baby, planPicker, key, model, questions, backfill, plan, notifications }
+    enum Path: Equatable { case managed, byok, free }
     enum PlanState: Equatable { case idle, working, ready, notReady }
 
     let store: AppStore
     let api: APIClient
+    let billing: BillingManager?
     let calendar: Calendar
     let now: () -> Date
     let requestNotifications: () async -> Bool
@@ -152,6 +154,8 @@ struct BackfillDraft: Equatable {
     let registerDevice: () async -> Void
 
     var step: Step = .baby
+    private(set) var path: Path
+    private(set) var planPickerSkipped: Bool
     var busy = false
     /// What the parent sees under the buttons. Never set for routes the server does not have yet.
     var error: String?
@@ -197,6 +201,24 @@ struct BackfillDraft: Equatable {
     /// server's answer arrives, so closing the sheet after a lost answer and adding again does not make a second baby.
     private let newBabyID: String
     static let pendingAddKey = "addingBabyID"
+    var isFreeMode: Bool { billing?.isFree == true }
+
+    /// Path-aware sequence of steps shown in the header dots and used for Back navigation.
+    var activeSteps: [Step] {
+        if adding {
+            return isFreeMode ? [.baby] : [.baby, .questions, .backfill, .plan]
+        }
+        let prefix: [Step] = planPickerSkipped ? [.baby] : [.baby, .planPicker]
+        switch path {
+        case .managed: return prefix + [.questions, .backfill, .plan, .notifications]
+        case .byok: return prefix + [.key, .model, .questions, .backfill, .plan, .notifications]
+        case .free: return prefix
+        }
+    }
+
+    var stepIndex: Int { activeSteps.firstIndex(of: step) ?? 0 }
+    var totalSteps: Int { activeSteps.count }
+
     /// The steps of the add flow, as its bar shows them: 1 About the baby, 2 Questions, 3 Today so far.
     let addSteps: [Step] = [.baby, .questions, .backfill]
     var addStepNumber: Int { (addSteps.firstIndex(of: step) ?? addSteps.count - 1) + 1 }
@@ -206,7 +228,10 @@ struct BackfillDraft: Equatable {
     private(set) var addFinished = false
 
     private var addedName: String? { BabyLook.name(addedBaby?.name) ?? BabyLook.name(baby.name) }
-    var showNewBabyTitle: String { AddBabyText.title(newName: addedName, planReady: planState == .ready) }
+    var showNewBabyTitle: String {
+        if isFreeMode { return AddBabyText.title(newName: addedName, planReady: false) }
+        return AddBabyText.title(newName: addedName, planReady: planState == .ready)
+    }
     var showNewBabyMessage: String { AddBabyText.message(newName: addedName, current: store.ref) }
     var showNewBabyButton: String { AddBabyText.show(newName: addedName) }
     var stayTitle: String { AddBabyText.stay(current: store.ref) }
@@ -232,9 +257,18 @@ struct BackfillDraft: Equatable {
 
     init(store: AppStore, api: APIClient, calendar: Calendar = .current, now: @escaping () -> Date = { Date() },
          requestNotifications: @escaping () async -> Bool, registerDevice: @escaping () async -> Void = {},
-         signOut: @escaping () async -> Void = {}, adding: Bool = false) {
+         signOut: @escaping () async -> Void = {}, billing: BillingManager? = nil, adding: Bool = false) {
         let calendar = BabyDraft.gregorian(like: calendar)
         self.adding = adding
+        self.billing = billing
+        if billing == nil {
+            // Legacy callers without billing follow the direct BYOK sequence.
+            self.path = .byok
+            self.planPickerSkipped = true
+        } else {
+            self.path = .managed
+            self.planPickerSkipped = false
+        }
         if adding {
             let pending = store.blob(Self.pendingAddKey, String.self)
             newBabyID = pending ?? UUID().uuidString.lowercased()
@@ -256,30 +290,36 @@ struct BackfillDraft: Equatable {
         guard !sendingAnswers else { return false }
         // Adding: the new baby exists from the first step on, so Back stays inside the questions.
         if adding { return step == .questions && questionSet != nil && !questionsSkipped && questionIndex > 0 && !busy }
-        return [.key, .model, .questions, .backfill].contains(step)
+        return [.planPicker, .key, .model, .questions, .backfill].contains(step)
+    }
+
+    private var stepBeforeQuestions: Step {
+        if path == .byok { return .model }
+        return planPickerSkipped ? .baby : .planPicker
     }
 
     func back() {
         guard !sendingAnswers else { return }
         pendingConnectedKey = nil
         switch step {
-        case .key: step = .baby
+        case .planPicker: step = .baby
+        case .key: step = planPickerSkipped ? .baby : .planPicker
         case .model: step = .key
         case .questions:
             // Inside the question set, Back reopens the previous question and drops its answer. Only the first
-            // question (or the wait for the set) goes back to the model step.
+            // question (or the wait for the set) goes back to the preceding step for this path.
             if questionSet != nil, !questionsSkipped, questionIndex > 0, !busy {
                 questionIndex -= 1
                 if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
-            } else { step = .model }
+            } else { step = stepBeforeQuestions }
         case .backfill:
-            // One step at a time. Questions that were sent are not asked again: today goes back to the model step.
+            // One step at a time. Questions that were sent are not asked again: today goes back to the step before questions.
             // Unsent ones (the send failed or was skipped) are reopened, last one first.
             if let set = questionSet, !questionsSkipped, !set.items.isEmpty, !answersSent {
                 questionIndex = set.items.count - 1
                 if questionAnswers.count > questionIndex { questionAnswers.removeLast(questionAnswers.count - questionIndex) }
                 step = .questions
-            } else { step = .model }
+            } else { step = stepBeforeQuestions }
         default: break
         }
         error = nil
@@ -395,13 +435,35 @@ struct BackfillDraft: Equatable {
                 addedBaby = saved
                 store.saveBlob(Self.pendingAddKey, String?.none)   // the server has it: the next Add baby is a new baby
                 store.babyAdded(saved)
-                step = .questions
+                if isFreeMode {
+                    askShowNewBaby = true
+                } else {
+                    step = .questions
+                }
                 return true
             }
             let saved = try await scoped { try await api.updateBaby(baby.fields(calendar: calendar)) }
             if epoch == store.currentEpoch { store.setBaby(saved) }
             await registerDevice()
-            step = .key
+            if let billing {
+                if billing.status == nil { await billing.refreshStatus() }
+                if let s = billing.status, s.isActive {
+                    planPickerSkipped = true
+                    if s.isManaged {
+                        path = .managed
+                        step = .questions
+                    } else {
+                        path = .byok
+                        step = .key
+                    }
+                } else {
+                    planPickerSkipped = false
+                    path = .managed
+                    step = .planPicker
+                }
+            } else {
+                step = .key
+            }
             return true
         } catch {
             if signedOutBy(error, epoch: epoch) { return false }
@@ -426,6 +488,55 @@ struct BackfillDraft: Equatable {
         return e["message"] as? String
     }
 
+    // MARK: Plan picker
+
+    @discardableResult
+    func chooseManagedPlan(tier: BillingTier, cadence: BillingCadence) async -> Bool {
+        guard let billing else { return false }
+        let ok = await billing.purchase(tier: tier, cadence: cadence)
+        if ok {
+            path = .managed
+            error = nil
+            step = .questions
+        }
+        return ok
+    }
+
+    @discardableResult
+    func chooseBYOKPlan(cadence: BillingCadence) async -> Bool {
+        guard let billing else { return false }
+        let ok = await billing.purchase(tier: .byok, cadence: cadence)
+        if ok {
+            path = .byok
+            error = nil
+            step = .key
+        }
+        return ok
+    }
+
+    @discardableResult
+    func restoreFromPlanPicker() async -> Bool {
+        guard let billing else { return false }
+        let ok = await billing.restorePurchases()
+        if ok, let s = billing.status, s.isActive {
+            error = nil
+            if s.isManaged {
+                path = .managed
+                step = .questions
+            } else {
+                path = .byok
+                step = .key
+            }
+        }
+        return ok
+    }
+
+    func continueFree() {
+        path = .free
+        error = nil
+        store.finishOnboarding()
+    }
+
     // MARK: Key, model, reasoning
 
     /// The server already has a key (after Back, or a restart): no need to paste it again.
@@ -442,7 +553,7 @@ struct BackfillDraft: Equatable {
     func useSavedKey() {
         guard let s = settings else { return }
         chosenModel = s.model
-        if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+        if let r = s.reasoning, ["off", "low", "medium", "high"].contains(r) { reasoning = r }
         error = nil; step = .model
     }
 
@@ -499,7 +610,7 @@ struct BackfillDraft: Equatable {
             if let s = saved {
                 settings = s
                 chosenModel = s.model
-                if ["off", "low", "medium", "high"].contains(s.reasoning) { reasoning = s.reasoning }
+                if let r = s.reasoning, ["off", "low", "medium", "high"].contains(r) { reasoning = r }
             }
             step = .model
             return true
@@ -619,6 +730,10 @@ struct BackfillDraft: Equatable {
             if signedOutBy(error, epoch: epoch) { return false }
             // The set expired, was replaced or is done already (409), or the route is missing (404): nothing to send.
             if let e = error as? APIError, AppStore.isNotFound(e) { answersSent = true; step = .backfill; return true }
+            if let e = error as? APIError, e.isSubscriptionRequired {
+                self.error = "An active Lull plan is needed to continue AI planning."
+                return false
+            }
             if case .server(409, _)? = error as? APIError { answersSent = true; step = .backfill; return true }
             self.error = "Your answers were not sent. Check your connection and try again."
             return false

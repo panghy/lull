@@ -131,14 +131,14 @@ struct AddBabySheet: View {
         let registrar = env.registrar
         _model = State(initialValue: OnboardingModel(store: store, api: store.api, calendar: store.calendar, now: { store.now },
                                                      requestNotifications: { true }, registerDevice: { await registrar.registerManifest() },
-                                                     adding: true))
+                                                     billing: env.billing, adding: true))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    progress
+                    if !model.isFreeMode { progress }
                     switch model.step {
                     case .questions: QuestionsStep(model: model)
                     case .backfill: BackfillStep(model: model)

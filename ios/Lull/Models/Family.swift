@@ -43,6 +43,14 @@ struct AcceptInviteResponse: Decodable, Equatable {
     var member: MemberDTO
     var members: [MemberDTO]
     var babies: [BabyDTO]
+    var duplicateSubscriptionWarning: Bool?
+
+    init(member: MemberDTO, members: [MemberDTO], babies: [BabyDTO], duplicateSubscriptionWarning: Bool? = nil) {
+        self.member = member
+        self.members = members
+        self.babies = babies
+        self.duplicateSubscriptionWarning = duplicateSubscriptionWarning
+    }
 }
 
 /// The invite link a QR code carries: `https://lull.family/join/<token>`.

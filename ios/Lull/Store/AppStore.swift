@@ -1334,6 +1334,11 @@ final class AppStore {
         } catch {
             guard epoch == myEpoch else { return }
             if let e = error as? APIError, e == .unauthorized { expireSession(); return }
+            if let e = error as? APIError, e.isSubscriptionRequired {
+                clearPlanForFreeMode()
+                onSubscriptionRequired?()
+                return
+            }
             // a 409: setup is not finished (no key, no birth date, the tool list missing): say what, not "slow"
             if let e = error as? APIError, case .server(409, let body) = e {
                 let message = OnboardingModel.serverMessage(body)
@@ -1680,6 +1685,11 @@ final class AppStore {
         }
         catch ChatStreamFailure.dropped { await recoverReply(before: before, parentAt: parentAt, epoch: myEpoch) }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch) }
+        catch let e as APIError where e.isSubscriptionRequired {
+            guard epoch == myEpoch else { return }
+            onSubscriptionRequired?()
+            appendChat(ChatMessageDTO(kind: "model", text: "AI chat is paused without an active Lull plan. You can still log events manually, or resume AI planning anytime.", createdAt: now))
+        }
         catch let e as APIError where Self.isNotFound(e) {
             // The chat route is not on the server yet: say so, and nothing else changes.
             guard epoch == myEpoch else { return }
@@ -1828,6 +1838,19 @@ final class AppStore {
 
     /// Set by the app: a sync push said the members changed.
     var onMembersChanged: (() -> Void)?
+    /// Set by the app: a 402 `subscription_required` arrived on an AI route; refresh billing status.
+    var onSubscriptionRequired: (() -> Void)?
+
+    /// Clears stale AI plan rows, prompts, and pending replans when the family's entitlement transitions to `free`.
+    func clearPlanForFreeMode() {
+        replanTask?.cancel(); replanTask = nil; replanPulls = 0
+        plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil
+        planNotRefreshed = false; replanNote = nil; updating = false
+        saveBlob("plan", PlanDTO?.none)
+        saveBlob("basePlan", PlanDTO?.none)
+        saveBlob("extra", PlanUpdate?.none)
+        saveBlob("stale", false)
+    }
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1

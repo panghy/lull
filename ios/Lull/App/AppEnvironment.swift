@@ -23,6 +23,8 @@ final class AppEnvironment {
     let family: FamilyModel
     /// Joining a family from an invite link or a scanned code.
     let join: JoinModel
+    /// StoreKit 2 purchases, restores, `Transaction.updates`, and authoritative server entitlement status.
+    let billing: BillingManager
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -135,6 +137,20 @@ final class AppEnvironment {
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
             if env["LULL_PARTNER"] == "1" { mock.addPartner() }
+            // LULL_TIER=free|byok|standard|pro|grace|transition|comped: configure mock entitlement state.
+            switch env["LULL_TIER"] {
+            case "free": mock.billingStatusValue = .free
+            case "byok": mock.billingStatusValue = .sample(tier: .byok)
+            case "standard": mock.billingStatusValue = .sample(tier: .standard)
+            case "pro": mock.billingStatusValue = .sample(tier: .pro)
+            case "grace": mock.billingStatusValue = .sample(tier: .standard, status: .gracePeriod, showBillingGraceBanner: true)
+            case "transition":
+                mock.billingStatusValue = .sample(tier: .standard, status: .transitionGrace, isPayer: false,
+                                                  showTransitionGraceBanner: true, transitionGraceUntil: clock().addingTimeInterval(5 * 86_400))
+            case "comped": mock.billingStatusValue = .sample(tier: .pro, isComplimentary: true)
+            default:
+                if firstRun { mock.billingStatusValue = .free }
+            }
             api = mock
         } else {
             let s = session
@@ -152,15 +168,28 @@ final class AppEnvironment {
             connector = .system
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
+        family.isPayer = { [billing] in billing.isPayer }
+        family.payerName = { [billing] in billing.payerName }
         let sessionRef = session
         join = JoinModel(api: api, signedIn: { sessionRef.token != nil })
-        join.onJoined = { [store] r in store.finishJoining(babies: r.babies) }
+        join.onJoined = { [store, billing] r in
+            store.finishJoining(babies: r.babies)
+            Task { await billing.refreshStatus() }
+        }
         join.setName = { [family] name in await family.setName(name) }
         join.onAbandon = { [store] in store.startOnboardingAfterAbandonedJoin() }
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
+        store.onSubscriptionRequired = { [billing] in Task { await billing.refreshStatus() } }
+        billing.onBecameFree = { [weak self] in
+            self?.store.clearPlanForFreeMode()
+            self?.nudges.clear()
+            self?.prepare.clear()
+        }
+        billing.onUnauthorized = { [store] in store.expireSession() }
         // LULL_STALE_PLAN=1: two pulls, a moment after the launch's, fail: the plan on screen is stale. The back-off waits 2 minutes, so it
         // does not mend it before the test taps Try again.
         if isMock, env["LULL_STALE_PLAN"] == "1", let mock = api as? MockAPIClient {
@@ -204,7 +233,10 @@ final class AppEnvironment {
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
         }
-        store.onSyncFailed = { [store] plan, events in if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) } }
+        store.onSyncFailed = { [weak self, store] plan, events in
+            guard self?.billing.isFree != true else { self?.nudges.clear(); return }
+            if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
+        }
         store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
@@ -219,6 +251,8 @@ final class AppEnvironment {
         store.afterSignIn(baby: s.baby, joining: joining)
         session.token = s.token
         store.expiryNotice = nil
+        billing.startListening()
+        await billing.refreshStatus()
     }
 
     func registerPush(token: Data) {
@@ -247,6 +281,7 @@ final class AppEnvironment {
 
     /// Re-plans the offline backup nudges, for example after the night-mode switch changes.
     func rescheduleBackupNudges() {
+        guard !billing.isFree else { nudges.clear(); return }
         guard store.planNotRefreshed, let plan = store.plan else { return }
         nudges.schedule(plan: plan, events: store.events, dreamFeeds: store.dreamFeedIDs)
     }
@@ -255,7 +290,7 @@ final class AppEnvironment {
     /// the setting's change and coming back to the app.
     func reschedulePrepareReminders() {
         let s = store
-        guard s.signedIn else { prepare.clear(); return }
+        guard s.signedIn, !billing.isFree else { prepare.clear(); return }
         prepare.schedule(feeds: s.feedPredictions, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: s.prefs.skippedPrepares)
     }
 
@@ -275,6 +310,7 @@ final class AppEnvironment {
     }
 
     private func afterSignOut() {
+        billing.reset()
         family.reset()
         nudges.clear()
         prepare.clear()

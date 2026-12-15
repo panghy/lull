@@ -115,6 +115,12 @@ struct JoinSheet: View {
             Text(willDelete ? "You are the only one in it. Joining deletes your babies, plans, logs and chats for good."
                             : "Joining takes you out of it. The others keep their babies, plans, logs and chats.")
                 .font(Theme.ui(15)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).accessibilityIdentifier("joinLeaveBody")
+            if env.billing.isPayer {
+                Text(BillingCopy.payerExitWarning)
+                    .font(Theme.ui(13)).foregroundStyle(Theme.sand).multilineTextAlignment(.center)
+                    .padding(12).background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card))
+                    .accessibilityIdentifier("joinPayerWarning")
+            }
             Button(role: .destructive) { Task { await join.accept(leaveAndDelete: true) } } label: {
                 Text(willDelete ? "Delete and join" : "Leave and join").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.coral)
                     .frame(maxWidth: .infinity, minHeight: 48).glassButton(.plain, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -132,6 +138,19 @@ struct JoinSheet: View {
             Text("You joined").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
             Text("What should the family call you?").font(Theme.display(24, weight: .semibold)).foregroundStyle(Theme.text).multilineTextAlignment(.center)
             Text("Shown to the rest of the family next to what you log.").font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+            if join.duplicateSubscriptionWarning {
+                VStack(spacing: 8) {
+                    Text(BillingCopy.duplicateSubscriptionWarning)
+                        .font(Theme.ui(13)).foregroundStyle(Theme.sand).multilineTextAlignment(.center)
+                    Link("Manage Apple Subscriptions", destination: BillingCopy.manageSubscriptionsURL)
+                        .font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.lavender)
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.sand.opacity(0.45)))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("joinDuplicateSubscriptionWarning")
+            }
             TextField("Your name", text: $name).focused($nameFocused).textContentType(.givenName).submitLabel(.done)
                 .onSubmit { Task { _ = await join.saveName(name) } }
                 .padding(14).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))

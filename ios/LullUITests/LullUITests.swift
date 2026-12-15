@@ -838,7 +838,57 @@ final class LullUITests: XCTestCase {
     // MARK: Onboarding
 
     @MainActor func launchOnboarding(extra: [String: String] = [:]) -> XCUIApplication {
-        launch(extra: ["LULL_ONBOARDING": "1"].merging(extra) { $1 })
+        launch(extra: ["LULL_ONBOARDING": "1", "LULL_TIER": "byok"].merging(extra) { $1 })
+    }
+
+    /// Public onboarding (Standard managed path): Baby → Plan Picker → Questions → Backfill → Plan → Notifications → Home,
+    /// with zero OpenRouter or model-picker UI and visible non-medical-advice disclosure.
+    @MainActor func testPublicManagedOnboardingSkipsOpenRouterAndModel() {
+        let app = launchOnboarding(extra: ["LULL_TIER": "free"])
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        XCTAssertTrue(exists(app, "nonMedicalDisclosure"))
+        name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        XCTAssertTrue(exists(app, "planPicker.standard"))
+        XCTAssertTrue(exists(app, "planPicker.pro"))
+        tap(app, "planPicker.subscribe")
+        XCTAssertFalse(app.buttons["connectOpenRouter"].exists)
+        XCTAssertFalse(exists(app, "modelStep", timeout: 1))
+        var guardCount = 0
+        while !app.descendants(matching: .any)["backfillTitle"].exists && guardCount < 8 {
+            let option = app.descendants(matching: .any)["q.option.0"].firstMatch
+            if option.waitForExistence(timeout: 4) { option.tap() }
+            guardCount += 1
+        }
+        XCTAssertTrue(exists(app, "backfillTitle"))
+        tap(app, "addNap")
+        tap(app, "backfillContinue")
+        XCTAssertTrue(exists(app, "planReady", timeout: 20))
+        tap(app, "planContinue")
+        tap(app, "notifAllow")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
+    }
+
+    /// Free manual-logging path: Baby → Plan Picker → Continue free → Home (with Resume AI pill, no AI steps).
+    @MainActor func testPublicFreeOnboardingLandsOnHome() {
+        let app = launchOnboarding(extra: ["LULL_TIER": "free"])
+        tap(app, "mockSignIn")
+        let name = app.textFields["babyName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8))
+        name.tap(); name.typeText("Mika")
+        tap(app, "pronoun.she")
+        tap(app, "birthDateChoose")
+        tap(app, "feeding.breast")
+        tap(app, "babyContinue")
+        XCTAssertTrue(exists(app, "planPicker.free"))
+        tap(app, "planPicker.free")
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(exists(app, "homeResumeAI"))
     }
 
     @MainActor func exists(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 8) -> Bool {

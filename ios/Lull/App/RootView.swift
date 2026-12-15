@@ -131,11 +131,13 @@ struct RootView: View {
             // planner without tools.
             await AppEnvironment.shared.registrar.registerManifest()
             await AppEnvironment.shared.family.load()   // the baseline for the joined notice
+            AppEnvironment.shared.billing.startListening()
+            await AppEnvironment.shared.billing.refreshStatus()
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { store.pauseRetries() }
-            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

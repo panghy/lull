@@ -92,5 +92,7 @@ schemes:
     build:
       targets:
         Lull: all
+    run:
+      storeKitConfiguration: Lull/Billing/Products.storekit
     test:
       targets: [LullTests, LullUITests]
