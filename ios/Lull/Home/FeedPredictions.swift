@@ -221,11 +221,11 @@ extension AppStore {
     /// Log it: a predicted bottle is logged at its predicted time (or now, when that is still ahead), offered and taken both the amount
     /// to offer, in the milk used last, with Undo. Nil for a breast feed (the feed sheet opens instead: its sides and length are not known).
     @discardableResult
-    func logPredicted(_ p: FeedPrediction) -> EventDTO? {
+    func logPredicted(_ p: FeedPrediction, source: String = "tap") -> EventDTO? {
         let bottle = p.method == .bottle || (p.method == .unknown && p.amountMl != nil)
         guard bottle else { return nil }
         let ml = p.amountMl ?? prefs.lastMl
-        let e = logBottle(ml: ml, milk: prefs.lastMilk, offered: ml, at: p.logTime(now: now))
+        let e = logBottle(ml: ml, milk: prefs.lastMilk, offered: ml, at: p.logTime(now: now), source: source)
         loggedPredictions[FeedPrediction.loggedKey(p)] = e.id   // its ghost goes, whatever time the bottle was logged at (and comes back on Undo)
         return e
     }

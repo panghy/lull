@@ -197,6 +197,9 @@ struct SettingsView: View {
     /// "Remind me to prepare bottles" and "How early", as saved (the preferences are not observed).
     @State private var prepareOn = false
     @State private var prepareLead = PrepareReminders.defaultLead
+    /// Live Activities on this phone (the switch), and allowed in iOS Settings.
+    @State private var liveOn = true
+    @State private var liveSystemOn = true
 
     init(api: APIClient, onSignOut: @escaping (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult) {
         let m = SettingsModel(api: api)
@@ -397,6 +400,28 @@ struct SettingsView: View {
                     }
                     .foregroundStyle(Theme.text).accessibilityIdentifier("prepare.lead")
                 }
+                // the Lock Screen, Dynamic Island and Watch cards: on by default; off ends them and stops the server's
+                Toggle(isOn: Binding(get: { liveOn }, set: { on in
+                    liveOn = on
+                    Task { await AppEnvironment.shared.liveActivities.setEnabled(on) }
+                })) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "platter.filled.bottom.iphone", tint: Theme.lavender)
+                        Text("Live Activities").foregroundStyle(Theme.text)
+                    }
+                }
+                .tint(Theme.accent).accessibilityIdentifier("liveActivities.toggle")
+                if liveOn && !liveSystemOn {
+                    HStack(spacing: 12) {
+                        Text("Off in iOS Settings").foregroundStyle(Theme.textDim)
+                        Spacer()
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .accessibilityIdentifier("liveActivities.openSettings")
+                    }
+                    .accessibilityElement(children: .contain)
+                }
             } header: { SettingsGlass.header("Notifications", id: "notifications") }
             .settingsCard()
         case .caregivers:
@@ -551,6 +576,8 @@ struct SettingsView: View {
     }
 
     private func loadNotificationStatus() async {
+        liveOn = AppEnvironment.shared.liveActivities.enabled
+        liveSystemOn = AppEnvironment.shared.liveActivities.systemEnabled
         notificationStatus = AppEnvironment.shared.isMock ? .authorized : await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 

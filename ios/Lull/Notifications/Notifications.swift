@@ -255,7 +255,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         env.session.reloadIfNeeded()
         guard env.session.token != nil else { return .noData }
         // a silent sync push names the babies that changed (and whether the list did); any other push pulls the baby on screen
-        return await env.store.handleSyncPush(userInfo) ? .newData : .failed
+        let ok = await env.store.handleSyncPush(userInfo)
+        // after a push-to-start (`liveActivityReconcile`), or any pull: the cards, and their new tokens to the server
+        await env.liveActivities.reconcile()
+        return ok ? .newData : .failed
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

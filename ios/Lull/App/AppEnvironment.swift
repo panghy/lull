@@ -25,6 +25,8 @@ final class AppEnvironment {
     let join: JoinModel
     /// StoreKit 2 purchases, restores, `Transaction.updates`, and authoritative server entitlement status.
     let billing: BillingManager
+    /// The Lock Screen, Dynamic Island and Watch cards (one per baby), their tokens and their buttons.
+    let liveActivities: LiveActivityManager
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -171,6 +173,9 @@ final class AppEnvironment {
             connector = .system
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        // the unit tests' host app shows no Live Activities
+        liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
+                                             defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
         billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
         family.isPayer = { [billing] in billing.isPayer }
@@ -227,6 +232,7 @@ final class AppEnvironment {
         store.onFeedsChanged = { [weak self] in
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
+            self?.liveActivities.scheduleReconcile()   // the card follows a write made here at once
         }
         store.registerTools = { [weak self] in await self?.registrar.resendManifest() }
         store.onPronounChanged = { [weak self] in
@@ -238,16 +244,30 @@ final class AppEnvironment {
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
+            self?.liveActivities.scheduleReconcile()
         }
         store.onSyncFailed = { [weak self, store] plan, events in
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
-        store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() } }
+        let live = liveActivities
+        store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() }; live.scheduleReconcile() }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
         LegacyDefaults.removeNightMode()
+        if !underTest { liveActivities.start() }
+    }
+
+    /// `lull://baby/<id>` (a tap on a Live Activity): that baby's Home, as an alert's tap does; `.../feed/<row>` also opens the Feeding
+    /// card of that predicted feed.
+    func openDeepLink(_ link: LullDeepLink) async {
+        session.reloadIfNeeded()
+        guard session.token != nil, await store.openBaby(id: link.babyId) else { return }
+        NotificationCenter.default.post(name: NotificationRouting.openHome, object: nil)
+        if case .feed(_, let row) = link {
+            NotificationCenter.default.post(name: NotificationRouting.openPredictedFeed, object: nil, userInfo: ["rowId": row])
+        }
     }
 
     /// Sign in with Apple's identity token to the server. `joining`: the account is for a family that is being joined, so no onboarding.
@@ -321,6 +341,8 @@ final class AppEnvironment {
         nudges.clear()
         prepare.clear()
         registrar.reset()
+        let live = liveActivities
+        Task { await live.signedOut() }
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         if !isMock { UIApplication.shared.unregisterForRemoteNotifications() }
     }

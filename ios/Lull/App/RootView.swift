@@ -120,6 +120,12 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openHome)) { _ in tabs.openHome() }
+        .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openPredictedFeed)) { n in
+            let row = n.userInfo?["rowId"] as? String
+            if let p = store.feedPredictions.first(where: { $0.id == row }) {
+                sheet = .predictedFeed(FeedPrefill(prediction: p, now: store.now, lastMilk: store.prefs.lastMilk, suggestedSide: store.suggestedSide))
+            } else { sheet = .feed }
+        }
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {

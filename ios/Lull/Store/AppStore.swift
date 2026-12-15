@@ -135,6 +135,16 @@ final class AppStore {
         loadCache()
     }
 
+    /// "commit" or "undo" while a Lock Screen action (or its Undo) writes: the ops it queues carry it (`X-Lull-Widget-Action`).
+    @ObservationIgnored private var widgetActionInScope: String?
+    /// Runs `body` with its queued writes marked as a Lock Screen action's (`commit`) or its Undo's (`undo`).
+    func withWidgetAction<T>(_ action: String?, _ body: () throws -> T) rethrows -> T {
+        let before = widgetActionInScope
+        widgetActionInScope = action ?? before
+        defer { widgetActionInScope = before }
+        return try body()
+    }
+
     /// Pause state of running breast feeds (local only: the server has no pause), by event id.
     var feedPauses: [String: FeedPause] = [:]
     /// What the Log sheet remembers (last kind, amount, place, tile order).
@@ -256,13 +266,17 @@ final class AppStore {
     /// A baby added on this phone (`POST /babies`). It is not shown until the parent says so.
     func babyAdded(_ b: BabyDTO) { babyEdited(b) }
 
-    /// Logs an event for baby `id`, shown or not (the add flow writes the new baby's day). It goes out with that baby's header.
+    /// Logs an event for baby `id`, shown or not (the add flow writes the new baby's day, a Lock Screen button any baby's). It goes out
+    /// with that baby's header, and with `X-Lull-Widget-Action` when `widgetAction` is set.
     @discardableResult
-    func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], forBaby id: String) -> EventDTO {
-        if id.lowercased() == currentBabyID { return log(type, start: start, end: end, payload: payload) }
-        let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: "tap", updatedAt: now)
+    func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], source: String = "tap", forBaby id: String,
+             widgetAction: String? = nil) -> EventDTO {
+        if id.lowercased() == currentBabyID {
+            return withWidgetAction(widgetAction) { log(type, start: start, end: end, payload: payload, source: source) }
+        }
+        let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
-        enqueue("put", e.id)
+        withWidgetAction(widgetAction) { enqueue("put", e.id) }
         flushSoon()
         return e
     }
@@ -857,10 +871,13 @@ final class AppStore {
         if logRevKnown { setBarrier(cached(id)?.babyId ?? currentKey) { $0.awaited = true } }
         // An op reads the latest cached copy when it is sent, so one waiting op per event and kind is enough.
         // The op on the wire right now does not count: it may carry an older copy.
-        let waiting = ops(for: id).contains { $0.kind == kind && !inFlightOpIDs.contains($0.id) }
-        if !waiting {
+        if let waiting = ops(for: id).first(where: { $0.kind == kind && !inFlightOpIDs.contains($0.id) }) {
+            // a Lock Screen write (or its Undo) that joins a waiting op marks it, so the header goes with it
+            if let a = widgetActionInScope { waiting.widgetAction = a }
+        } else {
             lastOpAt = max(now, lastOpAt.addingTimeInterval(0.001))
-            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt, clock: clock, babyId: cached(id)?.babyId ?? currentKey))
+            context.insert(PendingOp(kind: kind, eventID: id, createdAt: lastOpAt, clock: clock, babyId: cached(id)?.babyId ?? currentKey,
+                                     widgetAction: widgetActionInScope))
         }
         try? context.save()
         refreshPendingCount()
@@ -920,7 +937,9 @@ final class AppStore {
             let onScreen = opBaby == currentKey
             if first.kind == "delete" || first.kind == "patch" {
                 let outcome = await BabyScope.$current.withValue(Self.header(opBaby)) {
-                    await (first.kind == "delete" ? sendDelete(first, epoch: myEpoch) : sendPatch(first, epoch: myEpoch))
+                    await WidgetActionScope.$current.withValue(first.widgetAction) {
+                        await (first.kind == "delete" ? sendDelete(first, epoch: myEpoch) : sendPatch(first, epoch: myEpoch))
+                    }
                 }
                 switch outcome {
                 case .stop: return
@@ -931,9 +950,11 @@ final class AppStore {
                 }
                 continue
             }
-            // The puts of one baby at the head of the queue go out together, up to the batch limit, in order.
+            // The puts of one baby at the head of the queue go out together, up to the batch limit, in order (a Lock Screen write in its
+            // own push, so its header covers only it).
+            let opWidget = first.widgetAction
             var batch: [(opID: UUID, event: EventDTO)] = []
-            for op in queue.prefix(while: { $0.kind == "put" && $0.babyId == opBaby }) {
+            for op in queue.prefix(while: { $0.kind == "put" && $0.babyId == opBaby && $0.widgetAction == opWidget }) {
                 guard batch.count < batchLimit else { break }
                 if let c = cached(op.eventID), !c.tombstone { batch.append((op.id, c.dto)) }
                 else { context.delete(op) } // deleted since: the delete op that follows does the work
@@ -948,7 +969,11 @@ final class AppStore {
             try? context.save()
             let response: PushResponse?
             let events = batch.map(\.event)
-            do { response = try await BabyScope.$current.withValue(Self.header(opBaby)) { try await api.pushEvents(events) } }
+            do {
+                response = try await BabyScope.$current.withValue(Self.header(opBaby)) {
+                    try await WidgetActionScope.$current.withValue(opWidget) { try await api.pushEvents(events) }
+                }
+            }
             catch let e as APIError where e == .undecodable { response = nil } // 2xx: the server has them
             catch {
                 inFlightOpIDs = []; inFlightEventIDs = []
@@ -1949,6 +1974,70 @@ final class AppStore {
         feedPauses = [:]; lastSaved = nil; baby = nil; pronounCardDone = false; babyEdits += 1
         if hadPronoun { onPronounChanged?() }   // the buttons go back to "they" until the next account's baby arrives
         touchedSeq = [:]; expiryNotice = nil; onboardingPending = false; onboardingBackfillDone = false; notificationPromptDone = false
+    }
+}
+
+// MARK: Writes for any baby (Lock Screen actions)
+
+extension AppStore {
+    /// Baby `baby`'s cached event `id`, if it is there and not deleted.
+    func cachedEvent(_ id: String, ofBaby baby: String) -> EventDTO? {
+        guard let c = cached(id), !c.tombstone, c.babyId == baby.lowercased() else { return nil }
+        return c.dto
+    }
+
+    /// An edit of baby `baby`'s event, the baby on screen unchanged: a PATCH for an event the server has, else a POST.
+    func update(_ e: EventDTO, forBaby baby: String, widgetAction: String? = nil) {
+        let baby = baby.lowercased()
+        if baby == currentBabyID { withWidgetAction(widgetAction) { update(e) }; return }
+        var e = e; e.updatedAt = stamp(after: cached(e.id)?.updatedAt)
+        var kind = "put"
+        if let c = cached(e.id) {
+            if !c.localOnly && !c.tombstone { kind = "patch" }
+            c.apply(e)
+        } else { context.insert(CachedEvent(e, localOnly: true, babyId: baby)) }
+        withWidgetAction(widgetAction) { enqueue(kind, e.id) }
+        flushSoon()
+    }
+
+    /// Deletes baby `baby`'s event, the baby on screen unchanged. False when there was nothing to delete.
+    @discardableResult
+    func delete(id: String, forBaby baby: String, widgetAction: String? = nil) -> Bool {
+        let baby = baby.lowercased(), id = id.lowercased()
+        if baby == currentBabyID { return withWidgetAction(widgetAction) { delete(id: id) } }
+        guard let c = cached(id), c.babyId == baby, !c.tombstone else { return false }
+        if c.localOnly && !c.maybeOnServer && !inFlightEventIDs.contains(id) {
+            // never sent: dropped here, nothing goes out
+            writeSeq += 1; touchedSeq[id] = writeSeq
+            for op in ops(for: id) { context.delete(op) }
+            context.delete(c)
+            try? context.save()
+            refreshPendingCount()
+            return true
+        }
+        c.tombstone = true; c.updatedAt = stamp(after: c.updatedAt)
+        let clock = c.updatedAt
+        withWidgetAction(widgetAction) { enqueue("delete", id, clock: clock) }
+        flushSoon()
+        return true
+    }
+
+    /// The phone's breast-feed pause states of baby `baby` (the baby on screen: `feedPauses`).
+    func feedPauses(ofBaby baby: String) -> [String: FeedPause] {
+        let baby = baby.lowercased()
+        return baby == currentBabyID ? feedPauses : (blob("feedPauses", [String: FeedPause].self, baby: baby) ?? [:])
+    }
+
+    func setFeedPauses(_ pauses: [String: FeedPause], ofBaby baby: String) {
+        let baby = baby.lowercased()
+        if baby == currentBabyID { feedPauses = pauses }
+        saveBlob("feedPauses", pauses, baby: baby)
+    }
+
+    /// Baby `baby`'s plan in force, from its cache (the baby on screen: `plan`).
+    func plan(ofBaby baby: String) -> PlanDTO? {
+        let baby = baby.lowercased()
+        return baby == currentBabyID ? plan : blob("plan", PlanDTO.self, baby: baby)
     }
 }
 

@@ -166,20 +166,24 @@ extension AppStore {
 
     var feed: FeedSession? {
         guard let e = runningFeedEvent else { return nil }
+        return Self.session(e, pause: feedPauses[e.id] ?? FeedPause())
+    }
+
+    /// A running breast feed with the phone's pause state.
+    static func session(_ e: EventDTO, pause p: FeedPause) -> FeedSession {
         let sides = (e.payload["sides"]?.arrayValue ?? []).compactMap(\.stringValue)
-        let p = feedPauses[e.id] ?? FeedPause()
         return FeedSession(eventID: e.id, startedAt: e.start, sides: sides, pausedAt: p.pausedAt, pausedTotal: p.pausedTotal, current: p.currentSide,
                            sideCredited: p.sideCredited, sideSince: p.sideSince)
     }
 
     /// Starts the breast timer. A feed that is already running is returned as it is: a second tap logs nothing.
     @discardableResult
-    func startFeed(side: String, at start: Date, note: String? = nil) -> EventDTO {
+    func startFeed(side: String, at start: Date, note: String? = nil, source: String = "tap") -> EventDTO {
         if let running = runningFeedEvent { return running }
         prefs.feedKind = .breast
         var p: [String: JSONValue] = ["sides": [.string(side)]]
         if let n = NoteText.clean(note) { p["note"] = .string(n) }
-        let e = log(EventKind.breast, start: start, payload: p)
+        let e = log(EventKind.breast, start: start, payload: p, source: source)
         editPause(e.id) { $0.currentSide = side; $0.sideSince = start }
         return e
     }
@@ -235,13 +239,26 @@ extension AppStore {
     /// and the minutes on each side go into the payload; the side it ended on goes last in the list.
     @discardableResult
     func finishFeed(at end: Date? = nil) -> EventDTO? {
-        guard let f = feed, var e = event(id: f.eventID) else { return nil }
+        guard let f = feed, let e = event(id: f.eventID) else { return nil }
+        let (ended, reopen) = Self.finished(e, pause: feedPauses[f.eventID] ?? FeedPause(), end: end, now: now)
+        update(ended)
+        feedPauses[f.eventID] = nil
+        saveBlob("feedPauses", feedPauses)
+        lastSaved = SavedLine(text: "Feed saved", eventIDs: [], at: now, reopen: reopen)
+        return event(id: f.eventID)
+    }
+
+    /// The running feed `e` ended, with its feeding time (without the pauses) and the minutes on each side in the payload, and what Undo
+    /// needs to put it back.
+    static func finished(_ e: EventDTO, pause: FeedPause, end: Date?, now: Date) -> (event: EventDTO, reopen: ReopenFeed) {
+        let f = session(e, pause: pause)
+        var e = e
         // Done on a paused feed ends at the pause, not now.
         let finish = min(max(end ?? f.pausedAt ?? now, f.startedAt), now)
         // what Undo needs to put the feed back: its pause total and its sides, with the stretch that was running closed.
         // Taken now: saving the end drops the pause state of a feed that is over.
-        var kept = feedPauses[f.eventID] ?? FeedPause()
-        Self.credit(&kept, side: f.currentSide, at: finish)
+        var kept = pause
+        credit(&kept, side: f.currentSide, at: finish)
         kept.currentSide = f.currentSide
         kept.pausedAt = f.pausedAt   // a feed stopped while paused comes back paused
         if let c = f.currentSide { e.payload["sides"] = .array((f.sides.filter { $0 != c } + [c]).map { .string($0) }) }
@@ -250,11 +267,16 @@ extension AppStore {
         let per = f.sideSeconds(now: finish).mapValues { JSONValue.number(min($0, active).rounded()) }
         if !per.isEmpty { e.payload["sideSeconds"] = .object(per) }
         e.end = finish
-        update(e)
-        feedPauses[f.eventID] = nil
-        saveBlob("feedPauses", feedPauses)
-        lastSaved = SavedLine(text: "Feed saved", eventIDs: [], at: now, reopen: ReopenFeed(eventID: f.eventID, pause: kept))
-        return event(id: f.eventID)
+        return (e, ReopenFeed(eventID: f.eventID, pause: kept))
+    }
+
+    /// Pauses (or resumes) the stretch of a running feed in its pause state, as Pause and Resume do.
+    static func togglePause(_ p: inout FeedPause, session f: FeedSession, at: Date) {
+        if let paused = p.pausedAt {
+            p.pausedTotal += at.timeIntervalSince(paused); p.pausedAt = nil; p.sideSince = at
+        } else {
+            credit(&p, side: f.currentSide, at: at); p.pausedAt = at
+        }
     }
 
     /// The side the last finished feed ended on.
@@ -268,14 +290,17 @@ extension AppStore {
     // MARK: Quick entries
 
     @discardableResult
-    func logBottle(ml: Int, milk: String, offered: Int?, at start: Date, note: String? = nil) -> EventDTO {
+    func logBottle(ml: Int, milk: String, offered: Int?, at start: Date, note: String? = nil, source: String = "tap") -> EventDTO {
         prefs.feedKind = .bottle; prefs.lastMl = ml; prefs.lastMilk = milk
-        var payload: [String: JSONValue] = ["milk": .string(milk.replacingOccurrences(of: " ", with: "_")),
-                                            "takenMl": .number(Double(ml)), "offeredMl": .number(Double(max(ml, offered ?? ml)))]
+        var payload = Self.bottlePayload(ml: ml, milk: milk, offered: offered)
         if let n = NoteText.clean(note) { payload["note"] = .string(n) }
-        let e = log(EventKind.bottle, start: start, end: start, payload: payload)
+        let e = log(EventKind.bottle, start: start, end: start, payload: payload, source: source)
         saved("Bottle saved", [e.id])
         return e
+    }
+
+    static func bottlePayload(ml: Int, milk: String, offered: Int?) -> [String: JSONValue] {
+        ["milk": .string(milk.replacingOccurrences(of: " ", with: "_")), "takenMl": .number(Double(ml)), "offeredMl": .number(Double(max(ml, offered ?? ml)))]
     }
 
     @discardableResult

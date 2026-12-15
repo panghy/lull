@@ -90,6 +90,7 @@ enum DecisionDetail {
         switch e.source {
         case "tap": out.append(Line(label: "How", value: "In the app"))
         case "notification": out.append(Line(label: "How", value: "From a notification"))
+        case "widget": out.append(Line(label: "How", value: "From Lock Screen"))
         default: break
         }
         return out

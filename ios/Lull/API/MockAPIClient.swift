@@ -427,6 +427,7 @@ final class MockAPIClient: APIClient {
         try gate("put"); try gate("push"); try scope(write: true)
         pushBatches.append(events.map(\.id)); pushedEvents += events
         pushHeaders.append((events.map(\.id), BabyScope.current))
+        widgetActions.append(("put", events.map(\.id), WidgetActionScope.current))
         if let err = failBatchOnce { failBatchOnce = nil; throw err }
         putCount += events.count
         // A 5xx for one event fails the whole push, like a database error would.
@@ -475,6 +476,7 @@ final class MockAPIClient: APIClient {
     func patchEvent(_ e: EventDTO) async throws -> EventResponse {
         try gate("put"); try gate("patch"); try scope(write: true)
         patchRequests.append(e); putCount += 1
+        widgetActions.append(("patch", [e.id], WidgetActionScope.current))
         if let err = rejectPut(e) {
             if case .server(let code, _) = err, code >= 500 { throw err }
             throw APIError.server(400, #"{"error":{"code":"invalid_request","message":"\#(err)"}}"#)
@@ -494,6 +496,7 @@ final class MockAPIClient: APIClient {
         try gate("delete"); try scope(write: true)
         let id = id.lowercased()
         deleteCalls.append(id); deleteRequests.append((id, given))
+        widgetActions.append(("delete", [id], WidgetActionScope.current))
         guard var e = stored[id]?.event else { throw APIError.server(404, #"{"error":{"code":"not_found"}}"#) }
         if e.deleted { return DeleteResponse(event: e, update: servesPlan ? update() : nil) }
         // Without `updatedAt` the server uses its own time.
@@ -851,6 +854,23 @@ final class MockAPIClient: APIClient {
         registerCount += 1
         try gate("registerDevice")
         lastDevice = device; apnsToken = device.apnsToken
+        devices.append(device)
+    }
+    /// Every `PATCH /device` body, in order.
+    private(set) var devices: [DeviceInfo] = []
+
+    func upsertLiveActivity(_ registration: LiveActivityRegistration) async throws {
+        try gate("liveActivity")
+        guard allBabies.contains(where: { $0.id == registration.babyId }) else {
+            throw APIError.server(404, #"{"error":{"code":"baby_not_found","message":"There is no such baby."}}"#)
+        }
+        liveActivities = liveActivities.filter { $0.value.babyId != registration.babyId }
+        liveActivities[registration.activityId] = registration
+    }
+    func deleteLiveActivity(activityId: String) async throws {
+        try gate("liveActivity")
+        deletedLiveActivities.append(activityId)
+        liveActivities[activityId] = nil
     }
 
     func billingStatus() async throws -> BillingStatusDTO {
@@ -1077,6 +1097,11 @@ final class MockAPIClient: APIClient {
     private(set) var babyHeaders: [String?] = []
     /// The ids of every push with the header it carried.
     private(set) var pushHeaders: [(ids: [String], baby: String?)] = []
+    /// `X-Lull-Widget-Action` of each event write: "put", "patch" or "delete", the events, and the header (nil: none).
+    private(set) var widgetActions: [(kind: String, ids: [String], action: String?)] = []
+    /// Live Activity push tokens this device registered (`PUT /api/live-activities`), by activity id.
+    private(set) var liveActivities: [String: LiveActivityRegistration] = [:]
+    private(set) var deletedLiveActivities: [String] = []
     private(set) var deletedBabies: [String] = []
     /// The next POST /babies is stored, then the answer is lost with this error.
     var createStoredThenFail: APIError?
