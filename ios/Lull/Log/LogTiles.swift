@@ -59,8 +59,13 @@ enum LogTiles {
         let h = hex(t, night: night)
         return Color(red: Double((h >> 16) & 0xFF) / 255, green: Double((h >> 8) & 0xFF) / 255, blue: Double(h & 0xFF) / 255)
     }
-    /// The tile's glass tint: 18% by day, 14% at night.
-    static func tintOpacity(night: Bool) -> Double { night ? 0.14 : 0.18 }
+    /// The tile's colour wash over its dark backing: 22% by day, 16% at night.
+    static func tintOpacity(night: Bool) -> Double { night ? 0.16 : 0.22 }
+    /// The dark backing under the wash. A tinted glass tile on the glass sheet washed out to a pale surface on device (TestFlight: "the
+    /// button text is too faint"); a dark backing keeps the light text crisp, by day, at night and in the iPad's popover.
+    static func backingOpacity(night: Bool) -> Double { night ? 0.55 : 0.42 }
+    /// The last line ("Last 2:12 pm"): the text colour, a little softer than the title, never the dim colour (too faint on a tile).
+    static let lineOpacity = 0.85
 
     /// From xxxLarge up the last line would wrap in a third of the width: full-width rows instead.
     static func usesRows(_ size: DynamicTypeSize) -> Bool { size >= .xxxLarge }
@@ -69,6 +74,16 @@ enum LogTiles {
     /// Rows also when three tiles (and their 10 pt gaps) would be narrower than that: the folded Duo with its side strip kept clear.
     static func usesRows(_ size: DynamicTypeSize, width: CGFloat) -> Bool {
         usesRows(size) || (width > 0 && width < 3 * minTileWidth + 20)
+    }
+}
+
+/// A tile's press: it dims and settles a little, as the glass's own press did.
+private struct LogTilePress: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -82,7 +97,7 @@ struct LogTilesPanel: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let night = store.home.isNight
-            GlassEffectContainer(spacing: 10) {
+            Group {
                 if LogTiles.usesRows(size, width: width) {
                     VStack(spacing: 10) { ForEach(LogTiles.order, id: \.self) { item($0, night: night, row: true) } }
                 } else {
@@ -115,10 +130,10 @@ struct LogTilesPanel: View {
                         icon(t, night: night, size: 34).frame(width: 44, height: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(LogTiles.name(t)).font(Theme.ui(19, weight: .semibold)).foregroundStyle(Theme.text)
-                            if let text = line.text { Text(text).font(Theme.ui(14)).foregroundStyle(line.isTimer ? Theme.sun : Theme.textDim) }
+                            if let text = line.text { Text(text).font(Theme.ui(14, weight: .medium)).foregroundStyle(line.isTimer ? Theme.sun : Theme.text.opacity(LogTiles.lineOpacity)) }
                         }
                         Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.textDim)
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text.opacity(LogTiles.lineOpacity))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 64)
                 } else {
@@ -126,17 +141,21 @@ struct LogTilesPanel: View {
                         icon(t, night: night, size: 34).frame(width: 40, height: 40)
                         Text(LogTiles.name(t)).font(Theme.ui(19, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
                         if let text = line.text {
-                            Text(text).font(Theme.ui(14)).foregroundStyle(line.isTimer ? Theme.sun : Theme.textDim).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(text).font(Theme.ui(14, weight: .medium)).foregroundStyle(line.isTimer ? Theme.sun : Theme.text.opacity(LogTiles.lineOpacity)).lineLimit(1).minimumScaleFactor(0.8)
                         }
                     }
                     .padding(.horizontal, 8).padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: 108, maxHeight: .infinity)
                 }
             }
             .contentShape(.interaction, shape).contentShape(.accessibility, shape)
-            .glassEffect(.regular.tint(tint.opacity(LogTiles.tintOpacity(night: night))).interactive(), in: shape)
-            .overlay(shape.stroke(tint.opacity(0.45), lineWidth: 1))
+            .background {
+                // a dark backing, then the ring colour's wash: crisp light text, the tile still reads mint, lavender or peach
+                shape.fill(Color.black.opacity(LogTiles.backingOpacity(night: night)))
+                shape.fill(tint.opacity(LogTiles.tintOpacity(night: night)))
+            }
+            .overlay(shape.stroke(tint.opacity(0.5), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LogTilePress())
         .accessibilityLabel(LogTiles.spoken(t, line: line))
         .accessibilityIdentifier("tile.\(t.rawValue)")
     }
