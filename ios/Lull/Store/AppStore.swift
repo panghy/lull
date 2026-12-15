@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import SwiftData
 @preconcurrency import UserNotifications
 
@@ -1163,9 +1164,10 @@ final class AppStore {
     /// Never with the stale line ("Plan not refreshed · Try again"): one quiet line at most, and offline is the stale line's note.
     var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) && !staleLineShown }
     /// Home's "Plan not refreshed · Try again" line (or "Refreshing the plan…" while a re-plan runs).
-    var staleLineShown: Bool { replanning || planStaleShown }
+    /// After two failures in a row, as the offline line was (#105): one blip shows nothing. A Try again that ended in a note keeps it.
+    var staleLineShown: Bool { replanning || replanNote != nil || (planStaleShown && offlineLine.isShown) }
     /// The note under the stale line: why the last re-plan did not work, else "You're offline…" when the pulls keep failing offline.
-    var staleNote: String? { replanNote ?? (planStaleShown && lastPullOffline ? Self.replanOfflineNote : nil) }
+    var staleNote: String? { replanNote ?? (staleLineShown && planStaleShown && lastPullOffline ? Self.replanOfflineNote : nil) }
     static func isBlockedMessage(_ m: String) -> Bool { m.contains(savedOnPhone) }
     /// The words every network-blocked message carries.
     static let savedOnPhone = "Your changes are saved on this phone"
@@ -1214,6 +1216,9 @@ final class AppStore {
     private(set) var replanAttempts = 0
     static let replanSlowNote = "Still couldn't refresh — the model is slow. Try again in a minute."
     static let replanOfflineNote = "You're offline. The plan refreshes once you're back."
+    static let replanUnreachableNote = "Still couldn't reach Lull. Try again in a minute."
+    /// Says how a Try again (or a pull to refresh on a stale plan) ended, for VoiceOver. Tests replace it.
+    @ObservationIgnored var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
     @ObservationIgnored private var replanJob: Task<Void, Never>?
     @ObservationIgnored private var replanEnded: ContinuousClock.Instant?
     /// A second tap this soon after a re-plan ended does nothing.
@@ -1226,9 +1231,11 @@ final class AppStore {
         if planStaleShown || replanJob != nil { await retryPlan() } else { await refresh(showPlanning: true) }
     }
 
-    /// "Try again" on a stale plan: pull, then ask the server to plan again (POST /plan, "manual", up to 120 s). One at a time: a pull or a tap
-    /// while one runs waits for it. Offline (the pull could not reach the server), no model call: the note says so. A failed re-plan keeps
-    /// the plan stale with a short note.
+    /// "Try again" on a stale plan: pull, then ask the server to plan again (POST /plan, "manual", up to 120 s) only if the pull worked,
+    /// nothing is on its way (its answer had no `replanAt`: the server is planning, and that pull brings the plan) and the plan is shifted or
+    /// flagged (a fresh plan needs nothing). One at a time: a pull or a tap while one runs waits for it. A pull that failed makes no model
+    /// call (the note says offline, or that Lull could not be reached); a failed re-plan keeps the plan stale with a short note. VoiceOver
+    /// hears how it ended.
     func retryPlan() async {
         if let job = replanJob { await job.value; return }
         if let ended = replanEnded, ContinuousClock.now - ended < Self.replanDebounce { return }
@@ -1248,7 +1255,16 @@ final class AppStore {
         defer { replanning = false }
         await refresh(showPlanning: true)
         guard signedIn, epoch == myEpoch else { return }
-        if planNotRefreshed, lastPullOffline { return }   // offline: no model call; the note says so (`staleNote`)
+        if planNotRefreshed {
+            // the pull failed: no model call. Offline, the note says so (`staleNote`); else Lull could not be reached.
+            if !lastPullOffline { replanNote = Self.replanUnreachableNote }
+            announce(lastPullOffline ? Self.replanOfflineNote : Self.replanUnreachableNote)
+            return
+        }
+        // the server is already planning (#162 retries a slow model): the `replanAt` pull brings the plan
+        // the planning light stays on until it comes (the plan without `replanAt` turns it off)
+        if planOnItsWay { updating = true; announce("The new plan is on its way."); return }
+        guard let status = plan?.status, status == "shifted" || status == "flagged" else { announce("Plan refreshed."); return }
         replanAttempts += 1
         do {
             let u = try await scoped { try await api.requestPlan(reason: "manual") }
@@ -1256,14 +1272,19 @@ final class AppStore {
             apply(u)
             replanNote = nil
             markSynced()
+            announce("Plan refreshed.")
         } catch {
             guard epoch == myEpoch else { return }
             if let e = error as? APIError, e == .unauthorized { expireSession(); return }
             // the plan stays as it is, and stale: the model (or the connection) was too slow this time
             replanNote = Self.replanSlowNote
             setStale(true)
+            announce(Self.replanSlowNote)
         }
     }
+
+    /// A plan is on its way: a `replanAt` pull waits or runs, or this phone's write waits for its plan.
+    private var planOnItsWay: Bool { replanTask != nil || pullInFlight || planAwaited }
 
     /// The last pull failed for want of a connection (not a server error).
     private(set) var lastPullOffline = false

@@ -2138,13 +2138,14 @@ final class LullUITests: XCTestCase {
 
     // MARK: Settings polish
 
-    /// A stale plan: "Plan not refreshed · Try again" under the status. Try again pulls and asks for a new plan: the first one fails (a model
-    /// timeout) and the note says so, the plan stays stale; the second works and the line goes.
+    /// A stale plan: after two failed pulls in a row, "Plan not refreshed · Try again" under the status (VoiceOver: "Try again", hint
+    /// "Refreshes the plan"). Once the pulls work, Try again pulls and asks for a new plan (the server's is shifted): the first call fails
+    /// (a model timeout) and the note says so; the second works and the line goes.
     @MainActor func testTryAgainOnAStalePlanFailsThenRefreshes() {
         let app = launch(extra: ["LULL_STALE_PLAN": "1", "LULL_REPLAN_FAIL": "1", "LULL_REPLAN_DELAY": "1"])
         let retry = app.buttons["staleTryAgain"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 15), "the second pull failed: the plan is stale")
-        XCTAssertEqual(retry.label, "Refresh plan")
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "two pulls failed: the plan is stale")
+        XCTAssertEqual(retry.label, "Try again", "Voice Control: Tap Try again")
         retry.tap()
         let note = app.staticTexts["replanNote"]
         XCTAssertTrue(note.waitForExistence(timeout: 15), "the re-plan failed")

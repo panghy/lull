@@ -575,14 +575,14 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             .accessibilityElement(children: .combine).accessibilityIdentifier("staleLine")
-        } else if store.planStaleShown {
+        } else if store.staleLineShown {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text("Plan not refreshed").foregroundStyle(Theme.textDim)
                     Text("·").foregroundStyle(Theme.textDim).accessibilityHidden(true)
                     Button("Try again") { Task { await store.retryPlan() } }
                         .buttonStyle(.plain).foregroundStyle(Theme.accent)
-                        .accessibilityLabel("Refresh plan").accessibilityIdentifier("staleTryAgain")
+                        .accessibilityHint("Refreshes the plan").accessibilityIdentifier("staleTryAgain")
                 }
                 if let note = store.staleNote {
                     Text(note).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("replanNote")
