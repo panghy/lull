@@ -98,6 +98,12 @@ final class ChatStreamUITests: XCTestCase {
         let scroll = el(app, "chatScroll").frame
         return f.maxY <= scroll.maxY + 2 && f.maxY > scroll.minY + 20
     }
+    /// The bottom of `e` shows within a moment (at the accessibility sizes on the SE the thread can draw nothing for a frame or two).
+    @MainActor func bottomShowsSoon(_ app: XCUIApplication, _ e: XCUIElement, timeout: TimeInterval = 2) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        repeat { if bottomShows(app, e) { return true }; usleep(200_000) } while Date() < end
+        return false
+    }
     @MainActor func waitForText(_ app: XCUIApplication, containing s: String, timeout: TimeInterval = 30) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end { if (streamedText(app) ?? "").contains(s) { return true }; usleep(150_000) }
@@ -114,14 +120,14 @@ final class ChatStreamUITests: XCTestCase {
         for p in [8, 14, 20, 26] {
             XCTAssertTrue(waitForText(app, containing: "Paragraph \(p):"))
             usleep(300_000)
-            XCTAssertTrue(bottomShows(app, bubble), "following the reply at paragraph \(p): \(bubble.frame) in \(el(app, "chatScroll").frame)")
+            XCTAssertTrue(bottomShowsSoon(app, bubble), "following the reply at paragraph \(p)")
             checks += 1
         }
         XCTAssertEqual(checks, 4)
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
         XCTAssertTrue(final.waitForExistence(timeout: 30), "the final message")
         sleep(1)
-        XCTAssertTrue(bottomShows(app, final), "its last line shows: \(final.frame) in \(el(app, "chatScroll").frame)")
+        XCTAssertTrue(bottomShowsSoon(app, final), "its last line shows")
     }
 
     /// Scrolling up while the reply streams stops the following; scrolling back to the bottom starts it again.
@@ -134,18 +140,35 @@ final class ChatStreamUITests: XCTestCase {
         // a few paragraphs later (scrolled up, the bubble may leave the loaded rows, so its text is not there to read): still where the
         // reader left it
         sleep(4)
-        XCTAssertFalse(bottomShows(app, bubble), "left where the reader scrolled: \(bubble.frame) in \(scroll.frame)")
+        XCTAssertFalse(bottomShows(app, bubble), "left where the reader scrolled")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch.exists,
                        "the reply was still streaming")
         // back to the bottom: followed again (the reply may have finished meanwhile: then its final message is what follows)
         let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
-        for _ in 0..<6 where !bottomShows(app, bubble) && !bottomShows(app, final) { scroll.swipeUp(velocity: .fast) }
-        XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "back at the bottom")
+        // (a very tall reply at the accessibility sizes takes more flings)
+        for _ in 0..<20 where !bottomShows(app, bubble) && !bottomShows(app, final) { scroll.swipeUp(velocity: .fast) }
+        XCTAssertTrue(bottomShowsSoon(app, bubble) || bottomShowsSoon(app, final), "back at the bottom")
         // a little later: still in view, the streaming reply or (if it has finished) its final message
         sleep(2)
-        XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "following again")
+        XCTAssertTrue(bottomShowsSoon(app, bubble) || bottomShowsSoon(app, final), "following again")
         XCTAssertTrue(final.waitForExistence(timeout: 30))
         sleep(1)
-        XCTAssertTrue(bottomShows(app, final), "the final message's last line shows")
+        XCTAssertTrue(bottomShowsSoon(app, final), "the final message's last line shows")
+    }
+
+    /// The long reply, drawn a paragraph at a time, is still one message: one element VoiceOver reads whole, from its first paragraph to
+    /// its last, with Copy on it.
+    @MainActor func testALongReplyIsOneMessageWithCopy() {
+        let app = launch("long", extra: ["LULL_SEED_CHAT": "long"])
+        send(app, "how is the day going")
+        let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
+        XCTAssertTrue(final.waitForExistence(timeout: 60))
+        XCTAssertTrue(final.label.hasPrefix("Paragraph 1:"), "read whole, from the first paragraph: \(final.label.prefix(40))")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'Paragraph 12:'")).count, 1,
+                       "one element for the whole reply")
+        // a long-press on a paragraph in view (the reply is taller than the screen)
+        el(app, "chatScroll").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7)).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5), "Copy on the reply")
+        el(app, "chatScroll").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()   // closes the menu
     }
 }

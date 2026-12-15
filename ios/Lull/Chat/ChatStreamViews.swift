@@ -28,18 +28,20 @@ struct StreamingBubble: View {
     let state: ChatStreamState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        Group {
             if state.text.isEmpty {
-                ThinkingDots().accessibilityIdentifier("chatDots")
-                if let a = state.activity { Text(a).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
+                VStack(alignment: .leading, spacing: 6) {
+                    ThinkingDots().accessibilityIdentifier("chatDots")
+                    if let a = state.activity { Text(a).font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .background(ChatView.bubble(mine: false).fill(Theme.card))
+                .overlay(ChatView.bubble(mine: false).stroke(Theme.line))
             } else {
-                Text(state.text).font(Theme.ui(15.5)).lineSpacing(3).foregroundStyle(Theme.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // the words a paragraph at a time, each with its slice of the bubble
+                ReplyBubble(text: state.text)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(ChatView.bubble(mine: false).fill(Theme.card))
-        .overlay(ChatView.bubble(mine: false).stroke(Theme.line))
         .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Lull is replying")
