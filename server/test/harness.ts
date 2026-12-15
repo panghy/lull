@@ -21,6 +21,7 @@ import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
 import { setDepsForTests, type Deps } from "@/lib/deps";
 import { createOpenRouterClient } from "@/lib/llm/openrouter";
+import { resetLiveActivityStateForTests } from "@/lib/live-activities/sync";
 import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
@@ -748,6 +749,7 @@ export function setupApi(): ApiTestContext {
     ctx.storeKit = createFakeStoreKit();
     ctx.deferred = [];
     resetRateLimitsForTests();
+    resetLiveActivityStateForTests();
     // Also undoes what a test changed with `useDeps`.
     setDepsForTests(defaultDeps());
     await testDb!.reset();

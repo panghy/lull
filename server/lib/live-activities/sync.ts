@@ -30,9 +30,11 @@ import type { LiveActivityContentState } from "./types";
 export const LIVE_ACTIVITY_JOB_PATH = "/api/jobs/live-activity";
 const EVENT_LOOKBACK_MS = 36 * 3_600_000;
 const JOB_CLAIM_MS = 2 * 60_000;
+const JOB_EARLY_TOLERANCE_MS = 30_000;
 const JOB_TOO_LATE_MS = 30 * 60_000;
 const JOB_KEEP_MS = 3 * 86_400_000;
 const SILENT_WAKE_EXPIRES_MS = 30 * 60_000;
+const PUSH_TO_START_COOLDOWN_MS = 5 * 60_000;
 
 export interface LiveActivityJobServices {
   qstash: QStashClient;
@@ -47,12 +49,18 @@ export function liveActivityJobServices(deps: Deps): LiveActivityJobServices | u
 
 export interface LiveActivitySyncOptions {
   priority?: 5 | 10;
-  /** Skip pushing to this device during this sync (used on `X-Lull-Widget-Action: commit`). */
+  /** Skip all pushes (`start`, `update`, `end`) to this device during this sync (`X-Lull-Widget-Action: commit`). */
   skipDeviceId?: string;
+  /** Skip `push-to-start` for this device while still updating/ending existing tokens (originating phone on in-app writes). */
+  skipStartDeviceId?: string;
   /** When set (e.g. from `onPlanSaved`), preserves an already-pending `skipDeviceId` for the same device. */
   preserveSkipForDeviceId?: string;
+  /** Whether this sync may send `push-to-start` notifications (default true; false for metadata-only baby edits). */
+  allowStart?: boolean;
   /** Sync QStash `live_activity_job` rows alongside APNs pushes (default true). */
   syncJobs?: boolean;
+  /** Override projection/push timestamp (used by `fireLiveActivityJob` to absorb sub-second QStash skew). */
+  nowOverride?: Date;
 }
 
 export interface DeletedBabyTokenSnapshot {
@@ -69,13 +77,47 @@ interface PendingCoalescedSync {
   priority: 5 | 10;
   skipDeviceId: string | undefined;
   skipMixed: boolean;
+  skipStartDeviceId: string | undefined;
+  skipStartMixed: boolean;
+  allowStart: boolean;
   syncJobs: boolean;
 }
 
 const globalForLA = globalThis as typeof globalThis & {
   __lullLiveActivityPending?: Map<string, PendingCoalescedSync>;
+  __lullLiveActivityPendingStarts?: Map<string, number>;
 };
 const pendingByBaby = (globalForLA.__lullLiveActivityPending ??= new Map());
+const pendingStarts = (globalForLA.__lullLiveActivityPendingStarts ??= new Map());
+
+function pendingStartKey(deviceId: string, babyId: string): string {
+  return `${deviceId}:${babyId}`;
+}
+
+/** Clears the in-process `push-to-start` cooldown once the device registers/removes a token or the activity ends. */
+export function clearPendingPushToStart(deviceId: string, babyId?: string): void {
+  if (babyId !== undefined) {
+    pendingStarts.delete(pendingStartKey(deviceId, babyId));
+    return;
+  }
+  const prefix = `${deviceId}:`;
+  for (const key of pendingStarts.keys()) {
+    if (key.startsWith(prefix)) pendingStarts.delete(key);
+  }
+}
+
+function clearPendingPushToStartForBaby(babyId: string): void {
+  const suffix = `:${babyId}`;
+  for (const key of pendingStarts.keys()) {
+    if (key.endsWith(suffix)) pendingStarts.delete(key);
+  }
+}
+
+/** Resets per-instance coalescing and `push-to-start` cooldown state between tests. */
+export function resetLiveActivityStateForTests(): void {
+  pendingByBaby.clear();
+  pendingStarts.clear();
+}
 
 /** Best-effort per-instance burst coalescing via `getDeps().defer(...)`, matching `sync.ts`. */
 export function scheduleLiveActivitySync(
@@ -87,6 +129,8 @@ export function scheduleLiveActivitySync(
   const { defer } = deps;
   const priority = options.priority ?? 10;
   const syncJobs = options.syncJobs !== false;
+  const allowStart = options.allowStart !== false;
+  const incomingSkipStart = options.skipStartDeviceId ?? options.skipDeviceId;
   const existing = pendingByBaby.get(babyId);
   if (existing) {
     if (priority === 10) existing.priority = 10;
@@ -100,12 +144,27 @@ export function scheduleLiveActivitySync(
         existing.skipDeviceId = undefined;
       }
     }
+    if (allowStart) {
+      if (!existing.allowStart) {
+        existing.allowStart = true;
+        existing.skipStartDeviceId = incomingSkipStart;
+        existing.skipStartMixed = !incomingSkipStart;
+      } else if (!existing.skipStartMixed) {
+        if (!incomingSkipStart || incomingSkipStart !== existing.skipStartDeviceId) {
+          existing.skipStartMixed = true;
+          existing.skipStartDeviceId = undefined;
+        }
+      }
+    }
     return;
   }
   pendingByBaby.set(babyId, {
     priority,
     skipDeviceId: options.skipDeviceId,
     skipMixed: !options.skipDeviceId,
+    skipStartDeviceId: incomingSkipStart,
+    skipStartMixed: !incomingSkipStart,
+    allowStart,
     syncJobs,
   });
   defer(async () => {
@@ -116,6 +175,8 @@ export function scheduleLiveActivitySync(
       await syncLiveActivitiesForBaby(babyId, {
         priority: entry.priority,
         ...(entry.skipMixed ? {} : { skipDeviceId: entry.skipDeviceId }),
+        ...(entry.skipStartMixed ? {} : { skipStartDeviceId: entry.skipStartDeviceId }),
+        allowStart: entry.allowStart,
         syncJobs: entry.syncJobs,
       });
     } catch (error) {
@@ -231,7 +292,10 @@ async function loadProjectionInput(
           eq(event.babyId, babyId),
           isNull(event.deletedAt),
           lte(event.startAt, now),
-          or(gte(event.startAt, since), isNull(event.endAt)),
+          or(
+            gte(event.startAt, since),
+            and(inArray(event.type, ["sleep", "feed_breast"]), isNull(event.endAt)),
+          ),
         ),
       )
       .orderBy(asc(event.startAt)),
@@ -304,7 +368,7 @@ export async function syncLiveActivitiesForBaby(
 ): Promise<LiveActivitySyncResult> {
   const deps = getDeps();
   const { db, apns } = deps;
-  const now = deps.now();
+  const now = options.nowOverride ?? deps.now();
   const nowMs = now.getTime();
   const priority = options.priority ?? 10;
 
@@ -360,6 +424,7 @@ export async function syncLiveActivitiesForBaby(
   };
 
   if (desired === null) {
+    clearPendingPushToStartForBaby(babyId);
     const terminalState: LiveActivityContentState = {
       schemaVersion: 1,
       babyName: input.baby.name?.trim() || "Baby",
@@ -403,6 +468,9 @@ export async function syncLiveActivitiesForBaby(
 
   // Update devices that already have an active Live Activity for this baby.
   const activeDeviceIds = new Set(tokens.map((t) => t.deviceId));
+  for (const deviceId of activeDeviceIds) {
+    clearPendingPushToStart(deviceId, babyId);
+  }
   await Promise.all(
     tokens.map(async (tok) => {
       if (isSuppressed(tok)) return;
@@ -433,33 +501,63 @@ export async function syncLiveActivitiesForBaby(
   );
 
   // Push-to-start devices in the family that do not yet have an active Live Activity for this baby.
+  if (options.allowStart === false) {
+    return { desired, started, updated, ended, jobsScheduled, jobsCancelled };
+  }
   const startTargets = familyDevices.filter(
-    (dev): dev is typeof dev & { liveActivityStartToken: string } =>
-      dev.liveActivityStartToken !== null &&
-      !activeDeviceIds.has(dev.id) &&
-      dev.id !== options.skipDeviceId,
+    (dev): dev is typeof dev & { liveActivityStartToken: string } => {
+      if (
+        dev.liveActivityStartToken === null ||
+        activeDeviceIds.has(dev.id) ||
+        dev.id === options.skipDeviceId ||
+        dev.id === options.skipStartDeviceId
+      ) {
+        return false;
+      }
+      const key = pendingStartKey(dev.id, babyId);
+      const pendingUntil = pendingStarts.get(key);
+      if (pendingUntil !== undefined) {
+        if (pendingUntil > nowMs) return false;
+        pendingStarts.delete(key);
+      }
+      return true;
+    },
   );
+  // Reserve cooldown synchronously before awaiting APNs so overlapping syncs cannot double-start.
+  for (const target of startTargets) {
+    pendingStarts.set(pendingStartKey(target.id, babyId), nowMs + PUSH_TO_START_COOLDOWN_MS);
+  }
   await Promise.all(
     startTargets.map(async (target) => {
+      const key = pendingStartKey(target.id, babyId);
       const ts = await atomicBumpDeviceStartTimestamp(db, target.id, now);
-      if (ts === undefined) return;
-      const result = await apns.send({
-        deviceToken: target.liveActivityStartToken,
-        environment: target.apnsEnvironment,
-        pushType: "liveactivity",
-        priority: 10,
-        payload: {
-          aps: {
-            timestamp: ts,
-            event: "start",
-            "content-state": desired,
-            "attributes-type": "LullActivityAttributes",
-            attributes: { babyId },
-            ...(desired.staleAt !== undefined ? { "stale-date": desired.staleAt } : {}),
-            alert: alertForStart(desired),
+      if (ts === undefined) {
+        pendingStarts.delete(key);
+        return;
+      }
+      let result: Awaited<ReturnType<ApnsClient["send"]>>;
+      try {
+        result = await apns.send({
+          deviceToken: target.liveActivityStartToken,
+          environment: target.apnsEnvironment,
+          pushType: "liveactivity",
+          priority: 10,
+          payload: {
+            aps: {
+              timestamp: ts,
+              event: "start",
+              "content-state": desired,
+              "attributes-type": "LullActivityAttributes",
+              attributes: { babyId },
+              ...(desired.staleAt !== undefined ? { "stale-date": desired.staleAt } : {}),
+              alert: alertForStart(desired),
+            },
           },
-        },
-      });
+        });
+      } catch (error) {
+        pendingStarts.delete(key);
+        throw error;
+      }
       if (result.ok) {
         started += 1;
         if (target.apnsToken !== null) {
@@ -471,16 +569,19 @@ export async function syncLiveActivitiesForBaby(
             now,
           );
         }
-      } else if (result.unregistered) {
-        await db
-          .update(device)
-          .set({ liveActivityStartToken: null })
-          .where(
-            and(
-              eq(device.id, target.id),
-              eq(device.liveActivityStartToken, target.liveActivityStartToken),
-            ),
-          );
+      } else {
+        pendingStarts.delete(key);
+        if (result.unregistered) {
+          await db
+            .update(device)
+            .set({ liveActivityStartToken: null })
+            .where(
+              and(
+                eq(device.id, target.id),
+                eq(device.liveActivityStartToken, target.liveActivityStartToken),
+              ),
+            );
+        }
       }
     }),
   );
@@ -643,7 +744,7 @@ export async function syncLiveActivityJobs(
           const messageId = await services.qstash.publish({
             url: services.jobUrl,
             body: JSON.stringify({ jobId: row.id, babyId: row.babyId }),
-            notBefore: row.fireAt,
+            notBefore: new Date(Math.ceil(row.fireAt.getTime() / 1000) * 1000),
             deduplicationId: again ? `la-job-${row.id}-${again.getTime()}` : `la-job-${row.id}`,
           });
           await db
@@ -737,9 +838,26 @@ export async function fireLiveActivityJob(
       return { outcome: "skipped", reason: "too late" };
     }
 
+    const earlyMs = claimed.fireAt.getTime() - now.getTime();
+    if (earlyMs > JOB_EARLY_TOLERANCE_MS) {
+      await db
+        .update(liveActivityJob)
+        .set({ status: "pending", claimedAt: null })
+        .where(
+          and(
+            eq(liveActivityJob.id, claimed.id),
+            eq(liveActivityJob.status, "firing"),
+            eq(liveActivityJob.claimedAt, now),
+          ),
+        );
+      return { outcome: "busy" };
+    }
+
+    const effectiveNow = earlyMs > 0 ? claimed.fireAt : now;
     const res = await syncLiveActivitiesForBaby(claimed.babyId, {
       priority: 10,
       syncJobs: false,
+      nowOverride: effectiveNow,
     });
     await db
       .update(liveActivityJob)

@@ -641,4 +641,100 @@ describe("projectLiveActivityState", () => {
     }
     expect(seen.size).toBe(13);
   });
+
+  it("handles [canWakeFrom, mustWakeBy) without shouldWakeBy across daytime nap, stirring, overnight wake, and QStash jobs", () => {
+    const daySleep = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000000701" });
+    const nap = napRow("nap-2", {
+      likely: "13:00",
+      canWakeFrom: "13:45",
+      mustWakeBy: "14:15",
+      sleepEventId: daySleep.id,
+    });
+
+    // Daytime nap in [canWakeFrom, mustWakeBy) without shouldWakeBy -> nap_wake_open bounded to mustWakeBy
+    expect(project({ now: dt("13:50"), plan: { rows: [nap], logRev: 1 }, events: [daySleep] })).toMatchObject({
+      phase: "nap_wake_open",
+      windowStartAt: unixSec(dt("13:45")),
+      windowEndAt: unixSec(dt("14:15")),
+      targetKind: "wake_by",
+      targetTimeAt: unixSec(dt("14:15")),
+    });
+
+    // Active stirring in [canWakeFrom, mustWakeBy) without shouldWakeBy -> windowEndAt is mustWakeBy (not past canWakeFrom)
+    const stir = ev("stir", dt("13:48"), { payload: { level: "stirring", sleepId: daySleep.id } });
+    expect(
+      project({ now: dt("13:50"), plan: { rows: [nap], logRev: 1 }, events: [daySleep, stir] }),
+    ).toMatchObject({
+      phase: "nap_stirring",
+      windowStartAt: unixSec(dt("13:45")),
+      windowEndAt: unixSec(dt("14:15")),
+      targetKind: "wake_by",
+      targetTimeAt: unixSec(dt("14:15")),
+    });
+
+    // computeLiveActivityJobs schedules wake_window_open at canWakeFrom and wake_must at mustWakeBy
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan: { rows: [nap], logRev: 1 },
+      events: [daySleep],
+      now: dt("13:10"),
+    });
+    expect(jobs.map((j) => `${j.kind}@${j.fireAt.toISOString()}`)).toEqual([
+      `wake_soon@${iso("13:15")}`,
+      `wake_window_open@${iso("13:45")}`,
+      `wake_must@${iso("14:15")}`,
+    ]);
+
+    // Overnight morning wake with canWakeFrom + mustWakeBy (no shouldWakeBy) stays live across [canWakeFrom, mustWakeBy)
+    const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000000702" });
+    const bed = bedtimeRow({
+      likely: "20:00",
+      canWakeFrom: "06:30",
+      mustWakeBy: "07:00",
+      sleepEventId: nightSleep.id,
+    });
+    const nightPlan = {
+      rows: [bed],
+      logRev: 1,
+      night: { sleepEventId: nightSleep.id, startedAt: nightSleep.startAt.toISOString() },
+    };
+    expect(project({ now: dt("06:40", "2026-12-09"), plan: nightPlan, events: [nightSleep] })).toMatchObject({
+      phase: "nap_wake_open",
+      isNight: true,
+      windowStartAt: unixSec(dt("06:30", "2026-12-09")),
+      windowEndAt: unixSec(dt("07:00", "2026-12-09")),
+      targetKind: "wake_by",
+      targetTimeAt: unixSec(dt("07:00", "2026-12-09")),
+    });
+  });
+
+  it("ignores a matched nap row when a late afternoon nap runs into the night and falls back to bedtime morning wake", () => {
+    const lateNapSleep = ev("sleep", dt("17:45"), { id: "00000000-0000-4000-8000-000000000703" });
+    const nap = napRow("nap-3", {
+      likely: "17:45",
+      shouldWakeBy: "18:30",
+      mustWakeBy: "18:45",
+      sleepEventId: lateNapSleep.id,
+    });
+    const bed = bedtimeRow({
+      likely: "19:30",
+      shouldWakeBy: "07:00",
+      mustWakeBy: "07:30",
+    });
+    const plan = { rows: [nap, bed], logRev: 1 };
+
+    // At 20:00 (past bedtime, runsIntoTheNight flips isNight=true): stays dark overnight instead of escalating nap-3's wake gradient
+    expect(project({ now: dt("20:00"), plan, events: [lateNapSleep] })).toBeNull();
+
+    // Next morning at 06:40: falls back to the bedtime row's morning wake window
+    expect(project({ now: dt("06:40", "2026-12-09"), plan, events: [lateNapSleep] })).toMatchObject({
+      phase: "night_wake_soon",
+      isNight: true,
+      planRowId: "bedtime",
+      targetKind: "wake_in",
+      targetTimeAt: unixSec(dt("07:00", "2026-12-09")),
+    });
+  });
 });

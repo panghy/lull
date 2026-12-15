@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { device, liveActivityJob, liveActivityToken } from "@/lib/db/schema";
+import { device, liveActivityJob, liveActivityToken, plan as planTable } from "@/lib/db/schema";
 
 import { request, setupApi } from "../harness";
 import { APNS_TOPIC, PUBLIC_BASE_URL, setupNudges } from "../nudges-harness";
@@ -97,8 +97,8 @@ describe("Live Activities E2E", () => {
     expect(r2!.apnsEnvironment).toBe("sandbox");
   });
 
-  it("sends push-to-start + direct silent wake on a 1-device family, enforces monotonic timestamps, and cleans up 410 tokens", async () => {
-    const s = await ctx.signIn("apple-sub-1", {
+  it("avoids push-to-start echo to the originating phone, deduplicates locked-device starts, enforces monotonic timestamps, and cleans up 410 tokens", async () => {
+    const phoneA = await ctx.signIn("apple-sub-1", {
       timeZone: "America/New_York",
       device: {
         apnsToken: APNS_TOKEN_A,
@@ -106,67 +106,82 @@ describe("Live Activities E2E", () => {
         liveActivityStartToken: START_TOKEN_A,
       },
     });
+    const phoneB = await ctx.signIn("apple-sub-1", {
+      device: {
+        apnsToken: APNS_TOKEN_B,
+        apnsEnvironment: "sandbox",
+        liveActivityStartToken: START_TOKEN_B,
+      },
+    });
     ctx.setNow("2026-12-08T17:00:00.000Z"); // 12:00 PM EST (daytime)
 
-    // Log daytime nap
+    // Phone A logs daytime nap -> Phone A does NOT receive duplicate push-to-start; Phone B DOES (+ direct silent wake).
     const sleepEv = event("sleep", "2026-12-08T17:00:00.000Z", { location: "crib" });
     const res = await request("POST", "/api/events", {
-      token: s.token,
+      token: phoneA.token,
       body: { events: [sleepEv] },
     });
     expect(res.status).toBe(200);
     await ctx.runDeferred();
 
-    // Push-to-start sent with liveactivity push type and topic suffix
     const starts = liveActivityPushes();
     expect(starts).toHaveLength(1);
-    expect(starts[0]!.deviceToken).toBe(START_TOKEN_A);
+    expect(starts[0]!.deviceToken).toBe(START_TOKEN_B);
     expect(starts[0]!.origin).toBe("https://api.sandbox.push.apple.com");
     expect(starts[0]!.headers["apns-topic"]).toBe(`${APNS_TOPIC}.push-type.liveactivity`);
     expect(starts[0]!.headers["apns-push-type"]).toBe("liveactivity");
     expect(starts[0]!.payload.aps.event).toBe("start");
     expect(starts[0]!.payload.aps["attributes-type"]).toBe("LullActivityAttributes");
-    expect(starts[0]!.payload.aps.attributes).toEqual({ babyId: s.baby.id });
+    expect(starts[0]!.payload.aps.attributes).toEqual({ babyId: phoneA.baby.id });
     expect(starts[0]!.payload.aps["content-state"]).toMatchObject({
       schemaVersion: 1,
       phase: "nap",
       openEventId: sleepEv.id,
     });
 
-    // Direct silent wake ALSO sent on 1-device family (bypassing sync.ts multi-device gate)
     const wakes = reconcileWakes();
     expect(wakes).toHaveLength(1);
-    expect(wakes[0]!.deviceToken).toBe(APNS_TOKEN_A);
+    expect(wakes[0]!.deviceToken).toBe(APNS_TOKEN_B);
     expect(wakes[0]!.payload).toEqual({
       aps: { "content-available": 1 },
       kind: "sync",
-      babyIds: [s.baby.id],
+      babyIds: [phoneA.baby.id],
       liveActivityReconcile: true,
     });
 
-    // Register per-activity token, then send two consecutive updates at the SAME clock instant -> strictly monotonic aps.timestamp
-    await request("PUT", "/api/live-activities", {
-      token: s.token,
-      body: { activityId: "act-nap", babyId: s.baby.id, pushToken: PUSH_TOKEN_A },
-    });
-    await ctx.runDeferred();
-
+    // Follow-up write before Phone B sends PUT /api/live-activities (e.g. locked phone) must NOT send a duplicate event:"start".
+    nudges.apns.pushes.length = 0;
     await request("POST", "/api/events", {
-      token: s.token,
+      token: phoneA.token,
       body: { events: [event("stir", "2026-12-08T17:00:00.000Z", { level: "stirring", sleepId: sleepEv.id })] },
     });
     await ctx.runDeferred();
+    expect(liveActivityPushes().filter((p) => p.payload.aps.event === "start")).toHaveLength(0);
+
+    // Register per-activity token on Phone A, then send two consecutive updates at the SAME clock instant -> strictly monotonic aps.timestamp
+    await request("PUT", "/api/live-activities", {
+      token: phoneA.token,
+      body: { activityId: "act-nap", babyId: phoneA.baby.id, pushToken: PUSH_TOKEN_A },
+    });
+    await ctx.runDeferred();
+    nudges.apns.pushes.length = 0;
 
     await request("POST", "/api/events", {
-      token: s.token,
+      token: phoneA.token,
       body: { events: [event("settled", "2026-12-08T17:00:00.000Z", { sleepId: sleepEv.id })] },
+    });
+    await ctx.runDeferred();
+
+    await request("POST", "/api/events", {
+      token: phoneA.token,
+      body: { events: [event("stir", "2026-12-08T17:00:00.000Z", { level: "stirring", sleepId: sleepEv.id })] },
     });
     await ctx.runDeferred();
 
     const updates = liveActivityPushes().filter((p) => p.payload.aps.event === "update");
     expect(updates).toHaveLength(2);
-    expect(updates[0]!.payload.aps["content-state"].phase).toBe("nap_stirring");
-    expect(updates[1]!.payload.aps["content-state"].phase).toBe("nap");
+    expect(updates[0]!.payload.aps["content-state"].phase).toBe("nap");
+    expect(updates[1]!.payload.aps["content-state"].phase).toBe("nap_stirring");
     expect(updates[1]!.payload.aps.timestamp).toBeGreaterThan(updates[0]!.payload.aps.timestamp);
 
     // 410 Unregistered removes the live_activity_token row
@@ -176,15 +191,17 @@ describe("Live Activities E2E", () => {
       body: JSON.stringify({ reason: "Unregistered" }),
     });
     await request("PATCH", `/api/events/${sleepEv.id}`, {
-      token: s.token,
+      token: phoneA.token,
       body: { endAt: "2026-12-08T17:00:00.000Z" },
     });
     await ctx.runDeferred();
     const remaining = await ctx.db
       .select()
       .from(liveActivityToken)
-      .where(eq(liveActivityToken.deviceId, s.device.id));
+      .where(eq(liveActivityToken.deviceId, phoneA.device.id));
     expect(remaining).toHaveLength(0);
+    // Keep phoneB token referenced to satisfy unused checks
+    expect(phoneB.device.id).toBeTruthy();
   });
 
   it("enforces X-Lull-Widget-Action commit 12s suppression and undo clear across POST, PATCH, and DELETE", async () => {
@@ -320,7 +337,7 @@ describe("Live Activities E2E", () => {
     });
     expect(badSig.status).toBe(401);
 
-    // Advance to 18:00 UTC (60m before idealDown) -> put_down_soon fires push-to-start!
+    // Advance to 18:00 UTC (60m before idealDown) -> put_down_soon fires push-to-start + direct silent wake on a 1-device family!
     nudges.apns.pushes.length = 0;
     await nudges.advanceTo("2026-12-08T18:00:00.000Z");
     const starts = liveActivityPushes();
@@ -330,6 +347,104 @@ describe("Live Activities E2E", () => {
       phase: "put_down_soon",
       planRowId: "nap-2",
     });
+    const wakes = reconcileWakes();
+    expect(wakes).toHaveLength(1);
+    expect(wakes[0]!.deviceToken).toBe(APNS_TOKEN_A);
+    expect(wakes[0]!.payload).toEqual({
+      aps: { "content-available": 1 },
+      kind: "sync",
+      babyIds: [s.baby.id],
+      liveActivityReconcile: true,
+    });
+  });
+
+  it("rounds QStash notBefore up for fractional-second snooze_resume and tolerates <=30s early delivery while rejecting >30s early", async () => {
+    const s = await ctx.signIn("apple-sub-snooze", {
+      timeZone: "America/New_York",
+      device: { apnsToken: APNS_TOKEN_A, liveActivityStartToken: START_TOKEN_A },
+    });
+    ctx.setNow("2026-12-08T17:00:00.000Z");
+
+    // Create a daytime nap with shouldWakeBy at 18:00 UTC
+    const sleepEv = event("sleep", "2026-12-08T17:00:00.000Z", { location: "crib" });
+    await request("POST", "/api/events", { token: s.token, body: { events: [sleepEv] } });
+    await ctx.runDeferred();
+    await request("PUT", "/api/live-activities", {
+      token: s.token,
+      body: { activityId: "act-snooze", babyId: s.baby.id, pushToken: PUSH_TOKEN_A },
+    });
+    await ctx.runDeferred();
+
+    await ctx.db.insert(planTable).values({
+      babyId: s.baby.id,
+      status: "fresh",
+      trigger: "event",
+      model: "test",
+      logRev: 1,
+      rows: [
+        {
+          id: "nap-2",
+          kind: "nap",
+          earliest: "2026-12-08T16:50:00.000Z",
+          likely: "2026-12-08T17:00:00.000Z",
+          latest: "2026-12-08T17:15:00.000Z",
+          sleepEventId: sleepEv.id,
+          gradient: {
+            canWakeFrom: "2026-12-08T17:45:00.000Z",
+            shouldWakeBy: "2026-12-08T18:00:00.000Z",
+            mustWakeBy: "2026-12-08T18:15:00.000Z",
+            ladder: LADDER,
+          },
+        },
+      ],
+      createdAt: ctx.now(),
+    });
+
+    // Log a ten_more snooze with fractional milliseconds (18:00:00.400Z -> snooze_resume fireAt = 18:10:00.400Z)
+    ctx.setNow("2026-12-08T18:00:00.400Z");
+    const snoozeEv = event("decision", "2026-12-08T18:00:00.400Z", {
+      choice: "ten_more",
+      promptId: "nap-2:should_wake_by",
+      sleepId: sleepEv.id,
+    });
+    await request("POST", "/api/events", { token: s.token, body: { events: [snoozeEv] } });
+    await ctx.runDeferred();
+
+    const [snoozeJob] = await ctx.db
+      .select()
+      .from(liveActivityJob)
+      .where(eq(liveActivityJob.kind, "snooze_resume"));
+    expect(snoozeJob).toBeDefined();
+    expect(snoozeJob!.fireAt.toISOString()).toBe("2026-12-08T18:10:00.400Z");
+
+    // QStash notBefore must round UP to 18:10:01.000Z (not truncate down to 18:10:00.000Z)
+    const msg = nudges.qstash.messages.find((m) => m.id === snoozeJob!.qstashId);
+    expect(msg?.notBefore.toISOString()).toBe("2026-12-08T18:10:01.000Z");
+
+    // Delivery >30s early (18:09:00Z) returns 503 busy and releases claim back to pending
+    ctx.setNow("2026-12-08T18:09:00.000Z");
+    const tooEarly = await nudges.deliver(msg!);
+    expect(tooEarly.status).toBe(503);
+    const [afterEarly] = await ctx.db
+      .select()
+      .from(liveActivityJob)
+      .where(eq(liveActivityJob.id, snoozeJob!.id));
+    expect(afterEarly!.status).toBe("pending");
+
+    // Delivery 2s early (18:09:58.400Z, within 30s clock-skew tolerance) projects at claimed.fireAt and resumes nap_should_wake
+    nudges.apns.pushes.length = 0;
+    ctx.setNow("2026-12-08T18:09:58.400Z");
+    const skewed = await nudges.deliver(msg!);
+    expect(skewed.status).toBe(200);
+    expect(skewed.body).toMatchObject({ outcome: "fired", phase: "nap_should_wake" });
+    expect(
+      liveActivityPushes().some(
+        (p) =>
+          p.deviceToken === PUSH_TOKEN_A &&
+          p.payload.aps.event === "update" &&
+          p.payload.aps["content-state"].phase === "nap_should_wake",
+      ),
+    ).toBe(true);
   });
 
   it("syncs Live Activities post-commit for chat-logged events, baby profile edits, and pre-cascade baby deletion", async () => {
@@ -450,6 +565,113 @@ describe("Live Activities E2E", () => {
           p.deviceToken === PUSH_TOKEN_A &&
           p.payload.aps.event === "update" &&
           p.payload.aps["content-state"].showBabyName === false,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not push-to-start on metadata-only baby edits and ends tokens + cancels QStash jobs on removeMember and leaveFamily", async () => {
+    const owner = await ctx.signIn("apple-sub-owner", {
+      timeZone: "America/New_York",
+      device: { apnsToken: APNS_TOKEN_A, liveActivityStartToken: START_TOKEN_A },
+    });
+    const inv1 = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const partnerB = await ctx.signIn("apple-sub-b", {
+      device: { apnsToken: APNS_TOKEN_B, liveActivityStartToken: START_TOKEN_B },
+    });
+    expect(
+      (await request("POST", `/api/invites/${inv1.token}/accept`, { token: partnerB.token })).status,
+    ).toBe(200);
+    const inv2 = (await request("POST", "/api/invites", { token: owner.token })).body.invite;
+    const partnerC = await ctx.signIn("apple-sub-c", {
+      device: { apnsToken: "11".repeat(32), liveActivityStartToken: "22".repeat(32) },
+    });
+    expect(
+      (await request("POST", `/api/invites/${inv2.token}/accept`, { token: partnerC.token })).status,
+    ).toBe(200);
+    await ctx.runDeferred();
+
+    ctx.setNow("2026-12-08T17:00:00.000Z");
+    // Log a nap so desired state is active, then advance past cooldown without registering owner's token
+    await request("POST", "/api/events", {
+      token: owner.token,
+      body: { events: [event("sleep", "2026-12-08T17:00:00.000Z")] },
+    });
+    await ctx.runDeferred();
+
+    // Register active tokens on partnerB and partnerC (leaving owner with only liveActivityStartToken)
+    await request("PUT", "/api/live-activities", {
+      token: partnerB.token,
+      body: { activityId: "act-b", babyId: owner.baby.id, pushToken: PUSH_TOKEN_B },
+    });
+    await request("PUT", "/api/live-activities", {
+      token: partnerC.token,
+      body: { activityId: "act-c", babyId: owner.baby.id, pushToken: "33".repeat(32) },
+    });
+    await ctx.runDeferred();
+
+    // Metadata-only rename updates active tokens (B & C) and MUST NOT push-to-start owner
+    nudges.apns.pushes.length = 0;
+    const renamed = await request("PATCH", "/api/baby", {
+      token: owner.token,
+      body: { name: "Leo" },
+    });
+    expect(renamed.status).toBe(200);
+    await ctx.runDeferred();
+    expect(liveActivityPushes().filter((p) => p.payload.aps.event === "start")).toHaveLength(0);
+    expect(
+      liveActivityPushes().some(
+        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "update",
+      ),
+    ).toBe(true);
+
+    // Owner removes Partner B -> Partner B's Live Activity token receives event:"end"
+    nudges.apns.pushes.length = 0;
+    const removedB = await request("DELETE", `/api/members/${partnerB.member.id}`, {
+      token: owner.token,
+    });
+    expect(removedB.status).toBe(204);
+    expect(
+      liveActivityPushes().some(
+        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "end",
+      ),
+    ).toBe(true);
+
+    // Partner C leaves the family -> Partner C's Live Activity token receives event:"end"
+    nudges.apns.pushes.length = 0;
+    const leftC = await request("POST", "/api/account/leave", { token: partnerC.token });
+    expect(leftC.status).toBe(204);
+    expect(
+      liveActivityPushes().some(
+        (p) => p.deviceToken === "33".repeat(32) && p.payload.aps.event === "end",
+      ),
+    ).toBe(true);
+
+    // Owner registers active token and seeds a pending live_activity_job, then deletes account (last member)
+    await request("PUT", "/api/live-activities", {
+      token: owner.token,
+      body: { activityId: "act-owner", babyId: owner.baby.id, pushToken: PUSH_TOKEN_A },
+    });
+    await ctx.db.insert(liveActivityJob).values({
+      babyId: owner.baby.id,
+      kind: "put_down_soon",
+      planRowId: "nap-1",
+      fireAt: new Date("2026-12-08T19:00:00.000Z"),
+      qstashId: "msg-la-family-delete",
+      status: "pending",
+    });
+    nudges.apns.pushes.length = 0;
+    nudges.qstash.calls.length = 0;
+
+    const deletedAcc = await request("DELETE", "/api/account", { token: owner.token });
+    expect(deletedAcc.status).toBe(204);
+    expect(
+      liveActivityPushes().some(
+        (p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps.event === "end",
+      ),
+    ).toBe(true);
+    expect(
+      nudges.qstash.calls.some(
+        (c) => c.method === "DELETE" && c.path.includes("msg-la-family-delete"),
       ),
     ).toBe(true);
   });

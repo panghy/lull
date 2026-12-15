@@ -18,10 +18,15 @@ export function registerLiveActivities(): void {
     // Stamp or clear `suppressUpdatesUntil` synchronously before `planAfterEventChange` runs.
     await applyWidgetActionSuppression(db, babyIds, sourceDeviceId, widgetAction, now());
     const skipDeviceId = widgetAction === "commit" ? sourceDeviceId : undefined;
+    // On non-chat event writes, skip push-to-start back to the originating phone (it reconciles
+    // locally before its async `PUT /api/live-activities` arrives), while still updating/ending
+    // existing tokens and starting partner devices.
+    const skipStartDeviceId = !skipDeviceId ? sourceDeviceId : undefined;
     for (const babyId of babyIds) {
       scheduleLiveActivitySync(babyId, {
         priority: 10,
         ...(skipDeviceId ? { skipDeviceId } : {}),
+        ...(skipStartDeviceId ? { skipStartDeviceId } : {}),
         syncJobs: true,
       });
     }
@@ -30,7 +35,7 @@ export function registerLiveActivities(): void {
   onPlanSaved(async ({ plan, sourceDeviceId }) => {
     scheduleLiveActivitySync(plan.babyId, {
       priority: 5,
-      ...(sourceDeviceId ? { preserveSkipForDeviceId: sourceDeviceId } : {}),
+      ...(sourceDeviceId ? { preserveSkipForDeviceId: sourceDeviceId, skipStartDeviceId: sourceDeviceId } : {}),
       syncJobs: true,
     });
   });

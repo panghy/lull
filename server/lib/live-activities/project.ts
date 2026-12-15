@@ -277,7 +277,9 @@ function resolveOvernightWakeRow(
   matchedRow: PlanRow | undefined,
   nightStartedMs: number | undefined,
 ): PlanRow | undefined {
-  if (matchedRow && hasWakeGradient(matchedRow.gradient)) return matchedRow;
+  if (matchedRow && matchedRow.kind === "bedtime" && hasWakeGradient(matchedRow.gradient)) {
+    return matchedRow;
+  }
   const bedtimes = rows.filter((row) => row.kind === "bedtime" && hasWakeGradient(row.gradient));
   for (let i = bedtimes.length - 1; i >= 0; i -= 1) {
     const candidate = bedtimes[i]!;
@@ -566,9 +568,16 @@ export function projectLiveActivityState(
           state.windowStartAt = unixSec(new Date(startMs));
           state.windowEndAt = unixSec(idealWake);
         }
-      } else if (canWakeFrom && !shouldWakeBy && !mustWakeBy && nowMs >= canWakeFrom.getTime()) {
-        state.targetKind = "wake_open";
-        state.targetTimeAt = unixSec(canWakeFrom);
+      } else if (canWakeFrom && !shouldWakeBy && nowMs >= canWakeFrom.getTime()) {
+        if (mustWakeBy && mustWakeBy.getTime() > canWakeFrom.getTime()) {
+          state.windowStartAt = unixSec(canWakeFrom);
+          state.windowEndAt = unixSec(mustWakeBy);
+          state.targetKind = "wake_by";
+          state.targetTimeAt = unixSec(mustWakeBy);
+        } else {
+          state.targetKind = "wake_open";
+          state.targetTimeAt = unixSec(canWakeFrom);
+        }
       }
       return state;
     }
@@ -585,13 +594,21 @@ export function projectLiveActivityState(
       };
     }
 
-    if (canWakeFrom && !shouldWakeBy && !mustWakeBy && nowMs >= canWakeFrom.getTime()) {
-      return {
+    if (canWakeFrom && !shouldWakeBy && nowMs >= canWakeFrom.getTime()) {
+      const state: LiveActivityContentState = {
         ...common,
         phase: "nap_wake_open",
-        targetKind: "wake_open",
-        targetTimeAt: unixSec(canWakeFrom),
       };
+      if (mustWakeBy && mustWakeBy.getTime() > canWakeFrom.getTime()) {
+        state.windowStartAt = unixSec(canWakeFrom);
+        state.windowEndAt = unixSec(mustWakeBy);
+        state.targetKind = "wake_by";
+        state.targetTimeAt = unixSec(mustWakeBy);
+      } else {
+        state.targetKind = "wake_open";
+        state.targetTimeAt = unixSec(canWakeFrom);
+      }
+      return state;
     }
 
     const state: LiveActivityContentState = {
@@ -693,9 +710,16 @@ export function projectLiveActivityState(
               state.windowEndAt = unixSec(idealWake);
               state.targetKind = "wake_in";
               state.targetTimeAt = unixSec(idealWake);
-            } else if (canWakeFrom && !shouldWakeBy && !mustWakeBy) {
-              state.targetKind = "wake_open";
-              state.targetTimeAt = unixSec(canWakeFrom);
+            } else if (canWakeFrom && !shouldWakeBy) {
+              if (mustWakeBy && mustWakeBy.getTime() > canWakeFrom.getTime()) {
+                state.windowStartAt = unixSec(canWakeFrom);
+                state.windowEndAt = unixSec(mustWakeBy);
+                state.targetKind = "wake_by";
+                state.targetTimeAt = unixSec(mustWakeBy);
+              } else {
+                state.targetKind = "wake_open";
+                state.targetTimeAt = unixSec(canWakeFrom);
+              }
             }
             morningCandidate = { state, isDue: nowMs >= idealWake.getTime(), targetMs: idealWake.getTime() };
           } else if (nowMs < idealWake.getTime()) {
@@ -712,14 +736,22 @@ export function projectLiveActivityState(
               isDue: false,
               targetMs: idealWake.getTime(),
             };
-          } else if (canWakeFrom && !shouldWakeBy && !mustWakeBy && nowMs >= canWakeFrom.getTime()) {
+          } else if (canWakeFrom && !shouldWakeBy && nowMs >= canWakeFrom.getTime()) {
+            const state: LiveActivityContentState = {
+              ...common,
+              phase: "nap_wake_open",
+            };
+            if (mustWakeBy && mustWakeBy.getTime() > canWakeFrom.getTime()) {
+              state.windowStartAt = unixSec(canWakeFrom);
+              state.windowEndAt = unixSec(mustWakeBy);
+              state.targetKind = "wake_by";
+              state.targetTimeAt = unixSec(mustWakeBy);
+            } else {
+              state.targetKind = "wake_open";
+              state.targetTimeAt = unixSec(canWakeFrom);
+            }
             morningCandidate = {
-              state: {
-                ...common,
-                phase: "nap_wake_open",
-                targetKind: "wake_open",
-                targetTimeAt: unixSec(canWakeFrom),
-              },
+              state,
               isDue: true,
               targetMs: canWakeFrom.getTime(),
             };
@@ -895,9 +927,9 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
       if (idealWake) {
         add("wake_soon", wakeRow.id, new Date(idealWake.getTime() - WAKE_LEAD_MS));
       }
-      if (canWakeFrom && !shouldWakeBy && !mustWakeBy) {
+      if (canWakeFrom && !shouldWakeBy) {
         add("wake_window_open", wakeRow.id, canWakeFrom);
-        if (isNight) {
+        if (isNight && !mustWakeBy) {
           add("wake_open_end", wakeRow.id, new Date(canWakeFrom.getTime() + MORNING_WAKE_OVERRUN_MS));
         }
       }

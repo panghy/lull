@@ -562,7 +562,11 @@ export async function createBaby(
     return { baby: created, created: true };
   });
   if (result.created) {
-    scheduleFamilyLiveActivitySync(session.familyId, { priority: 5, syncJobs: false });
+    scheduleFamilyLiveActivitySync(session.familyId, {
+      priority: 5,
+      syncJobs: false,
+      allowStart: false,
+    });
   }
   return result;
 }
@@ -611,6 +615,7 @@ export async function updateBabyById(
     scheduleLiveActivitySync(result.baby.id, {
       priority: 5,
       syncJobs: patch.dreamFeed !== undefined,
+      allowStart: patch.dreamFeed !== undefined,
     });
   }
   return result;
@@ -734,7 +739,11 @@ export async function deleteBabyById(
     });
   }
   if (deleted && remainingSiblingId) {
-    scheduleLiveActivitySync(remainingSiblingId, { priority: 5, syncJobs: false });
+    scheduleLiveActivitySync(remainingSiblingId, {
+      priority: 5,
+      syncJobs: false,
+      allowStart: false,
+    });
   }
   return { deleted, id };
 }
