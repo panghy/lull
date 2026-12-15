@@ -180,6 +180,16 @@ describe("the system prompt", () => {
     }
   });
 
+  it("instructs the model to end chat replies with a short Suggest: line and omit it on re-plans", () => {
+    for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
+      const prompt = systemPrompt(baby);
+      expect(prompt).toContain("Suggest: ");
+      expect(prompt).toMatch(/at most 6 words/i);
+      expect(prompt).toMatch(/never medical/i);
+      expect(prompt).toMatch(/Omit "Suggest:" on re-plan turns/i);
+    }
+  });
+
   it("keeps the rules that do not depend on the baby", () => {
     for (const baby of [milo, mila, sam, unnamed("he"), unnamed(null)]) {
       const prompt = systemPrompt(baby);

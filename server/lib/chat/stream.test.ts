@@ -253,6 +253,76 @@ describe("StreamTextGate (leak-safe release)", () => {
       .join("");
     expect(flushText).toBe("Hi ");
   });
+
+  it("holds back and strips a trailing Suggest: line split across chunks without leaking or resetting", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, [
+      "Milo's next nap ",
+      "is around 2:30.",
+      "\n",
+      "Sug",
+      "gest",
+      ": ",
+      "Log a 120 ml bottle",
+    ]);
+    const text = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(text).toBe("Milo's next nap is around 2:30.");
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+    expect(gate.emittedText).toBe("Milo's next nap is around 2:30.");
+  });
+
+  it("strips multiple Suggest: lines, blank lines before them, and empty Suggest: markers", () => {
+    const gateMulti = createStreamTextGate({ babyName: "Milo" });
+    const multi = collect(gateMulti, [
+      "Nap moved up.\n\n",
+      "Suggest: First prompt\n",
+      "suggest: Second prompt",
+    ]);
+    expect(
+      multi
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("Nap moved up.");
+    expect(multi.some((e) => e.type === "reset")).toBe(false);
+
+    const gateEmpty = createStreamTextGate({ babyName: "Milo" });
+    const empty = collect(gateEmpty, ["All set.\r\nSu", "ggest:"]);
+    expect(
+      empty
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("All set.");
+    expect(empty.some((e) => e.type === "reset")).toBe(false);
+  });
+
+  it("releases normal lines starting with a prefix of Suggest: once disambiguated", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["First line.\nSu", "re, ", "let's try 2:30."]);
+    expect(
+      events
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("First line.\nSure, let's try 2:30.");
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+  });
+
+  it("does not trigger a reset when only the stripped Suggest: line holds an internal id", () => {
+    const gate = createStreamTextGate({ babyName: "Milo" });
+    const events = collect(gate, ["Nap around 2:30.\nSug", "gest: Check nap-2"]);
+    expect(
+      events
+        .filter((e) => e.type === "delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("Nap around 2:30.");
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+  });
 });
 
 describe("JsonStringFieldExtractor", () => {
