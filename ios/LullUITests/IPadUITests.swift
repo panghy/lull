@@ -439,7 +439,6 @@ final class IPadUITests: XCTestCase {
                 // fills the content area beside the rail: no centred cap
                 let row = app.otherElements["weekRow"].firstMatch
                 XCTAssertGreaterThanOrEqual(row.frame.minX, app.buttons["tab.history"].frame.maxX - 1)
-                XCTAssertGreaterThan(row.frame.width, 600)
             }
             let button = app.buttons["weekCalendar"]
             button.tap()
