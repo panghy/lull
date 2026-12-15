@@ -329,18 +329,33 @@ export async function modelListKnown(db: Db): Promise<boolean> {
   return row !== undefined;
 }
 
-/** An estimate of a call's cost from the cached prices, for an answer that had no cost. */
+/**
+ * An estimate of a call's cost from the cached prices, for an answer that had no cost.
+ * Accounts for prompt-cache read discounts (50% for OpenAI, 90% for Anthropic/Google/others)
+ * and ephemeral cache-write surcharges (1.25x) when cache token counts are available.
+ */
 export function estimateCostUsd(
   model: CachedModel | undefined,
   promptTokens: number | null,
   completionTokens: number | null,
+  cache?: { cachedTokens?: number | null; cacheWriteTokens?: number | null },
 ): number | null {
   if (!model?.promptPrice || !model.completionPrice) return null;
   if (promptTokens === null && completionTokens === null) return null;
-  return (
-    (promptTokens ?? 0) * Number(model.promptPrice) +
-    (completionTokens ?? 0) * Number(model.completionPrice)
+  const totalPrompt = Math.max(0, promptTokens ?? 0);
+  const cachedRead = Math.min(totalPrompt, Math.max(0, cache?.cachedTokens ?? 0));
+  const cacheWrite = Math.min(
+    Math.max(0, totalPrompt - cachedRead),
+    Math.max(0, cache?.cacheWriteTokens ?? 0),
   );
+  const uncachedPrompt = Math.max(0, totalPrompt - cachedRead - cacheWrite);
+  const cacheReadMultiplier = model.modelId.startsWith("openai/") ? 0.5 : 0.1;
+  const cacheWriteMultiplier = 1.25;
+  const promptUnit = Number(model.promptPrice);
+  const promptCost =
+    (uncachedPrompt + cachedRead * cacheReadMultiplier + cacheWrite * cacheWriteMultiplier) *
+    promptUnit;
+  return promptCost + (completionTokens ?? 0) * Number(model.completionPrice);
 }
 
 /** One row of the model picker (`GET /api/models`). */

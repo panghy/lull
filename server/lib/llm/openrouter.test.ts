@@ -184,8 +184,8 @@ describe("the OpenRouter client", () => {
     });
 
     // SSE streaming final usage chunk also carries cached and cache write tokens.
-    const { openrouter: sseClient } = client(() =>
-      sse([
+    const sseBody = new TextEncoder().encode(
+      [
         `data: ${JSON.stringify({
           id: "gen-cache-sse",
           model: "anthropic/claude-sonnet-5.5",
@@ -203,7 +203,14 @@ describe("the OpenRouter client", () => {
           },
         })}\n\n`,
         "data: [DONE]\n\n",
-      ]),
+      ].join(""),
+    );
+    const { openrouter: sseClient } = client(
+      () =>
+        new Response(sseBody, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        }),
     );
     const sseRes = await sseClient.chat(KEY, { model: "anthropic/claude-sonnet-5.5", messages: [] });
     expect(sseRes.usage).toEqual({
@@ -477,7 +484,14 @@ describe("the OpenRouter client", () => {
         model: "a/b",
         message: { role: "assistant", content: "Next nap € soon." },
         finishReason: "stop",
-        usage: { promptTokens: 20, completionTokens: 8, reasoningTokens: 3, costUsd: 0.002 },
+        usage: {
+          promptTokens: 20,
+          completionTokens: 8,
+          reasoningTokens: 3,
+          cachedTokens: null,
+          cacheWriteTokens: null,
+          costUsd: 0.002,
+        },
       });
     });
 

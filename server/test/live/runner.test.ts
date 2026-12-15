@@ -507,8 +507,11 @@ describe("the live runner", () => {
 
     const summary = await runLive(ctx, prdDay, options({ maxCalls: 2 }));
 
-    expect(json("transcript.json").systemPrompt).toContain('{"name":"Milo","pronoun":"he"}');
-    expect(json("transcript.json").systemPrompt).toContain('and then only "he" (he, him, his)');
+    const transcript = json("transcript.json");
+    expect(transcript.systemPrompt).not.toContain("Milo");
+    const firstOpening = String(transcript.calls[0].request.messages.at(-1).content);
+    expect(firstOpening).toContain('{"name":"Milo","pronoun":"he"}');
+    expect(firstOpening).toContain('and then only "he" (he, him, his)');
     expect(summary.safety.textsReplacedByTheSafetyFilter).toBe(1);
     expect(read("timeline.md")).toContain(
       "- Lull, in chat: I can't advise on medicines or on how Milo is positioned or bedded for sleep.",

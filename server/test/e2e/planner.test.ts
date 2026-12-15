@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { event as eventTable, llmCall, plan as planTable } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
 import { safeReplacement } from "@/lib/planner/guards";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
@@ -128,10 +129,8 @@ describe("the planner call", () => {
     await push(session.token, morningSleeps());
 
     const call = ctx.openrouter.chats[0]!;
-    expect(call.body.messages[0]).toMatchObject({
-      role: "system",
-      content: expect.stringContaining("Plan for the baby he is today"),
-    });
+    expect(call.body.messages[0]?.role).toBe("system");
+    expect(messageText(call.body.messages[0]!.content)).toContain("Plan for the baby today");
     expect(Object.keys(call.context).slice(0, 5)).toEqual([
       "now",
       "weekday",
@@ -279,7 +278,7 @@ describe("the planner call", () => {
     await push(session.token, morningSleeps());
 
     const results = ctx.openrouter.chats[1]!.body.messages.filter((m) => m.role === "tool").map(
-      (m) => JSON.parse(m.content!),
+      (m) => JSON.parse(messageText(m.content)),
     );
     expect(results[0].days.map((d: any) => d.date)).toEqual(["2026-12-06", "2026-12-07"]);
     expect(results[1].events).toMatchObject([

@@ -31,12 +31,30 @@ export interface ToolCall {
   function: { name: string; arguments: string };
 }
 
+export interface CacheControl {
+  type: "ephemeral";
+}
+
+export interface TextContentPart {
+  type: "text";
+  text: string;
+  cache_control?: CacheControl;
+}
+
+export type ChatMessageContent = string | TextContentPart[] | null;
+
 /** A message in the OpenAI chat format, which OpenRouter speaks. */
 export interface ChatMessage {
   role: ChatRole;
-  content: string | null;
+  content: ChatMessageContent;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+}
+
+/** An assistant reply returned by OpenRouter (`content` is always plain text or null). */
+export interface AssistantChatMessage extends ChatMessage {
+  role: "assistant";
+  content: string | null;
 }
 
 export interface ToolDefinition {
@@ -56,6 +74,10 @@ export interface ChatUsage {
   promptTokens: number | null;
   completionTokens: number | null;
   reasoningTokens: number | null;
+  /** Prompt tokens served from the provider's prompt cache. Null when unreported. */
+  cachedTokens: number | null;
+  /** Prompt tokens written into the provider's prompt cache. Null when unreported. */
+  cacheWriteTokens: number | null;
   /** What OpenRouter charged for this call, in USD. Null when the answer had no cost. */
   costUsd: number | null;
 }
@@ -64,7 +86,7 @@ export interface ChatResult {
   /** OpenRouter's generation id, to look the call up later. */
   id: string | null;
   model: string | null;
-  message: ChatMessage;
+  message: AssistantChatMessage;
   finishReason: string | null;
   usage: ChatUsage;
 }
@@ -209,11 +231,17 @@ function redactedFailureError(
 
 function parseUsage(raw: unknown): ChatUsage {
   const usage = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const details = (usage.completion_tokens_details ?? {}) as Record<string, unknown>;
+  const promptDetails = (usage.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  const completionDetails = (usage.completion_tokens_details ?? {}) as Record<string, unknown>;
   return {
     promptTokens: numberOrNull(usage.prompt_tokens),
     completionTokens: numberOrNull(usage.completion_tokens),
-    reasoningTokens: numberOrNull(details.reasoning_tokens),
+    reasoningTokens: numberOrNull(completionDetails.reasoning_tokens),
+    cachedTokens:
+      numberOrNull(promptDetails.cached_tokens) ?? numberOrNull(usage.cache_read_input_tokens),
+    cacheWriteTokens:
+      numberOrNull(promptDetails.cache_write_tokens) ??
+      numberOrNull(usage.cache_creation_input_tokens),
     costUsd: numberOrNull(usage.cost),
   };
 }
@@ -483,6 +511,8 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       promptTokens: null,
       completionTokens: null,
       reasoningTokens: null,
+      cachedTokens: null,
+      cacheWriteTokens: null,
       costUsd: null,
     };
     const toolMap = new Map<number, { id: string; name: string; arguments: string }>();

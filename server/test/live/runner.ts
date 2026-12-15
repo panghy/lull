@@ -31,12 +31,14 @@ import {
   profileFact,
   type ReasoningLevel,
 } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
 import { DEFAULT_MODEL } from "@/lib/llm/models";
 import {
   CHAT_TIMEOUT_MS,
   createOpenRouterClient,
   OPENROUTER_BASE_URL,
   OpenRouterError,
+  type ChatMessageContent,
   type ModelInfo,
 } from "@/lib/llm/openrouter";
 import { replan, type GradientPoint, type PlanRow } from "@/lib/planner";
@@ -464,13 +466,14 @@ export class LiveRun {
 
     const body = JSON.parse(String(init.body)) as {
       model: string;
-      messages: { role: string; content: string | null }[];
+      messages: { role: string; content: ChatMessageContent }[];
       tools?: { function: { name: string } }[];
       reasoning?: unknown;
     };
     const first = body.messages[0];
-    if (first?.role === "system" && typeof first.content === "string") {
-      this.systemPrompt ??= first.content;
+    if (first?.role === "system") {
+      const firstText = messageText(first.content);
+      if (firstText) this.systemPrompt ??= firstText;
     }
     for (const definition of body.tools ?? []) {
       this.toolDefinitions[definition.function.name] ??= definition;
@@ -487,7 +490,7 @@ export class LiveRun {
         tools: (body.tools ?? []).map((definition) => definition.function.name),
         // The system prompt is the same in every call: it is kept once, at the top.
         messages: body.messages.map((message) =>
-          message.role === "system" && message.content === this.systemPrompt
+          message.role === "system" && messageText(message.content) === this.systemPrompt
             ? { role: "system", content: "(the system prompt: see systemPrompt)" }
             : message,
         ),

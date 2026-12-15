@@ -14,8 +14,8 @@ import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { findBabyById } from "../account";
 import {
+  historyMessagesWithBoundary,
   insertChatRows,
-  historyMessages,
   rowsAfter,
   storable,
   STORED_RESULT_CHARS,
@@ -35,6 +35,7 @@ import type { Db, Tx } from "../db/client";
 import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventWriter } from "../events/store";
+import { applyCacheBreakpoints } from "../llm/cache";
 import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import {
@@ -99,7 +100,7 @@ import {
   syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
-import { systemPrompt } from "./prompt";
+import { babyNamingPrompt, SYSTEM_PROMPT } from "./prompt";
 import { saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
@@ -286,6 +287,7 @@ function openingMessage(context: PlanningContext, input: TurnInput): string {
   const said = input.opening.from === "parent" ? "Parent says" : "Trigger";
   return [
     `Context (JSON):\n${JSON.stringify(contextForModel(context))}`,
+    babyNamingPrompt(context.baby),
     ...(input.instruction ? [input.instruction] : []),
     `${said}: ${input.opening.text}`,
   ].join("\n\n");
@@ -319,19 +321,37 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     input.purpose === "onboarding_questions"
       ? []
       : await rowsAfter(db, babyId, context.state?.summaryThroughSeq ?? 0);
-  const messages: ChatMessage[] = [
-    { role: "system", content: systemPrompt(context.baby) },
-    ...(context.state?.summary
-      ? [
-          {
-            role: "system" as const,
-            content: `Summary of the earlier conversation:\n${context.state.summary}`,
-          },
-        ]
-      : []),
-    ...historyMessages(stored, timeZone, tools.length > 0),
-    { role: "user", content: openingMessage(context, input) },
-  ];
+  const history = historyMessagesWithBoundary(stored, timeZone, tools.length > 0);
+  const hasSummary = Boolean(context.state?.summary);
+  const historyStart = hasSummary ? 2 : 1;
+  const historyEnd = historyStart + history.messages.length - 1;
+  const stableHistoryEnd =
+    history.stablePrefixCount > 0
+      ? historyStart + history.stablePrefixCount - 1
+      : hasSummary
+        ? 1
+        : -1;
+  const breakpointTargets = [0];
+  if (stableHistoryEnd > 0) breakpointTargets.push(stableHistoryEnd);
+  if (history.messages.length > 0 && historyEnd !== stableHistoryEnd) {
+    breakpointTargets.push(historyEnd);
+  }
+  const messages: ChatMessage[] = applyCacheBreakpoints(
+    [
+      { role: "system", content: SYSTEM_PROMPT },
+      ...(context.state?.summary
+        ? [
+            {
+              role: "system" as const,
+              content: `Summary of the earlier conversation:\n${context.state.summary}`,
+            },
+          ]
+        : []),
+      ...history.messages,
+      { role: "user", content: openingMessage(context, input) },
+    ],
+    breakpointTargets,
+  );
 
   const writer: EventWriter = { familyId, babyId, memberId: input.memberId };
   const inForce = context.plan ? (context.plan.rows as PlanRow[]) : null;

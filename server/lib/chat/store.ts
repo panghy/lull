@@ -332,11 +332,21 @@ const hasReply = (turn: ChatRow[]) =>
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
  */
-export function historyMessages(
+export interface HistoryWithBoundary {
+  messages: ModelMessage[];
+  /**
+   * Number of leading messages produced from older compacted record turns strictly before the
+   * first full turn. This leading slice stays byte-identical on the next turn until compaction
+   * or eviction, making it the maximal immutable history cache boundary.
+   */
+  stablePrefixCount: number;
+}
+
+export function historyMessagesWithBoundary(
   rows: ChatRow[],
   timeZone: string,
   withTools = true,
-): ModelMessage[] {
+): HistoryWithBoundary {
   const turns = splitTurns(rows).slice(-VERBATIM_TURNS);
   const fullIndices = new Set<number>();
   for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
@@ -349,15 +359,35 @@ export function historyMessages(
       break;
     }
   }
-  return turns
-    .flatMap((turn, index) =>
-      fullIndices.has(index)
-        ? turn
-            .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
-            .map((row) => modelMessage(row, timeZone))
-        : [recordOfTurn(turn, timeZone)],
-    )
-    .filter((message): message is ModelMessage => message !== undefined);
+  const messages: ModelMessage[] = [];
+  let stablePrefixCount = 0;
+  let sawFull = false;
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index]!;
+    if (fullIndices.has(index)) {
+      sawFull = true;
+      for (const row of turn) {
+        if (!withTools && (row.kind === "tool_call" || row.kind === "tool_result")) continue;
+        const msg = modelMessage(row, timeZone);
+        if (msg) messages.push(msg);
+      }
+    } else {
+      const record = recordOfTurn(turn, timeZone);
+      if (record) {
+        messages.push(record);
+        if (!sawFull) stablePrefixCount += 1;
+      }
+    }
+  }
+  return { messages, stablePrefixCount };
+}
+
+export function historyMessages(
+  rows: ChatRow[],
+  timeZone: string,
+  withTools = true,
+): ModelMessage[] {
+  return historyMessagesWithBoundary(rows, timeZone, withTools).messages;
 }
 
 /** A turn as plain text, for the compaction call. */

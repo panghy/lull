@@ -68,7 +68,7 @@ describe("no internal ids, field names, or snake_case keys in parent-facing text
   });
 
   it("tells the model in the system prompt never to put internal identifiers in parent-facing text", () => {
-    const prompt = systemPrompt({ name: "Milo", pronoun: "he" });
+    const prompt = systemPrompt();
     expect(prompt).toMatch(/sleepId/);
     expect(prompt).toMatch(/UUID/i);
     expect(prompt).toMatch(/snake_case/);

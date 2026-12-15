@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { messageText } from "@/lib/llm/cache";
+
 import { newDeviceToken } from "@/lib/auth/session";
 import { device, member } from "@/lib/db/schema";
 import { findInternalLeak } from "@/lib/planner/guards";
@@ -220,7 +222,7 @@ describe("event author (memberId), family members, display name, and event notes
     const lastChatCall = ctx.openrouter.chats.at(-1)!;
     const getEventsToolMsg = lastChatCall.body.messages
       .filter((m) => m.role === "tool")
-      .map((m) => JSON.parse(m.content ?? "{}") as Record<string, unknown>)
+      .map((m) => JSON.parse(messageText(m.content) || "{}") as Record<string, unknown>)
       .find((parsed) => Array.isArray(parsed.events));
     expect(getEventsToolMsg).toBeDefined();
     const modelEvents = getEventsToolMsg!.events as Array<Record<string, unknown>>;

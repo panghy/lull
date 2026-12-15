@@ -826,6 +826,8 @@ describe("the call log", () => {
       promptTokens: null,
       completionTokens: null,
       reasoningTokens: null,
+      cachedTokens: null,
+      cacheWriteTokens: null,
       totalTokens: null,
       costUsd: null,
       estimated: false,

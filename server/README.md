@@ -862,9 +862,21 @@ route budget.
 4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
    `reasoning.effort` (`off` as `none`).
 5. Every model call is stored in `llm_call` without the key and without the messages: model,
-   tokens, cost from OpenRouter (or an estimate from the cached prices, marked `estimated`),
-   latency, the tools called and what the checks said. `todayCostUsd` is the sum for today
-   in the family's time zone. `GET /api/debug/calls` lists the last 50.
+   tokens (including `cachedTokens` and `cacheWriteTokens` parsed from OpenRouter's
+   `prompt_tokens_details`), cost from OpenRouter (or a cache-aware estimate from the cached
+   prices, marked `estimated`), latency, the tools called and what the checks said.
+   `todayCostUsd` is the sum for today in the family's time zone. `GET /api/debug/calls` lists
+   the last 50 (including `cachedTokens` and `cacheWriteTokens`), and completed calls with cache
+   metrics emit a structured `openrouter call usage` log line (no baby or parent text).
+6. **Prompt caching:** the static system prompt (`SYSTEM_PROMPT`) and tool definitions contain
+   no baby name, gendered pronouns, dates, or timestamps, keeping the prefix byte-identical
+   across families, babies, and turns for cross-family cache hits (per-baby naming and pronoun
+   guidance lives in the dynamic per-turn opening message beside the JSON context). Every
+   OpenRouter call attaches `cache_control: { type: "ephemeral" }` multipart breakpoints on
+   the static system prompt, the end of the immutable conversation history prefix (summary +
+   older record turns), and the end of conversation history right before the dynamic opening
+   message (and on `COMPACT_PROMPT` for compaction calls), strictly capped at 4 breakpoints
+   (Anthropic's limit) while keeping the prefix byte-stable for OpenAI/Gemini automatic caching.
 
 ### The model picker
 

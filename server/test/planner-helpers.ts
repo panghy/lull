@@ -6,6 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { messageText } from "@/lib/llm/cache";
+
 import { request, type ApiTestContext, type RequestOptions } from "./harness";
 import { tool, type MockToolCall } from "./openrouter-mock";
 
@@ -144,9 +146,10 @@ export function recorder(ctx: ApiTestContext, name: string) {
       const opening = [...call.body.messages]
         .reverse()
         .find(
-          (message) => message.role === "user" && message.content?.startsWith("Context (JSON):"),
+          (message) =>
+            message.role === "user" && messageText(message.content).startsWith("Context (JSON):"),
         );
-      const trigger = opening?.content?.split("\n\n").at(-1) ?? null;
+      const trigger = opening ? (messageText(opening.content).split("\n\n").at(-1) ?? null) : null;
       const response = call.response as { choices?: { message: unknown }[] } | { fail: unknown };
       return {
         tools: call.tools,

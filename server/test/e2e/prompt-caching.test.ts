@@ -19,7 +19,10 @@ import {
 
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
-import { at, chat, event, plan, push, reply, row, utc } from "../planner-helpers";
+import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
+
+const chat = (token: string, text: string) =>
+  request("POST", "/api/chat", { token, body: { text } });
 
 function hasCacheBreakpoint(message: { content: unknown }): boolean {
   return (

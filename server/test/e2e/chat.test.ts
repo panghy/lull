@@ -14,6 +14,7 @@ import {
   profileFact,
   question,
 } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
 import { CHAT_FAILED_TEXT } from "@/lib/planner/turn";
 
 import { request, setupApi } from "../harness";
@@ -122,7 +123,7 @@ describe("chat", () => {
     const res = await chat(session.token, "nap 2:10 to 3:05");
 
     const results = ctx.openrouter.chats[2]!.body.messages.slice(-2).map((m) =>
-      JSON.parse(m.content!),
+      JSON.parse(messageText(m.content)),
     );
     expect(results[0].error).toContain("This is already in the log as event");
     expect(results[1].error).toBe("startAt: is in the future. Log only what has happened.");
@@ -293,13 +294,13 @@ describe("chat", () => {
       role: "tool",
       tool_call_id: messages[2]!.tool_calls![0]!.id,
     });
-    expect(messages[4]).toEqual({
-      role: "assistant",
-      content: "Sorry to hear. I will go gently today.",
-    });
+    expect(messages[4]?.role).toBe("assistant");
+    expect(messageText(messages[4]!.content)).toBe("Sorry to hear. I will go gently today.");
     // Only the newest turn carries the context; old turns are short.
-    expect(messages.filter((m) => m.content?.startsWith("Context (JSON):"))).toHaveLength(1);
-    expect(messages.at(-1)!.content).toContain("Trigger: Cue at 15:00: grumpy.");
+    expect(
+      messages.filter((m) => messageText(m.content).startsWith("Context (JSON):")),
+    ).toHaveLength(1);
+    expect(messageText(messages.at(-1)!.content)).toContain("Trigger: Cue at 15:00: grumpy.");
   });
 
   it("answers with a short line when the model cannot be reached, and keeps the message", async () => {
@@ -314,7 +315,7 @@ describe("chat", () => {
     // The line the server wrote is not replayed to the model as its own words.
     ctx.openrouter.script(say("He slept well."));
     await chat(session.token, "and now?");
-    const replayed = ctx.openrouter.chats[1]!.body.messages.map((m) => m.content);
+    const replayed = ctx.openrouter.chats[1]!.body.messages.map((m) => messageText(m.content));
     expect(replayed).toContain("Parent (10:00): how was his night?");
     expect(replayed).not.toContain(CHAT_FAILED_TEXT);
   });
@@ -357,7 +358,7 @@ describe("chat", () => {
     await ctx.runDeferred();
 
     const compact = ctx.openrouter.chats.filter((call) =>
-      call.body.messages[0]!.content!.startsWith("Summarize"),
+      messageText(call.body.messages[0]!.content).startsWith("Summarize"),
     );
     expect(compact.map((call) => call.body.model)).toEqual(["google/gemini-3.8-flash"]);
   }, 60_000);
@@ -367,7 +368,7 @@ describe("chat", () => {
     const token = session.token;
     ctx.setNow(utc("08:00"));
     ctx.openrouter.respond = (call) =>
-      call.body.messages[0]!.content!.startsWith("Summarize the older part")
+      messageText(call.body.messages[0]!.content).startsWith("Summarize the older part")
         ? say("He likes the pacifier. Bedtime is 7:15. The parent wants fewer questions.")
         : say(`ok ${call.body.messages.filter((m) => m.role === "user").length}`);
     const turns = VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1;
@@ -380,7 +381,7 @@ describe("chat", () => {
 
     // The 51st turn triggered one extra call with the purpose "compact"...
     const compact = ctx.openrouter.chats.filter((call) =>
-      call.body.messages[0]!.content!.startsWith("Summarize"),
+      messageText(call.body.messages[0]!.content).startsWith("Summarize"),
     );
     expect(compact).toHaveLength(1);
     expect(compact[0]!.tools).toEqual([]);
@@ -396,14 +397,15 @@ describe("chat", () => {
     await ctx.advance(60_000);
     await chat(token, "one more");
     const next = ctx.openrouter.chats.at(-1)!.body.messages;
-    expect(next[1]).toEqual({
-      role: "system",
-      content:
-        "Summary of the earlier conversation:\nHe likes the pacifier. Bedtime is 7:15. The parent wants fewer questions.",
-    });
-    const parents = next.filter((m) => m.role === "user" && m.content!.startsWith("Parent ("));
+    expect(next[1]?.role).toBe("system");
+    expect(messageText(next[1]!.content)).toBe(
+      "Summary of the earlier conversation:\nHe likes the pacifier. Bedtime is 7:15. The parent wants fewer questions.",
+    );
+    const parents = next.filter(
+      (m) => m.role === "user" && messageText(m.content).startsWith("Parent ("),
+    );
     expect(parents).toHaveLength(VERBATIM_TURNS);
-    expect(parents[0]!.content).toContain("message 12");
+    expect(messageText(parents[0]!.content)).toContain("message 12");
     // The thread the parent sees is untouched.
     const thread = await request("GET", "/api/chat", { token });
     expect(thread.body.filter((m: any) => m.kind === "parent")).toHaveLength(turns + 1);
@@ -611,9 +613,9 @@ describe("model questions", () => {
       "All answers of this set:\nIs he still hungry? -> Yes\nHow was last night? -> up three times",
     );
     // The first answer is in the conversation as its own parent turn.
-    expect(ctx.openrouter.chats[1]!.body.messages.map((m) => m.content)).toContain(
-      "Parent (10:01): Is he still hungry? -> Yes",
-    );
+    expect(
+      ctx.openrouter.chats[1]!.body.messages.map((m) => messageText(m.content)),
+    ).toContain("Parent (10:01): Is he still hungry? -> Yes");
     const [row] = await ctx.db.select().from(question);
     expect(row).toMatchObject({ status: "done", answeredBy: session.member.id });
   });

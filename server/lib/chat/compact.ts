@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { findBabyById } from "../account";
 import { family as familyTable, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
+import { applyCacheBreakpoints } from "../llm/cache";
 import { logCall } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import {
@@ -78,15 +79,18 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
       {
         model,
         reasoning,
-        messages: [
-          { role: "system", content: COMPACT_PROMPT },
-          {
-            role: "user",
-            content:
-              (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
-              `Conversation to fold in:\n${text}`,
-          },
-        ],
+        messages: applyCacheBreakpoints(
+          [
+            { role: "system", content: COMPACT_PROMPT },
+            {
+              role: "user",
+              content:
+                (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
+                `Conversation to fold in:\n${text}`,
+            },
+          ],
+          [0],
+        ),
       },
       { timeoutMs: COMPACT_TIMEOUT_MS, idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS },
     );

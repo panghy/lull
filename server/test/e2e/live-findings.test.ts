@@ -7,6 +7,7 @@ import { asc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { llmCall, plan as planTable, plannerState } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
 import { replan } from "@/lib/planner";
 
 import { request, setupApi } from "../harness";
@@ -291,7 +292,7 @@ describe("2: the re-plan after a chat turn", () => {
 
     await chat(token, "hi");
 
-    expect(ctx.openrouter.chats.at(-1)!.body.messages[0]!.content).toContain(
+    expect(messageText(ctx.openrouter.chats.at(-1)!.body.messages[0]!.content)).toContain(
       "update the plan in the same turn",
     );
   });
