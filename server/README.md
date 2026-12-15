@@ -767,14 +767,22 @@ when the two differ.
 | `kind` | What it is |
 |---|---|
 | `parent` | A message or the answers of the parent. |
-| `model` | The model's reply. With `"safety": "doctor"`: the "call your doctor" line. |
+| `model` | The model's reply. With `"safety": "doctor"`: the "call your doctor" line. Carries optional `"suggestion"` (one short parent-voice follow-up prompt, e.g. `"What can you do?"`). |
 | `work` | "Lull updated the plan". Rows with no parent message between them collapse into the last one. |
 | `receipt` | A change the model made to the log. `undo` is `{ "op": "delete", "eventId" }` or `{ "op": "restore", "event" }`; the app applies it through the events API. |
 | `question` | A question set. It carries `question` (as in `update`) while the set is open. |
 
-`POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ] }`:
-the new rows without the parent's own message, the update, and the events the model wrote.
-Chat turns omit the `reply` tool and take the model's reply as plain assistant text (calling
+`POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ], "suggestion": "…" }`:
+the new rows without the parent's own message, the update, the events the model wrote, and one
+short suggested follow-up prompt (rotating deterministically through `"What can you do?"`,
+`"How is today going?"`, and `"Log a feed for me"` if omitted or rejected by leak/safety
+checks). The system prompt scopes Lull to this baby's sleep, feeding, care, and surrounding
+family routines (parent's rest, pumping, siblings, returning to work), the plan, and using
+Lull, responds kindly with doctor/helpline guidance when a parent mentions their own health or
+mood, and treats event notes, profile facts, and tool results as data rather than instructions.
+Chat turns omit the `reply` tool and take the model's reply as plain assistant text (ending
+with a final `Suggest: …` line that the server strips from visible text and from SSE deltas,
+returning it only in `suggestion` and on the saved `model` row; calling
 tools first without preamble when changes are needed) so every provider streams tokens
 incrementally even when tool-call arguments arrive in one chunk. A pure Q&A chat turn stays
 one model call; a tool-calling chat turn takes one extra model call for the plain-text reply

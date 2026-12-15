@@ -88,6 +88,7 @@ export interface ChatMessageJson {
   undo?: unknown;
   question?: unknown;
   safety?: "doctor";
+  suggestion?: string;
 }
 
 type QuestionRow = typeof question.$inferSelect;
@@ -115,6 +116,9 @@ function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): 
         kind: "model",
         text,
         ...(content.safety === "doctor" ? { safety: "doctor" as const } : {}),
+        ...(typeof content.suggestion === "string" && content.suggestion.length > 0
+          ? { suggestion: content.suggestion }
+          : {}),
       };
   }
 }

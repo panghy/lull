@@ -132,6 +132,33 @@ function cutAtWhitespace(text: string, budget: number): string {
 }
 
 /**
+ * Classifies a line-start prefix against the accepted `Suggest:` marker variants
+ * (`Suggest:`, `**Suggest:**`, `**Suggest**:`, `- Suggest:`, `* Suggest:`, `• Suggest:`,
+ * `- **Suggest:**`, `- **Suggest**:`).
+ */
+const SUGGEST_MARKER_HEADS = ["suggest:", "**suggest:", "**suggest**:"] as const;
+
+function classifySuggestLinePrefix(rawPrefix: string): "match" | "prefix" | "no" {
+  let s = rawPrefix.replace(/^[ \t]+/, "").toLowerCase();
+  if (s.length === 0) return "prefix";
+
+  // Optional bullet prefix (`- `, `• `, `* `). A lone `*` may still become `**Suggest:`.
+  if (s === "-" || s === "•" || s === "*") return "prefix";
+  if (/^[-•*][ \t]+/.test(s)) {
+    s = s.replace(/^[-•*][ \t]+/, "");
+    if (s.length === 0) return "prefix";
+  }
+
+  for (const head of SUGGEST_MARKER_HEADS) {
+    if (s.startsWith(head)) return "match";
+  }
+  for (const head of SUGGEST_MARKER_HEADS) {
+    if (head.startsWith(s)) return "prefix";
+  }
+  return "no";
+}
+
+/**
  * Hold-back buffer that gates streamed reply text through Lull's leak and safety checks.
  *
  * Every whitespace-delimited token is held until a trailing whitespace character arrives (or
@@ -148,6 +175,91 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
   let capped = false;
   let emittedAny = false;
 
+  // Incremental line-start filter that holds back trailing line breaks and any prefix of
+  // `Suggest:` so the follow-up suggestion marker line is never emitted even partially.
+  let atLineStart = true;
+  let inSuggestLine = false;
+  let pendingBreaks = "";
+  let linePrefix = "";
+  let hasBody = false;
+
+  const resetLineFilter = () => {
+    atLineStart = true;
+    inSuggestLine = false;
+    pendingBreaks = "";
+    linePrefix = "";
+    hasBody = false;
+  };
+
+  const filterVisibleChunk = (raw: string): string => {
+    let out = "";
+    for (let i = 0; i < raw.length; i += 1) {
+      const ch = raw[i]!;
+      if (inSuggestLine) {
+        if (ch === "\n") {
+          inSuggestLine = false;
+          atLineStart = true;
+          linePrefix = "";
+        }
+        continue;
+      }
+      if (atLineStart) {
+        if (ch === "\n" || ch === "\r") {
+          if (linePrefix.length > 0) {
+            const state = classifySuggestLinePrefix(linePrefix);
+            const trimmed = linePrefix.replace(/^[ \t]+/, "");
+            if (state === "match") {
+              linePrefix = "";
+            } else if (trimmed.length === 0) {
+              pendingBreaks += linePrefix + ch;
+              linePrefix = "";
+            } else {
+              out += (hasBody ? pendingBreaks : "") + linePrefix;
+              hasBody = true;
+              pendingBreaks = ch;
+              linePrefix = "";
+            }
+          } else {
+            pendingBreaks += ch;
+          }
+          continue;
+        }
+        linePrefix += ch;
+        const state = classifySuggestLinePrefix(linePrefix);
+        if (state === "match") {
+          inSuggestLine = true;
+          linePrefix = "";
+        } else if (state === "no") {
+          atLineStart = false;
+          out += (hasBody ? pendingBreaks : "") + linePrefix;
+          hasBody = true;
+          pendingBreaks = "";
+          linePrefix = "";
+        }
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        atLineStart = true;
+        pendingBreaks += ch;
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  };
+
+  const flushLineFilter = (): string => {
+    let out = "";
+    if (!inSuggestLine && atLineStart && linePrefix.length > 0) {
+      const trimmed = linePrefix.replace(/^[ \t]+/, "");
+      if (trimmed.length > 0 && classifySuggestLinePrefix(linePrefix) !== "match") {
+        out = (hasBody ? pendingBreaks : "") + linePrefix;
+      }
+    }
+    resetLineFilter();
+    return out;
+  };
+
   const isDisallowed = (candidate: string): boolean =>
     findInternalLeak(candidate) !== undefined ||
     hasSecretKeyLeak(candidate, options.secretKey) ||
@@ -157,6 +269,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
   const trip = (): TextGateOutput[] => {
     blocked = true;
     pending = "";
+    resetLineFilter();
     if (!emittedAny) {
       emitted = "";
       return [];
@@ -179,7 +292,9 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
 
     push(chunk: string): TextGateOutput[] {
       if (blocked || capped || chunk.length === 0) return [];
-      pending += storable(chunk);
+      const visible = filterVisibleChunk(storable(chunk));
+      if (visible.length === 0) return [];
+      pending += visible;
       if (emitted.length === 0) {
         pending = pending.trimStart();
         if (pending.length === 0) return [];
@@ -227,8 +342,10 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
     flush(): TextGateOutput[] {
       if (blocked || capped) {
         pending = "";
+        resetLineFilter();
         return [];
       }
+      pending += flushLineFilter();
       let tail = pending.trimEnd();
       if (emitted.length === 0) tail = tail.trimStart();
       pending = "";
@@ -254,6 +371,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
 
     reset(): TextGateOutput[] {
       pending = "";
+      resetLineFilter();
       blocked = false;
       capped = false;
       emitted = "";

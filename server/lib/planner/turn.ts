@@ -25,10 +25,12 @@ import {
 } from "../chat/store";
 import {
   createStreamTextGate,
+  hasSecretKeyLeak,
   JsonStringFieldExtractor,
   type ChatStreamEvent,
   type TextGateOutput,
 } from "../chat/stream";
+import { defaultChatSuggestion, extractChatSuggestion } from "../chat/suggestion";
 import type { Db, Tx } from "../db/client";
 import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
@@ -447,7 +449,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /** At the end of a plain-text reply: true when it holds an internal id and needs one rewrite. */
   const retryForLeak = (step: number): boolean => {
     if (!finalText || leakRetried || step + 1 >= MAX_STEPS) return false;
-    const leak = findInternalLeak(finalText);
+    const leak = findInternalLeak(extractChatSuggestion(finalText).text);
     if (!leak) return false;
     leakRetried = true;
     const text =
@@ -765,17 +767,37 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
 
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
-  let said = draft.reply ?? finalText;
+  const isParentTurn = input.opening.from === "parent";
+  const rawSaid = draft.reply ?? finalText;
+  const extracted = rawSaid
+    ? extractChatSuggestion(rawSaid, {
+        babyName: babyWords(context.baby).name,
+        secretKey: key,
+      })
+    : { text: "", suggestion: null };
+  let said: string | undefined = extracted.text || undefined;
+  let chatSuggestion: string | null = isParentTurn ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
   // writes the name in.
   if (said?.includes(NAME_PLACEHOLDER)) {
     said = said.replaceAll(NAME_PLACEHOLDER, babyWords(context.baby).name ?? "your baby");
   }
+  if (said && hasSecretKeyLeak(said, key)) {
+    said = "I can only help with your baby and Lull.";
+    chatSuggestion = null;
+  }
   if (said && findInternalLeak(said)) {
     said = stripInternalLeaks(said) || undefined;
   }
   if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said, context.baby.name)) said = safeReplacement(context.baby);
+  if (said && unsafeAdvice(said, context.baby.name)) {
+    said = safeReplacement(context.baby);
+    chatSuggestion = null;
+  }
+  if (isParentTurn && chatSuggestion === null) {
+    const parentTurnIndex = stored.filter((row) => row.kind === "parent").length;
+    chatSuggestion = defaultChatSuggestion(parentTurnIndex);
+  }
   if (gate) {
     if (failure === undefined && !gate.isBlocked && said !== undefined) {
       emitGate(gate.flush());
@@ -1107,13 +1129,21 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         kind: "model_text",
         visible: !isPlanTurn,
         // Text sent through the reply tool is already in the stored tool call.
-        content: { text: said, ...(draft.reply !== undefined ? { viaTool: true } : {}) },
+        content: {
+          text: said,
+          ...(chatSuggestion ? { suggestion: chatSuggestion } : {}),
+          ...(draft.reply !== undefined ? { viaTool: true } : {}),
+        },
       });
     } else if (failure && input.opening.from === "parent") {
       toAdd.push({
         kind: "model_text",
         visible: true,
-        content: { text: toFix ?? CHAT_FAILED_TEXT, byServer: true },
+        content: {
+          text: toFix ?? CHAT_FAILED_TEXT,
+          byServer: true,
+          ...(chatSuggestion ? { suggestion: chatSuggestion } : {}),
+        },
       });
     }
     const rows = await insertChatRows(tx, babyId, toAdd, now);
