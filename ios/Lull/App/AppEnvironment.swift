@@ -109,6 +109,12 @@ final class AppEnvironment {
                 default: mock.streamScript = words.map { .delta($0) }
                 }
             }
+            // LULL_STALE_PLAN=1: the first pull works, the next two fail (503), and the server's plan is shifted until a re-plan works: Home's
+            // plan goes stale (the line shows), and Try again (its pull works) asks for a new plan.
+            // LULL_REPLAN_FAIL=1: the first re-plan (POST /plan) fails as a model timeout. LULL_REPLAN_DELAY=<seconds>: each re-plan takes that long.
+            if env["LULL_STALE_PLAN"] == "1" { mock.markPlanShifted() }
+            if env["LULL_REPLAN_FAIL"] == "1" { mock.failOnce["plan"] = .server(504, #"{"error":{"code":"model_timeout","message":"The model took too long."}}"#) }
+            if let d = Double(env["LULL_REPLAN_DELAY"] ?? "") { mock.onPlan = { try? await Task.sleep(for: .seconds(d)) } }
             // LULL_UNNAMED=1: the first baby has no name (the server's name is optional).
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
@@ -139,6 +145,17 @@ final class AppEnvironment {
         family.babyNames = { [store] in store.babies.compactMap(\.name) }
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
+        // LULL_STALE_PLAN=1: two pulls, a moment after the launch's, fail: the plan on screen is stale. The back-off waits 2 minutes, so it
+        // does not mend it before the test taps Try again.
+        if isMock, env["LULL_STALE_PLAN"] == "1", let mock = api as? MockAPIClient {
+            store.retryWait = { _ in try await Task.sleep(for: .seconds(120)) }
+            Task { [store] in
+                try? await Task.sleep(for: .seconds(2))
+                mock.failAlways["snapshot"] = .server(503, "unavailable")
+                await store.refresh(); await store.refresh()
+                mock.failAlways["snapshot"] = nil
+            }
+        }
         if isMock, env["LULL_FAMILY"] == "sam-later", let mock = api as? MockAPIClient {
             let family = family
             Task { try? await Task.sleep(for: .seconds(4)); mock.simulateJoin(name: "Sam"); await family.load() }

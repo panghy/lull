@@ -172,6 +172,7 @@ struct LogListView: View {
                 calendarView.presentationDetents([.medium, .large]).presentationBackground(.regularMaterial)
             }
             .sheet(item: $addingOn) { a in LogSheet(store: store, at: a.day).formSheet() }
+            .refreshable { await store.pullToRefresh() }
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // whose log this is: the same chip and switcher as Home

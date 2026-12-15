@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import SwiftData
 @preconcurrency import UserNotifications
 
@@ -61,7 +62,7 @@ final class AppStore {
     /// True while a model plan is on its way (the local shift is showing).
     private(set) var updating = false
     /// A plan is on its way and the screen can say so: not when the last sync failed (the stale card says that instead).
-    var isPlanning: Bool { foregroundPull || planAwaited || planNotRefreshed || updating }
+    var isPlanning: Bool { foregroundPull || planAwaited || planNotRefreshed || updating || replanning }
     /// A pull started by the launch or by coming back to the app is running: it shows the planning light, and the old plan is not called stale
     /// until that pull fails. A push-driven pull is silent and does not set this.
     private(set) var foregroundPull = false
@@ -523,6 +524,7 @@ final class AppStore {
 
     private func setStale(_ v: Bool) {
         planNotRefreshed = v
+        if !v { replanNote = nil }
         saveBlob("stale", v)
     }
 
@@ -1159,7 +1161,13 @@ final class AppStore {
     /// The quiet "Offline" line on Home: shown after two failed pulls or writes in a row, gone at the next one that works.
     private(set) var offlineLine = OfflineLine()
     /// The line Home shows: not while the network-blocked message is up, which already says the changes are saved on this phone.
-    var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) }
+    /// Never with the stale line ("Plan not refreshed · Try again"): one quiet line at most, and offline is the stale line's note.
+    var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) && !staleLineShown }
+    /// Home's "Plan not refreshed · Try again" line (or "Refreshing the plan…" while a re-plan runs).
+    /// After two failures in a row, as the offline line was (#105): one blip shows nothing. A Try again that ended in a note keeps it.
+    var staleLineShown: Bool { replanning || replanNote != nil || (planStaleShown && offlineLine.isShown) }
+    /// The note under the stale line: why the last re-plan did not work, else "You're offline…" when the pulls keep failing offline.
+    var staleNote: String? { replanNote ?? (staleLineShown && planStaleShown && lastPullOffline ? Self.replanOfflineNote : nil) }
     static func isBlockedMessage(_ m: String) -> Bool { m.contains(savedOnPhone) }
     /// The words every network-blocked message carries.
     static let savedOnPhone = "Your changes are saved on this phone"
@@ -1198,7 +1206,91 @@ final class AppStore {
         if planNotRefreshed { await refresh(showPlanning: true) }
     }
 
+    // MARK: Pull to refresh, and Try again on a stale plan
+
+    /// A re-plan asked for by the parent (pull to refresh or Try again on a stale plan) is running: the planning light is on.
+    private(set) var replanning = false
+    /// Why the last re-plan did not work (the model was slow), under "Plan not refreshed"; nil once a plan arrives. Offline is `staleNote`.
+    private(set) var replanNote: String?
+    /// Re-plans started (model calls asked for), for the tests.
+    private(set) var replanAttempts = 0
+    static let replanSlowNote = "Still couldn't refresh — the model is slow. Try again in a minute."
+    static let replanOfflineNote = "You're offline. The plan refreshes once you're back."
+    static let replanUnreachableNote = "Still couldn't reach Lull. Try again in a minute."
+    /// Says how a Try again (or a pull to refresh on a stale plan) ended, for VoiceOver. Tests replace it.
+    @ObservationIgnored var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
+    @ObservationIgnored private var replanJob: Task<Void, Never>?
+    @ObservationIgnored private var replanEnded: ContinuousClock.Instant?
+    /// A second tap this soon after a re-plan ended does nothing.
+    static let replanDebounce: Duration = .seconds(2)
+    func allowReplanNowForTesting() { replanEnded = nil }
+
+    /// Pull to refresh on Home, the day's feed and History: the pull the app makes when it comes back (sync only) for a fresh plan; for a
+    /// stale one, that pull and then a new plan (`retryPlan`).
+    func pullToRefresh() async {
+        if planStaleShown || replanJob != nil { await retryPlan() } else { await refresh(showPlanning: true) }
+    }
+
+    /// "Try again" on a stale plan: pull, then ask the server to plan again (POST /plan, "manual", up to 120 s) only if the pull worked,
+    /// nothing is on its way (its answer had no `replanAt`: the server is planning, and that pull brings the plan) and the plan is shifted or
+    /// flagged (a fresh plan needs nothing). One at a time: a pull or a tap while one runs waits for it. A pull that failed makes no model
+    /// call (the note says offline, or that Lull could not be reached); a failed re-plan keeps the plan stale with a short note. VoiceOver
+    /// hears how it ended.
+    func retryPlan() async {
+        if let job = replanJob { await job.value; return }
+        if let ended = replanEnded, ContinuousClock.now - ended < Self.replanDebounce { return }
+        let job = Task { [weak self] in
+            guard let self else { return }
+            await self.runReplan()
+            self.replanEnded = ContinuousClock.now
+            self.replanJob = nil
+        }
+        replanJob = job
+        await job.value
+    }
+
+    private func runReplan() async {
+        let myEpoch = epoch
+        replanning = true
+        defer { replanning = false }
+        await refresh(showPlanning: true)
+        guard signedIn, epoch == myEpoch else { return }
+        if planNotRefreshed {
+            // the pull failed: no model call. Offline, the note says so (`staleNote`); else Lull could not be reached.
+            if !lastPullOffline { replanNote = Self.replanUnreachableNote }
+            announce(lastPullOffline ? Self.replanOfflineNote : Self.replanUnreachableNote)
+            return
+        }
+        // the server is already planning (#162 retries a slow model): the `replanAt` pull brings the plan
+        // the planning light stays on until it comes (the plan without `replanAt` turns it off)
+        if planOnItsWay { updating = true; announce("The new plan is on its way."); return }
+        guard let status = plan?.status, status == "shifted" || status == "flagged" else { announce("Plan refreshed."); return }
+        replanAttempts += 1
+        do {
+            let u = try await scoped { try await api.requestPlan(reason: "manual") }
+            guard epoch == myEpoch else { return }
+            apply(u)
+            replanNote = nil
+            markSynced()
+            announce("Plan refreshed.")
+        } catch {
+            guard epoch == myEpoch else { return }
+            if let e = error as? APIError, e == .unauthorized { expireSession(); return }
+            // the plan stays as it is, and stale: the model (or the connection) was too slow this time
+            replanNote = Self.replanSlowNote
+            setStale(true)
+            announce(Self.replanSlowNote)
+        }
+    }
+
+    /// A plan is on its way: a `replanAt` pull waits or runs, or this phone's write waits for its plan.
+    private var planOnItsWay: Bool { replanTask != nil || pullInFlight || planAwaited }
+
+    /// The last pull failed for want of a connection (not a server error).
+    private(set) var lastPullOffline = false
+
     private func markSynced() {
+        lastPullOffline = false
         connectionWorked()
         stopRetries()
         if planNotRefreshed { setStale(false) }
@@ -1209,6 +1301,7 @@ final class AppStore {
         updating = false
         if let e = error as? APIError, e == .unauthorized { expireSession(); return }
         offlineLine.failed(error)
+        lastPullOffline = (error as? APIError) == .offline
         setStale(true)
         onSyncFailed?(plan, events)
         scheduleRetry()
@@ -1676,7 +1769,7 @@ final class AppStore {
         try? context.delete(model: CacheBlob.self)
         try? context.save()
         events = []; plan = nil; basePlan = nil; statusLine = nil; decision = nil; question = nil; chat = []; pendingCount = 0
-        activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil
+        activeStatuses = []; planNotRefreshed = false; answered = []; updating = false; lastError = nil; replanNote = nil; lastPullOffline = false
         replanTask?.cancel(); replanTask = nil; replanPulls = 0; dismissedDoctorIDs = []; pullInFlight = false; replanStamp = .distantPast
         stopRetries()   // no retry of the signed-out account's pull, and the back-off starts again
         let hadPronoun = baby?.pronoun != nil

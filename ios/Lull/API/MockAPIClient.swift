@@ -71,6 +71,8 @@ final class MockAPIClient: APIClient {
     var planFlaggedNote: String?
     func seedReasoning(_ r: String) { reasoning = r }
     var onPlan: (() async -> Void)?
+    /// The plan the server has is a shifted one (the model did not answer), until a re-plan works.
+    func markPlanShifted() { plan.status = "shifted" }
     /// The next PUT is stored by the server, then fails with this error (the response was lost).
     var putStoredThenFail: APIError?
     /// Events pushed so far, over all pushes.

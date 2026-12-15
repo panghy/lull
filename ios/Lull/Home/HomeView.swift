@@ -363,6 +363,7 @@ struct HomeView: View {
                 .padding(.horizontal, Self.pageMargin).padding(.top, 6).padding(.bottom, Self.fade)   // the header is pinned above: the ring starts right under it
             }
             .scrollIndicators(.hidden)
+            .refreshable { await store.pullToRefresh() }
             .mask(fadeMask)
             .accessibilityIdentifier("homeScroll")
             // Pinned above the tab bar: the one thing to read or answer, the buttons, the running feed.
@@ -430,7 +431,7 @@ struct HomeView: View {
         ScrollView {
             TodayTimelineView(store: store, open: openTimeline).padding(.horizontal, 20).padding(.vertical, Self.fade)
         }
-        .scrollIndicators(.hidden).accessibilityIdentifier("feedScroll")
+        .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
     }
 
     /// "Now showing Mia" with Undo, for 5 seconds after a switch.
@@ -471,6 +472,7 @@ struct HomeView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .refreshable { await store.pullToRefresh() }
                 .accessibilityIdentifier("homeScroll")
             }
             .frame(width: side)
@@ -559,6 +561,36 @@ struct HomeView: View {
             Text(OfflineLine.text).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 .accessibilityIdentifier("offlineLine")
+        }
+        staleLine
+    }
+
+    /// A stale plan: "Plan not refreshed · Try again" in the same quiet style, Try again asking for a new plan (as pull to refresh does);
+    /// "Refreshing the plan…" while it runs; a failure's short note under it.
+    @ViewBuilder private var staleLine: some View {
+        if store.replanning {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Refreshing the plan…").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("staleLine")
+        } else if store.staleLineShown {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Plan not refreshed").foregroundStyle(Theme.textDim)
+                    Text("·").foregroundStyle(Theme.textDim).accessibilityHidden(true)
+                    Button("Try again") { Task { await store.retryPlan() } }
+                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                        .accessibilityHint("Refreshes the plan").accessibilityIdentifier("staleTryAgain")
+                }
+                if let note = store.staleNote {
+                    Text(note).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("replanNote")
+                }
+            }
+            .font(Theme.ui(13))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("staleLine")
         }
     }
 

@@ -1489,11 +1489,14 @@ final class LullUITests: XCTestCase {
         }
     }
 
+    /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
+    /// line steps aside for it.
     @MainActor func testOfflineHomeHasOneQuietLineUnderTheStatus() {
         let app = launch(extra: ["LULL_OFFLINE": "1"])
-        let line = app.staticTexts["offlineLine"]
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 8))
-        XCTAssertEqual(line.label, "Offline — your changes are saved on this phone", "VoiceOver reads it")
+        XCTAssertEqual(app.staticTexts["replanNote"].label, "You're offline. The plan refreshes once you're back.", "VoiceOver reads it")
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists, "one line, not two")
         // under the status (the mock offline has no plan, so no status card: under the ring) and above the buttons
         let status = app.descendants(matching: .any)["headline"].firstMatch
         XCTAssertGreaterThan(line.frame.minY, status.exists ? status.frame.maxY - 1 : app.descendants(matching: .any)["dayRing"].firstMatch.frame.minY)
@@ -1501,7 +1504,8 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["planStale"].exists, "no banner")
         // a change made offline is kept, and the line stays
         tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
-        XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["staleLine"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
     @MainActor func testOnlineHomeHasNoOfflineLine() {
@@ -2133,6 +2137,40 @@ final class LullUITests: XCTestCase {
     }
 
     // MARK: Settings polish
+
+    /// A stale plan: after two failed pulls in a row, "Plan not refreshed · Try again" under the status (VoiceOver: "Try again", hint
+    /// "Refreshes the plan"). Once the pulls work, Try again pulls and asks for a new plan (the server's is shifted): the first call fails
+    /// (a model timeout) and the note says so; the second works and the line goes.
+    @MainActor func testTryAgainOnAStalePlanFailsThenRefreshes() {
+        let app = launch(extra: ["LULL_STALE_PLAN": "1", "LULL_REPLAN_FAIL": "1", "LULL_REPLAN_DELAY": "1"])
+        let retry = app.buttons["staleTryAgain"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "two pulls failed: the plan is stale")
+        XCTAssertEqual(retry.label, "Try again", "Voice Control: Tap Try again")
+        retry.tap()
+        let note = app.staticTexts["replanNote"]
+        XCTAssertTrue(note.waitForExistence(timeout: 15), "the re-plan failed")
+        XCTAssertTrue(note.label.hasPrefix("Still couldn't refresh"), note.label)
+        XCTAssertTrue(app.buttons["staleTryAgain"].exists, "still stale: Try again stays")
+        sleep(3)   // past the debounce
+        app.buttons["staleTryAgain"].tap()
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while line.exists && Date() < deadline { usleep(300_000) }
+        XCTAssertFalse(line.exists, "a new plan: the line goes")
+        XCTAssertFalse(app.staticTexts["replanNote"].exists)
+    }
+
+    /// Pull to refresh on a stale plan re-plans too.
+    @MainActor func testPullToRefreshOnAStalePlanRefreshesIt() {
+        let app = launch(extra: ["LULL_STALE_PLAN": "1"])
+        XCTAssertTrue(app.buttons["staleTryAgain"].waitForExistence(timeout: 15))
+        let scroll = app.scrollViews["homeScroll"].firstMatch
+        scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).press(forDuration: 0.05, thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while line.exists && Date() < deadline { usleep(300_000) }
+        XCTAssertFalse(line.exists, "the pull re-planned: the line goes")
+    }
 
     /// The key is one row that leads to Change key and Debug; neither is on the main list.
     @MainActor func testTheKeyIsOneRowThatLeadsToChangeKeyAndDebug() {
