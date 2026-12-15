@@ -28,6 +28,8 @@ final class AppStore {
     }
     /// A message for Chat's field, started from Home ("Ask about this nap"); Chat takes it once and clears it. Not kept.
     var chatDraft: String?
+    /// What is typed in the Ask field: here, not in the page, so building the page again (folding or unfolding the phone) keeps it.
+    var chatInput = ""
     private(set) var plan: PlanDTO? { didSet { onFeedsChanged?() } }
     /// The plan or the log changed: the predicted feeds may have (the prepare-bottle alerts follow them).
     @ObservationIgnored var onFeedsChanged: (() -> Void)?
@@ -1785,7 +1787,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
-        chatBusy = false; chatStream = nil; chatSuggestion = nil
+        chatBusy = false; chatStream = nil; chatSuggestion = nil; chatInput = ""
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"

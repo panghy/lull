@@ -124,6 +124,19 @@ final class DuoLayoutUITests: XCTestCase {
         }
     }
 
+    /// The folded Duo's vertical bar takes the right edge: the feed page must not show at the right edge, and the sun stays left of the strip.
+    @MainActor func testTheNextHomePageDoesNotPeekUnderATrailingStrip() throws {
+        let window = "528x1000"
+        let app = try launch(window, extra: ["LULL_SAFE_TRAILING": "100"])
+        let w = windowFrame(app, width: 528, height: 1000)
+        XCTAssertTrue(el(app, "pageDots").waitForExistence(timeout: 10))
+        let feed = el(app, "feedScroll")
+        XCTAssertTrue(feed.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(feed.frame.minX, w.maxX - 0.5, "the feed page starts at the window's right edge (minX \(feed.frame.minX), edge \(w.maxX))")
+        let ring = el(app, "dayRing")
+        XCTAssertLessThanOrEqual(ring.frame.maxX, w.maxX - 100 + 1, "the ring is left of the strip")
+    }
+
     /// Screenshots for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
     @MainActor func testShots() throws {
         let shotDir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }

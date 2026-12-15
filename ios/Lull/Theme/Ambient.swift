@@ -231,9 +231,16 @@ enum AmbientPainter {
 
     /// Draws a scene at the loop's phase `w`, filling `size`. The design space is scaled to the size (the iPad's landscape design on a
     /// wide screen, the phone's elsewhere); the shapes keep their size in points.
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene p: AmbientScene, phase w: Double) {
-        let layout = AmbientLayout.of(size), d = layout.design
-        let sx = size.width / d.width, sy = size.height / d.height
+    /// The design space's scale for a canvas of `size` whose right `trailingInset` points are under a system strip (the folded iPhone Duo's
+    /// vertical bar): the sun, the moon, the clouds and the stars are laid out in the width left of it.
+    static func scale(size: CGSize, trailingInset: Double) -> (sx: Double, sy: Double) {
+        let d = AmbientLayout.of(size).design
+        return (max(0, size.width - max(0, trailingInset)) / d.width, size.height / d.height)
+    }
+
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene p: AmbientScene, phase w: Double, trailingInset: Double = 0) {
+        let layout = AmbientLayout.of(size)
+        let (sx, sy) = scale(size: size, trailingInset: trailingInset)
         func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
         let all = CGRect(origin: .zero, size: size)
 
@@ -369,6 +376,13 @@ struct AmbientBackdrop: View {
     @State private var transition: AmbientTransition?
     /// A change is still drawing (a still backdrop runs its clock only then).
     @State private var changing = false
+    /// The trailing safe area (the folded Duo's vertical bar), measured by an invisible view that respects it; the sky itself runs under it.
+    @State private var trailingInset = 0.0
+    /// Set when the system's vertical bar is in use (the folded Duo); only then does the sky make room for the trailing safe area.
+    @Environment(\.verticalBarInUse) private var verticalBarInUse
+    private var stripInset: Double { Self.stripInset(trailingSafeInset: trailingInset, verticalBar: verticalBarInUse) }
+    /// The width of the strip the sky keeps clear of: the trailing safe inset, but only for the vertical bar (a notch in landscape leaves the sky as it was).
+    static func stripInset(trailingSafeInset: Double, verticalBar: Bool) -> Double { verticalBar ? max(0, trailingSafeInset) : 0 }
 
     private var motion: AmbientMotion { AmbientMotion.of(reduceMotion: reduceMotion, lowPower: lowPower) }
     private var paused: Bool { scenePhase != .active || (motion == .still && !changing) }
@@ -379,9 +393,9 @@ struct AmbientBackdrop: View {
         let f: (base: AmbientScene, over: AmbientScene?, overlay: Double) = transition?.frame(at: t, motion: motion) ?? (state.scene, nil, 0)
         let w = AmbientTiming.phase(t, still: motion == .still)
         return Canvas { ctx, size in
-            AmbientPainter.draw(&ctx, size: size, scene: f.base, phase: w)
+            AmbientPainter.draw(&ctx, size: size, scene: f.base, phase: w, trailingInset: stripInset)
             if let over = f.over {
-                ctx.drawLayer { l in l.opacity = f.overlay; AmbientPainter.draw(&l, size: size, scene: over, phase: w) }
+                ctx.drawLayer { l in l.opacity = f.overlay; AmbientPainter.draw(&l, size: size, scene: over, phase: w, trailingInset: stripInset) }
             }
         }
     }
@@ -400,6 +414,8 @@ struct AmbientBackdrop: View {
     var body: some View {
         ZStack {
             sky
+            Color.clear.onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.trailing) } action: { trailingInset = $0 }
+                .allowsHitTesting(false).accessibilityHidden(true)
             if Self.probe {
                 Text("\(state.rawValue), \(motionWords)\(paused ? ", paused" : "")").font(.system(size: 1)).opacity(0.01)
                     .allowsHitTesting(false).accessibilityIdentifier("ambientBackdrop.probe")
