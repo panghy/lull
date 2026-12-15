@@ -365,6 +365,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
       claimed: false,
       clearedPendingIds: [],
       clearedPendingSince: null,
+      clearedPendingReason: null,
       previousLastCallAt: null,
     });
     expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toEqual([id1, id2]);
@@ -377,6 +378,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
       claimed: true,
       clearedPendingIds: [],
       clearedPendingSince: null,
+      clearedPendingReason: null,
       previousLastCallAt: new Date(utc("11:00")),
     });
     expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toEqual([id1, id2]);
@@ -389,6 +391,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
       claimed: true,
       clearedPendingIds: [id1, id2],
       clearedPendingSince: t1,
+      clearedPendingReason: null,
       previousLastCallAt: new Date(Date.parse(utc("11:00")) + 9_000),
     });
     const [after] = await ctx.db.select().from(plannerState);

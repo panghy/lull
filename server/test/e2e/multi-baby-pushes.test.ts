@@ -74,6 +74,10 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
 
   it("keeps single-baby titles unchanged, prefixes 2+-baby alert titles with baby name + babyId, uses distinct collapse ids, and no-ops deleted-baby QStash jobs", async () => {
     const { familyId, miloId, phoneA } = await twoPhonesReady();
+    await request("PATCH", `/api/babies/${miloId}`, {
+      token: phoneA.token,
+      body: { dreamFeed: "open" },
+    });
     ctx.setNow(utc("12:00"));
 
     // 1) Single-baby family: alert title keeps single-baby copy, payload includes babyId,
@@ -124,10 +128,6 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     nudges.apns.pushes.length = 0;
 
     // Schedule dream_feed (no replanFirst) for both Milo and Mia at 21:00, and must_put_down for Mia at 15:00.
-    await request("PATCH", `/api/babies/${miloId}`, {
-      token: phoneA.token,
-      body: { dreamFeed: "open" },
-    });
     await savePlanFor(familyId, miloId, [
       { id: "df-milo", kind: "dream_feed", likely: at("21:00") },
     ]);

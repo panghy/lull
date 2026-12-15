@@ -16,7 +16,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
 | `GET /api/babies` | Lists the family's babies, oldest first (`createdAt`, then `id`), plus `maxBabies` (`4`). |
 | `POST /api/babies` | Adds a baby to the family (idempotent on optional client `id`; up to 4 atomically, `409 baby_limit`). `201` (or `200` on retry). |
-| `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date, feeding types and `dreamFeed` preference (`404 baby_not_found`). |
+| `PATCH /api/babies/:id` | Sets a baby's name, pronoun, birth date, due date, feeding types and `dreamFeed` preference (`404 baby_not_found`). Changing `dreamFeed` (`"open"` ↔ `"off"`/`null`) schedules a re-plan and returns `replanAt`. |
 | `DELETE /api/babies/:id` | Hard-deletes a baby and cascades their data (keeps `llm_call` rows; idempotent `204`; refuses the last baby with `409 last_baby`). `204`. |
 | `GET /api/baby` | Returns `{ baby }` for `X-Lull-Baby` (or the family's oldest baby without the header). |
 | `PATCH /api/baby` | Alias for `PATCH /api/babies/:id` targeting `X-Lull-Baby` (or the family's oldest baby at 1 baby; `409 app_update_required` without the header at 2+ babies). |
@@ -149,10 +149,15 @@ questions, chat thread and nudges.
   `200 { "baby": … }` with the stored baby unchanged without creating a duplicate (a foreign
   `id` returns `409 id_in_use`). The 4-baby cap (`409 baby_limit`, `"A family can have up to 4 babies."`) is enforced atomically under
   a family row lock; deleting a baby frees a slot.
-- `PATCH /api/babies/:id` takes at least one of the profile fields and returns `{ "baby": … }`
+- `PATCH /api/babies/:id` takes at least one of the profile fields and returns `{ "baby": …, "replanAt"?: … }`
   (`404 baby_not_found` if unknown or in another family). A field that is not sent stays as it
-  is. `GET /api/baby` returns `{ "baby": … }` and `PATCH /api/baby` updates the baby named by
-  `X-Lull-Baby` (or the oldest baby while the family has 1 baby).
+  is. When `dreamFeed` changes effectively (`"open"` ↔ `"off"`/`null`) on a baby that already
+  has a plan, turning it off drops any `dream_feed` rows from the current plan immediately, and
+  either direction marks a profile re-plan pending (`"profile: dream feed on"` / `"profile: dream feed off"`),
+  respecting the 20 s debounce, lease, route deadline, and automatic retry rules, returning
+  `replanAt` so the app shows the planning light. `GET /api/baby` returns `{ "baby": … }` and
+  `PATCH /api/baby` updates the baby named by `X-Lull-Baby` (or the oldest baby while the family
+  has 1 baby) with the same `dreamFeed` re-plan behavior.
 - `DELETE /api/babies/:id` answers `204` and cannot be undone: it cancels any pending QStash
   nudges for that baby and deletes the baby row, cascading its `event`, `profile_fact`, `plan`,
   `planner_state`, `question`, `chat_message` and `nudge` rows. `llm_call` rows are **kept**

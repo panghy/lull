@@ -33,6 +33,8 @@ export interface ClaimResult {
   clearedPendingIds: string[];
   /** The `pending_since` cleared by this claim (`null` when not claimed or `keepPending`). */
   clearedPendingSince: Date | null;
+  /** The `pending_reason` cleared by this claim (`null` when not claimed or `keepPending`). */
+  clearedPendingReason: string | null;
   /** The `last_call_at` before this claim (`null` when not claimed or no prior call). */
   previousLastCallAt: Date | null;
 }
@@ -73,6 +75,7 @@ export async function claimCall(
         claimed: false,
         clearedPendingIds: [],
         clearedPendingSince: null,
+        clearedPendingReason: null,
         previousLastCallAt: null,
       };
     }
@@ -80,6 +83,7 @@ export async function claimCall(
       .select({
         pendingEventIds: plannerState.pendingEventIds,
         pendingSince: plannerState.pendingSince,
+        pendingReason: plannerState.pendingReason,
         lastCallAt: plannerState.lastCallAt,
       })
       .from(plannerState)
@@ -95,7 +99,7 @@ export async function claimCall(
           leaseUntil,
           ...(options.keepPending
             ? {}
-            : { pendingSince: null, pendingEventIds: [], retryAfter: null }),
+            : { pendingSince: null, pendingEventIds: [], pendingReason: null, retryAfter: null }),
           ...(options.resetRetry ? { planRetryCount: 0, retryAfter: null } : {}),
         },
         setWhere: force ? free : and(free, outsideWindow),
@@ -106,6 +110,7 @@ export async function claimCall(
         claimed: false,
         clearedPendingIds: [],
         clearedPendingSince: null,
+        clearedPendingReason: null,
         previousLastCallAt: null,
       };
     }
@@ -113,6 +118,7 @@ export async function claimCall(
       claimed: true,
       clearedPendingIds: options.keepPending ? [] : (before?.pendingEventIds ?? []),
       clearedPendingSince: options.keepPending ? null : (before?.pendingSince ?? null),
+      clearedPendingReason: options.keepPending ? null : (before?.pendingReason ?? null),
       previousLastCallAt: before?.lastCallAt ?? null,
     };
   });
@@ -123,16 +129,18 @@ export async function releaseCall(db: Db | Tx, babyId: string): Promise<void> {
 }
 
 /**
- * Notes that events arrived which no call has seen. Returns when the call that will see them
- * may start: the end of the debounce window, or the end of the running call if that is later.
- * Returns `null` (no-op) when the baby has been deleted.
+ * Notes that events or a profile change arrived which no call has seen. Returns when the call
+ * that will see them may start: the end of the debounce window, or the end of the running call
+ * if that is later. Returns `null` (no-op) when the baby has been deleted.
  */
 export async function markPending(
   db: Db,
   babyId: string,
   eventIds: string[],
   now: Date,
+  options: { reason?: string | null } = {},
 ): Promise<Date | null> {
+  const reason = options.reason ?? null;
   return db.transaction(async (tx) => {
     const [exists] = await tx
       .select({ id: baby.id })
@@ -142,12 +150,13 @@ export async function markPending(
     if (!exists) return null;
     const [row] = await tx
       .insert(plannerState)
-      .values({ babyId, pendingSince: now, pendingEventIds: eventIds })
+      .values({ babyId, pendingSince: now, pendingEventIds: eventIds, pendingReason: reason })
       .onConflictDoUpdate({
         target: plannerState.babyId,
         set: {
           pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
           pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+          ...(reason !== null ? { pendingReason: reason } : {}),
           planRetryCount: 0,
           retryAfter: null,
         },
@@ -163,6 +172,7 @@ export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
     .set({
       pendingSince: null,
       pendingEventIds: [],
+      pendingReason: null,
       pendingFailures: 0,
       planRetryCount: 0,
       retryAfter: null,
@@ -171,9 +181,9 @@ export async function clearPending(db: Db | Tx, babyId: string): Promise<void> {
 }
 
 /**
- * Drops `eventIds` from `planner_state.pending_event_ids`. When nothing remains pending,
- * clears `pending_since` and `pending_failures` as well. Returns the ids that were actually
- * removed.
+ * Drops `eventIds` from `planner_state.pending_event_ids`. When nothing remains pending
+ * (and no non-event `pending_reason` is waiting), clears `pending_since` and `pending_failures`
+ * as well. Returns the ids that were actually removed.
  */
 export async function removePending(
   db: Db,
@@ -195,10 +205,11 @@ export async function removePending(
     await tx
       .update(plannerState)
       .set(
-        remaining.length === 0
+        remaining.length === 0 && !row.pendingReason
           ? {
               pendingSince: null,
               pendingEventIds: [],
+              pendingReason: null,
               pendingFailures: 0,
               planRetryCount: 0,
               retryAfter: null,
@@ -229,7 +240,9 @@ export async function recordPendingFailure(
   eventIds: string[],
   now: Date,
   maxRetries: number,
+  options: { reason?: string | null } = {},
 ): Promise<Date | undefined> {
+  const reason = options.reason ?? null;
   return db.transaction(async (tx) => {
     const [exists] = await tx
       .select({ id: baby.id })
@@ -248,6 +261,7 @@ export async function recordPendingFailure(
         babyId,
         pendingSince: now,
         pendingEventIds: eventIds,
+        pendingReason: reason,
         pendingFailures: failures + 1,
       })
       .onConflictDoUpdate({
@@ -255,6 +269,7 @@ export async function recordPendingFailure(
         set: {
           pendingSince: sql`coalesce(${plannerState.pendingSince}, excluded.pending_since)`,
           pendingEventIds: sql`${plannerState.pendingEventIds} || excluded.pending_event_ids`,
+          pendingReason: sql`coalesce(${plannerState.pendingReason}, excluded.pending_reason)`,
           pendingFailures: sql`${plannerState.pendingFailures} + 1`,
         },
       })
@@ -280,6 +295,7 @@ export async function clearPendingIfRetry(db: Db | Tx, babyId: string): Promise<
     .set({
       pendingSince: null,
       pendingEventIds: [],
+      pendingReason: null,
       pendingFailures: 0,
       planRetryCount: 0,
       retryAfter: null,
@@ -298,7 +314,9 @@ export async function recordPlanRetry(
   babyId: string,
   eventIds: string[],
   now: Date,
+  options: { reason?: string | null } = {},
 ): Promise<Date | undefined> {
+  const reason = options.reason ?? null;
   return db.transaction(async (tx) => {
     const [exists] = await tx
       .select({ id: baby.id })
@@ -312,13 +330,19 @@ export async function recordPlanRetry(
       .where(eq(plannerState.babyId, babyId))
       .for("no key update");
     const mergedIds = [...new Set([...(before?.pendingEventIds ?? []), ...eventIds])];
-    // If a new event arrived while this turn was running (`pendingSince != null` with no
-    // `retryAfter`), keep it on the normal debounce schedule (no retry backoff) and include
-    // the failed turn's event ids alongside it.
+    const mergedReason = before?.pendingReason ?? reason;
+    // If a new event or profile change arrived while this turn was running (`pendingSince != null`
+    // with no `retryAfter`), keep it on the normal debounce schedule (no retry backoff) and
+    // include the failed turn's event ids/reason alongside it.
     if (before?.pendingSince && !before.retryAfter) {
       const [row] = await tx
         .update(plannerState)
-        .set({ pendingEventIds: mergedIds, planRetryCount: 0, retryAfter: null })
+        .set({
+          pendingEventIds: mergedIds,
+          pendingReason: mergedReason,
+          planRetryCount: 0,
+          retryAfter: null,
+        })
         .where(eq(plannerState.babyId, babyId))
         .returning();
       return replanDueAt(row!, now) ?? now;
@@ -335,6 +359,7 @@ export async function recordPlanRetry(
         babyId,
         pendingSince: now,
         pendingEventIds: mergedIds,
+        pendingReason: mergedReason,
         planRetryCount: count + 1,
         retryAfter,
       })
@@ -343,6 +368,7 @@ export async function recordPlanRetry(
         set: {
           pendingSince: before?.pendingSince ?? now,
           pendingEventIds: mergedIds,
+          pendingReason: mergedReason,
           planRetryCount: count + 1,
           retryAfter,
         },

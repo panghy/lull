@@ -120,6 +120,13 @@
       "when": 1797314921923,
       "tag": "0016_llm_call_cache_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797321264238,
+      "tag": "0017_planner_pending_reason",
+      "breakpoints": true
     }
   ]
 }

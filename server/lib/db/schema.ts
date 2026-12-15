@@ -470,9 +470,11 @@ export const plannerState = pgTable("planner_state", {
   lastCallAt: timestamptz("last_call_at"),
   /** A planner call is running until this time. Guards against two calls at once. */
   leaseUntil: timestamptz("lease_until"),
-  /** Set when events arrived that no call has seen yet. */
+  /** Set when events or profile changes arrived that no call has seen yet. */
   pendingSince: timestamptz("pending_since"),
   pendingEventIds: jsonb("pending_event_ids").$type<string[]>().notNull().default([]),
+  /** Optional trigger note for a pending non-event re-plan (e.g. "profile: dream feed on"). */
+  pendingReason: text("pending_reason"),
   /** Consecutive post-claim prepare failures for the current pending batch; reset on success. */
   pendingFailures: integer("pending_failures").notNull().default(0),
   /** Consecutive transient plan-turn failures for the current pending batch; reset on success or new event. */
