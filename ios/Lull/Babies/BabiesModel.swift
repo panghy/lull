@@ -57,7 +57,8 @@ enum BabyLook {
 
 /// The Babies section of Settings: who is listed, in which order, and whether another can be added.
 enum BabiesModel {
-    static let maxBabies = 8
+    /// The limit when the server does not say (an older server, which allowed 8).
+    static let defaultLimit = 8
 
     /// The baby on screen first, then the others, the most recently shown first (never shown: oldest first).
     static func rows(_ store: AppStore) -> [BabyDTO] {
@@ -74,11 +75,14 @@ enum BabiesModel {
         return current + others
     }
 
-    static func canAdd(_ store: AppStore) -> Bool { store.babies.count < maxBabies }
+    /// How many babies the family may have: the server's `maxBabies` (4 today), else 8.
+    static func limit(_ store: AppStore) -> Int { store.maxBabies ?? defaultLimit }
+    static func canAdd(_ store: AppStore) -> Bool { store.babies.count < limit(store) }
 
-    static let limitMessage = "You have \(maxBabies) babies, the most Lull allows. Remove one to add another."
+    /// Under a disabled Add baby, and for the server's 409 `baby_limit`.
+    static func limitMessage(_ store: AppStore) -> String { "Up to \(limit(store)) babies." }
     /// Only the limit has something to say.
-    static func footnote(_ store: AppStore) -> String? { canAdd(store) ? nil : limitMessage }
+    static func footnote(_ store: AppStore) -> String? { canAdd(store) ? nil : limitMessage(store) }
 
     /// "6 months · he/him"
     static func subtitle(_ b: BabyDTO, now: Date, calendar: Calendar) -> String {

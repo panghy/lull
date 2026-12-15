@@ -162,6 +162,8 @@ final class AppStore {
     private(set) var currentBabyID: String?
     /// Every baby in the family, oldest first, as `GET /api/babies` last said.
     private(set) var babies: [BabyDTO] = []
+    /// How many babies the family may have, as the server last said (nil: it never did; `BabiesModel.limit` falls back to 4).
+    private(set) var maxBabies: Int?
     /// A short notice after the baby on screen was removed on another phone. Cleared by the view.
     var babyNotice: String?
     /// Called when the baby on screen changes (a switch, a removal): alerts and buttons follow.
@@ -209,9 +211,18 @@ final class AppStore {
     func refreshBabies(force: Bool = true) async {
         if !force, let t = babiesFetchedAt, now.timeIntervalSince(t) < Self.babiesMaxAge { return }
         let myEpoch = sessionEpoch
-        guard signedIn, let list = try? await api.babies(), sessionEpoch == myEpoch else { return }
+        guard signedIn, let answer = try? await api.babies(), sessionEpoch == myEpoch else { return }
+        let list = answer.babies
+        setMaxBabies(answer.maxBabies)
         babiesFetchedAt = now
         applyBabies(list)
+    }
+
+    /// The server's limit as the list says it, kept on the phone for the next launch; none (an older server) falls back to 8.
+    private func setMaxBabies(_ n: Int?) {
+        let n = n.flatMap { $0 > 0 ? $0 : nil }
+        guard n != maxBabies else { return }
+        maxBabies = n; saveBlob("maxBabies", n)
     }
 
     func applyBabies(_ list: [BabyDTO]) {
@@ -370,7 +381,7 @@ final class AppStore {
     private func babyNotFound(_ id: String?) async {
         let gone = id ?? currentBabyID
         let name = babies.first { $0.id == gone }?.name ?? (gone == currentBabyID ? baby?.name : nil)
-        if let list = try? await api.babies() { applyBabies(list) }
+        if let answer = try? await api.babies() { setMaxBabies(answer.maxBabies); applyBabies(answer.babies) }
         if let gone, babies.contains(where: { $0.id == gone }) == false { forgetBaby(gone, name: name) }
     }
 
@@ -446,6 +457,7 @@ final class AppStore {
         onboardingBackfillDone = blob("onboardingBackfillDone", Bool.self) ?? false
         notificationPromptDone = blob("notificationPromptDone", Bool.self) ?? false
         babies = blob("babies", [BabyDTO].self) ?? []
+        maxBabies = blob("maxBabies", Int.self)
         recentBabies = blob("recentBabies", [String].self) ?? []
         currentBabyID = blob("currentBaby", String.self)
         // A cache from before there were several babies: it is its baby's.
@@ -1770,7 +1782,7 @@ final class AppStore {
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"
-        currentBabyID = nil; babies = []; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
+        currentBabyID = nil; babies = []; maxBabies = nil; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast
         try? context.delete(model: CachedEvent.self)

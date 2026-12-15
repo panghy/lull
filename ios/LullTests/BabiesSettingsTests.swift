@@ -108,15 +108,68 @@ import SwiftData
         XCTAssertEqual(BabiesModel.rows(store).map(\.name), ["Mia", "Ava", "Theo"])
     }
 
-    func testAddBabyIsOffAtEight() async throws {
+    /// The server says 4: Add baby is off at 4, with a short note.
+    func testAddBabyIsOffAtTheServersFour() async throws {
         let (store, mock) = try await make()
+        await store.refreshBabies()
+        XCTAssertEqual(store.maxBabies, 4)
         XCTAssertTrue(BabiesModel.canAdd(store))
         XCTAssertNil(BabiesModel.footnote(store), "no footer until the limit is reached")
-        for i in 3...8 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        for i in 3...4 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
         await store.refreshBabies()
-        XCTAssertEqual(store.babies.count, 8)
+        XCTAssertEqual(store.babies.count, 4)
         XCTAssertFalse(BabiesModel.canAdd(store))
-        XCTAssertEqual(BabiesModel.footnote(store), "You have 8 babies, the most Lull allows. Remove one to add another.")
+        XCTAssertEqual(BabiesModel.footnote(store), "Up to 4 babies.")
+    }
+
+    /// An older server sends no limit: 8, as it allowed.
+    func testAnOlderServerAllowsEight() async throws {
+        let (store, mock) = try await make()
+        mock.serverMaxBabies = nil
+        for i in 3...4 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        await store.refreshBabies()
+        XCTAssertNil(store.maxBabies, "this server does not send a limit")
+        XCTAssertEqual(BabiesModel.limit(store), 8)
+        XCTAssertTrue(BabiesModel.canAdd(store), "4 of 8")
+        for i in 5...8 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        await store.refreshBabies()
+        XCTAssertFalse(BabiesModel.canAdd(store))
+        XCTAssertEqual(BabiesModel.footnote(store), "Up to 8 babies.")
+    }
+
+    /// The server's `maxBabies` wins, and is kept for the next launch.
+    func testTheServersLimitWins() async throws {
+        let (store, mock) = try await make()
+        mock.serverMaxBabies = 6
+        for i in 3...4 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        await store.refreshBabies()
+        XCTAssertEqual(store.maxBabies, 6)
+        XCTAssertTrue(BabiesModel.canAdd(store), "4 of 6")
+        for i in 5...6 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        await store.refreshBabies()
+        XCTAssertFalse(BabiesModel.canAdd(store))
+        XCTAssertEqual(BabiesModel.footnote(store), "Up to 6 babies.")
+        XCTAssertEqual(store.blob("maxBabies", Int.self), 6, "kept on the phone")
+    }
+
+    func testTheBabyListDecodesWithAndWithoutALimit() throws {
+        let baby = #"{"id":"b1","name":"Theo","feedingTypes":[],"colorIndex":0}"#
+        let with = try LullJSON.decoder.decode(BabyList.self, from: Data(#"{"babies":[\#(baby)],"maxBabies":4}"#.utf8))
+        XCTAssertEqual(with.babies.count, 1); XCTAssertEqual(with.maxBabies, 4)
+        let without = try LullJSON.decoder.decode(BabyList.self, from: Data(#"{"babies":[\#(baby)]}"#.utf8))
+        XCTAssertNil(without.maxBabies)
+    }
+
+    /// A 409 baby_limit (another phone added one meanwhile): the same short note, and the list is pulled again.
+    func testTheServersRefusalSaysTheSame() async throws {
+        let (store, mock) = try await make()
+        for i in 3...4 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
+        let m = addModel(store, mock)
+        fill(m)
+        let ok = await m.saveBaby()
+        XCTAssertFalse(ok)
+        XCTAssertEqual(m.error, "Up to 4 babies.")
+        XCTAssertEqual(store.babies.count, 4, "the list is pulled again")
     }
 
     // MARK: The card
@@ -379,13 +432,15 @@ import SwiftData
         XCTAssertNotEqual(next.addedBaby?.id, again.addedBaby?.id)
     }
 
-    func testAtEightTheServersRefusalIsSaidPlainly() async throws {
+    /// An older server (no limit sent) refuses the ninth: the same short note, with its 8.
+    func testAnOlderServersRefusalAtEightIsSaidPlainly() async throws {
         let (store, mock) = try await make()
+        mock.serverMaxBabies = nil
         for i in 3...8 { mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-00000000000\(i)", name: "B\(i)", birthDate: nil, dueDate: nil, feedingTypes: [])) }
         let m = addModel(store, mock)
         fill(m)
         let ok = await m.saveBaby()
         XCTAssertFalse(ok)
-        XCTAssertEqual(m.error, "You have 8 babies, the most Lull allows. Remove one to add another.")
+        XCTAssertEqual(m.error, "Up to 8 babies.")
     }
 }

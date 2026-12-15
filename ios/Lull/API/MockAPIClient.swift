@@ -1090,15 +1090,18 @@ final class MockAPIClient: APIClient {
         if activeID == id { activeID = nil; stored = [:]; revision = 0; chat = []; plan = PlanDTO(rows: []) }
     }
 
-    func babies() async throws -> [BabyDTO] {
+    /// The limit the server sends with the list (4, as the server does; nil: an older server, which says nothing and refuses past 8).
+    var serverMaxBabies: Int? = 4
+    func babies() async throws -> BabyList {
         try gate("babies")
-        return allBabies
+        return BabyList(babies: allBabies, maxBabies: serverMaxBabies)
     }
 
     func createBaby(_ n: NewBaby) async throws -> BabyDTO {
         try gate("createBaby")
         if let b = allBabies.first(where: { $0.id == n.id }) { return b }   // a retry: the stored baby
-        guard allBabies.count < 8 else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most 8 babies."}}"#) }
+        let limit = serverMaxBabies ?? BabiesModel.defaultLimit
+        guard allBabies.count < limit else { throw APIError.server(409, #"{"error":{"code":"baby_limit","message":"A family can have at most \#(limit) babies."}}"#) }
         let b = BabyDTO(id: n.id, name: n.name, birthDate: n.birthDate, dueDate: n.dueDate, feedingTypes: n.feedingTypes, pronoun: n.pronoun.rawValue,
                         colorIndex: freeColorIndex, dreamFeed: n.dreamFeed)
         otherBabies.append(b)
