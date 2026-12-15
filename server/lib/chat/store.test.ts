@@ -82,9 +82,16 @@ describe("the stored thread as model messages", () => {
       chatRow("question", { text: "Hungry?", questionId: "q" }),
     ];
 
-    expect(historyMessages(rows, "America/New_York")).toEqual([
+    // Single-turn thread: newest turn replays in full (trigger + plain reply).
+    expect(historyMessages(rows.slice(0, 2), "America/New_York")).toEqual([
       { role: "user", content: "[15:00] Cue at 15:00: grumpy." },
       { role: "assistant", content: "Noted." },
+    ]);
+
+    // With a newer turn after it (FULL_TURNS = 1), the older trigger turn becomes a compact
+    // record and the newest turn skips lines the server wrote.
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      { role: "user", content: '[15:00] Cue at 15:00: grumpy.\nLull then: said: "Noted."' },
       { role: "user", content: "Parent (15:05): fever 38.5" },
     ]);
   });
@@ -100,7 +107,8 @@ describe("the stored thread as model messages", () => {
 
     const messages = historyMessages(rows, "UTC");
 
-    // 37 records of one message each, then 3 turns of two messages.
+    // 39 records of one message each, then 1 full turn of two messages.
+    expect(FULL_TURNS).toBe(1);
     expect(messages).toHaveLength(VERBATIM_TURNS - FULL_TURNS + FULL_TURNS * 2);
     expect(messages[0]).toEqual({
       role: "user",
@@ -109,6 +117,158 @@ describe("the stored thread as model messages", () => {
     expect(messages.slice(-2)).toEqual([
       { role: "user", content: "Parent (15:00): message 45" },
       { role: "assistant", content: "answer 45" },
+    ]);
+  });
+
+  it("keeps the newest parent-initiated chat turn in full even after later trigger turns", () => {
+    const longAnswer =
+      "Step 1: pause two minutes and listen. Step 2: place a steady hand on his chest. " +
+      "Step 3: pick up only if crying escalates, calm until drowsy, and put back down awake. " +
+      "Step 4: if he settles within ten minutes, leave the room quietly and avoid turning on bright lights. " +
+      "Step 5: if he is still awake after twenty minutes, take a short break in dim light and try once more.";
+    expect(longAnswer.length).toBeGreaterThan(300);
+
+    const rows = [
+      // Older parent chat turn — should become a compact record.
+      chatRow("parent", { text: "How were naps yesterday?" }, "2026-12-08T18:00:00Z"),
+      chatRow("model_text", { text: "Three short naps." }),
+      // Newest parent chat turn — must stay in full (tool call, tool result, and full answer).
+      chatRow("parent", { text: "Walk me through the bedtime ladder." }, "2026-12-08T19:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("g1", "get_events", { hours: 24 })],
+        },
+      }),
+      chatRow("tool_result", {
+        toolCallId: "g1",
+        name: "get_events",
+        content: '{"events":[{"type":"sleep","durationMin":45}]}',
+      }),
+      chatRow("model_text", { text: longAnswer }),
+      // Intermediate trigger turn — should become a compact record.
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T19:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p1", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p1", name: "update_plan", content: '{"saved":true}' }),
+      // Newest trigger turn — kept in full (FULL_TURNS = 1).
+      chatRow("trigger", { text: "Logged diaper wet." }, "2026-12-08T20:00:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("p2", "update_plan", { rows: [] })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "p2", name: "update_plan", content: '{"saved":true}' }),
+    ];
+
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      {
+        role: "user",
+        content: 'Parent (13:00): How were naps yesterday?\nLull then: said: "Three short naps."',
+      },
+      { role: "user", content: "Parent (14:00): Walk me through the bedtime ladder." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call("g1", "get_events", { hours: 24 })],
+      },
+      {
+        role: "tool",
+        tool_call_id: "g1",
+        content: '{"events":[{"type":"sleep","durationMin":45}]}',
+      },
+      { role: "assistant", content: longAnswer },
+      {
+        role: "user",
+        content: "[14:30] Logged bottle 120 ml.\nLull then: update_plan ()",
+      },
+      { role: "user", content: "[15:00] Logged diaper wet." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call("p2", "update_plan", { rows: [] })],
+      },
+      { role: "tool", tool_call_id: "p2", content: '{"saved":true}' },
+    ]);
+  });
+
+  it("also keeps a server-check retry belonging to the newest parent chat turn in full", () => {
+    const longRewrittenAnswer =
+      "After checking the schedule, here is the full evening plan in plain words: ".repeat(6);
+    expect(longRewrittenAnswer.length).toBeGreaterThan(300);
+
+    const rows = [
+      chatRow("parent", { text: "Explain the evening plan." }, "2026-12-08T19:00:00Z"),
+      chatRow(
+        "trigger",
+        { text: "Server check: rewrite without internal id.", check: true },
+        "2026-12-08T19:00:05Z",
+      ),
+      chatRow("model_text", { text: longRewrittenAnswer }),
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T20:00:00Z"),
+      chatRow("model_text", { text: "Plan updated." }),
+    ];
+
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      { role: "user", content: "Parent (14:00): Explain the evening plan." },
+      { role: "user", content: "[14:00] Server check: rewrite without internal id." },
+      { role: "assistant", content: longRewrittenAnswer },
+      { role: "user", content: "[15:00] Logged bottle 120 ml." },
+      { role: "assistant", content: "Plan updated." },
+    ]);
+  });
+
+  it("ignores bare or server-only parent rows when picking the newest replied parent chat turn", () => {
+    const longAnswer =
+      "Step 1: keep the room dark and cool. Step 2: offer a steady shush for two minutes. " +
+      "Step 3: pick up only if crying builds, hold until calm, then lay him down awake. " +
+      "Step 4: once he settles, step out quietly without turning on a light. " +
+      "Step 5: if he is still awake after twenty minutes, take a short quiet break.";
+    expect(longAnswer.length).toBeGreaterThan(300);
+
+    const rows = [
+      // Replied parent chat turn — must stay in full even after a bare parent row and trigger.
+      chatRow("parent", { text: "Walk me through bedtime soothing." }, "2026-12-08T18:30:00Z"),
+      chatRow("tool_call", {
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: [call("g1", "get_events", { hours: 12 })],
+        },
+      }),
+      chatRow("tool_result", { toolCallId: "g1", name: "get_events", content: '{"events":[]}' }),
+      chatRow("model_text", { text: longAnswer }),
+      // Bare parent row from a partly answered question set — no reply, does not count.
+      chatRow("parent", { text: "Answered: Teething? Yes" }, "2026-12-08T19:00:00Z"),
+      // Server-only safety line (byServer: true) — also has no model reply, does not count.
+      chatRow("parent", { text: "Answered: Fever? 39.0" }, "2026-12-08T19:05:00Z"),
+      chatRow("model_text", { text: "Call your doctor.", safety: "doctor", byServer: true }),
+      // Newest trigger turn — kept in full (FULL_TURNS = 1).
+      chatRow("trigger", { text: "Logged bottle 120 ml." }, "2026-12-08T19:30:00Z"),
+      chatRow("model_text", { text: "Plan updated." }),
+    ];
+
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      { role: "user", content: "Parent (13:30): Walk me through bedtime soothing." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call("g1", "get_events", { hours: 12 })],
+      },
+      { role: "tool", tool_call_id: "g1", content: '{"events":[]}' },
+      { role: "assistant", content: longAnswer },
+      { role: "user", content: "Parent (14:00): Answered: Teething? Yes" },
+      { role: "user", content: "Parent (14:05): Answered: Fever? 39.0" },
+      { role: "user", content: "[14:30] Logged bottle 120 ml." },
+      { role: "assistant", content: "Plan updated." },
     ]);
   });
 
@@ -187,20 +347,20 @@ describe("the stored thread as model messages", () => {
     ]);
   });
 
-  it("groups rows into turns that start at a parent or trigger row", () => {
+  it("groups rows into turns that start at a parent or non-check trigger row", () => {
     const rows = [
       chatRow("model_text", { text: "orphan" }),
       chatRow("trigger", { text: "a" }),
       chatRow("tool_call", { message: { role: "assistant", content: null } }),
       chatRow("parent", { text: "b" }),
       chatRow("trigger", { text: "check", check: true }),
+      chatRow("model_text", { text: "retried answer" }),
     ];
 
     expect(splitTurns(rows).map((group) => group.map((row) => row.kind))).toEqual([
       ["model_text"],
       ["trigger", "tool_call"],
-      ["parent"],
-      ["trigger"],
+      ["parent", "trigger", "model_text"],
     ]);
     expect(splitTurns([])).toEqual([]);
   });

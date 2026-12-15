@@ -408,6 +408,103 @@ describe("chat", () => {
     const thread = await request("GET", "/api/chat", { token });
     expect(thread.body.filter((m: any) => m.kind === "parent")).toHaveLength(turns + 1);
   }, 60_000);
+
+  it("runs compaction at the lowest supported reasoning effort (none when optional, low when mandatory)", async () => {
+    const { compactIfNeeded } = await import("@/lib/chat/compact");
+    const { chatMessage } = await import("@/lib/db/schema");
+    const seedTurns = async (babyId: string) => {
+      const rows = [];
+      for (let i = 0; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
+        const atTime = new Date(Date.parse(utc("08:00")) + i * 60_000);
+        rows.push(
+          {
+            babyId,
+            kind: "parent" as const,
+            visible: true,
+            content: { text: `msg ${i}` },
+            createdAt: atTime,
+          },
+          {
+            babyId,
+            kind: "model_text" as const,
+            visible: true,
+            content: { text: `reply ${i}` },
+            createdAt: atTime,
+          },
+        );
+      }
+      await ctx.db.insert(chatMessage).values(rows);
+    };
+
+    // 1) Optional-reasoning model (reasoningMandatory = false) even when family uses "high":
+    //    compaction sends reasoning: { effort: "none" } and logs reasoning = "off".
+    const optionalSession = await ctx.signInReady({ sub: "compact-optional" });
+    await request("PATCH", "/api/settings", {
+      token: optionalSession.token,
+      body: { model: "anthropic/claude-sonnet-5.5", reasoning: "high" },
+    });
+    await seedTurns(optionalSession.baby.id);
+    ctx.openrouter.script(say("Compact summary (optional reasoning)."));
+    expect(await compactIfNeeded(optionalSession.family.id, optionalSession.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.reasoning).toEqual({ effort: "none" });
+    const optionalCalls = await request("GET", "/api/debug/calls", { token: optionalSession.token });
+    expect(optionalCalls.body[0]).toMatchObject({ purpose: "compact", reasoning: "off" });
+
+    // 2) Mandatory-reasoning model (reasoningMandatory = true) with family reasoning "high":
+    //    compaction sends reasoning: { effort: "low" } and logs reasoning = "low".
+    const mandatorySession = await ctx.signInReady({ sub: "compact-mandatory" });
+    await request("GET", "/api/models", { token: mandatorySession.token });
+    await request("PATCH", "/api/settings", {
+      token: mandatorySession.token,
+      body: { model: "test/must-reason", reasoning: "high" },
+    });
+    await seedTurns(mandatorySession.baby.id);
+    ctx.openrouter.script(say("Compact summary (mandatory reasoning)."));
+    expect(await compactIfNeeded(mandatorySession.family.id, mandatorySession.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.reasoning).toEqual({ effort: "low" });
+    const mandatoryCalls = await request("GET", "/api/debug/calls", {
+      token: mandatorySession.token,
+    });
+    expect(mandatoryCalls.body[0]).toMatchObject({ purpose: "compact", reasoning: "low" });
+  });
+
+  it("keeps the newest parent chat answer and tool results in full after a re-plan trigger turn", async () => {
+    const session = await ctx.signInReady();
+    const token = session.token;
+    ctx.setNow(utc("11:00"));
+    const longAnswer =
+      "Step 1: dim the lights and pause two minutes. Step 2: rest a calm hand on his chest. " +
+      "Step 3: pick up only if crying escalates, soothe until drowsy, then set him back down awake. " +
+      "Step 4: once breathing slows, step back quietly without restarting the routine. " +
+      "Step 5: if he is still wide awake after twenty minutes, take a short reset in low light.";
+    expect(longAnswer.length).toBeGreaterThan(300);
+
+    // 1. Parent asks a chat question; Lull reads events and gives a long (>300-char) answer.
+    ctx.openrouter.script(calls(tool("get_events", { hours: 24 })), say(longAnswer));
+    const first = await chat(token, "Walk me through the bedtime steps.");
+    expect(first.status).toBe(200);
+
+    // 2. A cue event triggers a re-plan turn (the newest turn is now a trigger turn).
+    await ctx.advance(5 * 60_000);
+    ctx.openrouter.script(calls(plan(NAP, "Midday nap around 12:45."), reply("Plan updated.")));
+    await push(token, [event("cue", at("11:05"), { kind: "yawning" })]);
+
+    // 3. Parent follows up; the model request still sees the full chat answer and tool results.
+    await ctx.advance(5 * 60_000);
+    ctx.openrouter.script(say("Step 3 means picking up only when crying climbs."));
+    const followup = await chat(token, "What did you mean by step 3?");
+    expect(followup.status).toBe(200);
+
+    const messages = ctx.openrouter.chats.at(-1)!.body.messages;
+    expect(messages).toContainEqual({ role: "assistant", content: longAnswer });
+    const getEventsCall = messages
+      .flatMap((m) => m.tool_calls ?? [])
+      .find((c) => c.function.name === "get_events");
+    expect(getEventsCall).toBeDefined();
+    expect(messages.some((m) => m.role === "tool" && m.tool_call_id === getEventsCall!.id)).toBe(
+      true,
+    );
+  });
 });
 
 describe("model questions", () => {

@@ -663,8 +663,10 @@ the plan it was made from is still the newest. The turn that loses saves no plan
 line and no decision card, and one more call is scheduled (`replanAt`).
 
 **The turn.** The model gets the system prompt ([`lib/planner/prompt.ts`](lib/planner/prompt.ts)),
-a rolling summary of old turns, the last 40 turns of the conversation (the three newest
-with their tool calls, the older ones as one short record each), and a context as JSON:
+a rolling summary of old turns (summarized at the lowest supported reasoning effort: `none`,
+or `low` when the model requires reasoning), the last 40 turns of the conversation (the newest
+turn and the newest parent-initiated chat turn with their tool calls, the older ones as one
+short record each), and a context as JSON:
 age first (age in days and weeks, corrected age for a baby born more than three weeks early,
 and the row of [`age-reference.json`](lib/planner/age-reference.json) for today), then the
 profile, the state now, today so far, yesterday's summary, the events of the last 24 hours
