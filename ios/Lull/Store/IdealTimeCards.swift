@@ -8,8 +8,10 @@ import Foundation
 ///
 /// Everything comes from the plan and the log, so another phone's answer closes the card here too. An answer is a decision event with the
 /// prompt `<row id>:ideal_down` or `:ideal_wake`. Any answer about the row since its cue (or the nap's start) counts, the server's prompts
-/// included: 10 more hides the card for 10 minutes, anything else closes it for that row. These answers carry no `sleepId`, and the server
-/// reads only its own prompt ids (`must_down_by`, `should_wake_by`, …), so its pushes are unchanged.
+/// included: 10 more hides the card for 10 minutes, anything else closes it for that row. 10 more and Putting down / Wake now stay on
+/// Home's own prompts with no `sleepId`, so a snooze here is independent of the server's push snoozes. Skip and Let him sleep answer the
+/// server's own prompts (`answerContext`): `<row>:must_down_by` with `skip` silences the put-down pushes; `<row>:should_wake_by` with
+/// `let_sleep` and the nap's `sleepId` silences should-wake and cancels its snoozes (the hard must-wake reminder stays).
 enum IdealTimeCards {
     static let putDownPoint = "ideal_down", wakePoint = "ideal_wake"
     static let snooze: TimeInterval = 10 * 60
@@ -19,6 +21,15 @@ enum IdealTimeCards {
     static let cueLead: TimeInterval = 30 * 60
 
     static func isLocal(_ id: String) -> Bool { id.hasSuffix(":" + putDownPoint) || id.hasSuffix(":" + wakePoint) }
+
+    /// The prompt (and sleep) an answer on Home's own card is logged against: Skip and Let him sleep go on the server's prompts for the row,
+    /// so its pushes stop; the rest stay on the card's own prompt.
+    static func answerContext(cardID: String, choice: String, openSleepID: String?) -> (promptId: String, sleepId: String?) {
+        let row = cardID.split(separator: ":").dropLast().joined(separator: ":")
+        if choice == "skip", cardID.hasSuffix(":" + putDownPoint) { return ("\(row):must_down_by", nil) }
+        if choice == "let_sleep", cardID.hasSuffix(":" + wakePoint) { return ("\(row):should_wake_by", openSleepID?.lowercased()) }
+        return (cardID, nil)
+    }
 
     static func card(rows: [PlanRow], openSleep: EventDTO?, events: [EventDTO], now: Date, baby: BabyRef) -> DecisionDTO? {
         if let s = openSleep { return wakeCard(rows: rows, sleep: s, events: events, now: now, baby: baby) }
@@ -42,7 +53,7 @@ enum IdealTimeCards {
             return DecisionDTO(id: "\(r.id):\(putDownPoint)", text: text, actions: [
                 DecisionAction(id: "putting_down", label: "Putting down", choice: "putting_down"),
                 DecisionAction(id: "ten_more", label: "10 more minutes", choice: "ten_more"),
-                DecisionAction(id: "not_tired", label: "Skip", choice: "not_tired"),
+                DecisionAction(id: "skip", label: "Skip", choice: "skip"),
             ], deadline: nil)
         }
         return nil

@@ -1566,7 +1566,14 @@ final class AppStore {
         // 10 more: the card comes back in 10 minutes (`snoozed`), so it is not marked answered
         let snooze = action.choice == "ten_more"
         if !local && !snooze { markAnswered(d?.id) }
-        applyDecision(choice: action.choice, context: d.map { ["decisionId": $0.id] } ?? [:], question: pick.question, answer: pick.answer)
+        var context = d.map { ["decisionId": $0.id] } ?? [:]
+        if local, let d {
+            // Skip and Let him sleep answer the server's prompts for the row, so its pushes stop (IdealTimeCards.answerContext)
+            let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: home.openSleep?.id)
+            context["decisionId"] = c.promptId
+            if let sid = c.sleepId { context["sleepId"] = sid }
+        }
+        applyDecision(choice: action.choice, context: context, question: pick.question, answer: pick.answer)
         if !snooze, let d, decision?.id == d.id { decision = nil }
         saveExtra()
         return nil

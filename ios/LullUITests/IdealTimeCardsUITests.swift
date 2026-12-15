@@ -9,7 +9,7 @@ extension LullUITests {
         let app = launch(extra: ["LULL_IDEAL": "down"])
         XCTAssertTrue(banner(app).waitForExistence(timeout: 8), "the put-down card at the ideal time")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Time for'")).firstMatch.exists)
-        for id in ["decision.putting_down", "decision.ten_more", "decision.not_tired"] { XCTAssertTrue(app.buttons[id].exists, id) }
+        for id in ["decision.putting_down", "decision.ten_more", "decision.skip"] { XCTAssertTrue(app.buttons[id].exists, id) }
         XCTAssertEqual(app.buttons["decision.ten_more"].label, "10 more minutes", "VoiceOver hears the full words")
         XCTAssertFalse(app.buttons["btn.asleep"].exists, "the big buttons are hidden while it asks")
         XCTAssertFalse(app.buttons["btn.feeding"].exists)
@@ -32,7 +32,7 @@ extension LullUITests {
 
     @MainActor func testSkipClosesThePutDownCard() {
         let app = launch(extra: ["LULL_IDEAL": "down"])
-        tap(app, "decision.not_tired")
+        tap(app, "decision.skip")
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
         XCTAssertFalse(banner(app).exists)
         XCTAssertTrue(app.buttons["btn.feeding"].exists, "still awake: Skip logs no sleep")

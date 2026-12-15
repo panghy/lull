@@ -904,6 +904,8 @@ struct DecisionBanner: View {
     }
     /// The banner's short words ("10 more min"); notifications and the Log keep the full ones.
     static func label(_ a: DecisionAction) -> String { a.choice == "ten_more" ? "10 more min" : a.label }
+    /// Voice Control's names for a choice: the short words on the pill, and the full ones VoiceOver reads, so "Tap 10 more min" works.
+    static func inputLabels(_ a: DecisionAction) -> [String] { label(a) == a.label ? [a.label] : [label(a), a.label] }
 
     private var tint: Color { asleep ? Theme.lavender : Theme.accent }
 
@@ -956,7 +958,7 @@ struct DecisionBanner: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1)
-        .accessibilityLabel(a.label).accessibilityIdentifier("decision.\(a.choice)")
+        .accessibilityLabel(a.label).accessibilityInputLabels(Self.inputLabels(a).map { Text($0) }).accessibilityIdentifier("decision.\(a.choice)")
     }
 }
 
