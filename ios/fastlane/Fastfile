@@ -423,13 +423,19 @@ platform :ios do
     unless validation[:errors].empty?
       UI.user_error!("Captured screenshots failed App Store dimension validation:\n#{validation[:errors].join("\n")}")
     end
+    if validation[:files].empty?
+      UI.user_error!("No App Store screenshots were produced in #{output_dir} (test may have been skipped).")
+    end
 
     UI.success("Captured #{validation[:files].size} App Store screenshot(s) in #{output_dir}:")
     validation[:files].each do |f|
       UI.message("  - #{File.basename(f[:path])} (#{f[:width]}x#{f[:height]})")
     end
-    if include_review && Dir.exist?(review_dir)
-      review_files = Dir.glob(File.join(review_dir, "*.{png,PNG}")).sort
+    if include_review
+      review_files = Dir.exist?(review_dir) ? Dir.glob(File.join(review_dir, "*.{png,PNG}")).sort : []
+      if review_files.empty?
+        UI.user_error!("No App Review screenshots were produced in #{review_dir} (review:true).")
+      end
       UI.success("Captured #{review_files.size} App Review screenshot(s) in #{review_dir}:")
       review_files.each { |p| UI.message("  - #{File.basename(p)}") }
     end

@@ -71,6 +71,13 @@ final class AppStoreScreenshotTests: XCTestCase {
     }
 
     @MainActor
+    private func waitForHittable(_ el: XCUIElement, timeout: TimeInterval = 8) -> Bool {
+        let predicate = NSPredicate(format: "exists == true AND hittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: el)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    @MainActor
     private func capture(to dir: String, filename: String, settleSeconds: UInt32 = 1) throws {
         if settleSeconds > 0 { sleep(settleSeconds) }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -100,17 +107,17 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(homeApp.staticTexts["stateTitle"].waitForExistence(timeout: 8))
         try capture(to: listingDir, filename: "\(prefix)-01_Home.png", settleSeconds: 2)
 
-        // 2. Today Timeline (iPhone pager) or Quick Log popover (iPad, where Home already shows the timeline beside the ring)
-        let timelineAlreadyVisible = homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.exists
-            && homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.isHittable
-        if timelineAlreadyVisible {
+        // 2. Today Timeline (iPhone compact pager) or Quick Log popover (iPad rail layout, where Home has no pager)
+        let hasHomePager = homeApp.descendants(matching: .any)["pageDots"].firstMatch.exists
+        if hasHomePager {
+            homeApp.swipeLeft()
+            let timeline = homeApp.descendants(matching: .any)["todayTimeline"].firstMatch
+            XCTAssertTrue(waitForHittable(timeline, timeout: 8), "Today timeline did not become visible after swipeLeft")
+            try capture(to: listingDir, filename: "\(prefix)-02_Timeline.png", settleSeconds: 1)
+        } else {
             tap(homeApp, "logButton")
             XCTAssertTrue(homeApp.descendants(matching: .any)["logMenu"].firstMatch.waitForExistence(timeout: 6))
             try capture(to: listingDir, filename: "\(prefix)-02_QuickLog.png", settleSeconds: 1)
-        } else {
-            homeApp.swipeLeft()
-            XCTAssertTrue(homeApp.descendants(matching: .any)["todayTimeline"].firstMatch.waitForExistence(timeout: 8))
-            try capture(to: listingDir, filename: "\(prefix)-02_Timeline.png", settleSeconds: 1)
         }
         homeApp.terminate()
 
@@ -120,15 +127,18 @@ final class AppStoreScreenshotTests: XCTestCase {
         try capture(to: listingDir, filename: "\(prefix)-03_Chat.png", settleSeconds: 1)
         chatApp.terminate()
 
-        // 4. Stats (14-day sleep, feed, and diaper patterns)
-        let statsApp = launchMock(extra: ["LULL_STATS_HISTORY": "14", "LULL_SHEET": "stats"])
-        let statsView = statsApp.descendants(matching: .any)["statsView"].firstMatch
-        if !statsView.waitForExistence(timeout: 4) {
-            // Compact layout puts Stats on the left page of Home rather than in the tab bar.
+        // 4. Stats (14-day sleep, feed, and diaper patterns — mirrors StatsUITests.openStats)
+        let statsApp = launchMock(extra: ["LULL_STATS_HISTORY": "14", "LULL_STATS_RESET": "1"])
+        let statsTab = statsApp.buttons["tab.stats"]
+        if UIDevice.current.userInterfaceIdiom == .pad || statsTab.waitForExistence(timeout: 3) {
+            XCTAssertTrue(statsTab.waitForExistence(timeout: 10), "tab.stats not found on rail layout")
+            statsTab.tap()
+        } else {
             XCTAssertTrue(statsApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 10))
             statsApp.swipeRight()
-            XCTAssertTrue(statsView.waitForExistence(timeout: 8))
         }
+        let sleepChart = statsApp.descendants(matching: .any)["stats.sleepChart"].firstMatch
+        XCTAssertTrue(waitForHittable(sleepChart, timeout: 10), "Stats sleep chart did not become visible")
         try capture(to: listingDir, filename: "\(prefix)-04_Stats.png", settleSeconds: 2)
         statsApp.terminate()
 

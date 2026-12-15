@@ -158,10 +158,34 @@ fs.writeFileSync(process.argv[1], buf);
 ' "$tmp/good-shot/fastlane/screenshots/en-US/iPhone-6.9-01_Home.png"
 "$here/check-fastlane.sh" "$tmp/good-shot" >/dev/null || fail "valid 1320x2868 PNG must pass"
 
-# 12. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
-tests=11
+# 12. More than 10 screenshots across portrait+landscape in the same ASC display slot fails
+seed_valid "$tmp/too-many-shots"
+mkdir -p "$tmp/too-many-shots/fastlane/screenshots/en-US"
+node -e '
+const fs = require("fs");
+const path = require("path");
+const dir = process.argv[1];
+const writePng = (name, w, h) => {
+  const buf = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write("IHDR", 12);
+  buf.writeUInt32BE(w, 16);
+  buf.writeUInt32BE(h, 20);
+  fs.writeFileSync(path.join(dir, name), buf);
+};
+for (let i = 1; i <= 6; i++) writePng(`iPad-p-${i}.png`, 2064, 2752);
+for (let i = 1; i <= 5; i++) writePng(`iPad-l-${i}.png`, 2752, 2064);
+' "$tmp/too-many-shots/fastlane/screenshots/en-US"
+if err="$("$here/check-fastlane.sh" "$tmp/too-many-shots" 2>&1)"; then
+  fail "11 screenshots across portrait+landscape in same iPad 13 slot must fail"
+fi
+[[ "$err" == *"APP_IPAD_PRO_3GEN_129"* ]] || fail "must report ASC display slot overflow, got: $err"
+
+# 13. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
+tests=12
 if command -v ruby >/dev/null 2>&1; then
-  tests=13
+  tests=14
   seed_valid "$tmp/bad-ruby"
   printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
   if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then

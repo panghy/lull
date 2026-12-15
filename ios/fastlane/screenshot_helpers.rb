@@ -23,12 +23,11 @@ module ScreenshotHelpers
       prefix: "iPhone-6.5",
       orientation: "portrait",
       candidates: [
-        "iPhone 16 Plus",
-        "iPhone 15 Plus",
         "iPhone 14 Plus",
-        "iPhone 11 Pro Max"
+        "iPhone 11 Pro Max",
+        "iPhone XS Max"
       ],
-      fallback_pattern: /^iPhone.*Plus$/i
+      fallback_pattern: /^iPhone (14 Plus|11 Pro Max|XS Max)$/i
     },
     "iphone_63" => {
       key: "iphone_63",
