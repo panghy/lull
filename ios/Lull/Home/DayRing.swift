@@ -68,8 +68,8 @@ struct DayRingModel: Equatable {
     var predictedFeeds: [FeedPrediction] = []
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
-    /// The elapsed part of the track: from the ring's start to now (all of it once the ring's end has passed); nil before the start. It
-    /// ends square at now: the ring has no now knob.
+    /// The elapsed part of the track: from the ring's start to now (all of it once the ring's end has passed); nil before the start. It is
+    /// drawn with a round end whose tip is now (`DayRingLayout.shadingEnd`), meeting an open sleep's round tip: the ring has no now knob.
     var shading: ClosedRange<Double>? {
         guard now > start else { return nil }
         let s = DayRingGeometry.startDegrees, d = degrees(at: min(now, end))
@@ -243,11 +243,12 @@ struct DayRing: View {
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
-            // 1, 2: the track, and the part already passed shaded lavender up to a square edge at now (the ring has no now knob)
+            // 1, 2: the track, and the part already passed shaded lavender, its round tip at now: an open sleep's round end sits on it
+            // exactly, with no square corners under it (the ring has no now knob)
             L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
             if let sh = m.shading {
-                L.stroke(l.arc(from: .degrees(sh.lowerBound), to: .degrees(sh.upperBound), radius: l.radius), with: .color(p.lavender.opacity(style.shadingOpacity)),
-                         style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .butt))
+                L.stroke(l.arc(from: .degrees(sh.lowerBound), to: .degrees(l.shadingEnd(from: sh.lowerBound, to: sh.upperBound)), radius: l.radius),
+                         with: .color(p.lavender.opacity(style.shadingOpacity)), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
             }
             // the plan's parts: the window line, the planned naps, the open sleep's expected rest (45% when the plan is old)
             L.drawLayer { P in

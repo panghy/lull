@@ -110,4 +110,32 @@ import XCTest
         }
         XCTAssertEqual(l.arcEndAtNow(start: 200.5, now: 200), 200.5, "never before its start")
     }
+
+    // MARK: The shading's round end at now
+
+    /// The elapsed shading ends in a round cap whose tip is now: the open sleep's round tip (its pill ends at now too), with no square corners
+    /// sticking out under it.
+    func testTheShadingsRoundCapEndsAtNowLikeTheOpenSleep() {
+        let now = 200.0
+        let spineEnd = l.shadingEnd(from: 150, to: now)
+        XCTAssertEqual(spineEnd + l.capDegrees(l.trackWidth), now, accuracy: 1e-9, "the shading's tip is now")
+        XCTAssertLessThan(spineEnd, now, "its spine stops short of now by the cap")
+        let (_, sleepSpine) = l.cappedAngles(from: .degrees(150), to: .degrees(l.arcEndAtNow(start: 150, now: now)), width: l.pillWidth)
+        XCTAssertEqual(sleepSpine.degrees + l.capDegrees(l.pillWidth), spineEnd + l.capDegrees(l.trackWidth), accuracy: 1e-9,
+                       "the open sleep's tip and the shading's tip are the same point")
+    }
+
+    func testAShortShadingStaysAtItsStartAndNeverReverses() {
+        let start = DayRingGeometry.startDegrees
+        let cap = l.capDegrees(l.trackWidth)
+        XCTAssertEqual(l.shadingEnd(from: start, to: start + cap / 2), start, "shorter than its cap: a round dot at the start")
+        XCTAssertEqual(l.shadingEnd(from: start, to: start), start)
+        XCTAssertGreaterThanOrEqual(l.shadingEnd(from: start, to: start + cap * 3), start)
+    }
+
+    /// Past the ring's end the shading covers it all, its round tip on the ring's end.
+    func testAtTheRingsEndTheShadingsTipIsTheEnd() {
+        let start = DayRingGeometry.startDegrees, end = start + DayRingGeometry.sweep
+        XCTAssertEqual(l.shadingEnd(from: start, to: end) + l.capDegrees(l.trackWidth), end, accuracy: 1e-9)
+    }
 }
