@@ -37,6 +37,9 @@ struct DayRingLayout: Equatable {
     /// Where an arc running up to now ends: now itself (never before its start). cappedArc pulls the spine in by the cap, so the round end
     /// touches the shading's edge.
     func arcEndAtNow(start: Double, now: Double) -> Double { max(start, now) }
+    /// Where the elapsed shading's spine ends: pulled back from now by its round cap (half the track's width), so the cap's tip is now,
+    /// the same point as an open sleep's round tip. Never before the start: a shading shorter than its cap is a round dot there.
+    func shadingEnd(from start: Double, to now: Double) -> Double { max(start, now - capDegrees(trackWidth)) }
 
     func arc(from a: Angle, to b: Angle, radius r: CGFloat) -> Path {
         var p = Path()
