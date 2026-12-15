@@ -18,7 +18,10 @@ struct ChatView: View {
     /// focus, so the hold never acted; remove it if a device shows the same. It ends at once on a tap or scroll on the messages, when the
     /// tab goes inactive, when the page disappears or closes, and when another field (a question card's "Or type") takes the keyboard.
     @State private var keepFocusUntil = Date.distantPast
-    @State private var atBottom = true
+    /// The thread follows the reply while pinned to the bottom (see ChatPin).
+    @State private var pin = ChatPin()
+    @State private var position = ScrollPosition(edge: .bottom)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Consecutive "work" rows merge into one row with the time of the last. Receipts stay visible.
     static func collapsed(_ msgs: [ChatMessageDTO]) -> [ChatMessageDTO] {
@@ -36,8 +39,7 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ScrollViewReader { proxy in
-                ScrollView {
+            ScrollView {
                     LazyVStack(spacing: 10) {
                         if store.chat.isEmpty {
                             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
@@ -49,28 +51,46 @@ struct ChatView: View {
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
                     }
                     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
+                    .scrollTargetLayout()   // the rows (and the bottom marker) are what the position scrolls to
                 }
+                .scrollPosition($position)
                 // a short thread sits at the bottom, by the input, and the newest row stays in view when the page gets shorter (the keyboard)
                 .defaultScrollAnchor(.bottom)
+                // pinned, the bottom stays put as the reply grows (no scroll per word); a reader who scrolled up is left where they are
+                .defaultScrollAnchor(pin.pinned ? .bottom : nil, for: .sizeChanges)
                 // a swipe down, or a tap on the messages, puts the keyboard away (and brings the tab bar back)
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { keepFocusUntil = .distantPast; focused = false })
-                .onScrollPhaseChange { _, phase in if phase == .interacting { keepFocusUntil = .distantPast } }
-                .accessibilityIdentifier("chatScroll")
-                .onAppear { scrollToNewest(proxy, animated: false) }
-                // whether the reader is at the bottom: a growing reply scrolls only then (someone reading above is left alone)
-                .onScrollGeometryChange(for: Bool.self) { g in g.visibleRect.maxY >= g.contentSize.height - 48 } action: { _, atBottomNow in atBottom = atBottomNow }
-                .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in
-                    if atBottom || rows.last?.kind == "parent" { scrollToNewest(proxy) }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting { keepFocusUntil = .distantPast }
+                    updatePin { $0.phase(phase) }
                 }
-                .onChange(of: store.chatStream?.text) { _, _ in if atBottom { scrollToNewest(proxy, animated: false) } }
+                .accessibilityIdentifier("chatScroll")
+                .onAppear { toBottom(animated: false) }
+                // reaching the bottom pins the thread; a scroll away from it that is not the content or the keyboard unpins (see ChatPin)
+                .onScrollGeometryChange(for: ChatPin.Geo.self) { g in
+                    // the bottom is the scroll view's real end, inset included: where scrollTo(edge: .bottom) lands (measured at rest on the
+                    // 17 Pro and the iPad with the keyboard up, and on the SE at AX sizes: the offset is exactly this)
+                    ChatPin.Geo(contentHeight: g.contentSize.height, containerHeight: g.containerSize.height, offsetY: g.contentOffset.y,
+                                maxOffsetY: g.contentSize.height + g.contentInsets.bottom - g.containerSize.height)
+                } action: { old, new in
+                    updatePin { $0.voiceOver = UIAccessibility.isVoiceOverRunning; $0.geometry(from: old, to: new) }
+                }
+                // a new row (the message sent, a work line, a receipt, the final reply): pinned, the thread follows; a send pins it
+                .onChange(of: ChatScroll.key(rows, busy: store.chatBusy)) { _, _ in
+                    if rows.last?.kind == "parent" { updatePin { $0.sent() } }
+                    if pin.pinned { toBottom() }
+                }
+                // the reply as it streams (its words, a work line, a reset): pinned, its last line stays in view, with no animation per word
+                .onChange(of: ChatScroll.streamKey(store.chatStream)) { _, _ in if pin.pinned { toBottom(animated: false) } }
                 .onChange(of: store.replyAnnouncement) { _, a in
                     // said once, when the reply is complete
                     if let a, tabActive || !inTab { AccessibilityNotification.Announcement(a.text).post() }
                 }
-                .onChange(of: tabActive) { _, active in if active { scrollToNewest(proxy, animated: false) } }
+                .onChange(of: tabActive) { _, active in if active && pin.pinned { toBottom(animated: false) } }
+                // the keyboard coming up keeps a pinned thread at its newest line; it never pins or unpins
                 .onChange(of: focused) { _, f in
-                    if f { scrollToNewest(proxy) } else if Date() < keepFocusUntil {
+                    if f { if pin.pinned { toBottom() } } else if Date() < keepFocusUntil {
                         DispatchQueue.main.async {
                             // another field (a question card's "Or type") took the keyboard: leave it there
                             if FirstResponder.current is UITextInput { keepFocusUntil = .distantPast; return }
@@ -78,8 +98,7 @@ struct ChatView: View {
                         }
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in scrollToNewest(proxy) }
-            }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in if pin.pinned { toBottom() } }
             chips
             inputBar
         }
@@ -100,11 +119,21 @@ struct ChatView: View {
 
     private var rows: [ChatMessageDTO] { Self.collapsed(store.chat) }
 
-    private func scrollToNewest(_ proxy: ScrollViewProxy, animated: Bool = true) {
-        // after this layout pass, so a row that just arrived (or the keyboard's inset) is measured
+    /// Changes the pin, and writes it only when it changed (the geometry reports every scroll frame).
+    private func updatePin(_ change: (inout ChatPin) -> Void) {
+        var p = pin; change(&p)
+        if p != pin { pin = p }
+    }
+
+    /// To the newest line. After this layout pass, so a row that just arrived (or the keyboard's inset) is measured; no animation with
+    /// Reduce Motion.
+    private func toBottom(animated: Bool = true) {
         DispatchQueue.main.async {
-            if animated { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) } }
-            else { proxy.scrollTo(ChatScroll.bottomID, anchor: .bottom) }
+            // an animated scroll passes above the bottom on its way: the pin ignores its frames until the scroll view is idle
+            // to the bottom marker (the last row), not the edge: a lazy stack lays that row out and lands on it, where the edge trusts its
+            // estimated height, which jumps at the accessibility text sizes and left the SE scrolled past everything it had drawn
+            if animated && !reduceMotion { updatePin { $0.appScrollStarted() }; withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
+            else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
         }
     }
 
@@ -401,4 +430,9 @@ enum ChatQuestionLayout {
         return q.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) != m.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+
+
+
+
 

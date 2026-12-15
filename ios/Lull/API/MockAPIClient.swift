@@ -539,6 +539,8 @@ final class MockAPIClient: APIClient {
     var streamDelayMs = 0
     /// How long the dots show before the first event.
     var streamFirstDelayMs = 0
+    /// The saved reply's text for a question that is not about a sleep, a cold or teething (the long streamed reply's final message).
+    var chatReplyOverride: String?
     /// How many times a chat message was sent, and how many times the thread was pulled.
     private(set) var chatSendCount = 0
 
@@ -597,7 +599,7 @@ final class MockAPIClient: APIClient {
             let q = QuestionDTO(id: "uq", items: [QuestionItem(id: "u1", text: "Temperature?", options: ["None", "Under 38", "38 or higher", "Not checked"], allowText: true)], askedAt: now, expiresAt: now.addingTimeInterval(900))
             out.append(ChatMessageDTO(kind: "question", text: "A quick question.", createdAt: now, question: q))
         } else {
-            out.append(ChatMessageDTO(kind: "model", text: "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: now))
+            out.append(ChatMessageDTO(kind: "model", text: chatReplyOverride ?? "Today he is on track. His next nap is planned near 3:45, a little after his usual window.", createdAt: now))
         }
         chat.append(ChatMessageDTO(kind: "parent", text: text, createdAt: now)); chat += out
         return ChatTurn(messages: out, update: update(), events: evs)
