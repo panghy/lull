@@ -102,6 +102,9 @@ final class AppEnvironment {
             // LULL_CHAT_REPLY: the mock's reply text (a short one, or paragraphs with blank lines between them)
             // LULL_CHAT_SUGGESTIONS=0: an older server, no suggested follow-ups
             if env["LULL_CHAT_SUGGESTIONS"] == "0" { mock.chatSuggestions = [] }
+            // LULL_CHAT_FAIL=offline: the first chat send cannot reach the server; =model: the first turn fails on the server's side
+            if env["LULL_CHAT_FAIL"] == "offline" { mock.failOnce["chat"] = .offline }
+            if env["LULL_CHAT_FAIL"] == "model" { mock.chatModelFailOnce = true }
             // LULL_STATS_RESET=1: Stats as on a fresh install (Week, midnight to midnight)
             if env["LULL_STATS_RESET"] == "1" { for k in [StatsPrefs.rangeKey, StatsPrefs.boundaryKey] { UserDefaults.standard.removeObject(forKey: k) } }
             // LULL_COMING_UP_RESET=1: "Coming up" collapsed, as on a fresh install

@@ -47,6 +47,8 @@ final class MockAPIClient: APIClient {
     // Test knobs: make the scripted server behave like a real one that can fail or disagree.
     /// Errors thrown once by the named call ("put", "delete", "snapshot", "answer", "registerDevice", "deleteAccount", "signOut").
     var failOnce: [String: APIError] = [:]
+    /// The next chat turn fails as the server's does when the model cannot be reached: it saves the message and its failure line.
+    var chatModelFailOnce = false
     /// Errors thrown every time by the named call.
     var failAlways: [String: APIError] = [:]
     /// Rejects a PUT, like a 400/422 from the server.
@@ -677,6 +679,12 @@ final class MockAPIClient: APIClient {
             throw APIError.server(402, #"{"error":{"code":"subscription_required","message":"An active Lull subscription is required."}}"#)
         }
         let now = clock()
+        if chatModelFailOnce {
+            chatModelFailOnce = false
+            let failed = ChatMessageDTO(kind: "model", text: ChatFailureRetry.serverFailed, createdAt: now)
+            chat.append(ChatMessageDTO(kind: "parent", text: text, createdAt: now)); chat.append(failed)
+            return ChatTurn(messages: [failed], update: update(), events: [], suggestion: nil)
+        }
         let lower = text.lowercased()
         var out: [ChatMessageDTO] = [ChatMessageDTO(kind: "work", text: "Lull updated the plan", createdAt: now)]
         if Self.escalates(text) { out.append(doctorLine(now)) }
