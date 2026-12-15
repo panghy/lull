@@ -29,6 +29,9 @@ struct RootView: View {
     enum Tab: String, CaseIterable { case home, stats, chat, history, settings }
     @State private var tabs = TabState()
     @State private var keyboardUp = false
+    /// The system vertical bar's edge for this window (the folded iPhone Duo); unspecified on every other device.
+    @State private var verticalBarEdge = 0
+    private var usesVerticalBar: Bool { VerticalBar.isAvailable(layout: layoutMode, edge: verticalBarEdge) }
 
     private static var testTab: Tab {
         #if DEBUG
@@ -55,9 +58,13 @@ struct RootView: View {
         // The page is one view in one place whatever the layout: only the navigation around it changes (the rail on the left in wide
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
         ZStack {
-            // Home's sky moves (the ambient backdrop); the other tabs keep the plain tint
-            if tabs.current == .home { AmbientBackdrop(state: AmbientState.of(store.home)).transition(.opacity) } else { Backdrop() }
-            page
+            if usesVerticalBar {
+                // the folded Duo: the system's tab bar in the vertical bar, each tab's page its own content
+                VerticalBarTabs(selection: selection, openLog: { sheet = .log }, sky: { sky(for: $0) }, content: { pageView($0) })
+            } else {
+                sky(for: tabs.current)
+                page
+            }
         }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
@@ -65,10 +72,12 @@ struct RootView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
-                if !layoutMode.usesRail && !keyboardUp {
+                if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
                     TabBarView(selection: selection, openLog: { sheet = .log })
                 }
             }
+            .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }
+
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.layoutMode, layoutMode)
@@ -106,6 +115,11 @@ struct RootView: View {
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
+    }
+
+    /// Home's sky moves (the ambient backdrop); the other tabs keep the plain tint.
+    @ViewBuilder private func sky(for t: Tab) -> some View {
+        if t == .home { AmbientBackdrop(state: AmbientState.of(store.home)).transition(.opacity) } else { Backdrop() }
     }
 
     /// Every tab that was opened stays in the tree, so its state survives a switch; only the current one shows.

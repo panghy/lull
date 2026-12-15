@@ -1,0 +1,74 @@
+import XCTest
+
+/// The folded iPhone Duo's outer display has a system vertical bar: the tabs and the + live there, and the floating bar is gone. A regular
+/// iPhone keeps the floating bar at the bottom. Run on the iPhone Duo simulator (folded) and on an ordinary iPhone.
+final class VerticalBarUITests: XCTestCase {
+    @MainActor func launch() throws -> XCUIApplication {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+        app.launch()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 20))
+        sleep(2)
+        return app
+    }
+    static let titles = ["home": "Home", "chat": "Chat", "history": "Log", "settings": "Settings"]
+    /// A tab's button: our floating bar's (identified), or the system tab bar's in the vertical bar (found by its title, on screen).
+    @MainActor func tab(_ app: XCUIApplication, _ t: String) -> XCUIElement {
+        let own = app.buttons["tab.\(t)"]
+        if own.exists { return own }
+        let q = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == ''", Self.titles[t]!))
+        return q.allElementsBoundByIndex.first { $0.frame.width > 0 && $0.frame.width.isFinite } ?? q.firstMatch
+    }
+    /// Whether this simulator has the strip: the clock and the bar at the right edge (the folded Duo's outer display is narrow and tall).
+    @MainActor func hasStrip(_ app: XCUIApplication) -> Bool { tab(app, "home").frame.minX > app.frame.width * 0.8 }
+
+    @MainActor func testTheTabsAreInTheVerticalBarOnTheFoldedDuoAndAtTheBottomElsewhere() throws {
+        let app = try launch()
+        let home = tab(app, "home"), plus = app.buttons["logButton"]
+        XCTAssertTrue(plus.exists)
+        if hasStrip(app) {
+            // the strip: tabs stacked at the right edge, the + above them, nothing floating at the bottom
+            for id in ["chat", "history", "settings"] {
+                XCTAssertTrue(tab(app, id).exists, id)
+                XCTAssertGreaterThan(tab(app, id).frame.minX, app.frame.width * 0.8, "\(id) is in the strip")
+            }
+            XCTAssertGreaterThan(tab(app, "chat").frame.minY, home.frame.minY, "stacked downward")
+            // the Today feed page is off screen at the right, not peeking in beside the strip
+            let feed = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'timeline.'")).firstMatch
+            if feed.exists { XCTAssertGreaterThanOrEqual(feed.frame.minX, app.frame.width, "no peek of the feed page") }
+            XCTAssertGreaterThan(plus.frame.minX, app.frame.width * 0.8, "the + is in the strip too")
+            // Home has the full height: the buttons sit near the bottom of the screen
+            XCTAssertGreaterThan(app.buttons["btn.asleep"].frame.maxY, app.frame.height * 0.85)
+        } else {
+            XCTAssertGreaterThan(home.frame.minY, app.frame.height * 0.8, "the floating bar at the bottom")
+        }
+    }
+
+    @MainActor func testEveryTabOpensFromTheBarAndThePlusOpensTheLogSheet() throws {
+        let app = try launch()
+        for (id, probe) in [("chat", "chatInput"), ("history", "dayTitle"), ("settings", "keyRow")] {
+            tab(app, id).tap()
+            let found = app.descendants(matching: .any)[probe].firstMatch.waitForExistence(timeout: 8)
+            XCTAssertTrue(found, "\(id) shows its page")
+        }
+        tab(app, "home").tap()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 8), "back on Home")
+        app.buttons["logButton"].tap()
+        XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 8), "the + opens the Log sheet")
+    }
+
+    /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
+    @MainActor func testShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        let dir = try XCTUnwrap(env["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }, "LULL_SHOT_DIR not set")
+        let tag = env["LULL_SHOT_TAG"] ?? "bar"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let app = try launch()
+        func shot(_ n: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(n).png")) }
+        shot("1-home")
+        for (id, n) in [("chat", "2-chat"), ("history", "3-history"), ("settings", "4-settings")] { tab(app, id).tap(); sleep(1); shot(n) }
+        tab(app, "home").tap(); sleep(1)
+        app.buttons["logButton"].tap(); sleep(2); shot("5-plus")
+    }
+}
