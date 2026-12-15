@@ -23,10 +23,13 @@ enum StatsColors {
 
 /// Stats for the baby on screen: Sleep and Feeding for a day, the last 7 complete days, or the last 30. Self-contained: Home's first page
 /// on the iPhone, and a rail destination on the iPad.
-struct StatsView: View {
+struct StatsView<Chip: View>: View {
     let store: AppStore
     /// False while the page is off screen in Home's pager: nothing is computed then.
     var active = true
+    /// The baby's name chip, at the top of the page in the rail layouts (on the phone it is pinned above Home's pages).
+    var babyChip: (() -> Chip)?
+    @State private var width: Double = 0
     @AppStorage(StatsPrefs.rangeKey) private var rangeRaw = StatsRange.week.rawValue
     @AppStorage(StatsPrefs.boundaryKey) private var boundaryRaw = DayBoundary.midnight.rawValue
     @State private var offset = 0
@@ -36,19 +39,32 @@ struct StatsView: View {
     private var boundary: DayBoundary { DayBoundary(rawValue: boundaryRaw) ?? .midnight }
 
     var body: some View {
+        let columns = StatsLayout.columns(width: width)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if active || memo.hasValue {
                     let s = sums
-                    rangePicker
-                    header(s)
+                    if columns == 2 {
+                        // the rail layout, as the mock: the chip and the period on the left, the range on the right
+                        HStack(alignment: .center, spacing: 20) {
+                            if let babyChip { babyChip() }
+                            header(s).frame(maxWidth: 360)
+                            Spacer(minLength: 0)
+                            rangePicker.frame(maxWidth: 420)
+                        }
+                    } else {
+                        if let babyChip { babyChip() }
+                        rangePicker
+                        header(s)
+                    }
                     switch s {
-                    case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary)
-                    case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset)
+                    case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
+                    case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
                     }
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
+            .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
         }
         .scrollIndicators(.hidden)
         .refreshable { await store.pullToRefresh() }
@@ -128,6 +144,71 @@ struct StatsView: View {
         if k == key, let value { return value }
         let v = compute(); key = k; value = v
         return v
+    }
+}
+
+extension StatsView where Chip == EmptyView {
+    /// Home's first page on the phone: the chip is pinned above the pages.
+    init(store: AppStore, active: Bool = true) { self.init(store: store, active: active, babyChip: nil) }
+}
+
+/// One column on the phone; Sleep and Feeding side by side on a page this wide (the iPad, the unfolded Duo).
+enum StatsLayout {
+    static let twoColumnsFrom = 800.0
+    static func columns(width: Double) -> Int { width >= twoColumnsFrom ? 2 : 1 }
+}
+
+/// "Compared with the week before" (or the 30 days before): each average and its change; nil when there is nothing to compare with.
+enum StatsCompare {
+    struct Row: Equatable { var label: String; var value: String; var change: String?; var better: Bool }
+    static func rows(_ p: StatsPeriod) -> [Row] {
+        let q = p.previousPeriod
+        func time(_ label: String, _ f: (StatsPeriod) -> Double?) -> Row {
+            let now = f(p), before = f(q)
+            var change: String?, up = false
+            if let now, let before {
+                let d = Int(((now - before) / 60).rounded())
+                change = d == 0 ? "same" : d > 0 ? "▲ +\(StatsText.hm(Double(d) * 60))" : "−\(StatsText.hm(Double(-d) * 60))"
+                up = d > 0
+            }
+            return Row(label: label, value: now.map { StatsText.hm($0) } ?? "–", change: change, better: up)
+        }
+        func amount(_ label: String, _ unit: String, digits: Int, _ f: (StatsPeriod) -> Double?) -> Row {
+            let now = f(p), before = f(q)
+            let fmt = { (v: Double) in digits == 0 ? String(Int(v.rounded())) : String(format: "%.\(digits)f", v) }
+            var change: String?, up = false
+            if let now, let before {
+                let d = now - before, step = digits == 0 ? 0.5 : 0.05
+                change = abs(d) < step ? "same" : d > 0 ? "▲ +\(fmt(d))\(unit)" : "−\(fmt(-d))\(unit)"
+                up = d > 0 && abs(d) >= step
+            }
+            return Row(label: label, value: now.map { fmt($0) + (unit.isEmpty ? " a day" : "\(unit) a day") } ?? "–", change: change, better: up)
+        }
+        return [time("Total sleep") { $0.averageTotal }, time("Night") { $0.averageNight }, time("Naps") { $0.averageNaps },
+                amount("Milk", " ml", digits: 0) { $0.averageMilk }, amount("Feeds", "", digits: 1) { $0.averageFeeds },
+                amount("Diapers", "", digits: 1) { $0.averageDiapers }]
+    }
+}
+
+/// The comparison card: a row per average, its value and its change (an increase in the "better" mint).
+struct StatsCompareCard: View {
+    let rows: [StatsCompare.Row]
+    var body: some View {
+        StatsCard {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                if i > 0 { Rectangle().fill(Theme.line).frame(height: 0.5) }
+                HStack(spacing: 12) {
+                    Text(r.label).font(Theme.ui(16)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 8)
+                    Text(r.value).font(.system(size: 17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
+                    Text(r.change ?? "").font(Theme.ui(15)).monospacedDigit().foregroundStyle(r.better ? StatsColors.better : Theme.textDim)
+                        .frame(minWidth: 90, alignment: .trailing)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityIdentifier("stats.compare")
     }
 }
 
@@ -318,12 +399,14 @@ struct StatsDayContent: View {
     let offset: Int
     let boundary: DayBoundary
 
+    /// Sleep and Feeding side by side (2) on a wide page, else stacked (1).
+    var columns = 1
     var body: some View {
         let band = StatsBaby.band(store)
         let now = store.now
         let planned = offset == 0 ? StatsBaby.plannedNaps(store) : []
         let plannedTime = planned.map { $0.end.timeIntervalSince($0.at) }.reduce(0, +)
-        VStack(alignment: .leading, spacing: 10) {
+        let sleep = VStack(alignment: .leading, spacing: 10) {
             StatsHeading(title: "Sleep", note: band.map { "target \($0.label)" + (StatsBaby.age(store).map { " · \($0)" } ?? "") })
             StatsCard {
                 StatsBigNumber(value: StatsText.hm(day.total), line1: offset == 0 ? "so far" : "asleep",
@@ -345,6 +428,8 @@ struct StatsDayContent: View {
                         : StatsTile(label: "Asleep", value: StatsBaby.percent(day.total / day.duration), detail: "of the day"),
                 ])
             }
+        }
+        let feeding = VStack(alignment: .leading, spacing: 10) {
             StatsHeading(title: "Feeding", note: offset == 0 ? (boundary == .midnight ? "since midnight" : "since the morning wake-up") : nil)
             StatsCard {
                 StatsBigNumber(value: "\(Int(day.milkMl.rounded()))", unit: "ml", line1: "milk", line2: "\(day.feeds) \(day.feeds == 1 ? "feed" : "feeds")")
@@ -361,6 +446,14 @@ struct StatsDayContent: View {
                                     detail: day.lastFeed.map { "ago · \(StatsBaby.clock($0, store))" })
                         : StatsTile(label: "Feeds", value: "\(day.feeds)", detail: "\(day.bottles) bottles · \(day.breastFeeds) breast"),
                 ])
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if columns == 2 {
+                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+            } else {
+                sleep
+                feeding
             }
         }
     }
@@ -455,12 +548,13 @@ struct StatsPeriodContent: View {
     let period: StatsPeriod
     let offset: Int
 
+    /// Sleep and Feeding side by side (2) on a wide page, else stacked (1).
+    var columns = 1
     var body: some View {
         let band = StatsBaby.band(store)
         let month = period.range == .month
         let logged = period.loggedSleepDays
-        VStack(alignment: .leading, spacing: 10) {
-            if period.fillingIn { StatsFillingIn(name: store.baby?.name) }
+        let sleep = VStack(alignment: .leading, spacing: 10) {
             StatsHeading(title: "Sleep", note: period.fillingIn ? "\(logged) of \(period.days.count) days logged"
                          : band.map { "\(period.inTarget($0)) of \(logged) days in target" })
             StatsCard {
@@ -489,6 +583,8 @@ struct StatsPeriodContent: View {
                     if let band, let note = StatsNotes.underTarget(period.underTarget(band), store: store) { StatsNote(text: note) }
                 }
             }
+        }
+        let feeding = VStack(alignment: .leading, spacing: 10) {
             StatsHeading(title: "Feeding", note: period.averageMilk.map { "avg \(Int($0.rounded())) ml a day" }
                          ?? "\(period.loggedFeedDays) of \(period.days.count) days logged")
             StatsCard {
@@ -504,6 +600,19 @@ struct StatsPeriodContent: View {
                               detail: month ? "a day" : ["a day", period.averageWet.map { String(format: "%.1f wet", $0) },
                                                           period.averageDirty.map { String(format: "%.1f dirty", $0) }].compactMap { $0 }.joined(separator: " · ")),
                 ])
+            }
+            if columns == 2, let rows = Optional(StatsCompare.rows(period)), rows.contains(where: { $0.change != nil }) {
+                StatsHeading(title: period.range == .week ? "Compared with the week before" : "Compared with the 30 days before")
+                StatsCompareCard(rows: rows)
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if period.fillingIn { StatsFillingIn(name: store.baby?.name) }
+            if columns == 2 {
+                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+            } else {
+                sleep
+                feeding
             }
         }
     }

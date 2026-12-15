@@ -276,4 +276,32 @@ import XCTest
         XCTAssertEqual(StatsText.hm(11 * h), "11 h")
         XCTAssertEqual(StatsText.hm(45 * 60), "45 min")
     }
+
+    // MARK: The rail layout
+
+    /// Sleep and Feeding side by side when the page is wide enough (the iPad, the unfolded Duo); one column on the phone.
+    func testColumnsByWidth() {
+        XCTAssertEqual(StatsLayout.columns(width: 390), 1)
+        XCTAssertEqual(StatsLayout.columns(width: 700), 1)
+        XCTAssertEqual(StatsLayout.columns(width: 820), 2)
+        XCTAssertEqual(StatsLayout.columns(width: 1100), 2)
+    }
+
+    /// "Compared with the week before": each average with its change; none when the week before has no averages.
+    func testTheComparisonRows() {
+        let now = t("2026-12-15T14:15")
+        var ev = regularDays(from: 1, to: 14)
+        // this week (8 to 14 Dec): 30 min more nap a day
+        for d in 8...14 { let day = String(format: "2026-12-%02d", d); ev.append(sleep("\(day)T16:00", "\(day)T16:30")) }
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: now, boundary: .wake, calendar: cal)
+        let rows = StatsCompare.rows(p)
+        XCTAssertEqual(rows.map(\.label), ["Total sleep", "Night", "Naps", "Milk", "Feeds", "Diapers"])
+        XCTAssertEqual(rows[0].value, "14 h 30"); XCTAssertEqual(rows[0].change, "▲ +30 min")
+        XCTAssertEqual(rows[1].change, "same")
+        XCTAssertEqual(rows[2].change, "▲ +30 min")
+        XCTAssertEqual(rows[3].value, "600 ml a day"); XCTAssertEqual(rows[3].change, "same")
+        XCTAssertEqual(rows[4].value, "1.0 a day")
+        let early = StatsEngine.period(.week, offset: 0, events: regularDays(from: 8, to: 14), now: now, boundary: .wake, calendar: cal)
+        XCTAssertTrue(StatsCompare.rows(early).allSatisfy { $0.change == nil }, "nothing to compare with")
+    }
 }

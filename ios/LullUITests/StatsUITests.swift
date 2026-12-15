@@ -80,4 +80,31 @@ final class StatsUITests: XCTestCase {
         let midnight = app.buttons["Midnight to midnight"].exists ? app.buttons["Midnight to midnight"] : app.staticTexts["Midnight to midnight"]
         XCTAssertTrue(midnight.waitForExistence(timeout: 3)); midnight.tap()
     }
+
+    /// The iPad: Stats is a rail item under Home; Sleep and Feeding side by side, with the week compared with the week before.
+    @MainActor func testOnTheIPadStatsIsARailItem() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "the iPhone has Stats as Home's first page")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        let tab = app.buttons["tab.stats"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        XCTAssertLessThan(app.buttons["tab.home"].frame.minY, tab.frame.minY, "under Home")
+        XCTAssertLessThan(tab.frame.minY, app.buttons["tab.chat"].frame.minY)
+        tab.tap()
+        let average = el(app, "stats.sleep.average"), milk = el(app, "stats.milkChart")
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["babyChip"].firstMatch.exists, "the baby's chip on the page")
+        XCTAssertLessThan(abs(average.frame.minY - milk.frame.minY), 120, "Sleep and Feeding side by side: \(average.frame) \(milk.frame)")
+        XCTAssertGreaterThan(milk.frame.minX, average.frame.maxX - 40, "Feeding on the right")
+        XCTAssertTrue(el(app, "stats.compare").waitForExistence(timeout: 3), "compared with the week before")
+        XCTAssertFalse(el(app, "pageDots").exists, "no pager in the rail layout")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    @MainActor func testThePhonesBarHasNoStatsItem() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
+        let app = launch()
+        XCTAssertTrue(app.buttons["tab.home"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["tab.stats"].exists, "Stats is Home's first page on the phone")
+    }
 }

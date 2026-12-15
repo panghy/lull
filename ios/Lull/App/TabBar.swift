@@ -22,6 +22,8 @@ struct TabState: Equatable {
     private(set) var alive: Set<RootView.Tab> = [.home]
     mutating func select(_ t: RootView.Tab) { current = t; alive.insert(t) }
     func isActive(_ t: RootView.Tab) -> Bool { current == t }
+    /// Without the rail Stats is not a tab (it is Home's first page): Home shows instead.
+    mutating func fit(_ mode: LayoutMode) { if !mode.usesRail && current == .stats { select(.home) } }
     /// A notification tap: the decision it is about is on Home.
     mutating func openHome() { select(.home) }
 }
@@ -66,6 +68,7 @@ struct TabBarView: View {
     static func icons(_ t: RootView.Tab) -> (off: String, on: String) {
         switch t {
         case .home: ("house", "house.fill")
+        case .stats: ("chart.bar", "chart.bar.fill")
         case .chat: ("bubble.left", "bubble.left.fill")
         case .history: ("clock.arrow.circlepath", "clock.arrow.circlepath")
         case .settings: ("gearshape", "gearshape.fill")
