@@ -411,7 +411,8 @@ struct HomeView: View {
         }
         let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
         let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
-        // The header is pinned above both pages; the ring page and the day's feed sit side by side (swipe left), the dots above the bar.
+        // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
+        // the dots above the bar.
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, 20).frame(width: columnWidth)
             // the pages span the whole width (a swipe works beside the column too); their content is the column
@@ -419,6 +420,9 @@ struct HomeView: View {
             // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
+                    if HomePages.pages(mode).contains(HomePages.stats) {
+                        page(StatsView(store: store), columnWidth: columnWidth).id(HomePages.stats)
+                    }
                     page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
                     page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
                 }
@@ -426,8 +430,10 @@ struct HomeView: View {
             }
             .ignoresSafeArea(.container, edges: .horizontal)
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
+            // opens on the ring: the middle of three pages (Stats, the ring, the feed), the first of two
+            .defaultScrollAnchor(HomePages.pages(mode).count == 3 ? .center : .leading, for: .initialOffset)
             .scrollPosition(id: $homePage)
-            HomePageDots(page: homePage).frame(height: Self.dotsHeight)
+            HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
@@ -446,7 +452,7 @@ struct HomeView: View {
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
-    @State private var homePage: Int? = HomePages.ring
+    @State private var homePage: Int? = HomePages.initial
 
     /// Page 2: the day's feed, newest first, in the same column.
     private var feedPage: some View {

@@ -1,8 +1,8 @@
 import XCTest
 @testable import Lull
 
-/// Home on the iPhone and the iPad's portrait has two pages: the ring, and (swiping left) the day's feed. Wide landscape keeps its
-/// right-hand column and has one page.
+/// Home on the iPhone has three pages: Stats (swiping right), the ring, and (swiping left) the day's feed; the iPad's portrait has the
+/// ring and the feed. Wide landscape keeps its right-hand column and has one page.
 @MainActor final class HomePagesTests: XCTestCase {
     func testTheFeedIsAPageOnThePhoneAndOnThePadInPortraitOnly() {
         XCTAssertTrue(HomePages.usesPages(.compact))
@@ -10,16 +10,18 @@ import XCTest
         XCTAssertFalse(HomePages.usesPages(.wide), "the right column already shows the feed")
     }
 
-    func testTwoPagesRingFirst() {
-        XCTAssertEqual(HomePages.count, 2)
-        XCTAssertEqual(HomePages.ring, 0)
-        XCTAssertEqual(HomePages.feed, 1)
+    /// The iPhone: Stats, the ring, the feed (Stats is a swipe right from the ring). The iPad's portrait: the ring and the feed (Stats is
+    /// a rail item there).
+    func testThePagesStatsFirstOnThePhone() {
+        XCTAssertEqual(HomePages.pages(.compact), [HomePages.stats, HomePages.ring, HomePages.feed])
+        XCTAssertEqual(HomePages.initial, HomePages.ring, "Home opens on the ring")
     }
 
     func testTheDotsSayWhichPageIsShown() {
-        XCTAssertEqual(HomePages.dotLabel(page: 0), "Page 1 of 2, the ring")
-        XCTAssertEqual(HomePages.dotLabel(page: 1), "Page 2 of 2, today's feed")
-        XCTAssertEqual(HomePages.dotLabel(page: nil), "Page 1 of 2, the ring", "no position yet is the first page")
+        XCTAssertEqual(HomePages.dotLabel(page: HomePages.stats, mode: .compact), "Page 1 of 3, stats")
+        XCTAssertEqual(HomePages.dotLabel(page: HomePages.ring, mode: .compact), "Page 2 of 3, the ring")
+        XCTAssertEqual(HomePages.dotLabel(page: HomePages.feed, mode: .compact), "Page 3 of 3, today's feed")
+        XCTAssertEqual(HomePages.dotLabel(page: nil, mode: .compact), "Page 2 of 3, the ring", "no position yet is the ring")
     }
 
     func testOnePanPerPagerHoweverManyCardsRegister() {

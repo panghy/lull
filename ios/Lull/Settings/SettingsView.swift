@@ -168,6 +168,7 @@ struct SettingsView: View {
     @Bindable private var store = AppEnvironment.shared.store
     @State private var showKeyCard = false
     @State private var showModelPicker = false
+    @AppStorage(StatsPrefs.boundaryKey) private var statsBoundary = DayBoundary.midnight.rawValue
     @State private var babyCard: BabyDTO?
     @State private var addingBaby = false
     @Bindable private var family = AppEnvironment.shared.family
@@ -247,6 +248,26 @@ struct SettingsView: View {
         case .babies:
             // Each baby's he, she or they is in its card.
             BabiesSection(store: store, card: $babyCard, adding: $addingBaby).settingsCard()
+        case .stats:
+            Section {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                    Text("Day boundary").foregroundStyle(Theme.text)
+                    Spacer(minLength: 8)
+                    Picker("Day boundary", selection: $statsBoundary) {
+                        ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
+                    .accessibilityIdentifier("stats.boundary")
+                }
+            } header: { SettingsGlass.header("Stats", id: "statsSettings") }
+            footer: {
+                Text(statsBoundary == DayBoundary.wake.rawValue
+                     ? "A day runs from the morning wake-up to the next one, so a night counts for the day before it."
+                     : "A day runs from midnight to midnight; a night is split at midnight.")
+                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            }
+            .settingsCard()
         case .modelKey:
             Section {
                 if let s = model.settings {

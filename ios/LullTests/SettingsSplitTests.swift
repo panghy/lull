@@ -17,10 +17,10 @@ import XCTest
 
     func testTheSingleListHasEverySectionInTodaysOrder() {
         // Babies, Model & key, Notifications, Account: Notifications, then sign out: the order of the list before the split
-        XCTAssertEqual(SettingsPart.listBlocks, [.babies, .modelKey, .notifications, .caregivers, .account])
+        XCTAssertEqual(SettingsPart.listBlocks, [.babies, .stats, .modelKey, .notifications, .caregivers, .account])
         XCTAssertEqual(Set(SettingsPart.allCases.flatMap(\.blocks)), Set(SettingsPart.listBlocks), "every block is in some part")
         XCTAssertEqual(SettingsPart.modelKey.blocks, [.modelKey], "the model, the key and the cost are one card")
-        XCTAssertEqual(SettingsPart.babies.blocks, [.babies])
+        XCTAssertEqual(SettingsPart.babies.blocks, [.babies, .stats], "Stats' day boundary sits under the babies")
     }
 
     func testTheSplitStartsOnBabies() {

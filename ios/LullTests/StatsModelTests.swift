@@ -1,0 +1,241 @@
+import XCTest
+@testable import Lull
+
+/// Stats: the day windows (midnight to midnight, or wake to wake), the night rule, a day's sums, the periods (complete days only),
+/// and the age band.
+@MainActor final class StatsModelTests: XCTestCase {
+    var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c
+    }()
+
+    func t(_ s: String, _ c: Calendar? = nil) -> Date {
+        let f = DateFormatter(); f.calendar = c ?? cal; f.timeZone = (c ?? cal).timeZone; f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm"
+        return f.date(from: s)!
+    }
+    func sleep(_ a: String, _ b: String?, _ c: Calendar? = nil) -> EventDTO {
+        EventDTO(type: EventKind.sleep, start: t(a, c), end: b.map { t($0, c) })
+    }
+    func bottle(_ at: String, taken: Double, offered: Double? = nil, milk: String? = "formula") -> EventDTO {
+        var p: [String: JSONValue] = ["takenMl": .number(taken), "offeredMl": .number(offered ?? taken)]
+        if let milk { p["milk"] = .string(milk) }
+        return EventDTO(type: EventKind.bottle, start: t(at), end: t(at), payload: p)
+    }
+    func breast(_ a: String, _ b: String?, sides: [String]) -> EventDTO {
+        EventDTO(type: EventKind.breast, start: t(a), end: b.map { t($0) }, payload: ["sides": .array(sides.map { .string($0) })])
+    }
+    func diaper(_ at: String, _ kind: String) -> EventDTO { EventDTO(type: EventKind.diaper, start: t(at), payload: ["kind": .string(kind)]) }
+    func status(_ at: String, _ kind: String) -> EventDTO { EventDTO(type: EventKind.status, start: t(at), payload: ["kind": .string(kind)]) }
+    func dayStart(_ at: String) -> EventDTO { EventDTO(type: EventKind.dayStart, start: t(at)) }
+    let h: TimeInterval = 3600
+
+    // MARK: The night rule
+
+    func testTheNightRule() {
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-12-14T19:10"), end: t("2026-12-15T07:05"), calendar: cal), "bedtime to morning")
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-12-15T01:30"), end: t("2026-12-15T06:40"), calendar: cal), "after a night waking")
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-12-14T19:00"), end: t("2026-12-14T21:00"), calendar: cal),
+                      "an evening stretch of 90 min or more, before a waking")
+        XCTAssertTrue(StatsEngine.isNight(start: t("2026-12-15T04:40"), end: t("2026-12-15T06:30"), calendar: cal), "back to sleep before 5 am")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-14T18:00"), end: t("2026-12-14T18:30"), calendar: cal), "an evening catnap")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-15T09:30"), end: t("2026-12-15T11:00"), calendar: cal), "a morning nap")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-15T13:00"), end: t("2026-12-15T16:30"), calendar: cal), "a long afternoon nap")
+        XCTAssertFalse(StatsEngine.isNight(start: t("2026-12-15T05:30"), end: t("2026-12-15T06:30"), calendar: cal), "an early morning nap")
+    }
+
+    // MARK: Day windows
+
+    func testMidnightToMidnight() {
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .midnight, events: [], calendar: cal)
+        XCTAssertEqual(w.start, t("2026-12-15T00:00")); XCTAssertEqual(w.end, t("2026-12-16T00:00"))
+    }
+
+    /// Wake to wake: a day starts at the morning wake-up (the end of the night, or Up for the day), so the night belongs to the day before.
+    func testWakeToWake() {
+        let ev = [sleep("2026-12-14T19:10", "2026-12-15T01:00"), sleep("2026-12-15T01:20", "2026-12-15T07:05"),
+                  sleep("2026-12-15T09:30", "2026-12-15T10:45"), sleep("2026-12-15T19:00", "2026-12-16T06:30")]
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .wake, events: ev, calendar: cal)
+        XCTAssertEqual(w.start, t("2026-12-15T07:05"), "the last night stretch's end, not the 1 am waking or the morning nap")
+        XCTAssertEqual(w.end, t("2026-12-16T06:30"))
+        let early = StatsEngine.window(containing: t("2026-12-15T05:00"), boundary: .wake, events: ev, calendar: cal)
+        XCTAssertEqual(early.end, t("2026-12-15T07:05"), "before the wake-up it is still the day before")
+        let d = StatsEngine.day(early, events: ev, now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertEqual(d.night, 5 * h + 50 * 60 + 5 * h + 45 * 60, "the whole night counts for the day before it")
+    }
+
+    func testUpForTheDayDecidesTheWake() {
+        let ev = [sleep("2026-12-14T19:10", "2026-12-15T06:10"), dayStart("2026-12-15T06:40")]
+        XCTAssertEqual(StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .wake, events: ev, calendar: cal).start, t("2026-12-15T06:40"))
+    }
+
+    func testWithoutAWakeTheDayTurnsAt6() {
+        XCTAssertEqual(StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .wake, events: [], calendar: cal).start, t("2026-12-15T06:00"))
+    }
+
+    /// Midnight to midnight across the spring DST change: a 23-hour day; the night is split at midnight.
+    func testDSTMidnightDay() {
+        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
+        let w = StatsEngine.window(containing: t("2026-03-08T12:00", ny), boundary: .midnight, events: [], calendar: ny)
+        XCTAssertEqual(w.duration, 23 * h)
+        let ev = [sleep("2026-03-07T20:00", "2026-03-08T06:00", ny)]
+        let d = StatsEngine.day(w, events: ev, now: t("2026-03-09T12:00", ny), calendar: ny)
+        XCTAssertEqual(d.night, 5 * h, "midnight to 6 am, one hour shorter that morning")
+        XCTAssertTrue(d.complete)
+    }
+
+    // MARK: A day's sums
+
+    func testADaysSleep() {
+        let ev = [sleep("2026-12-14T19:10", "2026-12-15T07:05"), sleep("2026-12-15T09:30", "2026-12-15T10:45"),
+                  sleep("2026-12-15T13:00", "2026-12-15T14:13")]
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .wake, events: ev, calendar: cal)
+        let yesterday = StatsEngine.window(containing: t("2026-12-15T05:00"), boundary: .wake, events: ev, calendar: cal)
+        let d = StatsEngine.day(yesterday, events: ev, now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertEqual(d.night, 11 * h + 55 * 60)
+        let today = StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertFalse(today.complete)
+        XCTAssertEqual(today.naps, 75 * 60 + 73 * 60)
+        XCTAssertEqual(today.napCount, 2)
+        XCTAssertEqual(today.longest, 75 * 60)
+    }
+
+    func testAnOpenSleepCountsUntilNow() {
+        let ev = [sleep("2026-12-15T13:00", nil)]
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .midnight, events: ev, calendar: cal)
+        XCTAssertEqual(StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal).naps, 75 * 60)
+    }
+
+    func testADaysFeedsAndDiapers() {
+        let ev = [bottle("2026-12-15T07:30", taken: 90, offered: 120), bottle("2026-12-15T10:30", taken: 120),
+                  bottle("2026-12-15T12:50", taken: 60, milk: "breast_milk"), bottle("2026-12-15T13:00", taken: 30, milk: nil),
+                  breast("2026-12-15T05:00", "2026-12-15T05:14", sides: ["left"]), breast("2026-12-15T08:00", "2026-12-15T08:12", sides: ["right"]),
+                  breast("2026-12-15T11:00", "2026-12-15T11:20", sides: ["left", "right"]),
+                  diaper("2026-12-15T07:00", "wet"), diaper("2026-12-15T09:00", "dirty"), diaper("2026-12-15T11:00", "both"),
+                  diaper("2026-12-14T23:00", "wet")]
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .midnight, events: ev, calendar: cal)
+        let d = StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertEqual(d.formulaMl, 210); XCTAssertEqual(d.breastMilkMl, 60); XCTAssertEqual(d.unspecifiedMl, 30); XCTAssertEqual(d.milkMl, 300)
+        XCTAssertEqual(d.bottles, 4); XCTAssertEqual(d.bottleTakenMl, 300); XCTAssertEqual(d.bottleOfferedMl, 330)
+        XCTAssertEqual(d.breastFeeds, 3); XCTAssertEqual(d.feeds, 7)
+        XCTAssertEqual(d.breastMinutes, 46); XCTAssertEqual(d.leftMinutes, 14); XCTAssertEqual(d.rightMinutes, 12); XCTAssertEqual(d.bothMinutes, 20)
+        XCTAssertEqual(d.diapers, 3); XCTAssertEqual(d.wet, 2); XCTAssertEqual(d.dirty, 2)
+        XCTAssertEqual(d.lastFeed, t("2026-12-15T13:00"))
+    }
+
+    /// Minutes by side only when a feed was on one side; a feed on both is "both sides", never split by guess.
+    func testTheSidesText() {
+        XCTAssertEqual(StatsText.sides(left: 14, right: 12, both: 0), "left 14 · right 12")
+        XCTAssertEqual(StatsText.sides(left: 14, right: 0, both: 20), "left 14 · both 20")
+        XCTAssertNil(StatsText.sides(left: 0, right: 0, both: 0))
+        XCTAssertEqual(StatsText.sideShare(left: 52, right: 48, both: 0), "L 52% · R 48%")
+        XCTAssertNil(StatsText.sideShare(left: 30, right: 30, both: 10), "a share only when every feed has one side")
+    }
+
+    // MARK: Periods
+
+    /// A night and a nap every day from 1 to 14 Dec; today (15 Dec) has only its nap so far.
+    func regularDays(from: Int = 1, to: Int = 14) -> [EventDTO] {
+        var ev: [EventDTO] = []
+        for d in from...to {
+            let day = String(format: "2026-12-%02d", d), next = String(format: "2026-12-%02d", d + 1)
+            ev.append(sleep("\(day)T19:00", "\(next)T07:00"))   // 12 h night
+            ev.append(sleep("\(day)T13:00", "\(day)T15:00"))      // 2 h nap
+            ev.append(bottle("\(day)T10:00", taken: 600))
+        }
+        return ev
+    }
+
+    func testAWeekIsTheLast7CompleteDaysAndTodayIsApart() {
+        var ev = regularDays()
+        ev.append(sleep("2026-12-15T12:00", "2026-12-15T13:00"))
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
+        XCTAssertEqual(p.days.count, 7)
+        XCTAssertEqual(p.days.first?.start, t("2026-12-08T00:00")); XCTAssertEqual(p.days.last?.end, t("2026-12-15T00:00"))
+        XCTAssertTrue(p.days.allSatisfy(\.complete))
+        XCTAssertEqual(p.today?.start, t("2026-12-15T00:00"))
+        // midnight to midnight: each day has the night's 7 h before 7 am and 5 h after 7 pm, and the 2 h nap
+        XCTAssertEqual(p.averageTotal!, 14 * h, accuracy: 1)
+        XCTAssertEqual(p.averageMilk!, 600, accuracy: 0.1)
+        let previous = StatsEngine.period(.week, offset: 1, events: ev, now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
+        XCTAssertEqual(previous.days.last?.end, t("2026-12-08T00:00"))
+        XCTAssertNil(previous.today)
+    }
+
+    func testAMonthIsTheLast30CompleteDaysAndComparesWithThe30Before() {
+        var ev = regularDays()
+        ev += [sleep("2026-11-10T19:00", "2026-11-11T06:00")]   // in the 30 days before
+        let p = StatsEngine.period(.month, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
+        XCTAssertEqual(p.days.count, 30)
+        XCTAssertEqual(p.days.first?.start, t("2026-11-15T00:00"))
+        XCTAssertEqual(p.loggedSleepDays, 14, "1 to 14 Dec")
+        XCTAssertEqual(p.previous.count, 30)
+        XCTAssertEqual(p.previous.first?.start, t("2026-10-16T00:00"))
+    }
+
+    /// Wake to wake: the week's days start at each morning's wake-up; an average day is 12 h of night and 2 h of naps.
+    func testAWeekWakeToWake() {
+        let ev = regularDays()
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .wake, calendar: cal)
+        XCTAssertEqual(p.days.count, 7)
+        XCTAssertEqual(p.days.last?.start, t("2026-12-14T07:00"))
+        XCTAssertEqual(p.days.last?.end, t("2026-12-15T07:00"))
+        XCTAssertEqual(p.averageNight!, 12 * h, accuracy: 1)
+        XCTAssertEqual(p.averageNaps!, 2 * h, accuracy: 1)
+    }
+
+    /// The first days: no averages before 3 complete logged days; the chart keeps empty slots.
+    func testEarlyData() {
+        let ev = regularDays(from: 13, to: 14)
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .wake, calendar: cal)
+        XCTAssertEqual(p.days.count, 7)
+        XCTAssertEqual(p.loggedSleepDays, 2)
+        XCTAssertNil(p.averageTotal, "shows after 3 full days")
+        XCTAssertTrue(p.fillingIn)
+        let none = StatsEngine.period(.week, offset: 0, events: [], now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
+        XCTAssertEqual(none.loggedSleepDays, 0); XCTAssertNil(none.averageMilk); XCTAssertTrue(none.fillingIn)
+    }
+
+    func testDaysInTargetAndUnderTargetNotes() {
+        var ev = regularDays(from: 7, to: 14)
+        // 13 Dec: a short night (4 + 5 h of night and a 2 h nap: 11 h), and teething logged that day
+        ev.removeAll { $0.start == t("2026-12-12T19:00") }
+        ev += [sleep("2026-12-12T21:00", "2026-12-13T04:00"), status("2026-12-13T18:00", "teething")]
+        let band = TargetBand(low: 12, high: 16, source: .aasm)
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: t("2026-12-15T14:15"), boundary: .midnight, calendar: cal)
+        XCTAssertEqual(p.inTarget(band), 6)
+        let under = p.underTarget(band)
+        XCTAssertEqual(under.map(\.start), [t("2026-12-13T00:00")])
+        XCTAssertEqual(under.first?.statuses, ["teething"])
+    }
+
+    /// Teething logged in the evening explains the short night after it: with midnight to midnight that night's day is the next one.
+    func testAStatusFromTheEveningBeforeCountsForTheDay() {
+        let ev = [sleep("2026-12-12T20:40", "2026-12-13T05:30"), status("2026-12-12T18:00", "teething"), status("2026-12-12T06:00", "travel")]
+        let w = StatsEngine.window(containing: t("2026-12-13T12:00"), boundary: .midnight, events: ev, calendar: cal)
+        XCTAssertEqual(StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal).statuses, ["teething"],
+                       "the 12 hours before the day count; the morning before does not")
+    }
+
+    // MARK: The age band
+
+    func testTheAgeBand() {
+        let now = t("2026-12-15T14:15")
+        XCTAssertEqual(TargetBand.band(birthDate: "2026-11-20", dueDate: nil, now: now, calendar: cal), TargetBand(low: 14, high: 17, source: .nsf))
+        XCTAssertEqual(TargetBand.band(birthDate: "2026-05-12", dueDate: nil, now: now, calendar: cal), TargetBand(low: 12, high: 16, source: .aasm))
+        XCTAssertEqual(TargetBand.band(birthDate: "2025-10-01", dueDate: nil, now: now, calendar: cal), TargetBand(low: 11, high: 14, source: .aasm))
+        XCTAssertEqual(TargetBand.band(birthDate: "2024-06-01", dueDate: nil, now: now, calendar: cal), TargetBand(low: 10, high: 13, source: .aasm))
+        // born 2 months early: 5 months old, 3 months corrected → the newborn band
+        XCTAssertEqual(TargetBand.band(birthDate: "2026-07-10", dueDate: "2026-09-10", now: now, calendar: cal), TargetBand(low: 14, high: 17, source: .nsf))
+        XCTAssertNil(TargetBand.band(birthDate: nil, dueDate: nil, now: now, calendar: cal))
+        XCTAssertEqual(TargetBand(low: 14, high: 17, source: .nsf).label, "14–17 h · NSF")
+        XCTAssertEqual(TargetBand(low: 12, high: 16, source: .aasm).label, "12–16 h")
+    }
+
+    // MARK: Text
+
+    func testDurations() {
+        XCTAssertEqual(StatsText.hm(13 * h + 58 * 60), "13 h 58")
+        XCTAssertEqual(StatsText.hm(11 * h), "11 h")
+        XCTAssertEqual(StatsText.hm(45 * 60), "45 min")
+    }
+}
