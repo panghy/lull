@@ -322,12 +322,15 @@ const hasReply = (turn: ChatRow[]) =>
   );
 
 /**
- * The stored turns as messages for the model. The last `VERBATIM_TURNS` turns are replayed:
- * what the parent and the server said word for word, the newest `FULL_TURNS` plus the newest
- * parent-initiated chat turn with a model reply (so a later re-plan trigger or a bare parent
- * row from a partly answered question set does not collapse Lull's last answer to a 300-char
- * record) with their tool calls and results, and the older ones as a short record each
- * (`recordOfTurn`). Without that, a day of re-plans makes every request carry every old plan.
+ * The stored turns since the last compaction summary as messages for the model. All turns
+ * since `summaryThroughSeq` stay append-only (cut only when compaction runs after
+ * `VERBATIM_TURNS + COMPACT_SLACK_TURNS`), so the older record prefix never shifts and
+ * invalidates prompt-cache breakpoints between turns 40 and 50.
+ *
+ * The newest `FULL_TURNS` plus the newest parent-initiated chat turn with a model reply stay
+ * in full (with tool calls and results), while older turns are replayed as one short record
+ * each (`recordOfTurn`). Without that, a day of re-plans makes every request carry every old
+ * plan.
  *
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
@@ -336,8 +339,8 @@ export interface HistoryWithBoundary {
   messages: ModelMessage[];
   /**
    * Number of leading messages produced from older compacted record turns strictly before the
-   * first full turn. This leading slice stays byte-identical on the next turn until compaction
-   * or eviction, making it the maximal immutable history cache boundary.
+   * first full turn. This leading slice stays byte-identical on the next turn until compaction,
+   * making it the maximal immutable history cache boundary.
    */
   stablePrefixCount: number;
 }
@@ -347,7 +350,7 @@ export function historyMessagesWithBoundary(
   timeZone: string,
   withTools = true,
 ): HistoryWithBoundary {
-  const turns = splitTurns(rows).slice(-VERBATIM_TURNS);
+  const turns = splitTurns(rows);
   const fullIndices = new Set<number>();
   for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
     fullIndices.add(i);

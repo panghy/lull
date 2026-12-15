@@ -135,11 +135,6 @@ describe("OpenRouter prompt caching", () => {
   });
 
   it("places cache breakpoints only for anthropic/ and google/ models, only on system/user messages, and leaves plain strings for openai/ and others", async () => {
-    const anthropic = await ctx.signInReady({ sub: "prov-anthropic" });
-    const google = await ctx.signInReady({ sub: "prov-google" });
-    const openai = await ctx.signInReady({ sub: "prov-openai" });
-    const other = await ctx.signInReady({ sub: "prov-other" });
-
     ctx.openrouter.models.push({
       id: "deepseek/deepseek-r1",
       name: "DeepSeek: R1",
@@ -147,18 +142,35 @@ describe("OpenRouter prompt caching", () => {
       completion: "0.000002",
     });
 
-    await request("PATCH", "/api/settings", {
-      token: google.token,
-      body: { model: "google/gemini-3.8-flash" },
-    });
-    await request("PATCH", "/api/settings", {
-      token: openai.token,
-      body: { model: "openai/gpt-6.1-sol" },
-    });
-    await request("PATCH", "/api/settings", {
-      token: other.token,
-      body: { model: "deepseek/deepseek-r1" },
-    });
+    const anthropic = await ctx.signInReady({ sub: "prov-anthropic" });
+    const google = await ctx.signInReady({ sub: "prov-google" });
+    const openai = await ctx.signInReady({ sub: "prov-openai" });
+    const other = await ctx.signInReady({ sub: "prov-other" });
+
+    expect(
+      (
+        await request("PATCH", "/api/settings", {
+          token: google.token,
+          body: { model: "google/gemini-3.8-flash" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request("PATCH", "/api/settings", {
+          token: openai.token,
+          body: { model: "openai/gpt-6.1-sol" },
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await request("PATCH", "/api/settings", {
+          token: other.token,
+          body: { model: "deepseek/deepseek-r1" },
+        })
+      ).status,
+    ).toBe(200);
 
     ctx.setNow(utc("09:00"));
     for (const session of [anthropic, google, openai, other]) {

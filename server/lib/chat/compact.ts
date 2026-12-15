@@ -90,6 +90,7 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
             },
           ],
           [0],
+          { model },
         ),
       },
       { timeoutMs: COMPACT_TIMEOUT_MS, idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS },

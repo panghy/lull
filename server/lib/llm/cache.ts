@@ -1,18 +1,38 @@
 /**
  * Prompt-caching helpers for OpenRouter chat completions.
  *
- * Anthropic (and other providers using explicit breakpoints on OpenRouter) read
- * `cache_control: { type: "ephemeral" }` on multipart text content blocks, up to 4
- * breakpoints per request. OpenAI and Google Gemini cache automatically by prefix and
- * benefit from the exact same byte-stable prefix layout.
+ * Anthropic (`anthropic/*`) and Google Gemini (`google/*`) honor explicit
+ * `cache_control: { type: "ephemeral" }` markers on multipart text blocks (Anthropic: max 4
+ * breakpoints per request). OpenAI and other OpenAI-compatible providers cache automatically
+ * by prefix and may reject array content or `cache_control` on non-system/user roles, so they
+ * receive plain strings with the exact same byte-stable prefix layout.
  */
-import type { CacheControl, ChatMessage, ChatMessageContent, TextContentPart } from "./openrouter";
+import type {
+  CacheControl,
+  ChatMessage,
+  ChatMessageContent,
+  ChatRole,
+  TextContentPart,
+} from "./openrouter";
 
 /** Anthropic's documented maximum number of `cache_control` breakpoints per request. */
 export const MAX_CACHE_BREAKPOINTS = 4;
 
-/** Ephemeral prompt-cache marker understood by OpenRouter (Anthropic, Gemini explicit). */
+/** Ephemeral prompt-cache marker understood by OpenRouter (Anthropic, Google explicit). */
 export const EPHEMERAL_CACHE: CacheControl = { type: "ephemeral" };
+
+const CACHEABLE_ROLES: ReadonlySet<ChatRole> = new Set(["system", "user"]);
+
+/**
+ * True when `model` routes to a provider on OpenRouter that expects explicit
+ * `cache_control: { type: "ephemeral" }` breakpoints (`anthropic/*` and `google/*`).
+ * Other providers (e.g. `openai/*`, `deepseek/*`) cache automatically by prefix and keep
+ * plain string message contents.
+ */
+export function usesExplicitCacheBreakpoints(model: string): boolean {
+  const id = model.toLowerCase();
+  return id.startsWith("anthropic/") || id.startsWith("google/");
+}
 
 /** Extracts plain text from either a string message or a multipart content block array. */
 export function messageText(content: ChatMessageContent | undefined): string {
@@ -27,9 +47,11 @@ export function messageText(content: ChatMessageContent | undefined): string {
 
 /**
  * Returns a shallow copy of `message` whose content carries `cache_control: { type: "ephemeral" }`
- * on its final text block, or `null` when the message has no non-empty text content.
+ * on its final text block, or `null` when the message is not a `system`/`user` message or has
+ * no non-empty text content.
  */
 export function withCacheControl(message: ChatMessage): ChatMessage | null {
+  if (!CACHEABLE_ROLES.has(message.role)) return null;
   if (typeof message.content === "string") {
     if (message.content.length === 0) return null;
     const part: TextContentPart = {
@@ -63,21 +85,33 @@ export function countCacheBreakpoints(messages: readonly ChatMessage[]): number 
   return count;
 }
 
+export interface CacheBreakpointOptions {
+  /** OpenRouter model id. When provided, only `anthropic/*` and `google/*` receive explicit markers. */
+  model?: string;
+  /** Maximum breakpoints to place (clamped to `MAX_CACHE_BREAKPOINTS = 4`). */
+  maxBreakpoints?: number;
+}
+
 /**
- * Marks up to `maxBreakpoints` (clamped to `MAX_CACHE_BREAKPOINTS = 4`) message positions with
- * `cache_control: { type: "ephemeral" }`.
+ * Marks up to `maxBreakpoints` (clamped to `MAX_CACHE_BREAKPOINTS = 4`) `system`/`user` message
+ * positions with `cache_control: { type: "ephemeral" }` for explicit-caching providers
+ * (`anthropic/*`, `google/*`). Leaves plain strings untouched for other providers.
  *
- * When a target message has empty or `null` content (for example, an assistant `tool_calls`
- * message with no text), walks backward within the same segment until the nearest markable
- * message is found without colliding with an earlier breakpoint.
+ * When a target index points to an `assistant`, `tool`, or empty message, walks backward within
+ * the same segment until the nearest markable `system`/`user` message is found without colliding
+ * with an earlier breakpoint.
  */
 export function applyCacheBreakpoints(
   messages: readonly ChatMessage[],
   targetIndices: readonly number[],
-  maxBreakpoints = MAX_CACHE_BREAKPOINTS,
+  options: number | CacheBreakpointOptions = {},
 ): ChatMessage[] {
-  const limit = Math.max(0, Math.min(maxBreakpoints, MAX_CACHE_BREAKPOINTS));
+  const { model, maxBreakpoints = MAX_CACHE_BREAKPOINTS } =
+    typeof options === "number" ? { maxBreakpoints: options } : options;
   const out = [...messages];
+  if (model !== undefined && !usesExplicitCacheBreakpoints(model)) return out;
+
+  const limit = Math.max(0, Math.min(maxBreakpoints, MAX_CACHE_BREAKPOINTS));
   if (limit === 0 || out.length === 0 || targetIndices.length === 0) return out;
 
   const unique = [...new Set(targetIndices)]
@@ -86,10 +120,8 @@ export function applyCacheBreakpoints(
 
   let selected = unique;
   if (selected.length > limit) {
-    const hasSystem = selected[0] === 0;
-    selected = hasSystem
-      ? [0, ...selected.slice(selected.length - (limit - 1))]
-      : selected.slice(selected.length - limit);
+    // Always preserve the earliest target (the system-prefix breakpoint) plus the newest history targets.
+    selected = [unique[0]!, ...unique.slice(unique.length - (limit - 1))];
   }
 
   let prevMarked = -1;

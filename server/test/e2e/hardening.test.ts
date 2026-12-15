@@ -201,7 +201,7 @@ describe("hardening", () => {
 
     const body = ctx.openrouter.chats.at(-1)!.body;
     expect(body.tools).toBeUndefined();
-    expect(body.messages.map((m) => m.role)).toEqual(["system", "user", "user"]);
+    expect(body.messages.map((m) => m.role)).toEqual(["system", "system", "user", "user"]);
     expect(body.messages.some((m) => m.tool_calls !== undefined)).toBe(false);
     expect(res.body.messages.map((m: any) => m.text)).toEqual(["Hello."]);
   });

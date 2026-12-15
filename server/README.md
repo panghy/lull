@@ -869,14 +869,17 @@ route budget.
    the last 50 (including `cachedTokens` and `cacheWriteTokens`), and completed calls with cache
    metrics emit a structured `openrouter call usage` log line (no baby or parent text).
 6. **Prompt caching:** the static system prompt (`SYSTEM_PROMPT`) and tool definitions contain
-   no baby name, gendered pronouns, dates, or timestamps, keeping the prefix byte-identical
-   across families, babies, and turns for cross-family cache hits (per-baby naming and pronoun
-   guidance lives in the dynamic per-turn opening message beside the JSON context). Every
-   OpenRouter call attaches `cache_control: { type: "ephemeral" }` multipart breakpoints on
-   the static system prompt, the end of the immutable conversation history prefix (summary +
-   older record turns), and the end of conversation history right before the dynamic opening
-   message (and on `COMPACT_PROMPT` for compaction calls), strictly capped at 4 breakpoints
-   (Anthropic's limit) while keeping the prefix byte-stable for OpenAI/Gemini automatic caching.
+   no baby name, gendered pronouns, dates, or timestamps, keeping `messages[0]` + tools
+   byte-identical across families, babies, and turns; per-baby naming and pronoun guidance
+   (`babyNamingPrompt`) follows as a second `system` message (`messages[1]`, system priority,
+   stable per baby across turns). For providers that need explicit markers (`anthropic/*` and
+   `google/*`), OpenRouter calls attach `cache_control: { type: "ephemeral" }` multipart blocks
+   only on `system`/`user` messages — on `messages[1]`, the end of the immutable conversation
+   history prefix (summary + older record turns, kept append-only between compactions so turns
+   41–50 never shift the cached prefix), and the nearest `user`/`system` message at the end of
+   conversation history before the dynamic opening message (and on `COMPACT_PROMPT` for
+   compaction calls), capped at 4 breakpoints (Anthropic's limit). OpenAI and other
+   automatic-caching providers keep plain string messages with the same byte-stable prefix.
 
 ### The model picker
 

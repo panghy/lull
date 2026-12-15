@@ -5,10 +5,11 @@
  * turns (no baby name, no gendered pronouns, no dates or times) so providers can cache the
  * system prompt + tools prefix across every request and across families.
  *
- * Baby-specific naming and pronoun rules (`babyNamingPrompt`) go into the dynamic per-turn
- * opening message right beside the JSON context. The name stands once, as quoted data in one
- * field, and never as part of a sentence: a name that is not made of the signs of a name is
- * not written at all, and the model then uses the pronoun.
+ * Baby-specific naming and pronoun rules (`babyNamingPrompt`) go into a second `system`
+ * message right after `SYSTEM_PROMPT` so naming stays at system priority and stable per baby
+ * across turns. The name stands once, as quoted data in one field, and never as part of a
+ * sentence: a name that is not made of the signs of a name is not written at all, and the
+ * model then uses the pronoun.
  */
 import { NAME_PLACEHOLDER } from "./guards";
 import {

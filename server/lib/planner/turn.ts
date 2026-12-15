@@ -287,7 +287,6 @@ function openingMessage(context: PlanningContext, input: TurnInput): string {
   const said = input.opening.from === "parent" ? "Parent says" : "Trigger";
   return [
     `Context (JSON):\n${JSON.stringify(contextForModel(context))}`,
-    babyNamingPrompt(context.baby),
     ...(input.instruction ? [input.instruction] : []),
     `${said}: ${input.opening.text}`,
   ].join("\n\n");
@@ -323,22 +322,25 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       : await rowsAfter(db, babyId, context.state?.summaryThroughSeq ?? 0);
   const history = historyMessagesWithBoundary(stored, timeZone, tools.length > 0);
   const hasSummary = Boolean(context.state?.summary);
-  const historyStart = hasSummary ? 2 : 1;
+  // messages[0] = invariant SYSTEM_PROMPT, messages[1] = per-baby babyNamingPrompt (system priority,
+  // stable per baby and cached with BP1), messages[2]? = rolling summary, then history, then opening.
+  const historyStart = hasSummary ? 3 : 2;
   const historyEnd = historyStart + history.messages.length - 1;
   const stableHistoryEnd =
     history.stablePrefixCount > 0
       ? historyStart + history.stablePrefixCount - 1
       : hasSummary
-        ? 1
+        ? 2
         : -1;
-  const breakpointTargets = [0];
-  if (stableHistoryEnd > 0) breakpointTargets.push(stableHistoryEnd);
+  const breakpointTargets = [1];
+  if (stableHistoryEnd > 1) breakpointTargets.push(stableHistoryEnd);
   if (history.messages.length > 0 && historyEnd !== stableHistoryEnd) {
     breakpointTargets.push(historyEnd);
   }
   const messages: ChatMessage[] = applyCacheBreakpoints(
     [
       { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: babyNamingPrompt(context.baby) },
       ...(context.state?.summary
         ? [
             {
@@ -351,6 +353,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       { role: "user", content: openingMessage(context, input) },
     ],
     breakpointTargets,
+    { model },
   );
 
   const writer: EventWriter = { familyId, babyId, memberId: input.memberId };
