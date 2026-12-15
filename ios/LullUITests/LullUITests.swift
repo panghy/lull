@@ -1489,11 +1489,14 @@ final class LullUITests: XCTestCase {
         }
     }
 
+    /// Offline the pulls fail, so the plan is stale: one quiet line, "Plan not refreshed · Try again", its note saying offline. The offline
+    /// line steps aside for it.
     @MainActor func testOfflineHomeHasOneQuietLineUnderTheStatus() {
         let app = launch(extra: ["LULL_OFFLINE": "1"])
-        let line = app.staticTexts["offlineLine"]
+        let line = app.descendants(matching: .any)["staleLine"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 8))
-        XCTAssertEqual(line.label, "Offline — your changes are saved on this phone", "VoiceOver reads it")
+        XCTAssertEqual(app.staticTexts["replanNote"].label, "You're offline. The plan refreshes once you're back.", "VoiceOver reads it")
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists, "one line, not two")
         // under the status (the mock offline has no plan, so no status card: under the ring) and above the buttons
         let status = app.descendants(matching: .any)["headline"].firstMatch
         XCTAssertGreaterThan(line.frame.minY, status.exists ? status.frame.maxY - 1 : app.descendants(matching: .any)["dayRing"].firstMatch.frame.minY)
@@ -1501,7 +1504,8 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["planStale"].exists, "no banner")
         // a change made offline is kept, and the line stays
         tap(app, "btn.feeding"); tap(app, "side.left"); closeCard(app)
-        XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["staleLine"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["offlineLine"].exists)
     }
 
     @MainActor func testOnlineHomeHasNoOfflineLine() {

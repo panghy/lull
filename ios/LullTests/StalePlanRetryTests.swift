@@ -66,7 +66,7 @@ import SwiftData
         mock.offline = true
         await s.retryPlan()
         XCTAssertEqual(mock.planReasons, [])
-        XCTAssertEqual(s.replanNote, AppStore.replanOfflineNote)
+        XCTAssertEqual(s.staleNote, AppStore.replanOfflineNote)
         XCTAssertTrue(s.planStaleShown)
     }
 
@@ -94,5 +94,30 @@ import SwiftData
         await s.retryPlan()   // straight after: ignored
         XCTAssertEqual(mock.planReasons, [], "one attempt (it failed), no second call")
         XCTAssertEqual(s.replanAttempts, 1)
+    }
+
+    /// At most one quiet line: while the stale line shows, the offline line steps aside; offline, the stale line's note says so.
+    func testWhileStaleOnlyTheStaleLineShowsAndOfflineIsItsNote() async throws {
+        let (s, mock) = try await makeStore()
+        await s.refresh()
+        XCTAssertFalse(s.offlineLineShown); XCTAssertNil(s.staleNote)
+        mock.offline = true
+        await s.refresh(); await s.refresh()   // two failed pulls in a row, offline
+        XCTAssertTrue(s.planStaleShown)
+        XCTAssertFalse(s.offlineLineShown, "the stale line shows instead")
+        XCTAssertEqual(s.staleNote, AppStore.replanOfflineNote, "its note says offline, before any tap")
+        await s.retryPlan()
+        XCTAssertEqual(mock.planReasons, [], "offline: no model call")
+        XCTAssertEqual(s.staleNote, AppStore.replanOfflineNote)
+        // a server error (not offline): the plain stale line, no note until a re-plan fails
+        mock.offline = false; s.allowReplanNowForTesting()
+        mock.failAlways["snapshot"] = .server(503, "unavailable")
+        await s.refresh(); await s.refresh()
+        XCTAssertFalse(s.offlineLineShown)
+        XCTAssertNil(s.staleNote)
+        // fresh again: no stale line, no note
+        mock.failAlways["snapshot"] = nil
+        await s.refresh()
+        XCTAssertFalse(s.planStaleShown); XCTAssertNil(s.staleNote)
     }
 }

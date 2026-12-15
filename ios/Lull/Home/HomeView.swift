@@ -584,7 +584,7 @@ struct HomeView: View {
                         .buttonStyle(.plain).foregroundStyle(Theme.accent)
                         .accessibilityLabel("Refresh plan").accessibilityIdentifier("staleTryAgain")
                 }
-                if let note = store.replanNote {
+                if let note = store.staleNote {
                     Text(note).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("replanNote")
                 }
             }

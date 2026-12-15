@@ -419,7 +419,7 @@ final class IPadUITests: XCTestCase {
         for (o, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
             XCUIDevice.shared.orientation = o
             let app = try launch(["LULL_OFFLINE": "1"])
-            XCTAssertTrue(app.staticTexts["offlineLine"].waitForExistence(timeout: 10), name)
+            XCTAssertTrue(app.descendants(matching: .any)["staleLine"].firstMatch.waitForExistence(timeout: 10), name)
             sleep(1)
             try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir + "/ipad-offline-\(name).png"))
             app.terminate()

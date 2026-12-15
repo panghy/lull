@@ -102,16 +102,23 @@ import SwiftData
         XCTAssertFalse(s.offlineLine.isShown, "a new account does not start offline")
     }
 
-    func testTheLineHidesWhileTheNetworkBlockedMessageShows() async throws {
+    /// One quiet line at most: a failure (a write or a pull) leaves the plan stale, and the stale line ("Plan not refreshed · Try again",
+    /// its note saying offline) takes the offline line's place; the network-blocked message never brings the offline line back.
+    func testTheStaleLineTakesTheOfflineLinesPlace() async throws {
         let (s, m) = try makeStore()
         m.offline = true
-        await s.refresh(); await s.refresh()
-        XCTAssertTrue(s.offlineLineShown)
+        s.log(EventKind.diaper, payload: ["kind": "wet"])
+        await s.flush(); await s.flush()
+        XCTAssertTrue(s.offlineLine.isShown, "two failures in a row")
+        XCTAssertTrue(s.planStaleShown)
+        XCTAssertFalse(s.offlineLineShown, "the stale line shows instead")
+        XCTAssertEqual(s.staleNote, AppStore.replanOfflineNote, "and says offline")
         s.lastError = AppStore.blockedMessage(.server(403, "<html>"))
-        XCTAssertFalse(s.offlineLineShown, "that message already says the changes are saved: one is enough")
-        s.lastError = "Something else went wrong."
-        XCTAssertTrue(s.offlineLineShown)
+        XCTAssertFalse(s.offlineLineShown)
         s.lastError = nil
-        XCTAssertTrue(s.offlineLineShown)
+        XCTAssertFalse(s.offlineLineShown)
+        m.offline = false
+        await s.refresh()
+        XCTAssertFalse(s.planStaleShown); XCTAssertFalse(s.offlineLineShown); XCTAssertNil(s.staleNote)
     }
 }

@@ -1160,7 +1160,12 @@ final class AppStore {
     /// The quiet "Offline" line on Home: shown after two failed pulls or writes in a row, gone at the next one that works.
     private(set) var offlineLine = OfflineLine()
     /// The line Home shows: not while the network-blocked message is up, which already says the changes are saved on this phone.
-    var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) }
+    /// Never with the stale line ("Plan not refreshed · Try again"): one quiet line at most, and offline is the stale line's note.
+    var offlineLineShown: Bool { offlineLine.isShown && !(lastError.map(Self.isBlockedMessage) ?? false) && !staleLineShown }
+    /// Home's "Plan not refreshed · Try again" line (or "Refreshing the plan…" while a re-plan runs).
+    var staleLineShown: Bool { replanning || planStaleShown }
+    /// The note under the stale line: why the last re-plan did not work, else "You're offline…" when the pulls keep failing offline.
+    var staleNote: String? { replanNote ?? (planStaleShown && lastPullOffline ? Self.replanOfflineNote : nil) }
     static func isBlockedMessage(_ m: String) -> Bool { m.contains(savedOnPhone) }
     /// The words every network-blocked message carries.
     static let savedOnPhone = "Your changes are saved on this phone"
@@ -1203,7 +1208,7 @@ final class AppStore {
 
     /// A re-plan asked for by the parent (pull to refresh or Try again on a stale plan) is running: the planning light is on.
     private(set) var replanning = false
-    /// Why the last re-plan did not work, under "Plan not refreshed"; nil once a plan arrives.
+    /// Why the last re-plan did not work (the model was slow), under "Plan not refreshed"; nil once a plan arrives. Offline is `staleNote`.
     private(set) var replanNote: String?
     /// Re-plans started (model calls asked for), for the tests.
     private(set) var replanAttempts = 0
@@ -1243,7 +1248,7 @@ final class AppStore {
         defer { replanning = false }
         await refresh(showPlanning: true)
         guard signedIn, epoch == myEpoch else { return }
-        if planNotRefreshed, lastPullOffline { replanNote = Self.replanOfflineNote; return }
+        if planNotRefreshed, lastPullOffline { return }   // offline: no model call; the note says so (`staleNote`)
         replanAttempts += 1
         do {
             let u = try await scoped { try await api.requestPlan(reason: "manual") }
