@@ -40,7 +40,9 @@ struct HistoryWeekRow<CalendarContent: View>: View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text(HistoryWeek.label(selection.weekStart, calendar: calendar))
-                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("weekLabel")
+                    .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)   // one line, shrunk at the large sizes: never "6 – 12 / December"
+                    .accessibilityIdentifier("weekLabel")
                 Spacer()
                 roundButton("chevron.left", label: "Previous week", id: "weekPrev") { move(-1) }
                 let forward = HistoryWeek.canGoForward(selection.weekStart, today: today, calendar: calendar)
@@ -188,6 +190,7 @@ struct HistoryCalendar: View {
                 arrow("chevron.left", "Previous month", "calPrev") { month = HistoryMonth.shifted(month, months: -1, calendar: calendar) }
                 Spacer()
                 Text(HistoryMonth.title(month, calendar: calendar)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.5)   // shrunk, not cut ("December 20…"), between the arrows at the large sizes
                     .accessibilityIdentifier("calTitle")
                 Spacer()
                 arrow("chevron.right", "Next month", "calNext") { month = HistoryMonth.shifted(month, months: 1, calendar: calendar) }

@@ -77,12 +77,15 @@ struct TabBarView: View {
         Button { selection = t } label: {
             VStack(spacing: 2) {
                 Image(systemName: selection == t ? Self.icons(t).on : Self.icons(t).off).font(.system(size: 22, weight: Self.iconWeight))
-                if layoutMode.barShowsLabels { Text(label).font(Theme.ui(11, weight: .medium)) }
+                // as the system's tab bar: the labels stop growing at the large sizes (they cut to "Setti…" at AX2), and a long press
+                // shows the item large (the Large Content Viewer)
+                if layoutMode.barShowsLabels { Text(label).font(Theme.ui(11, weight: .medium)).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.xLarge) }
             }
             .foregroundStyle(selection == t ? Theme.accent : Color.secondary).frame(maxWidth: .infinity, minHeight: 50)
         }
         .hoverEffect(.highlight)
         .accessibilityLabel(label).accessibilityAddTraits(selection == t ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Image(systemName: Self.icons(t).off); Text(label) }
         .accessibilityIdentifier("tab.\(t.rawValue)")
     }
 }

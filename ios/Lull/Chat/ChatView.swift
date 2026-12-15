@@ -137,6 +137,23 @@ struct ChatView: View {
         }
     }
 
+    private var chatChip: some View { BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings) }
+
+    /// The baby's state ("Awake · 45 min"), on one line.
+    private var statePill: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            HStack(spacing: 7) {
+                Circle().fill(ChatColors.pillDot).frame(width: 8, height: 8)
+                Text(ChatHeader.pillText(store.home, now: store.now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).fixedSize()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Capsule().fill(ChatColors.pill))
+            .accessibilityElement(children: .combine).accessibilityIdentifier("chatStatePill")
+        }
+        .fixedSize()
+    }
+
     /// "Ask Lull" and the state pill, as in the mock; Done when the page is a sheet.
     private var header: some View {
         VStack(spacing: 6) {
@@ -147,18 +164,16 @@ struct ChatView: View {
             if !inTab { Button("Done") { keepFocusUntil = .distantPast; dismiss() }.font(Theme.ui(16, weight: .semibold)).foregroundStyle(ChatColors.action).accessibilityIdentifier("closeChat") }
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
-        HStack(spacing: 10) {
-            BabyChip(store: store, onSwitch: { t in withAnimation { babyToast = t } }, openSettings: openBabySettings)
-            Spacer(minLength: 8)
-            TimelineView(.periodic(from: .now, by: 30)) { _ in
-                let now = store.now
-                HStack(spacing: 7) {
-                    Circle().fill(ChatColors.pillDot).frame(width: 8, height: 8)
-                    Text(ChatHeader.pillText(store.home, now: now)).font(Theme.ui(13.5, weight: .semibold)).foregroundStyle(Theme.text).oneLine()
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(Capsule().fill(ChatColors.pill))
-                .accessibilityElement(children: .combine).accessibilityIdentifier("chatStatePill")
+        // the pill beside the chip; when it does not fit (the large text sizes), under it, whole: never "Awake 45…"
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                chatChip
+                Spacer(minLength: 8)
+                statePill
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                chatChip
+                statePill
             }
         }
         BabyToastSlot(toast: $babyToast, store: store)

@@ -195,7 +195,8 @@ struct HomeView: View {
     private func placement(_ s: RingSheet) -> RingPopover.Placement? {
         guard RingPopover.usesPopover(mode) else { return .below }
         let anchor = ringAnchor.offsetBy(dx: ringBoxFrame.minX, dy: ringBoxFrame.minY)
-        return RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame)
+        // clear of the ring's centre (the countdown) where there is room beside the target (the wide landscape layout)
+        return RingPopover.placement(ideal: idealPopupSize(s), anchor: anchor, container: pageFrame, avoid: RingPopover.centre(ofRing: ringBoxFrame))
     }
 
     /// The popup's ideal size, as the popover would show it: the editor and the decision at their 440 × 700; the rest measured.

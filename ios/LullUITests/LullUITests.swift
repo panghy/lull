@@ -673,6 +673,7 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["decisionDetail"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.datePickers.firstMatch.exists, "no time to change")
         XCTAssertFalse(app.buttons["saveEvent"].exists)
+        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }   // Delete ends the form
         tap(app, "deleteEvent"); tap(app, "confirmDelete")
         XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
     }

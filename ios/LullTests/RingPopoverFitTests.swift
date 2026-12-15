@@ -49,4 +49,38 @@ import SwiftUI
         XCTAssertEqual(RingPopover.Placement.below.arrowEdge, .top, "the arrow on the popover's top edge, the popover under the target")
         XCTAssertEqual(RingPopover.Placement.above.arrowEdge, .bottom)
     }
+
+    // MARK: Clear of the ring's centre (the countdown)
+
+    /// The iPad mini in landscape: the ring on the left (480 points), its centre text in the middle half.
+    let ringBox = CGRect(x: 40, y: 110, width: 480, height: 480)
+    var centre: CGRect { RingPopover.centre(ofRing: ringBox) }
+
+    func testInLandscapeAPopoverBesideTheRingRatherThanOverItsCentre() {
+        // a ghost at the ring's top right: under it, a 440 × 300 card would cover the countdown; to its right there is room
+        let p = RingPopover.placement(ideal: CGSize(width: 440, height: 300), anchor: target(450, 170), container: miniLandscape, avoid: centre)
+        XCTAssertEqual(p, .trailing)
+        XCTAssertEqual(p?.arrowEdge, .leading, "the arrow on the side facing the target")
+        // a target left of the centre with room on its left opens there
+        let wide = CGRect(x: 0, y: 24, width: 1366, height: 1000)
+        let ring = CGRect(x: 500, y: 200, width: 480, height: 480)
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 300), anchor: target(520, 300), container: wide,
+                                             avoid: RingPopover.centre(ofRing: ring)), .leading)
+    }
+
+    func testAPopoverThatMissesTheCentreKeepsItsPlace() {
+        // a target over the ring's top: a short card under it ends before the centre, so it stays under it
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 120), anchor: target(258, 60), container: miniLandscape, avoid: centre),
+                       .below, "under it: the card ends before the centre")
+        XCTAssertFalse(RingPopover.frame(.below, ideal: CGSize(width: 440, height: 120), anchor: target(258, 60), container: miniLandscape).intersects(centre))
+    }
+
+    func testWithNoRoomBesideItTheOldRuleStands() {
+        // portrait: the editor under a top badge covers the centre, but there is no room beside the ring: under it, as before
+        let ring = CGRect(x: 132, y: 100, width: 480, height: 480)
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 700), anchor: target(427, 130), container: miniPortrait,
+                                             avoid: RingPopover.centre(ofRing: ring)), .below)
+        // and with nothing to avoid, the rule is unchanged
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 300), anchor: target(450, 170), container: miniLandscape), .below)
+    }
 }

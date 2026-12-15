@@ -275,6 +275,7 @@ final class IPadUITests: XCTestCase {
         let row = app.buttons["logRow.sleep"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
+        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }   // Delete ends the form
         XCTAssertTrue(app.buttons["deleteEvent"].waitForExistence(timeout: 5))
         app.buttons["deleteEvent"].tap()
         app.buttons["confirmDelete"].firstMatch.tap()

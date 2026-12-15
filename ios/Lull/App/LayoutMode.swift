@@ -98,22 +98,58 @@ enum RingPopover {
     /// The popover's arrow points at a 44 point square around the tapped target, in the ring box's coordinates.
     static func anchor(center: CGPoint) -> CGRect { CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44) }
 
-    /// Where an iPad ring popup opens from its target: under it (preferred) or over it, its arrow on the edge facing the target.
+    /// Where an iPad ring popup opens from its target: under it (preferred) or over it, or beside it (`leading`: to its left, `trailing`: to
+    /// its right) when under or over would cover the ring's centre; its arrow on the edge facing the target.
     enum Placement: Equatable {
-        case below, above
-        var arrowEdge: Edge { self == .below ? .top : .bottom }
+        case below, above, leading, trailing
+        var arrowEdge: Edge {
+            switch self { case .below: .top; case .above: .bottom; case .leading: .trailing; case .trailing: .leading }
+        }
     }
     /// Kept clear of the window's edges, and the arrow's length.
     static let margin: CGFloat = 12, arrow: CGFloat = 13
 
     /// The popup is a popover only when its ideal size fits from the target (`anchor`) in the window's safe area (`container`), under it or
     /// over it; nil: it opens as a card (the sheet the iPhone uses). Decided from the space, not the device, so Split View is covered too.
-    static func placement(ideal: CGSize, anchor: CGRect, container: CGRect) -> Placement? {
+    ///
+    /// `avoid` (the ring's centre, where the countdown is): a popover that fits under or over the target but would cover it opens beside the
+    /// target instead (on the side away from the centre first) when it fits there clear of it; with no such room, the rule above stands.
+    static func placement(ideal: CGSize, anchor: CGRect, container: CGRect, avoid: CGRect? = nil) -> Placement? {
         guard ideal.width <= container.width - 2 * margin else { return nil }
-        if ideal.height <= container.maxY - margin - (anchor.maxY + arrow) { return .below }
-        if ideal.height <= (anchor.minY - arrow) - (container.minY + margin) { return .above }
-        return nil
+        let vertical = [Placement.below, .above].filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
+        guard let avoid, !avoid.isEmpty else { return vertical.first }
+        let away: [Placement] = anchor.midX >= avoid.midX ? [.trailing, .leading] : [.leading, .trailing]
+        for p in vertical + away where fits(p, ideal: ideal, anchor: anchor, container: container) {
+            if !frame(p, ideal: ideal, anchor: anchor, container: container).intersects(avoid) { return p }
+        }
+        return vertical.first
     }
+
+    /// The room on that side of the target holds the popup (and its arrow, and the margins).
+    static func fits(_ p: Placement, ideal: CGSize, anchor: CGRect, container: CGRect) -> Bool {
+        switch p {
+        case .below: ideal.height <= container.maxY - margin - (anchor.maxY + arrow)
+        case .above: ideal.height <= (anchor.minY - arrow) - (container.minY + margin)
+        case .trailing: ideal.width <= container.maxX - margin - (anchor.maxX + arrow) && ideal.height <= container.height - 2 * margin
+        case .leading: ideal.width <= (anchor.minX - arrow) - (container.minX + margin) && ideal.height <= container.height - 2 * margin
+        }
+    }
+
+    /// Where the popup would sit: centred on the target along the other axis, kept inside the margins.
+    static func frame(_ p: Placement, ideal: CGSize, anchor: CGRect, container: CGRect) -> CGRect {
+        func clampX(_ x: CGFloat) -> CGFloat { min(max(x, container.minX + margin), container.maxX - margin - ideal.width) }
+        func clampY(_ y: CGFloat) -> CGFloat { min(max(y, container.minY + margin), container.maxY - margin - ideal.height) }
+        let origin: CGPoint = switch p {
+        case .below: CGPoint(x: clampX(anchor.midX - ideal.width / 2), y: anchor.maxY + arrow)
+        case .above: CGPoint(x: clampX(anchor.midX - ideal.width / 2), y: anchor.minY - arrow - ideal.height)
+        case .trailing: CGPoint(x: anchor.maxX + arrow, y: clampY(anchor.midY - ideal.height / 2))
+        case .leading: CGPoint(x: anchor.minX - arrow - ideal.width, y: clampY(anchor.midY - ideal.height / 2))
+        }
+        return CGRect(origin: origin, size: ideal)
+    }
+
+    /// The ring's centre, where its label and countdown are: the middle half across, the middle 40% down.
+    static func centre(ofRing ring: CGRect) -> CGRect { ring.insetBy(dx: ring.width * 0.25, dy: ring.height * 0.3) }
 }
 
 /// The Log on the iPad in wide landscape: the list and the entry's detail side by side.
@@ -124,8 +160,9 @@ enum LogDetail {
 }
 
 extension View {
-    /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone.
-    func formSheet() -> some View { presentationSizing(.form) }
+    /// A form sheet on the iPad (a centred sheet over a dimmed screen); the bottom sheet it is on the iPhone. From the accessibility sizes up the larger page sheet, so the big text is not squeezed into a short card (the
+    /// editor's rows, the Add baby questions).
+    func formSheet() -> some View { modifier(FormSheetSizing()) }
 }
 
 /// Chat on the iPad: a conversation column at most 760 points wide; in wide landscape a Today-at-a-glance panel beside it.
@@ -162,4 +199,11 @@ enum PadShortcuts {
         }
     }
     static func modifiers(_ i: Item) -> EventModifiers { i.shift ? [.command, .shift] : .command }
+}
+
+private struct FormSheetSizing: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    @ViewBuilder func body(content: Content) -> some View {
+        if Theme.stacksRows(size) { content.presentationSizing(.page) } else { content.presentationSizing(.form) }
+    }
 }
