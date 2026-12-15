@@ -71,6 +71,9 @@ enum NavRail {
 struct NavRailView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
+    /// The + Log panel as a popover from the + (the iPad), and its content.
+    var logPopover: Binding<Bool> = .constant(false)
+    var logPanel: () -> AnyView = { AnyView(EmptyView()) }
     @Namespace private var glass
 
     /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
@@ -101,6 +104,7 @@ struct NavRailView: View {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
                 .plusButtonGlass()
+                .popover(isPresented: logPopover, arrowEdge: .leading) { logPanel() }
                 .glassEffectID("plus", in: glass)
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
             }

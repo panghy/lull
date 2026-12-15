@@ -37,7 +37,9 @@ struct ActionCard<Content: View>: View {
     @State private var bottomInset: CGFloat = 0
     /// The card's height: its parts, their gaps (8 + 8), the content's 4 pt and the scroll view's 2 pt of padding, the card's padding
     /// (18 above for the handle, 12 below) and the bottom safe area the sheet runs into.
-    private var fittedHeight: CGFloat { 18 + headerHeight + 8 + contentHeight + 4 + 2 + (actionTitle == nil ? 0 : 8 + actionHeight) + 12 + bottomInset }
+    private var fittedHeight: CGFloat {
+        SheetFit.height(content: 18 + headerHeight + 8 + contentHeight + 4 + 2 + (actionTitle == nil ? 0 : 8 + actionHeight) + 12, bottomInset: bottomInset)
+    }
     private var measured: Bool { contentHeight > 0 && (actionTitle == nil || actionHeight > 0) }
 
     /// "ASLEEP · 2:10": the card's name and the time it will log, on the phone's clock.

@@ -49,12 +49,6 @@ import Foundation
         get { defaults.string(forKey: "log.lastLocation") ?? "crib" }
         set { defaults.set(newValue, forKey: "log.lastLocation") }
     }
-    /// The type used last comes first.
-    var tileOrder: [Tile] {
-        let saved = (defaults.stringArray(forKey: "log.tiles") ?? []).compactMap(Tile.init)
-        return saved + Tile.allCases.filter { !saved.contains($0) }
-    }
-    func used(_ t: Tile) { defaults.set(([t] + tileOrder.filter { $0 != t }).map(\.rawValue), forKey: "log.tiles") }
 }
 
 struct SavedLine: Equatable {
@@ -182,7 +176,7 @@ extension AppStore {
     @discardableResult
     func startFeed(side: String, at start: Date, note: String? = nil) -> EventDTO {
         if let running = runningFeedEvent { return running }
-        prefs.feedKind = .breast; prefs.used(.feed)
+        prefs.feedKind = .breast
         var p: [String: JSONValue] = ["sides": [.string(side)]]
         if let n = NoteText.clean(note) { p["note"] = .string(n) }
         let e = log(EventKind.breast, start: start, payload: p)
@@ -275,7 +269,7 @@ extension AppStore {
 
     @discardableResult
     func logBottle(ml: Int, milk: String, offered: Int?, at start: Date, note: String? = nil) -> EventDTO {
-        prefs.feedKind = .bottle; prefs.lastMl = ml; prefs.lastMilk = milk; prefs.used(.feed)
+        prefs.feedKind = .bottle; prefs.lastMl = ml; prefs.lastMilk = milk
         var payload: [String: JSONValue] = ["milk": .string(milk.replacingOccurrences(of: " ", with: "_")),
                                             "takenMl": .number(Double(ml)), "offeredMl": .number(Double(max(ml, offered ?? ml)))]
         if let n = NoteText.clean(note) { payload["note"] = .string(n) }
@@ -286,7 +280,6 @@ extension AppStore {
 
     @discardableResult
     func logDiaper(kind: String, at start: Date, note: String? = nil) -> EventDTO {
-        prefs.used(.diaper)
         var p: [String: JSONValue] = ["kind": .string(kind)]
         if let n = NoteText.clean(note) { p["note"] = .string(n) }
         let e = log(EventKind.diaper, start: start, end: start, payload: p)
@@ -296,7 +289,7 @@ extension AppStore {
 
     @discardableResult
     func logSleep(start: Date, end: Date?, location: String) -> EventDTO {
-        prefs.lastLocation = location; prefs.used(.sleep)
+        prefs.lastLocation = location
         // He fell asleep at the breast: the feed was over then (a feed that started after the sleep did is left alone).
         let endedFeed: Bool = end == nil && (feed.map { $0.startedAt <= start } ?? false)
         if endedFeed { finishFeed(at: start) }

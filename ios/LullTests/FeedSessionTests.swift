@@ -338,15 +338,6 @@ import SwiftData
         XCTAssertEqual(LogPrefs.openingKind(feedRunning: true, last: .bottle), .breast, "a running timer is always shown")
     }
 
-    func testTheTilesPutTheLastUsedTypeFirst() throws {
-        let (store, _, _) = try makeStore()
-        XCTAssertEqual(store.prefs.tileOrder, [.feed, .sleep, .diaper])
-        store.logDiaper(kind: "wet", at: clockNow)
-        XCTAssertEqual(store.prefs.tileOrder, [.diaper, .feed, .sleep])
-        _ = store.logSleep(start: clockNow, end: nil, location: "crib")
-        XCTAssertEqual(store.prefs.tileOrder, [.sleep, .diaper, .feed])
-    }
-
     // MARK: Bottle
 
     func testABottleHasTypedFieldsAndTheStepIsFiveMl() throws {

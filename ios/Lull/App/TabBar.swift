@@ -49,6 +49,9 @@ enum NotificationRouting {
 struct TabBarView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
+    /// The + Log panel as a popover from the + (the iPad), and its content.
+    var logPopover: Binding<Bool> = .constant(false)
+    var logPanel: () -> AnyView = { AnyView(EmptyView()) }
     /// Labels under the icons on the iPad in portrait.
     @Environment(\.layoutMode) private var layoutMode
 
@@ -65,6 +68,7 @@ struct TabBarView: View {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
                 .plusButtonGlass()
+                .popover(isPresented: logPopover, arrowEdge: .bottom) { logPanel() }
                 .glassEffectID("plus", in: glass)
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
                 HStack(spacing: 0) { item(.history, "clock.arrow.circlepath", "History"); item(.settings, "gearshape", "Settings") }
