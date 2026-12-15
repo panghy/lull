@@ -467,7 +467,7 @@ URL and the SHA-256 of the body. It answers 200 for everything that is decided, 
 `{ "outcome": "sent" | "skipped" | "moved" | "failed" | "ignored" }`. It answers 503 so
 that QStash calls again (three times at most, after about 12 seconds, 2.5 minutes and
 30 minutes): with `"retry"` when APNs could not be reached, and with `"busy"` when another
-delivery holds the nudge and has not finished. The route may run for 60 seconds
+delivery holds the nudge and has not finished. The route may run for 120 seconds
 (`maxDuration`), because a hard-limit job waits for the re-plan.
 ## Planner
 
@@ -639,14 +639,20 @@ The code is [`lib/planner/night.ts`](lib/planner/night.ts) (the rules) and
 | A hard-limit time passes | The nudges code calls `replan(familyId, { kind: "hard_limit", … }, babyId)` before it sends the alert. |
 | The app reads the plan | No call. The night is brought up to the clock ("The night" above); when it changed, the plan in force is saved again with it, and the listeners of `onPlanSaved` hear it with the reason `night`. |
 
-A request waits for the model, 30 s at most. The call at the end of a debounce window runs
-after the answer was sent (Next.js `after`); a pull at or after `replanAt` runs it if it has
-not run yet.
+Every model call (plan, chat, onboarding, and compaction) streams from OpenRouter with a
+20 s idle timeout (aborts only if no bytes arrive for 20 s) and a 90 s overall turn cap
+(60 s for compaction; routes set `maxDuration = 120`). Timeouts log `outcome: "timeout"`
+and distinguish `idle_timeout` vs `total_timeout` in `llm_call.validation` (and server logs),
+while upstream 5xx/network errors log `outcome: "unavailable"`. The call at the end of a debounce window runs
+after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
+caps its turn budget to the remaining route time minus a 10 s safety margin, and if less
+than 30 s of model budget remains it skips claiming and leaves `pending_since` intact so a
+pull at or after `replanAt` (`/api/sync` or `/api/plan`) runs it with a fresh route budget.
 
 `replanAt` in an update is:
 
 1. While a planner call is running (the delayed call, or a turn of another request): 5 s
-   from now, and not after the time the call is given up as dead (60 s after it started). A
+   from now, and not after the time the call is given up as dead (120 s after it started). A
    pull during the call gets the old plan with a new `replanAt`, so the app keeps pulling
    until the call is done.
 2. Otherwise, while a call is waiting: the end of the debounce window.
@@ -711,7 +717,7 @@ call that fails next to a repaired one gets its own repair turn.
    diapers, hard to wake): a "call your doctor" line is added before the model's reply, as a
    `model` message with `"safety": "doctor"`. For an answer to a question it comes in the
    answer to that request, also when the set is not finished.
-4. Fallback: OpenRouter fails, 30 s pass, or the model's plan is dropped. The plan is saved
+4. Fallback: OpenRouter fails, times out (20 s idle or 90 s total cap), or the model's plan is dropped. The plan is saved
    as `shifted`: the last plan the model made, moved by the difference the newest sleep event
    made. Edits of the same sleep do not add up. The status line says why: an outage, or what
    the parent has to do (add credit, enter a new key, pick another model).
@@ -769,7 +775,9 @@ finishes and saves the turn if the client disconnects
 
 The stored thread also holds the hidden rows (trigger, tool call, tool result), so the model
 keeps context across the day. When more than 50 turns wait, one extra call (purpose
-`compact`) folds the oldest into a summary of at most 250 words.
+`compact`) folds the oldest into a summary of at most 250 words. Compaction is skipped after
+failed or slow turns (>= 30 s) and while a re-plan is pending so the planner gets the full
+route budget.
 
 ### Questions
 
@@ -1051,7 +1059,7 @@ OPENROUTER_API_KEY=sk-or-… LIVE_OUT=/path/to/a/folder pnpm live:prd-day
 | `LIVE_MODEL` | the server's default model ([`lib/llm/models.ts`](lib/llm/models.ts)) | Any OpenRouter model id that can call tools. |
 | `LIVE_REASONING` | `medium` | `off`, `low`, `medium` or `high`. |
 | `LIVE_OUT` | `test-artifacts/live/<model>-<reasoning>` | The folder for the three files below. |
-| `LIVE_MAX_CALLS` | `40` | The run sends at most this many model calls. The test's time limit follows it: 30 s per call plus 5 minutes (25 minutes by default). |
+| `LIVE_MAX_CALLS` | `40` | The run sends at most this many model calls. The test's time limit follows it: `CHAT_TIMEOUT_MS` (90 s) per call plus 5 minutes. |
 | `LIVE_MAX_USD` | `2` | After the call that brings the cost to this amount, no further call is sent. A call OpenRouter reports no cost for is counted by an estimate (see below). |
 | `LIVE_PROFILE` | `onboarded` | `onboarded`: the baby has the facts onboarding would have saved (bedtime, dream feed). `empty`: none. |
 | `LIVE_BASE_URL` | OpenRouter | Another server that speaks the same API, for a dry run without cost. |

@@ -94,7 +94,8 @@ describe("POST /api/chat streaming (SSE)", () => {
     expect(res.body.messages.map((m: any) => ({ kind: m.kind, text: m.text }))).toEqual([
       { kind: "model", text: "Milo's next nap is around 4:15." },
     ]);
-    expect(ctx.openrouter.chats[0]!.body.stream).toBeUndefined();
+    // OpenRouter is streamed even on JSON responses so slow-but-progressing models succeed.
+    expect(ctx.openrouter.chats[0]!.body.stream).toBe(true);
   });
 
   it("streams deltas (never reasoning) and emits done equal to the non-streaming turn", async () => {

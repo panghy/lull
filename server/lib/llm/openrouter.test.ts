@@ -83,6 +83,7 @@ describe("the OpenRouter client", () => {
       messages: [{ role: "user", content: "hi" }],
       tools,
       reasoning: { effort: "low" },
+      stream: true,
     });
     expect(seen[0]!.init.signal).toBeInstanceOf(AbortSignal);
     expect(result).toEqual({
@@ -648,9 +649,9 @@ describe("the OpenRouter client", () => {
         await Promise.resolve();
         await Promise.resolve();
         expect(longDeltas).toEqual([longText]);
-        expect(vi.getTimerCount()).toBe(0);
         releaseTail();
         await longPromise;
+        expect(vi.getTimerCount()).toBe(0);
 
         // 3) A short reply ending cleanly with [DONE] flushes immediately without waiting for the timer.
         const shortDeltas: string[] = [];
@@ -737,6 +738,159 @@ describe("the OpenRouter client", () => {
         ),
       );
       expect(err.kind).toBe("cancelled");
+    });
+
+    it("streams by default even without callbacks: 45 s steady stream succeeds, 25 s silence aborts at idle timeout, and total cap aborts", async () => {
+      const encoder = new TextEncoder();
+
+      // 1) 45 s total with steady bytes every 5 s (no stream callbacks passed) -> succeeds!
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      try {
+        const steady = client((_url, init) => {
+          expect(JSON.parse(String(init.body)).stream).toBe(true);
+          const body = new ReadableStream<Uint8Array>({
+            start(c) {
+              let elapsed = 0;
+              const timer = setInterval(() => {
+                elapsed += 5_000;
+                if (elapsed < 45_000) {
+                  c.enqueue(encoder.encode(": OPENROUTER PROCESSING\n\n"));
+                } else {
+                  clearInterval(timer);
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"id":"gen-45s","model":"google/gemini-4-neon","choices":[{"delta":{"role":"assistant","content":"Nap around 3:15."},"finish_reason":"stop"}]}\n\n',
+                    ),
+                  );
+                  c.enqueue(
+                    encoder.encode(
+                      'data: {"id":"gen-45s","model":"google/gemini-4-neon","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":20,"cost":0.002}}\n\n',
+                    ),
+                  );
+                  c.enqueue(encoder.encode("data: [DONE]\n\n"));
+                  c.close();
+                }
+              }, 5_000);
+              init.signal?.addEventListener("abort", () => {
+                clearInterval(timer);
+                try {
+                  c.error(new DOMException("Aborted", "AbortError"));
+                } catch {}
+              });
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream; charset=utf-8" },
+          });
+        });
+
+        const steadyPromise = steady.openrouter.chat(KEY, {
+          model: "google/gemini-4-neon",
+          messages: [{ role: "user", content: "plan" }],
+        });
+        await vi.advanceTimersByTimeAsync(46_000);
+        const steadyResult = await steadyPromise;
+        expect(steadyResult.message.content).toBe("Nap around 3:15.");
+        expect(steadyResult.usage.promptTokens).toBe(1000);
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 2) 25 s silence -> aborts at the 20 s idle timeout with reason "idle_timeout".
+        const silent = client((_url, init) => {
+          const body = new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(encoder.encode(": OPENROUTER PROCESSING\n\n"));
+              init.signal?.addEventListener("abort", () => {
+                try {
+                  c.error(new DOMException("Aborted", "AbortError"));
+                } catch {}
+              });
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream; charset=utf-8" },
+          });
+        });
+
+        const silentPromise = failure(
+          silent.openrouter.chat(KEY, {
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "plan" }],
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(25_000);
+        const silentErr = await silentPromise;
+        expect(silentErr.kind).toBe("timeout");
+        expect(silentErr.reason).toBe("idle_timeout");
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 3) Steady keepalives forever -> aborts at the total cap with reason "total_timeout".
+        const forever = client((_url, init) => {
+          const body = new ReadableStream<Uint8Array>({
+            start(c) {
+              const timer = setInterval(() => {
+                c.enqueue(encoder.encode(": OPENROUTER PROCESSING\n\n"));
+              }, 5_000);
+              init.signal?.addEventListener("abort", () => {
+                clearInterval(timer);
+                try {
+                  c.error(new DOMException("Aborted", "AbortError"));
+                } catch {}
+              });
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "text/event-stream; charset=utf-8" },
+          });
+        });
+
+        const capPromise = failure(
+          forever.openrouter.chat(
+            KEY,
+            { model: "google/gemini-4-neon", messages: [{ role: "user", content: "plan" }] },
+            { timeoutMs: 50_000, idleTimeoutMs: 20_000 },
+          ),
+        );
+        await vi.advanceTimersByTimeAsync(55_000);
+        const capErr = await capPromise;
+        expect(capErr.kind).toBe("timeout");
+        expect(capErr.reason).toBe("total_timeout");
+        expect(vi.getTimerCount()).toBe(0);
+
+        // 4) Non-SSE JSON fallback that hangs while reading body -> timeout (not unavailable).
+        const slowJson = client((_url, init) => {
+          const body = new ReadableStream<Uint8Array>({
+            start(c) {
+              init.signal?.addEventListener("abort", () => {
+                try {
+                  c.error(new DOMException("Aborted", "AbortError"));
+                } catch {}
+              });
+            },
+          });
+          return new Response(body, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        });
+
+        const slowJsonPromise = failure(
+          slowJson.openrouter.chat(
+            KEY,
+            { model: "google/gemini-4-neon", messages: [{ role: "user", content: "plan" }] },
+            { timeoutMs: 10_000, idleTimeoutMs: 10_000 },
+          ),
+        );
+        await vi.advanceTimersByTimeAsync(11_000);
+        const slowJsonErr = await slowJsonPromise;
+        expect(slowJsonErr.kind).toBe("timeout");
+        expect(slowJsonErr.reason).toBe("total_timeout");
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

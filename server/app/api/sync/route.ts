@@ -5,8 +5,8 @@ import { badRequest, json } from "@/lib/http";
 import { currentUpdate } from "@/lib/planner";
 import { babyJson, eventJson, familyJson } from "@/lib/serialize";
 
-/** A pull at the end of a debounce window runs the waiting planner call (up to 30 s). */
-export const maxDuration = 60;
+/** A pull at the end of a debounce window runs the waiting planner call (up to 90 s total). */
+export const maxDuration = 120;
 
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 1000;

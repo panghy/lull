@@ -12,6 +12,7 @@ import {
   profileFact,
 } from "@/lib/db/schema";
 
+import { LEASE_MS } from "@/lib/planner/state";
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
@@ -907,18 +908,18 @@ describe("iOS PR #7 review: replanAt while a planner call is running", () => {
     ctx.openrouter.script({
       calls: [plan(NAP), reply("Next nap around 12:45.")],
       during: async () => {
-        // A call that hangs: 58 s in, the lease (60 s) is about to end.
-        ctx.setNow(plus(58_000));
+        // A call that hangs: 2 s before the lease ends, replanAt is capped at the lease end.
+        ctx.setNow(plus(LEASE_MS - 2_000));
         during.nearEnd = (await request("GET", "/api/plan", { token })).body;
-        // 61 s in, the function is taken to be dead: nothing is running any more.
-        ctx.setNow(plus(61_000));
+        // 1 s past the lease, the function is taken to be dead: nothing is running any more.
+        ctx.setNow(plus(LEASE_MS + 1_000));
         during.after = (await request("GET", "/api/plan", { token })).body;
       },
     });
 
     await push(token, morningSleeps());
 
-    expect(during.nearEnd.replanAt).toBe(plus(60_000));
+    expect(during.nearEnd.replanAt).toBe(plus(LEASE_MS));
     expect(during.after.replanAt).toBeUndefined();
   });
 

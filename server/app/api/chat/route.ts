@@ -19,7 +19,7 @@ import { isStorableText, UNSTORABLE_TEXT } from "@/lib/text";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const bodySchema = z.strictObject({
   text: z.string().trim().min(1).max(4000).refine(isStorableText, UNSTORABLE_TEXT),

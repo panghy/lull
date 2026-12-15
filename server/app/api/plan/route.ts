@@ -5,8 +5,8 @@ import { authedRoute } from "@/lib/auth/session";
 import { json, parse, readJson } from "@/lib/http";
 import { currentUpdate, replanNow } from "@/lib/planner";
 
-/** The model may take up to 30 s; see lib/llm/openrouter.ts. */
-export const maxDuration = 60;
+/** Streamed model calls allow up to 90 s total (20 s idle cap); see lib/llm/openrouter.ts. */
+export const maxDuration = 120;
 
 const bodySchema = z.strictObject({ reason: z.enum(["onboarding", "manual"]).optional() });
 

@@ -260,6 +260,95 @@ const round6 = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 const numberOrNull = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
+/**
+ * Reassembles a streamed OpenRouter SSE response into the same chat-completion shape a
+ * non-streaming response has, so `transcript.json` and cost estimation record the full
+ * message, tool calls, finish reason and usage.
+ */
+function parseChatResponseBody(text: string, contentType: string | null): any {
+  const isSse = contentType?.toLowerCase().includes("text/event-stream") ?? false;
+  if (!isSse) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      if (!text.includes("data:")) return undefined;
+    }
+  }
+  let id: string | undefined;
+  let model: string | undefined;
+  let finishReason: string | null = null;
+  let usage: unknown;
+  let error: unknown;
+  let sawChoice = false;
+  let content = "";
+  let reasoning = "";
+  const toolCalls = new Map<
+    number,
+    { id: string; type: string; function: { name: string; arguments: string } }
+  >();
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    if (!rawLine.startsWith("data:")) continue;
+    const payload = rawLine.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    let chunk: any;
+    try {
+      chunk = JSON.parse(payload);
+    } catch {
+      continue;
+    }
+    if (typeof chunk.id === "string") id = chunk.id;
+    if (typeof chunk.model === "string") model = chunk.model;
+    if (chunk.usage !== undefined) usage = chunk.usage;
+    if (chunk.error !== undefined) error = chunk.error;
+    const choice = chunk.choices?.[0];
+    if (!choice) continue;
+    sawChoice = true;
+    if (typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
+    const delta = choice.delta;
+    if (!delta || typeof delta !== "object") continue;
+    if (typeof delta.content === "string") content += delta.content;
+    if (typeof delta.reasoning === "string") reasoning += delta.reasoning;
+    if (Array.isArray(delta.tool_calls)) {
+      for (const part of delta.tool_calls) {
+        const index = typeof part.index === "number" ? part.index : toolCalls.size;
+        const entry = toolCalls.get(index) ?? {
+          id: "",
+          type: "function",
+          function: { name: "", arguments: "" },
+        };
+        if (typeof part.id === "string" && part.id) entry.id = part.id;
+        if (typeof part.type === "string" && part.type) entry.type = part.type;
+        if (typeof part.function?.name === "string") entry.function.name += part.function.name;
+        if (typeof part.function?.arguments === "string") {
+          entry.function.arguments += part.function.arguments;
+        }
+        toolCalls.set(index, entry);
+      }
+    }
+  }
+
+  if (!sawChoice && !error && !usage && !id) return undefined;
+  const orderedCalls = [...toolCalls.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, call]) => call);
+  const message = sawChoice
+    ? {
+        role: "assistant",
+        content: content.length > 0 ? content : null,
+        ...(reasoning.length > 0 ? { reasoning } : {}),
+        ...(orderedCalls.length > 0 ? { tool_calls: orderedCalls } : {}),
+      }
+    : undefined;
+  return {
+    ...(id ? { id } : {}),
+    ...(model ? { model } : {}),
+    ...(sawChoice ? { choices: [{ finish_reason: finishReason, message }] } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+    ...(error !== undefined ? { error } : {}),
+  };
+}
+
 export class LiveRun {
   readonly calls: CallRecord[] = [];
   readonly steps: StepRecord[] = [];
@@ -428,12 +517,7 @@ export class LiveRun {
     }
     record.latencyMs = Math.round(performance.now() - started);
 
-    let parsed: any;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = undefined;
-    }
+    const parsed = parseChatResponseBody(text, response.headers.get("content-type"));
     const choice = parsed?.choices?.[0];
     const usage = parsed?.usage;
     record.response = {
@@ -451,10 +535,11 @@ export class LiveRun {
       };
     }
     const reported = numberOrNull(usage?.cost);
+    const answerChars = choice?.message ? JSON.stringify(choice.message).length : text.length;
     if (reported !== null) this.count(record, reported, false);
     // OpenRouter does not charge for a request it refuses with an error status.
     else if (!response.ok) this.count(record, 0, false);
-    else this.count(record, this.estimate(requestChars, text.length, usage), true);
+    else this.count(record, this.estimate(requestChars, answerChars, usage), true);
     this.afterCall();
     return new Response(text, { status: response.status, headers: response.headers });
   }

@@ -5,7 +5,7 @@ import { json, notFound, parse, readJson } from "@/lib/http";
 import { answerQuestion } from "@/lib/planner";
 import { answersBodySchema } from "@/lib/questions";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 type Params = { id: string };
 
