@@ -122,6 +122,10 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     nudges.apns.pushes.length = 0;
 
     // Schedule dream_feed (no replanFirst) for both Milo and Mia at 21:00, and must_put_down for Mia at 15:00.
+    await request("PATCH", `/api/babies/${miloId}`, {
+      token: phoneA.token,
+      body: { dreamFeed: "open" },
+    });
     await savePlanFor(familyId, miloId, [
       { id: "df-milo", kind: "dream_feed", likely: at("21:00") },
     ]);
@@ -200,22 +204,31 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
     ctx.setNow(utc("12:00"));
     const familyId = session.family.id as string;
     const firstId = session.baby.id as string; // unnamed
+    await request("PATCH", `/api/babies/${firstId}`, {
+      token: session.token,
+      body: { dreamFeed: "open" },
+    });
 
     // Add a named baby (Milo), a second unnamed baby, and a baby with a >20-char name.
     await ctx.advance(1_000);
     const miloRes = await request("POST", "/api/babies", {
       token: session.token,
-      body: { name: "Milo", pronoun: "he", birthDate: "2026-08-01" },
+      body: { name: "Milo", pronoun: "he", birthDate: "2026-08-01", dreamFeed: "open" },
     });
     await ctx.advance(1_000);
     const secondUnnamedRes = await request("POST", "/api/babies", {
       token: session.token,
-      body: { pronoun: "she", birthDate: "2026-09-01" },
+      body: { pronoun: "she", birthDate: "2026-09-01", dreamFeed: "open" },
     });
     await ctx.advance(1_000);
     const longNameRes = await request("POST", "/api/babies", {
       token: session.token,
-      body: { name: "Maximilian-Alexander Jr", pronoun: "he", birthDate: "2026-10-01" },
+      body: {
+        name: "Maximilian-Alexander Jr",
+        pronoun: "he",
+        birthDate: "2026-10-01",
+        dreamFeed: "open",
+      },
     });
 
     const miloId = miloRes.body.baby.id as string;
