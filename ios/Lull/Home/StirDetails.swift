@@ -95,7 +95,7 @@ struct StirDetailsSheet: View {
                 TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start", compact: true)
                 FlowRow(spacing: 6) {
                     ForEach(StirDetail.allCases) { d in chip(d) }
-                }
+                }.glassGroup(6)
             }
         }
     }
@@ -108,8 +108,7 @@ struct StirDetailsSheet: View {
         } label: {
             Text(d.label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
                 .padding(.horizontal, 14).frame(minHeight: 46)   // at least 44 pt on screen (the inset sheet draws slightly smaller)
-                .background(Capsule().fill(on ? Theme.lavender.opacity(0.22) : Theme.card))
-                .overlay(Capsule().stroke(on ? Theme.lavender : Theme.line, lineWidth: on ? 2 : 1))
+                .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])

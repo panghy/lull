@@ -100,7 +100,7 @@ struct NavRailView: View {
                 Button { Haptics.tap(); openLog() } label: {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(Theme.accent).foregroundStyle(Theme.onAccent)
+                .plusButtonGlass()
                 .glassEffectID("plus", in: glass)
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
             }

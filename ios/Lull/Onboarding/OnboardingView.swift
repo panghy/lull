@@ -96,14 +96,14 @@ struct PronounChips: View {
             ForEach(Pronoun.allCases) { p in
                 let on = selection == p
                 Button { selection = p } label: {
-                    Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
+                    Text(p.title).font(Theme.ui(compact ? 14 : 15, weight: .medium)).foregroundStyle(Theme.text)
                         .padding(.horizontal, compact ? 12 : 0)
                         .frame(minWidth: compact ? 44 : nil, maxWidth: compact ? nil : .infinity, minHeight: 44)
-                        .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
+                        .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
             }
-        }
+        }.glassGroup(10)
     }
 }
 
@@ -193,13 +193,13 @@ struct BabyCardFields: View {
                 Button {
                     if on { draft.feeding.remove(id) } else { draft.feeding.insert(id) }
                 } label: {
-                    Text(label).font(Theme.ui(15, weight: .medium)).foregroundStyle(on ? Theme.bg : Theme.text)
+                    Text(label).font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
                         .padding(.horizontal, 16).frame(minHeight: 44)
-                        .background(Capsule().fill(on ? Theme.lavender : Theme.card)).overlay(Capsule().stroke(Theme.line))
+                        .glassButton(on ? .selected(Theme.lavender) : .plain, in: Capsule())
                 }
                 .accessibilityIdentifier("feeding.\(id)").accessibilityAddTraits(on ? .isSelected : [])
             }
-        }
+        }.glassGroup(10)
         if showsDreamFeed {
             // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps), with a hint behind the icon
             Field {

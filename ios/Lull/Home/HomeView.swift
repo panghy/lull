@@ -810,10 +810,11 @@ struct DecisionBanner: View {
                         // the choices are fills on the glass, not glass on glass
                         Text(a.label).font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(GlassStyle.choiceFill.opacity(GlassStyle.choiceFillOpacity)))
+                            .glassButton(.plain,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }.buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
                 }
-            }
+            }.glassGroup(8)
         }
         .padding(14)
         .glassEffect(.regular.tint(GlassStyle.bannerTint), in: .rect(cornerRadius: GlassStyle.bannerCornerRadius))

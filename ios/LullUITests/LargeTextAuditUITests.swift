@@ -204,3 +204,137 @@ final class LargeTextAuditUITests: XCTestCase {
         }
     }
 }
+
+extension LargeTextAuditShots {
+    /// The glass buttons: Home by day and night, the Asleep and Feeding cards, a decision, default text size (LULL_SHOT_TAG names them).
+    @MainActor func testGlassShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let level = env["LULL_SHOT_TAG"] ?? "glass"
+        let size = "UICTContentSizeCategoryL"
+        var frames = ""
+        /// Saves the screen, and the frames of the buttons on it (points) for the contrast check.
+        func shot(_ name: String) {
+            sleep(1)
+            let app = XCUIApplication()
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/glass-\(level)-\(name).png"))
+            for id in ["btn.asleep", "btn.feeding", "btn.stirring", "btn.awake", "logButton", "confirm.asleep", "side.left", "start.now", "start.minus5",
+                       "loc.crib", "loc.contact", "feed.start", "decision.wake_now"] {
+                let e = app.buttons[id].firstMatch
+                if e.exists, !e.frame.isEmpty { frames += "\(level)-\(name) \(id) \(Int(e.frame.minX)) \(Int(e.frame.minY)) \(Int(e.frame.width)) \(Int(e.frame.height))\n" }
+            }
+            try? frames.write(toFile: "\(dir)/frames-\(level).txt", atomically: true, encoding: .utf8)
+        }
+        func open(_ extra: [String: String] = [:]) -> XCUIApplication { launch(extra, category: size) }
+        var app = open(); XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10)); shot("1-home-day")
+        tap(app, "btn.asleep"); XCTAssertTrue(el(app, "confirm.asleep").waitForExistence(timeout: 8)); shot("3-asleep-card"); app.terminate()
+        app = open(); tap(app, "btn.feeding"); sleep(1); shot("4-feeding-card"); app.terminate()
+        app = open(["LULL_DECISION": "1"]); sleep(3); shot("5-decision"); app.terminate()
+        app = open(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        XCTAssertTrue(el(app, "btn.awake").waitForExistence(timeout: 10)); shot("2-home-night"); app.terminate()
+    }
+}
+
+/// The glass buttons' labels at WCAG AA, measured on the screen: inside each button, the strongest 0.5% of pixels (the label) against the
+/// median (the glass). Text needs 4.5:1; the + is an icon (3:1). Home by day and by night, and the Asleep card.
+final class GlassContrastUITests: XCTestCase {
+    @MainActor func contrast(_ shot: XCUIScreenshot, _ frame: CGRect, inset: CGFloat) -> Double {
+        let image = shot.image
+        guard let cg = image.cgImage else { return 0 }
+        let scale = CGFloat(cg.width) / image.size.width
+        let r = frame.insetBy(dx: inset, dy: inset)
+        let x0 = Int(r.minX * scale), y0 = Int(r.minY * scale), w = Int(r.width * scale), h = Int(r.height * scale)
+        var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        func lin(_ c: UInt8) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        var lums: [Double] = []
+        for yy in max(0, y0)..<min(cg.height, y0 + h) { for xx in max(0, x0)..<min(cg.width, x0 + w) {
+            let i = (yy * cg.width + xx) * 4
+            lums.append(0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]))
+        } }
+        guard !lums.isEmpty else { return 0 }
+        lums.sort()
+        let bg = lums[lums.count / 2], lo = lums[Int(Double(lums.count) * 0.005)], hi = lums[Int(Double(lums.count) * 0.995)]
+        let text = abs(hi - bg) > abs(bg - lo) ? hi : lo
+        return (max(bg, text) + 0.05) / (min(bg, text) + 0.05)
+    }
+    /// A chip's edge against the screen around it: the brightest of a 2 pt band just inside the chip (its stroke, if any) against the
+    /// median of a 3 pt band just outside it.
+    @MainActor func edgeContrast(_ shot: XCUIScreenshot, _ frame: CGRect) -> Double {
+        guard let cg = shot.image.cgImage else { return 0 }
+        let scale = CGFloat(cg.width) / shot.image.size.width
+        var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        func lin(_ c: UInt8) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        func lum(_ x: Int, _ y: Int) -> Double? {
+            guard x >= 0, y >= 0, x < cg.width, y < cg.height else { return nil }
+            let i = (y * cg.width + x) * 4
+            return 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2])
+        }
+        // along the left and right edges, the middle third in height (clear of the rounded ends' corners)
+        var inside: [Double] = [], outside: [Double] = []
+        let y0 = Int((frame.minY + frame.height / 3) * scale), y1 = Int((frame.maxY - frame.height / 3) * scale)
+        for y in y0..<max(y0 + 1, y1) {
+            for d in 0..<Int(2 * scale) { if let v = lum(Int(frame.minX * scale) + d, y) { inside.append(v) }; if let v = lum(Int(frame.maxX * scale) - 1 - d, y) { inside.append(v) } }
+            for d in Int(1 * scale)..<Int(4 * scale) { if let v = lum(Int(frame.minX * scale) - d, y) { outside.append(v) }; if let v = lum(Int(frame.maxX * scale) + d, y) { outside.append(v) } }
+        }
+        guard !inside.isEmpty, !outside.isEmpty else { return 0 }
+        inside.sort(); outside.sort()
+        let edge = inside[Int(Double(inside.count) * 0.9)], around = outside[outside.count / 2]
+        return (max(edge, around) + 0.05) / (min(edge, around) + 0.05)
+    }
+
+    /// A picked chip says so by more than its tint: its edge (the accent stroke) stands out from what is around it at 3:1 or more
+    /// (WCAG 1.4.11), clearly more than an unpicked chip's.
+    @MainActor func testAPickedChipHasAVisibleEdge() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10)); app.buttons["btn.asleep"].tap()
+        let picked = app.buttons["loc.crib"], other = app.buttons["loc.contact"]
+        XCTAssertTrue(picked.waitForExistence(timeout: 8)); sleep(1)
+        let shot = XCUIScreen.main.screenshot()
+        let p = edgeContrast(shot, picked.frame), o = edgeContrast(shot, other.frame)
+        print("EDGE picked \(String(format: "%.2f", p)) other \(String(format: "%.2f", o))")
+        XCTAssertGreaterThanOrEqual(p, 3, "the picked chip's edge")
+        XCTAssertGreaterThan(p, o + 1, "picked stands apart from unpicked")
+    }
+
+    @MainActor func check(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, inset: CGFloat = 6, _ what: String) {
+        sleep(1)
+        let shot = XCUIScreen.main.screenshot()
+        for id in ids {
+            let b = app.buttons[id].firstMatch
+            XCTAssertTrue(b.exists, "\(what): \(id)")
+            let c = contrast(shot, b.frame, inset: inset)
+            print("CONTRAST \(what) \(id) \(String(format: "%.2f", c))")
+            XCTAssertGreaterThanOrEqual(c, minimum, "\(what): \(id)'s label on its glass")
+        }
+    }
+    @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+
+    @MainActor func testTheGlassButtonLabelsAreReadable() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        var app = launch()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10))
+        check(app, ["btn.asleep", "btn.feeding"], "day")
+        check(app, ["logButton"], minimum: 3, inset: 14, "day")
+        app.buttons["btn.asleep"].tap()
+        XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 8))
+        check(app, ["confirm.asleep"], "the Asleep card")
+        app.terminate()
+        app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        XCTAssertTrue(app.buttons["btn.awake"].waitForExistence(timeout: 10))
+        check(app, ["btn.stirring", "btn.awake"], "night")
+        check(app, ["logButton"], minimum: 3, inset: 14, "night")
+    }
+}

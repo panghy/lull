@@ -187,10 +187,10 @@ struct BigButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.ui(19, weight: .semibold))
-            .foregroundStyle(filled ? Theme.bg : Theme.text)
+            .foregroundStyle(Theme.text)
             .frame(maxWidth: .infinity, minHeight: height)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(filled ? tint : Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.line))
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .glassButton(filled ? .prominent(tint) : .plain, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
@@ -199,8 +199,7 @@ struct BigButtonStyle: ButtonStyle {
 struct Chip: ViewModifier {
     func body(content: Content) -> some View {
         content.font(Theme.ui(15, weight: .medium)).foregroundStyle(Theme.text)
-            .padding(.horizontal, 14).frame(minHeight: 44)
-            .background(Capsule().fill(Theme.card)).overlay(Capsule().stroke(Theme.line))
+            .padding(.horizontal, 14).frame(minHeight: 44).glassButton(.plain, in: Capsule())
     }
 }
 extension View { func chip() -> some View { modifier(Chip()) } }
@@ -212,13 +211,55 @@ enum Haptics {
 
 // MARK: Liquid Glass
 
-/// Glass is for the layer that floats over the content: the bottom bar and the +, the big action buttons, the decision banner, the Ask input.
-/// The ring, the zone bar, the status card, the timeline and the message bubbles stay opaque. Regular glass, never glass on glass.
+/// The app's buttons are see-through Liquid Glass (the light tint the user chose over today's opaque fills and a stronger tint): the main
+/// action and the + tinted with the accent, a picked chip or segment a little less, the rest plain. Labels stay light (Theme.text), at
+/// WCAG AA on the dark app: 5.7–16 for text, 6.4 for the + by night (measured on the screens).
+enum ButtonGlass {
+    /// The accent's share in the tint of a main button; the sun yellow (bright) is tinted less, so its light label stays at AA.
+    static let tint = 0.32, brightTint = 0.2
+    /// A picked chip or segment: this share of a main button's tint, and an accent stroke this wide.
+    static let selectedShare = 0.8
+    static let selectedStroke: CGFloat = 1.75
+    static func tintOpacity(for c: Color) -> Double { luminance(c) > 0.55 ? brightTint : tint }
+    /// WCAG relative luminance of a colour.
+    static func luminance(_ c: Color) -> Double {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+}
+
+/// The one glass look for buttons: regular, interactive Liquid Glass over whatever is behind, tinted for the main action (`prominent`) and a
+/// picked option (`selected`), plain otherwise.
+enum GlassRole {
+    case prominent(Color), selected(Color), plain
+    var glass: Glass {
+        switch self {
+        case .prominent(let c): return .regular.tint(c.opacity(ButtonGlass.tintOpacity(for: c))).interactive()
+        case .selected(let c): return .regular.tint(c.opacity(ButtonGlass.tintOpacity(for: c) * ButtonGlass.selectedShare)).interactive()
+        case .plain: return .regular.interactive()
+        }
+    }
+}
+extension View {
+    /// A row of glass buttons (chips, presets, a banner's choices) as one group: the glass shapes blend and morph together, rather than each
+    /// sampling the glass beside it.
+    func glassGroup(_ spacing: CGFloat = 8) -> some View { GlassEffectContainer(spacing: spacing) { self } }
+    /// See-through glass behind a button's label, in `shape`. The whole shape is the tap target and the accessibility frame (glass does not
+    /// make them, as an opaque background did: a stir chip shrank to its text).
+    /// A picked option also gets a 1.75 pt accent stroke: a cue that is not colour alone (WCAG 1.4.11), clear at night and with Reduce
+    /// Transparency.
+    func glassButton<S: Shape>(_ role: GlassRole, in shape: S) -> some View {
+        contentShape(.interaction, shape).contentShape(.accessibility, shape).glassEffect(role.glass, in: shape)
+            .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+    }
+}
+
+/// Glass is for the layer that floats over the content and for every button (ButtonGlass): the bottom bar and the +, the buttons, the
+/// decision banner, the Ask input. The ring, the zone bar, the status card, the timeline and the message bubbles stay opaque.
 enum GlassStyle {
     static var bannerTint: Color { Theme.sand.opacity(0.4) }
-    /// The choices on the banner: a dark fill (not glass), with the label in the tint's text colour.
-    static let choiceFill = Color.black
-    static let choiceFillOpacity = 0.45
     static let bannerCornerRadius: CGFloat = 24
     static let actionCornerRadius: CGFloat = 22
 }
@@ -250,14 +291,9 @@ struct GlassActionButton: View {
         let label = Button(action: tap) {
             Text(title).font(Theme.ui(19, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 56)
         }
-        Group {
-            if action.isProminent(in: phase) {
-                label.buttonStyle(.glassProminent).tint(action.tint).foregroundStyle(Theme.onAccentFor(action))
-            } else {
-                label.buttonStyle(.glass).foregroundStyle(.primary)
-            }
-        }
-        .buttonBorderShape(.roundedRectangle(radius: GlassStyle.actionCornerRadius))
+        let shape = RoundedRectangle(cornerRadius: GlassStyle.actionCornerRadius, style: .continuous)
+        label.buttonStyle(.plain).foregroundStyle(Theme.text).contentShape(shape)
+            .glassButton(action.isProminent(in: phase) ? .prominent(action.tint) : .plain, in: shape)
         .hoverEffect(.lift)
         .disabled(locked).opacity(locked ? 0.5 : 1)
         .accessibilityIdentifier(id)
@@ -291,3 +327,11 @@ struct LabelValueRow<L: View, V: View>: View {
         }
     }
 }
+
+extension View {
+    /// The + (Log) button: the shared glass tinted with the accent, a 64 pt circle around the 56 pt label.
+    func plusButtonGlass() -> some View {
+        padding(4).buttonStyle(.plain).foregroundStyle(Theme.text).contentShape(Circle()).glassButton(.prominent(Theme.accent), in: Circle())
+    }
+}
+

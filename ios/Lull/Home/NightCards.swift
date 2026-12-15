@@ -37,9 +37,10 @@ extension NightLine {
                 if let pillIcon { Image(systemName: pillIcon).font(.system(size: 12, weight: .semibold)) }
                 Text(pill).font(Theme.ui(14, weight: .semibold))
             }
-            .padding(.horizontal, 12).frame(minHeight: 34)
+            .padding(.horizontal, 14).frame(minHeight: 44)   // a 44 pt tap target
+            .glassButton(.plain, in: Capsule())
         }
-        .buttonStyle(.glass).foregroundStyle(Theme.text).fixedSize()
+        .buttonStyle(.plain).foregroundStyle(Theme.text).fixedSize()
         .accessibilityIdentifier(pillID)
     }
 }

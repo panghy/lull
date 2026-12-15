@@ -125,9 +125,10 @@ struct AddCaregiverSheet: View {
                         Label(family.expiryText(invite.expiresAt), systemImage: "timer").font(Theme.ui(15)).foregroundStyle(Theme.text)
                             .accessibilityIdentifier("caregiverExpiry")
                         ShareLink(item: invite.url, message: Text("Join our family on Lull")) {
-                            Label("Share link", systemImage: "square.and.arrow.up").font(Theme.ui(16, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 48)
+                            Label("Share link", systemImage: "square.and.arrow.up").font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text)
+                                .frame(maxWidth: .infinity, minHeight: 48).glassButton(.plain, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
-                        .buttonStyle(.glass).accessibilityIdentifier("shareInvite")
+                        .buttonStyle(.plain).accessibilityIdentifier("shareInvite")
                         Text("Anyone with this code or link can join until it expires. It works once.")
                             .font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                     } else if failed {

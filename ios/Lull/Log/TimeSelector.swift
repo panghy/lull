@@ -171,7 +171,7 @@ struct TimeSelector: View {
                         NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
                         NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
                         NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
-                    }
+                    }.glassGroup(8)
                     nowButton(s)
                 } else {
                     HStack(spacing: 8) {
@@ -180,7 +180,7 @@ struct TimeSelector: View {
                         nowButton(s)
                         NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
                         NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
-                    }
+                    }.glassGroup(8)
                 }
             }
             }
@@ -214,7 +214,7 @@ struct TimeSelector: View {
                     NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
                     NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
                     NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
-                }
+                }.glassGroup(6)
             } else {
             HStack(spacing: 6) {
                 NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }.frame(width: 52)
@@ -222,7 +222,7 @@ struct TimeSelector: View {
                 compactReadout(s)
                 NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }.frame(width: 52)
                 NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }.frame(width: 52)
-            }
+            }.glassGroup(6)
             }
         }
     }
@@ -287,8 +287,7 @@ struct NudgeStyle: ButtonStyle {
             .font(Theme.ui(18, weight: .semibold))
             .foregroundStyle(enabled ? Theme.text : Theme.textDim.opacity(0.4))
             .frame(minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(highlight ? Theme.cardHi : Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(highlight ? Theme.lavender : Theme.line))
+            .glassButton(highlight ? .selected(Theme.lavender) : .plain, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }

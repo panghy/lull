@@ -115,12 +115,12 @@ struct SegmentRow: View {
             ForEach(options, id: \.id) { o in
                 Button { selection = o.id } label: {
                     Text(o.title).font(Theme.ui(16, weight: .medium)).frame(maxWidth: .infinity, minHeight: 48)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(selection == o.id ? Theme.lavender : Theme.card))
-                        .foregroundStyle(selection == o.id ? Theme.bg : Theme.text)
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
+                        .glassButton(selection == o.id ? .selected(Theme.lavender) : .plain,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(Theme.text)
                 }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(o.id)")
             }
-        }
+        }.glassGroup(8)
     }
 }
 
@@ -275,11 +275,12 @@ struct FeedEntry: View {
                 ForEach(BottleAmount.presets, id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
                         Text("\(p)").frame(maxWidth: .infinity, minHeight: 48)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(ml == p ? Theme.lavender : Theme.card))
-                            .foregroundStyle(ml == p ? Theme.bg : Theme.text).font(Theme.ui(17, weight: .semibold))
+                            .glassButton(ml == p ? .selected(Theme.lavender) : .plain,
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
-            }
+            }.glassGroup(8)
             SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk")
             TimeSelector(label: "When", date: $start, now: { store.now }, id: "when")
             Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
@@ -316,7 +317,7 @@ struct MlStepper: View {
     private func button(_ icon: String, _ steps: Int) -> some View {
         Button { step(steps) } label: {
             Image(systemName: icon).font(.system(size: 22, weight: .bold)).frame(width: 64, height: 64)
-                .background(Circle().fill(Theme.card)).overlay(Circle().stroke(Theme.line)).foregroundStyle(Theme.text)
+                .glassButton(.plain, in: Circle()).foregroundStyle(Theme.text)
         }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)").accessibilityLabel(steps < 0 ? "Less, 5 millilitres" : "More, 5 millilitres")
     }
 }
@@ -377,11 +378,11 @@ struct LocationChips: View {
                 ForEach(["crib", "contact", "stroller", "car"], id: \.self) { l in
                     Button { location = l } label: {
                         Text(l.capitalized).font(Theme.ui(15, weight: .medium)).padding(.horizontal, 16).frame(minHeight: 44)
-                            .background(Capsule().fill(location == l ? Theme.lavender : Theme.card))
-                            .foregroundStyle(location == l ? Theme.bg : Theme.text)
+                            .glassButton(location == l ? .selected(Theme.lavender) : .plain, in: Capsule())
+                            .foregroundStyle(Theme.text)
                     }.buttonStyle(.plain).accessibilityIdentifier("loc.\(l)")
                 }
-            }
+            }.glassGroup(8)
         }
     }
 }
