@@ -499,10 +499,9 @@ describe("S7: the replayed history stays small", () => {
     const last = requests.at(-1)!;
     // The reviewer measured 101 KB at the 40th call. It must stay far below that.
     expect(bytes(last)).toBeLessThan(40_000);
-    // Only the newest turns still carry tool calls...
+    // Only the single newest turn still carries tool calls...
     const withCalls = last.filter((m) => m.tool_calls !== undefined);
-    expect(withCalls.length).toBeGreaterThanOrEqual(1);
-    expect(withCalls.length).toBeLessThanOrEqual(3);
+    expect(withCalls).toHaveLength(1);
     // ...and an old turn is one short record: what happened, what Lull did and said.
     const old = last.find(
       (m) => m.role === "user" && m.content!.includes("Cue at 11:00: yawning"),

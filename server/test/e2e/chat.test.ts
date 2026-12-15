@@ -408,6 +408,65 @@ describe("chat", () => {
     const thread = await request("GET", "/api/chat", { token });
     expect(thread.body.filter((m: any) => m.kind === "parent")).toHaveLength(turns + 1);
   }, 60_000);
+
+  it("runs compaction at the lowest supported reasoning effort (none when optional, low when mandatory)", async () => {
+    const { compactIfNeeded } = await import("@/lib/chat/compact");
+    const { chatMessage } = await import("@/lib/db/schema");
+    const seedTurns = async (babyId: string) => {
+      const rows = [];
+      for (let i = 0; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
+        const atTime = new Date(Date.parse(utc("08:00")) + i * 60_000);
+        rows.push(
+          {
+            babyId,
+            kind: "parent" as const,
+            visible: true,
+            content: { text: `msg ${i}` },
+            createdAt: atTime,
+          },
+          {
+            babyId,
+            kind: "model_text" as const,
+            visible: true,
+            content: { text: `reply ${i}` },
+            createdAt: atTime,
+          },
+        );
+      }
+      await ctx.db.insert(chatMessage).values(rows);
+    };
+
+    // 1) Optional-reasoning model (reasoningMandatory = false) even when family uses "high":
+    //    compaction sends reasoning: { effort: "none" } and logs reasoning = "off".
+    const optionalSession = await ctx.signInReady({ sub: "compact-optional" });
+    await request("PATCH", "/api/settings", {
+      token: optionalSession.token,
+      body: { model: "anthropic/claude-sonnet-5.5", reasoning: "high" },
+    });
+    await seedTurns(optionalSession.baby.id);
+    ctx.openrouter.script(say("Compact summary (optional reasoning)."));
+    expect(await compactIfNeeded(optionalSession.family.id, optionalSession.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.reasoning).toEqual({ effort: "none" });
+    const optionalCalls = await request("GET", "/api/debug/calls", { token: optionalSession.token });
+    expect(optionalCalls.body[0]).toMatchObject({ purpose: "compact", reasoning: "off" });
+
+    // 2) Mandatory-reasoning model (reasoningMandatory = true) with family reasoning "high":
+    //    compaction sends reasoning: { effort: "low" } and logs reasoning = "low".
+    const mandatorySession = await ctx.signInReady({ sub: "compact-mandatory" });
+    await request("GET", "/api/models", { token: mandatorySession.token });
+    await request("PATCH", "/api/settings", {
+      token: mandatorySession.token,
+      body: { model: "test/must-reason", reasoning: "high" },
+    });
+    await seedTurns(mandatorySession.baby.id);
+    ctx.openrouter.script(say("Compact summary (mandatory reasoning)."));
+    expect(await compactIfNeeded(mandatorySession.family.id, mandatorySession.baby.id)).toBe(true);
+    expect(ctx.openrouter.chats.at(-1)!.body.reasoning).toEqual({ effort: "low" });
+    const mandatoryCalls = await request("GET", "/api/debug/calls", {
+      token: mandatorySession.token,
+    });
+    expect(mandatoryCalls.body[0]).toMatchObject({ purpose: "compact", reasoning: "low" });
+  });
 });
 
 describe("model questions", () => {

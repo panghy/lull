@@ -82,9 +82,16 @@ describe("the stored thread as model messages", () => {
       chatRow("question", { text: "Hungry?", questionId: "q" }),
     ];
 
-    expect(historyMessages(rows, "America/New_York")).toEqual([
+    // Single-turn thread: newest turn replays in full (trigger + plain reply).
+    expect(historyMessages(rows.slice(0, 2), "America/New_York")).toEqual([
       { role: "user", content: "[15:00] Cue at 15:00: grumpy." },
       { role: "assistant", content: "Noted." },
+    ]);
+
+    // With a newer turn after it (FULL_TURNS = 1), the older trigger turn becomes a compact
+    // record and the newest turn skips lines the server wrote.
+    expect(historyMessages(rows, "America/New_York")).toEqual([
+      { role: "user", content: '[15:00] Cue at 15:00: grumpy.\nLull then: said: "Noted."' },
       { role: "user", content: "Parent (15:05): fever 38.5" },
     ]);
   });
@@ -100,7 +107,8 @@ describe("the stored thread as model messages", () => {
 
     const messages = historyMessages(rows, "UTC");
 
-    // 37 records of one message each, then 3 turns of two messages.
+    // 39 records of one message each, then 1 full turn of two messages.
+    expect(FULL_TURNS).toBe(1);
     expect(messages).toHaveLength(VERBATIM_TURNS - FULL_TURNS + FULL_TURNS * 2);
     expect(messages[0]).toEqual({
       role: "user",
