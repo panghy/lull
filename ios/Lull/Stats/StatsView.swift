@@ -19,6 +19,19 @@ enum StatsColors {
     static let band = Color(red: 0xE6 / 255, green: 0xD1 / 255, blue: 0xA8 / 255)
     static let diapers = Color(red: 0xF2 / 255, green: 0xB4 / 255, blue: 0x8C / 255)
     static let better = Color(red: 0x9F / 255, green: 0xE3 / 255, blue: 0xC9 / 255)
+    /// Unselected bars while another is touched.
+    static let dimmed = 0.4
+
+    static func of(_ part: StatsPart) -> Color {
+        switch part {
+        case .night: night
+        case .naps, .planned: naps
+        case .target: band
+        case .formula: formula
+        case .breastMilk: breastMilk
+        case .unspecified: unspecified
+        }
+    }
 }
 
 /// Stats for the baby on screen: Sleep and Feeding for a day, the last 7 complete days, or the last 30. Self-contained: Home's first page
@@ -56,10 +69,14 @@ struct StatsView<Chip: View>: View {
                         rangePicker
                         header(s)
                     }
-                    switch s {
-                    case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
-                    case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
+                    Group {
+                        switch s {
+                        case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
+                        case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
+                        }
                     }
+                    // a touched bar belongs to this baby, range, period and day boundary: a change of any clears it
+                    .id("\(store.currentBabyID ?? "")|\(rangeRaw)|\(offset)|\(boundaryRaw)")
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
@@ -368,6 +385,26 @@ struct StatsLegend<Content: View>: View {
     }
 }
 
+/// The legend while a bar is touched: its date and total, then its parts in their colours.
+struct StatsSelectionLegendView: View {
+    let legend: StatsSelectionLegend
+    let id: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(legend.title).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+            if !legend.keys.isEmpty {
+                StatsLegend {
+                    ForEach(legend.keys, id: \.label) { k in StatsKey(color: StatsColors.of(k.part), label: k.label, dashed: k.part == .planned || k.part == .target) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(legend.spoken)
+        .accessibilityIdentifier(id)
+    }
+}
+
 /// A one-line note under a card's tiles.
 struct StatsNote: View {
     let text: String
@@ -466,9 +503,12 @@ struct StatsDayMeter: View {
     let planned: TimeInterval
     let band: TargetBand?
     static let scale: Double = 18
+    /// A tap shows the total and the parts in the legend; another tap hides them.
+    @State private var selected = false
     var body: some View {
         let h = { (t: TimeInterval) in min(t / 3600, Self.scale) / Self.scale }
         VStack(alignment: .leading, spacing: 8) {
+          VStack(alignment: .leading, spacing: 8) {
             GeometryReader { g in
                 let w = g.size.width
                 ZStack(alignment: .leading) {
@@ -503,23 +543,34 @@ struct StatsDayMeter: View {
                 }
             }
             .dynamicTypeSize(...Theme.ringTypeLimit)
-            StatsLegend {
-                StatsKey(color: StatsColors.night, label: "Night")
-                StatsKey(color: StatsColors.naps, label: "Naps")
-                if planned > 0 { StatsKey(color: StatsColors.naps, label: "Planned", dashed: true) }
-                if band != nil { StatsKey(color: StatsColors.band, label: "Target", dashed: true) }
+          }
+          .contentShape(Rectangle())
+          .onTapGesture { selected.toggle() }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel("Sleep \(StatsText.hm(day.total)): night \(StatsText.hm(day.night)), naps \(StatsText.hm(day.naps))"
+                              + (planned > 0 ? ", \(StatsText.hm(planned)) more planned" : "") + (band.map { ", target \($0.label)" } ?? ""))
+          .accessibilityAddTraits(.isButton)
+          .accessibilityValue(selected ? "selected" : "")
+          .accessibilityIdentifier("stats.dayMeter")
+            if selected {
+                StatsSelectionLegendView(legend: .dayMeter(day, planned: planned, band: band), id: "stats.dayMeter.selection")
+            } else {
+                StatsLegend {
+                    StatsKey(color: StatsColors.night, label: "Night")
+                    StatsKey(color: StatsColors.naps, label: "Naps")
+                    if planned > 0 { StatsKey(color: StatsColors.naps, label: "Planned", dashed: true) }
+                    if band != nil { StatsKey(color: StatsColors.band, label: "Target", dashed: true) }
+                }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Sleep \(StatsText.hm(day.total)): night \(StatsText.hm(day.night)), naps \(StatsText.hm(day.naps))"
-                            + (planned > 0 ? ", \(StatsText.hm(planned)) more planned" : "") + (band.map { ", target \($0.label)" } ?? ""))
-        .accessibilityIdentifier("stats.dayMeter")
     }
 }
 
 /// The day's milk: formula, breast milk and bottles with no type, in one bar.
 struct StatsMilkBar: View {
     let day: StatsDay
+    /// A tap shows the day's total beside the parts; another tap hides it.
+    @State private var selected = false
     var body: some View {
         let parts: [(String, Double, Color)] = [("Formula", day.formulaMl, StatsColors.formula), ("Breast milk", day.breastMilkMl, StatsColors.breastMilk),
                                                 ("Not specified", day.unspecifiedMl, StatsColors.unspecified)].filter { $0.1 > 0 }
@@ -534,9 +585,19 @@ struct StatsMilkBar: View {
                 }
                 .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 16)
                 .clipShape(Capsule())
+                .contentShape(Rectangle()).frame(minHeight: 44)
+                .onTapGesture { selected.toggle() }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Milk \(Int(day.milkMl.rounded())) ml")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("stats.milkBar")
             }
-            StatsLegend {
-                ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(Int(p.1.rounded())) ml") }
+            if selected {
+                StatsSelectionLegendView(legend: .dayMilk(day), id: "stats.milkBar.selection")
+            } else {
+                StatsLegend {
+                    ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(Int(p.1.rounded())) ml") }
+                }
             }
         }
     }
@@ -664,6 +725,8 @@ struct StatsSleepChart: View {
     let period: StatsPeriod
     let band: TargetBand?
     let store: AppStore
+    /// The touched day (its start): its bar stays bright and the legend shows its total and parts.
+    @State private var selected: Date?
     var body: some View {
         let week = period.range == .week
         let h = { (t: TimeInterval) in t / 3600 }
@@ -675,19 +738,24 @@ struct StatsSleepChart: View {
                     RuleMark(y: .value("High", band.high)).foregroundStyle(StatsColors.band.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .annotation(position: .top, alignment: .leading) { Text(band.label).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.text) }
                 }
+                if let d = period.days.first(where: { $0.start == selected }) {
+                    RuleMark(x: .value("Day", StatsBaby.axisLabel(d, period: period, store: store)))
+                        .foregroundStyle(Color.white.opacity(0.14)).lineStyle(StrokeStyle(lineWidth: week ? 30 : 8)).accessibilityHidden(true)
+                }
                 ForEach(period.days) { d in
                     let label = StatsBaby.axisLabel(d, period: period, store: store)
+                    let dim = selected != nil && selected != d.start
                     if d.sleepLogged {
                         BarMark(x: .value("Day", label), yStart: .value("From", 0), yEnd: .value("Night", h(d.night)), width: .ratio(week ? 0.62 : 0.55))
-                            .tube(StatsColors.night, glow: week).cornerRadius(week ? 7 : 2)
+                            .tube(StatsColors.night, glow: week).cornerRadius(week ? 7 : 2).opacity(dim ? StatsColors.dimmed : 1)
                             .accessibilityLabel(StatsBaby.longDay(d.start, store))
                             .accessibilityValue(StatsBaby.daySummary(d, band: band))
                         BarMark(x: .value("Day", label), yStart: .value("From", h(d.night)), yEnd: .value("Naps", h(d.total)), width: .ratio(week ? 0.62 : 0.55))
-                            .tube(StatsColors.naps, glow: week).cornerRadius(week ? 7 : 2)
+                            .tube(StatsColors.naps, glow: week).cornerRadius(week ? 7 : 2).opacity(dim ? StatsColors.dimmed : 1)
                             .accessibilityHidden(true)
                     } else {
                         BarMark(x: .value("Day", label), yStart: .value("From", 0), yEnd: .value("Empty", 0.25), width: .ratio(0.55))
-                            .foregroundStyle(Theme.line).accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
+                            .foregroundStyle(Theme.line).opacity(dim ? StatsColors.dimmed : 1).accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
                     }
                 }
                 if !week {
@@ -704,13 +772,20 @@ struct StatsSleepChart: View {
                 AxisValueLabel { Text("\(v.as(Int.self) ?? 0)h").foregroundStyle(Theme.textDim) }
             } }
             .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
+            // the days in order, so the touched day's band (drawn first, behind the bars) doesn't move its day to the front
+            .chartXScale(domain: period.days.map { StatsBaby.axisLabel($0, period: period, store: store) })
+            .chartOverlay { proxy in StatsBarTaps(proxy: proxy, period: period, store: store, selected: $selected) }
             .frame(height: 220).dynamicTypeSize(...Theme.ringTypeLimit)
             .accessibilityIdentifier("stats.sleepChart")
-            StatsLegend {
-                StatsKey(color: StatsColors.night, label: "Night")
-                StatsKey(color: StatsColors.naps, label: "Naps")
-                if week { if band != nil { StatsKey(color: StatsColors.band, label: "Target band", dashed: true) } }
-                else { StatsKey(color: .white, label: "7-day average") }
+            if let d = period.days.first(where: { $0.start == selected }) {
+                StatsSelectionLegendView(legend: .sleepDay(d, date: StatsBaby.dayName(d.start, store)), id: "stats.sleepChart.selection")
+            } else {
+                StatsLegend {
+                    StatsKey(color: StatsColors.night, label: "Night")
+                    StatsKey(color: StatsColors.naps, label: "Naps")
+                    if week { if band != nil { StatsKey(color: StatsColors.band, label: "Target band", dashed: true) } }
+                    else { StatsKey(color: .white, label: "7-day average") }
+                }
             }
         }
     }
@@ -720,23 +795,30 @@ struct StatsSleepChart: View {
 struct StatsMilkChart: View {
     let period: StatsPeriod
     let store: AppStore
+    /// The touched day (its start): its bar stays bright and the legend shows its total and parts.
+    @State private var selected: Date?
     var body: some View {
         let week = period.range == .week
         VStack(alignment: .leading, spacing: 10) {
             Chart {
+                if let d = period.days.first(where: { $0.start == selected }) {
+                    RuleMark(x: .value("Day", StatsBaby.axisLabel(d, period: period, store: store)))
+                        .foregroundStyle(Color.white.opacity(0.14)).lineStyle(StrokeStyle(lineWidth: week ? 30 : 8)).accessibilityHidden(true)
+                }
                 ForEach(period.days) { d in
                     let label = StatsBaby.axisLabel(d, period: period, store: store)
+                    let dim = selected != nil && selected != d.start
                     let parts: [(String, Double, Color)] = [("Formula", d.formulaMl, StatsColors.formula), ("Breast milk", d.breastMilkMl, StatsColors.breastMilk),
                                                             ("Not specified", d.unspecifiedMl, StatsColors.unspecified)]
                     if d.feedLogged {
                         ForEach(parts, id: \.0) { p in
                             BarMark(x: .value("Day", label), y: .value("ml", p.1), width: .ratio(week ? 0.62 : 0.55))
-                                .tube(p.2, glow: week).cornerRadius(week ? 7 : 2)
+                                .tube(p.2, glow: week).cornerRadius(week ? 7 : 2).opacity(dim ? StatsColors.dimmed : 1)
                                 .accessibilityLabel(StatsBaby.longDay(d.start, store))
                                 .accessibilityValue("\(p.0) \(Int(p.1.rounded())) ml")
                         }
                     } else {
-                        BarMark(x: .value("Day", label), y: .value("ml", 12), width: .ratio(0.55)).foregroundStyle(Theme.line)
+                        BarMark(x: .value("Day", label), y: .value("ml", 12), width: .ratio(0.55)).foregroundStyle(Theme.line).opacity(dim ? StatsColors.dimmed : 1)
                             .accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
                     }
                 }
@@ -751,13 +833,43 @@ struct StatsMilkChart: View {
                 AxisValueLabel { Text("\(v.as(Int.self) ?? 0)").foregroundStyle(Theme.textDim) }
             } }
             .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
+            // the days in order, so the touched day's band (drawn first, behind the bars) doesn't move its day to the front
+            .chartXScale(domain: period.days.map { StatsBaby.axisLabel($0, period: period, store: store) })
+            .chartOverlay { proxy in StatsBarTaps(proxy: proxy, period: period, store: store, selected: $selected) }
             .frame(height: 160).dynamicTypeSize(...Theme.ringTypeLimit)
             .accessibilityIdentifier("stats.milkChart")
-            StatsLegend {
-                StatsKey(color: StatsColors.formula, label: "Formula")
-                StatsKey(color: StatsColors.breastMilk, label: "Breast milk")
-                if period.days.contains(where: { $0.unspecifiedMl > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }
+            if let d = period.days.first(where: { $0.start == selected }) {
+                StatsSelectionLegendView(legend: .milkDay(d, date: StatsBaby.dayName(d.start, store)), id: "stats.milkChart.selection")
+            } else {
+                StatsLegend {
+                    StatsKey(color: StatsColors.formula, label: "Formula")
+                    StatsKey(color: StatsColors.breastMilk, label: "Breast milk")
+                    if period.days.contains(where: { $0.unspecifiedMl > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }
+                }
             }
+        }
+    }
+}
+
+/// Taps on a Week or Month chart: a tap on a day's column selects it, a tap on the selected one clears it. A tap only, no drag, so the
+/// page still scrolls up and down and Home still pages sideways.
+struct StatsBarTaps: View {
+    let proxy: ChartProxy
+    let period: StatsPeriod
+    let store: AppStore
+    @Binding var selected: Date?
+    var body: some View {
+        GeometryReader { g in
+            Rectangle().fill(.clear).contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard let plot = proxy.plotFrame else { return }
+                    let frame = g[plot]
+                    let x = location.x - frame.origin.x
+                    guard x >= 0, x <= frame.width, let label: String = proxy.value(atX: x) else { return }
+                    let day = period.days.first { StatsBaby.axisLabel($0, period: period, store: store) == label }
+                    selected = StatsSelectionLegend.toggle(selected, tapped: day?.start)
+                }
+                .accessibilityHidden(true)
         }
     }
 }
