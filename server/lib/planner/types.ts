@@ -65,6 +65,7 @@ export interface PromptPoint {
 
 export interface SavedPlan {
   id: string;
+  seq?: number;
   familyId: string;
   babyId: string;
   rows: PlanRow[];
@@ -74,6 +75,8 @@ export interface SavedPlan {
   /** The kind of the reason that made this plan. */
   trigger: string;
   dayStart: Date | null;
+  /** Highest baby event `rev` seen when this plan was made. */
+  logRev: number;
   createdAt: Date;
   /** The gradient points to prompt at: sorted by time, future only, no-nag rules applied. */
   prompts: PromptPoint[];

@@ -156,7 +156,6 @@ export async function dropDreamFeedFromPlan(
     const currentRows = latest.rows as PlanRow[];
     const filtered = currentRows.filter((row) => row.kind !== "dream_feed");
     if (filtered.length === currentRows.length) return undefined;
-    const createdAt = new Date(Math.max(now.getTime(), latest.createdAt.getTime()));
     const inserted = await insertPlan(tx, {
       babyId,
       rows: filtered,
@@ -169,7 +168,10 @@ export async function dropDreamFeedFromPlan(
       night: latest.night,
       nightRuledOut: latest.nightRuledOut ?? [],
       logRev: latest.logRev,
-      createdAt,
+      // Keep the original plan's `createdAt` so iOS's timestamp-based FeedKnowledge fallback
+      // does not treat another phone's recent feeds as already seen. `latestPlanRow` and
+      // `latestPlan` order by `desc(plan.seq)`, so the new row still wins cleanly.
+      createdAt: latest.createdAt,
     });
     return { inserted, previousPlanId: latest.id };
   });

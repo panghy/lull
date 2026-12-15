@@ -127,6 +127,21 @@ export function coveredFeedRowIds(
   return taken;
 }
 
+/**
+ * True when any unseen milk feed started from 1 hour before `row`'s window onward
+ * (`startAt >= (earliest ?? likely) - 1 h`). Matches iOS `FeedPredictions.list`'s overdue
+ * suppression rule once `likely <= now`.
+ */
+export function hasFeedFromWindowLead(
+  row: PlanRowTimes,
+  feeds: { startAt: Date }[],
+): boolean {
+  const anchor = row.earliest ?? row.likely;
+  if (!anchor || feeds.length === 0) return false;
+  const cutoff = anchor.getTime() - HOUR_MS;
+  return feeds.some((feed) => feed.startAt.getTime() >= cutoff);
+}
+
 /** Every point of the plan that gets a nudge, earliest first. */
 export function planPoints(rows: PlanRowTimes[], options: PlanPointsOptions = {}): PlanPoint[] {
   const dreamFeedOpen = options.dreamFeedOpen === true;

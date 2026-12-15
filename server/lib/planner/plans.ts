@@ -859,6 +859,7 @@ export async function toSavedPlan(
     .limit(1);
   return {
     id: row.id,
+    seq: row.seq,
     familyId,
     babyId: row.babyId,
     rows,
@@ -866,6 +867,7 @@ export async function toSavedPlan(
     note: row.note,
     trigger: row.trigger,
     dayStart: row.dayStart,
+    logRev: row.logRev,
     createdAt: row.createdAt,
     prompts: promptPoints({
       rows,

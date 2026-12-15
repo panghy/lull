@@ -10,7 +10,7 @@
  */
 import { and, desc, eq, gte, inArray, ne } from "drizzle-orm";
 
-import { nudge } from "../db/schema";
+import { baby, nudge } from "../db/schema";
 import { getDeps } from "../deps";
 import type { EventsWritten } from "../events/hooks";
 import type { EventRow } from "../serialize";
@@ -61,10 +61,19 @@ export async function handleDecisions(written: EventsWritten): Promise<void> {
     if (choice === "ten_more") await snooze(services, decision);
     if (choice === "let_sleep") await cancelWakeSnoozes(services, decision);
   }
-  // Re-sync nudges for babies with decisions or logged/edited/undone feeds (so a feed within
-  // 1 h before a dream-feed window cancels its pending nudge at once, and Undo restores it).
-  const babyIds = new Set([...decisions.map((row) => row.babyId), ...feedBabies]);
-  for (const babyId of babyIds) await syncNudges(babyId);
+  // Re-sync nudges for babies with decisions, and for babies with milk-feed writes/deletes
+  // when dreamFeed is "open" (so a feed within 1 h before a dream-feed window cancels its
+  // pending nudge at once, and Undo restores it, without extra work when dreamFeed is off).
+  const decisionBabies = new Set(decisions.map((row) => row.babyId));
+  const feedOnlyBabies = [...new Set(feedBabies)].filter((id) => !decisionBabies.has(id));
+  if (feedOnlyBabies.length > 0) {
+    const openFeedBabies = await getDeps()
+      .db.select({ id: baby.id })
+      .from(baby)
+      .where(and(inArray(baby.id, feedOnlyBabies), eq(baby.dreamFeed, "open")));
+    for (const row of openFeedBabies) decisionBabies.add(row.id);
+  }
+  for (const babyId of decisionBabies) await syncNudges(babyId);
 }
 
 /**

@@ -19,7 +19,13 @@ import { replan } from "../planner";
 import type { ApnsResult } from "../push/apns";
 
 import { INTERRUPTION_LEVEL, KIND_RULES, nudgeCopy, promptIdOf } from "./kinds";
-import { matchingPoint, planPoints, planRows, rowForSleep } from "./points";
+import {
+  hasFeedFromWindowLead,
+  matchingPoint,
+  planPoints,
+  planRows,
+  rowForSleep,
+} from "./points";
 import { mayFire } from "./policy";
 import {
   readHistory,
@@ -192,7 +198,7 @@ async function fire(
       const dreamFeedOpen = home.dreamFeed === "open";
       const feeds =
         row.kind === "dream_feed" && dreamFeedOpen
-          ? await readRecentFeeds(db, row.babyId, now)
+          ? await readRecentFeeds(db, row.babyId, now, current.logRev)
           : [];
       const point = matchingPoint(planPoints(rows, { dreamFeedOpen, feeds }), row);
       if (!point) {
@@ -204,6 +210,18 @@ async function fire(
           return skip("a feed was already logged");
         }
         return skip("the plan no longer has this point");
+      }
+      if (row.kind === "dream_feed") {
+        // Match iOS FeedPredictions.list's overdue rule: once likely <= now, any unseen feed
+        // starting at or after earliest - 1 h suppresses the dream feed.
+        const matchedRow = rows.find((candidate) => candidate.id === point.rowId);
+        if (
+          matchedRow?.likely &&
+          matchedRow.likely.getTime() <= now.getTime() &&
+          hasFeedFromWindowLead(matchedRow, feeds)
+        ) {
+          return skip("a feed was already logged");
+        }
       }
       if (point.at.getTime() - now.getTime() > MOVED_AFTER_MS) {
         await finish("moved", `moved to ${point.at.toISOString()}`);

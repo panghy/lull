@@ -56,7 +56,9 @@ export const KEEP_MS = 14 * 86_400_000;
 /** What the nudges need of a plan: the stored row, or the planner's `SavedPlan`. */
 export interface PlanRecord {
   id: string;
+  seq?: number;
   rows: unknown;
+  logRev: number;
   createdAt: Date;
 }
 export type NudgeRecord = typeof nudge.$inferSelect;
@@ -85,7 +87,7 @@ export async function latestPlan(db: Db | Tx, babyId: string): Promise<PlanRecor
     .select()
     .from(plan)
     .where(eq(plan.babyId, babyId))
-    .orderBy(desc(plan.createdAt))
+    .orderBy(desc(plan.seq))
     .limit(1);
   return row;
 }
@@ -166,13 +168,21 @@ export async function syncNudges(babyId: string, saved?: PlanRecord): Promise<Sy
     const home = await familyOfBaby(tx, babyId);
     const newest = await latestPlan(tx, babyId);
     // A newer plan has its own sync. Running this one after it would bring old times back.
-    if (saved && newest && newest.createdAt.getTime() > saved.createdAt.getTime()) return undefined;
+    if (
+      saved &&
+      newest &&
+      (saved.seq !== undefined && newest.seq !== undefined
+        ? newest.seq > saved.seq
+        : newest.createdAt.getTime() > saved.createdAt.getTime())
+    ) {
+      return undefined;
+    }
     const current = saved ?? newest;
     if (!home || !current) return undefined;
 
     const rows = planRows(current.rows);
     const dreamFeedOpen = home.dreamFeed === "open";
-    const feeds = dreamFeedOpen ? await readRecentFeeds(tx, babyId, now) : [];
+    const feeds = dreamFeedOpen ? await readRecentFeeds(tx, babyId, now, current.logRev) : [];
     let points = planPoints(rows, { dreamFeedOpen, feeds }).filter(
       (point) => point.at.getTime() > now.getTime() - GRACE_MS,
     );
