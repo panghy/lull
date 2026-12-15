@@ -19,6 +19,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
     @Environment(\.tabActive) private var tabActive
+    @Environment(\.statsHandoff) private var statsHandoff
     @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
@@ -97,6 +98,8 @@ struct HomeView: View {
                 }
             }
         }
+        // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page once it shows
+        .onChange(of: statsHandoff) { showStatsPage = true }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
@@ -411,7 +414,8 @@ struct HomeView: View {
         }
         let columnWidth: CGFloat? = pinned ? nil : CGFloat(width)
         let outerWidth: CGFloat? = pinned ? nil : CGFloat(container ?? width)
-        // The header is pinned above both pages; the ring page and the day's feed sit side by side (swipe left), the dots above the bar.
+        // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
+        // the dots above the bar.
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, 20).frame(width: columnWidth)
             // the pages span the whole width (a swipe works beside the column too); their content is the column
@@ -419,6 +423,12 @@ struct HomeView: View {
             // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
+                    if HomePages.pages(mode).contains(HomePages.stats) {
+                        // computed only once the page scrolls into view (and kept while it is off screen); the id goes last: the pager's
+                        // position reads it from the page's outermost view
+                        page(StatsView(store: store, active: statsVisible), columnWidth: columnWidth)
+                            .onScrollVisibilityChange(threshold: 0.01) { statsVisible = $0 }.id(HomePages.stats)
+                    }
                     page(ringPage, columnWidth: columnWidth).id(HomePages.ring)
                     page(feedPage, columnWidth: columnWidth).id(HomePages.feed)
                 }
@@ -426,8 +436,11 @@ struct HomeView: View {
             }
             .ignoresSafeArea(.container, edges: .horizontal)
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
+            // opens on the ring: the middle of three pages (Stats, the ring, the feed), the first of two
+            .defaultScrollAnchor(HomePages.pages(mode).count == 3 ? .center : .leading, for: .initialOffset)
+            .onAppear { if showStatsPage { showStatsPage = false; Task { @MainActor in homePage = HomePages.stats } } }
             .scrollPosition(id: $homePage)
-            HomePageDots(page: homePage).frame(height: Self.dotsHeight)
+            HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
         .frame(width: outerWidth)
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { pageInsets = $0 }
@@ -446,7 +459,10 @@ struct HomeView: View {
 
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
-    @State private var homePage: Int? = HomePages.ring
+    @State private var homePage: Int? = HomePages.initial
+    /// Stats left the rail for Home (a narrowing window): the pager, once it shows, turns to its Stats page.
+    @State private var showStatsPage = false
+    @State private var statsVisible = false
 
     /// Page 2: the day's feed, newest first, in the same column.
     private var feedPage: some View {

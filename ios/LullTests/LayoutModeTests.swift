@@ -128,8 +128,22 @@ import SwiftUI
 
     // MARK: the rail
 
-    func testTheRailHasHomeChatLogAndSettingsWithTheirNames() {
-        XCTAssertEqual(NavRail.items.map(\.tab), [.home, .chat, .history, .settings])
-        XCTAssertEqual(NavRail.items.map(\.title), ["Home", "Chat", "Log", "Settings"])
+    func testTheRailHasHomeStatsChatLogAndSettingsWithTheirNames() {
+        XCTAssertEqual(NavRail.items.map(\.tab), [.home, .stats, .chat, .history, .settings])
+        XCTAssertEqual(NavRail.items.map(\.title), ["Home", "Stats", "Chat", "Log", "Settings"])
+        XCTAssertEqual(TabBarView.icons(.stats).on, "chart.bar.fill")
+    }
+
+    /// Stats is a rail destination: when the window narrows to the phone's layout (no rail, Stats is Home's first page), Home shows.
+    func testStatsFallsBackToHomeWithoutTheRail() {
+        var tabs = TabState()
+        tabs.select(.stats)
+        tabs.fit(.rail); XCTAssertEqual(tabs.current, .stats)
+        tabs.fit(.wide); XCTAssertEqual(tabs.current, .stats)
+        let handoff = tabs.statsHandoff
+        tabs.fit(.compact); XCTAssertEqual(tabs.current, .home)
+        XCTAssertEqual(tabs.statsHandoff, handoff + 1, "Home is asked to show its Stats page, not the ring")
+        tabs.select(.chat); tabs.fit(.compact); XCTAssertEqual(tabs.current, .chat, "other tabs stay")
+        XCTAssertEqual(tabs.statsHandoff, handoff + 1, "only leaving Stats asks for it")
     }
 }

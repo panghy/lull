@@ -142,6 +142,8 @@ final class MockAPIClient: APIClient {
         self.plan = PlanDTO(rows: [])
         hasDecision = decision; hasQuestion = question
         if seed { seedDay() }
+        // LULL_STATS_HISTORY=n: n days before today, for Stats
+        if seed, let n = ProcessInfo.processInfo.environment["LULL_STATS_HISTORY"].flatMap(Int.init), n > 0 { seedHistory(days: n) }
         // LULL_PLAN_NIGHT=open|none: the plan carries `night` (open from the seeded night sleep, or null), like the server that has the field.
         if let planNight, seed {
             self.plan.nightKnown = true
@@ -179,6 +181,59 @@ final class MockAPIClient: APIClient {
         var breast = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: m(105), likely: m(120), latest: m(135), why: "After the nap.")
         breast.method = "breast"
         return [bottle, breast]
+    }
+
+    /// `days` days before today, varied but repeatable: a night (with a waking on some), two or three naps, bottles of formula and of breast
+    /// milk (taken of offered), breast feeds (one side, or both), diapers; a short night with teething logged three days ago.
+    func seedHistory(days: Int) {
+        let now = clock()
+        func v(_ k: Int, _ salt: Int, _ span: Int) -> Int { ((k * 7919 + salt * 104_729) % 997) % span }
+        // minutes past the hour may run over 59: added, never set
+        func at(_ h: Int, _ m: Int, dayOffset: Int) -> Date { self.at(h, 0, dayOffset: dayOffset).addingTimeInterval(Double(m) * 60) }
+        for k in 1...days {
+            let teething = k == 3
+            // the night that ends on day -k+1's morning starts on day -k
+            let bed = at(19, 5 + v(k, 1, 30), dayOffset: -k)
+            let wake = at(6, 35 + v(k, 2, 35), dayOffset: -k + 1)
+            if teething {
+                put(EventDTO(type: EventKind.sleep, start: at(20, 40, dayOffset: -k), end: at(1, 10, dayOffset: -k + 1), payload: ["location": "crib"], updatedAt: now))
+                put(EventDTO(type: EventKind.sleep, start: at(2, 0, dayOffset: -k + 1), end: at(5, 30, dayOffset: -k + 1), payload: ["location": "crib"], updatedAt: now))
+                put(EventDTO(type: EventKind.status, start: at(18, 0, dayOffset: -k), payload: ["kind": "teething"], source: "chat", updatedAt: now))
+            } else if k == 1 && seedsLastNight {
+                // seedDay logs last night
+            } else if v(k, 3, 3) == 0 {
+                let waking = at(1, 10 + v(k, 4, 40), dayOffset: -k + 1)
+                put(EventDTO(type: EventKind.sleep, start: bed, end: waking, payload: ["location": "crib"], updatedAt: now))
+                put(EventDTO(type: EventKind.sleep, start: waking.addingTimeInterval(25 * 60), end: wake, payload: ["location": "crib"], updatedAt: now))
+            } else {
+                put(EventDTO(type: EventKind.sleep, start: bed, end: wake, payload: ["location": "crib"], updatedAt: now))
+            }
+            // naps on day -k
+            let naps = v(k, 5, 4) == 0 ? [(9, 15, 70), (12, 40, 85), (16, 10, 30)] : [(9, 20, 65 + v(k, 6, 25)), (13, 0, 70 + v(k, 7, 40))]
+            for (h, m, len) in naps {
+                let a = at(h, m + v(k, 8, 15), dayOffset: -k)
+                put(EventDTO(type: EventKind.sleep, start: a, end: a.addingTimeInterval(Double(len) * 60), payload: ["location": "crib"], updatedAt: now))
+            }
+            // bottles: formula mostly, one of breast milk
+            for (i, (h, m)) in [(7, 10), (10, 40), (14, 30), (18, 20)].enumerated() {
+                let offered = 120.0, taken = Double(90 + v(k, 10 + i, 31))
+                let milk = i == 2 ? "breast_milk" : "formula"
+                let a = at(h, m, dayOffset: -k)
+                put(EventDTO(type: EventKind.bottle, start: a, end: a, payload: ["milk": .string(milk), "offeredMl": .number(offered), "takenMl": .number(taken)], updatedAt: now))
+            }
+            // breast feeds: one side in the morning, both at night
+            let b1 = at(5, 0, dayOffset: -k + 1), b2 = at(17, 0, dayOffset: -k)
+            put(EventDTO(type: EventKind.breast, start: b2, end: b2.addingTimeInterval(Double(12 + v(k, 20, 8)) * 60),
+                         payload: ["sides": .array([.string(k % 2 == 0 ? "left" : "right")])], updatedAt: now))
+            if k > 1 {
+                put(EventDTO(type: EventKind.breast, start: b1, end: b1.addingTimeInterval(Double(10 + v(k, 21, 10)) * 60),
+                             payload: ["sides": .array([.string(k % 2 == 0 ? "right" : "left")])], updatedAt: now))
+            }
+            for (i, h) in [7, 11, 15, 19, 22].enumerated() where i < 4 + v(k, 30, 2) {
+                let kind = i == 1 ? "both" : (i == 3 ? "dirty" : "wet")
+                put(EventDTO(type: EventKind.diaper, start: at(h, 5, dayOffset: -k), payload: ["kind": .string(kind)], updatedAt: now))
+            }
+        }
     }
 
     /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.

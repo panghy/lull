@@ -94,6 +94,8 @@ final class AppEnvironment {
             // LULL_CHAT_REPLY: the mock's reply text (a short one, or paragraphs with blank lines between them)
             // LULL_CHAT_SUGGESTIONS=0: an older server, no suggested follow-ups
             if env["LULL_CHAT_SUGGESTIONS"] == "0" { mock.chatSuggestions = [] }
+            // LULL_STATS_RESET=1: Stats as on a fresh install (Week, midnight to midnight)
+            if env["LULL_STATS_RESET"] == "1" { for k in [StatsPrefs.rangeKey, StatsPrefs.boundaryKey] { UserDefaults.standard.removeObject(forKey: k) } }
             if let reply = env["LULL_CHAT_REPLY"] { mock.chatReplyOverride = reply.replacingOccurrences(of: "\\n", with: "\n") }
             if let mode = env["LULL_CHAT_STREAM"] {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]

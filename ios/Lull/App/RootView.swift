@@ -25,7 +25,8 @@ struct RootView: View {
             switch self { case .log: "log"; case .feed, .predictedFeed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
         }
     }
-    enum Tab: String, CaseIterable { case home, chat, history, settings }
+    /// Stats is a rail destination only: on the phone it is Home's first page (`HomePages`).
+    enum Tab: String, CaseIterable { case home, stats, chat, history, settings }
     @State private var tabs = TabState()
     @State private var keyboardUp = false
 
@@ -35,6 +36,7 @@ struct RootView: View {
         case "chat": return .chat
         case "list": return .history
         case "settings": return .settings
+        case "stats": return .stats
         default: return .home
         }
         #else
@@ -72,7 +74,9 @@ struct RootView: View {
         .environment(\.layoutMode, layoutMode)
         .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
         .background(Backdrop())
-        .onAppear { tabs.select(RootView.testTab) }
+        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode) }
+        // Stats is a rail destination: without the rail (a narrow window) it is Home's first page, so Home shows
+        .onChange(of: layoutMode) { _, m in tabs.fit(m) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)
         .onChange(of: StateTint(home: store.home)) { _, tint in TintState.shared.set(tint, animated: true) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
@@ -153,13 +157,18 @@ struct RootView: View {
                              },
                              openChat: { text in store.chatDraft = text; tabs.select(.chat) },
                              openSettings: { tabs.select(.settings) })
-                .environment(\.tabActive, tabs.isActive(.home))
+                .environment(\.tabActive, tabs.isActive(.home)).environment(\.statsHandoff, tabs.statsHandoff)
         case .chat:
             PadChatPage(store: store, openAsleep: { sheet = .asleep }, openAwake: openAwakeSheet, openFeed: { sheet = .feed },
                         openStir: { sheet = .stir(store.home.openSleep?.id) }) {
                 ChatView(store: store).environment(\.inTab, true)
             }
             .environment(\.tabActive, tabs.isActive(.chat))
+        case .stats:
+            // kept alive behind the other rail items: computed only while it is the one shown
+            StatsView(store: store, active: tabs.isActive(.stats),
+                      babyChip: { BabyChip(store: store, onSwitch: { _ in }, openSettings: { tabs.select(.settings) }) })
+                .environment(\.tabActive, tabs.isActive(.stats))
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))

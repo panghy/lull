@@ -1,0 +1,830 @@
+import SwiftUI
+import Charts
+
+/// Kept on this phone: when a Stats day starts, and the range last shown (Week at first).
+enum StatsPrefs {
+    static let boundaryKey = "stats.dayBoundary"
+    static let rangeKey = "stats.range"
+}
+
+/// The colours of Stats (the approved mocks), on the dark backdrop.
+enum StatsColors {
+    static let night = Color(red: 0x6E / 255, green: 0x61 / 255, blue: 0xCC / 255)
+    static let nightLine = Color(red: 0xB3 / 255, green: 0xA9 / 255, blue: 0xFA / 255)
+    static let naps = Color(red: 0xC9 / 255, green: 0xC2 / 255, blue: 0xFF / 255)
+    static let napsLine = Color(red: 0xEE / 255, green: 0xEB / 255, blue: 0xFF / 255)
+    static let formula = Color(red: 0x93 / 255, green: 0xDC / 255, blue: 0xC4 / 255)
+    static let breastMilk = Color(red: 0xF1 / 255, green: 0xE4 / 255, blue: 0xC8 / 255)
+    static let unspecified = Color.white.opacity(0.45)
+    static let band = Color(red: 0xE6 / 255, green: 0xD1 / 255, blue: 0xA8 / 255)
+    static let diapers = Color(red: 0xF2 / 255, green: 0xB4 / 255, blue: 0x8C / 255)
+    static let better = Color(red: 0x9F / 255, green: 0xE3 / 255, blue: 0xC9 / 255)
+}
+
+/// Stats for the baby on screen: Sleep and Feeding for a day, the last 7 complete days, or the last 30. Self-contained: Home's first page
+/// on the iPhone, and a rail destination on the iPad.
+struct StatsView<Chip: View>: View {
+    let store: AppStore
+    /// False while the page is off screen in Home's pager: nothing is computed then.
+    var active = true
+    /// The baby's name chip, at the top of the page in the rail layouts (on the phone it is pinned above Home's pages).
+    var babyChip: (() -> Chip)?
+    @State private var width: Double = 0
+    @AppStorage(StatsPrefs.rangeKey) private var rangeRaw = StatsRange.week.rawValue
+    @AppStorage(StatsPrefs.boundaryKey) private var boundaryRaw = DayBoundary.midnight.rawValue
+    @State private var offset = 0
+    @State private var memo = StatsMemo()
+
+    private var range: StatsRange { StatsRange(rawValue: rangeRaw) ?? .week }
+    private var boundary: DayBoundary { DayBoundary(rawValue: boundaryRaw) ?? .midnight }
+
+    var body: some View {
+        let columns = StatsLayout.columns(width: width)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let s = sums {
+                    if columns == 2 {
+                        // the rail layout, as the mock: the chip and the period on the left, the range on the right
+                        HStack(alignment: .center, spacing: 20) {
+                            if let babyChip { babyChip() }
+                            header(s).frame(maxWidth: 360)
+                            Spacer(minLength: 0)
+                            rangePicker.frame(maxWidth: 420)
+                        }
+                    } else {
+                        if let babyChip { babyChip() }
+                        rangePicker
+                        header(s)
+                    }
+                    switch s {
+                    case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
+                    case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
+                    }
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
+        }
+        .scrollIndicators(.hidden)
+        .refreshable { await store.pullToRefresh() }
+        .accessibilityIdentifier("statsView")
+        .onChange(of: rangeRaw) { offset = 0 }
+    }
+
+    /// The sums on screen, from the cache while nothing they depend on changed (the same minute, events, range and day boundary).
+    private var sums: StatsMemo.Sums? {
+        let key = StatsMemo.Key(baby: store.currentBabyID, range: range, offset: offset, boundary: boundary, revision: store.eventsRevision,
+                                minute: Int(store.now.timeIntervalSince1970 / 60))
+        return memo.sums(for: key, active: active) {
+            switch range {
+            case .day: .day(StatsEngine.dayView(offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
+            case .week, .month: .period(StatsEngine.period(range, offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
+            }
+        }
+    }
+
+    private var rangePicker: some View {
+        HStack(spacing: 4) {
+            ForEach(StatsRange.allCases) { r in
+                let on = r == range
+                Button { rangeRaw = r.rawValue } label: {
+                    Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(on ? Theme.onAccent : Theme.textDim)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(Capsule().fill(on ? Theme.accent : .clear))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("stats.range.\(r.rawValue)")
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(.regularMaterial))
+        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+    }
+
+    private func header(_ s: StatsMemo.Sums) -> some View {
+        let t = StatsTitles.title(range: range, offset: offset, sums: s, calendar: store.calendar)
+        return HStack {
+            Button { offset += 1 } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                .accessibilityLabel(range == .day ? "Previous day" : range == .week ? "Previous week" : "Previous 30 days")
+                .accessibilityIdentifier("stats.prev")
+            Spacer()
+            VStack(spacing: 2) {
+                Text(t.title).font(Theme.ui(19, weight: .bold)).foregroundStyle(Theme.text)
+                Text(t.subtitle).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+            }
+            .accessibilityElement(children: .combine).accessibilityIdentifier("stats.title")
+            Spacer()
+            Button { offset = max(0, offset - 1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                .disabled(offset == 0).opacity(offset == 0 ? 0.3 : 1)
+                .accessibilityLabel(range == .day ? "Next day" : range == .week ? "Next week" : "Next 30 days")
+                .accessibilityIdentifier("stats.next")
+        }
+        .foregroundStyle(Theme.text)
+    }
+}
+
+/// The last sums Stats computed, and what they were computed for: the page shows them again until something changes.
+@MainActor final class StatsMemo {
+    struct Key: Equatable {
+        var baby: String?
+        var range: StatsRange
+        var offset: Int
+        var boundary: DayBoundary
+        var revision: Int
+        var minute: Int
+    }
+    enum Sums: Equatable { case day(StatsDay), period(StatsPeriod) }
+    private var key: Key?
+    private var value: Sums?
+    var hasValue: Bool { value != nil }
+    /// Shown (`active`): the sums for `k`, computed only when `k` changed. Off screen: the last sums as they were (nil before the first
+    /// time it was shown), nothing computed whatever ticked or arrived meanwhile.
+    func sums(for k: Key, active: Bool, compute: () -> Sums) -> Sums? {
+        guard active else { return value }
+        if k == key, let value { return value }
+        let v = compute(); key = k; value = v
+        return v
+    }
+}
+
+extension StatsView where Chip == EmptyView {
+    /// Home's first page on the phone: the chip is pinned above the pages.
+    init(store: AppStore, active: Bool = true) { self.init(store: store, active: active, babyChip: nil) }
+}
+
+/// One column on the phone; Sleep and Feeding side by side on a page this wide (the iPad, the unfolded Duo).
+enum StatsLayout {
+    static let twoColumnsFrom = 800.0
+    static func columns(width: Double) -> Int { width >= twoColumnsFrom ? 2 : 1 }
+}
+
+/// "Compared with the week before" (or the 30 days before): each average and its change; nil when there is nothing to compare with.
+enum StatsCompare {
+    struct Row: Equatable { var label: String; var value: String; var change: String?; var better: Bool }
+    static func rows(_ p: StatsPeriod) -> [Row] {
+        let q = p.previousPeriod
+        func time(_ label: String, _ f: (StatsPeriod) -> Double?) -> Row {
+            let now = f(p), before = f(q)
+            var change: String?, up = false
+            if let now, let before {
+                let d = Int(((now - before) / 60).rounded())
+                change = d == 0 ? "same" : d > 0 ? "▲ +\(StatsText.hm(Double(d) * 60))" : "−\(StatsText.hm(Double(-d) * 60))"
+                up = d > 0
+            }
+            return Row(label: label, value: now.map { StatsText.hm($0) } ?? "–", change: change, better: up)
+        }
+        func amount(_ label: String, _ unit: String, digits: Int, _ f: (StatsPeriod) -> Double?) -> Row {
+            let now = f(p), before = f(q)
+            let fmt = { (v: Double) in digits == 0 ? String(Int(v.rounded())) : String(format: "%.\(digits)f", v) }
+            var change: String?, up = false
+            if let now, let before {
+                let d = now - before, step = digits == 0 ? 0.5 : 0.05
+                change = abs(d) < step ? "same" : d > 0 ? "▲ +\(fmt(d))\(unit)" : "−\(fmt(-d))\(unit)"
+                up = d > 0 && abs(d) >= step
+            }
+            return Row(label: label, value: now.map { fmt($0) + (unit.isEmpty ? " a day" : "\(unit) a day") } ?? "–", change: change, better: up)
+        }
+        return [time("Total sleep") { $0.averageTotal }, time("Night") { $0.averageNight }, time("Naps") { $0.averageNaps },
+                amount("Milk", " ml", digits: 0) { $0.averageMilk }, amount("Feeds", "", digits: 1) { $0.averageFeeds },
+                amount("Diapers", "", digits: 1) { $0.averageDiapers }]
+    }
+}
+
+/// The comparison card: a row per average, its value and its change (an increase in the "better" mint).
+struct StatsCompareCard: View {
+    let rows: [StatsCompare.Row]
+    var body: some View {
+        StatsCard {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, r in
+                if i > 0 { Rectangle().fill(Theme.line).frame(height: 0.5) }
+                HStack(spacing: 12) {
+                    Text(r.label).font(Theme.ui(16)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 8)
+                    Text(r.value).font(.system(size: 17, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
+                    Text(r.change ?? "").font(Theme.ui(15)).monospacedDigit().foregroundStyle(r.better ? StatsColors.better : Theme.textDim)
+                        .frame(minWidth: 90, alignment: .trailing)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityIdentifier("stats.compare")
+    }
+}
+
+/// The period's title and the line under it.
+enum StatsTitles {
+    static func title(range: StatsRange, offset: Int, sums: StatsMemo.Sums, calendar: Calendar) -> (title: String, subtitle: String) {
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        switch sums {
+        case .day(let day):
+            f.dateFormat = "EEE d MMM"
+            let date = f.string(from: day.start)
+            if offset == 0 { return ("Today", "\(date) · so far") }
+            if offset == 1 { return ("Yesterday", date) }
+            f.dateFormat = "EEEE"
+            return (f.string(from: day.start), date)
+        case .period(let period):
+            guard let first = period.days.first, let last = period.days.last else { return ("", "") }
+            f.dateFormat = "d MMM"
+            let a = f.string(from: first.start), b = f.string(from: last.start)
+            let sameMonth = calendar.component(.month, from: first.start) == calendar.component(.month, from: last.start)
+            let title = sameMonth ? "\(calendar.component(.day, from: first.start)) – \(b)" : "\(a) – \(b)"
+            let n = range.days
+            return (title, offset == 0 ? "last \(n) days" : "\(n) days")
+        }
+    }
+}
+
+// MARK: Pieces
+
+/// A section heading in small caps with a note on its right.
+struct StatsHeading: View {
+    let title: String
+    var note: String?
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).textCase(.uppercase).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.textDim).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if let note { Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.trailing) }
+        }
+        .padding(.horizontal, 6).padding(.top, 8)
+    }
+}
+
+/// A glass card, as the Today feed's.
+struct StatsCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
+/// The big number ("13 h 58") with its words on the right.
+struct StatsBigNumber: View {
+    let value: String
+    var unit: String?
+    let line1: String
+    var line2: String?
+    var line2Color: Color = Theme.textDim
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        layout {
+            (Text(value).font(.system(size: 46, weight: .bold)).monospacedDigit()
+             + Text(unit ?? "").font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.textDim))
+                .foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.6)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line1).font(Theme.ui(16)).foregroundStyle(Theme.text)
+                if let line2 { Text(line2).font(Theme.ui(15)).foregroundStyle(line2Color) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A tile: a label (with an optional colour key), a number and a line.
+struct StatsTile: View {
+    let label: String
+    var key: Color?
+    let value: String
+    var detail: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                if let key { RoundedRectangle(cornerRadius: 2).fill(key).frame(width: 10, height: 10) }
+                Text(label).font(Theme.ui(15)).foregroundStyle(Theme.text)
+            }
+            Text(value).font(.system(size: 26, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
+            if let detail { Text(detail).font(Theme.ui(14)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Tiles two by two, with hairlines between them.
+struct StatsTiles: View {
+    let tiles: [StatsTile]
+    @Environment(\.dynamicTypeSize) private var size
+    var body: some View {
+        if size.isAccessibilitySize {
+            VStack(spacing: 0) {
+                ForEach(tiles.indices, id: \.self) { i in
+                    Rectangle().fill(Theme.line).frame(height: 0.5)
+                    tiles[i]
+                }
+            }
+        } else {
+            pairs
+        }
+    }
+    private var pairs: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(stride(from: 0, to: tiles.count, by: 2)), id: \.self) { i in
+                Rectangle().fill(Theme.line).frame(height: 0.5)
+                HStack(spacing: 0) {
+                    tiles[i]
+                    Rectangle().fill(Theme.line).frame(width: 0.5)
+                    if i + 1 < tiles.count { tiles[i + 1] } else { Color.clear.frame(maxWidth: .infinity) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A legend entry.
+struct StatsKey: View {
+    let color: Color
+    let label: String
+    var dashed = false
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(dashed ? .clear : color)
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(color, style: StrokeStyle(lineWidth: 1.2, dash: dashed ? [2, 2] : [])))
+                .frame(width: 12, height: 12)
+            Text(label).font(Theme.ui(14)).foregroundStyle(Theme.text)
+        }
+    }
+}
+
+/// A chart's legend: on one line when it fits, else one entry a line.
+struct StatsLegend<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { content }
+            VStack(alignment: .leading, spacing: 6) { content }
+        }
+    }
+}
+
+/// A one-line note under a card's tiles.
+struct StatsNote: View {
+    let text: String
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Circle().fill(StatsColors.band).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
+                Text(text).font(Theme.ui(15)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("stats.note")
+        }
+    }
+}
+
+/// A neon tube: a 55% fill with a short glow, for charts of a week; flat and quiet for a month.
+private extension ChartContent {
+    func tube(_ c: Color, glow: Bool) -> some ChartContent {
+        foregroundStyle(c.opacity(glow ? 0.55 : 0.8)).shadow(color: glow ? c.opacity(0.6) : .clear, radius: glow ? 4 : 0)
+    }
+}
+
+// MARK: Day
+
+struct StatsDayContent: View {
+    let store: AppStore
+    let day: StatsDay
+    let offset: Int
+    let boundary: DayBoundary
+
+    /// Sleep and Feeding side by side (2) on a wide page, else stacked (1).
+    var columns = 1
+    var body: some View {
+        let band = StatsBaby.band(store)
+        let now = store.now
+        let planned = offset == 0 ? StatsBaby.plannedNaps(store) : []
+        let plannedTime = planned.map { $0.end.timeIntervalSince($0.at) }.reduce(0, +)
+        let sleep = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Sleep", note: band.map { "target \($0.label)" + (StatsBaby.age(store).map { " · \($0)" } ?? "") })
+            StatsCard {
+                StatsBigNumber(value: StatsText.hm(day.total), line1: offset == 0 ? "so far" : "asleep",
+                               line2: plannedTime > 0 ? "~\(StatsText.hm(day.total + plannedTime)) with the \(StatsBaby.clock(planned.last!.at, store, short: true)) nap" : nil,
+                               line2Color: StatsColors.nightLine)
+                    .accessibilityIdentifier("stats.sleep.total")
+                StatsDayMeter(day: day, planned: plannedTime, band: band).padding(.horizontal, 18).padding(.bottom, 14)
+                StatsTiles(tiles: [
+                    StatsTile(label: "Night", key: StatsColors.night, value: StatsText.hm(day.night),
+                              detail: day.nightSpan.map { "\(StatsBaby.clock($0.start, store)) – \(StatsBaby.clock($0.end, store))" }),
+                    StatsTile(label: "Naps", key: StatsColors.naps, value: StatsText.hm(day.naps),
+                              detail: ["\(day.napCount) \(day.napCount == 1 ? "nap" : "naps")",
+                                       planned.isEmpty ? nil : "\(planned.count) more planned"].compactMap { $0 }.joined(separator: " · ")),
+                    StatsTile(label: "Longest stretch", value: day.longest > 0 ? StatsText.hm(day.longest) : "–",
+                              detail: day.longestSpan.map { "\(StatsBaby.clock($0.start, store)) – \(StatsBaby.clock($0.end, store))" }),
+                    offset == 0
+                        ? StatsTile(label: "Asleep", value: StatsBaby.percent(StatsEngine.asleepShare(last24hTo: now, events: store.events, calendar: store.calendar)),
+                                    detail: "of the last 24 h")
+                        : StatsTile(label: "Asleep", value: StatsBaby.percent(day.total / day.duration), detail: "of the day"),
+                ])
+            }
+        }
+        let feeding = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Feeding", note: offset == 0 ? (boundary == .midnight ? "since midnight" : "since the morning wake-up") : nil)
+            StatsCard {
+                StatsBigNumber(value: "\(Int(day.milkMl.rounded()))", unit: "ml", line1: "milk", line2: "\(day.feeds) \(day.feeds == 1 ? "feed" : "feeds")")
+                    .accessibilityIdentifier("stats.milk.total")
+                StatsMilkBar(day: day).padding(.horizontal, 18).padding(.bottom, 14)
+                StatsTiles(tiles: [
+                    StatsTile(label: "Bottles", value: "\(day.bottles)",
+                              detail: day.bottles > 0 ? "avg \(Int((day.bottleTakenMl / Double(day.bottles)).rounded())) ml" : nil),
+                    StatsTile(label: "Breastfeeding", value: StatsText.hm(day.breastMinutes * 60).replacingOccurrences(of: "0 min", with: "0 min"),
+                              detail: StatsText.sides(left: day.leftMinutes, right: day.rightMinutes, both: day.bothMinutes)),
+                    StatsTile(label: "Diapers", key: StatsColors.diapers, value: "\(day.diapers)", detail: "\(day.wet) wet · \(day.dirty) dirty"),
+                    offset == 0
+                        ? StatsTile(label: "Last feed", value: day.lastFeed.map { StatsText.hm(now.timeIntervalSince($0)) } ?? "–",
+                                    detail: day.lastFeed.map { "ago · \(StatsBaby.clock($0, store))" })
+                        : StatsTile(label: "Feeds", value: "\(day.feeds)", detail: "\(day.bottles) bottles · \(day.breastFeeds) breast"),
+                ])
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if columns == 2 {
+                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+            } else {
+                sleep
+                feeding
+            }
+        }
+    }
+}
+
+/// The day's sleep on a 0–18 h meter: night, naps, the planned rest (dashed) and the target band (dashed edges).
+struct StatsDayMeter: View {
+    let day: StatsDay
+    let planned: TimeInterval
+    let band: TargetBand?
+    static let scale: Double = 18
+    var body: some View {
+        let h = { (t: TimeInterval) in min(t / 3600, Self.scale) / Self.scale }
+        VStack(alignment: .leading, spacing: 8) {
+            GeometryReader { g in
+                let w = g.size.width
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.06)).frame(height: 22)
+                    if let band {
+                        RoundedRectangle(cornerRadius: 6).fill(StatsColors.band.opacity(0.13))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(StatsColors.band.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                            .frame(width: w * (h(band.high * 3600) - h(band.low * 3600)), height: 34).offset(x: w * h(band.low * 3600))
+                    }
+                    if planned > 0 {
+                        Capsule().strokeBorder(StatsColors.naps.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                            .frame(width: max(22, w * (h(day.total + planned) - h(day.total)) + 11), height: 22).offset(x: w * h(day.total) - 11)
+                    }
+                    if day.naps > 0 {
+                        Capsule().fill(StatsColors.naps.opacity(0.55)).overlay(Capsule().strokeBorder(StatsColors.napsLine, lineWidth: 1.5))
+                            .shadow(color: StatsColors.naps.opacity(0.5), radius: 4)
+                            .frame(width: max(22, w * (h(day.total) - h(day.night)) + 11), height: 22).offset(x: max(0, w * h(day.night) - 11))
+                    }
+                    if day.night > 0 {
+                        Capsule().fill(StatsColors.night.opacity(0.85)).overlay(Capsule().strokeBorder(StatsColors.nightLine, lineWidth: 1.5))
+                            .shadow(color: StatsColors.night.opacity(0.6), radius: 4)
+                            .frame(width: max(22, w * h(day.night)), height: 22)
+                    }
+                }
+                .frame(height: 34)
+            }
+            .frame(height: 34)
+            HStack {
+                ForEach([0, 6, 12, 18], id: \.self) { v in
+                    Text("\(v)h").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                    if v != 18 { Spacer() }
+                }
+            }
+            .dynamicTypeSize(...Theme.ringTypeLimit)
+            StatsLegend {
+                StatsKey(color: StatsColors.night, label: "Night")
+                StatsKey(color: StatsColors.naps, label: "Naps")
+                if planned > 0 { StatsKey(color: StatsColors.naps, label: "Planned", dashed: true) }
+                if band != nil { StatsKey(color: StatsColors.band, label: "Target", dashed: true) }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Sleep \(StatsText.hm(day.total)): night \(StatsText.hm(day.night)), naps \(StatsText.hm(day.naps))"
+                            + (planned > 0 ? ", \(StatsText.hm(planned)) more planned" : "") + (band.map { ", target \($0.label)" } ?? ""))
+        .accessibilityIdentifier("stats.dayMeter")
+    }
+}
+
+/// The day's milk: formula, breast milk and bottles with no type, in one bar.
+struct StatsMilkBar: View {
+    let day: StatsDay
+    var body: some View {
+        let parts: [(String, Double, Color)] = [("Formula", day.formulaMl, StatsColors.formula), ("Breast milk", day.breastMilkMl, StatsColors.breastMilk),
+                                                ("Not specified", day.unspecifiedMl, StatsColors.unspecified)].filter { $0.1 > 0 }
+        VStack(alignment: .leading, spacing: 8) {
+            if parts.isEmpty {
+                Capsule().fill(Theme.line).frame(height: 14)
+            } else {
+                Chart {
+                    ForEach(parts, id: \.0) { p in
+                        BarMark(x: .value("ml", p.1), y: .value("Row", "milk"), height: 14).foregroundStyle(p.2.opacity(0.8))
+                    }
+                }
+                .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 16)
+                .clipShape(Capsule())
+            }
+            StatsLegend {
+                ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(Int(p.1.rounded())) ml") }
+            }
+        }
+    }
+}
+
+// MARK: Week and Month
+
+struct StatsPeriodContent: View {
+    let store: AppStore
+    let period: StatsPeriod
+    let offset: Int
+
+    /// Sleep and Feeding side by side (2) on a wide page, else stacked (1).
+    var columns = 1
+    var body: some View {
+        let band = StatsBaby.band(store)
+        let month = period.range == .month
+        let logged = period.loggedSleepDays
+        let sleep = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Sleep", note: period.fillingIn ? "\(logged) of \(period.days.count) days logged"
+                         : band.map { "\(period.inTarget($0)) of \(logged) days in target" })
+            StatsCard {
+                StatsBigNumber(value: period.averageTotal.map { StatsText.hm($0) } ?? "–", line1: "average a day",
+                               line2: period.fillingIn ? "shows after \(StatsPeriod.minimumDays) full days" : sleepLine2(band: band),
+                               line2Color: nightChange != nil ? StatsColors.better : Theme.textDim)
+                    .accessibilityIdentifier("stats.sleep.average")
+                StatsSleepChart(period: period, band: band, store: store).padding(.horizontal, 14).padding(.bottom, 12)
+                if period.fillingIn {
+                    let days = period.days.filter(\.sleepLogged).suffix(4)
+                    if !days.isEmpty {
+                        StatsTiles(tiles: days.map { d in
+                            StatsTile(label: StatsBaby.dayName(d.start, store), value: StatsText.hm(d.total),
+                                      detail: "\(d.napCount) naps · longest \(StatsText.hm(d.longest))")
+                        })
+                    }
+                } else {
+                    StatsTiles(tiles: [
+                        StatsTile(label: "Night", key: StatsColors.night, value: period.averageNight.map { StatsText.hm($0) } ?? "–", detail: "average"),
+                        StatsTile(label: "Naps", key: StatsColors.naps, value: period.averageNaps.map { StatsText.hm($0) } ?? "–",
+                                  detail: period.averageNapCount.map { String(format: "%.1f naps a day", $0) }),
+                        StatsTile(label: "Longest stretch", value: period.longest.map { StatsText.hm($0.longest) } ?? "–",
+                                  detail: period.longest.map { StatsBaby.dayName($0.start, store) }),
+                        StatsTile(label: "Asleep", value: period.asleepShare.map { StatsBaby.percent($0) } ?? "–", detail: "of each day"),
+                    ])
+                    if let band, let note = StatsNotes.underTarget(period.underTarget(band), store: store) { StatsNote(text: note) }
+                }
+            }
+        }
+        let feeding = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Feeding", note: period.averageMilk.map { "avg \(Int($0.rounded())) ml a day" }
+                         ?? "\(period.loggedFeedDays) of \(period.days.count) days logged")
+            StatsCard {
+                StatsMilkChart(period: period, store: store).padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
+                let sides = period.sides
+                StatsTiles(tiles: [
+                    StatsTile(label: "Feeds", value: period.averageFeeds.map { String(format: "%.1f", $0) } ?? "–", detail: "a day"),
+                    StatsTile(label: "Average bottle", value: period.averageBottle.map { "\(Int($0.taken.rounded())) ml" } ?? "–",
+                              detail: bottleDetail),
+                    StatsTile(label: "Breastfeeding", value: period.averageBreastMinutes.map { StatsText.hm($0 * 60) } ?? "–",
+                              detail: ["a day", StatsText.sideShare(left: sides.left, right: sides.right, both: sides.both)].compactMap { $0 }.joined(separator: " · ")),
+                    StatsTile(label: "Diapers", key: StatsColors.diapers, value: period.averageDiapers.map { String(format: "%.1f", $0) } ?? "–",
+                              detail: month ? "a day" : ["a day", period.averageWet.map { String(format: "%.1f wet", $0) },
+                                                          period.averageDirty.map { String(format: "%.1f dirty", $0) }].compactMap { $0 }.joined(separator: " · ")),
+                ])
+            }
+            if columns == 2, let rows = Optional(StatsCompare.rows(period)), rows.contains(where: { $0.change != nil }) {
+                StatsHeading(title: period.range == .week ? "Compared with the week before" : "Compared with the 30 days before")
+                StatsCompareCard(rows: rows)
+            }
+        }
+        VStack(alignment: .leading, spacing: 10) {
+            if period.fillingIn { StatsFillingIn(name: store.baby?.name) }
+            if columns == 2 {
+                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+            } else {
+                sleep
+                feeding
+            }
+        }
+    }
+
+    /// "night +26 min vs previous 30 days" (Month), when both periods have averages.
+    private var nightChange: TimeInterval? {
+        guard period.range == .month, let now = period.averageNight, let before = period.previousPeriod.averageNight else { return nil }
+        let d = now - before
+        return abs(d) >= 60 ? d : nil
+    }
+    private func sleepLine2(band: TargetBand?) -> String? {
+        if let d = nightChange { return "\(d > 0 ? "▲" : "▼") night \(d > 0 ? "+" : "−")\(StatsText.hm(abs(d))) vs previous 30 days" }
+        guard let band else { return nil }
+        return "target \(band.label)"
+    }
+    private var bottleDetail: String? {
+        guard let b = period.averageBottle else { return nil }
+        if period.range == .month, let before = period.previousPeriod.averageBottle {
+            let d = Int((b.taken - before.taken).rounded())
+            if d != 0 { return "\(d > 0 ? "▲" : "▼") \(abs(d)) ml vs previous 30 days" }
+        }
+        return "taken, of \(Int(b.offered.rounded())) offered"
+    }
+}
+
+/// "Ava's stats are filling in."
+struct StatsFillingIn: View {
+    let name: String?
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "sparkle").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.sun)
+                .frame(width: 40, height: 40).background(Circle().fill(Theme.sun.opacity(0.18)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(name.map { "\($0)'s" } ?? "Your baby's") stats are filling in").font(Theme.ui(18, weight: .bold)).foregroundStyle(Theme.text)
+                Text("Averages and trends show after \(StatsPeriod.minimumDays) full days. Keep logging sleeps and feeds; nothing else to set up.")
+                    .font(Theme.ui(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.statusCard))
+        .accessibilityElement(children: .combine).accessibilityIdentifier("stats.fillingIn")
+    }
+}
+
+/// Night and naps stacked a day, the target band, and for a Month the 7-day average.
+struct StatsSleepChart: View {
+    let period: StatsPeriod
+    let band: TargetBand?
+    let store: AppStore
+    var body: some View {
+        let week = period.range == .week
+        let h = { (t: TimeInterval) in t / 3600 }
+        VStack(alignment: .leading, spacing: 10) {
+            Chart {
+                if let band {
+                    RectangleMark(yStart: .value("Low", band.low), yEnd: .value("High", band.high)).foregroundStyle(StatsColors.band.opacity(0.13))
+                    RuleMark(y: .value("Low", band.low)).foregroundStyle(StatsColors.band.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    RuleMark(y: .value("High", band.high)).foregroundStyle(StatsColors.band.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .leading) { Text(band.label).font(Theme.ui(12, weight: .semibold)).foregroundStyle(Theme.text) }
+                }
+                ForEach(period.days) { d in
+                    let label = StatsBaby.axisLabel(d, period: period, store: store)
+                    if d.sleepLogged {
+                        BarMark(x: .value("Day", label), yStart: .value("From", 0), yEnd: .value("Night", h(d.night)), width: .ratio(week ? 0.62 : 0.55))
+                            .tube(StatsColors.night, glow: week).cornerRadius(week ? 7 : 2)
+                            .accessibilityLabel(StatsBaby.longDay(d.start, store))
+                            .accessibilityValue(StatsBaby.daySummary(d, band: band))
+                        BarMark(x: .value("Day", label), yStart: .value("From", h(d.night)), yEnd: .value("Naps", h(d.total)), width: .ratio(week ? 0.62 : 0.55))
+                            .tube(StatsColors.naps, glow: week).cornerRadius(week ? 7 : 2)
+                            .accessibilityHidden(true)
+                    } else {
+                        BarMark(x: .value("Day", label), yStart: .value("From", 0), yEnd: .value("Empty", 0.25), width: .ratio(0.55))
+                            .foregroundStyle(Theme.line).accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
+                    }
+                }
+                if !week {
+                    ForEach(period.rollingTotal(), id: \.day.start) { p in
+                        LineMark(x: .value("Day", StatsBaby.axisLabel(p.day, period: period, store: store)), y: .value("7-day average", h(p.average)))
+                            .foregroundStyle(.white.opacity(0.85)).lineStyle(StrokeStyle(lineWidth: 2)).interpolationMethod(.catmullRom)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .chartYScale(domain: 0...18)
+            .chartYAxis { AxisMarks(position: .trailing, values: [6, 12, 18]) { v in
+                AxisGridLine().foregroundStyle(Theme.line)
+                AxisValueLabel { Text("\(v.as(Int.self) ?? 0)h").foregroundStyle(Theme.textDim) }
+            } }
+            .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
+            .frame(height: 220).dynamicTypeSize(...Theme.ringTypeLimit)
+            .accessibilityIdentifier("stats.sleepChart")
+            StatsLegend {
+                StatsKey(color: StatsColors.night, label: "Night")
+                StatsKey(color: StatsColors.naps, label: "Naps")
+                if week { if band != nil { StatsKey(color: StatsColors.band, label: "Target band", dashed: true) } }
+                else { StatsKey(color: .white, label: "7-day average") }
+            }
+        }
+    }
+}
+
+/// Milk a day: formula, breast milk and bottles with no type, and the average line.
+struct StatsMilkChart: View {
+    let period: StatsPeriod
+    let store: AppStore
+    var body: some View {
+        let week = period.range == .week
+        VStack(alignment: .leading, spacing: 10) {
+            Chart {
+                ForEach(period.days) { d in
+                    let label = StatsBaby.axisLabel(d, period: period, store: store)
+                    let parts: [(String, Double, Color)] = [("Formula", d.formulaMl, StatsColors.formula), ("Breast milk", d.breastMilkMl, StatsColors.breastMilk),
+                                                            ("Not specified", d.unspecifiedMl, StatsColors.unspecified)]
+                    if d.feedLogged {
+                        ForEach(parts, id: \.0) { p in
+                            BarMark(x: .value("Day", label), y: .value("ml", p.1), width: .ratio(week ? 0.62 : 0.55))
+                                .tube(p.2, glow: week).cornerRadius(week ? 7 : 2)
+                                .accessibilityLabel(StatsBaby.longDay(d.start, store))
+                                .accessibilityValue("\(p.0) \(Int(p.1.rounded())) ml")
+                        }
+                    } else {
+                        BarMark(x: .value("Day", label), y: .value("ml", 12), width: .ratio(0.55)).foregroundStyle(Theme.line)
+                            .accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
+                    }
+                }
+                if let avg = period.averageMilk {
+                    RuleMark(y: .value("Average", avg)).foregroundStyle(.white.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .trailing) { Text("avg \(Int(avg.rounded()))").font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.text) }
+                }
+            }
+            .chartYScale(domain: 0...max(800, (period.days.map(\.milkMl).max() ?? 0) * 1.1))
+            .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { v in
+                AxisGridLine().foregroundStyle(Theme.line)
+                AxisValueLabel { Text("\(v.as(Int.self) ?? 0)").foregroundStyle(Theme.textDim) }
+            } }
+            .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
+            .frame(height: 160).dynamicTypeSize(...Theme.ringTypeLimit)
+            .accessibilityIdentifier("stats.milkChart")
+            StatsLegend {
+                StatsKey(color: StatsColors.formula, label: "Formula")
+                StatsKey(color: StatsColors.breastMilk, label: "Breast milk")
+                if period.days.contains(where: { $0.unspecifiedMl > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }
+            }
+        }
+    }
+}
+
+// MARK: Helpers
+
+/// The baby, the plan and the formatting Stats reads from the store.
+@MainActor enum StatsBaby {
+    static func band(_ store: AppStore) -> TargetBand? {
+        TargetBand.band(birthDate: store.baby?.birthDate, dueDate: store.baby?.dueDate, now: store.now, calendar: store.calendar)
+    }
+    static func age(_ store: AppStore) -> String? { BabyLook.age(birthDate: store.baby?.birthDate, now: store.now, calendar: store.calendar) }
+    /// Naps the plan still expects today.
+    static func plannedNaps(_ store: AppStore) -> [DayRingGeometry.Capsule] {
+        DayRingGeometry.plannedNaps(plan: store.plan, now: store.now).filter { $0.at > store.now }
+    }
+    static func clock(_ d: Date, _ store: AppStore, short: Bool = false) -> String {
+        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_US")
+        f.dateFormat = short ? "h:mm" : "h:mm a"; f.amSymbol = "am"; f.pmSymbol = "pm"
+        return f.string(from: d)
+    }
+    static func percent(_ x: Double) -> String { "\(Int((x * 100).rounded()))%" }
+    static func dayName(_ d: Date, _ store: AppStore) -> String {
+        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "EEE d MMM"
+        return f.string(from: d)
+    }
+    static func longDay(_ d: Date, _ store: AppStore) -> String {
+        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "EEEE d MMMM"
+        return f.string(from: d)
+    }
+    /// A unique x value per day; `visibleAxis` shows its short form (a weekday letter for a week, a day number every 7 days for a month).
+    static func axisLabel(_ d: StatsDay, period: StatsPeriod, store: AppStore) -> String {
+        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        let i = period.days.firstIndex(of: d) ?? 0
+        if period.range == .week { f.dateFormat = "EEEEE"; return "\(i)|\(f.string(from: d.start))" }
+        let show = (period.days.count - 1 - i) % 7 == 0
+        return "\(i)|\(show ? String(store.calendar.component(.day, from: d.start)) : "")"
+    }
+    static func axisValues(_ period: StatsPeriod, store: AppStore) -> [String] {
+        period.days.map { axisLabel($0, period: period, store: store) }.filter { !visibleAxis($0).isEmpty }
+    }
+    static func visibleAxis(_ s: String) -> String { s.split(separator: "|", maxSplits: 1).dropFirst().first.map(String.init) ?? "" }
+    static func daySummary(_ d: StatsDay, band: TargetBand?) -> String {
+        var s = "\(StatsText.hm(d.total)): night \(StatsText.hm(d.night)), naps \(StatsText.hm(d.naps))"
+        if let band { s += band.contains(d.total) ? ", in target" : d.total < band.low * 3600 ? ", under target" : ", over target" }
+        return s
+    }
+}
+
+/// The line about days under target, linked to a logged status (teething, sick) where there was one.
+@MainActor enum StatsNotes {
+    static func underTarget(_ days: [StatsDay], store: AppStore) -> String? {
+        guard !days.isEmpty else { return nil }
+        let f = DateFormatter(); f.calendar = store.calendar; f.timeZone = store.calendar.timeZone; f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "EEE d"
+        let ref = store.ref
+        func status(_ d: StatsDay) -> String? {
+            guard let k = d.statuses.first else { return nil }
+            return k == "sick" ? "you logged \(ref.object) as sick" : "you logged \(k)"
+        }
+        if days.count == 1, let d = days.first {
+            return "\(f.string(from: d.start)): \(StatsText.hm(d.total)), under target." + (status(d).map { " \($0.prefix(1).uppercased() + $0.dropFirst())." } ?? "")
+        }
+        let named = days.prefix(3).map { d in f.string(from: d.start) + (d.statuses.first.map { " (\($0))" } ?? "") }
+        return "\(days.count) days under target: " + named.joined(separator: ", ") + (days.count > 3 ? ", and more." : ".")
+    }
+}

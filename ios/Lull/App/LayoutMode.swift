@@ -64,7 +64,8 @@ extension EnvironmentValues {
 /// not the system sidebar.
 enum NavRail {
     struct Item: Equatable { var tab: RootView.Tab; var title: String }
-    static let items: [Item] = [Item(tab: .home, title: "Home"), Item(tab: .chat, title: "Chat"), Item(tab: .history, title: "Log"), Item(tab: .settings, title: "Settings")]
+    static let items: [Item] = [Item(tab: .home, title: "Home"), Item(tab: .stats, title: "Stats"), Item(tab: .chat, title: "Chat"),
+                                Item(tab: .history, title: "Log"), Item(tab: .settings, title: "Settings")]
 }
 
 struct NavRailView: View {

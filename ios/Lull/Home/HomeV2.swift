@@ -534,26 +534,38 @@ enum RingLabels {
     }
 }
 
-/// Home's pages on the iPhone and the iPad's portrait: the ring, and the day's feed (swipe left). Wide landscape shows the feed in its column.
+/// Home's pages on the iPhone and the iPad's portrait: Stats (the iPhone only; a rail item on the iPad), the ring, and the day's feed
+/// (swipe left). Wide landscape shows the feed in its column. The ids are stable; the order is by layout.
 enum HomePages {
-    static let count = 2
     static let ring = 0
     static let feed = 1
+    static let stats = 2
+    static let initial = ring
     static func usesPages(_ mode: LayoutMode) -> Bool { mode == .compact }
-    static func dotLabel(page: Int?) -> String {
-        (page ?? ring) == feed ? "Page 2 of 2, today's feed" : "Page 1 of 2, the ring"
+    static func pages(_ mode: LayoutMode) -> [Int] { mode == .compact ? [stats, ring, feed] : [ring, feed] }
+    static func name(_ page: Int) -> String { page == stats ? "stats" : page == feed ? "today's feed" : "the ring" }
+    static func dotLabel(page: Int?, mode: LayoutMode) -> String {
+        let ps = pages(mode), p = page ?? initial
+        return "Page \((ps.firstIndex(of: p) ?? 0) + 1) of \(ps.count), \(name(p))"
     }
 }
 
-/// The page dots above the bar.
+/// The page dots above the bar; Stats's dot is a small bar-chart glyph.
 struct HomePageDots: View {
     let page: Int?
+    let mode: LayoutMode
     var body: some View {
         HStack(spacing: 7) {
-            ForEach(0..<HomePages.count, id: \.self) { i in
-                Circle().fill(Theme.text.opacity((page ?? HomePages.ring) == i ? 0.9 : 0.3)).frame(width: 7, height: 7)
+            ForEach(HomePages.pages(mode), id: \.self) { i in
+                let on = (page ?? HomePages.initial) == i
+                if i == HomePages.stats {
+                    Image(systemName: "chart.bar.fill").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.text.opacity(on ? 0.9 : 0.3))
+                        .frame(width: 9, height: 7)
+                } else {
+                    Circle().fill(Theme.text.opacity(on ? 0.9 : 0.3)).frame(width: 7, height: 7)
+                }
             }
         }
-        .accessibilityElement(children: .ignore).accessibilityLabel(HomePages.dotLabel(page: page)).accessibilityIdentifier("pageDots")
+        .accessibilityElement(children: .ignore).accessibilityLabel(HomePages.dotLabel(page: page, mode: mode)).accessibilityIdentifier("pageDots")
     }
 }
