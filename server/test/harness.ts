@@ -14,7 +14,8 @@ import {
   type VerifiedRenewalInfo,
   type VerifiedTransaction,
 } from "@/lib/billing/apple-verifier";
-import { APP_BUNDLE_ID } from "@/lib/billing/products";
+import { APP_BUNDLE_ID, appAccountTokenForAppleSub } from "@/lib/billing/products";
+import type { ManagedConfig } from "@/lib/billing/routing";
 import { createSecretBox, type SecretBox } from "@/lib/crypto";
 import type { Db } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
@@ -505,6 +506,50 @@ export function createFakeStoreKit(): FakeStoreKit {
   };
 }
 
+export const TEST_MANAGED_KEY = "sk-or-v1-managed-test-000000000000000000000000";
+
+export const TEST_MANAGED_CONFIG: ManagedConfig = {
+  openrouterKey: TEST_MANAGED_KEY,
+  models: {
+    fast: "managed/fast-model",
+    standard: "managed/standard-model",
+    pro: "managed/pro-model",
+  },
+  thresholds: {
+    standard30dUsd: 6.5,
+    standardTrial7dUsd: 2.0,
+    proStage130dUsd: 12.0,
+    proStage230dUsd: 16.0,
+    steppedDownDailyChatCap: 30,
+    chatBurstHourlyCap: 20,
+    chatBurstDailyCap: 100,
+    sandboxDailyUsdCap: 1.0,
+    sandboxDailyCallsCap: 25,
+  },
+};
+
+/** Seeds an active subscription row for a family in tests that sign in without `signInReady`. */
+export async function grantTestSubscription(
+  ctx: Pick<ApiTestContext, "db" | "now">,
+  session: { family: { id: string }; member: { id: string } },
+  tier: "byok" | "standard" | "pro" = "byok",
+  sub = `sub-${session.member.id}`,
+): Promise<void> {
+  await ctx.db.insert(schema.familySubscription).values({
+    originalTransactionId: `test-orig-${session.family.id}-${randomUUID()}`,
+    familyId: session.family.id,
+    subscriberMemberId: session.member.id,
+    subscriberAppleSub: sub,
+    appAccountToken: appAccountTokenForAppleSub(sub),
+    productId: `baby.lull.sub.${tier}.monthly`,
+    tier,
+    status: "active",
+    environment: "production",
+    currentPeriodEnd: new Date(ctx.now().getTime() + 30 * 86_400_000),
+    autoRenewProductId: `baby.lull.sub.${tier}.monthly`,
+  });
+}
+
 export interface ReadyOptions {
   sub?: string;
   timeZone?: string;
@@ -514,6 +559,8 @@ export interface ReadyOptions {
   toolManifest?: string[];
   /** Default: a key is saved. */
   key?: boolean;
+  /** Subscription tier seeded for the family. Default: "byok" (active). Pass "free" for lapsed tests. */
+  tier?: "free" | "byok" | "standard" | "pro";
   /** Default: "Milo". Null: the baby has no name yet. */
   name?: string | null;
   /** What the parent chose in onboarding. Default: "he". Null: not chosen yet. */
@@ -620,6 +667,23 @@ export function setupApi(): ApiTestContext {
         });
         if (key.status !== 200) throw new Error(`key: ${JSON.stringify(key.body)}`);
       }
+      const tier = options.tier ?? "byok";
+      if (tier !== "free") {
+        const sub = options.sub ?? "apple-sub-1";
+        await ctx.db.insert(schema.familySubscription).values({
+          originalTransactionId: `test-orig-${session.family.id}`,
+          familyId: session.family.id,
+          subscriberMemberId: session.member.id,
+          subscriberAppleSub: sub,
+          appAccountToken: appAccountTokenForAppleSub(sub),
+          productId: `baby.lull.sub.${tier}.monthly`,
+          tier,
+          status: "active",
+          environment: "production",
+          currentPeriodEnd: new Date(current.getTime() + 30 * 86_400_000),
+          autoRenewProductId: `baby.lull.sub.${tier}.monthly`,
+        });
+      }
       return session;
     },
     useDeps(overrides) {
@@ -648,6 +712,7 @@ export function setupApi(): ApiTestContext {
       fetch: (input, init) => ctx.openrouter.fetch(input, init),
     }),
     storeKit: ctx.storeKit.verifier,
+    managedConfig: TEST_MANAGED_CONFIG,
     defer: (task, delayMs) => {
       ctx.deferred.push({ task, dueAt: new Date(current.getTime() + delayMs) });
     },
@@ -664,6 +729,7 @@ export function setupApi(): ApiTestContext {
     current = new Date(BASE_NOW);
     ctx.appleTokens = createFakeAppleTokens();
     ctx.openrouter = createOpenRouterMock();
+    ctx.openrouter.keys.set(TEST_MANAGED_KEY, { limitRemaining: 500 });
     ctx.storeKit = createFakeStoreKit();
     ctx.deferred = [];
     resetRateLimitsForTests();

@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nudge } from "@/lib/db/schema";
 
 import { fakePlanner, savePlan } from "../fake-planner";
-import { request, setupApi } from "../harness";
+import { grantTestSubscription, request, setupApi } from "../harness";
 import { setupNudges } from "../nudges-harness";
 
 vi.mock("@/lib/planner", async (importOriginal) => ({
@@ -48,6 +48,7 @@ describe("the words of a push: the baby's name, or else the pronoun", () => {
   /** A signed-in parent whose phone takes pushes, and what they said about the baby. */
   async function parent(pronoun: "he" | "she" | "they" | null, name: string | null = null) {
     const session = await ctx.signIn("apple-sub-1");
+    await grantTestSubscription(ctx, session, "byok", "apple-sub-1");
     const token = session.token as string;
     await request("PATCH", "/api/device", { token, body: { apnsToken: APNS_TOKEN } });
     const baby = { ...(name ? { name } : {}), ...(pronoun ? { pronoun } : {}) };

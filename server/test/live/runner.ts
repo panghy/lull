@@ -48,7 +48,13 @@ import { updateJson } from "@/lib/planner/update";
 import { REASONING_LEVELS } from "@/lib/settings";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
-import { request, setupApi, type ApiResponse, type ApiTestContext } from "../harness";
+import {
+  grantTestSubscription,
+  request,
+  setupApi,
+  type ApiResponse,
+  type ApiTestContext,
+} from "../harness";
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -655,6 +661,7 @@ export class LiveRun {
       timeZone: scenario.timeZone,
       device: { platform: "iphone", appBuild: "live-run", toolManifest: FULL_MANIFEST },
     });
+    await grantTestSubscription(ctx, session, "byok", "live-run");
     this.token = session.token;
     this.familyId = session.family.id;
     this.babyId = session.baby.id;
