@@ -61,7 +61,9 @@ struct PlannedSleepCard: Equatable {
         guard row.isSleep else { return nil }
         let g = row.gradient
         let ideal = g?.idealDown ?? row.likely
-        let length = g?.shouldWakeBy.map { $0.timeIntervalSince(ideal) }.flatMap { $0 > 0 ? HomeModel.durationText($0) : nil }
+        // a nap: the length the ring draws for it (and the list says); bedtime: the night the plan gives, when it gives one
+        let length = row.kind == PlanKind.nap ? HomeModel.durationText(TimeInterval(DayRingGeometry.plannedNapMinutes(row) * 60))
+            : g?.shouldWakeBy.map { $0.timeIntervalSince(ideal) }.flatMap { $0 > 0 ? HomeModel.durationText($0) : nil }
         rowID = row.id
         isBedtime = row.kind == PlanKind.bedtime
         title = isBedtime ? "Bedtime" : "Next nap"

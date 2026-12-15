@@ -493,15 +493,26 @@ struct DayRingGeometry: Equatable {
 
     /// `at`: the nap's time (its ideal put-down time, else likely), what its label says. `start`: where the pill begins, never before now.
     struct Capsule: Equatable { var id: String; var start: Date; var end: Date; var at: Date }
+    /// A planned nap as the ring draws it: from its ideal put-down time (else the likely one) to its should-wake time (else 65 min later),
+    /// at least 20 min. The list ("Coming up") and the nap's card say this length too.
+    static func plannedNapSpan(_ r: PlanRow) -> (at: Date, end: Date) {
+        let at = r.gradient?.idealDown ?? r.likely
+        return (at, max(at.addingTimeInterval(20 * 60), r.gradient?.shouldWakeBy ?? at.addingTimeInterval(65 * 60)))
+    }
+    /// That length in minutes, rounded to 5.
+    static func plannedNapMinutes(_ r: PlanRow) -> Int {
+        let s = plannedNapSpan(r)
+        return Int((s.end.timeIntervalSince(s.at) / 60 / 5).rounded()) * 5
+    }
     /// Planned naps still to come: a dotted capsule from the ideal put-down time (else the expected start) to the should-wake point (else 65 min).
     /// `excluding` is the row of the nap he is already in: it is drawn as the sleep, not as a plan.
     static func plannedNaps(plan: PlanDTO?, now: Date, excluding: String? = nil) -> [Capsule] {
         // it starts at the ideal put-down time (else the likely one): the time the chip, the headline and the nap's card say
         (plan?.rows ?? []).filter { $0.kind == PlanKind.nap && $0.likely > now && $0.id != excluding }.map { r -> Capsule in
-            let at = r.gradient?.idealDown ?? r.likely
+            let span = plannedNapSpan(r)
             // once the ideal time has passed (the likely one not yet) the pill starts at the now dot, not behind it
-            let start = max(at, now)
-            return Capsule(id: r.id, start: start, end: max(start.addingTimeInterval(20 * 60), r.gradient?.shouldWakeBy ?? at.addingTimeInterval(65 * 60)), at: at)
+            let start = max(span.at, now)
+            return Capsule(id: r.id, start: start, end: max(start.addingTimeInterval(20 * 60), span.end), at: span.at)
         }.sorted { $0.start < $1.start }
     }
 
