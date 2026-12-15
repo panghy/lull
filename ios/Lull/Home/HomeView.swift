@@ -98,8 +98,10 @@ struct HomeView: View {
                 }
             }
         }
-        // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page once it shows
-        .onChange(of: statsHandoff) { showStatsPage = true }
+        // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page now if it shows, else on its next appearance
+        // deferred, as on appearing: the pager's first scroll (its default anchor) cannot override it
+        .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
+        .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
@@ -438,7 +440,8 @@ struct HomeView: View {
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
             // opens on the ring: the middle of three pages (Stats, the ring, the feed), the first of two
             .defaultScrollAnchor(HomePages.pages(mode).count == 3 ? .center : .leading, for: .initialOffset)
-            .onAppear { if showStatsPage { showStatsPage = false; Task { @MainActor in homePage = HomePages.stats } } }
+            .onAppear { pagerShown = true; if handoff.pagerAppeared() { Task { @MainActor in homePage = HomePages.stats } } }
+            .onDisappear { pagerShown = false }
             .scrollPosition(id: $homePage)
             HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
@@ -461,7 +464,8 @@ struct HomeView: View {
     static let dotsHeight: CGFloat = 14
     @State private var homePage: Int? = HomePages.initial
     /// Stats left the rail for Home (a narrowing window): the pager, once it shows, turns to its Stats page.
-    @State private var showStatsPage = false
+    @State private var handoff = StatsHandoff()
+    @State private var pagerShown = false
     @State private var statsVisible = false
 
     /// Page 2: the day's feed, newest first, in the same column.

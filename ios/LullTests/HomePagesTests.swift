@@ -41,4 +41,20 @@ import XCTest
     func testTheGapAboveABelowTheFoldZoneBarIsNotTiedToTheOverhead() {
         XCTAssertEqual(HomeFit.belowFoldGap, 26)
     }
+
+    /// Stats left the rail for Home: the pager turns to Stats now if it shows, else when it next appears; and nothing is left waiting.
+    func testTheStatsHandoffNeverLingers() {
+        var h = StatsHandoff()
+        XCTAssertEqual(h.handoff(pagerShown: true), .turnNow, "the pager already shows: at once, nothing kept")
+        XCTAssertFalse(h.pending)
+        XCTAssertEqual(h.handoff(pagerShown: false), .wait)
+        XCTAssertTrue(h.pending)
+        XCTAssertTrue(h.pagerAppeared(), "turns on its next appearance")
+        XCTAssertFalse(h.pending, "used once")
+        XCTAssertFalse(h.pagerAppeared(), "a later appearance stays on the ring")
+        _ = h.handoff(pagerShown: false)
+        h.railShown()
+        XCTAssertFalse(h.pending, "back to the rail before the pager showed: dropped")
+        XCTAssertFalse(h.pagerAppeared())
+    }
 }
