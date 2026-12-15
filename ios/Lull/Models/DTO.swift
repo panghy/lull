@@ -542,9 +542,12 @@ struct ChatHistoryDTO: Decodable {
         self.init(messages: o.messages, suggestion: o.suggestion)
     }
 
-    /// The newest reply's own suggestion: a later reply without one means none (never an older reply's).
+    /// The last turn's suggestion: the server keeps it on that turn's model row, so a question card after it (same turn) changes
+    /// nothing. The last turn is what follows the last parent message (all of `messages` when there is none, as in a `ChatTurn`); its
+    /// newest model row decides, so a later reply without one means none (never an older turn's).
     static func latest(in messages: [ChatMessageDTO]) -> String? {
-        messages.last { $0.kind == "model" || $0.kind == "question" }?.suggestion
+        let turn = messages.lastIndex { $0.kind == "parent" }.map { messages[($0 + 1)...] } ?? messages[...]
+        return turn.last { $0.kind == "model" }?.suggestion
     }
 }
 

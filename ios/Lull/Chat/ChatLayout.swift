@@ -186,5 +186,6 @@ enum ChatSuggestion {
         return s
     }
 
-    static func spoken(_ s: String) -> String { "Suggested: \(s)" }
+    /// The label is the visible text (Voice Control's "Tap <text>"); this says what the chip is.
+    static let hint = "Suggested question; sends it"
 }

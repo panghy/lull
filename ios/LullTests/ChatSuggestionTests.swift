@@ -54,12 +54,22 @@ import SwiftData
         XCTAssertNil(objectOld.suggestion)
     }
 
-    /// Only the newest reply counts: a later reply without one means none (the default chip), never an older reply's.
+    /// Only the last turn's reply counts: a later reply without one means none (the default chip), never an older reply's.
     func testAnOlderRepliesSuggestionDoesNotComeBack() throws {
         let newer = #"{"id":"m2","kind":"model","text":"Noted.","createdAt":"2026-12-11T14:55:00Z"}"#
         let parent = #"{"id":"p3","kind":"parent","text":"thanks","createdAt":"2026-12-11T14:56:00Z"}"#
         XCTAssertNil(try decode(ChatHistoryDTO.self, "[\(msgWith),\(newer)]").suggestion)
-        XCTAssertEqual(try decode(ChatHistoryDTO.self, "[\(msgWith),\(parent)]").suggestion, "When is bedtime?", "a parent line after it does not clear it")
+        XCTAssertNil(try decode(ChatHistoryDTO.self, "[\(msgWith),\(parent)]").suggestion, "a new turn, its reply not in yet: none")
+    }
+
+    /// The server keeps the suggestion on the turn's model row: a question card after it (same turn) does not hide it on a reload.
+    func testAQuestionCardTurnReadsTheSameLiveAndAfterAReload() throws {
+        let parent = #"{"id":"p0","kind":"parent","text":"I think he is teething","createdAt":"2026-12-11T14:49:00Z"}"#
+        let question = #"{"id":"q1","kind":"question","text":"A quick question.","createdAt":"2026-12-11T14:50:01Z"}"#
+        let reload = try decode(ChatHistoryDTO.self, "[\(parent),\(msgWith),\(question)]")
+        XCTAssertEqual(reload.suggestion, "When is bedtime?")
+        let live = try decode(ChatTurn.self, #"{"messages":[\#(msgWith),\#(question)],"suggestion":"When is bedtime?"}"#)
+        XCTAssertEqual(live.suggestion, ChatHistoryDTO.latest(in: live.messages))
     }
 
     // MARK: When the chip shows
@@ -87,16 +97,17 @@ import SwiftData
                        "only spaces: nothing typed")
     }
 
-    func testVoiceOverLabel() {
-        XCTAssertEqual(ChatSuggestion.spoken("When is bedtime?"), "Suggested: When is bedtime?")
+    /// The label is the visible text (so Voice Control's "Tap <text>" works); the hint says what it is.
+    func testTheAccessibilityHint() {
+        XCTAssertEqual(ChatSuggestion.hint, "Suggested question; sends it")
     }
 
     // MARK: The store
 
-    func makeStore() throws -> (AppStore, MockAPIClient) {
-        let mock = MockAPIClient(clock: { self.clockNow }, seed: false)
+    func makeStore(mock: MockAPIClient? = nil, container: ModelContainer? = nil) throws -> (AppStore, MockAPIClient) {
+        let mock = mock ?? MockAPIClient(clock: { self.clockNow }, seed: false)
         mock.calendar = cal
-        let c = try LullSchema.container(inMemory: true); containers.append(c)
+        let c = try container ?? LullSchema.container(inMemory: true); containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
         return (AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clockNow }, calendar: cal), mock)
     }
@@ -127,5 +138,26 @@ import SwiftData
         _ = try await mock.sendChat("how is the day going")
         await store.refreshChat()
         XCTAssertEqual(store.chatSuggestion, "When is bedtime?")
+    }
+
+    /// Signing out (or leaving the family): the next account starts without the last one's suggestion.
+    func testWipingLocalDataClearsIt() async throws {
+        let (store, mock) = try makeStore()
+        mock.chatSuggestions = ["When is bedtime?"]
+        await store.send("how is the day going")
+        XCTAssertEqual(store.chatSuggestion, "When is bedtime?")
+        store.wipeLocal()
+        XCTAssertNil(store.chatSuggestion)
+    }
+
+    /// A relaunch shows the cached thread's suggestion at once, before any pull.
+    func testARelaunchRestoresItFromTheCachedChat() async throws {
+        let (store, mock) = try makeStore()
+        mock.chatSuggestions = ["When is bedtime?"]
+        await store.send("how is the day going")
+        mock.offline = true
+        let (again, _) = try makeStore(mock: mock, container: containers.last)
+        XCTAssertEqual(again.chat.count, store.chat.count, "the cached thread")
+        XCTAssertEqual(again.chatSuggestion, "When is bedtime?")
     }
 }

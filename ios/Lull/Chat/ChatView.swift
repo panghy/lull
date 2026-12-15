@@ -233,9 +233,10 @@ struct ChatView: View {
         HStack(spacing: 8) {
             if let s = ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy, input: input) {
                 Button { Task { await store.send(s) } } label: { Text(s).lineLimit(1).truncationMode(.tail).suggestion() }
-                    .accessibilityLabel(ChatSuggestion.spoken(s)).accessibilityIdentifier("chatSuggestion")
+                    .accessibilityHint(ChatSuggestion.hint).accessibilityIdentifier("chatSuggestion")
             } else {
-                Color.clear.frame(height: 36).accessibilityHidden(true)
+                // a hidden chip keeps the row's height at every text size
+                Text(ChatSuggestion.fallback).lineLimit(1).suggestion().hidden().accessibilityHidden(true)
             }
             Spacer(minLength: 0)
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)

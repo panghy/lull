@@ -466,6 +466,7 @@ final class AppStore {
         statusLine = extra?.statusLine; decision = notAnswered(extra?.decision); question = extra?.question
         activeStatuses = extra?.activeStatuses ?? []
         chat = blob("chat", [ChatMessageDTO].self) ?? []
+        chatSuggestion = ChatHistoryDTO.latest(in: chat)
         dismissedDoctorIDs = blob("doctorDismissed", [String].self) ?? []
         planNotRefreshed = blob("stale", Bool.self) ?? false
     }
@@ -1762,7 +1763,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
-        chatBusy = false; chatStream = nil
+        chatBusy = false; chatStream = nil; chatSuggestion = nil
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"

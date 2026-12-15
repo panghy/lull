@@ -609,7 +609,8 @@ final class MockAPIClient: APIClient {
         }
         var suggestion: String?
         if !chatSuggestions.isEmpty { suggestion = chatSuggestions[suggestionTurn % chatSuggestions.count]; suggestionTurn += 1 }
-        if let i = out.lastIndex(where: { $0.kind == "model" || $0.kind == "question" }) { out[i].suggestion = suggestion }
+        // on the turn's model row, as the server keeps it (a turn without one, a question card alone, has none)
+        if let i = out.lastIndex(where: { $0.kind == "model" }) { out[i].suggestion = suggestion } else { suggestion = nil }
         chat.append(ChatMessageDTO(kind: "parent", text: text, createdAt: now)); chat += out
         return ChatTurn(messages: out, update: update(), events: evs, suggestion: suggestion)
     }

@@ -118,6 +118,23 @@ import SwiftData
         XCTAssertTrue(mock.babyHeaders.contains(mia.id) && mock.babyHeaders.contains(theo.id))
     }
 
+    /// Each baby's chat brings its own suggested follow-up: a switch shows the other baby's (from its cache), never the last one's.
+    func testTheChatSuggestionFollowsTheBaby() async throws {
+        let mock = makeMock()
+        mock.chatSuggestions = ["When should Theo nap?", "When should Mia nap?"]
+        let (store, _) = try makeStore(mock)
+        await store.refresh()
+        await store.send("how is the day going")
+        XCTAssertEqual(store.chatSuggestion, "When should Theo nap?")
+        store.switchBaby(to: mia.id)
+        XCTAssertNil(store.chatSuggestion, "Mia's thread is empty: the default, not Theo's")
+        await store.send("how is the day going")
+        XCTAssertEqual(store.chatSuggestion, "When should Mia nap?")
+        mock.offline = true
+        store.switchBaby(to: theo.id)
+        XCTAssertEqual(store.chatSuggestion, "When should Theo nap?", "Theo's, from his cached thread")
+    }
+
     func testEveryScopedRequestAfterTheBabyIsKnownCarriesItsHeader() async throws {
         let mock = makeMock()
         let (store, _) = try makeStore(mock)
