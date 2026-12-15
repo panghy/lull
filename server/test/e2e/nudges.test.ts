@@ -749,60 +749,99 @@ describe("nudges: QStash jobs and APNs alerts from the plan", () => {
     ]);
   });
 
-  it("must_put_down fires only when no sleep started since the cue, including after replan-first, and fires at the new time if moved", async () => {
+  it("must_put_down fires only when no sleep satisfies the row (never silenced by a pre-bedtime catnap or a late earlier nap), including after replan-first, and fires at the new time if moved", async () => {
     const { token, familyId } = await parent();
-    // Case 1: baby slept 12:35-12:55 (started after cueFrom 12:30 and already ended before 13:00).
-    // Even if the plan wasn't updated, must_put_down must NOT fire.
-    ctx.setNow(t("12:00"));
+
+    // Case 1 (pre-bedtime catnap): bedtime cue 18:40, mustDownBy 19:20; a 25-min catnap 18:45-19:10
+    // ended before mustDownBy and baby is still awake at 19:20 -> must NOT silence bedtime!
+    ctx.setNow(t("18:00"));
     await savePlan(familyId, [
+      { ...nap("bedtime", "19:00", { cueFrom: "18:40", mustDownBy: "19:20" }), kind: "bedtime" },
+    ]);
+    ctx.setNow(t("19:10"));
+    await log(token, "sleep", t("18:45"), { endAt: t("19:10") });
+    // Even if syncNudges runs after the catnap (before replan), bedtime's 19:20 alert stays pending.
+    await savePlan(familyId, [
+      { ...nap("bedtime", "19:00", { cueFrom: "18:40", mustDownBy: "19:20" }), kind: "bedtime" },
+    ]);
+    expect(pending()).toEqual([t("19:20")]);
+    const [catnapBedtime] = await nudges.advanceTo(t("19:20"));
+    expect(catnapBedtime!.body).toMatchObject({ outcome: "sent", devices: 1 });
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(nudges.apns.pushes[0]!.payload.decisionId).toBe("bedtime:must_down_by");
+    expect(nudges.apns.pushes[0]!.payload.aps["interruption-level"]).toBe("time-sensitive");
+  });
+
+  it("must_put_down for a nap is not silenced by a late earlier nap tied to another row, but skips when this row's own sleep ran across mustDownBy or started during replan", async () => {
+    const { token, familyId } = await parent();
+
+    // Case 1 (late earlier nap): nap-1 (tied via sleepEventId) happened late at 12:35-12:55
+    // after nap-2's cue (12:30). nap-2's must_put_down at 13:00 must stay scheduled and fire.
+    ctx.setNow(t("12:56"));
+    const lateNap1 = await log(token, "sleep", t("12:35"), { endAt: t("12:55") });
+    await savePlan(familyId, [
+      { ...nap("nap-1", "11:00", {}), sleepEventId: lateNap1 },
       nap("nap-2", "12:45", { cueFrom: "12:30", mustDownBy: "13:00" }),
     ]);
-    ctx.setNow(t("12:55"));
-    await log(token, "sleep", t("12:35"), { endAt: t("12:55") });
-    const [skippedEnded] = await nudges.advanceTo(t("13:00"));
-    expect(skippedEnded!.body).toEqual({
-      outcome: "skipped",
-      reason: "a sleep already started since the cue",
-    });
-    expect(fakePlanner.replans).toHaveLength(0);
-    expect(nudges.apns.pushes).toHaveLength(0);
+    expect(pending()).toEqual([t("13:00")]);
+    const [nap2Fired] = await nudges.advanceTo(t("13:00"));
+    expect(nap2Fired!.body).toMatchObject({ outcome: "sent", devices: 1 });
+    expect(nudges.apns.pushes).toHaveLength(1);
+    expect(nudges.apns.pushes[0]!.payload.decisionId).toBe("nap-2:must_down_by");
+    expect(nudges.apns.pushes[0]!.payload.aps["interruption-level"]).toBe("time-sensitive");
 
-    // Case 2: baby is awake when must_put_down starts replan-first, and during replan a real sleep
-    // (>= 20 min) is logged (started after cueFrom and ended before replan returns) -> skipped after replan.
+    // Case 2 (delayed delivery after row's own sleep ran across mustDownBy): nap-3 mustDownBy 15:00,
+    // baby slept 14:35-15:05 (30 min, ended after 15:00), QStash delivers at 15:06 -> skipped!
     ctx.setNow(t("14:00"));
     await savePlan(familyId, [
       nap("nap-3", "14:45", { cueFrom: "14:30", mustDownBy: "15:00" }),
     ]);
-    fakePlanner.onReplan = async () => {
-      await log(token, "sleep", t("14:35"), { endAt: t("14:58") });
-    };
-    const [skippedDuringReplan] = await nudges.advanceTo(t("15:00"));
-    expect(skippedDuringReplan!.body).toEqual({
+    ctx.setNow(t("15:05"));
+    await log(token, "sleep", t("14:35"), { endAt: t("15:05") });
+    const [skippedDelayed] = await nudges.advanceTo(t("15:06"));
+    expect(skippedDelayed!.body).toEqual({
       outcome: "skipped",
-      reason: "a sleep already started since the cue",
+      reason: "this row's sleep already happened",
     });
-    expect(nudges.apns.pushes).toHaveLength(0);
+    expect(nudges.apns.pushes).toHaveLength(1);
 
-    // Case 3: baby is still awake and replan-first moves mustDownBy later (17:00 -> 17:20).
-    // Nothing fires at 17:00; the time-sensitive alert fires at 17:20 if still awake.
-    fakePlanner.onReplan = undefined;
-    ctx.setNow(t("16:00"));
+    // Case 3 (sleep logged during replan-first): baby is awake when nap-4 must_put_down fires at
+    // 16:00, and during replan-first a sleep starts and is still open -> skipped after replan.
+    ctx.setNow(t("15:20"));
     await savePlan(familyId, [
-      nap("nap-4", "16:45", { cueFrom: "16:30", mustDownBy: "17:00" }),
+      nap("nap-4", "15:45", { cueFrom: "15:30", mustDownBy: "16:00" }),
+    ]);
+    fakePlanner.onReplan = async () => {
+      await log(token, "sleep", t("15:59"));
+    };
+    const [skippedDuringReplan] = await nudges.advanceTo(t("16:00"));
+    expect(skippedDuringReplan!.body).toEqual({ outcome: "skipped", reason: "he is asleep" });
+    expect(nudges.apns.pushes).toHaveLength(1);
+
+    // Case 4 (moved by replan-first): baby is still awake at 17:00 and replan-first moves
+    // mustDownBy to 17:20 -> nothing fires at 17:00, time-sensitive alert fires at 17:20.
+    fakePlanner.onReplan = undefined;
+    // End the 15:59 sleep first so baby is awake before nap-5.
+    const openRows = await ctx.db.select().from(event);
+    const sleep1559 = openRows.find((e) => e.type === "sleep" && e.endAt === null)!;
+    ctx.setNow(t("16:30"));
+    await request("PATCH", `/api/events/${sleep1559.id}`, { token, body: { endAt: t("16:25") } });
+    await savePlan(familyId, [
+      nap("nap-5", "16:45", { cueFrom: "16:30", mustDownBy: "17:00" }),
     ]);
     fakePlanner.script.push([
-      nap("nap-4", "17:05", { cueFrom: "16:50", mustDownBy: "17:20" }),
+      nap("nap-5", "17:05", { cueFrom: "16:50", mustDownBy: "17:20" }),
     ]);
     const [moved] = await nudges.advanceTo(t("17:00"));
     expect(moved!.body).toEqual({ outcome: "moved", to: t("17:20") });
-    expect(nudges.apns.pushes).toHaveLength(0);
+    expect(nudges.apns.pushes).toHaveLength(1);
 
     const [atNewMust] = await nudges.advanceTo(t("17:20"));
     expect(atNewMust!.body).toMatchObject({ outcome: "sent", devices: 1 });
-    expect(nudges.apns.pushes).toHaveLength(1);
-    expect(nudges.apns.pushes[0]!.at).toBe(t("17:20"));
-    expect(nudges.apns.pushes[0]!.payload.kind).toBe("must_put_down");
-    expect(nudges.apns.pushes[0]!.payload.aps["interruption-level"]).toBe("time-sensitive");
+    expect(nudges.apns.pushes).toHaveLength(2);
+    expect(nudges.apns.pushes[1]!.at).toBe(t("17:20"));
+    expect(nudges.apns.pushes[1]!.payload.kind).toBe("must_put_down");
+    expect(nudges.apns.pushes[1]!.payload.aps["interruption-level"]).toBe("time-sensitive");
   });
 
   it("must_wake fires only while the sleep still runs, including after replan-first, and fires at the new time if moved", async () => {

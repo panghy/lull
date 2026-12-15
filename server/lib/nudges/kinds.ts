@@ -94,8 +94,7 @@ export function parsePromptId(promptId: unknown): { rowId: string; kind: NudgeKi
 
 /**
  * The `interruption-level` of the push. `act` nudges (`must_put_down`, `must_wake`) are
- * `time-sensitive` so they break through Focus and Scheduled Summary; `should_wake` and
- * `dream_feed` (`attention`) stay `active`.
+ * `time-sensitive`; `should_wake` and `dream_feed` (`attention`) stay `active`.
  */
 export const INTERRUPTION_LEVEL: Record<NudgeLevel, "passive" | "active" | "time-sensitive"> = {
   info: "passive",

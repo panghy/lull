@@ -14,18 +14,16 @@ import type { Db, Tx } from "../db/client";
 import { event, nudge, type NudgeKind } from "../db/schema";
 
 import { KIND_RULES } from "./kinds";
+import type { LoggedSleepSpan } from "./points";
 import type { SubjectHistory } from "./policy";
-
-/** Ended sleeps shorter than this are false starts and do not satisfy a planned put-down row. */
-const MIN_REAL_SLEEP_MS = 20 * 60_000;
 
 export interface SleepState {
   /** The sleep in progress: the latest sleep event, when it has no end. */
   open?: { id: string; startAt: Date };
   /** The latest sleep that has ended. */
   lastEnded?: { id: string; startAt: Date; endAt: Date };
-  /** Start time of the most recent open sleep or ended real sleep (>= 20 min; ignores false starts). */
-  latestSleepStartAt?: Date;
+  /** Recent non-deleted sleeps started at or before `now` (latest first, `endAt` null while open). */
+  recentSleeps: LoggedSleepSpan[];
 }
 
 export interface Subject {
@@ -53,26 +51,21 @@ export async function readSleepState(db: Db | Tx, babyId: string, now: Date): Pr
     .orderBy(desc(event.startAt))
     .limit(20);
 
-  const latest = sleeps[0];
-  const open =
-    latest && (latest.endAt === null || latest.endAt.getTime() > now.getTime())
-      ? { id: latest.id, startAt: latest.startAt }
-      : undefined;
+  const recentSleeps: LoggedSleepSpan[] = sleeps.map((sleep) => ({
+    id: sleep.id,
+    startAt: sleep.startAt,
+    endAt: sleep.endAt && sleep.endAt.getTime() <= now.getTime() ? sleep.endAt : null,
+  }));
+  const latest = recentSleeps[0];
+  const open = latest && latest.endAt === null ? { id: latest.id, startAt: latest.startAt } : undefined;
   let lastEnded: SleepState["lastEnded"];
-  let latestSleepStartAt: Date | undefined = open?.startAt;
-  for (const sleep of sleeps) {
-    if (sleep.endAt === null || sleep.endAt.getTime() > now.getTime()) continue;
+  for (const sleep of recentSleeps) {
+    if (sleep.endAt === null) continue;
     if (!lastEnded || sleep.endAt.getTime() > lastEnded.endAt.getTime()) {
       lastEnded = { id: sleep.id, startAt: sleep.startAt, endAt: sleep.endAt };
     }
-    if (
-      !latestSleepStartAt &&
-      sleep.endAt.getTime() - sleep.startAt.getTime() >= MIN_REAL_SLEEP_MS
-    ) {
-      latestSleepStartAt = sleep.startAt;
-    }
   }
-  return { open, lastEnded, latestSleepStartAt };
+  return { open, lastEnded, recentSleeps };
 }
 
 /**

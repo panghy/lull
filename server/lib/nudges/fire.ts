@@ -25,7 +25,7 @@ import {
   planPoints,
   planRows,
   rowForSleep,
-  sleepStartedSinceCue,
+  sleepSatisfiesPutDown,
 } from "./points";
 import { mayFire } from "./policy";
 import {
@@ -178,8 +178,8 @@ async function fire(
       const existingRow = existingPoint
         ? existingRows.find((candidate) => candidate.id === existingPoint.rowId)
         : undefined;
-      if (existingRow && sleepStartedSinceCue(existingRow, checked.state.latestSleepStartAt)) {
-        return skip("a sleep already started since the cue");
+      if (existingRow && sleepSatisfiesPutDown(existingRows, existingRow, checked.state.recentSleeps)) {
+        return skip("this row's sleep already happened");
       }
     }
   }
@@ -260,8 +260,8 @@ async function fire(
       }
       if (row.kind === "must_put_down") {
         const matchedRow = rows.find((candidate) => candidate.id === point.rowId);
-        if (matchedRow && sleepStartedSinceCue(matchedRow, checked.state.latestSleepStartAt)) {
-          return skip("a sleep already started since the cue");
+        if (matchedRow && sleepSatisfiesPutDown(rows, matchedRow, checked.state.recentSleeps)) {
+          return skip("this row's sleep already happened");
         }
       }
       if (point.at.getTime() - now.getTime() > MOVED_AFTER_MS) {
