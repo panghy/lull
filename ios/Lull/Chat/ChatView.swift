@@ -49,8 +49,8 @@ struct ChatView: View {
                             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                                 .multilineTextAlignment(.center).padding(.top, 40)
                         }
-                        let retries = ChatFailureRetry.retries(store.chat)
-                        ForEach(rows) { m in row(m, retry: retries[m.id] != nil).id(m.id) }
+                        let retries = ChatFailureRetry.retries(store.chat, now: store.now)
+                        ForEach(rows) { m in row(m, retry: retries[m.id]).id(m.id) }
                         // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
                         if store.chatBusy { StreamingBubble(state: store.chatStream ?? ChatStreamState()) }
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
@@ -211,8 +211,8 @@ struct ChatView: View {
         UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
     }
 
-    /// `retry`: a failed reply with no reply after it: Retry under it.
-    @ViewBuilder private func row(_ m: ChatMessageDTO, retry: Bool = false) -> some View {
+    /// `retry`: the latest failed reply, recent and with no reply after it: Retry under it, sending this message again.
+    @ViewBuilder private func row(_ m: ChatMessageDTO, retry: String? = nil) -> some View {
         switch m.kind {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
@@ -255,7 +255,7 @@ struct ChatView: View {
             ReplyMessage(text: m.text)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
             // a failed reply: Retry sends the message again (not on the free plan, where chat is paused; not while a reply is coming)
-            if retry && !billing.isFree {
+            if let retry, !billing.isFree {
                 Button { Task { await store.retryChat(failureID: m.id) } } label: {
                     Label("Retry", systemImage: "arrow.clockwise").font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
                         .padding(.horizontal, 16).frame(minHeight: 44)
@@ -263,6 +263,7 @@ struct ChatView: View {
                 .buttonStyle(.plain).glassButton(.plain, in: Capsule())
                 .disabled(store.chatBusy).opacity(store.chatBusy ? 0.5 : 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHint("Sends \u{2018}\(retry)\u{2019} again")
                 .accessibilityIdentifier("chatRetry")
             }
         }

@@ -1730,16 +1730,36 @@ final class AppStore {
             guard epoch == myEpoch else { return }
             appendChat(ChatMessageDTO(kind: "model", text: "Chat is not available yet. You can still log events and see them on Home.", createdAt: now))
         }
-        catch {
+        catch let e as APIError where e == .undecodable {
+            // the server answered 2xx: it took the message and saved the turn; pull it rather than call this a failure
+            await recoverReply(before: before, parentAt: parentAt, epoch: myEpoch)
+        }
+        catch let e as APIError where e == .offline {
+            // never reached the server: the phone's own line, with Retry (which sends the message again)
             guard epoch == myEpoch else { return }
-            appendChat(ChatMessageDTO(kind: "model", text: "I could not reach the server. Try again when you are online.", createdAt: now))
+            appendChat(ChatMessageDTO(kind: "model", text: ChatFailureRetry.clientOffline, createdAt: now))
+        }
+        catch let e as APIError {
+            guard epoch == myEpoch else { return }
+            if case .server(let code, _) = e, code >= 500 {
+                // a server error: Retry, the message kept (the server may have it)
+                appendChat(ChatMessageDTO(kind: "model", text: ChatFailureRetry.serverUnavailable, createdAt: now))
+            } else {
+                // a refusal (409 no_key, a cap): the server's own words, no Retry (it would be refused again)
+                appendChat(ChatMessageDTO(kind: "model", text: Self.serverMessage(e) ?? "Lull could not send that message.", createdAt: now))
+            }
+        }
+        catch {
+            // a transport error (URLError) or anything else before the server answered: as offline
+            guard epoch == myEpoch else { return }
+            appendChat(ChatMessageDTO(kind: "model", text: ChatFailureRetry.clientOffline, createdAt: now))
         }
     }
 
     /// Retry under a failed reply: sends its message again. The phone's own failure line and the message before it were never on the
     /// server, so they go first (the thread keeps the message once). Nothing while a reply is on its way.
     func retryChat(failureID: String) async {
-        guard !chatBusy, let text = ChatFailureRetry.retries(chat)[failureID], let i = chat.firstIndex(where: { $0.id == failureID }) else { return }
+        guard !chatBusy, let text = ChatFailureRetry.retries(chat, now: now)[failureID], let i = chat.firstIndex(where: { $0.id == failureID }) else { return }
         if ChatFailureRetry.isLocalOnly(chat[i]) {
             var drop: Set<String> = [failureID]
             if let p = chat[..<i].lastIndex(where: { $0.kind == "parent" }), chat[p].text == text { drop.insert(chat[p].id) }
