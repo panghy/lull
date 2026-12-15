@@ -55,8 +55,11 @@ extension Data {
     }
 
     func request(babyId: String, state: LullActivityAttributes.ContentState, staleDate: Date?) throws -> LiveActivityHandle {
-        let a = try Activity.request(attributes: LullActivityAttributes(babyId: babyId), content: ActivityContent(state: state, staleDate: staleDate),
-                                     pushType: .token)
+        let attributes = LullActivityAttributes(babyId: babyId), content = ActivityContent(state: state, staleDate: staleDate)
+        let a: Activity<LullActivityAttributes>
+        do { a = try Activity.request(attributes: attributes, content: content, pushType: .token) }
+        // a build without push (no aps-environment, push turned off): a card the app keeps up to date is still better than none
+        catch { a = try Activity.request(attributes: attributes, content: content, pushType: nil) }
         watch(a)
         return Handle(a)
     }
