@@ -112,6 +112,11 @@ struct FeedPrediction: Equatable, Identifiable {
         return out
     }
 
+    /// The decision a Skip on a dream feed writes, as its push does: the prompt `<row id>:dream_feed`, category DREAM_FEED.
+    static func skipDecision(rowID: String) -> [String: JSONValue] {
+        ["choice": "skip", "promptId": .string("\(rowID):dream_feed"), "category": "DREAM_FEED"]
+    }
+
     /// A Skip on this dream feed's nudge (its prompt `<row id>:dream_feed`, or a DREAM_FEED nudge) since an hour before its window.
     static func skipped(_ r: PlanRow, events: [EventDTO]) -> Bool {
         events.contains { e in
@@ -200,6 +205,11 @@ extension AppStore {
     var feedPredictions: [FeedPrediction] {
         FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: loggedPredictions, knowledge: feedKnowledge,
                             dreamFeedOn: dreamFeedOn)
+    }
+
+    /// Skip on a late dream feed's Coming up row: the same decision as the push's Skip, so the row (and the server's nudge) go.
+    func skipDreamFeed(rowID: String) {
+        _ = log(EventKind.decision, payload: FeedPrediction.skipDecision(rowID: rowID))
     }
 
     /// The baby's Dream feed switch: on only when set to open (not set is off, as on the server).

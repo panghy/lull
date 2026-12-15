@@ -267,4 +267,19 @@ import SwiftData
         let ids = Set(list(fed, now: t(21, 20)).filter(\.isDreamFeed).map(\.id))
         XCTAssertFalse(n.points(plan: p, events: fed, now: t(21, 20), dreamFeeds: ids).contains { $0.id == "df.dream" }, "fed at 9:15: no nudge")
     }
+
+    /// Past its window, its Coming up row offers Skip: it writes the push's skip (the decision on <row>:dream_feed), and the row goes.
+    func testALateDreamFeedRowOffersSkip() throws {
+        let feeds = list(night(), now: t(23, 30))
+        let up = try XCTUnwrap(TodayTimeline.sections(events: night(), plan: plan(), now: t(23, 30), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
+                                                      feeds: feeds).first { $0.id == .comingUp })
+        XCTAssertEqual(up.entries.first { $0.id == "predicted-df" }?.skipDreamFeedRowID, "df")
+        let inWindow = try XCTUnwrap(TodayTimeline.sections(events: night(), plan: plan(), now: t(22, 40), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
+                                                            feeds: list(night(), now: t(22, 40))).first { $0.id == .comingUp })
+        XCTAssertNil(inWindow.entries.first { $0.id == "predicted-df" }?.skipDreamFeedRowID, "inside its window: its nudge has Skip")
+        let skip = FeedPrediction.skipDecision(rowID: "df")
+        XCTAssertEqual(skip["choice"], "skip"); XCTAssertEqual(skip["promptId"], "df:dream_feed"); XCTAssertEqual(skip["category"], "DREAM_FEED")
+        let after = list(night() + [EventDTO(type: EventKind.decision, start: t(23, 31), payload: skip)], now: t(23, 32))
+        XCTAssertFalse(after.contains { $0.id == "df" }, "skipped: gone")
+    }
 }

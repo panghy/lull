@@ -670,7 +670,7 @@ struct HomeView: View {
                     ?? store.visibleStatusLine.map(HomeModel.HeadlineLine.init) {
             let headline = line.text
             // the planner's own line, when it says more than the headline
-            let detail = store.visibleStatusLine.flatMap { $0 != headline ? $0 : nil }
+            let detail = HomeModel.statusDetail(statusLine: store.visibleStatusLine, headline: headline, home: h, plan: store.plan, now: now)
             VStack(alignment: .leading, spacing: 4) {
                 // two lines each; cut, the words open in full
                 StatusText(headline: headline, spokenHeadline: line.spoken, detail: detail) { statusFull = StatusFull(headline: headline, detail: detail) }

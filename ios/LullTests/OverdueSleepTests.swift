@@ -43,9 +43,12 @@ import XCTest
         XCTAssertNil(overdue(t(15, 41)), "gone after it")
     }
 
-    func testASleepLoggedAfterItsCueEndsIt() {
-        let ev = napEvents() + [EventDTO(type: EventKind.sleep, start: t(14, 50), end: t(15, 2))]
-        XCTAssertNil(overdue(t(15, 5), events: ev), "he napped (a short one): not overdue")
+    /// Only a real nap (20 min or more, near its time: `PlanShift.isNap`) ends it; a short false start does not.
+    func testANapEndsItButAFalseStartDoesNot() {
+        let short = napEvents() + [EventDTO(type: EventKind.sleep, start: t(14, 50), end: t(15, 2))]
+        XCTAssertNotNil(overdue(t(15, 5), events: short), "12 minutes: a false start, still due")
+        let nap = napEvents() + [EventDTO(type: EventKind.sleep, start: t(14, 45), end: t(15, 8))]
+        XCTAssertNil(overdue(t(15, 9), events: nap), "23 minutes: he napped")
         let asleep = napEvents() + [EventDTO(type: EventKind.sleep, start: t(15, 0))]
         XCTAssertNil(overdue(t(15, 5), events: asleep), "asleep now")
     }
@@ -91,5 +94,43 @@ import XCTest
         XCTAssertEqual(up.filter { $0.id == "plan-n2" }.count, 1, "the nap once")
         let gone = TodayTimeline.sections(events: napEvents(), plan: plan(), now: t(15, 41), calendar: cal, baby: baby).first { $0.id == .comingUp }
         XCTAssertFalse(gone?.entries.contains { $0.id == "plan-n2" } ?? false, "past its end")
+    }
+
+    // MARK: Review on #189
+
+    /// The number is the awake time, not how late: the centre says so, and its chip is the down-by while "Nap now", none once overdue.
+    func testTheCentreNamesTheAwakeTimeAndItsChip() {
+        let now = t(15, 0)
+        let c = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal), plan: plan(), now: now, calendar: cal, feeds: [])
+        XCTAssertTrue(c.showsElapsedWord)
+        XCTAssertEqual(c.chip, "down by 3:10")
+        XCTAssertFalse(c.hidesChip)
+        let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
+                              calendar: cal, feeds: [])
+        XCTAssertTrue(late.hidesChip, "no chip once overdue (not the next sleep's)")
+        XCTAssertNil(late.chip)
+        let calm = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(14), calendar: cal), plan: plan(), now: t(14),
+                              calendar: cal, feeds: [])
+        XCTAssertFalse(calm.showsElapsedWord); XCTAssertFalse(calm.hidesChip)
+    }
+
+    /// The planner's line ("Mostly on track. Nap near 3:45.") is not shown under an overdue nap.
+    func testThePlannersLineIsHiddenWhileANapIsOverdue() {
+        let now = t(15, 0)
+        let h = HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal)
+        XCTAssertNil(HomeModel.statusDetail(statusLine: "Mostly on track. Nap near 3:45.", headline: "Nap now", home: h, plan: plan(), now: now))
+        let calm = HomeModel.make(events: napEvents(), plan: plan(), now: t(14), calendar: cal)
+        XCTAssertEqual(HomeModel.statusDetail(statusLine: "Mostly on track.", headline: "Next nap", home: calm, plan: plan(), now: t(14)), "Mostly on track.")
+        XCTAssertNil(HomeModel.statusDetail(statusLine: "Next nap", headline: "Next nap", home: calm, plan: plan(), now: t(14)), "not the headline again")
+    }
+
+    /// Home's model is passed in: the same Coming up.
+    func testComingUpTakesTheHomeModel() {
+        let now = t(15, 0)
+        let ev = napEvents()   // once: each call makes new event ids
+        let h = HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal)
+        let a = TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: baby)
+        let b = TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: baby, home: h)
+        XCTAssertEqual(a, b)
     }
 }

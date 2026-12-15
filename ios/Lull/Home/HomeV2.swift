@@ -173,7 +173,8 @@ struct HomeFit: Equatable {
 /// ("Awake for", "Asleep for"; stirring is asleep). Whole minutes, rounded up, so it never says 0 before the time.
 /// A planned nap (or bedtime) whose ideal put-down time passed with no sleep since its cue: it stays on Home until it is over. "Nap now"
 /// until its down-by time, then "Nap overdue"; gone at the nap's planned end (`DayRingGeometry.plannedNapSpan`; bedtime: its down-by),
-/// or once a sleep began after its cue (the wake-up is after the cue), or while asleep.
+/// once it was had (a sleep of at least 20 min near its time, `PlanShift.isNap`, still going at its cue; a false start does not count),
+/// or while asleep.
 struct OverdueSleep: Equatable {
     var row: PlanRow
     var ideal: Date
@@ -194,8 +195,9 @@ struct OverdueSleep: Equatable {
         let all = (plan?.rows ?? []).filter(\.isSleep).compactMap { r -> OverdueSleep? in
             let g = r.gradient, ideal = g?.idealDown ?? r.likely
             guard ideal <= now else { return nil }
-            // a sleep since its cue: the wake-up came after it (he napped, a short one too)
-            guard h.since < (g?.cueFrom ?? r.earliest) else { return nil }
+            // had: a real nap near its time (20 min or more) that was still going at its cue; a short false start is not the nap
+            let cue = g?.cueFrom ?? r.earliest
+            if h.pastSleeps.contains(where: { $0.end > cue && PlanShift.isNap(start: $0.start, end: $0.end, row: r) }) { return nil }
             let downBy = g?.mustDownBy ?? r.latest
             let end = r.kind == PlanKind.nap ? DayRingGeometry.plannedNapSpan(r).end : downBy
             guard now < end else { return nil }
@@ -217,6 +219,10 @@ struct RingCentre: Equatable {
     /// A predicted feed is due now: the label says "Feed now" over the elapsed time (`elapsedLabel`, "Awake for" or "Asleep for").
     var isDue = false
     var elapsedLabel: String? = nil
+    /// "Nap now": the number is the awake time, not how late; the centre names it ("Awake for") under the label.
+    var showsElapsedWord = false
+    /// "Nap overdue": no chip (the down-by passed; not the next sleep's chip either).
+    var hidesChip = false
 
     static let countdownWindow: TimeInterval = 60 * 60
 
@@ -236,9 +242,10 @@ struct RingCentre: Equatable {
         return HomeModel.spoken(base) + (chipSpoken.map { ", \($0)" } ?? "")
     }
 
-    init(label: String, seconds: TimeInterval?, isCountdown: Bool, chip: String? = nil, chipSpoken: String? = nil, isDue: Bool = false, elapsedLabel: String? = nil) {
+    init(label: String, seconds: TimeInterval?, isCountdown: Bool, chip: String? = nil, chipSpoken: String? = nil, isDue: Bool = false, elapsedLabel: String? = nil,
+         showsElapsedWord: Bool = false, hidesChip: Bool = false) {
         self.label = label; self.seconds = seconds; self.isCountdown = isCountdown; self.chip = chip; self.chipSpoken = chipSpoken
-        self.isDue = isDue; self.elapsedLabel = elapsedLabel
+        self.isDue = isDue; self.elapsedLabel = elapsedLabel; self.showsElapsedWord = showsElapsedWord; self.hidesChip = hidesChip
     }
 
     /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" ("Dream feed in")
@@ -254,7 +261,9 @@ struct RingCentre: Equatable {
             .min { $0.0.at < $1.0.at }
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
-            self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+            let chip = over.pastDownBy ? nil : over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
+            self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
+                      elapsedLabel: h.centerLabel, showsElapsedWord: true, hidesChip: over.pastDownBy)
         } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
         } else if let feeds, let due = feeds.first(where: \.isDueNow) {
@@ -311,6 +320,13 @@ struct RingCentre: Equatable {
 }
 
 extension HomeModel {
+    /// The planner's own line under the headline, when it says more than the headline; none while a nap (or bedtime) is overdue (its
+    /// "Nap near 3:45" would contradict "Nap now").
+    static func statusDetail(statusLine: String?, headline: String, home: HomeModel, plan: PlanDTO?, now: Date) -> String? {
+        guard let s = statusLine, s != headline else { return nil }
+        return OverdueSleep.find(home: home, plan: plan, now: now) == nil ? s : nil
+    }
+
     /// What the centre says when nothing is logged and there is no plan.
     static func firstLogLine(_ b: BabyRef) -> String { "Log \(b.possessiveName) first sleep or feed" }
 

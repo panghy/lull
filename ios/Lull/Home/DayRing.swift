@@ -466,6 +466,10 @@ struct DayRingCenter: View {
             Text(centre.label).font(.system(size: 0.054 * w, weight: .bold))
                 .foregroundStyle(centre.isCountdown || centre.isDue ? Theme.accent : palette.text).lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
+            // "Nap now": the number is the awake time, so it is named ("Awake for"), never read as how late
+            if centre.showsElapsedWord, let e = centre.elapsedLabel {
+                Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).accessibilityHidden(true)
+            }
             if let seconds = centre.seconds {
                 let parts = HomeModel.durationParts(seconds)
                 // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 21% of the box, 16% for two parts
@@ -483,7 +487,7 @@ struct DayRingCenter: View {
                     .accessibilityIdentifier("stateTimer")
             }
             // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
-            if let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale) {
+            if !centre.hidesChip, let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale) {
                 // sand while the window is open or the plan is old; no outline
                 Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
                     .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
