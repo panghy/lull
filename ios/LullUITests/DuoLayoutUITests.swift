@@ -156,7 +156,8 @@ final class DuoLayoutUITests: XCTestCase {
             app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SEED_CHAT": env["LULL_SHOT_CHAT"] ?? ""]
             app.launch()
             XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 12))
-            func shot(_ n: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir!)/\(tag0)-\(name)-\(n).png")) }
+            sleep(3)   // the rotation has settled
+            func shot(_ n: String) { sleep(2); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir!)/\(tag0)-\(name)-\(n).png")) }
             shot("1-home")
             for (id, n) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
                 if app.buttons[id].waitForExistence(timeout: 3) { app.buttons[id].tap(); sleep(1); shot(n) }
