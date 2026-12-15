@@ -82,14 +82,15 @@ final class LocalNudges {
 
     func points(plan: PlanDTO, now: Date) -> [Point] { points(plan: plan, events: [], now: now) }
 
-    /// Points from the plan, minus the ones the logged events have made moot: no "put him down" for a row
-    /// whose sleep has started, and no wake nudges for a row whose sleep has ended.
+    /// Points from the plan, minus the ones the logged events have made moot: no "put him down" once the row's put-down is met
+    /// (`putDownMet`, the server's rule), and no wake nudges for a row whose sleep has ended.
     /// `dreamFeeds`: the dream feeds still predicted (`AppStore.dreamFeedIDs`); a dream feed row not among them (fed, or the switch is
     /// off) has no Dream feed window nudge. Nil: not known, every dream feed row has one.
     func points(plan: PlanDTO, events: [EventDTO], now: Date, dreamFeeds: Set<String>? = nil) -> [Point] {
         let rows = plan.rows.sorted { $0.likely < $1.likely }
+        let sleeps = events.filter { $0.type == EventKind.sleep && !$0.deleted }
         var slept: [String: EventDTO] = [:]
-        for s in events where s.type == EventKind.sleep && !s.deleted {
+        for s in sleeps {
             guard let r = HomeModel.row(for: s, rows: rows) else { continue }
             // A short or far-off sleep that has ended is not this row's nap: its nudges stay.
             if let end = s.end, !PlanShift.isNap(start: s.start, end: end, row: r) { continue }
@@ -108,13 +109,20 @@ final class LocalNudges {
                 out.append(Point(id: "\(row.id).dream", date: row.likely, title: title("Dream feed window"), body: "Time for the dream feed?", category: NudgeCategory.dreamFeed, act: false))
             default:
                 let sleep = slept[row.id]
-                if sleep == nil, let d = g?.mustDownBy { out.append(Point(id: "\(row.id).down", date: d, title: title("Put \(who) down now"), body: "\(whoIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
+                if let d = g?.mustDownBy, !Self.putDownMet(row: row, rows: rows, sleeps: sleeps, downBy: d) { out.append(Point(id: "\(row.id).down", date: d, title: title("Put \(who) down now"), body: "\(whoIs) past the ideal window.", category: NudgeCategory.putDown, act: true)) }
                 if sleep?.end != nil { continue }
                 if let d = g?.shouldWakeBy { out.append(Point(id: "\(row.id).should", date: d, title: title("Wake \(who) by \(Fmt.clock(d))"), body: "This protects the next nap and bedtime.", category: NudgeCategory.wake, act: false)) }
                 if let d = g?.mustWakeBy { out.append(Point(id: "\(row.id).must", date: d, title: title("Wake \(who) now"), body: "Lights up, sleep sack off, diaper, talk.", category: NudgeCategory.wake, act: true)) }
             }
         }
         return out.filter { $0.date > now }.sorted { $0.date < $1.date }
+    }
+
+    /// The put-down nudge is moot, by the server's rule (#188 `planPoints` and `sleepSatisfiesPutDown`; it is time-sensitive): the
+    /// planner tied the row to a sleep, or a sleep of this row is open, or ran 20 min or more until the down-by, or (a nap) began
+    /// after the cue (`OverdueSleep.had`). A catnap before bedtime or a false start keeps it.
+    static func putDownMet(row: PlanRow, rows: [PlanRow], sleeps: [EventDTO], downBy: Date) -> Bool {
+        row.sleepEventId != nil || sleeps.contains { OverdueSleep.had($0, row: row, rows: rows, downBy: downBy) }
     }
 
     func requests(plan: PlanDTO, events: [EventDTO], now: Date, dreamFeeds: Set<String>? = nil) -> [UNNotificationRequest] {
