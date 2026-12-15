@@ -48,4 +48,30 @@ import XCTest
         let calls = try LullJSON.decoder.decode([DebugCall].self, from: Data(json.utf8))
         XCTAssertEqual(calls.map(\.validation), ["idle_timeout", nil])
     }
+
+    // MARK: Cached tokens (#174)
+
+    func testCachedTokensDecodeWhenPresentAndNotOtherwise() throws {
+        let base = #""id":"c","createdAt":"2026-12-15T04:13:00Z","purpose":"chat","model":"m","totalTokens":19785,"costUsd":0.0091,"latencyMs":6834,"outcome":"ok""#
+        let with = try LullJSON.decoder.decode(DebugCall.self, from: Data("{\(base),\"cachedTokens\":16200,\"cacheWriteTokens\":1200}".utf8))
+        XCTAssertEqual(with.cachedTokens, 16200); XCTAssertEqual(with.cacheWriteTokens, 1200)
+        let nulls = try LullJSON.decoder.decode(DebugCall.self, from: Data("{\(base),\"cachedTokens\":null,\"cacheWriteTokens\":null}".utf8))
+        XCTAssertNil(nulls.cachedTokens); XCTAssertNil(nulls.cacheWriteTokens)
+        let older = try LullJSON.decoder.decode(DebugCall.self, from: Data("{\(base)}".utf8))
+        XCTAssertNil(older.cachedTokens); XCTAssertNil(older.cacheWriteTokens)
+    }
+
+    func testTheTokenLine() {
+        var c = call()
+        c.totalTokens = 19785; c.costUsd = 0.0091; c.latencyMs = 6834
+        XCTAssertEqual(DebugCallText.tokens(c, locale: us), "19,785 tok · $0.0091 · 6834 ms", "an older server: no cache part")
+        c.cachedTokens = 16200; c.cacheWriteTokens = 0
+        XCTAssertEqual(DebugCallText.tokens(c, locale: us), "19,785 tok · 16,200 cached · $0.0091 · 6834 ms", "no cache write: not shown")
+        c.cacheWriteTokens = 1200
+        XCTAssertEqual(DebugCallText.tokens(c, locale: us), "19,785 tok · 16,200 cached · +1,200 cache write · $0.0091 · 6834 ms")
+        c.cachedTokens = 0
+        XCTAssertEqual(DebugCallText.tokens(c, locale: us), "19,785 tok · 0 cached · +1,200 cache write · $0.0091 · 6834 ms", "a miss shows as 0")
+        c.tools = ["update_plan", "reply"]
+        XCTAssertTrue(DebugCallText.tokens(c, locale: us).hasSuffix(" · update_plan, reply"))
+    }
 }

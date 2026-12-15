@@ -623,6 +623,9 @@ struct DebugCall: Codable, Identifiable, Hashable {
     var tools: [String]?
     /// The server's validation notes ("idle_timeout" or "total_timeout" on a timeout, dropped rows, ...; "; " between notes). Nil on older calls.
     var validation: String? = nil
+    /// Prompt tokens read from the provider's cache, and written to it (server #174); nil on older servers and providers that do not say.
+    var cachedTokens: Int? = nil
+    var cacheWriteTokens: Int? = nil
 }
 
 /// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).
