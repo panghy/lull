@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Validates ios/fastlane config, App Store Connect metadata limits, public-repo
+# secret/PII hygiene, and Ruby syntax (when ruby is installed or REQUIRE_RUBY=1).
+set -euo pipefail
+
+ios_dir="${1:-$(cd "$(dirname "$0")/.." && pwd)/ios}"
+
+node - "$ios_dir" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+
+const iosDir = process.argv[2];
+const fastlaneDir = path.join(iosDir, "fastlane");
+const metaDir = path.join(fastlaneDir, "metadata");
+const errors = [];
+
+const fail = (msg) => errors.push(msg);
+
+const readTrimmed = (relFromIos) => {
+  const full = path.join(iosDir, relFromIos);
+  if (!fs.existsSync(full)) {
+    fail(`missing required file: ${relFromIos}`);
+    return null;
+  }
+  return fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n").trim();
+};
+
+// 1. Required Fastlane configuration files
+for (const rel of [
+  "Gemfile",
+  "fastlane/Appfile",
+  "fastlane/Deliverfile",
+  "fastlane/Fastfile",
+]) {
+  const val = readTrimmed(rel);
+  if (val !== null && val.length === 0) {
+    fail(`empty required file: ${rel}`);
+  }
+}
+
+// 2. App Store Connect metadata length limits (Unicode code points)
+const charCount = (str) => Array.from(str).length;
+
+const lengthRules = [
+  ["fastlane/metadata/copyright.txt", 1, 200],
+  ["fastlane/metadata/en-US/name.txt", 1, 30],
+  ["fastlane/metadata/en-US/subtitle.txt", 1, 30],
+  ["fastlane/metadata/en-US/keywords.txt", 1, 100],
+  ["fastlane/metadata/en-US/promotional_text.txt", 1, 170],
+  ["fastlane/metadata/en-US/description.txt", 1, 4000],
+  ["fastlane/metadata/en-US/release_notes.txt", 1, 4000],
+  ["fastlane/metadata/review_information/first_name.txt", 1, 100],
+  ["fastlane/metadata/review_information/last_name.txt", 1, 100],
+  ["fastlane/metadata/review_information/email_address.txt", 3, 200],
+  ["fastlane/metadata/review_information/notes.txt", 1, 4000],
+];
+
+const values = {};
+for (const [rel, min, max] of lengthRules) {
+  const val = readTrimmed(rel);
+  if (val === null) continue;
+  values[rel] = val;
+  const len = charCount(val);
+  if (len < min || len > max) {
+    fail(`${rel}: length ${len} outside allowed range ${min}..${max}`);
+  }
+}
+
+// 3. Semantic metadata checks
+const subtitle = values["fastlane/metadata/en-US/subtitle.txt"];
+if (subtitle && /\bAI\b/.test(subtitle)) {
+  fail(`fastlane/metadata/en-US/subtitle.txt: subtitle must not contain standalone "AI"`);
+}
+
+const keywords = values["fastlane/metadata/en-US/keywords.txt"];
+if (keywords && /,\s+|\s+,/.test(keywords)) {
+  fail(`fastlane/metadata/en-US/keywords.txt: remove spaces around commas to preserve 100-char budget`);
+}
+
+const email = values["fastlane/metadata/review_information/email_address.txt"];
+if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+  fail(`fastlane/metadata/review_information/email_address.txt: invalid email "${email}"`);
+}
+
+for (const rel of [
+  "fastlane/metadata/en-US/marketing_url.txt",
+  "fastlane/metadata/en-US/support_url.txt",
+  "fastlane/metadata/en-US/privacy_url.txt",
+]) {
+  const url = readTrimmed(rel);
+  if (url !== null && !/^https:\/\/[^\s]+$/.test(url)) {
+    fail(`${rel}: must be a valid https:// URL (got "${url}")`);
+  }
+}
+
+const allowedCategories = new Set([
+  "BOOKS", "BUSINESS", "DEVELOPER_TOOLS", "EDUCATION", "ENTERTAINMENT",
+  "FINANCE", "FOOD_AND_DRINK", "GAMES", "GRAPHICS_AND_DESIGN",
+  "HEALTH_AND_FITNESS", "LIFESTYLE", "MAGAZINES_AND_NEWSPAPERS",
+  "MUSIC", "NAVIGATION", "NEWS", "PHOTO_AND_VIDEO", "PRODUCTIVITY",
+  "REFERENCE", "SHOPPING", "SOCIAL_NETWORKING", "SPORTS", "TRAVEL",
+  "UTILITIES", "WEATHER",
+]);
+
+for (const [rel, required] of [
+  ["fastlane/metadata/primary_category.txt", true],
+  ["fastlane/metadata/secondary_category.txt", false],
+]) {
+  const full = path.join(iosDir, rel);
+  if (!fs.existsSync(full)) {
+    if (required) fail(`missing required file: ${rel}`);
+    continue;
+  }
+  const cat = fs.readFileSync(full, "utf8").trim();
+  if (!allowedCategories.has(cat)) {
+    fail(`${rel}: invalid or disallowed category "${cat}" (note: MEDICAL is intentionally excluded)`);
+  }
+}
+
+// 4. Forbidden PII / credential files under fastlane/
+const forbiddenRelFiles = [
+  "fastlane/metadata/review_information/phone_number.txt",
+  "fastlane/metadata/review_information/demo_user.txt",
+  "fastlane/metadata/review_information/demo_password.txt",
+];
+for (const rel of forbiddenRelFiles) {
+  if (fs.existsSync(path.join(iosDir, rel))) {
+    fail(`forbidden PII/credential file present in git tree: ${rel}`);
+  }
+}
+
+// 5. Recursive scan for forbidden key files or leaked secrets / model IDs
+const secretPatterns = [
+  [/sk-or-v1-[A-Za-z0-9_-]{8,}/, "OpenRouter API key"],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "private key material"],
+  [/<PASTE_[A-Z0-9_]+>/, "unfilled secret placeholder"],
+  [/\b(?:anthropic\/claude-|google\/gemini-|openai\/gpt-)/i, "managed OpenRouter model ID"],
+];
+
+const walk = (dir) => {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(iosDir, full);
+    if (entry.isDirectory()) {
+      walk(full);
+      continue;
+    }
+    if (/\.(p8|pem)$/i.test(entry.name) || /^api_key.*\.json$/i.test(entry.name)) {
+      fail(`forbidden credential file under fastlane/: ${rel}`);
+      continue;
+    }
+    if (/\.(png|jpe?g|webp|gif|pdf|ico)$/i.test(entry.name)) {
+      continue;
+    }
+    const content = fs.readFileSync(full, "utf8");
+    for (const [re, label] of secretPatterns) {
+      if (re.test(content)) {
+        fail(`secret hygiene failure (${label}) in ${rel}`);
+      }
+    }
+  }
+};
+walk(fastlaneDir);
+
+if (errors.length > 0) {
+  for (const err of errors) {
+    console.error(`fastlane check error: ${err}`);
+  }
+  process.exit(1);
+}
+NODE
+
+# 6. Ruby syntax check
+ruby_files=(
+  "$ios_dir/Gemfile"
+  "$ios_dir/fastlane/Appfile"
+  "$ios_dir/fastlane/Deliverfile"
+  "$ios_dir/fastlane/Fastfile"
+)
+
+if command -v ruby >/dev/null 2>&1; then
+  for rf in "${ruby_files[@]}"; do
+    ruby -c "$rf" >/dev/null
+  done
+  echo "fastlane check passed (metadata, hygiene, and ruby -c on ${#ruby_files[@]} files)"
+else
+  if [ "${REQUIRE_RUBY:-0}" = "1" ]; then
+    echo "fastlane check error: ruby is required (REQUIRE_RUBY=1) but not installed" >&2
+    exit 1
+  fi
+  echo "fastlane check passed (metadata and hygiene; ruby not installed locally, skipped ruby -c)"
+fi

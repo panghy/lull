@@ -1,0 +1,6 @@
+app_identifier("baby.lull.app")
+team_id("6947A73B2N")
+
+# Optional overrides (not required when authenticating via App Store Connect API Key)
+apple_id(ENV["APPLE_ID"]) if ENV["APPLE_ID"] && !ENV["APPLE_ID"].empty?
+itc_team_id(ENV["ASC_ITC_TEAM_ID"]) if ENV["ASC_ITC_TEAM_ID"] && !ENV["ASC_ITC_TEAM_ID"].empty?
