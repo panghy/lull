@@ -11,9 +11,9 @@ import SwiftData
     let now = Date(timeIntervalSince1970: 1_796_000_000)
     var spoken: [String] = []
 
-    func makeStore() async throws -> (AppStore, MockAPIClient) {
+    func makeStore(seed: Bool = true) async throws -> (AppStore, MockAPIClient) {
         let now = self.now
-        let mock = MockAPIClient(clock: { now }, seed: true); mock.calendar = cal
+        let mock = MockAPIClient(clock: { now }, seed: seed); mock.calendar = cal
         try await mock.registerDevice(DeviceInfo(appBuild: "1.0 (1)"))
         let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
         let session = SessionStore(useKeychain: false); session.token = "t1"
@@ -24,9 +24,9 @@ import SwiftData
     /// The server's plan was shifted (the model did not answer): a new plan is worth asking for.
     func shift(_ mock: MockAPIClient, _ status: String = "shifted") { var p = mock.plan; p.status = status; mock.usePlan(p) }
     /// Two pulls failed in a row (503): the plan is stale and the line shows.
-    func makeStale(shifted: Bool = true) async throws -> (AppStore, MockAPIClient) {
-        let (s, mock) = try await makeStore()
-        if shifted { shift(mock) }
+    func makeStale(shifted: Bool = true, seed: Bool = true) async throws -> (AppStore, MockAPIClient) {
+        let (s, mock) = try await makeStore(seed: seed)
+        if shifted && seed { shift(mock) }
         await s.refresh()
         mock.failAlways["snapshot"] = .server(503, "unavailable")
         await s.refresh(); await s.refresh()
@@ -183,5 +183,33 @@ import SwiftData
         mock.failAlways["snapshot"] = nil
         await s.refresh()
         XCTAssertFalse(s.planStaleShown); XCTAssertFalse(s.staleLineShown); XCTAssertNil(s.staleNote)
+    }
+
+    // MARK: Minors
+
+    /// On its way: the planning light (`updating`) stays on until the replanAt pull brings the plan, then goes off.
+    func testOnItsWayTheLightGoesOffWhenTheReplanAtPullBringsThePlan() async throws {
+        let (s, mock) = try await makeStale()
+        s.replanPullDelay = 0
+        mock.replanAt = now   // the pull's answer: the server is planning
+        await s.retryPlan()
+        XCTAssertEqual(mock.planReasons, [], "no forced turn")
+        XCTAssertTrue(s.updating, "the light is on for the plan on its way")
+        mock.replanAt = nil   // the GET /plan answer has the plan, nothing more on its way
+        let deadline = Date().addingTimeInterval(5)
+        while s.updating && Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThanOrEqual(mock.planPulls, 1, "the replanAt pull ran")
+        XCTAssertFalse(s.updating, "and the light went off")
+        XCTAssertFalse(s.isPlanning)
+    }
+
+    /// No plan at all after a pull that worked: ask for one (not "Plan refreshed.").
+    func testWithNoPlanAtAllAPullThatWorksAsksForOne() async throws {
+        let (s, mock) = try await makeStale(seed: false)
+        XCTAssertNil(s.plan)
+        await s.retryPlan()
+        XCTAssertEqual(mock.planReasons, ["manual"])
+        XCTAssertNotNil(s.plan)
+        XCTAssertEqual(spoken, ["Plan refreshed."], "said once the plan came")
     }
 }
