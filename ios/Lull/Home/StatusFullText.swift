@@ -88,7 +88,8 @@ struct StatusText: View {
         .accessibilityLabel(cut ? [spokenHeadline, detail].compactMap { $0 }.joined(separator: " ") : "")
         .accessibilityAddTraits(cut ? .isButton : [])
         .accessibilityActions { if cut { Button("Show full status", action: open) } }
-        .accessibilityIdentifier(cut ? "statusText" : "statusWords")
+        // one identifier either way, so tests and automation always find the status: a button when cut, a group of its texts when not
+        .accessibilityIdentifier("statusText")
     }
 }
 
