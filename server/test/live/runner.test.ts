@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CHAT_TIMEOUT_MS } from "@/lib/llm/openrouter";
 import { request, setupApi } from "../harness";
@@ -224,6 +224,21 @@ describe("the live runner", () => {
     expect(timeline).toContain("| nap-now | nap | 15:10 |");
     expect(timeline).toContain("Changed bottle 130 ml at 1:05 (was bottle 120 ml at 1:05)");
     expect(timeline).toContain("morning wake at 06:45");
+  });
+
+  it("returns the exact summary written to summary.json even if Date.now crosses a second boundary", async () => {
+    const base = Date.now();
+    let ticks = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => {
+      ticks += 1;
+      return base + ticks * 1_000;
+    });
+    try {
+      const summary = await runLive(ctx, prdDay, options({ maxCalls: 1 }));
+      expect(json("summary.json")).toEqual(JSON.parse(JSON.stringify(summary)));
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("never writes the key, and does not print it", async () => {
