@@ -99,7 +99,8 @@ struct HomeView: View {
             }
         }
         // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page now if it shows, else on its next appearance
-        .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { homePage = HomePages.stats } }
+        // deferred, as on appearing: the pager's first scroll (its default anchor) cannot override it
+        .onChange(of: statsHandoff) { if handoff.handoff(pagerShown: pagerShown) == .turnNow { Task { @MainActor in homePage = HomePages.stats } } }
         .onChange(of: mode) { _, m in if m.usesRail { handoff.railShown() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
