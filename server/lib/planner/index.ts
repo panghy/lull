@@ -11,6 +11,12 @@ import { insertChatRows, toChatJson, type ChatMessageJson, type ChatRow } from "
 import type { ChatStreamEvent } from "../chat/stream";
 import { DEFAULT_CHAT_SUGGESTION } from "../chat/suggestion";
 import { compactIfNeeded } from "../chat/compact";
+import {
+  enforceLlmCaps,
+  isManagedSteppedDown,
+  subscriptionRequiredError,
+} from "../billing/routing";
+import { isManagedTier } from "../billing/products";
 import { event } from "../db/schema";
 import { getDeps } from "../deps";
 import type { UpsertResult } from "../events/store";
@@ -73,6 +79,7 @@ export type * from "./types";
 /* ---- What must be in place before the model is called ------------------------------------- */
 
 const needs = {
+  subscription: () => subscriptionRequiredError(),
   key: () => new HttpError(409, "no_key", "Add an OpenRouter key in Settings first."),
   birthDate: () => new HttpError(409, "no_birth_date", "The baby's birth date is needed first."),
   tool: (name: ToolName) =>
@@ -87,6 +94,7 @@ const needs = {
 function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
   return blockerOf(
     {
+      entitlement: prepared.entitlement,
       hasKey: prepared.key !== undefined,
       hasBirthDate: Boolean(prepared.context.baby.birthDate),
       manifest: prepared.manifest,
@@ -96,10 +104,11 @@ function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
 }
 
 function blockerOf(
-  ready: Pick<Readiness, "hasKey" | "hasBirthDate" | "manifest">,
+  ready: Pick<Readiness, "entitlement" | "hasKey" | "hasBirthDate" | "manifest">,
   tool: ToolName,
 ): HttpError | undefined {
-  if (!ready.hasKey) return needs.key();
+  if (!ready.entitlement.isActive) return needs.subscription();
+  if (ready.entitlement.tier === "byok" && !ready.hasKey) return needs.key();
   if (!ready.hasBirthDate) return needs.birthDate();
   if (!supportedTools(ready.manifest).includes(tool)) return needs.tool(tool);
   return undefined;
@@ -715,6 +724,43 @@ async function scheduleLateUndoReplan(
   }
 }
 
+/**
+ * Detects whether an event batch represents the baby's morning wake / `day_start` before
+ * managed model resolution so morning planning uses the deeper tier model (Standard: Sonnet,
+ * Pro: Opus) while routine events stay on the faster tier model.
+ */
+export function isMorningEventBatch(
+  changes: ChangedEvent[],
+  context: Awaited<ReturnType<typeof loadContext>>,
+): boolean {
+  const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
+  const night = publicNight(context.plan?.night);
+  const byTheClock = nightByTheClock(context)?.night ?? night;
+  for (const change of changes) {
+    if (change.change === "deleted") continue;
+    const { event: row } = change;
+    if (row.type === "day_start") return true;
+    if (row.type === "sleep" && row.endAt) {
+      if (context.now.getTime() - row.endAt.getTime() > RECENT_MS) continue;
+      const start = row.startAt.getTime();
+      const closedByClock = byTheClock?.endedAt !== undefined;
+      const openNight = closedByClock
+        ? undefined
+        : [night, byTheClock].find(
+            (known) => known && known.endedAt === undefined && start >= Date.parse(known.startedAt),
+          );
+      const closeAt = openNight ? nightCloseTime(openNight, rows, null, context.timeZone) : null;
+      const endedTheNight = byTheClock?.endedAt === row.endAt.toISOString();
+      const morning = closeAt
+        ? row.endAt.getTime() >= closeAt.getTime()
+        : endedTheNight ||
+          (isNightSleep(row.startAt, context.timeZone) && !isNightSleep(row.endAt, context.timeZone));
+      if (morning) return true;
+    }
+  }
+  return false;
+}
+
 async function eventTurn(
   prepared: Prepared,
   changes: ChangedEvent[],
@@ -733,6 +779,7 @@ async function eventTurn(
   const rows = context.plan ? (context.plan.rows as PlanRow[]) : null;
   const night = publicNight(context.plan?.night);
   const byTheClock = nightByTheClock(context)?.night ?? night;
+  const morningBatch = isMorningEventBatch(changes, context);
   const lines = changes.map((change) =>
     triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
   );
@@ -741,6 +788,7 @@ async function eventTurn(
   return runTurn(prepared, {
     purpose: "plan",
     reason: { kind: "event", eventIds: changes.map((change) => change.event.id) },
+    isMorningBatch: morningBatch,
     opening: { from: "server", text: lines.join(" ") },
     memberId,
     shiftBy: sleepChange && sleepChange.change !== "deleted" ? sleepChange.event : null,
@@ -1417,15 +1465,30 @@ async function chatTurnJson(
   };
 }
 
-/** Checks that a baby exists and has an OpenRouter key before starting a streamed chat turn. */
+/** Checks that a baby exists, has active entitlement (and BYOK key if needed), and is within caps before starting a streamed chat turn. */
 export async function assertChatReady(
   familyId: string,
   babyId: string,
   deviceId: string,
 ): Promise<void> {
+  const { db, now } = getDeps();
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
-  if (!ready.hasKey) throw needs.key();
+  if (!ready.entitlement.isActive) throw needs.subscription();
+  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
+  const at = now();
+  const managed = isManagedTier(ready.entitlement.tier);
+  const steppedDown = managed
+    ? await isManagedSteppedDown(db, familyId, ready.entitlement, at)
+    : false;
+  await enforceLlmCaps(db, {
+    familyId,
+    entitlement: ready.entitlement,
+    billingMode: managed ? "managed" : "byok",
+    purpose: "chat",
+    steppedDown,
+    now: at,
+  });
 }
 
 /** A turn the parent started: a chat message, or the answers that finish a question set. */
@@ -1445,12 +1508,14 @@ async function parentTurn(
   // waiting for its re-plan must still get it.
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
-  if (!ready.hasKey) throw needs.key();
+  if (!ready.entitlement.isActive) throw needs.subscription();
+  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
   const { claimed } = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, babyRow.id, deviceId);
-    if (prepared.key === undefined) throw needs.key();
+    if (!prepared.entitlement.isActive) throw needs.subscription();
+    if (prepared.entitlement.tier === "byok" && prepared.key === undefined) throw needs.key();
     const turn = await runTurn(prepared, {
       purpose: input.purpose,
       reason: input.reason,
@@ -1580,9 +1645,7 @@ export async function answerQuestion(
   const said = outcome.lines.join("\n");
   const set: QuestionRow = outcome.set;
 
-  if (!outcome.done || !outcome.anyAnswered || prepared.key === undefined) {
-    // No model turn yet (or none possible): the answers go into the thread now, with the
-    // doctor line when they call for it.
+  const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
     const rows = await insertChatRows(
       db,
       babyId,
@@ -1617,24 +1680,41 @@ export async function answerQuestion(
       });
     }
     return chatTurnJson(familyId, babyId, { rows, events: [] });
+  };
+
+  const canCallModel =
+    prepared.entitlement.isActive &&
+    (prepared.entitlement.tier !== "byok" || prepared.key !== undefined);
+  if (!outcome.done || !outcome.anyAnswered || !canCallModel) {
+    return persistAnswersWithoutModel();
   }
 
   const onboarding = set.purpose === "onboarding";
   const all = `All answers of this set:\n${answeredLines(set).join("\n")}`;
-  const turn = await parentTurn(familyId, babyId, deviceId, {
-    purpose: onboarding ? "onboarding_answers" : "chat",
-    reason: { kind: "answers", questionId: set.id },
-    text: said,
-    instruction:
-      (onboarding
-        ? ONBOARDING_ANSWERS_PROMPT
-        : "The parent has finished answering your questions. Act on the answers now: save " +
-          "lasting facts, log or edit events when the answer tells you what happened (for " +
-          "example, logging a settled event or ending a sleep after a stir), log a status if " +
-          "this was a teething or unwell check-in, and update the plan if it changes.") + `\n\n${all}`,
-    memberId,
-    sourceDevice,
-  });
+  let turn: TurnResult;
+  try {
+    turn = await parentTurn(familyId, babyId, deviceId, {
+      purpose: onboarding ? "onboarding_answers" : "chat",
+      reason: { kind: "answers", questionId: set.id },
+      text: said,
+      instruction:
+        (onboarding
+          ? ONBOARDING_ANSWERS_PROMPT
+          : "The parent has finished answering your questions. Act on the answers now: save " +
+            "lasting facts, log or edit events when the answer tells you what happened (for " +
+            "example, logging a settled event or ending a sleep after a stir), log a status if " +
+            "this was a teething or unwell check-in, and update the plan if it changes.") + `\n\n${all}`,
+      memberId,
+      sourceDevice,
+    });
+  } catch (error) {
+    // applyAnswers() already marked the question done: if a billing/rate-limit/availability gate
+    // blocks the follow-up model turn, still persist the parent's answers and any safety doctorLine.
+    if (error instanceof HttpError && [402, 409, 429, 503].includes(error.status)) {
+      return persistAnswersWithoutModel();
+    }
+    throw error;
+  }
   if (outcome.dreamFeedUpdated !== undefined) {
     scheduleSyncPush(familyId, {
       excludeDevice: sourceDevice,

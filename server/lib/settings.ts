@@ -8,6 +8,8 @@ import { z } from "zod";
 
 import { findFamily } from "./account";
 import { requireOwner, type Session } from "./auth/session";
+import { resolveEntitlement } from "./billing/entitlement";
+import { isManagedTier } from "./billing/products";
 import type { Db } from "./db/client";
 import { family, type ReasoningLevel } from "./db/schema";
 import { getDeps } from "./deps";
@@ -85,7 +87,21 @@ export async function settingsJson(
   now: Date,
   known?: { creditLeftUsd: number | undefined },
 ) {
-  const row = await findFamily(db, familyId);
+  const [row, entitlement] = await Promise.all([
+    findFamily(db, familyId),
+    resolveEntitlement(db, familyId, now),
+  ]);
+  if (isManagedTier(entitlement.tier)) {
+    // Managed tiers omit/null BYOK-only fields and never call openrouter.keyInfo() / creditsLeftUsd(),
+    // even if a preserved openrouterKeyEncrypted exists from a prior BYOK subscription.
+    return {
+      model: null,
+      reasoning: null,
+      todayCostUsd: null,
+      shortlist: [] as { id: string; name: string }[],
+      hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
+    };
+  }
   const key = openFamilyKey(row);
   await refreshModelsIfStale(db, getDeps().openrouter, now);
   const model = row.model ?? (await defaultModel(db));
@@ -130,6 +146,14 @@ export async function patchSettings(
 ) {
   await requireOwner(db, session);
   const { familyId } = session;
+  const entitlement = await resolveEntitlement(db, familyId, now);
+  if (isManagedTier(entitlement.tier)) {
+    throw new HttpError(
+      403,
+      "managed_tier_fixed_model",
+      "Lull automatically selects and upgrades the AI model on your current plan.",
+    );
+  }
   // The model the family already has may be sent again (onboarding sends the model and the
   // reasoning level together), also when OpenRouter has dropped it or it has no tools.
   const chosen = (await findFamily(db, familyId)).model;
@@ -177,6 +201,14 @@ export async function patchSettings(
 export async function saveKey(db: Db, session: Session, rawKey: string, now: Date) {
   await requireOwner(db, session);
   const { familyId } = session;
+  const entitlement = await resolveEntitlement(db, familyId, now);
+  if (isManagedTier(entitlement.tier) && !entitlement.isPendingByokDowngrade) {
+    throw new HttpError(
+      403,
+      "managed_tier_no_byok_key",
+      "Your current plan includes managed AI and does not use a personal OpenRouter key.",
+    );
+  }
   const key = rawKey.trim();
   if (key.length < 20 || key.length > 300 || /\s/.test(key) || !isStorableText(key)) {
     throw new HttpError(400, "invalid_key", "That does not look like an OpenRouter key.");

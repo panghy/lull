@@ -8,12 +8,14 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 
 import { listBabies, listMembers } from "./account";
 import { revokeSealedAppleGrant, type AppleGrantDeps } from "./auth/apple-grant";
 import type { Session } from "./auth/session";
+import { resolveEntitlement } from "./billing/entitlement";
+import { TRANSITION_GRACE_MS } from "./billing/products";
 import type { Db, Tx } from "./db/client";
 import {
   baby,
@@ -21,6 +23,7 @@ import {
   device,
   event,
   family,
+  familySubscription,
   importJob,
   invite,
   llmCall,
@@ -30,6 +33,7 @@ import {
   profileFact,
   question,
 } from "./db/schema";
+import { getDeps } from "./deps";
 import { parseEventId } from "./events/validation";
 import { badRequest, HttpError, notFound, ownerRequired, unauthorized } from "./http";
 import { scheduleSyncPush } from "./push/sync";
@@ -128,11 +132,91 @@ async function collectPendingFamilyNudges(tx: Tx, familyId: string): Promise<str
   return pending.flatMap((row) => (row.qstashId ? [row.qstashId] : []));
 }
 
+function isSubscriptionActiveAt(
+  sub: typeof familySubscription.$inferSelect,
+  now: Date,
+): boolean {
+  const nowMs = now.getTime();
+  if (sub.status === "active" || sub.status === "trial") {
+    return sub.currentPeriodEnd === null || sub.currentPeriodEnd.getTime() > nowMs;
+  }
+  if (sub.status === "grace_period") {
+    if (sub.graceExpiresAt !== null) return sub.graceExpiresAt.getTime() > nowMs;
+    return sub.currentPeriodEnd !== null && sub.currentPeriodEnd.getTime() > nowMs;
+  }
+  return false;
+}
+
 /**
- * Returns true if the family holds any user-entered or logged data (beyond the default empty
- * family + single unnamed baby shell created on first Sign in with Apple).
+ * Detaches any subscriptions paid by `memberId` / `memberAppleSub` from `oldFamilyId`, preserving
+ * `subscriber_apple_sub` and `app_account_token` so the payer can Restore Purchases later.
+ * When an active subscription is detached and other members remain in `oldFamilyId`, grants the
+ * remaining family a 7-day `transition_grace_until` window.
  */
-async function familyHasData(tx: Tx, familyId: string): Promise<boolean> {
+async function detachMemberSubscriptions(
+  tx: Tx,
+  oldFamilyId: string,
+  memberId: string,
+  memberAppleSub: string | null,
+  now: Date,
+  remainingMembersExist: boolean,
+): Promise<{ detachedActive: boolean }> {
+  const ownerMatch = memberAppleSub
+    ? or(
+        eq(familySubscription.subscriberMemberId, memberId),
+        eq(familySubscription.subscriberAppleSub, memberAppleSub),
+      )
+    : eq(familySubscription.subscriberMemberId, memberId);
+
+  const subs = await tx
+    .select()
+    .from(familySubscription)
+    .where(and(eq(familySubscription.familyId, oldFamilyId), ownerMatch))
+    .for("update");
+  if (subs.length === 0) return { detachedActive: false };
+
+  let detachedActive = false;
+  for (const sub of subs) {
+    if (isSubscriptionActiveAt(sub, now)) detachedActive = true;
+    await tx
+      .update(familySubscription)
+      .set({
+        familyId: null,
+        subscriberMemberId: null,
+        subscriberAppleSub: sub.subscriberAppleSub ?? memberAppleSub,
+        updatedAt: now,
+      })
+      .where(eq(familySubscription.id, sub.id));
+  }
+
+  if (detachedActive && remainingMembersExist) {
+    const [oldFam] = await tx
+      .select({ transitionGraceUntil: family.transitionGraceUntil })
+      .from(family)
+      .where(eq(family.id, oldFamilyId))
+      .for("no key update");
+    if (oldFam) {
+      const graceTarget = new Date(now.getTime() + TRANSITION_GRACE_MS);
+      const nextGrace =
+        oldFam.transitionGraceUntil &&
+        oldFam.transitionGraceUntil.getTime() > graceTarget.getTime()
+          ? oldFam.transitionGraceUntil
+          : graceTarget;
+      await tx
+        .update(family)
+        .set({ transitionGraceUntil: nextGrace })
+        .where(eq(family.id, oldFamilyId));
+    }
+  }
+
+  return { detachedActive };
+}
+
+/**
+ * Returns true if the family holds any user-entered or logged data, or an active subscription
+ * (beyond the default empty family + single unnamed baby shell created on first Sign in with Apple).
+ */
+async function familyHasData(tx: Tx, familyId: string, now: Date): Promise<boolean> {
   const [fam] = await tx
     .select({ openrouterKeyEncrypted: family.openrouterKeyEncrypted })
     .from(family)
@@ -140,6 +224,12 @@ async function familyHasData(tx: Tx, familyId: string): Promise<boolean> {
     .limit(1);
   if (!fam) return false;
   if (fam.openrouterKeyEncrypted !== null) return true;
+
+  const subs = await tx
+    .select()
+    .from(familySubscription)
+    .where(eq(familySubscription.familyId, familyId));
+  if (subs.some((sub) => isSubscriptionActiveAt(sub, now))) return true;
 
   const babies = await tx
     .select({
@@ -358,6 +448,8 @@ export interface AcceptInviteResult {
   member: typeof member.$inferSelect;
   members: (typeof member.$inferSelect)[];
   babies: (typeof baby.$inferSelect)[];
+  /** True when the joining member held an active subscription and the target family is already covered. */
+  duplicateSubscriptionWarning: boolean;
 }
 
 /**
@@ -442,7 +534,7 @@ export async function acceptInvite(
       throw ownerMustTransfer();
     }
 
-    const hasData = await familyHasData(tx, oldFamilyId);
+    const hasData = await familyHasData(tx, oldFamilyId, now);
     if (hasData && !options.leaveAndDelete) {
       throw new HttpError(
         409,
@@ -457,6 +549,9 @@ export async function acceptInvite(
       );
     }
 
+    // Check whether the target family is already covered BEFORE mutating membership/subscriptions.
+    const targetEntitlement = await resolveEntitlement(tx, targetFamilyId, now);
+
     // Claim the invite atomically before mutating membership.
     const claimed = await tx
       .update(invite)
@@ -464,6 +559,30 @@ export async function acceptInvite(
       .where(and(eq(invite.id, lockedInvite.id), isNull(invite.usedAt)))
       .returning({ id: invite.id });
     if (claimed.length === 0) throw inviteUsed();
+
+    // Detach any subscriptions paid by the joining member from their old family (granting 7-day
+    // transition grace if other members remain) without overwriting the target family's plan.
+    const { detachedActive: detachedOldSub } = await detachMemberSubscriptions(
+      tx,
+      oldFamilyId,
+      session.memberId,
+      caller.appleSub,
+      now,
+      !isLastMemberOfOldFamily,
+    );
+    let callerHasDetachedActiveSub = detachedOldSub;
+    if (!callerHasDetachedActiveSub && caller.appleSub) {
+      const detachedSubs = await tx
+        .select()
+        .from(familySubscription)
+        .where(
+          and(
+            isNull(familySubscription.familyId),
+            eq(familySubscription.subscriberAppleSub, caller.appleSub),
+          ),
+        );
+      callerHasDetachedActiveSub = detachedSubs.some((sub) => isSubscriptionActiveAt(sub, now));
+    }
 
     if (!isLastMemberOfOldFamily) {
       await detachMemberFromFamily(tx, oldFamilyId, session.memberId);
@@ -495,7 +614,13 @@ export async function acceptInvite(
     ]);
 
     return {
-      result: { family: newFamily, member: moved, members, babies },
+      result: {
+        family: newFamily,
+        member: moved,
+        members,
+        babies,
+        duplicateSubscriptionWarning: callerHasDetachedActiveSub && targetEntitlement.isActive,
+      },
       targetFamilyId,
       oldFamilyId,
       isLastMemberOfOldFamily,
@@ -541,7 +666,7 @@ export async function removeMember(
     if (!fam) throw unauthorized();
 
     const members = await tx
-      .select({ id: member.id, role: member.role })
+      .select({ id: member.id, role: member.role, appleSub: member.appleSub })
       .from(member)
       .where(eq(member.familyId, session.familyId))
       .orderBy(asc(member.id))
@@ -563,6 +688,16 @@ export async function removeMember(
       throw ownerMustTransfer();
     }
 
+    // If a co-owner removes the paying member, detach their subscription immediately and grant
+    // the remaining family 7-day transition grace so the removed payer is never billed silently.
+    await detachMemberSubscriptions(
+      tx,
+      session.familyId,
+      id,
+      target.appleSub,
+      getDeps().now(),
+      members.length > 1,
+    );
     await detachMemberFromFamily(tx, session.familyId, id);
     // Revoke all sessions and clear push tokens before deleting the member row.
     await tx
@@ -714,13 +849,20 @@ export async function leaveFamily(
     if (!fam) throw unauthorized();
 
     const members = await tx
-      .select({ id: member.id, role: member.role, createdAt: member.createdAt })
+      .select({
+        id: member.id,
+        role: member.role,
+        appleSub: member.appleSub,
+        createdAt: member.createdAt,
+      })
       .from(member)
       .where(eq(member.familyId, session.familyId))
       .orderBy(asc(member.id))
       .for("update");
     const self = members.find((row) => row.id === session.memberId);
     if (!self) throw unauthorized();
+
+    const now = getDeps().now();
 
     if (members.length > 1) {
       const others = members.filter((row) => row.id !== session.memberId);
@@ -737,6 +879,14 @@ export async function leaveFamily(
           .set({ role: "owner" })
           .where(and(eq(member.id, oldestRemaining.id), eq(member.familyId, session.familyId)));
       }
+      await detachMemberSubscriptions(
+        tx,
+        session.familyId,
+        session.memberId,
+        self.appleSub,
+        now,
+        true,
+      );
       await detachMemberFromFamily(tx, session.familyId, session.memberId);
       await tx
         .update(device)
@@ -752,6 +902,14 @@ export async function leaveFamily(
       };
     }
 
+    await detachMemberSubscriptions(
+      tx,
+      session.familyId,
+      session.memberId,
+      self.appleSub,
+      now,
+      false,
+    );
     const cancelledNudgeIds = await collectPendingFamilyNudges(tx, session.familyId);
     await tx.delete(family).where(eq(family.id, session.familyId));
     return {

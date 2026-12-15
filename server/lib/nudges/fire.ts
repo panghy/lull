@@ -12,6 +12,7 @@
  */
 import { and, eq, isNotNull, lt, or } from "drizzle-orm";
 
+import { resolveEntitlement } from "../billing/entitlement";
 import type { Db } from "../db/client";
 import { device, member, nudge, type NudgeKind } from "../db/schema";
 import { getDeps } from "../deps";
@@ -132,6 +133,13 @@ async function fire(
   if (!home) {
     await finish("skipped", "the account is gone");
     return { outcome: "skipped", reason: "the account is gone" };
+  }
+
+  // Defense-in-depth entitlement gate before re-plan, sleepSatisfiesPutDown, or APNs push.
+  const entitlement = await resolveEntitlement(db, home.familyId, now);
+  if (!entitlement.isActive) {
+    await finish("skipped", "subscription lapsed");
+    return { outcome: "skipped", reason: "subscription lapsed" };
   }
 
   let checkedPendingReplan = false;

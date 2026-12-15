@@ -1,5 +1,7 @@
 import { findFamily, resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
+import { resolveEntitlement } from "@/lib/billing/entitlement";
+import { isManagedTier } from "@/lib/billing/products";
 import { listChanges } from "@/lib/events/store";
 import { badRequest, json } from "@/lib/http";
 import { currentUpdate } from "@/lib/planner";
@@ -36,12 +38,15 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
   const since = wholeNumber(query.get("since"), "since", 0, Number.MAX_SAFE_INTEGER) ?? 0;
   const limit = wholeNumber(query.get("limit"), "limit", 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
 
-  const familyRow = await findFamily(db, session.familyId);
-  const babyRow = await resolveBaby(db, session.familyId, { babyHeader: session.babyHeader });
+  const [familyRow, babyRow, entitlement] = await Promise.all([
+    findFamily(db, session.familyId),
+    resolveBaby(db, session.familyId, { babyHeader: session.babyHeader }),
+    resolveEntitlement(db, session.familyId, now),
+  ]);
   const page = await listChanges(db, babyRow.id, since, limit);
 
   return json({
-    family: familyJson(familyRow),
+    family: familyJson(familyRow, { managed: isManagedTier(entitlement.tier) }),
     baby: babyJson(babyRow),
     events: page.events.map(eventJson),
     // Text, so the app treats it as opaque and no client loses digits.

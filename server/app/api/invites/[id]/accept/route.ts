@@ -1,4 +1,6 @@
 import { authedRoute } from "@/lib/auth/session";
+import { resolveEntitlement } from "@/lib/billing/entitlement";
+import { isManagedTier } from "@/lib/billing/products";
 import { getDeps } from "@/lib/deps";
 import { badRequest, json, MAX_BODY_BYTES, HttpError, parse } from "@/lib/http";
 import { acceptInvite, acceptInviteBodySchema } from "@/lib/invites";
@@ -29,10 +31,12 @@ export const POST = authedRoute<Params>(async (request, { db, session, now }, pa
   enforceRateLimit(`invite:accept:ip:${clientIp(request)}`, ACCEPT_LIMIT, ACCEPT_WINDOW_MS);
   const body = parse(acceptInviteBodySchema, await readOptionalJson(request));
   const result = await acceptInvite(db, session, params.id, body, now, getDeps().qstash);
+  const entitlement = await resolveEntitlement(db, result.family.id, now);
   return json({
-    family: familyJson(result.family),
+    family: familyJson(result.family, { managed: isManagedTier(entitlement.tier) }),
     member: memberJson(result.member),
     members: result.members.map(memberJson),
     babies: result.babies.map(babyJson),
+    ...(result.duplicateSubscriptionWarning ? { duplicateSubscriptionWarning: true } : {}),
   });
 });

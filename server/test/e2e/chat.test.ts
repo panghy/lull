@@ -17,7 +17,7 @@ import {
 import { messageText } from "@/lib/llm/cache";
 import { CHAT_FAILED_TEXT } from "@/lib/planner/turn";
 
-import { request, setupApi } from "../harness";
+import { request, setupApi, TEST_MANAGED_CONFIG } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, plan, push, recorder, reply, row, utc } from "../planner-helpers";
 
@@ -344,6 +344,12 @@ describe("chat", () => {
 
   it("summarizes with the model the family plans with, when the first recommended one is gone", async () => {
     // Review of #26, N8: a family that never chose a model.
+    ctx.useDeps({
+      managedConfig: {
+        ...TEST_MANAGED_CONFIG,
+        thresholds: { ...TEST_MANAGED_CONFIG.thresholds, chatBurstHourlyCap: 200, chatBurstDailyCap: 200 },
+      },
+    });
     const session = await ctx.signInReady();
     const token = session.token;
     ctx.openrouter.models = ctx.openrouter.models.filter(
@@ -365,6 +371,12 @@ describe("chat", () => {
   }, 60_000);
 
   it("folds old turns into a rolling summary and keeps the last 40 word for word", async () => {
+    ctx.useDeps({
+      managedConfig: {
+        ...TEST_MANAGED_CONFIG,
+        thresholds: { ...TEST_MANAGED_CONFIG.thresholds, chatBurstHourlyCap: 200, chatBurstDailyCap: 200 },
+      },
+    });
     const session = await ctx.signInReady();
     const token = session.token;
     ctx.setNow(utc("08:00"));

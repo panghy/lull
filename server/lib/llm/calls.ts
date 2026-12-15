@@ -5,7 +5,8 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 
 import type { Db } from "../db/client";
-import { llmCall, type ReasoningLevel } from "../db/schema";
+import { llmCall, type BillingMode, type ReasoningLevel } from "../db/schema";
+import { fallbackManagedCostUsd, type ManagedSlot } from "../billing/routing";
 import { instantOfLocal, localDate } from "../time";
 
 import { cachedModel, estimateCostUsd } from "./models";
@@ -26,12 +27,15 @@ export interface CallRecord {
   generationId: string | null;
   toolCalls: string[];
   validation: string | null;
+  billingMode?: BillingMode;
+  managedSlot?: ManagedSlot;
   at: Date;
 }
 
 /** Saves one call and returns its row id (or null on failure). Never fails the request. */
 export async function logCall(db: Db, record: CallRecord): Promise<string | null> {
   try {
+    const billingMode: BillingMode = record.billingMode ?? "byok";
     let costUsd = record.usage?.costUsd ?? null;
     let estimated = false;
     if (costUsd === null && record.usage) {
@@ -41,6 +45,11 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         cacheWriteTokens: record.usage.cacheWriteTokens,
       });
       estimated = costUsd !== null;
+    }
+    if (costUsd === null && billingMode === "managed" && record.outcome === "ok") {
+      // Conservative per-tier fallback so managed fair-use/sandbox spend is never undercounted as $0.
+      costUsd = fallbackManagedCostUsd(record.managedSlot);
+      estimated = true;
     }
     const cachedTokens = record.usage?.cachedTokens ?? null;
     const cacheWriteTokens = record.usage?.cacheWriteTokens ?? null;
@@ -75,6 +84,7 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         generationId: record.generationId,
         toolCalls: record.toolCalls,
         validation: record.validation,
+        billingMode,
         createdAt: record.at,
       })
       .returning({ id: llmCall.id });
@@ -106,7 +116,7 @@ export async function appendCallValidation(
   }
 }
 
-/** What the family's calls cost today, in the family's time zone. */
+/** What the family's BYOK calls cost today, in the family's time zone. */
 export async function todayCostUsd(
   db: Db,
   familyId: string,
@@ -117,38 +127,60 @@ export async function todayCostUsd(
   const [row] = await db
     .select({ total: sql<string | null>`sum(${llmCall.costUsd})` })
     .from(llmCall)
-    .where(and(eq(llmCall.familyId, familyId), gte(llmCall.createdAt, midnight)));
+    .where(
+      and(
+        eq(llmCall.familyId, familyId),
+        eq(llmCall.billingMode, "byok"),
+        gte(llmCall.createdAt, midnight),
+      ),
+    );
   return Number(row?.total ?? 0);
 }
 
-/** The last calls of a family, newest first, for Settings -> Debug. */
-export async function recentCalls(db: Db, familyId: string, limit = 50) {
+/**
+ * The last calls of a family, newest first, for Settings -> Debug.
+ * Omits `model`, `reasoning`, `costUsd`, and `estimated` for managed-tier families
+ * (and for managed-mode rows once lapsed) unless `allowManagedDetails` is true (`founder` override).
+ */
+export async function recentCalls(
+  db: Db,
+  familyId: string,
+  limit = 50,
+  options: { redactAll?: boolean; allowManagedDetails?: boolean } = {},
+) {
   const rows = await db
     .select()
     .from(llmCall)
     .where(eq(llmCall.familyId, familyId))
     .orderBy(desc(llmCall.createdAt), desc(llmCall.id))
     .limit(limit);
-  return rows.map((row) => ({
-    id: row.id,
-    createdAt: row.createdAt.toISOString(),
-    purpose: row.purpose,
-    model: row.model,
-    reasoning: row.reasoning,
-    promptTokens: row.promptTokens,
-    completionTokens: row.completionTokens,
-    reasoningTokens: row.reasoningTokens,
-    cachedTokens: row.cachedTokens,
-    cacheWriteTokens: row.cacheWriteTokens,
-    totalTokens:
-      row.promptTokens === null && row.completionTokens === null
-        ? null
-        : (row.promptTokens ?? 0) + (row.completionTokens ?? 0),
-    costUsd: row.costUsd === null ? null : Number(row.costUsd),
-    estimated: row.estimated,
-    latencyMs: row.latencyMs,
-    outcome: row.outcome ?? "ok",
-    tools: row.toolCalls,
-    validation: row.validation,
-  }));
+  return rows.map((row) => {
+    const redact =
+      !options.allowManagedDetails && (options.redactAll === true || row.billingMode === "managed");
+    return {
+      id: row.id,
+      createdAt: row.createdAt.toISOString(),
+      purpose: row.purpose,
+      ...(redact ? {} : { model: row.model, reasoning: row.reasoning }),
+      promptTokens: row.promptTokens,
+      completionTokens: row.completionTokens,
+      reasoningTokens: row.reasoningTokens,
+      cachedTokens: row.cachedTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      totalTokens:
+        row.promptTokens === null && row.completionTokens === null
+          ? null
+          : (row.promptTokens ?? 0) + (row.completionTokens ?? 0),
+      ...(redact
+        ? {}
+        : {
+            costUsd: row.costUsd === null ? null : Number(row.costUsd),
+            estimated: row.estimated,
+          }),
+      latencyMs: row.latencyMs,
+      outcome: row.outcome ?? "ok",
+      tools: row.toolCalls,
+      validation: row.validation,
+    };
+  });
 }

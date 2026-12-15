@@ -21,7 +21,7 @@ import {
   messageText,
 } from "@/lib/llm/cache";
 
-import { request, setupApi } from "../harness";
+import { request, setupApi, TEST_MANAGED_CONFIG } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
@@ -214,6 +214,12 @@ describe("OpenRouter prompt caching", () => {
   });
 
   it("places breakpoints on naming system msg and history boundary (max 4) and keeps turns 41..45 append-only without shifting turn 1", async () => {
+    ctx.useDeps({
+      managedConfig: {
+        ...TEST_MANAGED_CONFIG,
+        thresholds: { ...TEST_MANAGED_CONFIG.thresholds, chatBurstHourlyCap: 200, chatBurstDailyCap: 200 },
+      },
+    });
     const session = await ctx.signInReady({ sub: "cache-append-only" });
     ctx.setNow(utc("08:00"));
 

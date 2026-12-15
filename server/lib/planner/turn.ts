@@ -32,8 +32,24 @@ import {
 } from "../chat/stream";
 import { defaultChatSuggestion, extractChatSuggestion } from "../chat/suggestion";
 import type { Db, Tx } from "../db/client";
-import { baby, device, event, family, member, type ReasoningLevel } from "../db/schema";
+import {
+  baby,
+  device,
+  event,
+  family,
+  member,
+  type BillingMode,
+  type ReasoningLevel,
+} from "../db/schema";
+import { resolveEntitlement, type ResolvedEntitlement } from "../billing/entitlement";
+import {
+  enforceLlmCaps,
+  resolveExecution,
+  subscriptionRequiredError,
+  type ManagedSlot,
+} from "../billing/routing";
 import { getDeps } from "../deps";
+import { HttpError } from "../http";
 import type { EventWriter } from "../events/store";
 import { applyCacheBreakpoints } from "../llm/cache";
 import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
@@ -127,9 +143,34 @@ const DROPPED_STATUS =
  * What went wrong, for the parent, when the cause is theirs to fix: a key without credit, a
  * key OpenRouter no longer accepts, a model OpenRouter refuses. Undefined for an outage or a
  * time-out, which pass on their own.
+ *
+ * On managed tiers (Standard / Pro), NEVER surface OpenRouter credit, key, or model-refusal copy:
+ * emit calm generic transient messages (`CHAT_FAILED_TEXT` / `SHIFTED_STATUS`) and log a
+ * high-severity server ops alert instead.
  */
-function problemToFix(failure: OpenRouterError | undefined, model: string): string | undefined {
-  switch (failure?.kind) {
+function problemToFix(
+  failure: OpenRouterError | undefined,
+  model: string,
+  billingMode: BillingMode,
+  familyId: string,
+): string | undefined {
+  if (!failure) return undefined;
+  if (billingMode === "managed") {
+    if (
+      failure.kind === "no_credit" ||
+      failure.kind === "invalid_key" ||
+      failure.kind === "rejected"
+    ) {
+      console.error("managed_llm_ops_alert", {
+        familyId,
+        kind: failure.kind,
+        model,
+        reason: failure.reason ?? null,
+      });
+    }
+    return undefined;
+  }
+  switch (failure.kind) {
     case "no_credit":
       return "Your OpenRouter key is out of credit. Add credit at openrouter.ai.";
     case "invalid_key":
@@ -144,7 +185,9 @@ function problemToFix(failure: OpenRouterError | undefined, model: string): stri
 /** What a turn needs to know before it starts. */
 export interface Prepared {
   context: PlanningContext;
-  /** The family's OpenRouter key, or undefined when none is stored. */
+  /** Resolved family entitlement (override -> subscription -> transition_grace -> free). */
+  entitlement: ResolvedEntitlement;
+  /** The family's personal OpenRouter key (BYOK), or undefined when none is stored. */
   key: string | undefined;
   model: string;
   reasoning: ReasoningLevel;
@@ -170,6 +213,7 @@ async function manifestOf(
 /** What decides whether the planner can run at all. None of it depends on the log. */
 export interface Readiness {
   babyId: string;
+  entitlement: ResolvedEntitlement;
   hasKey: boolean;
   hasBirthDate: boolean;
   manifest: string[];
@@ -177,22 +221,24 @@ export interface Readiness {
 
 /**
  * A light look at the family before a call is claimed: a request the server must refuse (no
- * key, no birth date, no tool) should not use up the debounce window.
+ * subscription, no key, no birth date, no tool) should not use up the debounce window.
  */
 export async function readiness(
   familyId: string,
   babyId: string,
   deviceId?: string,
 ): Promise<Readiness | null> {
-  const { db } = getDeps();
-  const [[familyRow], babyRow, manifest] = await Promise.all([
+  const { db, now } = getDeps();
+  const [[familyRow], babyRow, manifest, entitlement] = await Promise.all([
     db.select().from(family).where(eq(family.id, familyId)).limit(1),
     findBabyById(db, familyId, babyId),
     manifestOf(db, familyId, deviceId),
+    resolveEntitlement(db, familyId, now()),
   ]);
   if (!familyRow || !babyRow) return null;
   return {
     babyId: babyRow.id,
+    entitlement,
     hasKey: openFamilyKey(familyRow) !== undefined,
     hasBirthDate: Boolean(babyRow.birthDate),
     manifest,
@@ -205,13 +251,19 @@ export async function prepare(
   deviceId?: string,
 ): Promise<Prepared> {
   const { db, now } = getDeps();
-  const context = await loadContext(db, familyId, now(), babyId);
+  const at = now();
+  const [context, entitlement, manifest] = await Promise.all([
+    loadContext(db, familyId, at, babyId),
+    resolveEntitlement(db, familyId, at),
+    manifestOf(db, familyId, deviceId),
+  ]);
   return {
     context,
+    entitlement,
     key: openFamilyKey(context.family),
     model: context.family.model ?? (await defaultModel(db)),
     reasoning: context.family.reasoningLevel,
-    manifest: await manifestOf(db, familyId, deviceId),
+    manifest,
   };
 }
 
@@ -242,6 +294,8 @@ export interface TurnInput {
   onStreamEvent?: (event: ChatStreamEvent) => void;
   /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
   budgetMs?: number;
+  /** True when this `plan` turn is a morning wake / `day_start` batch (for managed routing). */
+  isMorningBatch?: boolean;
 }
 
 export interface TurnResult {
@@ -297,12 +351,41 @@ const isToolName = (name: string): name is ToolName => (TOOL_NAMES as string[]).
 export async function runTurn(prepared: Prepared, input: TurnInput): Promise<TurnResult> {
   const deps = getDeps();
   const { db, openrouter } = deps;
-  const { context, model, reasoning } = prepared;
+  const { context } = prepared;
   const { now, timeZone } = context;
   const babyId = context.baby.id;
   const familyId = context.family.id;
-  const key = prepared.key;
-  if (key === undefined) throw new Error("runTurn needs a key; check before calling");
+
+  const execution = await resolveExecution(db, {
+    family: context.family,
+    entitlement: prepared.entitlement,
+    callType: input.purpose,
+    isMorningBatch: input.isMorningBatch === true || input.reason.kind === "morning",
+    now,
+    byokKey: prepared.key,
+  });
+  if (!execution.ok) {
+    if (execution.reason === "subscription_required") throw subscriptionRequiredError();
+    if (execution.reason === "no_key") {
+      throw new HttpError(409, "no_key", "Add an OpenRouter key in Settings first.");
+    }
+    throw new HttpError(
+      503,
+      "model_unavailable",
+      "The AI planner is temporarily unavailable. Try again in a moment.",
+    );
+  }
+  await enforceLlmCaps(db, {
+    familyId,
+    entitlement: prepared.entitlement,
+    billingMode: execution.billingMode,
+    purpose: CALL_PURPOSE[input.purpose] === "onboarding" ? "onboarding" : CALL_PURPOSE[input.purpose] === "chat" ? "chat" : "plan",
+    steppedDown: execution.steppedDown,
+    now,
+  });
+
+  const { key, model, reasoning, billingMode } = execution;
+  const managedSlot: ManagedSlot | undefined = execution.slot;
 
   const offered = toolsForTurn(prepared.manifest, input.purpose);
   const tools = toolDefinitions(offered);
@@ -507,6 +590,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       purpose: CALL_PURPOSE[input.purpose],
       model,
       reasoning,
+      billingMode,
+      managedSlot,
       at: now,
     };
     let result;
@@ -942,7 +1027,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   const isPlanTurn = input.purpose === "plan";
-  const toFix = problemToFix(failure, model);
+  const toFix = problemToFix(failure, model, billingMode, familyId);
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said) statusLine = said;
   if (planStatus === "shifted") {

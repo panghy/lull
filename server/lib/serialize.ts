@@ -2,12 +2,15 @@ import type { baby, device, event, family, member } from "./db/schema";
 
 /** How rows look in API responses. Keep these in step with the tables in server/README.md. */
 
-export function familyJson(row: typeof family.$inferSelect) {
+export function familyJson(
+  row: typeof family.$inferSelect,
+  options: { managed?: boolean } = {},
+) {
   return {
     id: row.id,
     timeZone: row.timeZone,
-    model: row.model,
-    reasoningLevel: row.reasoningLevel,
+    model: options.managed ? null : row.model,
+    reasoningLevel: options.managed ? null : row.reasoningLevel,
     /** The key itself never leaves the server. */
     hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
   };
