@@ -437,7 +437,7 @@ final class LullUITests: XCTestCase {
         tap(app, "when.minus5")
         let log = app.buttons["bottle.save"]
         XCTAssertTrue(log.isHittable, "pinned: visible after scrolling")
-        XCTAssertEqual(log.label, "Log feed")
+        XCTAssertEqual(log.label, "Log bottle · 90 ml", "the main action says what it logs")
         XCTAssertGreaterThan(log.frame.width, app.otherElements["card.feed"].frame.width * 0.8, "one full-width main action")
         log.tap()
         tap(app, "tab.history")
@@ -2034,7 +2034,7 @@ final class LullUITests: XCTestCase {
         tap(app, "logButton"); tap(app, "tile.diaper"); shot(app, "log-8-diaper")
         tap(app, "logBack"); tap(app, "tile.sleep"); shot(app, "log-9-sleep")
         tap(app, "stillAsleep"); shot(app, "log-10-sleep-past")
-        tap(app, "logBack"); app.descendants(matching: .any)["logMenu"].firstMatch.swipeDown()   // no Cancel: a swipe closes it
+        tap(app, "card.back"); app.descendants(matching: .any)["logMenu"].firstMatch.swipeDown()   // no Cancel: a swipe closes it
         tap(app, "btn.asleep"); shot(app, "log-11-confirm-asleep"); tap(app, "confirm.asleep")
         tap(app, "btn.awake"); shot(app, "log-12-confirm-awake"); tap(app, "confirm.awake")
         shot(app, "log-13-home-after")

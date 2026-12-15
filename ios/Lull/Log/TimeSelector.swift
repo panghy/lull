@@ -50,6 +50,12 @@ struct TimeSelection: Equatable {
 
     /// The + buttons are off at now (to the minute).
     var canAdd: Bool { now.timeIntervalSince(value) >= 30 }
+    /// The time is now (to the minute): Now gets the accent stroke.
+    var isNow: Bool { !canAdd }
+    /// The relative line in yellow: right after the cap stopped a change, or a time on an earlier day.
+    var hintWarns: Bool { limitHit || dayLabel != nil }
+    /// Under the wheel: "Only up to now (2:10 PM)".
+    var wheelNote: String { "Only up to now (\(TimeSelection(value: now, now: now, calendar: calendar, locale: locale).readout))" }
     var canSubtract: Bool { earliest.map { value.timeIntervalSince($0) >= 30 } ?? true }
 
     /// Moves by `minutes`. Returns false when nothing moved (at the cap, or at the earliest time): a held button stops there.
@@ -88,17 +94,20 @@ struct TimeSelection: Equatable {
 
 // MARK: The view
 
-/// The one time control of the app: a big readout (tap for the wheel), -5 / -1 / Now / +1 / +5 (hold to repeat), never past now.
+/// The one time control of the app (option B): the label and how long ago on the left, the large serif time on the right (tap for a wheel,
+/// up to now), then [−5][−1][Now][+1][+5] (hold to repeat). Now has the card's colour as a stroke when the time is now; at the cap +1 and
+/// +5 are dimmed and the line reads "now · can't be later". From the accessibility sizes the time drops under its label and Now gets its
+/// own row.
 struct TimeSelector: View {
     let label: String
     @Binding var date: Date
     /// The clock to count from (the store's), read when the view draws.
     let now: () -> Date
     var earliest: Date?
-    /// Accessibility id prefix: `<id>.readout`, `<id>.minus5`, `<id>.minus1`, `<id>.now`, `<id>.plus1`, `<id>.plus5`, `<id>.hint`.
+    /// Accessibility id prefix: `<id>.open`, `<id>.readout`, `<id>.hint`, `<id>.minus5`, `<id>.minus1`, `<id>.now`, `<id>.plus1`, `<id>.plus5`.
     var id: String = "time"
-    /// One row (−5 −1 the time +1 +5) under a small label line with Now: for the short cards (Stirring, Asleep, Awake, Back asleep).
-    var compact = false
+    /// The card's colour, for Now's stroke: lavender for sleep, mint for feeds.
+    var accent: Color = Theme.lavender
 
     @State private var limitAt: Date?
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -114,6 +123,9 @@ struct TimeSelector: View {
         }
     }
 
+    /// From the accessibility sizes the time sits under its label (beside it, it would be cut).
+    static func stacksTime(_ size: DynamicTypeSize) -> Bool { Theme.stacksRows(size) }
+
     /// What VoiceOver says for a nudge button.
     static func spokenStep(_ minutes: Int) -> String {
         let n = abs(minutes)
@@ -125,45 +137,11 @@ struct TimeSelector: View {
     }
 
     var body: some View {
-        // Redrawn every 30 s, so the hint and the + buttons follow the clock in a sheet that stays open.
+        // Redrawn every 30 s, so the line and the + buttons follow the clock in a sheet that stays open.
         TimelineView(.periodic(from: .now, by: 30)) { _ in
             let s = selection(at: now())
-            if compact { compactBody(s) } else {
-            VStack(spacing: 10) {
-                Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                            Spacer(minLength: 4)
-                            Text(s.hint).font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
-                                .oneLine().minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
-                        }
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            if let day = s.dayLabel { Text(day).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.sun) }
-                            Text(s.readout).font(Theme.display(34, weight: .semibold)).foregroundStyle(Theme.text)
-                                .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.line))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
-                .accessibilityHint("Opens a wheel to pick a time. Swipe up or down to change it by a minute.")
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment: _ = nudge(1)
-                    case .decrement: _ = nudge(-1)
-                    @unknown default: break
-                    }
-                }
-                .accessibilityIdentifier("\(id).open")
-
+            VStack(alignment: .leading, spacing: 12) {
+                readout(s)
                 // from the accessibility sizes up, Now gets its own row: five buttons in one row broke it to "No / w"
                 if Theme.stacksRows(typeSize) {
                     HStack(spacing: 8) {
@@ -183,73 +161,52 @@ struct TimeSelector: View {
                     }.glassGroup(8)
                 }
             }
+        }
+        // a popover on the iPhone too: the card stays in view under it
+        .popover(isPresented: $wheelOpen, arrowEdge: .top) { wheel.presentationCompactAdaptation(.popover) }
+    }
+
+    /// The label and the line on the left, the large time on the right (it opens the wheel).
+    @ViewBuilder private func readout(_ s: TimeSelection) -> some View {
+        let labels = VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(Theme.ui(17, weight: .medium)).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            Text(s.hint).font(Theme.ui(15)).foregroundStyle(s.hintWarns ? Theme.sun : Theme.sheetDim)
+                .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("\(id).hint")
+        }
+        if Self.stacksTime(typeSize) {
+            VStack(alignment: .leading, spacing: 4) { labels; timeButton(s) }.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .center, spacing: 8) { labels.layoutPriority(1); Spacer(minLength: 8); timeButton(s) }
+        }
+    }
+
+    private func timeButton(_ s: TimeSelection) -> some View {
+        Button { wheelValue = min(date, now()); wheelOpen = true } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let day = s.dayLabel { Text(day).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.sun) }
+                Text(s.readout).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
+                    .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
+                Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.sheetDim)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
+        .accessibilityHint("Opens a wheel to pick a time. Swipe up or down to change it by a minute.")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: _ = nudge(1)
+            case .decrement: _ = nudge(-1)
+            @unknown default: break
             }
         }
-        .sheet(isPresented: $wheelOpen) { wheelSheet }
+        .accessibilityIdentifier("\(id).open")
     }
 
     private func nowButton(_ s: TimeSelection) -> some View {
         Button { var x = selection(at: now()); x.setNow(); apply(x) } label: { Text("Now").lineLimit(1).frame(maxWidth: .infinity) }
-            .buttonStyle(NudgeStyle(highlight: !s.canAdd)).accessibilityIdentifier("\(id).now")
-    }
-
-    /// The compact layout: "Fell asleep · 5 min ago   Now" over [−5][−1][ 2:05 AM ][+1][+5]; the time opens the wheel. From the accessibility
-    /// sizes up, the time has its own row over [−5][−1][+1][+5]: squeezed between them it broke to "2:10 / PM".
-    @ViewBuilder private func compactBody(_ s: TimeSelection) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(label).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
-                Text("· \(s.hint)").font(Theme.ui(14)).foregroundStyle(s.limitHit ? Theme.sun : Theme.textDim)
-                    .oneLine().minimumScaleFactor(0.8).accessibilityIdentifier("\(id).hint")
-                Spacer(minLength: 4)
-                if s.canAdd {
-                    Button("Now") { var x = selection(at: now()); x.setNow(); apply(x) }
-                        .font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("\(id).now")
-                }
-            }
-            if Theme.stacksRows(typeSize) {
-                compactReadout(s)
-                HStack(spacing: 6) {
-                    NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }
-                    NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }
-                    NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }
-                    NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }
-                }.glassGroup(6)
-            } else {
-            HStack(spacing: 6) {
-                NudgeButton(title: "−5", spoken: Self.spokenStep(-5), enabled: s.canSubtract, id: "\(id).minus5") { nudge(-5) }.frame(width: 52)
-                NudgeButton(title: "−1", spoken: Self.spokenStep(-1), enabled: s.canSubtract, id: "\(id).minus1") { nudge(-1) }.frame(width: 52)
-                compactReadout(s)
-                NudgeButton(title: "+1", spoken: Self.spokenStep(1), enabled: s.canAdd, id: "\(id).plus1") { nudge(1) }.frame(width: 52)
-                NudgeButton(title: "+5", spoken: Self.spokenStep(5), enabled: s.canAdd, id: "\(id).plus5") { nudge(5) }.frame(width: 52)
-            }.glassGroup(6)
-            }
-        }
-    }
-
-    /// The time between the nudges (or on its own row): it opens the wheel, and never wraps.
-    private func compactReadout(_ s: TimeSelection) -> some View {
-                Button { wheelValue = min(date, now()); wheelOpen = true } label: {
-                    HStack(spacing: 4) {
-                        if let day = s.dayLabel { Text(day).font(Theme.ui(13, weight: .medium)).foregroundStyle(Theme.sun) }
-                        Text(s.readout).font(Theme.display(22, weight: .semibold)).foregroundStyle(Theme.text)
-                            .lineLimit(1).minimumScaleFactor(0.6).accessibilityIdentifier("\(id).readout")
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(label) \(s.dayLabel.map { $0 + " " } ?? "")\(s.readout), \(s.hint)")
-                .accessibilityHint("Opens a wheel to pick a time. Swipe up or down to change it by a minute.")
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment: _ = nudge(1)
-                    case .decrement: _ = nudge(-1)
-                    @unknown default: break
-                    }
-                }
-                .accessibilityIdentifier("\(id).open")
+            .buttonStyle(NudgeStyle(highlight: s.isNow, accent: accent)).accessibilityIdentifier("\(id).now")
+            .accessibilityValue(s.isNow ? "Selected" : "")
     }
 
     /// One step. False when nothing moved, which stops a held button.
@@ -257,38 +214,55 @@ struct TimeSelector: View {
     private func nudge(_ minutes: Int) -> Bool { var x = selection(at: now()); let moved = x.nudge(minutes); apply(x); return moved }
     private func apply(_ x: TimeSelection) { date = x.value; limitAt = x.limitHit ? now() : nil }
 
-    private var wheelSheet: some View {
-        let range = selection(at: now()).wheelRange
-        return NavigationStack {
-            VStack(spacing: 8) {
-                DatePicker("", selection: $wheelValue, in: range, displayedComponents: [.date, .hourAndMinute])
-                    .datePickerStyle(.wheel).labelsHidden().accessibilityIdentifier("\(id).wheel")
-                Text("Up to now, \(TimeSelection(value: now(), now: now()).readout).").font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+    private var wheel: some View {
+        let s = selection(at: now())
+        return VStack(spacing: 6) {
+            HStack {
+                Text(label).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                Button("Done") { var x = selection(at: now()); x.pick(wheelValue); apply(x); wheelOpen = false }
+                    .font(Theme.ui(16, weight: .semibold)).foregroundStyle(accent).accessibilityIdentifier("\(id).wheelDone")
             }
-            .padding(.horizontal)
-            .navigationTitle(label).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { wheelOpen = false } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { var x = selection(at: now()); x.pick(wheelValue); apply(x); wheelOpen = false }.accessibilityIdentifier("\(id).wheelDone")
-                }
-            }
+            DatePicker("", selection: $wheelValue, in: s.wheelRange, displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.wheel).labelsHidden().accessibilityIdentifier("\(id).wheel")
+            Text(s.wheelNote).font(Theme.ui(13)).foregroundStyle(Theme.sheetDim)
         }
-        .presentationDetents([.height(360)])
+        .padding(16).frame(width: 340)
         .preferredColorScheme(.dark)
     }
 }
 
+/// A nudge or Now: a capsule of the shared light glass; the picked one (Now at now) has the card's colour as a 1.5 pt stroke; off at 32%.
 struct NudgeStyle: ButtonStyle {
     var highlight = false
+    var accent: Color = Theme.lavender
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(Theme.ui(18, weight: .semibold))
-            .foregroundStyle(enabled ? Theme.text : Theme.textDim.opacity(0.4))
-            .frame(minHeight: 48)
-            .glassButton(highlight ? .selected(Theme.lavender) : .plain, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        Group {
+            if enabled {
+                configuration.label.font(Theme.ui(18, weight: .semibold)).foregroundStyle(Theme.text).frame(minHeight: 48)
+                    .glassButton(highlight ? .selected(accent) : .plain, in: Capsule())
+            } else {
+                configuration.label.font(Theme.ui(18, weight: .semibold)).modifier(NudgeLook(enabled: false))
+            }
+        }
+        .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// A nudge's look: the shared light glass when on; off (+1 and +5 at now) a faint flat capsule with the label at 32%. Liquid Glass is drawn in
+/// its own layer, so an opacity around it does not dim it: the label's colour and the fill carry the dimming.
+struct NudgeLook: ViewModifier {
+    let enabled: Bool
+    static let offOpacity = 0.32
+    func body(content: Content) -> some View {
+        if enabled {
+            content.foregroundStyle(Theme.text).frame(minHeight: 48).glassButton(.plain, in: Capsule())
+        } else {
+            content.foregroundStyle(Theme.text.opacity(Self.offOpacity)).frame(minHeight: 48)
+                .background(Capsule().fill(.white.opacity(0.03)))
+                .overlay(Capsule().stroke(.white.opacity(0.06), lineWidth: 0.6))
+        }
     }
 }
 
@@ -339,11 +313,8 @@ struct NudgeButton: View {
     var body: some View {
         Text(title).frame(maxWidth: .infinity)
             .font(Theme.ui(18, weight: .semibold))
-            .foregroundStyle(enabled ? Theme.text : Theme.textDim.opacity(0.4))
-            .frame(minHeight: 48)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line))
-            .contentShape(Rectangle())
+            .modifier(NudgeLook(enabled: enabled))
+            .contentShape(Capsule())
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($pressing) { _, state, _ in state = true }

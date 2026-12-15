@@ -27,6 +27,8 @@ struct LogSheet: View {
             if route == .feed {
                 // Feeding is the shared card (as Asleep, Awake and Stirring): no navigation bar
                 FeedEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil, prefill: prefill)
+            } else if route == .sleep {
+                SleepEntry(store: store, close: { dismiss() }, at: at, back: startRoute == .tiles ? { route = .tiles } : nil)
             } else if route == .tiles {
                 menu
             } else {
@@ -46,7 +48,7 @@ struct LogSheet: View {
                 switch route {
                 case .tiles: EmptyView()   // the panel is its own sheet (`menu`)
                 case .feed: EmptyView()
-                case .sleep: SleepEntry(store: store, close: { dismiss() }, at: at)
+                case .sleep: EmptyView()   // the shared card (`body`)
                 case .diaper: DiaperEntry(store: store, close: { dismiss() }, at: at)
                 }
             }
@@ -113,13 +115,14 @@ struct SegmentRow: View {
     let options: [(id: String, title: String)]
     @Binding var selection: String
     var idPrefix: String
+    /// The card's colour for the picked one: lavender for sleep, mint for feeds.
+    var accent: Color = Theme.lavender
     var body: some View {
         HStack(spacing: 8) {
             ForEach(options, id: \.id) { o in
                 Button { selection = o.id } label: {
                     Text(o.title).font(Theme.ui(16, weight: .medium)).frame(maxWidth: .infinity, minHeight: 48)
-                        .glassButton(selection == o.id ? .selected(Theme.lavender) : .plain,
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .glassButton(selection == o.id ? .selected(accent) : .plain, in: Capsule())
                         .foregroundStyle(Theme.text)
                 }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(o.id)")
             }
@@ -208,7 +211,7 @@ struct FeedEntry: View {
     /// (the running feed). The ids are the ones each had before.
     private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
         if kind == .bottle {
-            return ("Log feed", Theme.lavender, "bottle.save", true, {
+            return ("Log bottle · \(ml) ml", Theme.mint, "bottle.save", true, {
                 // a prediction's bottle: offered and taken both, unless it was not finished
                 let e = store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : (prefill == nil ? nil : ml), at: min(start, store.now), note: note)
                 logged(e)
@@ -219,7 +222,7 @@ struct FeedEntry: View {
             return ("Done", Theme.sand, "feed.done", true, { store.finishFeed(at: endedEarlier ? ended : nil); close() })
         }
         if past {
-            return ("Log feed", Theme.lavender, "pastSave", end > start, {
+            return ("Log feed", Theme.mint, "pastSave", end > start, {
                 let sides: [JSONValue] = pastSide == "both" ? ["left", "right"] : [.string(pastSide)]
                 store.prefs.feedKind = .breast
                 var p: [String: JSONValue] = ["sides": .array(sides)]
@@ -229,7 +232,7 @@ struct FeedEntry: View {
             })
         }
         let side = prefill?.side ?? store.suggestedSide ?? "left"
-        return ("Start \(side)", Theme.lavender, "feed.start", true, { logged(store.startFeed(side: side, at: min(start, store.now), note: note)) })
+        return ("Start \(side)", Theme.mint, "feed.start", true, { logged(store.startFeed(side: side, at: min(start, store.now), note: note)) })
     }
 
     // MARK: Breast
@@ -238,18 +241,23 @@ struct FeedEntry: View {
         if let f = store.feed {
             RunningFeed(store: store, feed: f, endedEarlier: $endedEarlier, ended: $ended)
         } else if past {
-            VStack(spacing: 14) {
-                TimeSelector(label: "Started", date: $start, now: { store.now }, id: "pastStart")
-                TimeSelector(label: "Ended", date: $end, now: { store.now }, earliest: start, id: "pastEnd")
-                SegmentRow(options: [("left", "Left"), ("right", "Right"), ("both", "Both")], selection: $pastSide, idPrefix: "pastSide")
-                NoteField(text: $note)
-                Button("Timer instead") { past = false }.font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.timerMode")
+            VStack(spacing: 18) {
+                GlassSection {
+                    TimeSelector(label: "Started", date: $start, now: { store.now }, id: "pastStart", accent: Theme.mint)
+                    SectionDivider()
+                    TimeSelector(label: "Ended", date: $end, now: { store.now }, earliest: start, id: "pastEnd", accent: Theme.mint)
+                }
+                GlassSection(title: "Side") {
+                    SegmentRow(options: [("left", "Left"), ("right", "Right"), ("both", "Both")], selection: $pastSide, idPrefix: "pastSide", accent: Theme.mint)
+                }
+                GlassSection(title: "Note", bare: true) { NoteField(text: $note, glass: true) }
+                Button("Timer instead") { past = false }.font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).accessibilityIdentifier("feed.timerMode")
             }
         } else {
-            VStack(spacing: 14) {
-                TimeSelector(label: "Started", date: $start, now: { store.now }, id: "start")
-                NoteField(text: $note)
-                Text("Tap a side to start the timer").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
+            VStack(spacing: 18) {
+                GlassSection { TimeSelector(label: "Started", date: $start, now: { store.now }, id: "start", accent: Theme.mint) }
+                GlassSection(title: "Note", bare: true) { NoteField(text: $note, glass: true) }
+                Text("Tap a side to start the timer").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
                 HStack(spacing: 12) {
                     sideButton("left"); sideButton("right")
                 }
@@ -272,41 +280,47 @@ struct FeedEntry: View {
     // MARK: Bottle
 
     @ViewBuilder private var bottle: some View {
-        VStack(spacing: 14) {
-            amountBlock(title: unfinished ? LogText.drank(store.ref) : "Amount", value: $ml, idPrefix: "ml")
+        VStack(spacing: 18) {
+          GlassSection(title: unfinished ? LogText.drank(store.ref) : "Amount") {
+            amountBlock(title: nil, value: $ml, idPrefix: "ml")
             HStack(spacing: 8) {
                 ForEach(BottleAmount.presets, id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
                         Text("\(p)").frame(maxWidth: .infinity, minHeight: 48)
-                            .glassButton(ml == p ? .selected(Theme.lavender) : .plain,
-                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .glassButton(ml == p ? .selected(Theme.mint) : .plain, in: Capsule())
                             .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
             }.glassGroup(8)
-            SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk")
-            TimeSelector(label: "When", date: $start, now: { store.now }, id: "when")
-            Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
+            SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk", accent: Theme.mint)
+          }
+          GlassSection {
+            TimeSelector(label: "When", date: $start, now: { store.now }, id: "when", accent: Theme.mint)
+            SectionDivider()
+            Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.mint).font(Theme.ui(17)).foregroundStyle(Theme.text)
+                .accessibilityIdentifier("didntFinish")
                 .onChange(of: unfinished) { _, on in if on { offered = max(offered, ml) } }
             if unfinished { amountBlock(title: "Offered", value: $offered, idPrefix: "offered") }
-            NoteField(text: $note)
+          }
+          GlassSection(title: "Note", bare: true) { NoteField(text: $note, glass: true) }
         }
     }
 
-    private func amountBlock(title: String, value: Binding<Int>, idPrefix: String) -> some View {
+    private func amountBlock(title: String?, value: Binding<Int>, idPrefix: String) -> some View {
         MlStepper(title: title, text: "\(value.wrappedValue) ml", idPrefix: idPrefix) { value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: $0) }
     }
 }
 
 /// The bottle's amount: a large readout between − and + buttons that step by 5 ml. The Log sheet and the editor share it.
 struct MlStepper: View {
-    let title: String
+    /// nil under a section heading that already says it
+    let title: String?
     let text: String
     let idPrefix: String
     var step: (Int) -> Void
     var body: some View {
         VStack(spacing: 8) {
-            Text(title).font(Theme.ui(14)).foregroundStyle(Theme.textDim)
+            if let title { Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim) }
             HStack(spacing: 16) {
                 button("minus", -1)
                 Text(text).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
@@ -337,18 +351,18 @@ struct RunningFeed: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let f = store.feed ?? feed
             VStack(spacing: 18) {
-                Text("Started \(TimeSelection(value: f.startedAt, now: store.now).readout)").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
+                Text("Started \(TimeSelection(value: f.startedAt, now: store.now).readout)").font(Theme.ui(15)).foregroundStyle(Theme.sheetDim)
                 Text(Fmt.timer(f.activeElapsed(now: store.now))).font(Theme.display(64, weight: .semibold).monospacedDigit()).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("feed.timer")
                 if f.isPaused { Text("Paused").font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.sun).accessibilityIdentifier("feed.paused") }
                 HStack(spacing: 12) { sideButton("left", f); sideButton("right", f) }
                 Text(f.isPaused ? "Tap the side to go on, or the other side to switch" : "Tap the other side to switch, this side to pause")
-                    .font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .font(Theme.ui(13)).foregroundStyle(Theme.sheetDim).multilineTextAlignment(.center)
                 if endedEarlier {
                     TimeSelector(label: "It ended", date: $ended, now: { store.now }, earliest: f.startedAt, id: "ended")
                 } else {
                     Button("It ended earlier") { ended = store.now; endedEarlier = true }
-                        .font(Theme.ui(15)).foregroundStyle(Theme.textDim).accessibilityIdentifier("feed.endedEarlier")
+                        .font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).accessibilityIdentifier("feed.endedEarlier")
                 }
             }
         }
@@ -364,7 +378,7 @@ struct RunningFeed: View {
             VStack(spacing: 2) {
                 Text(side.capitalized)
                 if current { Text(f.isPaused ? "paused" : "feeding").font(Theme.ui(12, weight: .semibold)) }
-                else if secs >= 60 || f.sides.contains(side) { Text("\(Fmt.duration(secs))").font(Theme.ui(12)).foregroundStyle(Theme.textDim) }
+                else if secs >= 60 || f.sides.contains(side) { Text("\(Fmt.duration(secs))").font(Theme.ui(12)).foregroundStyle(Theme.sheetDim) }
             }
         }
         .buttonStyle(BigButtonStyle(filled: current && !f.isPaused)).accessibilityIdentifier("side.\(side)")
@@ -390,17 +404,20 @@ struct LocationChips: View {
     }
 }
 
-/// A sleep from the + sheet: start, and an end or "still asleep", a place, and a check against the sleeps already logged.
+/// A sleep from the + sheet, as the shared card: when it began, and when it ended or "still asleep", in one glass section; where; a
+/// check against the sleeps already logged; Log sleep pinned at the bottom (with its length once it has an end).
 struct SleepEntry: View {
     @Bindable var store: AppStore
     let close: () -> Void
+    /// Opened from the + Log menu: the card's round Back goes to it.
+    let back: (() -> Void)?
     @State private var start: Date
     @State private var end: Date
     @State private var still = true
     @State private var location: String
 
-    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil) {
-        self.store = store; self.close = close
+    init(store: AppStore, close: @escaping () -> Void, at: Date? = nil, back: (() -> Void)? = nil) {
+        self.store = store; self.close = close; self.back = back
         // on an earlier day the sleep is over: an hour from that time, unless it is still going now
         let begin = min(at ?? store.now, store.now)
         let earlier = begin < store.now.addingTimeInterval(-60)
@@ -410,13 +427,32 @@ struct SleepEntry: View {
 
     private var overlap: SleepOverlap.Found? { SleepOverlap.find(start: start, end: still ? nil : end, among: store.events) }
 
+    /// "Log sleep", or "Log sleep · 1 h 34 min" once it has an end a minute or more after the start.
+    static func actionTitle(start: Date, end: Date?) -> String {
+        guard let end, end.timeIntervalSince(start) >= 60 else { return "Log sleep" }
+        return "Log sleep · \(Fmt.duration(end.timeIntervalSince(start)))"
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                TimeSelector(label: "Fell asleep", date: $start, now: { store.now }, id: "start")
-                Toggle("Still asleep", isOn: $still).tint(Theme.lavender).accessibilityIdentifier("stillAsleep")
-                if !still { TimeSelector(label: "Woke up", date: $end, now: { store.now }, earliest: start, id: "end") }
-                LocationChips(location: $location)
+        ActionCard(kind: "sleep", eyebrow: ActionCard<EmptyView>.eyebrow("Sleep", start, calendar: store.calendar), title: "Sleep",
+                   actionTitle: Self.actionTitle(start: start, end: still ? nil : end), actionTint: Theme.lavender, actionID: "sleep.save",
+                   actionEnabled: overlap == nil && (still || end >= start), back: back,
+                   onAction: {
+                       store.logSleep(start: min(start, store.now), end: still ? nil : min(end, store.now), location: location)
+                       close()
+                   }) {
+            VStack(spacing: 18) {
+                GlassSection {
+                    TimeSelector(label: "Fell asleep", date: $start, now: { store.now }, id: "start")
+                    SectionDivider()
+                    Toggle("Still asleep", isOn: $still).tint(Theme.lavender).font(Theme.ui(17)).foregroundStyle(Theme.text)
+                        .accessibilityIdentifier("stillAsleep")
+                    if !still {
+                        SectionDivider()
+                        TimeSelector(label: "Woke up", date: $end, now: { store.now }, earliest: start, id: "end")
+                    }
+                }
+                GlassSection(title: "Where") { LocationChips(location: $location) }
                 if let o = overlap {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("This overlaps a sleep you already logged (\(TimeSelection(value: o.event.start, now: store.now).readout)\(o.event.end.map { " to " + TimeSelection(value: $0, now: store.now).readout } ?? ", still asleep")).")
@@ -428,14 +464,9 @@ struct SleepEntry: View {
                         } else if let e = o.fixedEnd {
                             Button("End when it started") { still = false; end = e }.font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender).accessibilityIdentifier("overlapFix")
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("overlapWarning")
-                }
-                BigAction(title: "Save", id: "sleep.save", enabled: overlap == nil && (still || end >= start)) {
-                    store.logSleep(start: min(start, store.now), end: still ? nil : min(end, store.now), location: location)
-                    Haptics.ok(); close()
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).accessibilityIdentifier("overlapWarning")
                 }
             }
-            .padding(20)
         }
     }
 }
@@ -489,7 +520,7 @@ struct AsleepConfirmSheet: View {
                        else { refused = store.home.openSleep != nil ? LogText.alreadyAsleep(store.ref) : "That time is inside a sleep you already logged." }
                    }) {
             VStack(alignment: .leading, spacing: 16) {
-                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start", compact: true)
+                TimeSelector(label: "Fell asleep", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
                 LocationChips(location: $confirm.location)
                 if let refused { Text(refused).font(Theme.ui(14)).foregroundStyle(Theme.sand).accessibilityIdentifier("confirm.refused") }
             }
@@ -516,7 +547,7 @@ struct AwakeConfirmSheet: View {
                        if kind == .upForTheDay { store.upForTheDay(at: confirm.start) } else { store.confirm(confirm) }
                        dismiss()
                    }) {
-            TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start", compact: true)
+            TimeSelector(label: "Woke up", date: $confirm.start, now: { store.now }, earliest: confirm.earliest, id: "start")
         }
     }
 }

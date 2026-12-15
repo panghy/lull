@@ -154,19 +154,14 @@ final class LargeTextAuditUITests: XCTestCase {
         assertOneLine(app.staticTexts["start.readout"], "Feeding: the time")
         app.terminate()
         app = launch()
+        // the cards use the one picker (option B) now: the large time, never wrapped ("2:10 / PM")
         el(app, "btn.asleep").tap()
-        assertCompactTimeOneLine(app, "Asleep")
+        XCTAssertTrue(app.staticTexts["start.readout"].waitForExistence(timeout: 8))
+        assertOneLine(app.staticTexts["start.readout"], "Asleep: the time")
         el(app, "confirm.asleep").tap()
         XCTAssertTrue(el(app, "btn.stirring").waitForExistence(timeout: 8)); el(app, "btn.stirring").tap()
-        assertCompactTimeOneLine(app, "Stirring")
-    }
-
-    /// A card's time (a button that opens the wheel) is no taller than a nudge button beside it: "2:10 / PM" made it twice as tall.
-    @MainActor func assertCompactTimeOneLine(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
-        let time = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '.open'")).firstMatch
-        let nudge = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH '.minus5'")).firstMatch
-        XCTAssertTrue(time.waitForExistence(timeout: 8) && nudge.exists, "\(what): the time row not found", file: file, line: line)
-        XCTAssertLessThanOrEqual(time.frame.height, nudge.frame.height * 1.3, "\(what): the time on one line: \(time.frame) vs \(nudge.frame)", file: file, line: line)
+        XCTAssertTrue(app.staticTexts["start.readout"].waitForExistence(timeout: 8))
+        assertOneLine(app.staticTexts["start.readout"], "Stirring: the time")
     }
 
     /// Ask: the state pill is whole (under the chip when it does not fit beside it), on the screen, and clear of the chip.
@@ -322,6 +317,64 @@ final class GlassContrastUITests: XCTestCase {
         return app
     }
 
+    /// Any element's text on what is behind it (a label, a title), as `check` does for buttons.
+    @MainActor func checkText(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, _ what: String) {
+        sleep(2)
+        let shot = XCUIScreen.main.screenshot()
+        for id in ids {
+            let e = app.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(e.exists, "\(what): \(id)")
+            let c = contrast(shot, e.frame, inset: 0)
+            print("CONTRAST \(what) \(id) \(String(format: "%.2f", c))")
+            XCTAssertGreaterThanOrEqual(c, minimum, "\(what): \(id) on the glass sheet")
+        }
+    }
+
+    /// The Liquid Glass log sheets keep their text AA (4.5:1) over the sky: by day with the sun behind the top of a full-height bottle
+    /// sheet, and at night; the main text, the secondary lines and the pinned action.
+    @MainActor func testTheGlassLogSheetsTextIsReadable() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        for (extra, when) in [([String: String](), "day"), (["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"], "night")] {
+            var app = launch(extra)
+            app.buttons["logButton"].tap(); app.buttons["tile.feed"].tap()
+            XCTAssertTrue(app.segmentedControls["feedKind"].waitForExistence(timeout: 8))
+            app.segmentedControls["feedKind"].buttons["Bottle"].tap()
+            checkText(app, ["card.title", "card.eyebrow", "when.readout", "when.hint", "ml.value"], "bottle, \(when)")
+            check(app, ["bottle.save", "ml.120"], "bottle, \(when)")
+            app.terminate()
+            app = launch(extra)
+            app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
+            XCTAssertTrue(app.buttons["sleep.save"].waitForExistence(timeout: 8))
+            checkText(app, ["card.title", "card.eyebrow", "start.readout", "start.hint"], "sleep, \(when)")
+            // the night mock's sleep is still open, so a new one overlaps and Log sleep is off (disabled controls are exempt): by day only
+            check(app, when == "day" ? ["sleep.save", "start.minus5"] : ["start.minus5"], "sleep, \(when)")
+            app.terminate()
+        }
+    }
+
+    /// At now +1 and +5 are off and look it: their labels are at 32% (Liquid Glass ignores an opacity around it, so they once stayed at full
+    /// strength), while −1 stays readable.
+    @MainActor func testAtNowPlusOneAndPlusFiveAreVisiblyDimmed() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch()
+        app.buttons["btn.asleep"].tap()
+        XCTAssertTrue(app.buttons["start.plus1"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["start.plus1"].isEnabled); XCTAssertFalse(app.buttons["start.plus5"].isEnabled)
+        sleep(2)
+        let shot = XCUIScreen.main.screenshot()
+        for id in ["start.plus1", "start.plus5", "start.minus1"] {
+            print("CONTRAST at now \(id) \(String(format: "%.2f", contrast(shot, app.buttons[id].frame, inset: 6)))")
+        }
+        // the label at 32%: under 3:1 (it reads as off) and at least four times fainter than −1, which stays at 4.5:1 and up
+        let on = contrast(shot, app.buttons["start.minus1"].frame, inset: 6)
+        XCTAssertGreaterThanOrEqual(on, 4.5, "−1 readable")
+        for id in ["start.plus1", "start.plus5"] {
+            let off = contrast(shot, app.buttons[id].frame, inset: 6)
+            XCTAssertLessThan(off, 3, "\(id) dimmed")
+            XCTAssertLessThan(off * 4, on, "\(id) clearly fainter than −1")
+        }
+    }
+
     @MainActor func testTheGlassButtonLabelsAreReadable() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         var app = launch()
@@ -357,5 +410,31 @@ extension LargeTextAuditShots {
                 app.terminate()
             }
         }
+    }
+
+    /// The Liquid Glass log sheets with the option B time picker: the Asleep card, the + menu's sleep entry, the breast and bottle forms
+    /// (day and night), and the sleep entry at AX2. LULL_SHOT_DIR as above.
+    @MainActor func testLogGlassShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tag = env["LULL_SHOT_TAG"] ?? "glass"
+        func shot(_ name: String) {
+            sleep(2)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png"))
+        }
+        let l = "UICTContentSizeCategoryL"
+        let night = ["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"]
+        var app = launch([:], category: l); tap(app, "btn.asleep"); XCTAssertTrue(el(app, "confirm.asleep").waitForExistence(timeout: 8)); shot("1-asleep-card"); app.terminate()
+        for (extra, when) in [([String: String](), "day"), (night, "night")] {
+            app = launch(extra, category: l); tap(app, "logButton"); tap(app, "tile.sleep")
+            XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8)); for _ in 0..<6 { tap(app, "start.minus5") }; app.switches["stillAsleep"].switches.firstMatch.tap(); shot("2-sleep-\(when)"); app.terminate()
+            app = launch(extra, category: l); tap(app, "logButton"); tap(app, "tile.feed")
+            XCTAssertTrue(el(app, "feedKind").waitForExistence(timeout: 8))
+            app.segmentedControls["feedKind"].buttons["Breast"].tap(); shot("3-breast-\(when)")
+            app.segmentedControls["feedKind"].buttons["Bottle"].tap(); shot("4-bottle-\(when)"); app.terminate()
+        }
+        app = launch([:], category: Self.ax2); tap(app, "logButton"); tap(app, "tile.sleep")
+        XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8)); shot("5-sleep-ax2"); app.terminate()
     }
 }

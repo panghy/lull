@@ -44,7 +44,7 @@ final class LogPanelUITests: XCTestCase {
         XCTAssertGreaterThan(f[0].minY, window.height * (rows ? 0.5 : 0.6), "a compact sheet at the bottom")
         // a tile opens its entry, Back returns to the tiles
         app.buttons["tile.sleep"].tap()
-        let back = app.buttons["logBack"]
+        let back = app.buttons["card.back"]   // the Sleep entry is the shared card: its round Back
         XCTAssertTrue(back.waitForExistence(timeout: 5)); back.tap()
         XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 5), "back on the tiles")
     }

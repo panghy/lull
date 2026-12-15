@@ -64,7 +64,7 @@ struct BackAsleepSheet: View {
                    hint: lastStir.map { "Not before the last stir, \(Fmt.zoneClock($0, calendar: store.calendar).text)" },
                    actionTitle: "Back asleep · \(time)", actionID: "settled.log",
                    onAction: { store.logSettled(at: at); dismiss() }) {
-            TimeSelector(label: "Fell back asleep", date: $at, now: { store.now }, earliest: lastStir, id: "start", compact: true)
+            TimeSelector(label: "Fell back asleep", date: $at, now: { store.now }, earliest: lastStir, id: "start")
         }
     }
 }
@@ -87,7 +87,7 @@ struct UpForTheDaySheet: View {
                    title: UpText.title(store.ref), hint: UpText.hint,
                    actionTitle: "Up for the day", actionTint: Theme.sun, actionID: "dayStart.log",
                    onAction: { store.upForTheDay(at: at); dismiss() }) {
-            TimeSelector(label: "Up at", date: $at, now: { store.now }, earliest: since, id: "start", compact: true)
+            TimeSelector(label: "Up at", date: $at, now: { store.now }, earliest: since, id: "start")
         }
     }
 }

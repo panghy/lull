@@ -30,6 +30,7 @@ struct ActionCard<Content: View>: View {
     let onAction: () -> Void
     @ViewBuilder let content: () -> Content
 
+    @Environment(\.fixedSheetSize) private var fixedSheetSize
     @State private var headerHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var actionHeight: CGFloat = 0
@@ -51,13 +52,15 @@ struct ActionCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 if let back {
+                    // a round glass Back at the top left, beside the grabber
                     Button(action: back) {
-                        Label("Log", systemImage: "chevron.left").font(Theme.ui(15, weight: .semibold)).frame(minHeight: 44, alignment: .leading)
+                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                            .frame(width: 44, height: 44).glassButton(.plain, in: Circle())
                     }
-                    .foregroundStyle(Theme.lavender).accessibilityLabel("Back to the Log menu").accessibilityIdentifier("card.back")
+                    .buttonStyle(.plain).accessibilityLabel("Back to the Log menu").accessibilityIdentifier("card.back")
                 }
                 if !eyebrow.isEmpty {
-                    Text(eyebrow).font(Theme.ui(13, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.textDim)
+                    Text(eyebrow).font(Theme.ui(13, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.sheetDim)
                         .accessibilityIdentifier("card.eyebrow")
                 }
                 HStack(spacing: 12) {
@@ -69,7 +72,7 @@ struct ActionCard<Content: View>: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader).accessibilityIdentifier(titleID)
                 }
-                if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true) }
+                if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).fixedSize(horizontal: false, vertical: true) }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             if scrolls {
@@ -79,6 +82,8 @@ struct ActionCard<Content: View>: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
+                // the content scrolls under the pinned action through a soft fade
+                .mask(VStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14) })
                 .padding(.bottom, 2)
             } else {
                 content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
@@ -95,10 +100,13 @@ struct ActionCard<Content: View>: View {
         .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
         .frame(width: width)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
-        .background(Backdrop())
+        // a sheet: Liquid Glass over Home (the sky blurred, the state's tint); a popover on the iPad keeps the sky (its own backing)
+        .background { if !scrolls { Backdrop() } }
+        .presentationBackground { TintedGlass() }
         .presentationDragIndicator(.visible)
-        // as tall as the content once it is measured (a medium sheet until then); taller content scrolls inside, up to the full height
-        .presentationDetents(measured ? [.height(fittedHeight)] : [.medium])
+        // as tall as the content once it is measured (a medium sheet until then); taller content scrolls inside, up to the full height.
+        // A sheet of a fixed size (the log sheets on the iPad) keeps its size.
+        .presentationDetents(fixedSheetSize ? [.large] : (measured ? [.height(fittedHeight)] : [.medium]))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card.\(kind)")
     }

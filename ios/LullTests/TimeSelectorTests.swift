@@ -243,4 +243,31 @@ import SwiftData
         XCTAssertEqual(a, 0, "only one hold at a time")
         XCTAssertGreaterThan(b, 0)
     }
+
+    // MARK: Option B (one layout everywhere)
+
+    func testNowIsPickedOnlyWhenTheTimeIsNow() {
+        XCTAssertTrue(sel(now).isNow, "Now gets the accent stroke")
+        XCTAssertTrue(sel(now.addingTimeInterval(-20)).isNow, "to the minute")
+        XCTAssertFalse(sel(t(14, 49)).isNow)
+    }
+
+    func testTheWheelSaysItStopsAtNow() {
+        XCTAssertEqual(sel(t(14, 38)).wheelNote, "Only up to now (2:50 PM)")
+    }
+
+    func testTheLineIsYellowAtTheCapAndOnAnEarlierDay() {
+        var s = sel(now); s.nudge(1)
+        XCTAssertTrue(s.hintWarns, "now · can't be later")
+        XCTAssertEqual(s.hint, "now · can't be later")
+        XCTAssertFalse(s.canAdd, "+1 and +5 dimmed")
+        XCTAssertTrue(sel(t(23, 40, day: 10)).hintWarns, "Yesterday")
+        XCTAssertFalse(sel(t(14, 38)).hintWarns)
+    }
+
+    func testTheTimeDropsUnderItsLabelAtTheAccessibilitySizes() {
+        XCTAssertFalse(TimeSelector.stacksTime(.large))
+        XCTAssertFalse(TimeSelector.stacksTime(.xxxLarge))
+        XCTAssertTrue(TimeSelector.stacksTime(.accessibility1))
+    }
 }
