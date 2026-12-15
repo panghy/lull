@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → Account: "Your name", which "Logged by …" shows to the rest of the family. Saved when the keyboard's Done is tapped,
+/// Settings → Account: "Your name", shown to the rest of the family next to what you log. Saved when the keyboard's Done is tapped,
 /// through the family model (the one owner of `PATCH /api/account`, which the join's name step uses too).
 struct YourNameRow: View {
     @Bindable var family: FamilyModel
@@ -26,7 +26,6 @@ struct YourNameRow: View {
                 if saved { Image(systemName: "checkmark").foregroundStyle(Theme.accent).accessibilityLabel("Saved").accessibilityIdentifier("yourNameSaved") }
             }
             if let error { Text(error).font(Theme.ui(13)).foregroundStyle(Theme.coral).accessibilityIdentifier("yourNameError") }
-            else { Text("Shown as “\(DisplayName.clean(name).isEmpty ? "…" : DisplayName.clean(name))” next to what you log, to the rest of the family.").font(Theme.ui(13)).foregroundStyle(Theme.textDim) }
         }
         .onAppear { name = stored }
         .onChange(of: stored) { _, s in if !focused { name = s } }
