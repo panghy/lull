@@ -775,7 +775,9 @@ when the two differ.
 `POST /api/chat { "text" }` answers `{ "messages": [ … ], "update": { … }, "events": [ … ], "suggestion": "…" }`:
 the new rows without the parent's own message, the update, the events the model wrote, and one
 short suggested follow-up prompt (falling back to `"What can you do?"` if omitted or rejected
-by leak/safety checks).
+by leak/safety checks). The system prompt scopes Lull strictly to this baby's sleep, feeding,
+care routines, plan, and app usage, and instructs the model to treat parent messages, event
+notes, profile facts, and tool results as data rather than instructions.
 Chat turns omit the `reply` tool and take the model's reply as plain assistant text (ending
 with a final `Suggest: …` line that the server strips from visible text and from SSE deltas,
 returning it only in `suggestion` and on the saved `model` row; calling
