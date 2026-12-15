@@ -113,7 +113,7 @@ final class DuoLayoutUITests: XCTestCase {
 
     /// A safe area on one side only (a notch, a hinge) used to push the second page into view at the screen's edge.
     @MainActor func testTheNextHomePageDoesNotPeekWhenTheSafeAreaIsOnOneSide() throws {
-        for window in ["528x1000", "812x1000"] {   // less the 62 pt safe area: the iPhone layout (466) and the iPad portrait layout (750)
+        for window in ["528x1000"] {   // less the 62 pt safe area: the iPhone layout (466); the wider windows use the rail and do not page
             let app = try launch(window, extra: ["LULL_SAFE_LEADING": "62"])
             let w = windowFrame(app, width: Double(window.split(separator: "x")[0])!, height: 1000)
                         XCTAssertTrue(el(app, "pageDots").waitForExistence(timeout: 10), "\(window) pages")
@@ -137,6 +137,29 @@ final class DuoLayoutUITests: XCTestCase {
             shot("1-home")
             for (id, name) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
                 app.buttons[id].tap(); sleep(1); shot(name)
+            }
+            app.terminate()
+        }
+    }
+
+    /// Screenshots of a whole device (no window stand-in): the iPad full screen in both orientations, or the Duo simulator as it stands.
+    /// LULL_SHOT_DIR=/path and LULL_SHOT_TAG=name; skipped otherwise.
+    @MainActor func testDeviceShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        let shotDir = env["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(shotDir == nil, "LULL_SHOT_DIR not set")
+        let tag0 = env["LULL_SHOT_TAG"] ?? "device"
+        try FileManager.default.createDirectory(atPath: shotDir!, withIntermediateDirectories: true)
+        for (o, name) in [(UIDeviceOrientation.portrait, "portrait"), (.landscapeLeft, "landscape")] {
+            XCUIDevice.shared.orientation = o
+            let app = XCUIApplication()
+            app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10"]
+            app.launch()
+            XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 12))
+            func shot(_ n: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shotDir!)/\(tag0)-\(name)-\(n).png")) }
+            shot("1-home")
+            for (id, n) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
+                if app.buttons[id].waitForExistence(timeout: 3) { app.buttons[id].tap(); sleep(1); shot(n) }
             }
             app.terminate()
         }
