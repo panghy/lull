@@ -36,8 +36,24 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
     let estimated = false;
     if (costUsd === null && record.usage) {
       const price = await cachedModel(db, record.model);
-      costUsd = estimateCostUsd(price, record.usage.promptTokens, record.usage.completionTokens);
+      costUsd = estimateCostUsd(price, record.usage.promptTokens, record.usage.completionTokens, {
+        cachedTokens: record.usage.cachedTokens,
+        cacheWriteTokens: record.usage.cacheWriteTokens,
+      });
       estimated = costUsd !== null;
+    }
+    const cachedTokens = record.usage?.cachedTokens ?? null;
+    const cacheWriteTokens = record.usage?.cacheWriteTokens ?? null;
+    if (record.outcome === "ok" && (cachedTokens !== null || cacheWriteTokens !== null)) {
+      console.info("openrouter call usage", {
+        purpose: record.purpose,
+        model: record.model,
+        promptTokens: record.usage?.promptTokens ?? null,
+        cachedTokens,
+        cacheWriteTokens,
+        completionTokens: record.usage?.completionTokens ?? null,
+        latencyMs: Math.round(record.latencyMs),
+      });
     }
     const [inserted] = await db
       .insert(llmCall)
@@ -50,6 +66,8 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         promptTokens: record.usage?.promptTokens ?? null,
         completionTokens: record.usage?.completionTokens ?? null,
         reasoningTokens: record.usage?.reasoningTokens ?? null,
+        cachedTokens,
+        cacheWriteTokens,
         costUsd: costUsd === null ? null : costUsd.toFixed(6),
         estimated,
         latencyMs: Math.round(record.latencyMs),
@@ -120,6 +138,8 @@ export async function recentCalls(db: Db, familyId: string, limit = 50) {
     promptTokens: row.promptTokens,
     completionTokens: row.completionTokens,
     reasoningTokens: row.reasoningTokens,
+    cachedTokens: row.cachedTokens,
+    cacheWriteTokens: row.cacheWriteTokens,
     totalTokens:
       row.promptTokens === null && row.completionTokens === null
         ? null

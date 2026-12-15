@@ -12,6 +12,7 @@ import {
   profileFact,
 } from "@/lib/db/schema";
 
+import { messageText } from "@/lib/llm/cache";
 import { LEASE_MS } from "@/lib/planner/state";
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
@@ -92,7 +93,7 @@ describe("B1: an unfinished question set", () => {
     const later = await push(token, [event("cue", at("10:30"), { kind: "grumpy" })]);
 
     expect(later.body.update.question).toBeUndefined();
-    const sent = ctx.openrouter.chats.at(-1)!.body.messages.map((m) => m.content);
+    const sent = ctx.openrouter.chats.at(-1)!.body.messages.map((m) => messageText(m.content));
     expect(sent).toContain("Parent (10:01): What is his temperature? -> 38 °C or higher");
   });
 
@@ -173,7 +174,7 @@ describe("S1: repair and drop are counted per call", () => {
     const res = await chat(session.token, "he napped 9 to 10 and 1 to 2");
 
     const repairs = ctx.openrouter.chats[1]!.body.messages.slice(-2).map((m) =>
-      JSON.parse(m.content!),
+      JSON.parse(messageText(m.content)),
     );
     expect(repairs.map((r) => [r.repair !== undefined, r.dropped === true])).toEqual([
       [true, false],
@@ -225,7 +226,7 @@ describe("S1: repair and drop are counted per call", () => {
     await chat(session.token, "he napped 9 to 10 and 1 to 2");
 
     const results = ctx.openrouter.chats[2]!.body.messages.slice(-2).map((m) =>
-      JSON.parse(m.content!),
+      JSON.parse(messageText(m.content)),
     );
     expect(results.map((r) => (r.dropped ? "dropped" : r.repair ? "repair" : "ok"))).toEqual([
       "dropped",
@@ -504,13 +505,14 @@ describe("S7: the replayed history stays small", () => {
     expect(withCalls).toHaveLength(1);
     // ...and an old turn is one short record: what happened, what Lull did and said.
     const old = last.find(
-      (m) => m.role === "user" && m.content!.includes("Cue at 11:00: yawning"),
+      (m) => m.role === "user" && messageText(m.content).includes("Cue at 11:00: yawning"),
     )!;
-    expect(old.content).toContain("Lull then:");
-    expect(old.content).toContain("update_plan (nap-2");
-    expect(old.content).toContain("set_profile_fact fact_");
-    expect(old.content).toContain("Reply of turn");
-    expect(old.content).not.toContain("A long explanation of why");
+    const oldText = messageText(old.content);
+    expect(oldText).toContain("Lull then:");
+    expect(oldText).toContain("update_plan (nap-2");
+    expect(oldText).toContain("set_profile_fact fact_");
+    expect(oldText).toContain("Reply of turn");
+    expect(oldText).not.toContain("A long explanation of why");
     expect(bytes(old)).toBeLessThan(700);
     // Every tool message still follows a call with its id.
     const ids = new Set(withCalls.flatMap((m) => m.tool_calls!.map((c) => c.id)));
@@ -822,7 +824,7 @@ describe("re-review: N1, N2, N3", () => {
       await chat(session.token, "he napped 9 to 10 and 1 to 2");
 
       const results = ctx.openrouter.chats[2]!.body.messages.slice(-2)
-        .map((m) => JSON.parse(m.content!))
+        .map((m) => JSON.parse(messageText(m.content)))
         .map((r) => (r.dropped ? "dropped" : r.repair ? "repair" : "ok"));
       expect(results.sort()).toEqual(["ok", "repair"]);
       expect(await ctx.db.select().from(eventTable)).toHaveLength(2);

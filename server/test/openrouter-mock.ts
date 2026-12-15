@@ -5,7 +5,8 @@
  * A test queues the model's steps with `script(...)`, or sets `respond` to compute an answer
  * from the request (a small scripted "model"). Every request is recorded.
  */
-import type { ChatMessage, ToolDefinition } from "@/lib/llm/openrouter";
+import { messageText } from "@/lib/llm/cache";
+import type { ChatMessage, ChatRole, ToolCall, ToolDefinition } from "@/lib/llm/openrouter";
 
 export interface MockToolCall {
   name: string;
@@ -41,6 +42,8 @@ export interface MockUsage {
   prompt_tokens: number;
   completion_tokens: number;
   reasoning_tokens: number;
+  cached_tokens?: number;
+  cache_write_tokens?: number;
   /** Null: the answer has no cost, as some providers send. */
   cost: number | null;
 }
@@ -59,8 +62,13 @@ export interface ChatCall {
   tools: string[];
   /** The JSON context of the turn's opening message, when the request has one. */
   context: any;
-  /** The last message of the request: what the model is answering. */
-  last: ChatMessage;
+  /** The last message of the request: what the model is answering (plain text). */
+  last: {
+    role: ChatRole;
+    content: string | null;
+    tool_calls?: ToolCall[];
+    tool_call_id?: string;
+  };
   response: unknown;
 }
 
@@ -104,8 +112,8 @@ export const VALID_KEY = "sk-or-v1-test-0000000000000000000000000000abcd";
 
 function contextOf(messages: ChatMessage[]): unknown {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const content = messages[i]!.content;
-    if (messages[i]!.role !== "user" || !content?.startsWith("Context (JSON):\n")) continue;
+    const content = messageText(messages[i]!.content);
+    if (messages[i]!.role !== "user" || !content.startsWith("Context (JSON):\n")) continue;
     const end = content.indexOf("\n\n");
     return JSON.parse(content.slice("Context (JSON):\n".length, end === -1 ? undefined : end));
   }
@@ -217,12 +225,16 @@ export function createOpenRouterMock(): OpenRouterMock {
       }
 
       const body = JSON.parse(String(init.body)) as ChatCall["body"];
+      const rawLast = body.messages.at(-1)!;
       const call: Omit<ChatCall, "response"> = {
         key,
         body,
         tools: (body.tools ?? []).map((definition) => definition.function.name),
         context: contextOf(body.messages),
-        last: body.messages.at(-1)!,
+        last: {
+          ...rawLast,
+          content: rawLast.content === null ? null : messageText(rawLast.content),
+        },
       };
       const step = queue.shift() ?? mock.respond?.(call);
       if (!step) {
@@ -277,6 +289,18 @@ export function createOpenRouterMock(): OpenRouterMock {
           prompt_tokens: usage.prompt_tokens,
           completion_tokens: usage.completion_tokens,
           total_tokens: usage.prompt_tokens + usage.completion_tokens,
+          ...(usage.cached_tokens !== undefined || usage.cache_write_tokens !== undefined
+            ? {
+                prompt_tokens_details: {
+                  ...(usage.cached_tokens !== undefined
+                    ? { cached_tokens: usage.cached_tokens }
+                    : {}),
+                  ...(usage.cache_write_tokens !== undefined
+                    ? { cache_write_tokens: usage.cache_write_tokens }
+                    : {}),
+                },
+              }
+            : {}),
           completion_tokens_details: { reasoning_tokens: usage.reasoning_tokens },
           ...(usage.cost === null ? {} : { cost: usage.cost }),
         },

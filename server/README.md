@@ -862,9 +862,25 @@ route budget.
 4. `reasoning` is `off`, `low`, `medium` (default) or `high`, sent as OpenRouter's
    `reasoning.effort` (`off` as `none`).
 5. Every model call is stored in `llm_call` without the key and without the messages: model,
-   tokens, cost from OpenRouter (or an estimate from the cached prices, marked `estimated`),
-   latency, the tools called and what the checks said. `todayCostUsd` is the sum for today
-   in the family's time zone. `GET /api/debug/calls` lists the last 50.
+   tokens (including `cachedTokens` and `cacheWriteTokens` parsed from OpenRouter's
+   `prompt_tokens_details`), cost from OpenRouter (or a cache-aware estimate from the cached
+   prices, marked `estimated`), latency, the tools called and what the checks said.
+   `todayCostUsd` is the sum for today in the family's time zone. `GET /api/debug/calls` lists
+   the last 50 (including `cachedTokens` and `cacheWriteTokens`), and completed calls with cache
+   metrics emit a structured `openrouter call usage` log line (no baby or parent text).
+6. **Prompt caching:** the static system prompt (`SYSTEM_PROMPT`) and tool definitions contain
+   no baby name, gendered pronouns, dates, or timestamps, keeping `messages[0]` + tools
+   byte-identical across families, babies, and turns; per-baby naming and pronoun guidance
+   (`babyNamingPrompt`) follows as a second `system` message (`messages[1]`, system priority,
+   stable per baby across turns). For providers that need explicit markers (`anthropic/*` and
+   `google/*`), OpenRouter calls attach `cache_control: { type: "ephemeral" }` multipart blocks
+   only on `system`/`user` messages — on `messages[1]`, the end of the immutable conversation
+   history prefix (summary + older record turns, kept append-only between compactions so turns
+   41–50 never shift the cached prefix, with a 60-turn hard safety cap if compaction is skipped
+   or failing), and the nearest `user`/`system` message at the end of
+   conversation history before the dynamic opening message (and on `COMPACT_PROMPT` for
+   compaction calls), capped at 4 breakpoints (Anthropic's limit). OpenAI and other
+   automatic-caching providers keep plain string messages with the same byte-stable prefix.
 
 ### The model picker
 

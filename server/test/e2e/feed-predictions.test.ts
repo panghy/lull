@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { llmCall, nudge, profileFact } from "@/lib/db/schema";
+import { messageText } from "@/lib/llm/cache";
 import { replan } from "@/lib/planner";
 import { systemPrompt } from "@/lib/planner/prompt";
 
@@ -199,11 +200,11 @@ describe("planner feed predictions", () => {
 
     // Verify tool refusal message and checkBounds retry prompt were sent back to the model.
     const toolMessages = ctx.openrouter.chats.flatMap((c) =>
-      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+      c.body.messages.filter((m) => m.role === "tool").map((m) => messageText(m.content)),
     );
     expect(toolMessages.some((m) => m.includes("min must not be above max"))).toBe(true);
     const userMessages = ctx.openrouter.chats.flatMap((c) =>
-      c.body.messages.filter((m) => m.role === "user").map((m) => m.content ?? ""),
+      c.body.messages.filter((m) => m.role === "user").map((m) => messageText(m.content)),
     );
     expect(userMessages.some((m) => m.includes("falls inside planned nap nap-2"))).toBe(true);
   });
@@ -277,7 +278,7 @@ describe("planner feed predictions", () => {
     expect(second.status).toBe(200);
 
     const toolMessages = ctx.openrouter.chats.flatMap((c) =>
-      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+      c.body.messages.filter((m) => m.role === "tool").map((m) => messageText(m.content)),
     );
     expect(toolMessages.some((m) => m.includes("only a sleep row may link a sleep event"))).toBe(
       true,
@@ -294,7 +295,7 @@ describe("planner feed predictions", () => {
     ctx.setNow(utc("07:30"));
 
     // Prompt mentions feed predictions, optionality, and excludes solids/meals.
-    const prompt = systemPrompt({ name: "Milo", pronoun: "he" });
+    const prompt = systemPrompt();
     expect(prompt).toMatch(/feed/i);
     expect(prompt).toMatch(/solids|meals/i);
     expect(prompt).toMatch(/optional/i);
@@ -570,7 +571,7 @@ describe("planner feed predictions", () => {
     expect(second.status).toBe(200);
 
     const toolMessages = ctx.openrouter.chats.flatMap((c) =>
-      c.body.messages.filter((m) => m.role === "tool").map((m) => m.content ?? ""),
+      c.body.messages.filter((m) => m.role === "tool").map((m) => messageText(m.content)),
     );
     expect(toolMessages.some((m) => m.includes("only a feed row may set dueNow"))).toBe(true);
     expect(toolMessages.some((m) => m.includes("dueNow feed must have likely at or near now"))).toBe(
@@ -1301,7 +1302,7 @@ describe("planner feed predictions", () => {
     expect(firstCall.context.baby.dreamFeed).toBeNull();
     expect(firstCall.context.baby.dreamFeedNote).toMatch(/do not include a dream_feed/i);
     expect(firstCall.context.profile.facts.dream_feed).toBe("22:30 bottle");
-    expect(firstCall.body.messages[0]!.content).toMatch(
+    expect(messageText(firstCall.body.messages[0]!.content)).toMatch(
       /dream_feed profile fact or night history never overrides baby\.dreamFeed/i,
     );
     expect(res.body.update.plan.status).toBe("fresh");

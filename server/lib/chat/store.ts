@@ -169,6 +169,11 @@ export async function listChat(db: Db, babyId: string, now: Date): Promise<ChatM
 export const VERBATIM_TURNS = 40;
 /** Compaction runs when this many turns are waiting beyond the verbatim ones. */
 export const COMPACT_SLACK_TURNS = 10;
+/**
+ * Hard safety cap on uncompacted turns replayed to the model when compaction has been skipped
+ * or failing (well above the >50 compaction trigger so turns 1..50 stay strictly append-only).
+ */
+export const MAX_UNCOMPACTED_TURNS = VERBATIM_TURNS + 2 * COMPACT_SLACK_TURNS;
 /** The stored result of a read tool is cut to this length; the model can read again. */
 export const STORED_RESULT_CHARS = 2_000;
 
@@ -322,22 +327,35 @@ const hasReply = (turn: ChatRow[]) =>
   );
 
 /**
- * The stored turns as messages for the model. The last `VERBATIM_TURNS` turns are replayed:
- * what the parent and the server said word for word, the newest `FULL_TURNS` plus the newest
- * parent-initiated chat turn with a model reply (so a later re-plan trigger or a bare parent
- * row from a partly answered question set does not collapse Lull's last answer to a 300-char
- * record) with their tool calls and results, and the older ones as a short record each
- * (`recordOfTurn`). Without that, a day of re-plans makes every request carry every old plan.
+ * The stored turns since the last compaction summary as messages for the model. All turns
+ * since `summaryThroughSeq` stay append-only (cut only when compaction runs after
+ * `VERBATIM_TURNS + COMPACT_SLACK_TURNS`), so the older record prefix never shifts and
+ * invalidates prompt-cache breakpoints between turns 40 and 50.
+ *
+ * The newest `FULL_TURNS` plus the newest parent-initiated chat turn with a model reply stay
+ * in full (with tool calls and results), while older turns are replayed as one short record
+ * each (`recordOfTurn`). Without that, a day of re-plans makes every request carry every old
+ * plan.
  *
  * A request without tools cannot carry earlier tool calls (providers refuse that), so those
  * are left out then.
  */
-export function historyMessages(
+export interface HistoryWithBoundary {
+  messages: ModelMessage[];
+  /**
+   * Number of leading messages produced from older compacted record turns strictly before the
+   * first full turn. This leading slice stays byte-identical on the next turn until compaction,
+   * making it the maximal immutable history cache boundary.
+   */
+  stablePrefixCount: number;
+}
+
+export function historyMessagesWithBoundary(
   rows: ChatRow[],
   timeZone: string,
   withTools = true,
-): ModelMessage[] {
-  const turns = splitTurns(rows).slice(-VERBATIM_TURNS);
+): HistoryWithBoundary {
+  const turns = splitTurns(rows).slice(-MAX_UNCOMPACTED_TURNS);
   const fullIndices = new Set<number>();
   for (let i = Math.max(0, turns.length - FULL_TURNS); i < turns.length; i += 1) {
     fullIndices.add(i);
@@ -349,15 +367,35 @@ export function historyMessages(
       break;
     }
   }
-  return turns
-    .flatMap((turn, index) =>
-      fullIndices.has(index)
-        ? turn
-            .filter((row) => withTools || (row.kind !== "tool_call" && row.kind !== "tool_result"))
-            .map((row) => modelMessage(row, timeZone))
-        : [recordOfTurn(turn, timeZone)],
-    )
-    .filter((message): message is ModelMessage => message !== undefined);
+  const messages: ModelMessage[] = [];
+  let stablePrefixCount = 0;
+  let sawFull = false;
+  for (let index = 0; index < turns.length; index += 1) {
+    const turn = turns[index]!;
+    if (fullIndices.has(index)) {
+      sawFull = true;
+      for (const row of turn) {
+        if (!withTools && (row.kind === "tool_call" || row.kind === "tool_result")) continue;
+        const msg = modelMessage(row, timeZone);
+        if (msg) messages.push(msg);
+      }
+    } else {
+      const record = recordOfTurn(turn, timeZone);
+      if (record) {
+        messages.push(record);
+        if (!sawFull) stablePrefixCount += 1;
+      }
+    }
+  }
+  return { messages, stablePrefixCount };
+}
+
+export function historyMessages(
+  rows: ChatRow[],
+  timeZone: string,
+  withTools = true,
+): ModelMessage[] {
+  return historyMessagesWithBoundary(rows, timeZone, withTools).messages;
 }
 
 /** A turn as plain text, for the compaction call. */

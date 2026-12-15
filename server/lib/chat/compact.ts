@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { findBabyById } from "../account";
 import { family as familyTable, type ReasoningLevel } from "../db/schema";
 import { getDeps } from "../deps";
+import { applyCacheBreakpoints } from "../llm/cache";
 import { logCall } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import {
@@ -19,16 +20,36 @@ import { COMPACT_PROMPT } from "../planner/prompt";
 import { readState, saveSummary } from "../planner/state";
 import { openFamilyKey } from "../settings";
 
-import { COMPACT_SLACK_TURNS, rowsAfter, splitTurns, turnAsText, VERBATIM_TURNS } from "./store";
+import {
+  COMPACT_SLACK_TURNS,
+  MAX_UNCOMPACTED_TURNS,
+  rowsAfter,
+  splitTurns,
+  turnAsText,
+  VERBATIM_TURNS,
+} from "./store";
 
 /** The text of the turns to fold in is cut to this length. */
 const MAX_INPUT_CHARS = 60_000;
 
+export interface CompactOptions {
+  /**
+   * When true (used after slow >= 30 s turns), skip normal >50 compaction and compact only if
+   * the uncompacted history has already exceeded the hard cap (`MAX_UNCOMPACTED_TURNS`, 60).
+   */
+  onlyIfOverCap?: boolean;
+}
+
 /**
- * Folds the oldest turns into the summary once more than 50 turns are waiting. Returns true
- * when a summary was saved. A failed call changes nothing; the next turn tries again.
+ * Folds the oldest turns into the summary once more than 50 turns are waiting (or >60 when
+ * `onlyIfOverCap` is set). Returns true when a summary was saved. A failed call changes
+ * nothing; the next turn tries again.
  */
-export async function compactIfNeeded(familyId: string, babyId: string): Promise<boolean> {
+export async function compactIfNeeded(
+  familyId: string,
+  babyId: string,
+  options: CompactOptions = {},
+): Promise<boolean> {
   const { db, openrouter, now } = getDeps();
   const [family] = await db
     .select()
@@ -42,7 +63,10 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
   // Skip compaction while a re-plan is waiting so the re-plan gets the route budget.
   if (state?.pendingSince) return false;
   const turns = splitTurns(await rowsAfter(db, baby.id, state?.summaryThroughSeq ?? 0));
-  if (turns.length <= VERBATIM_TURNS + COMPACT_SLACK_TURNS) return false;
+  const threshold = options.onlyIfOverCap
+    ? MAX_UNCOMPACTED_TURNS
+    : VERBATIM_TURNS + COMPACT_SLACK_TURNS;
+  if (turns.length <= threshold) return false;
   const key = openFamilyKey(family);
   if (key === undefined) return false;
 
@@ -78,15 +102,19 @@ export async function compactIfNeeded(familyId: string, babyId: string): Promise
       {
         model,
         reasoning,
-        messages: [
-          { role: "system", content: COMPACT_PROMPT },
-          {
-            role: "user",
-            content:
-              (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
-              `Conversation to fold in:\n${text}`,
-          },
-        ],
+        messages: applyCacheBreakpoints(
+          [
+            { role: "system", content: COMPACT_PROMPT },
+            {
+              role: "user",
+              content:
+                (state?.summary ? `Earlier summary:\n${state.summary}\n\n` : "") +
+                `Conversation to fold in:\n${text}`,
+            },
+          ],
+          [0],
+          { model },
+        ),
       },
       { timeoutMs: COMPACT_TIMEOUT_MS, idleTimeoutMs: STREAM_IDLE_TIMEOUT_MS },
     );

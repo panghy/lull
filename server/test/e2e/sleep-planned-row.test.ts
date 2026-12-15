@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { messageText } from "@/lib/llm/cache";
+
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
@@ -247,7 +249,7 @@ describe("sleep plannedRow snapshots", () => {
     const toolMsgs = ctx.openrouter.chats
       .at(-1)!
       .body.messages.filter((m) => m.role === "tool")
-      .map((m) => JSON.parse(m.content ?? "{}") as Record<string, unknown>);
+      .map((m) => JSON.parse(messageText(m.content) || "{}") as Record<string, unknown>);
     const fetched = toolMsgs.find((m) => Array.isArray(m.events))?.events as
       | Array<Record<string, unknown>>
       | undefined;

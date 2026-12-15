@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { messageText } from "@/lib/llm/cache";
+
 import { setupApi } from "../harness";
 import { calls, say } from "../openrouter-mock";
 import { at, event, gradient, plan, push, reply, row, utc } from "../planner-helpers";
@@ -30,7 +32,7 @@ describe("the time of the next sleep, as the app shows it", () => {
     ctx.openrouter.chats
       .at(-1)!
       .body.messages.filter((message) => message.role === "tool")
-      .map((message) => JSON.parse(message.content!));
+      .map((message) => JSON.parse(messageText(message.content)));
 
   it("tells the model the shown time when it sets an idealDown that is not likely", async () => {
     const session = await ctx.signInReady();

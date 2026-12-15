@@ -424,6 +424,8 @@ export const llmCall = pgTable(
     promptTokens: integer("prompt_tokens"),
     completionTokens: integer("completion_tokens"),
     reasoningTokens: integer("reasoning_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
     /** From OpenRouter, or an estimate when `estimated` is true. */
     costUsd: numeric("cost_usd", { precision: 12, scale: 6 }),
     estimated: boolean("estimated").notNull().default(false),

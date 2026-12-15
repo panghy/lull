@@ -12,6 +12,8 @@
 import { asc } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
+import { messageText } from "@/lib/llm/cache";
+
 import { baby as babyTable, family as familyTable, plannerState, plan as planTable } from "@/lib/db/schema";
 import { onPlanSaved } from "@/lib/planner";
 import { loadContext } from "@/lib/planner/context";
@@ -195,7 +197,7 @@ describe("plan.night", () => {
         `Sleep started at 18:40. Sleep event id ${sleep.id}. Is this the night, or a nap or a ` +
           "false start? Tie this sleep to the bedtime row for the night, or to a nap row if not.",
       );
-      const system = String(call.body.messages[0]!.content);
+      const system = messageText(call.body.messages[0]!.content);
       expect(system).toContain("# The night");
       expect(system).toContain("tie the sleep to the bedtime row");
       expect(system).toContain("canWakeFrom of the bedtime row");
@@ -411,7 +413,7 @@ describe("plan.night", () => {
     it("tells the model in the prompt that such a nap has become the night", async () => {
       const { token } = await asleepEarly();
 
-      expect(String(ctx.openrouter.chats.at(-1)!.body.messages[0]!.content)).toContain(
+      expect(messageText(ctx.openrouter.chats.at(-1)!.body.messages[0]!.content)).toContain(
         "A nap that is still going when bedtime has come and its own wake time has passed " +
           "has become the night: tie it to the bedtime row. The app shows the night from then " +
           "on, whatever row the sleep is tied to. If it is still a nap, give its nap row a " +

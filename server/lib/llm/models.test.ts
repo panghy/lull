@@ -9,7 +9,12 @@ import type { Db } from "../db/client";
 import { modelPrice } from "../db/schema";
 import { createTestDb, type TestDb } from "../../test/harness";
 
-import { pickerModels, refreshModelsIfStale } from "./models";
+import {
+  estimateCostUsd,
+  pickerModels,
+  refreshModelsIfStale,
+  type CachedModel,
+} from "./models";
 import type { ModelInfo, OpenRouterClient } from "./openrouter";
 
 /** More models than one write holds (200), as OpenRouter has. */
@@ -287,5 +292,50 @@ describe("the copy of OpenRouter's model list", () => {
 
     expect(asked).not.toHaveBeenCalled();
     expect(await offered()).toBe(MANY);
+  });
+});
+
+describe("estimateCostUsd with prompt cache tokens", () => {
+  const model = (
+    id: string,
+    promptPrice = "0.000002",
+    completionPrice = "0.00001",
+  ): CachedModel => ({
+    modelId: id,
+    name: id,
+    contextLength: 200_000,
+    promptPrice,
+    completionPrice,
+    reasoningPrice: null,
+    supportsTools: true,
+    reasoningMandatory: false,
+    fetchedAt: T0,
+  });
+
+  it("matches uncached pricing when cached and cache-write tokens are absent", () => {
+    expect(estimateCostUsd(model("anthropic/claude-sonnet-5.5"), 10_000, 1_000)).toBeCloseTo(
+      0.03,
+      8,
+    );
+  });
+
+  it("discounts cached read tokens (90% off Anthropic/Gemini, 50% off OpenAI) and accounts for cache writes (1.25x)", () => {
+    // 10_000 prompt total: 2_000 uncached + 7_000 cached read (0.1x) + 1_000 cache write (1.25x)
+    // = (2000 + 700 + 1250) * 0.000002 = 0.0079; plus 500 completion * 0.00001 = 0.005 => 0.0129
+    expect(
+      estimateCostUsd(model("anthropic/claude-sonnet-5.5"), 10_000, 500, {
+        cachedTokens: 7_000,
+        cacheWriteTokens: 1_000,
+      }),
+    ).toBeCloseTo(0.0129, 8);
+
+    // OpenAI: 50% cached read discount.
+    // 10_000 prompt total: 2_000 uncached + 8_000 cached (0.5x = 4_000) = 6_000 * 0.000002 = 0.012
+    expect(
+      estimateCostUsd(model("openai/gpt-6.1-sol"), 10_000, 0, {
+        cachedTokens: 8_000,
+        cacheWriteTokens: null,
+      }),
+    ).toBeCloseTo(0.012, 8);
   });
 });
