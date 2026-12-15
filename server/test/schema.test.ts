@@ -68,13 +68,16 @@ describe("database schema", () => {
     await testDb.close();
   });
 
-  it("has the tables of the data model (spec 5.5), without Attachment", async () => {
+  it("has the tables of the data model (spec 5.5 + monetization billing), without Attachment", async () => {
     expect(await listTables(testDb.db)).toEqual([
+      "apple_notification_log",
       "baby",
       "chat_message",
       "device",
+      "entitlement_override",
       "event",
       "family",
+      "family_subscription",
       "import_job",
       "invite",
       "llm_call",
@@ -130,5 +133,72 @@ describe("database schema", () => {
 
     await insert("00000000-0000-4000-8000-000000000001");
     await expect(insert("00000000-0000-4000-8000-000000000002")).rejects.toThrow();
+  });
+
+  it("keeps family_subscription ownership proof when family or member is deleted (ON DELETE SET NULL)", async () => {
+    const famId = "00000000-0000-4000-8000-000000000010";
+    const memberId = "00000000-0000-4000-8000-000000000011";
+    await testDb.db.execute(sql`INSERT INTO family (id) VALUES (${famId})`);
+    await testDb.db.execute(sql`
+      INSERT INTO member (id, family_id, apple_sub) VALUES (${memberId}, ${famId}, 'payer-sub-del')
+    `);
+    await testDb.db.execute(sql`
+      INSERT INTO family_subscription (
+        original_transaction_id, family_id, subscriber_member_id, subscriber_apple_sub,
+        product_id, tier, status, environment
+      ) VALUES (
+        'orig-tx-del-1', ${famId}, ${memberId}, 'payer-sub-del',
+        'baby.lull.sub.standard.monthly', 'standard', 'active', 'production'
+      )
+    `);
+
+    await testDb.db.execute(sql`DELETE FROM family WHERE id = ${famId}`);
+
+    const remaining = rowsOf<{
+      family_id: string | null;
+      subscriber_member_id: string | null;
+      subscriber_apple_sub: string | null;
+    }>(
+      await testDb.db.execute(sql`
+        SELECT family_id, subscriber_member_id, subscriber_apple_sub
+        FROM family_subscription WHERE original_transaction_id = 'orig-tx-del-1'
+      `),
+    );
+    expect(remaining).toEqual([
+      {
+        family_id: null,
+        subscriber_member_id: null,
+        subscriber_apple_sub: "payer-sub-del",
+      },
+    ]);
+  });
+
+  it("enforces unique original_transaction_id on family_subscription and defaults llm_call.billing_mode to byok", async () => {
+    const famId = "00000000-0000-4000-8000-000000000020";
+    await testDb.db.execute(sql`INSERT INTO family (id) VALUES (${famId})`);
+    await testDb.db.execute(sql`
+      INSERT INTO family_subscription (
+        original_transaction_id, family_id, product_id, tier, status, environment
+      ) VALUES (
+        'orig-tx-uniq-1', ${famId}, 'baby.lull.sub.byok.monthly', 'byok', 'trial', 'sandbox'
+      )
+    `);
+    await expect(
+      testDb.db.execute(sql`
+        INSERT INTO family_subscription (
+          original_transaction_id, family_id, product_id, tier, status, environment
+        ) VALUES (
+          'orig-tx-uniq-1', ${famId}, 'baby.lull.sub.pro.monthly', 'pro', 'active', 'sandbox'
+        )
+      `),
+    ).rejects.toThrow();
+
+    await testDb.db.execute(sql`
+      INSERT INTO llm_call (family_id, purpose, model) VALUES (${famId}, 'plan', 'test/model')
+    `);
+    const rows = rowsOf<{ billing_mode: string }>(
+      await testDb.db.execute(sql`SELECT billing_mode FROM llm_call WHERE family_id = ${famId}`),
+    );
+    expect(rows).toEqual([{ billing_mode: "byok" }]);
   });
 });

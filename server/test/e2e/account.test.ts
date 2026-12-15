@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Db } from "@/lib/db/client";
 import {
+  appleNotificationLog,
   chatMessage,
+  entitlementOverride,
   event,
+  familySubscription,
   importJob,
   llmCall,
   modelPrice,
@@ -106,7 +109,27 @@ describe("DELETE /api/account", () => {
 
   it("removes every row of the caller's family and leaves other families alone", async () => {
     await ctx.db.insert(modelPrice).values({ modelId: "test/model", fetchedAt: ctx.now() });
+    await ctx.db.insert(appleNotificationLog).values({
+      notificationUuid: "acct-test-uuid-1",
+      notificationType: "TEST",
+      environment: "production",
+    });
     const keep = await ctx.signIn("sub-keep");
+    await ctx.db.insert(entitlementOverride).values({
+      familyId: keep.family.id,
+      tier: "pro",
+      reason: "founder",
+    });
+    await ctx.db.insert(familySubscription).values({
+      originalTransactionId: "acct-test-orig-1",
+      familyId: keep.family.id,
+      subscriberMemberId: keep.member.id,
+      subscriberAppleSub: "sub-keep",
+      productId: "baby.lull.sub.standard.monthly",
+      tier: "standard",
+      status: "active",
+      environment: "production",
+    });
     await fillEveryTable(ctx.db, keep);
     const withOneFamily = await countRows(ctx.db);
     // The check below is only as strong as the seeding: every table must hold a row.

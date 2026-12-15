@@ -36,6 +36,11 @@ export type MemberRole = "owner" | "caregiver";
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
 export type DevicePlatform = "iphone" | "watch";
 export type ApnsEnvironment = "production" | "sandbox";
+export type BillingMode = "managed" | "byok";
+export type PaidTier = "byok" | "standard" | "pro";
+export type SubscriptionStatus = "active" | "trial" | "grace_period" | "expired" | "revoked";
+export type BillingEnvironment = "production" | "sandbox";
+export type OverrideReason = "founder" | "friends_family" | "beta_tester" | "support";
 export type FeedingType = "breast" | "formula" | "solids";
 export type DreamFeedPreference = "open" | "off";
 export type EventType =
@@ -68,6 +73,8 @@ export const family = pgTable("family", {
    * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
    */
   rev: bigint("rev", { mode: "number" }).notNull().default(0),
+  /** 7-day grace window granted to remaining family members after a paying member exits. */
+  transitionGraceUntil: timestamptz("transition_grace_until"),
   createdAt: createdAt(),
 });
 
@@ -436,6 +443,8 @@ export const llmCall = pgTable(
     toolCalls: jsonb("tool_calls").$type<string[]>().notNull().default([]),
     /** "ok", or what the checks refused, for example "update_plan: repair; show_decision: dropped". */
     validation: text("validation"),
+    /** Isolates managed-tier spend from BYOK spend in fair-use and sandbox queries. */
+    billingMode: text("billing_mode").$type<BillingMode>().notNull().default("byok"),
     createdAt: createdAt(),
   },
   (t) => [index("llm_call_family_created_idx").on(t.familyId, t.createdAt)],
@@ -488,3 +497,75 @@ export const plannerState = pgTable("planner_state", {
   summary: text("summary"),
   summaryThroughSeq: bigint("summary_through_seq", { mode: "number" }).notNull().default(0),
 });
+
+/**
+ * StoreKit 2 / App Store subscription linked to at most one family at a time.
+ * Decoupled from family/member cascades (ON DELETE SET NULL + subscriber_apple_sub) so
+ * ownership proof survives leaveFamily/deleteAccount and Restore Purchases can re-attach.
+ */
+export const familySubscription = pgTable(
+  "family_subscription",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    originalTransactionId: text("original_transaction_id").notNull(),
+    familyId: uuid("family_id").references(() => family.id, { onDelete: "set null" }),
+    subscriberMemberId: uuid("subscriber_member_id").references(() => member.id, {
+      onDelete: "set null",
+    }),
+    subscriberAppleSub: text("subscriber_apple_sub"),
+    appAccountToken: uuid("app_account_token"),
+    productId: text("product_id").notNull(),
+    tier: text("tier").$type<PaidTier>().notNull(),
+    status: text("status").$type<SubscriptionStatus>().notNull(),
+    environment: text("environment").$type<BillingEnvironment>().notNull(),
+    currentPeriodEnd: timestamptz("current_period_end"),
+    autoRenewProductId: text("auto_renew_product_id"),
+    graceExpiresAt: timestamptz("grace_expires_at"),
+    /** Latest Apple JWSTransaction `signedDate` applied; gates tx-derived fields against stale replays. */
+    lastTxSignedAt: timestamptz("last_tx_signed_at"),
+    /** Latest Apple JWSRenewalInfo `signedDate` applied; gates renewal-derived fields independently. */
+    lastRenewalSignedAt: timestamptz("last_renewal_signed_at"),
+    createdAt: createdAt(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("family_subscription_original_tx_key").on(t.originalTransactionId),
+    index("family_subscription_family_idx").on(t.familyId),
+    index("family_subscription_apple_sub_idx").on(t.subscriberAppleSub),
+    index("family_subscription_app_account_token_idx").on(t.appAccountToken),
+  ],
+);
+
+/** Server-side complimentary/TestFlight entitlement overrides (keyed by family_id and/or apple_sub). */
+export const entitlementOverride = pgTable(
+  "entitlement_override",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    familyId: uuid("family_id").references(() => family.id, { onDelete: "set null" }),
+    appleSub: text("apple_sub"),
+    tier: text("tier").$type<PaidTier>().notNull(),
+    reason: text("reason").$type<OverrideReason>().notNull(),
+    expiresAt: timestamptz("expires_at"),
+    note: text("note"),
+    createdAt: createdAt(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("entitlement_override_family_idx").on(t.familyId),
+    index("entitlement_override_apple_sub_idx").on(t.appleSub),
+  ],
+);
+
+/** Idempotency log for verified App Store Server Notifications v2. */
+export const appleNotificationLog = pgTable(
+  "apple_notification_log",
+  {
+    notificationUuid: text("notification_uuid").primaryKey(),
+    notificationType: text("notification_type").notNull(),
+    subtype: text("subtype"),
+    originalTransactionId: text("original_transaction_id"),
+    environment: text("environment").$type<BillingEnvironment>().notNull(),
+    receivedAt: timestamptz("received_at").notNull().defaultNow(),
+  },
+  (t) => [index("apple_notification_log_original_tx_idx").on(t.originalTransactionId)],
+);
