@@ -1,0 +1,75 @@
+import XCTest
+
+/// Chat: a reply that failed has Retry under it, which sends the message again and goes once the reply comes; a long-press copies one
+/// message, the parent's or Lull's.
+final class ChatRetryUITests: XCTestCase {
+    @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+    @MainActor func el(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    @MainActor func send(_ app: XCUIApplication, _ text: String) {
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 10)); input.tap(); input.typeText(text)
+        app.buttons["chatSend"].tap()
+    }
+
+    /// What Copy put on the pasteboard, read by pasting it into the chat box (the app reading what it copied itself: the test runner
+    /// reading the pasteboard waits on iOS's "Allow Paste" prompt, which hung this test), then the box is cleared.
+    @MainActor func pasted(_ app: XCUIApplication) -> String {
+        let input = app.textFields["chatInput"]
+        input.tap(); input.press(forDuration: 1.2)
+        let item = app.menuItems["Paste"], button = app.buttons["Paste"]
+        if item.waitForExistence(timeout: 3) { item.tap() } else if button.waitForExistence(timeout: 2) { button.tap() } else { XCTFail("no Paste in the menu"); return "" }
+        let text = (input.value as? String) ?? ""
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        return text
+    }
+
+    @MainActor func check(_ mode: String, failure: String) {
+        let app = launch(["LULL_CHAT_FAIL": mode])
+        send(app, "how is the day going")
+        let retry = app.buttons["chatRetry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "Retry under the failed reply")
+        XCTAssertTrue(app.staticTexts[failure].exists || el(app, "modelText").label.contains(failure.prefix(20)), "the failure shows")
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44, "a 44 pt target")
+        retry.tap()
+        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Today he is on track'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10) || el(app, "modelText").waitForExistence(timeout: 1), "the reply came")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: retry)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "no Retry once the reply came")
+        let parents = app.descendants(matching: .any).matching(identifier: "parentText")
+        XCTAssertEqual(parents.count, mode == "offline" ? 1 : 2, "offline: the message once (the server never had the first)")
+    }
+
+    @MainActor func testRetryAfterTheServerWasUnreachable() { check("offline", failure: "I could not reach the server. Try again when you are online.") }
+    @MainActor func testRetryAfterTheModelFailed() { check("model", failure: "I could not reach the model just now. Try again in a moment.") }
+
+    @MainActor func testLongPressCopiesOneMessage() {
+        let app = launch()
+        send(app, "how is the day going")
+        let reply = el(app, "modelText")
+        XCTAssertTrue(reply.waitForExistence(timeout: 10)); sleep(1)
+        // the parent's message
+        let mine = el(app, "parentText")
+        XCTAssertTrue(mine.exists)
+        mine.press(forDuration: 1.0)
+        let copy = app.buttons["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "a Copy menu on the parent's message"); copy.tap()
+        XCTAssertEqual(pasted(app), "how is the day going")
+        // Lull's reply
+        reply.press(forDuration: 1.0)
+        XCTAssertTrue(copy.waitForExistence(timeout: 3), "a Copy menu on the reply"); copy.tap()
+        XCTAssertEqual(pasted(app), "Today he is on track. His next nap is planned near 3:45, a little after his usual window.")
+    }
+
+    @MainActor func testShotRetry() throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"] else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        let app = launch(["LULL_CHAT_FAIL": "model"])
+        send(app, "how is the day going")
+        XCTAssertTrue(app.buttons["chatRetry"].waitForExistence(timeout: 10)); sleep(1)
+        try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/chat-retry.png"))
+    }
+}

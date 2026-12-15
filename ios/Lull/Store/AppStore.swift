@@ -1736,6 +1736,18 @@ final class AppStore {
         }
     }
 
+    /// Retry under a failed reply: sends its message again. The phone's own failure line and the message before it were never on the
+    /// server, so they go first (the thread keeps the message once). Nothing while a reply is on its way.
+    func retryChat(failureID: String) async {
+        guard !chatBusy, let text = ChatFailureRetry.retries(chat)[failureID], let i = chat.firstIndex(where: { $0.id == failureID }) else { return }
+        if ChatFailureRetry.isLocalOnly(chat[i]) {
+            var drop: Set<String> = [failureID]
+            if let p = chat[..<i].lastIndex(where: { $0.kind == "parent" }), chat[p].text == text { drop.insert(chat[p].id) }
+            chat.removeAll { drop.contains($0.id) }; saveBlob("chat", chat)
+        }
+        await send(text)
+    }
+
     /// The stream broke after the message was sent: the server finishes the turn and saves it, so the thread is pulled until the reply is
     /// there. The message is never sent again.
     private func recoverReply(before: Set<String>, parentAt: Date, epoch myEpoch: Int) async {

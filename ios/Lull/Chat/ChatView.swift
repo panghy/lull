@@ -49,7 +49,8 @@ struct ChatView: View {
                             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                                 .multilineTextAlignment(.center).padding(.top, 40)
                         }
-                        ForEach(rows) { m in row(m).id(m.id) }
+                        let retries = ChatFailureRetry.retries(store.chat)
+                        ForEach(rows) { m in row(m, retry: retries[m.id] != nil).id(m.id) }
                         // the reply on its way: the dots, then its words as they come (an answer to a question shows the dots)
                         if store.chatBusy { StreamingBubble(state: store.chatStream ?? ChatStreamState()) }
                         Color.clear.frame(height: 1).id(ChatScroll.bottomID)
@@ -210,13 +211,18 @@ struct ChatView: View {
         UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
     }
 
-    @ViewBuilder private func row(_ m: ChatMessageDTO) -> some View {
+    /// `retry`: a failed reply with no reply after it: Retry under it.
+    @ViewBuilder private func row(_ m: ChatMessageDTO, retry: Bool = false) -> some View {
         switch m.kind {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
             Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
                 .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
+                // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
+                .contentShape(.contextMenuPreview, Self.bubble(mine: true))
+                .contextMenu { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
+                .accessibilityAction(named: "Copy") { UIPasteboard.general.string = m.text }
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 56).accessibilityIdentifier("parentText")
         case "work":
             Text("\(m.text) · \(Fmt.clock(m.createdAt))").font(Theme.ui(12)).foregroundStyle(Theme.textDim)
@@ -248,6 +254,17 @@ struct ChatView: View {
             // on a reply thousands of points tall held the main thread for over 30 s)
             ReplyMessage(text: m.text)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 56).accessibilityIdentifier("modelText")
+            // a failed reply: Retry sends the message again (not on the free plan, where chat is paused; not while a reply is coming)
+            if retry && !billing.isFree {
+                Button { Task { await store.retryChat(failureID: m.id) } } label: {
+                    Label("Retry", systemImage: "arrow.clockwise").font(Theme.ui(14, weight: .semibold)).foregroundStyle(Theme.text)
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                }
+                .buttonStyle(.plain).glassButton(.plain, in: Capsule())
+                .disabled(store.chatBusy).opacity(store.chatBusy ? 0.5 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chatRetry")
+            }
         }
     }
 
