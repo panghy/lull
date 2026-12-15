@@ -261,6 +261,49 @@ final class GlassContrastUITests: XCTestCase {
         let text = abs(hi - bg) > abs(bg - lo) ? hi : lo
         return (max(bg, text) + 0.05) / (min(bg, text) + 0.05)
     }
+    /// A chip's edge against the screen around it: the brightest of a 2 pt band just inside the chip (its stroke, if any) against the
+    /// median of a 3 pt band just outside it.
+    @MainActor func edgeContrast(_ shot: XCUIScreenshot, _ frame: CGRect) -> Double {
+        guard let cg = shot.image.cgImage else { return 0 }
+        let scale = CGFloat(cg.width) / shot.image.size.width
+        var data = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let ctx = CGContext(data: &data, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        func lin(_ c: UInt8) -> Double { let v = Double(c) / 255; return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        func lum(_ x: Int, _ y: Int) -> Double? {
+            guard x >= 0, y >= 0, x < cg.width, y < cg.height else { return nil }
+            let i = (y * cg.width + x) * 4
+            return 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2])
+        }
+        // along the left and right edges, the middle third in height (clear of the rounded ends' corners)
+        var inside: [Double] = [], outside: [Double] = []
+        let y0 = Int((frame.minY + frame.height / 3) * scale), y1 = Int((frame.maxY - frame.height / 3) * scale)
+        for y in y0..<max(y0 + 1, y1) {
+            for d in 0..<Int(2 * scale) { if let v = lum(Int(frame.minX * scale) + d, y) { inside.append(v) }; if let v = lum(Int(frame.maxX * scale) - 1 - d, y) { inside.append(v) } }
+            for d in Int(1 * scale)..<Int(4 * scale) { if let v = lum(Int(frame.minX * scale) - d, y) { outside.append(v) }; if let v = lum(Int(frame.maxX * scale) + d, y) { outside.append(v) } }
+        }
+        guard !inside.isEmpty, !outside.isEmpty else { return 0 }
+        inside.sort(); outside.sort()
+        let edge = inside[Int(Double(inside.count) * 0.9)], around = outside[outside.count / 2]
+        return (max(edge, around) + 0.05) / (min(edge, around) + 0.05)
+    }
+
+    /// A picked chip says so by more than its tint: its edge (the accent stroke) stands out from what is around it at 3:1 or more
+    /// (WCAG 1.4.11), clearly more than an unpicked chip's.
+    @MainActor func testAPickedChipHasAVisibleEdge() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch()
+        XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 10)); app.buttons["btn.asleep"].tap()
+        let picked = app.buttons["loc.crib"], other = app.buttons["loc.contact"]
+        XCTAssertTrue(picked.waitForExistence(timeout: 8)); sleep(1)
+        let shot = XCUIScreen.main.screenshot()
+        let p = edgeContrast(shot, picked.frame), o = edgeContrast(shot, other.frame)
+        print("EDGE picked \(String(format: "%.2f", p)) other \(String(format: "%.2f", o))")
+        XCTAssertGreaterThanOrEqual(p, 3, "the picked chip's edge")
+        XCTAssertGreaterThan(p, o + 1, "picked stands apart from unpicked")
+    }
+
     @MainActor func check(_ app: XCUIApplication, _ ids: [String], minimum: Double = 4.5, inset: CGFloat = 6, _ what: String) {
         sleep(1)
         let shot = XCUIScreen.main.screenshot()

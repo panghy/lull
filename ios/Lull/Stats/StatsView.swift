@@ -88,16 +88,15 @@ struct StatsView<Chip: View>: View {
             ForEach(StatsRange.allCases) { r in
                 let on = r == range
                 Button { rangeRaw = r.rawValue } label: {
-                    Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(on ? Theme.onAccent : Theme.textDim)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(Capsule().fill(on ? Theme.accent : .clear))
-                        .contentShape(Capsule())
+                    Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .modifier(StatsRangeFill(on: on))
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("stats.range.\(r.rawValue)")
             }
-        }
+        }.glassGroup(4)
         .padding(4)
         .background(Capsule().fill(.regularMaterial))
         .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
@@ -826,5 +825,13 @@ struct StatsMilkChart: View {
         }
         let named = days.prefix(3).map { d in f.string(from: d.start) + (d.statuses.first.map { " (\($0))" } ?? "") }
         return "\(days.count) days under target: " + named.joined(separator: ", ") + (days.count > 3 ? ", and more." : ".")
+    }
+}
+
+/// The picked range: the shared selected glass (accent tint and stroke); the others plain text on the bar.
+private struct StatsRangeFill: ViewModifier {
+    let on: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if on { content.glassButton(.selected(Theme.accent), in: Capsule()) } else { content.contentShape(Capsule()) }
     }
 }

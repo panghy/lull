@@ -814,7 +814,7 @@ struct DecisionBanner: View {
                                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }.buttonStyle(.plain).disabled(locked).opacity(locked ? 0.5 : 1).accessibilityIdentifier("decision.\(a.choice)")
                 }
-            }
+            }.glassGroup(8)
         }
         .padding(14)
         .glassEffect(.regular.tint(GlassStyle.bannerTint), in: .rect(cornerRadius: GlassStyle.bannerCornerRadius))

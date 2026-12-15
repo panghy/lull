@@ -103,7 +103,7 @@ struct PronounChips: View {
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("\(idPrefix).\(p.rawValue)")
             }
-        }
+        }.glassGroup(10)
     }
 }
 
@@ -199,7 +199,7 @@ struct BabyCardFields: View {
                 }
                 .accessibilityIdentifier("feeding.\(id)").accessibilityAddTraits(on ? .isSelected : [])
             }
-        }
+        }.glassGroup(10)
         if showsDreamFeed {
             // the same row as "born early": "a can, not a must" (on: Lull may plan a dream feed if it helps), with a hint behind the icon
             Field {

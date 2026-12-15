@@ -95,8 +95,8 @@ struct JoinSheet: View {
                 }
                 if let signInError { Text(signInError).font(Theme.ui(14)).foregroundStyle(Theme.coral) }
             } else {
-                Button { Task { await join.accept() } } label: { Text("Join").font(Theme.ui(17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 50) }
-                    .buttonStyle(.glassProminent).accessibilityIdentifier("joinConfirm")
+                Button { Task { await join.accept() } } label: { Text("Join") }
+                    .buttonStyle(BigButtonStyle(tint: Theme.accent, height: 50)).accessibilityIdentifier("joinConfirm")
             }
             Spacer(minLength: 0)
         }
@@ -116,8 +116,9 @@ struct JoinSheet: View {
                             : "Joining takes you out of it. The others keep their babies, plans, logs and chats.")
                 .font(Theme.ui(15)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center).accessibilityIdentifier("joinLeaveBody")
             Button(role: .destructive) { Task { await join.accept(leaveAndDelete: true) } } label: {
-                Text(willDelete ? "Delete and join" : "Leave and join").frame(maxWidth: .infinity, minHeight: 48)
-            }.buttonStyle(.glass).foregroundStyle(Theme.coral).accessibilityIdentifier("joinLeaveConfirm")
+                Text(willDelete ? "Delete and join" : "Leave and join").font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.coral)
+                    .frame(maxWidth: .infinity, minHeight: 48).glassButton(.plain, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            }.buttonStyle(.plain).accessibilityIdentifier("joinLeaveConfirm")
             Button("Stay in my family") { join.finish() }.accessibilityIdentifier("joinStay")
             Spacer(minLength: 0)
         }
@@ -135,12 +136,18 @@ struct JoinSheet: View {
                 .onSubmit { Task { _ = await join.saveName(name) } }
                 .padding(14).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
                 .accessibilityIdentifier("joinNameField")
-            Button { Task { _ = await join.saveName(name) } } label: { Text("Continue").font(Theme.ui(17, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 50) }
-                .buttonStyle(.glassProminent).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("joinNameContinue")
+            Button { Task { _ = await join.saveName(name) } } label: { Text("Continue") }
+                .buttonStyle(BigButtonStyle(tint: Theme.accent, height: 50)).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("joinNameContinue")
             Button("Not now") { join.finish() }.foregroundStyle(Theme.textDim).accessibilityIdentifier("joinNameSkip")
             Spacer(minLength: 0)
         }
         .onAppear { name = me.displayName ?? "" }
+    }
+
+    /// A plain glass pill, as the app's other secondary buttons.
+    private func joinPill(_ title: String) -> some View {
+        Text(title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(Theme.text).padding(.horizontal, 20).frame(minHeight: 48)
+            .glassButton(.plain, in: Capsule())
     }
 
     private func failure(_ f: JoinModel.Failure) -> some View {
@@ -148,8 +155,8 @@ struct JoinSheet: View {
             Spacer(minLength: 0)
             Image(systemName: "link.badge.plus").font(.system(size: 34)).foregroundStyle(Theme.textDim)
             Text(f.message).font(Theme.ui(17)).foregroundStyle(Theme.text).multilineTextAlignment(.center).accessibilityIdentifier("joinError")
-            if f.canRetry { Button("Try again") { Task { await join.retry() } }.buttonStyle(.glass).accessibilityIdentifier("joinRetry") }
-            else { Button("Scan another code") { join.start() }.buttonStyle(.glass).accessibilityIdentifier("joinScanAgain") }
+            if f.canRetry { Button { Task { await join.retry() } } label: { joinPill("Try again") }.buttonStyle(.plain).accessibilityIdentifier("joinRetry") }
+            else { Button { join.start() } label: { joinPill("Scan another code") }.buttonStyle(.plain).accessibilityIdentifier("joinScanAgain") }
             Spacer(minLength: 0)
         }
     }

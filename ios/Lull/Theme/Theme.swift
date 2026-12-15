@@ -217,8 +217,9 @@ enum Haptics {
 enum ButtonGlass {
     /// The accent's share in the tint of a main button; the sun yellow (bright) is tinted less, so its light label stays at AA.
     static let tint = 0.32, brightTint = 0.2
-    /// A picked chip or segment: this share of a main button's tint.
+    /// A picked chip or segment: this share of a main button's tint, and an accent stroke this wide.
     static let selectedShare = 0.8
+    static let selectedStroke: CGFloat = 1.75
     static func tintOpacity(for c: Color) -> Double { luminance(c) > 0.55 ? brightTint : tint }
     /// WCAG relative luminance of a colour.
     static func luminance(_ c: Color) -> Double {
@@ -242,10 +243,16 @@ enum GlassRole {
     }
 }
 extension View {
+    /// A row of glass buttons (chips, presets, a banner's choices) as one group: the glass shapes blend and morph together, rather than each
+    /// sampling the glass beside it.
+    func glassGroup(_ spacing: CGFloat = 8) -> some View { GlassEffectContainer(spacing: spacing) { self } }
     /// See-through glass behind a button's label, in `shape`. The whole shape is the tap target and the accessibility frame (glass does not
     /// make them, as an opaque background did: a stir chip shrank to its text).
+    /// A picked option also gets a 1.75 pt accent stroke: a cue that is not colour alone (WCAG 1.4.11), clear at night and with Reduce
+    /// Transparency.
     func glassButton<S: Shape>(_ role: GlassRole, in shape: S) -> some View {
         contentShape(.interaction, shape).contentShape(.accessibility, shape).glassEffect(role.glass, in: shape)
+            .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
     }
 }
 

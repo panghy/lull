@@ -69,8 +69,10 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
                             .toolbar(t == .history || t == .settings ? .automatic : .hidden, for: .navigationBar)
                             .toolbar {
                                 ToolbarItem(placement: .bottomBar) {
+                                    // the shared light glass look (the accent at the shared tint, a light label) on the system's prominent glass
+                                    // style: a custom glass effect is not moved into the vertical bar (the + stayed on the page)
                                     Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
-                                        .buttonStyle(.glassProminent).tint(Theme.accent)
+                                        .buttonStyle(.glassProminent).tint(Theme.accent.opacity(ButtonGlass.tint)).foregroundStyle(Theme.text)
                                         // each tab has its own + in the tree; only the shown tab's is "logButton"
                                         .accessibilityLabel("Log").accessibilityIdentifier(VerticalBar.shown(selection) == t ? "logButton" : "logButton.\(t.rawValue)")
                                 }

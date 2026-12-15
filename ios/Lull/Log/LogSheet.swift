@@ -120,7 +120,7 @@ struct SegmentRow: View {
                         .foregroundStyle(Theme.text)
                 }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(o.id)")
             }
-        }
+        }.glassGroup(8)
     }
 }
 
@@ -280,7 +280,7 @@ struct FeedEntry: View {
                             .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
                 }
-            }
+            }.glassGroup(8)
             SegmentRow(options: [("breast milk", "Breast milk"), ("formula", "Formula")], selection: $milk, idPrefix: "milk")
             TimeSelector(label: "When", date: $start, now: { store.now }, id: "when")
             Toggle(LogText.didntFinish(store.ref), isOn: $unfinished).tint(Theme.lavender).accessibilityIdentifier("didntFinish")
@@ -317,7 +317,7 @@ struct MlStepper: View {
     private func button(_ icon: String, _ steps: Int) -> some View {
         Button { step(steps) } label: {
             Image(systemName: icon).font(.system(size: 22, weight: .bold)).frame(width: 64, height: 64)
-                .background(Circle().fill(Theme.card)).overlay(Circle().stroke(Theme.line)).foregroundStyle(Theme.text)
+                .glassButton(.plain, in: Circle()).foregroundStyle(Theme.text)
         }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)").accessibilityLabel(steps < 0 ? "Less, 5 millilitres" : "More, 5 millilitres")
     }
 }
@@ -382,7 +382,7 @@ struct LocationChips: View {
                             .foregroundStyle(Theme.text)
                     }.buttonStyle(.plain).accessibilityIdentifier("loc.\(l)")
                 }
-            }
+            }.glassGroup(8)
         }
     }
 }

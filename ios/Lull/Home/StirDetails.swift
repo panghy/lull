@@ -95,7 +95,7 @@ struct StirDetailsSheet: View {
                 TimeSelector(label: "When", date: $at, now: { latest }, earliest: sleepStart, id: "start", compact: true)
                 FlowRow(spacing: 6) {
                     ForEach(StirDetail.allCases) { d in chip(d) }
-                }
+                }.glassGroup(6)
             }
         }
     }
