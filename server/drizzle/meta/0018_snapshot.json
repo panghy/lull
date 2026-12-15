@@ -1,5 +1,5 @@
 {
-  "id": "cd4bc8d2-09d2-4bd0-b5de-ef5e4a36dae8",
+  "id": "f1d57efb-8901-48da-8561-ffbf29f1a366",
   "prevId": "797e3667-5938-474d-87e3-abd0169984ab",
   "version": "7",
   "dialect": "postgresql",
@@ -953,8 +953,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "last_signed_at": {
-          "name": "last_signed_at",
+        "last_tx_signed_at": {
+          "name": "last_tx_signed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_renewal_signed_at": {
+          "name": "last_renewal_signed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

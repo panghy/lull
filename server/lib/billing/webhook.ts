@@ -21,7 +21,7 @@ import {
 } from "./apple-verifier";
 import { resolveEntitlement } from "./entitlement";
 import { productForId } from "./products";
-import { deriveSubscriptionStatus, isStaleSignedUpdate, maxSignedDate } from "./sync";
+import { deriveSubscriptionStatus, isStaleSignedUpdate } from "./sync";
 
 export const appleWebhookBodySchema = z.strictObject({
   signedPayload: z.string().trim().min(1),
@@ -219,12 +219,20 @@ export async function handleAppleWebhook(
       .where(eq(familySubscription.originalTransactionId, originalTransactionId))
       .for("update");
 
-    const incomingSignedAt = maxSignedDate(
-      notification.signedDate,
-      txInfo?.signedDate,
-      renewalInfo?.signedDate,
-    );
-    if (existing && isStaleSignedUpdate(existing.lastSignedAt, incomingSignedAt)) {
+    const incomingTxSignedAt = txInfo
+      ? (txInfo.signedDate ?? null)
+      : (notification.signedDate ?? null);
+    const incomingRenewalSignedAt = renewalInfo?.signedDate ?? null;
+
+    const txStale =
+      existing !== undefined && isStaleSignedUpdate(existing.lastTxSignedAt, incomingTxSignedAt);
+    const renewalStale =
+      existing !== undefined &&
+      renewalInfo !== undefined &&
+      isStaleSignedUpdate(existing.lastRenewalSignedAt, incomingRenewalSignedAt);
+
+    // If every carried sub-payload is stale relative to stored timestamps, ignore cleanly.
+    if (existing && txStale && (renewalInfo === undefined || renewalStale)) {
       return { ignored: "stale" as const };
     }
 
@@ -233,16 +241,23 @@ export async function handleAppleWebhook(
       return { ignored: "unknown_product" as const };
     }
 
-    const { status, graceExpiresAt } = nextStatusForNotification(
+    const computed = nextStatusForNotification(
       notification,
       txInfo,
       renewalInfo,
       existing?.status,
       now,
     );
+    const status = existing && txStale ? existing.status : computed.status;
+    const graceExpiresAt =
+      existing && renewalStale
+        ? existing.graceExpiresAt
+        : status === "grace_period"
+          ? computed.graceExpiresAt
+          : null;
 
     const nextAutoRenew =
-      renewalInfo !== undefined
+      renewalInfo !== undefined && !renewalStale
         ? renewalInfo.autoRenewStatus === 0
           ? null
           : (renewalInfo.autoRenewProductId ?? existing?.autoRenewProductId ?? null)
@@ -254,15 +269,25 @@ export async function handleAppleWebhook(
       await tx
         .update(familySubscription)
         .set({
-          productId: product.productId,
-          tier: product.tier,
+          productId: txStale ? existing.productId : product.productId,
+          tier: txStale ? existing.tier : product.tier,
           status,
           environment: notification.environment,
-          currentPeriodEnd: txInfo?.expiresDate ?? existing.currentPeriodEnd,
+          currentPeriodEnd: txStale
+            ? existing.currentPeriodEnd
+            : (txInfo?.expiresDate ?? existing.currentPeriodEnd),
           autoRenewProductId: nextAutoRenew,
           graceExpiresAt,
-          appAccountToken: txInfo?.appAccountToken ?? existing.appAccountToken,
-          lastSignedAt: incomingSignedAt ?? existing.lastSignedAt,
+          appAccountToken: txStale
+            ? existing.appAccountToken
+            : (txInfo?.appAccountToken ?? existing.appAccountToken),
+          lastTxSignedAt: txStale
+            ? existing.lastTxSignedAt
+            : (incomingTxSignedAt ?? existing.lastTxSignedAt),
+          lastRenewalSignedAt:
+            renewalInfo !== undefined && !renewalStale
+              ? (incomingRenewalSignedAt ?? existing.lastRenewalSignedAt)
+              : existing.lastRenewalSignedAt,
           updatedAt: now,
         })
         .where(eq(familySubscription.id, existing.id));
@@ -281,7 +306,8 @@ export async function handleAppleWebhook(
         currentPeriodEnd: txInfo?.expiresDate ?? null,
         autoRenewProductId: nextAutoRenew,
         graceExpiresAt,
-        lastSignedAt: incomingSignedAt,
+        lastTxSignedAt: incomingTxSignedAt,
+        lastRenewalSignedAt: incomingRenewalSignedAt,
         createdAt: now,
         updatedAt: now,
       });

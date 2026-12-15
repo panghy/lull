@@ -563,12 +563,40 @@ describe("billing API (/api/billing/sync, /api/billing/status, /api/webhooks/app
       .from(familySubscription)
       .where(eq(familySubscription.originalTransactionId, "orig-replay-1"));
     expect(subAfterReplay!.status).toBe("revoked");
-    expect(subAfterReplay!.lastSignedAt?.toISOString()).toBe(t2.toISOString());
+    expect(subAfterReplay!.lastTxSignedAt?.toISOString()).toBe(t2.toISOString());
     const [famAfterReplay] = await ctx.db
       .select()
       .from(family)
       .where(eq(family.id, session.family.id));
     expect(famAfterReplay!.transitionGraceUntil?.toISOString()).toBe(graceEnd.toISOString());
+
+    // Mix-and-match attack: pair stale pre-refund Pro Annual tx1(T1) with a NEWER rn3(T3 > T2)
+    // sharing the same originalTransactionId (e.g. from a cheaper BYOK trial in the same group).
+    // Transaction freshness MUST remain gated on lastTxSignedAt so status stays "revoked"!
+    const t3 = new Date("2026-12-08T11:30:00.000Z");
+    const newerRn = ctx.storeKit.signRenewalInfo({
+      originalTransactionId: "orig-replay-1",
+      autoRenewProductId: "baby.lull.sub.byok.monthly",
+      signedDate: t3,
+    });
+    const mixRes = await request("POST", "/api/billing/sync", {
+      token: session.token,
+      body: { signedTransactionInfo: preRefundTx, signedRenewalInfo: newerRn },
+    });
+    expect(mixRes.status).toBe(200);
+    const [subAfterMix] = await ctx.db
+      .select()
+      .from(familySubscription)
+      .where(eq(familySubscription.originalTransactionId, "orig-replay-1"));
+    expect(subAfterMix!.status).toBe("revoked");
+    expect(subAfterMix!.lastTxSignedAt?.toISOString()).toBe(t2.toISOString());
+    expect(subAfterMix!.lastRenewalSignedAt?.toISOString()).toBe(t3.toISOString());
+    expect(subAfterMix!.autoRenewProductId).toBe("baby.lull.sub.byok.monthly");
+    const [famAfterMix] = await ctx.db
+      .select()
+      .from(family)
+      .where(eq(family.id, session.family.id));
+    expect(famAfterMix!.transitionGraceUntil?.toISOString()).toBe(graceEnd.toISOString());
 
     // Out-of-order DID_RENEW webhook with older signedDate (T1 < T2) is ignored as stale
     const staleWh = ctx.storeKit.signNotification({

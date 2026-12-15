@@ -145,7 +145,8 @@ export async function syncSubscription(
   const status = deriveSubscriptionStatus(txInfo, renewalInfo, now);
   const autoRenewProductId = normalizeAutoRenewProductId(renewalInfo);
   const graceExpiresAt = status === "grace_period" ? (renewalInfo.gracePeriodExpiresDate ?? null) : null;
-  const incomingSignedAt = maxSignedDate(txInfo.signedDate, renewalInfo.signedDate);
+  const incomingTxSignedAt = txInfo.signedDate ?? null;
+  const incomingRenewalSignedAt = renewalInfo.signedDate ?? null;
 
   const detachedFamilyIds: string[] = [];
 
@@ -247,7 +248,11 @@ export async function syncSubscription(
         }
       }
 
-      const stale = isStaleSignedUpdate(existing.lastSignedAt, incomingSignedAt);
+      const txStale = isStaleSignedUpdate(existing.lastTxSignedAt, incomingTxSignedAt);
+      const renewalStale = isStaleSignedUpdate(
+        existing.lastRenewalSignedAt,
+        incomingRenewalSignedAt,
+      );
       const sameFamily = existing.familyId === session.familyId;
 
       // Detaching an *active* subscription from a prior family grants that family 7-day grace.
@@ -273,11 +278,17 @@ export async function syncSubscription(
         }
       }
 
-      if (stale) {
-        // Keep authoritative newer status/fields intact (never resurrect revoked/expired state);
-        // only attach ownership/family link if moving or claiming an unowned row.
+      // Compute next renewal-derived fields strictly when renewal JWS is fresh.
+      const nextAutoRenew = renewalStale ? existing.autoRenewProductId : autoRenewProductId;
+      const nextRenewalSignedAt = renewalStale
+        ? existing.lastRenewalSignedAt
+        : (incomingRenewalSignedAt ?? existing.lastRenewalSignedAt);
+
+      if (txStale) {
+        // Transaction JWS is older than stored `lastTxSignedAt`: NEVER overwrite tx-derived
+        // status/product/tier/period or clear `transitionGraceUntil` (blocks mix-and-match replays).
         effectiveStatus = existing.status;
-        if (!sameFamily || existing.subscriberMemberId === null) {
+        if (!sameFamily || existing.subscriberMemberId === null || !renewalStale) {
           await tx
             .update(familySubscription)
             .set({
@@ -285,19 +296,46 @@ export async function syncSubscription(
               subscriberMemberId: session.memberId,
               subscriberAppleSub: existing.subscriberAppleSub ?? caller.appleSub,
               appAccountToken: existing.appAccountToken ?? txInfo.appAccountToken ?? expectedToken,
+              autoRenewProductId: nextAutoRenew,
+              lastRenewalSignedAt: nextRenewalSignedAt,
               updatedAt: now,
             })
             .where(eq(familySubscription.id, existing.id));
         }
       } else {
+        // Transaction JWS is fresh: derive status using fresh renewal info (or existing grace if renewal is stale).
+        const derivedStatus = renewalStale
+          ? deriveSubscriptionStatus(
+              txInfo,
+              existing.graceExpiresAt
+                ? {
+                    originalTransactionId: existing.originalTransactionId,
+                    autoRenewProductId: existing.autoRenewProductId ?? undefined,
+                    autoRenewStatus: undefined,
+                    gracePeriodExpiresDate: existing.graceExpiresAt,
+                    expirationIntent: undefined,
+                    isInBillingRetryPeriod: undefined,
+                    environment: existing.environment,
+                    signedDate: existing.lastRenewalSignedAt ?? undefined,
+                  }
+                : undefined,
+              now,
+            )
+          : status;
+
         // Guard against a same-timestamp non-revoked replay overwriting a revoked row.
         const preserveRevoked =
           existing.status === "revoked" &&
-          status !== "revoked" &&
-          existing.lastSignedAt !== null &&
-          incomingSignedAt !== null &&
-          incomingSignedAt.getTime() === existing.lastSignedAt.getTime();
-        effectiveStatus = preserveRevoked ? "revoked" : status;
+          derivedStatus !== "revoked" &&
+          existing.lastTxSignedAt !== null &&
+          incomingTxSignedAt !== null &&
+          incomingTxSignedAt.getTime() === existing.lastTxSignedAt.getTime();
+        effectiveStatus = preserveRevoked ? "revoked" : derivedStatus;
+
+        const nextGraceExpiresAt =
+          effectiveStatus === "grace_period"
+            ? (renewalStale ? existing.graceExpiresAt : graceExpiresAt)
+            : null;
 
         await tx
           .update(familySubscription)
@@ -311,9 +349,10 @@ export async function syncSubscription(
             status: effectiveStatus,
             environment: txInfo.environment,
             currentPeriodEnd: txInfo.expiresDate ?? null,
-            autoRenewProductId,
-            graceExpiresAt: effectiveStatus === "grace_period" ? graceExpiresAt : null,
-            lastSignedAt: incomingSignedAt ?? existing.lastSignedAt,
+            autoRenewProductId: nextAutoRenew,
+            graceExpiresAt: nextGraceExpiresAt,
+            lastTxSignedAt: incomingTxSignedAt ?? existing.lastTxSignedAt,
+            lastRenewalSignedAt: nextRenewalSignedAt,
             updatedAt: now,
           })
           .where(eq(familySubscription.id, existing.id));
@@ -332,16 +371,18 @@ export async function syncSubscription(
         currentPeriodEnd: txInfo.expiresDate ?? null,
         autoRenewProductId,
         graceExpiresAt,
-        lastSignedAt: incomingSignedAt,
+        lastTxSignedAt: incomingTxSignedAt,
+        lastRenewalSignedAt: incomingRenewalSignedAt,
         createdAt: now,
         updatedAt: now,
       });
     }
 
     if (
-      effectiveStatus === "active" ||
-      effectiveStatus === "trial" ||
-      effectiveStatus === "grace_period"
+      !isStaleSignedUpdate(existing?.lastTxSignedAt ?? null, incomingTxSignedAt) &&
+      (effectiveStatus === "active" ||
+        effectiveStatus === "trial" ||
+        effectiveStatus === "grace_period")
     ) {
       await tx
         .update(family)
