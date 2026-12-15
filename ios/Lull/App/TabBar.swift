@@ -4,11 +4,17 @@ import UserNotifications
 /// Set by the tab bar's pages: they are not sheets, so they have no Done button.
 private struct InTabKey: EnvironmentKey { static let defaultValue = false }
 private struct TabActiveKey: EnvironmentKey { static let defaultValue = true }
+private struct StatsHandoffKey: EnvironmentKey { static let defaultValue = 0 }
 extension EnvironmentValues {
     /// False for a tab that is kept alive but not the one shown. A page reloads when it becomes active again.
     var tabActive: Bool {
         get { self[TabActiveKey.self] }
         set { self[TabActiveKey.self] = newValue }
+    }
+    /// `TabState.statsHandoff`: Home's pager turns to its Stats page when it goes up.
+    var statsHandoff: Int {
+        get { self[StatsHandoffKey.self] }
+        set { self[StatsHandoffKey.self] = newValue }
     }
     var inTab: Bool {
         get { self[InTabKey.self] }
@@ -22,8 +28,13 @@ struct TabState: Equatable {
     private(set) var alive: Set<RootView.Tab> = [.home]
     mutating func select(_ t: RootView.Tab) { current = t; alive.insert(t) }
     func isActive(_ t: RootView.Tab) -> Bool { current == t }
-    /// Without the rail Stats is not a tab (it is Home's first page): Home shows instead.
-    mutating func fit(_ mode: LayoutMode) { if !mode.usesRail && current == .stats { select(.home) } }
+    /// Goes up when Stats left the rail for Home (a narrowing window): Home then shows its Stats page, not the ring.
+    private(set) var statsHandoff = 0
+    /// Without the rail Stats is not a tab (it is Home's first page): Home shows instead, on its Stats page.
+    mutating func fit(_ mode: LayoutMode) {
+        guard !mode.usesRail && current == .stats else { return }
+        select(.home); statsHandoff += 1
+    }
     /// A notification tap: the decision it is about is on Home.
     mutating func openHome() { select(.home) }
 }

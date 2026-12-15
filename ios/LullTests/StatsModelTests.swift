@@ -304,4 +304,29 @@ import XCTest
         let early = StatsEngine.period(.week, offset: 0, events: regularDays(from: 8, to: 14), now: now, boundary: .wake, calendar: cal)
         XCTAssertTrue(StatsCompare.rows(early).allSatisfy { $0.change == nil }, "nothing to compare with")
     }
+
+    // MARK: Computing only when shown
+
+    /// Off screen (Home's other pages, or another rail item), Stats shows its last sums and computes nothing, whatever ticks or arrives;
+    /// it computes again when it is shown.
+    func testOffScreenStatsDoNotRecompute() {
+        let memo = StatsMemo()
+        var computed = 0
+        let day = StatsDay(start: t("2026-12-15T00:00"), end: t("2026-12-16T00:00"), complete: false)
+        func key(revision: Int, minute: Int) -> StatsMemo.Key {
+            StatsMemo.Key(baby: "b1", range: .week, offset: 0, boundary: .midnight, revision: revision, minute: minute)
+        }
+        let compute: () -> StatsMemo.Sums = { computed += 1; return .day(day) }
+        XCTAssertNil(StatsMemo().sums(for: key(revision: 1, minute: 1), active: false, compute: compute), "never shown: nothing computed")
+        XCTAssertEqual(computed, 0)
+        XCTAssertNotNil(memo.sums(for: key(revision: 1, minute: 1), active: true, compute: compute))
+        XCTAssertEqual(computed, 1)
+        XCTAssertNotNil(memo.sums(for: key(revision: 1, minute: 2), active: false, compute: compute), "a minute ticks off screen")
+        XCTAssertNotNil(memo.sums(for: key(revision: 2, minute: 3), active: false, compute: compute), "an event arrives off screen")
+        XCTAssertEqual(computed, 1, "nothing computed off screen")
+        _ = memo.sums(for: key(revision: 2, minute: 3), active: true, compute: compute)
+        XCTAssertEqual(computed, 2, "computed once shown again")
+        _ = memo.sums(for: key(revision: 2, minute: 3), active: true, compute: compute)
+        XCTAssertEqual(computed, 2, "and not again while nothing changed")
+    }
 }

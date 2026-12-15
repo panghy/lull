@@ -42,8 +42,7 @@ struct StatsView<Chip: View>: View {
         let columns = StatsLayout.columns(width: width)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if active || memo.hasValue {
-                    let s = sums
+                if let s = sums {
                     if columns == 2 {
                         // the rail layout, as the mock: the chip and the period on the left, the range on the right
                         HStack(alignment: .center, spacing: 20) {
@@ -73,10 +72,10 @@ struct StatsView<Chip: View>: View {
     }
 
     /// The sums on screen, from the cache while nothing they depend on changed (the same minute, events, range and day boundary).
-    private var sums: StatsMemo.Sums {
+    private var sums: StatsMemo.Sums? {
         let key = StatsMemo.Key(baby: store.currentBabyID, range: range, offset: offset, boundary: boundary, revision: store.eventsRevision,
                                 minute: Int(store.now.timeIntervalSince1970 / 60))
-        return memo.sums(for: key) {
+        return memo.sums(for: key, active: active) {
             switch range {
             case .day: .day(StatsEngine.dayView(offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
             case .week, .month: .period(StatsEngine.period(range, offset: offset, events: store.events, now: store.now, boundary: boundary, calendar: store.calendar))
@@ -140,7 +139,10 @@ struct StatsView<Chip: View>: View {
     private var key: Key?
     private var value: Sums?
     var hasValue: Bool { value != nil }
-    func sums(for k: Key, compute: () -> Sums) -> Sums {
+    /// Shown (`active`): the sums for `k`, computed only when `k` changed. Off screen: the last sums as they were (nil before the first
+    /// time it was shown), nothing computed whatever ticked or arrived meanwhile.
+    func sums(for k: Key, active: Bool, compute: () -> Sums) -> Sums? {
+        guard active else { return value }
         if k == key, let value { return value }
         let v = compute(); key = k; value = v
         return v

@@ -157,7 +157,7 @@ struct RootView: View {
                              },
                              openChat: { text in store.chatDraft = text; tabs.select(.chat) },
                              openSettings: { tabs.select(.settings) })
-                .environment(\.tabActive, tabs.isActive(.home))
+                .environment(\.tabActive, tabs.isActive(.home)).environment(\.statsHandoff, tabs.statsHandoff)
         case .chat:
             PadChatPage(store: store, openAsleep: { sheet = .asleep }, openAwake: openAwakeSheet, openFeed: { sheet = .feed },
                         openStir: { sheet = .stir(store.home.openSleep?.id) }) {
@@ -165,7 +165,9 @@ struct RootView: View {
             }
             .environment(\.tabActive, tabs.isActive(.chat))
         case .stats:
-            StatsView(store: store, babyChip: { BabyChip(store: store, onSwitch: { _ in }, openSettings: { tabs.select(.settings) }) })
+            // kept alive behind the other rail items: computed only while it is the one shown
+            StatsView(store: store, active: tabs.isActive(.stats),
+                      babyChip: { BabyChip(store: store, onSwitch: { _ in }, openSettings: { tabs.select(.settings) }) })
                 .environment(\.tabActive, tabs.isActive(.stats))
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings:

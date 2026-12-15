@@ -140,7 +140,10 @@ import SwiftUI
         tabs.select(.stats)
         tabs.fit(.rail); XCTAssertEqual(tabs.current, .stats)
         tabs.fit(.wide); XCTAssertEqual(tabs.current, .stats)
+        let handoff = tabs.statsHandoff
         tabs.fit(.compact); XCTAssertEqual(tabs.current, .home)
+        XCTAssertEqual(tabs.statsHandoff, handoff + 1, "Home is asked to show its Stats page, not the ring")
         tabs.select(.chat); tabs.fit(.compact); XCTAssertEqual(tabs.current, .chat, "other tabs stay")
+        XCTAssertEqual(tabs.statsHandoff, handoff + 1, "only leaving Stats asks for it")
     }
 }

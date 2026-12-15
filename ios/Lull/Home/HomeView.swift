@@ -19,6 +19,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// False while another tab shows (Home is kept alive behind it): the planning light is then not drawn.
     @Environment(\.tabActive) private var tabActive
+    @Environment(\.statsHandoff) private var statsHandoff
     @Environment(\.scenePhase) private var scenePhase
     /// The Stirring card, for the sleep that was open when it opened.
     @State private var stirCard: StirCardItem?
@@ -97,6 +98,8 @@ struct HomeView: View {
                 }
             }
         }
+        // Stats left the rail for Home (a narrowing window): the pager turns to its Stats page once it shows
+        .onChange(of: statsHandoff) { showStatsPage = true }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
         // Stirring opens the same modal as Feeding, Awake and Asleep (a form sheet on the iPad, never a popover that can be cropped)
         .sheet(item: $stirCard) { c in StirDetailsSheet(store: store, sleepID: c.sleepID).formSheet() }
@@ -435,6 +438,7 @@ struct HomeView: View {
             .scrollTargetBehavior(.paging).scrollIndicators(.hidden)
             // opens on the ring: the middle of three pages (Stats, the ring, the feed), the first of two
             .defaultScrollAnchor(HomePages.pages(mode).count == 3 ? .center : .leading, for: .initialOffset)
+            .onAppear { if showStatsPage { showStatsPage = false; Task { @MainActor in homePage = HomePages.stats } } }
             .scrollPosition(id: $homePage)
             HomePageDots(page: homePage, mode: mode).frame(height: Self.dotsHeight)
         }
@@ -456,6 +460,8 @@ struct HomeView: View {
     /// The strip the page dots sit in, above the tab bar.
     static let dotsHeight: CGFloat = 14
     @State private var homePage: Int? = HomePages.initial
+    /// Stats left the rail for Home (a narrowing window): the pager, once it shows, turns to its Stats page.
+    @State private var showStatsPage = false
     @State private var statsVisible = false
 
     /// Page 2: the day's feed, newest first, in the same column.
