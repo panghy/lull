@@ -100,7 +100,16 @@ export function mayFire(
     }
     case "must_wake":
     case "must_put_down": {
-      if (nudge.kind === "must_put_down" && chose("skip")) {
+      if (
+        nudge.kind === "must_put_down" &&
+        nudge.rowId &&
+        history.decisions.some(
+          (decision) =>
+            decision.choice === "skip" &&
+            decision.kind === "must_put_down" &&
+            decision.rowId === nudge.rowId,
+        )
+      ) {
         return no("the parent skipped this nap");
       }
       if (sameKind.length >= MAX_ACT_SENDS) return no("already sent twice");

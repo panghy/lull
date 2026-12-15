@@ -126,54 +126,76 @@ describe("no-nag rules", () => {
   });
 
   describe("must put down after skip", () => {
-    it("is completely silent (0 further sends) after skip, for both plan and snooze", () => {
-      const skippedBeforeSend = history({ decisions: [chose("skip", "15:01")] });
+    const putDown = (rowId: string, origin: "plan" | "snooze" = "plan") => ({
+      kind: "must_put_down" as const,
+      origin,
+      rowId,
+    });
+    const skippedRow = (rowId: string, clock: string) => ({
+      choice: "skip",
+      at: at(clock),
+      rowId,
+      kind: "must_put_down" as const,
+    });
+
+    it("is completely silent (0 further sends) after a row-scoped skip, for both plan and snooze", () => {
+      const skippedBeforeSend = history({ decisions: [skippedRow("nap-2", "15:01")] });
       const reason = "the parent skipped this nap";
-      expect(mayFire(plan("must_put_down"), skippedBeforeSend, NOW)).toEqual({
+      expect(mayFire(putDown("nap-2", "plan"), skippedBeforeSend, NOW)).toEqual({
         send: false,
         reason,
       });
-      expect(mayFire(snooze("must_put_down"), skippedBeforeSend, NOW)).toEqual({
+      expect(mayFire(putDown("nap-2", "snooze"), skippedBeforeSend, NOW)).toEqual({
         send: false,
         reason,
       });
 
       const skippedAfterSend = history({
         sent: [sent("must_put_down", "15:00")],
-        decisions: [chose("not_tired", "15:01"), chose("skip", "15:02")],
+        decisions: [chose("not_tired", "15:01"), skippedRow("nap-2", "15:02")],
       });
-      expect(mayFire(plan("must_put_down"), skippedAfterSend, NOW)).toEqual({
+      expect(mayFire(putDown("nap-2", "plan"), skippedAfterSend, NOW)).toEqual({
         send: false,
         reason,
       });
-      expect(mayFire(snooze("must_put_down"), skippedAfterSend, NOW)).toEqual({
+      expect(mayFire(putDown("nap-2", "snooze"), skippedAfterSend, NOW)).toEqual({
         send: false,
         reason,
       });
     });
 
-    it("scopes a prompt-identified skip to its own row and group", () => {
-      const skippedNap3 = history({
-        decisions: [{ choice: "skip", at: at("15:01"), rowId: "nap-3", kind: "must_put_down" }],
-      });
+    it("ignores an unscoped skip (missing or unparseable promptId / no rowId) for must_put_down", () => {
+      const unscoped = history({ decisions: [chose("skip", "15:01")] });
+      expect(mayFire(putDown("nap-2", "plan"), unscoped, NOW)).toEqual({ send: true });
+      expect(mayFire(putDown("bedtime", "plan"), unscoped, NOW)).toEqual({ send: true });
+      expect(mayFire(plan("must_put_down"), unscoped, NOW)).toEqual({ send: true });
+
+      // Missing kind or missing nudge rowId also does not silence must_put_down.
+      const noKind = history({ decisions: [{ choice: "skip", at: at("15:01"), rowId: "nap-2" }] });
+      expect(mayFire(putDown("nap-2", "plan"), noKind, NOW)).toEqual({ send: true });
       expect(
-        mayFire({ kind: "must_put_down", origin: "plan", rowId: "nap-3" }, skippedNap3, NOW),
-      ).toEqual({ send: false, reason: "the parent skipped this nap" });
-      // Skipping nap-3 must not silence bedtime later in the same wake window, or dream_feed.
-      expect(
-        mayFire({ kind: "must_put_down", origin: "plan", rowId: "bedtime" }, skippedNap3, NOW),
+        mayFire(plan("must_put_down"), history({ decisions: [skippedRow("nap-2", "15:01")] }), NOW),
       ).toEqual({ send: true });
+    });
+
+    it("scopes a prompt-identified skip to its own row and group", () => {
+      const skippedNap3 = history({ decisions: [skippedRow("nap-3", "15:01")] });
+      expect(mayFire(putDown("nap-3"), skippedNap3, NOW)).toEqual({
+        send: false,
+        reason: "the parent skipped this nap",
+      });
+      // Skipping nap-3 must not silence bedtime later in the same wake window, or dream_feed.
+      expect(mayFire(putDown("bedtime"), skippedNap3, NOW)).toEqual({ send: true });
       expect(
         mayFire({ kind: "dream_feed", origin: "plan", rowId: "dream-feed" }, skippedNap3, NOW),
       ).toEqual({ send: true });
 
-      // Skipping a dream_feed must not silence must_put_down.
+      // Skipping a dream_feed must not silence must_put_down (even with a matching rowId).
       const skippedDream = history({
         decisions: [{ choice: "skip", at: at("15:01"), rowId: "dream-feed", kind: "dream_feed" }],
       });
-      expect(
-        mayFire({ kind: "must_put_down", origin: "plan", rowId: "bedtime" }, skippedDream, NOW),
-      ).toEqual({ send: true });
+      expect(mayFire(putDown("bedtime"), skippedDream, NOW)).toEqual({ send: true });
+      expect(mayFire(putDown("dream-feed"), skippedDream, NOW)).toEqual({ send: true });
       expect(
         mayFire({ kind: "dream_feed", origin: "plan", rowId: "dream-feed" }, skippedDream, NOW),
       ).toEqual({ send: false, reason: "the parent answered the dream feed" });
