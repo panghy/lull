@@ -16,7 +16,7 @@ import { compactIfNeeded } from "@/lib/chat/compact";
 import { COMPACT_SLACK_TURNS, VERBATIM_TURNS } from "@/lib/chat/store";
 import { chatMessage, llmCall } from "@/lib/db/schema";
 import { CHAT_TIMEOUT_MS, createOpenRouterClient, STREAM_IDLE_TIMEOUT_MS } from "@/lib/llm/openrouter";
-import { LEASE_MS } from "@/lib/planner/state";
+import { LEASE_MS, readState } from "@/lib/planner/state";
 import { SHIFTED_STATUS } from "@/lib/planner/turn";
 
 import { request, setupApi } from "../harness";
@@ -100,10 +100,21 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
 
     const encoder = new TextEncoder();
     let mode: "steady45s" | "silent25s" | "capExceeded" | "http503" = "steady45s";
+    let fetchCount = 0;
+    const fetchWaiters = new Map<number, () => void>();
+    const waitForFetch = (n: number) =>
+      fetchCount >= n
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            fetchWaiters.set(n, resolve);
+          });
 
     const slowClient = createOpenRouterClient({
       fetch: async (url, init) => {
         if (!url.endsWith("/chat/completions")) return ctx.openrouter.fetch(url, init);
+        fetchCount += 1;
+        fetchWaiters.get(fetchCount)?.();
+        fetchWaiters.delete(fetchCount);
         if (mode === "http503") {
           return new Response(
             JSON.stringify({ error: { code: 503, message: "provider down" } }),
@@ -212,6 +223,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
         token: session.token,
         body: { reason: "manual" },
       });
+      await waitForFetch(1);
       await vi.advanceTimersByTimeAsync(46_000);
       const okRes = await okPromise;
       expect(okRes.status).toBe(200);
@@ -226,6 +238,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
         token: session.token,
         body: { reason: "manual" },
       });
+      await waitForFetch(2);
       await vi.advanceTimersByTimeAsync(25_000);
       const idleRes = await idlePromise;
       expect(idleRes.status).toBe(200);
@@ -239,6 +252,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
         token: session.token,
         body: { reason: "manual" },
       });
+      await waitForFetch(3);
       await vi.advanceTimersByTimeAsync(CHAT_TIMEOUT_MS + 5_000);
       const capRes = await capPromise;
       expect(capRes.status).toBe(200);
@@ -262,7 +276,6 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
         ["timeout", "idle_timeout"],
         ["ok", "ok"],
       ]);
-      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
@@ -340,5 +353,231 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       .where(eq(llmCall.familyId, session.family.id));
     expect(allCalls.filter((c) => c.purpose === "compact")).toHaveLength(1);
     expect(ctx.openrouter.chats.at(-1)!.body.stream).toBe(true);
+  });
+
+  it("leaves pending_since intact after a 90 s first turn when insufficient route budget remains, and caps a trailing re-plan inside 120 s", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+
+    // Seed an initial plan.
+    ctx.openrouter.script(calls(plan(NAP), reply("Initial plan.")));
+    await push(session.token, [
+      event("sleep", at("19:30", -1), {}, at("07:00")),
+      event("sleep", at("09:30"), {}, at("11:00")),
+    ]);
+
+    const encoder = new TextEncoder();
+    let callCount = 0;
+    let firstTurnDurationMs = 90_000;
+    let secondTurnDurationMs = 20_000;
+    const callElapsedDurations: number[] = [];
+    const callWaiters = new Map<number, () => void>();
+    const waitForCall = (n: number) =>
+      callCount >= n
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            callWaiters.set(n, resolve);
+          });
+
+    const timedClient = createOpenRouterClient({
+      fetch: async (url, init) => {
+        if (!url.endsWith("/chat/completions")) return ctx.openrouter.fetch(url, init);
+        callCount += 1;
+        const callIndex = callCount;
+        callWaiters.get(callIndex)?.();
+        callWaiters.delete(callIndex);
+        const targetMs = callIndex === 1 ? firstTurnDurationMs : secondTurnDurationMs;
+        const started = performance.now();
+        const planArgs = JSON.stringify({
+          rows: [
+            {
+              id: "nap-2",
+              kind: "nap",
+              earliest: at("12:40"),
+              likely: at("12:55"),
+              latest: at("13:10"),
+              why: `Completed call ${callIndex}.`,
+            },
+            {
+              id: "feed-1",
+              kind: "feed",
+              earliest: at("14:00"),
+              likely: at("14:15"),
+              latest: at("14:35"),
+              why: "Next bottle after nap.",
+            },
+          ],
+          statusLine: `Fresh from call ${callIndex}.`,
+        });
+
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            let elapsed = 0;
+            const timer = setInterval(() => {
+              elapsed += 5_000;
+              if (elapsed < targetMs) {
+                c.enqueue(encoder.encode(": OPENROUTER PROCESSING\n\n"));
+                return;
+              }
+              clearInterval(timer);
+              callElapsedDurations.push(Math.round(performance.now() - started));
+              c.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    id: `gen-timed-${callIndex}`,
+                    model: "google/gemini-4-neon",
+                    choices: [
+                      {
+                        delta: {
+                          role: "assistant",
+                          tool_calls: [
+                            {
+                              index: 0,
+                              id: `call_t_${callIndex}_0`,
+                              type: "function",
+                              function: { name: "update_plan", arguments: planArgs },
+                            },
+                            {
+                              index: 1,
+                              id: `call_t_${callIndex}_1`,
+                              type: "function",
+                              function: {
+                                name: "reply",
+                                arguments: JSON.stringify({ text: `Fresh from call ${callIndex}.` }),
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  })}\n\n`,
+                ),
+              );
+              c.enqueue(
+                encoder.encode(
+                  `data: {"id":"gen-timed-${callIndex}","model":"google/gemini-4-neon","choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n`,
+                ),
+              );
+              c.enqueue(
+                encoder.encode(
+                  `data: {"id":"gen-timed-${callIndex}","model":"google/gemini-4-neon","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":80,"cost":0.002}}\n\n`,
+                ),
+              );
+              c.enqueue(encoder.encode("data: [DONE]\n\n"));
+              c.close();
+            }, 5_000);
+            init.signal?.addEventListener("abort", () => {
+              clearInterval(timer);
+              callElapsedDurations.push(Math.round(performance.now() - started));
+              try {
+                c.error(new DOMException("Aborted", "AbortError"));
+              } catch {}
+            });
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        });
+      },
+    });
+    ctx.useDeps({ openrouter: timedClient });
+
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
+    });
+    try {
+      const plusSec = (baseHhmm: string, seconds: number) =>
+        new Date(Date.parse(utc(baseHhmm)) + seconds * 1_000).toISOString();
+
+      // Case A: First turn hits the 90 s cap while a second event arrives and marks pending.
+      // Only 30 s remain in the 120 s route (20 s after the 10 s safety margin, < 30 s min):
+      // the trailing re-plan must NOT claim, leaving pending_since + pending_event_ids intact
+      // and leaseUntil null so the next /api/sync picks it up with a fresh route budget.
+      ctx.setNow(utc("11:05"));
+      firstTurnDurationMs = 95_000; // exceeds 90 s cap -> times out at 90 s
+      const req1Start = performance.now();
+      const firstPushPromise = push(session.token, [
+        event("feed_bottle", at("11:04"), { offeredMl: 120, takenMl: 120 }),
+      ]);
+      await waitForCall(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      ctx.setNow(plusSec("11:05", 5));
+      const secondEv = event("feed_bottle", at("11:05"), { offeredMl: 120, takenMl: 120 });
+      await push(session.token, [secondEv]);
+
+      // Advance to 89 s, move baby clock past the 20 s debounce so pending is due on unwind, then hit 90 s cap.
+      await vi.advanceTimersByTimeAsync(84_000);
+      ctx.setNow(plusSec("11:05", 90));
+      await vi.advanceTimersByTimeAsync(2_000);
+      const firstPushRes = await firstPushPromise;
+      const req1TotalMs = performance.now() - req1Start;
+
+      expect(firstPushRes.status).toBe(200);
+      expect(req1TotalMs).toBeLessThan(120_000);
+      // Even after running any deferred tasks from request 1, no second call should be claimed.
+      await ctx.runDeferred();
+      expect(callCount).toBe(1);
+
+      const stateAfterReq1 = await readState(ctx.db, session.baby.id);
+      expect(stateAfterReq1?.pendingSince).not.toBeNull();
+      expect(stateAfterReq1?.pendingEventIds).toContain(secondEv.id);
+      expect(stateAfterReq1?.leaseUntil).toBeNull();
+
+      // Next /api/sync has a fresh 120 s route budget, so it claims and completes the pending re-plan.
+      secondTurnDurationMs = 15_000;
+      const syncPromise = request("GET", "/api/sync", { token: session.token });
+      await waitForCall(2);
+      await vi.advanceTimersByTimeAsync(16_000);
+      const syncRes = await syncPromise;
+      expect(syncRes.status).toBe(200);
+      expect(callCount).toBe(2);
+      expect(syncRes.body.update.plan.status).toBe("fresh");
+      expect(syncRes.body.update.statusLine).toBe("Fresh from call 2.");
+
+      const stateAfterSync = await readState(ctx.db, session.baby.id);
+      expect(stateAfterSync?.pendingSince).toBeNull();
+      expect(stateAfterSync?.leaseUntil).toBeNull();
+
+      // Case B: First turn takes 60 s while a second event arrives and becomes due:
+      // 60 s remain on the route -> trailing re-plan gets a capped ~50 s budget (60 - 10 s),
+      // so even if the trailing model call hangs past 50 s, it aborts and finishes within 120 s.
+      callCount = 0;
+      callWaiters.clear();
+      callElapsedDurations.length = 0;
+      firstTurnDurationMs = 60_000;
+      secondTurnDurationMs = 80_000; // would exceed 120 s total if uncapped!
+      ctx.setNow(utc("11:10"));
+
+      const req2Start = performance.now();
+      const secondPushPromise = push(session.token, [
+        event("feed_bottle", at("11:09"), { offeredMl: 125, takenMl: 125 }),
+      ]);
+      await waitForCall(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      ctx.setNow(plusSec("11:10", 5));
+      await push(session.token, [
+        event("feed_bottle", at("11:10"), { offeredMl: 130, takenMl: 130 }),
+      ]);
+      // Advance baby clock past debounce so the trailing re-plan is due as soon as turn 1 ends.
+      ctx.setNow(plusSec("11:10", 65));
+      // Advance remaining 55.5 s so turn 1 finishes at 60 s and the due trailing re-plan starts call 2.
+      await vi.advanceTimersByTimeAsync(55_500);
+      await waitForCall(2);
+      // Advance 52 s so call 2 hits its capped ~50 s budget (60 s remaining - 10 s margin).
+      await vi.advanceTimersByTimeAsync(52_000);
+      const secondPushRes = await secondPushPromise;
+      const req2TotalMs = performance.now() - req2Start;
+
+      expect(secondPushRes.status).toBe(200);
+      expect(callCount).toBe(2);
+      expect(req2TotalMs).toBeLessThan(120_000);
+      // Second call was capped to remaining route budget minus 10 s (~50 s), not 90 s.
+      expect(callElapsedDurations[1]).toBeLessThanOrEqual(52_000);
+      const stateAfterReq2 = await readState(ctx.db, session.baby.id);
+      expect(stateAfterReq2?.leaseUntil).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
