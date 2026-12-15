@@ -493,6 +493,8 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     /// "doctor" marks the "call your doctor" line the planner adds when what the parent wrote or answered matches an
     /// escalation rule (fever, not feeding, fewer wet diapers, hard to wake).
     var safety: String?
+    /// On a reply: the follow-up the server suggested with it (see `ChatTurn.suggestion`).
+    var suggestion: String?
 
     var isDoctorLine: Bool { safety == "doctor" }
 
@@ -511,6 +513,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         question = try c.decodeIfPresent(QuestionDTO.self, forKey: .question)
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
         safety = try c.decodeIfPresent(String.self, forKey: .safety)
+        suggestion = try c.decodeIfPresent(String.self, forKey: .suggestion)
     }
 }
 
@@ -519,6 +522,30 @@ struct ChatTurn: Codable {
     var update: PlanUpdate?
     /// Events the model wrote in this turn, so the cache matches the server at once.
     var events: [EventDTO]?
+    /// One follow-up the parent may want to ask next, shown as a chip above the composer; absent on an older server.
+    var suggestion: String?
+}
+
+/// `GET /chat`: the thread (a bare `ChatMessage[]`, or `{ messages, suggestion? }`) and the latest suggestion.
+struct ChatHistoryDTO: Decodable {
+    var messages: [ChatMessageDTO]
+    var suggestion: String?
+
+    init(messages: [ChatMessageDTO], suggestion: String? = nil) {
+        self.messages = messages
+        self.suggestion = suggestion ?? Self.latest(in: messages)
+    }
+    init(from decoder: Decoder) throws {
+        struct Object: Decodable { var messages: [ChatMessageDTO]; var suggestion: String? }
+        if let list = try? [ChatMessageDTO](from: decoder) { self.init(messages: list); return }
+        let o = try Object(from: decoder)
+        self.init(messages: o.messages, suggestion: o.suggestion)
+    }
+
+    /// The newest reply's own suggestion: a later reply without one means none (never an older reply's).
+    static func latest(in messages: [ChatMessageDTO]) -> String? {
+        messages.last { $0.kind == "model" || $0.kind == "question" }?.suggestion
+    }
 }
 
 struct ModelChoice: Codable, Hashable, Identifiable {

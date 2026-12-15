@@ -227,15 +227,17 @@ struct ChatView: View {
         }
     }
 
+    /// One suggested follow-up from the server (or "What can you do?"): a tap sends it. Hidden while a reply streams and while the
+    /// composer has text; the row keeps its height, so the thread does not jump as the chip comes and goes.
     private var chips: some View {
         HStack(spacing: 8) {
-            if !store.statusActive("teething") {
-                Button { Task { await store.send("I think \(store.ref.contraction) teething") } } label: { Text("Teething").suggestion() }.accessibilityIdentifier("chip.teething")
+            if let s = ChatSuggestion.chip(suggestion: store.chatSuggestion, threadEmpty: store.chat.isEmpty, busy: store.chatBusy, input: input) {
+                Button { Task { await store.send(s) } } label: { Text(s).lineLimit(1).truncationMode(.tail).suggestion() }
+                    .accessibilityLabel(ChatSuggestion.spoken(s)).accessibilityIdentifier("chatSuggestion")
+            } else {
+                Color.clear.frame(height: 36).accessibilityHidden(true)
             }
-            if !store.statusActive("unwell") {
-                Button { Task { await store.send("\(store.ref.Subject) \(store.ref.pronoun == .they ? "seem" : "seems") unwell") } } label: { Text("Unwell").suggestion() }.accessibilityIdentifier("chip.unwell")
-            }
-            Spacer()
+            Spacer(minLength: 0)
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
     }
 

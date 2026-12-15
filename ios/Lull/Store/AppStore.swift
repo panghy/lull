@@ -71,6 +71,8 @@ final class AppStore {
     /// True when the last sync failed: the plan on screen may be old.
     private(set) var planNotRefreshed = false
     private(set) var chatBusy = false
+    /// The follow-up the server suggested with the latest reply (nil: none, the chip shows its default).
+    private(set) var chatSuggestion: String?
     /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
     private(set) var answerAttempt = 0
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
@@ -1422,7 +1424,8 @@ final class AppStore {
     func refreshChat() async {
         let myEpoch = epoch
         var h: [ChatMessageDTO]
-        do { h = try await scoped { try await api.chatHistory() } }
+        let history: ChatHistoryDTO
+        do { history = try await scoped { try await api.chatHistory() }; h = history.messages }
         catch let e as APIError where e == .unauthorized { handleUnauthorized(epoch: myEpoch); return }
         catch { return }
         guard epoch == myEpoch else { return }
@@ -1439,6 +1442,7 @@ final class AppStore {
             return m.createdAt > (h.last?.createdAt ?? .distantPast)
         }
         chat = h; saveBlob("chat", h)
+        chatSuggestion = history.suggestion
     }
 
     // MARK: Decisions, cues, notification actions
@@ -1696,6 +1700,7 @@ final class AppStore {
         for m in turn.messages where !chat.contains(where: { $0.id == m.id }) { chat.append(m) }
         saveBlob("chat", chat)
         if let u = turn.update { apply(u) }
+        chatSuggestion = turn.suggestion ?? ChatHistoryDTO.latest(in: turn.messages)
     }
 
     private func appendChat(_ m: ChatMessageDTO) { chat.append(m); saveBlob("chat", chat) }

@@ -140,7 +140,7 @@ protocol APIClient: AnyObject {
     /// `DELETE /api/babies/:id`: for good, with the baby's log, plan and chat. 409 `last_baby`.
     func deleteBaby(id: String) async throws
     // Proposed: not on the server yet. A 404 is answered calmly (see `AppStore`).
-    func chatHistory() async throws -> [ChatMessageDTO]
+    func chatHistory() async throws -> ChatHistoryDTO
     func sendChat(_ text: String) async throws -> ChatTurn
     /// `POST /api/chat` as a stream (`Accept: text/event-stream`): the reply as it is written, ending with `done`. Errors before the stream
     /// starts keep their HTTP status (`APIError`); a break after it started throws `ChatStreamFailure.dropped`. An older server that
@@ -316,7 +316,7 @@ final class HTTPAPIClient: APIClient {
     func leaveFamily() async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("POST", "account/leave") } }
 
     // Proposed routes.
-    func chatHistory() async throws -> [ChatMessageDTO] { try await get("chat") }
+    func chatHistory() async throws -> ChatHistoryDTO { try await get("chat") }
     func sendChat(_ text: String) async throws -> ChatTurn { try await send("POST", "chat", ["text": text]) }
 
     /// The pings come every 15 s: the request may be idle for longer than that, but not for a minute and a half.

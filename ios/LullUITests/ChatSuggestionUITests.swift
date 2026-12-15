@@ -1,0 +1,62 @@
+import XCTest
+
+/// The one suggested follow-up above the composer: the default on an empty thread, the server's after a reply, hidden while typing and
+/// while a reply streams, and a tap sends it.
+final class ChatSuggestionUITests: XCTestCase {
+    @MainActor func launch(_ extra: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment = ["LULL_MOCK": "1", "LULL_NOW": "2026-12-08T14:10", "LULL_SHEET": "chat"].merging(extra) { $1 }
+        app.launch()
+        return app
+    }
+    @MainActor func chip(_ app: XCUIApplication) -> XCUIElement { app.buttons["chatSuggestion"] }
+
+    @MainActor func testTheDefaultThenTheServersSuggestionAndATapSendsIt() {
+        let app = launch()
+        let c = chip(app)
+        XCTAssertTrue(c.waitForExistence(timeout: 10), "the default on an empty thread")
+        XCTAssertEqual(c.label, "Suggested: What can you do?")
+        XCTAssertFalse(app.buttons["chip.teething"].exists, "no fixed chips")
+        XCTAssertFalse(app.buttons["chip.unwell"].exists)
+        c.tap()
+        // sent as the parent's message, then the reply brings the mock's first suggestion
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'parentText' AND label == 'What can you do?'")).firstMatch
+            .waitForExistence(timeout: 8))
+        let next = app.buttons.matching(NSPredicate(format: "identifier == 'chatSuggestion' AND label == 'Suggested: When should bedtime be tonight?'")).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 10), "the reply's suggestion: \(chip(app).exists ? chip(app).label : "none")")
+        next.tap()
+        let third = app.buttons.matching(NSPredicate(format: "identifier == 'chatSuggestion' AND label == 'Suggested: Is he getting enough day sleep?'")).firstMatch
+        XCTAssertTrue(third.waitForExistence(timeout: 10), "varied: a different one after the next reply")
+    }
+
+    @MainActor func testHiddenWhileTheComposerHasText() {
+        let app = launch()
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
+        let input = app.textFields["chatInput"]
+        input.tap(); input.typeText("he")
+        XCTAssertTrue(chip(app).waitForNonExistence(timeout: 3), "hidden while typing")
+        input.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 3), "back once the field is empty")
+    }
+
+    @MainActor func testHiddenWhileAReplyStreams() {
+        let app = launch(["LULL_CHAT_STREAM": "1"])
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
+        chip(app).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chatReplyWaiting"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(chip(app).exists, "hidden while the reply streams")
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 30), "back with the reply")
+    }
+
+    /// An older server sends no suggestion: the default stays, and teething is still reached by typing.
+    @MainActor func testAnOlderServerKeepsTheDefault() {
+        let app = launch(["LULL_CHAT_SUGGESTIONS": "0"])
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
+        let input = app.textFields["chatInput"]
+        input.tap(); input.typeText("I think he is teething")
+        app.buttons["chatSend"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chatQuestion"].firstMatch.waitForExistence(timeout: 8), "the teething question still comes")
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(chip(app).label, "Suggested: What can you do?")
+    }
+}

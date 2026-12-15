@@ -173,3 +173,18 @@ struct ReplySlice: View {
             }
     }
 }
+
+/// The one suggested follow-up above the composer.
+enum ChatSuggestion {
+    /// On an empty thread, or when the server sent none (an older server).
+    static let fallback = "What can you do?"
+
+    /// The chip's text, or nil to hide it: hidden while a reply streams and while the composer has text.
+    static func chip(suggestion: String?, threadEmpty: Bool, busy: Bool, input: String) -> String? {
+        guard !busy, input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard !threadEmpty, let s = suggestion?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return fallback }
+        return s
+    }
+
+    static func spoken(_ s: String) -> String { "Suggested: \(s)" }
+}

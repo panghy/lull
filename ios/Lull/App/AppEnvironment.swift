@@ -92,6 +92,8 @@ final class AppEnvironment {
             // LULL_CHAT_STREAM=1: the chat reply streams (dots, then words); =reset: words, a reset, then the words again; =slow: the dots
             // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled); =long: a reply several screens long.
             // LULL_CHAT_REPLY: the mock's reply text (a short one, or paragraphs with blank lines between them)
+            // LULL_CHAT_SUGGESTIONS=0: an older server, no suggested follow-ups
+            if env["LULL_CHAT_SUGGESTIONS"] == "0" { mock.chatSuggestions = [] }
             if let reply = env["LULL_CHAT_REPLY"] { mock.chatReplyOverride = reply.replacingOccurrences(of: "\\n", with: "\n") }
             if let mode = env["LULL_CHAT_STREAM"] {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
