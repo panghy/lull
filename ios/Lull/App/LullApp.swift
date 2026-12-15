@@ -59,7 +59,9 @@ extension View {
             let parts = raw.split(separator: "x").compactMap { Double($0) }
             if parts.count == 2 {
                 // LULL_SAFE_LEADING=62: a safe area only on the leading side (a notch or a hinge on one side), to see that nothing peeks
+                // LULL_SAFE_TRAILING=100: one on the trailing side (the folded Duo's vertical bar)
                 self.safeAreaPadding(.leading, Double(ProcessInfo.processInfo.environment["LULL_SAFE_LEADING"] ?? "") ?? 0)
+                    .safeAreaPadding(.trailing, Double(ProcessInfo.processInfo.environment["LULL_SAFE_TRAILING"] ?? "") ?? 0)
                     .frame(width: parts[0], height: parts[1]).clipped()
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).ignoresSafeArea()
             } else { self }

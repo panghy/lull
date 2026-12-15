@@ -24,6 +24,21 @@ import XCTest
         XCTAssertEqual(AmbientState.dayAwake.scene.cloudAlpha, 0.065, "the fainter day clouds")
     }
 
+    /// The sun, moon and clouds are laid out in the width left of a trailing strip (the folded Duo's vertical bar), not behind it.
+    func testTheSkysThingsKeepClearOfATrailingSafeInset() {
+        let size = CGSize(width: 466, height: 1000)
+        let plain = AmbientPainter.scale(size: size, trailingInset: 0)
+        let strip = AmbientPainter.scale(size: size, trailingInset: 100)
+        XCTAssertEqual(plain.sx, 466 / 402, accuracy: 1e-9)
+        XCTAssertEqual(strip.sx, 366 / 402, accuracy: 1e-9, "scaled into the 366 pt left of the strip")
+        XCTAssertEqual(strip.sy, plain.sy, "the height is untouched")
+        // the sun's design x (right edge of its rays) ends left of the strip
+        let sunRight = (AmbientState.dayAwake.scene.sunX + 60) * strip.sx
+        XCTAssertLessThanOrEqual(sunRight, size.width - 100 + 0.5)
+        XCTAssertEqual(AmbientPainter.scale(size: size, trailingInset: -5).sx, plain.sx, "a negative inset counts as none")
+        XCTAssertEqual(AmbientPainter.scale(size: size, trailingInset: 500).sx, 0, accuracy: 1e-9, "never negative")
+    }
+
     func testAChangeIsFastInWithALongEaseOut() {
         XCTAssertEqual(AmbientTiming.ease(0), 0)
         XCTAssertEqual(AmbientTiming.ease(0.42), 1 - exp(-1), accuracy: 1e-9, "τ = 0.42 s")
