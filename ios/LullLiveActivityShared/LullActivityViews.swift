@@ -107,13 +107,20 @@ struct LullLockScreenCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
             if let undo = p.undo {
-                Text(undo.label)
-                    .font(LullActivityFont.ui(14, .medium))
-                    .foregroundStyle(LullPalette.dim)
-                    .lineLimit(2)
+                // the hold: what was just logged, and Undo; nothing ticks
+                VStack(alignment: .leading, spacing: 2) {
+                    babyRow
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 14, weight: .semibold)).accessibilityHidden(true)
+                        Text(undo.label).font(LullActivityFont.ui(15, .semibold)).lineLimit(2)
+                    }
+                    .foregroundStyle(p.tint.color)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(p.accessibilityLabel)
             } else {
+                header
                 VStack(alignment: .leading, spacing: 6) {
                     LullZoneBar(track: p.track, tint: p.tint.color)
                     targetRow
@@ -133,12 +140,7 @@ struct LullLockScreenCard: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                if let name = p.babyName {
-                    HStack(spacing: 6) {
-                        LullBabyDot(index: p.babyColorIndex)
-                        Text(name).font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
-                    }
-                }
+                babyRow
                 HStack(spacing: 6) {
                     Image(systemName: p.symbol).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
                     Text(p.phaseLabel).font(LullActivityFont.ui(15, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
@@ -161,6 +163,15 @@ struct LullLockScreenCard: View {
                     .frame(maxWidth: 140, alignment: .trailing)
             }
             .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var babyRow: some View {
+        if let name = p.babyName {
+            HStack(spacing: 6) {
+                LullBabyDot(index: p.babyColorIndex)
+                Text(name).font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+            }
         }
     }
 
@@ -203,10 +214,12 @@ struct LullWatchCard: View {
             if p.babyName != nil {
                 Text(p.phaseLabel).font(LullActivityFont.ui(12, .medium)).foregroundStyle(p.tint.color).lineLimit(1)
             }
-            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
-                .font(LullActivityFont.display(22, .semibold))
-                .foregroundStyle(LullPalette.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
+            if p.undo == nil {
+                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                    .font(LullActivityFont.display(22, .semibold))
+                    .foregroundStyle(LullPalette.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+            }
             if let t = p.undo?.label ?? p.targetLabel {
                 Text(t).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
             }

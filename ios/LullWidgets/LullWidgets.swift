@@ -30,7 +30,7 @@ struct LullLiveActivityWidget: Widget {
                     .accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                    LullActivityClockText(clock: p.undo == nil ? p.clock : .none, countdownFrom: p.track.lowerBound)
                         .font(LullActivityFont.display(20, .semibold))
                         .foregroundStyle(p.tint.color)
                         .multilineTextAlignment(.trailing)
