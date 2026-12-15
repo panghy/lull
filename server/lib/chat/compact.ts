@@ -13,6 +13,7 @@ import { applyCacheBreakpoints } from "../llm/cache";
 import { logCall } from "../llm/calls";
 import {
   COMPACT_TIMEOUT_MS,
+  formatFailureDetail,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
   type ChatRequest,
@@ -151,12 +152,15 @@ export async function compactIfNeeded(
   } catch (error) {
     if (!(error instanceof OpenRouterError)) throw error;
     const failedLatencyMs = performance.now() - started;
-    if (error.kind === "timeout" || error.kind === "unavailable") {
+    const detail = formatFailureDetail(error);
+    if (error.kind !== "cancelled") {
       console.warn("openrouter call failed", {
         purpose: "compact",
         model,
         kind: error.kind,
+        status: error.status ?? null,
         reason: error.reason ?? null,
+        detail,
         latencyMs: Math.round(failedLatencyMs),
       });
     }
@@ -166,7 +170,7 @@ export async function compactIfNeeded(
       latencyMs: failedLatencyMs,
       outcome: error.kind,
       generationId: null,
-      validation: error.reason ?? null,
+      validation: detail,
     });
     return false;
   }

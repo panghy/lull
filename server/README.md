@@ -651,6 +651,8 @@ Every model call (plan, chat, onboarding, and compaction) streams from OpenRoute
 20 s idle timeout (aborts only if no bytes arrive for 20 s) and a 90 s overall turn cap
 (60 s for compaction; routes set `maxDuration = 120`). Timeouts log `outcome: "timeout"`
 and distinguish `idle_timeout` vs `total_timeout` in `llm_call.validation` (and server logs),
+while recording the HTTP status and short sanitized error reason (`http 503: …`, `http 429: …`,
+`http 400: …`, redacted from `GET /api/debug/calls` for non-founder managed tiers) on other failures,
 while upstream 5xx/network errors log `outcome: "unavailable"`. The call at the end of a debounce window runs
 after the answer was sent (Next.js `after`) under the enclosing route's 120 s deadline: it
 caps its turn budget to the remaining route time minus a 10 s safety margin, and if less

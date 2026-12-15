@@ -301,7 +301,50 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
       .where(eq(llmCall.familyId, session.family.id));
     expect(callRows.every((r) => r.billingMode === "managed")).toBe(true);
 
-    // Founder override sees full details in GET /api/debug/calls
+    // Managed-tier non-founder GET /api/debug/calls redacts vendor/OpenRouter error detail on failed calls
+    // while keeping timeout reasons (idle_timeout/total_timeout) and full DB rows for diagnostics.
+    ctx.openrouter.script(
+      { fail: 503, message: "Provider returned error (Google: gemini overloaded)" },
+      { fail: "timeout" },
+    );
+    await ctx.advance(1_000);
+    await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "Check nap time?" },
+    });
+    await ctx.advance(1_000);
+    await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "Still there?" },
+    });
+    const managedErrDebug = await request("GET", "/api/debug/calls", { token: session.token });
+    expect(managedErrDebug.status).toBe(200);
+    expect(managedErrDebug.body[0]).toMatchObject({
+      outcome: "timeout",
+      validation: "total_timeout",
+    });
+    expect(managedErrDebug.body[1]).toMatchObject({
+      outcome: "unavailable",
+      validation: null,
+    });
+    expect(JSON.stringify(managedErrDebug.body).toLowerCase()).not.toContain("google");
+    expect(JSON.stringify(managedErrDebug.body).toLowerCase()).not.toContain("gemini");
+    expect(JSON.stringify(managedErrDebug.body).toLowerCase()).not.toContain("openrouter");
+
+    // DB rows still record the full diagnostic detail.
+    const dbErrRows = await ctx.db
+      .select()
+      .from(llmCall)
+      .where(eq(llmCall.familyId, session.family.id));
+    expect(
+      dbErrRows.some(
+        (r) =>
+          r.outcome === "unavailable" &&
+          r.validation === "http 503: Provider returned error (Google: gemini overloaded)",
+      ),
+    ).toBe(true);
+
+    // Founder override sees full details in GET /api/debug/calls (including failure validation)
     await ctx.db.insert(entitlementOverride).values({
       familyId: session.family.id,
       tier: "pro",
@@ -310,6 +353,10 @@ describe("monetization runtime e2e (routing, redaction, lapse gating, exit paths
     const founderDebug = await request("GET", "/api/debug/calls", { token: session.token });
     expect(founderDebug.status).toBe(200);
     expect(founderDebug.body[0].model).toBe("managed/standard-model");
+    expect(founderDebug.body[1]).toMatchObject({
+      outcome: "unavailable",
+      validation: "http 503: Provider returned error (Google: gemini overloaded)",
+    });
 
     // problemToFix on managed tier NEVER leaks OpenRouter credit/key/model-refusal copy
     ctx.openrouter.script({ fail: 402, message: "Insufficient OpenRouter credits" });

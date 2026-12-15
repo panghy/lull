@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createOpenRouterClient, OpenRouterError } from "./openrouter";
+import { createOpenRouterClient, formatFailureDetail, OpenRouterError } from "./openrouter";
 
 const KEY = "sk-or-v1-secret-key-0000000000000000000000";
 
@@ -1003,6 +1003,132 @@ describe("the OpenRouter client", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("preserves provider metadata.raw on 503/429 JSON errors, 200 SSE errors, and non-JSON 502/503 bodies", async () => {
+      // 1) 503 JSON with metadata.raw nested JSON error + provider_name.
+      const metaClient = client(() =>
+        json(
+          {
+            error: {
+              code: 503,
+              message: "Provider returned error",
+              metadata: {
+                provider_name: "Google",
+                raw: JSON.stringify({ error: { message: "Model overloaded" } }),
+              },
+            },
+          },
+          503,
+        ),
+      );
+      const metaErr = await failure(metaClient.openrouter.chat(KEY, { model: "a/b", messages: [] }));
+      expect(metaErr.kind).toBe("unavailable");
+      expect(metaErr.status).toBe(503);
+      expect(formatFailureDetail(metaErr)).toBe(
+        "http 503: Provider returned error (Google: Model overloaded)",
+      );
+
+      // 2) 200 SSE frame carrying an error with metadata.raw.
+      const sseMetaClient = client(() =>
+        sseResponse([
+          `data: ${JSON.stringify({
+            error: {
+              code: 429,
+              message: "Provider returned error",
+              metadata: { provider_name: "OpenAI", raw: "Rate limit reached" },
+            },
+          })}\n\n`,
+        ]),
+      );
+      const sseErr = await failure(
+        sseMetaClient.openrouter.chat(KEY, { model: "a/b", messages: [] }),
+      );
+      expect(sseErr.kind).toBe("unavailable");
+      expect(sseErr.status).toBe(429);
+      expect(formatFailureDetail(sseErr)).toBe(
+        "http 429: Provider returned error (OpenAI: Rate limit reached)",
+      );
+
+      // 3) Non-JSON HTML 502 gateway page preserves readable text instead of "no detail".
+      const htmlClient = client(
+        () =>
+          new Response("<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>", {
+            status: 502,
+            headers: { "content-type": "text/html" },
+          }),
+      );
+      const htmlErr = await failure(htmlClient.openrouter.chat(KEY, { model: "a/b", messages: [] }));
+      expect(htmlErr.kind).toBe("unavailable");
+      expect(htmlErr.status).toBe(502);
+      expect(formatFailureDetail(htmlErr)).toContain("http 502:");
+      expect(formatFailureDetail(htmlErr)).toContain("502 Bad Gateway");
+    });
+  });
+
+  describe("formatFailureDetail", () => {
+    it("preserves timeout reason strings unchanged for iOS Settings -> Debug", () => {
+      expect(
+        formatFailureDetail(
+          new OpenRouterError("timeout", "OpenRouter sent no data for 20000 ms", undefined, "idle_timeout"),
+        ),
+      ).toBe("idle_timeout");
+      expect(
+        formatFailureDetail(
+          new OpenRouterError("timeout", "OpenRouter did not answer in 90000 ms", undefined, "total_timeout"),
+        ),
+      ).toBe("total_timeout");
+    });
+
+    it("formats HTTP status and concise single-line reason for 503, 429, 400, 401, 402", () => {
+      expect(
+        formatFailureDetail(new OpenRouterError("unavailable", "OpenRouter answered 503: provider down", 503)),
+      ).toBe("http 503: provider down");
+      expect(
+        formatFailureDetail(
+          new OpenRouterError("unavailable", "OpenRouter answered 429: Rate limit\n  exceeded\tnow", 429),
+        ),
+      ).toBe("http 429: Rate limit exceeded now");
+      expect(
+        formatFailureDetail(
+          new OpenRouterError("rejected", "OpenRouter answered 400: google/bad is not a valid model ID", 400),
+        ),
+      ).toBe("http 400: google/bad is not a valid model ID");
+      expect(
+        formatFailureDetail(new OpenRouterError("unavailable", "OpenRouter answered 503: no detail", 503)),
+      ).toBe("http 503");
+    });
+
+    it("formats network errors and empty streams without status", () => {
+      expect(
+        formatFailureDetail(new OpenRouterError("unavailable", "OpenRouter could not be reached")),
+      ).toBe("OpenRouter could not be reached");
+      expect(
+        formatFailureDetail(new OpenRouterError("unavailable", "OpenRouter's stream had no message")),
+      ).toBe("OpenRouter's stream had no message");
+    });
+
+    it("strips API keys, bearer tokens, and api_key params, and truncates to at most 160 chars", () => {
+      const secretLeak = formatFailureDetail(
+        new OpenRouterError(
+          "invalid_key",
+          "OpenRouter answered 401: Invalid key sk-or-v1-secret1234567890abcdef and Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig api_key=abc123456",
+          401,
+        ),
+      );
+      expect(secretLeak).not.toContain("sk-or-v1-");
+      expect(secretLeak).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+      expect(secretLeak).not.toContain("abc123456");
+      expect(secretLeak).toContain("[key]");
+      expect(secretLeak).toContain("Bearer [redacted]");
+      expect(secretLeak).toContain("api_key=[redacted]");
+
+      const veryLong = formatFailureDetail(
+        new OpenRouterError("unavailable", `OpenRouter answered 503: ${"overloaded ".repeat(30)}`, 503),
+      )!;
+      expect(veryLong.length).toBeLessThanOrEqual(160);
+      expect(veryLong.endsWith("…")).toBe(true);
+      expect(veryLong.startsWith("http 503: ")).toBe(true);
     });
   });
 });

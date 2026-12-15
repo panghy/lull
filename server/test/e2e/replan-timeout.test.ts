@@ -258,7 +258,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       expect(capRes.status).toBe(200);
       expect(capRes.body.plan.status).toBe("shifted");
 
-      // 4) Real 503 upstream error keeps outcome "unavailable" with validation null.
+      // 4) Real 503 upstream error keeps outcome "unavailable" with formatted HTTP status + reason.
       ctx.setNow(utc("11:20"));
       mode = "http503";
       const downRes = await request("POST", "/api/plan", {
@@ -271,7 +271,7 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       const debug = await request("GET", "/api/debug/calls", { token: session.token });
       expect(debug.status).toBe(200);
       expect(debug.body.slice(0, 4).map((c: any) => [c.outcome, c.validation])).toEqual([
-        ["unavailable", null],
+        ["unavailable", "http 503: provider down"],
         ["timeout", "total_timeout"],
         ["timeout", "idle_timeout"],
         ["ok", "ok"],
@@ -578,6 +578,104 @@ describe("re-plan streaming, idle/total timeouts, and compaction budget", () => 
       expect(stateAfterReq2?.leaseUntil).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("logs HTTP status and sanitized error detail on 503, 429, 400 failures in plan, chat, and compact", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("10:00"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // 1) Plan 503 -> unavailable + "http 503: ..."
+      ctx.openrouter.script({ fail: 503, message: "upstream overloaded" });
+      await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+
+      // 2) Chat 429 -> unavailable + "http 429: ..."
+      ctx.setNow(utc("10:05"));
+      ctx.openrouter.script({ fail: 429, message: "Rate limit exceeded" });
+      await request("POST", "/api/chat", { token: session.token, body: { text: "How is today?" } });
+
+      // 3) Chat 400 -> rejected + "http 400: ..." (and warn includes status + detail)
+      ctx.setNow(utc("10:06"));
+      ctx.openrouter.script({ fail: 400, message: "bad model parameter" });
+      await request("POST", "/api/chat", { token: session.token, body: { text: "Any updates?" } });
+
+      // 4) Compact 503 -> unavailable + "http 503: ..." (after a healthy plan clears pending retry).
+      const seedRows = [];
+      for (let i = 0; i <= VERBATIM_TURNS + COMPACT_SLACK_TURNS + 1; i += 1) {
+        const atTime = new Date(Date.parse(utc("08:00")) + i * 60_000);
+        seedRows.push(
+          {
+            babyId: session.baby.id,
+            kind: "parent" as const,
+            visible: true,
+            content: { text: `msg ${i}` },
+            createdAt: atTime,
+          },
+          {
+            babyId: session.baby.id,
+            kind: "model_text" as const,
+            visible: true,
+            content: { text: `reply ${i}` },
+            createdAt: new Date(atTime.getTime() + 1_000),
+          },
+        );
+      }
+      await ctx.db.insert(chatMessage).values(seedRows);
+      ctx.setNow(utc("10:10"));
+      ctx.openrouter.script(
+        calls(plan(NAP), reply("Plan back online.")),
+        { fail: 503, message: "compact provider error" },
+      );
+      await request("POST", "/api/plan", { token: session.token, body: { reason: "manual" } });
+      ctx.setNow(utc("10:11"));
+      await ctx.runDeferred();
+
+      const debug = await request("GET", "/api/debug/calls", { token: session.token });
+      expect(debug.status).toBe(200);
+      expect(
+        debug.body.slice(0, 5).map((c: any) => [c.purpose, c.outcome, c.validation]),
+      ).toEqual([
+        ["compact", "unavailable", "http 503: compact provider error"],
+        ["plan", "ok", "ok"],
+        ["chat", "rejected", "http 400: bad model parameter"],
+        ["chat", "unavailable", "http 429: Rate limit exceeded"],
+        ["plan", "unavailable", "http 503: upstream overloaded"],
+      ]);
+
+      const failureWarns = warnSpy.mock.calls
+        .filter(([msg]) => msg === "openrouter call failed")
+        .map(([, payload]) => payload);
+      expect(failureWarns).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            purpose: "plan",
+            kind: "unavailable",
+            status: 503,
+            detail: "http 503: upstream overloaded",
+          }),
+          expect.objectContaining({
+            purpose: "chat",
+            kind: "unavailable",
+            status: 429,
+            detail: "http 429: Rate limit exceeded",
+          }),
+          expect.objectContaining({
+            purpose: "chat",
+            kind: "rejected",
+            status: 400,
+            detail: "http 400: bad model parameter",
+          }),
+          expect.objectContaining({
+            purpose: "compact",
+            kind: "unavailable",
+            status: 503,
+            detail: "http 503: compact provider error",
+          }),
+        ]),
+      );
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });
