@@ -17,8 +17,8 @@ final class VerticalBarUITests: XCTestCase {
     @MainActor func tab(_ app: XCUIApplication, _ t: String) -> XCUIElement {
         let own = app.buttons["tab.\(t)"]
         if own.exists { return own }
-        let q = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == ''", Self.titles[t]!))
-        return q.allElementsBoundByIndex.first { $0.frame.width > 0 && $0.frame.width.isFinite } ?? q.firstMatch
+        // (the hidden keyboard-shortcut buttons have "shortcut." identifiers, so only the system bar's are unidentified)
+        return app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == ''", Self.titles[t]!)).firstMatch
     }
     /// Whether this simulator has the strip: the clock and the bar at the right edge (the folded Duo's outer display is narrow and tall).
     @MainActor func hasStrip(_ app: XCUIApplication) -> Bool { tab(app, "home").frame.minX > app.frame.width * 0.8 }
@@ -27,6 +27,7 @@ final class VerticalBarUITests: XCTestCase {
         let app = try launch()
         let home = tab(app, "home"), plus = app.buttons["logButton"]
         XCTAssertTrue(plus.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "logButton").count, 1, "one +, not one per tab")
         if hasStrip(app) {
             // the strip: tabs stacked at the right edge, the + above them, nothing floating at the bottom
             for id in ["chat", "history", "settings"] {

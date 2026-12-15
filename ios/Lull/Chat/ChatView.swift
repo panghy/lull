@@ -7,7 +7,7 @@ struct ChatView: View {
     @Environment(\.tabActive) private var tabActive
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
-    @State private var input = ""
+    private var input: String { get { store.chatInput } nonmutating set { store.chatInput = newValue } }
     /// Questions whose last answer was given on this phone (key: question id and attempt). The card is gone then, so the text must not stay hidden if the clocks disagree.
     @State private var answeredHere: Set<String> = []
     @FocusState private var focused: Bool
@@ -261,7 +261,7 @@ struct ChatView: View {
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message", text: $input, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
+                    TextField("Message", text: $store.chatInput, prompt: Text("Ask about sleep, feeds…").foregroundStyle(.secondary), axis: .vertical)
                         .lineLimit(1...4).focused($focused).font(Theme.ui(15.5)).foregroundStyle(.primary).tint(ChatColors.action)
                         .padding(.vertical, 15).accessibilityIdentifier("chatInput").submitLabel(.send)
                         // a hardware keyboard: Return sends, Shift+Return lets the line through

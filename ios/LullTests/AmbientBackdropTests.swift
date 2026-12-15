@@ -39,6 +39,13 @@ import XCTest
         XCTAssertEqual(AmbientPainter.scale(size: size, trailingInset: 500).sx, 0, accuracy: 1e-9, "never negative")
     }
 
+    /// Only the vertical bar's strip moves the sky; a notch in landscape (a safe inset too) leaves it where it was.
+    func testTheSkyIgnoresATrailingInsetUnlessTheVerticalBarIsInUse() {
+        XCTAssertEqual(AmbientBackdrop.stripInset(trailingSafeInset: 59, verticalBar: false), 0, "a notched iPhone in landscape: pixel-identical")
+        XCTAssertEqual(AmbientBackdrop.stripInset(trailingSafeInset: 100, verticalBar: true), 100, "the folded Duo's strip")
+        XCTAssertEqual(AmbientBackdrop.stripInset(trailingSafeInset: -3, verticalBar: true), 0)
+    }
+
     func testAChangeIsFastInWithALongEaseOut() {
         XCTAssertEqual(AmbientTiming.ease(0), 0)
         XCTAssertEqual(AmbientTiming.ease(0.42), 1 - exp(-1), accuracy: 1e-9, "τ = 0.42 s")

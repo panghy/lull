@@ -81,6 +81,7 @@ struct RootView: View {
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .environment(\.layoutMode, layoutMode)
+        .environment(\.verticalBarInUse, usesVerticalBar)
         .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode) }
@@ -147,13 +148,13 @@ struct RootView: View {
     /// The iPad's keyboard shortcuts (they show when ⌘ is held on a hardware keyboard).
     private var shortcuts: some View {
         Group {
-            Button("Log") { if allowed("Log") { sheet = .log } }.keyboardShortcut(KeyEquivalent("n"), modifiers: .command)
-            Button("Asleep") { if allowed("Asleep") { sheet = .asleep } }.keyboardShortcut(KeyEquivalent("s"), modifiers: [.command, .shift])
-            Button(PadShortcuts.title(PadShortcuts.item(titled: "Awake")!, wake: WakeKind.of(store.home, now: store.now))) { if allowed("Awake") { openAwakeSheet() } }.keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
-            Button("Home") { tabs.select(.home) }.keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
-            Button("Chat") { tabs.select(.chat) }.keyboardShortcut(KeyEquivalent("2"), modifiers: .command)
-            Button("Log list") { tabs.select(.history) }.keyboardShortcut(KeyEquivalent("3"), modifiers: .command)
-            Button("Settings") { tabs.select(.settings) }.keyboardShortcut(KeyEquivalent("4"), modifiers: .command)
+            Button("Log") { if allowed("Log") { sheet = .log } }.accessibilityIdentifier("shortcut.log").keyboardShortcut(KeyEquivalent("n"), modifiers: .command)
+            Button("Asleep") { if allowed("Asleep") { sheet = .asleep } }.accessibilityIdentifier("shortcut.asleep").keyboardShortcut(KeyEquivalent("s"), modifiers: [.command, .shift])
+            Button(PadShortcuts.title(PadShortcuts.item(titled: "Awake")!, wake: WakeKind.of(store.home, now: store.now))) { if allowed("Awake") { openAwakeSheet() } }.accessibilityIdentifier("shortcut.awake").keyboardShortcut(KeyEquivalent("w"), modifiers: [.command, .shift])
+            Button("Home") { tabs.select(.home) }.accessibilityIdentifier("shortcut.home").keyboardShortcut(KeyEquivalent("1"), modifiers: .command)
+            Button("Chat") { tabs.select(.chat) }.accessibilityIdentifier("shortcut.chat").keyboardShortcut(KeyEquivalent("2"), modifiers: .command)
+            Button("Log list") { tabs.select(.history) }.accessibilityIdentifier("shortcut.loglist").keyboardShortcut(KeyEquivalent("3"), modifiers: .command)
+            Button("Settings") { tabs.select(.settings) }.accessibilityIdentifier("shortcut.settings").keyboardShortcut(KeyEquivalent("4"), modifiers: .command)
         }
         .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
     }

@@ -377,7 +377,12 @@ struct AmbientBackdrop: View {
     /// A change is still drawing (a still backdrop runs its clock only then).
     @State private var changing = false
     /// The trailing safe area (the folded Duo's vertical bar), measured by an invisible view that respects it; the sky itself runs under it.
-    @State private var stripInset = 0.0
+    @State private var trailingInset = 0.0
+    /// Set when the system's vertical bar is in use (the folded Duo); only then does the sky make room for the trailing safe area.
+    @Environment(\.verticalBarInUse) private var verticalBarInUse
+    private var stripInset: Double { Self.stripInset(trailingSafeInset: trailingInset, verticalBar: verticalBarInUse) }
+    /// The width of the strip the sky keeps clear of: the trailing safe inset, but only for the vertical bar (a notch in landscape leaves the sky as it was).
+    static func stripInset(trailingSafeInset: Double, verticalBar: Bool) -> Double { verticalBar ? max(0, trailingSafeInset) : 0 }
 
     private var motion: AmbientMotion { AmbientMotion.of(reduceMotion: reduceMotion, lowPower: lowPower) }
     private var paused: Bool { scenePhase != .active || (motion == .still && !changing) }
@@ -409,7 +414,7 @@ struct AmbientBackdrop: View {
     var body: some View {
         ZStack {
             sky
-            Color.clear.onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.trailing) } action: { stripInset = $0 }
+            Color.clear.onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.trailing) } action: { trailingInset = $0 }
                 .allowsHitTesting(false).accessibilityHidden(true)
             if Self.probe {
                 Text("\(state.rawValue), \(motionWords)\(paused ? ", paused" : "")").font(.system(size: 1)).opacity(0.01)

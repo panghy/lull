@@ -13,6 +13,15 @@ enum VerticalBar {
     }
 }
 
+private struct VerticalBarInUseKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Whether the system's vertical bar is in use (the folded iPhone Duo's compact layout).
+    var verticalBarInUse: Bool {
+        get { self[VerticalBarInUseKey.self] }
+        set { self[VerticalBarInUseKey.self] = newValue }
+    }
+}
+
 /// An invisible view that reports the trait collection's `verticalBarEdge` (the system gives it no SwiftUI environment value).
 struct VerticalBarEdgeReader: UIViewRepresentable {
     @Binding var edge: Int
@@ -56,7 +65,8 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
                                 ToolbarItem(placement: .bottomBar) {
                                     Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
                                         .buttonStyle(.glassProminent).tint(Theme.accent)
-                                        .accessibilityLabel("Log").accessibilityIdentifier("logButton")
+                                        // each tab has its own + in the tree; only the shown tab's is "logButton"
+                                        .accessibilityLabel("Log").accessibilityIdentifier(selection == t ? "logButton" : "logButton.\(t.rawValue)")
                                 }
                             }
                     }
