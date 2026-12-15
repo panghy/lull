@@ -102,6 +102,8 @@ final class AppEnvironment {
                 // slow on purpose: a UI test needs seconds to look at each stage
                 mock.streamDelayMs = 2500
                 mock.streamFirstDelayMs = mode == "slow" ? 12_000 : 4000
+                // LULL_CHAT_FIRST_TOKEN_MS: how long the dots show before the first words (as on a fast server, or a busy test machine)
+                if let ms = env["LULL_CHAT_FIRST_TOKEN_MS"].flatMap(Int.init) { mock.streamFirstDelayMs = ms }
                 switch mode {
                 case "reset": mock.streamScript = [.delta("Let me check the "), .delta("log first. "), .reset] + words.map { .delta($0) }
                 case "drop": mock.streamScript = [.delta("Today he "), .delta("is on track. ")]; mock.streamEnd = .dropped

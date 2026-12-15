@@ -57,12 +57,13 @@ final class ChatSuggestionUITests: XCTestCase {
     }
 
     @MainActor func testHiddenWhileAReplyStreams() {
-        let app = launch(["LULL_CHAT_STREAM": "1"])
+        // the slow server: the dots hold for 12 s, a window a busy machine cannot miss
+        let app = launch(["LULL_CHAT_STREAM": "slow"])
         XCTAssertTrue(chip(app).waitForExistence(timeout: 10))
         chip(app).tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chatReplyWaiting"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["chatReplyWaiting"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(chip(app).exists, "hidden while the reply streams")
-        XCTAssertTrue(chip(app).waitForExistence(timeout: 30), "back with the reply")
+        XCTAssertTrue(chip(app).waitForExistence(timeout: 60), "back with the reply")
     }
 
     /// An older server sends no suggestion: the default stays, and teething is still reached by typing.
