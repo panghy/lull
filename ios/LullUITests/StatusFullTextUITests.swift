@@ -31,6 +31,10 @@ final class StatusFullTextUITests: XCTestCase {
         let line = app.staticTexts["statusCard"]
         XCTAssertTrue(line.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["statusText"].exists, "nothing is cut: no button")
+        // the status keeps its identifier either way (tests and automation always find it), as a plain group of its two texts
+        let group = app.descendants(matching: .any)["statusText"].firstMatch
+        XCTAssertTrue(group.exists, "the status is found when nothing is cut too")
+        XCTAssertTrue(group.frame.contains(CGPoint(x: line.frame.midX, y: line.frame.midY)), "and holds the planner's line")
         line.tap()
         XCTAssertFalse(app.otherElements["card.status"].waitForExistence(timeout: 2), "no card")
     }

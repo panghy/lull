@@ -43,13 +43,15 @@ final class DynamicTypeUITests: XCTestCase {
         XCTAssertTrue(asleep.isHittable, "Asleep is reachable")
         XCTAssertTrue(feeding.isHittable, "Feeding is reachable")
         XCTAssertFalse(asleep.frame.intersects(feeding.frame), "the two buttons do not overlap")
-        let headline = el(app, "headline")
-        XCTAssertTrue(headline.waitForExistence(timeout: 5))
+        // the status (headline and planner's line), found the same way whether its text is cut (one button) or not
+        let status = el(app, "statusText")
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertFalse(status.frame.isEmpty, "the status has a frame")
         // at the accessibility sizes the status scrolls with the ring: it can be scrolled to, clear of the pinned buttons
         let scroll = el(app, "homeScroll")
         let buttonsTop = min(asleep.frame.minY, feeding.frame.minY)
-        for _ in 0..<6 where headline.frame.maxY > buttonsTop { scroll.swipeUp() }
-        XCTAssertLessThanOrEqual(headline.frame.maxY, buttonsTop + 1, "the status line, scrolled into view, ends above the pinned buttons")
+        for _ in 0..<6 where status.frame.maxY > buttonsTop { scroll.swipeUp() }
+        XCTAssertLessThanOrEqual(status.frame.maxY, buttonsTop + 1, "the status line, scrolled into view, ends above the pinned buttons")
         for _ in 0..<5 where !ringIsShown(app) { scroll.swipeDown() }
         let ring = el(app, "dayRing")
         XCTAssertTrue(ring.exists)
