@@ -137,9 +137,19 @@ export async function todayCostUsd(
   return Number(row?.total ?? 0);
 }
 
+/** Failure `validation` tokens safe to surface on non-founder managed tiers (no vendor/OpenRouter text). */
+const SAFE_MANAGED_FAILURE_VALIDATIONS = new Set(["idle_timeout", "total_timeout", "cancelled"]);
+
+function redactManagedValidation(validation: string | null, outcome: string | null): string | null {
+  if (!validation) return null;
+  if ((outcome ?? "ok") === "ok") return validation;
+  return SAFE_MANAGED_FAILURE_VALIDATIONS.has(validation) ? validation : null;
+}
+
 /**
  * The last calls of a family, newest first, for Settings -> Debug.
- * Omits `model`, `reasoning`, `costUsd`, and `estimated` for managed-tier families
+ * Omits `model`, `reasoning`, `costUsd`, `estimated`, and vendor/OpenRouter failure text in
+ * `validation` (while keeping safe timeout/cancelled tokens) for managed-tier families
  * (and for managed-mode rows once lapsed) unless `allowManagedDetails` is true (`founder` override).
  */
 export async function recentCalls(
@@ -180,7 +190,7 @@ export async function recentCalls(
       latencyMs: row.latencyMs,
       outcome: row.outcome ?? "ok",
       tools: row.toolCalls,
-      validation: row.validation,
+      validation: redact ? redactManagedValidation(row.validation, row.outcome) : row.validation,
     };
   });
 }

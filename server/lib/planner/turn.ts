@@ -56,6 +56,7 @@ import { appendCallValidation, logCall, type CallPurpose } from "../llm/calls";
 import { cachedModel, defaultModel } from "../llm/models";
 import {
   CHAT_TIMEOUT_MS,
+  formatFailureDetail,
   OpenRouterError,
   STREAM_IDLE_TIMEOUT_MS,
   type ChatMessage,
@@ -634,12 +635,15 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (!(error instanceof OpenRouterError)) throw error;
       if (gate) emitGate(gate.reset());
       const failedLatencyMs = performance.now() - callStarted;
-      if (error.kind === "timeout" || error.kind === "unavailable") {
+      const detail = formatFailureDetail(error);
+      if (error.kind !== "cancelled") {
         console.warn("openrouter call failed", {
           purpose: record.purpose,
           model: record.model,
           kind: error.kind,
+          status: error.status ?? null,
           reason: error.reason ?? null,
+          detail,
           latencyMs: Math.round(failedLatencyMs),
         });
       }
@@ -650,7 +654,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         outcome: error.kind,
         generationId: null,
         toolCalls: [],
-        validation: error.reason ?? null,
+        validation: detail,
       });
       if (error.kind === "cancelled") {
         cancelled = true;

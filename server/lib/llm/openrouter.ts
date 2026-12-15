@@ -216,6 +216,130 @@ const wholeOrNull = (value: unknown): number | null =>
 const priceOrNull = (value: unknown): string | null =>
   typeof value === "string" && /^\d+(\.\d+)?$/.test(value) ? value : null;
 
+const MAX_FAILURE_DETAIL_CHARS = 160;
+
+/** Collapses whitespace and strips API keys / bearer tokens from upstream error text. */
+function sanitizeFailureText(text: string): string {
+  return text
+    .replace(/\bsk-or-(?:v\d+-)?[A-Za-z0-9_-]{6,}\b/gi, "[key]")
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[key]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, "Bearer [redacted]")
+    .replace(/\b(api[_-]?key\s*[=:]\s*)[^\s,;'"&]+/gi, "$1[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Formats an `OpenRouterError` for `llm_call.validation` and server logs.
+ *
+ * - Preserves `error.reason` (`"idle_timeout"` / `"total_timeout"`) verbatim so iOS Settings ->
+ *   Debug keeps showing `"timeout · idle"` / `"timeout · total"`.
+ * - For HTTP and transport failures, returns a concise single-line sanitized summary (at most
+ *   160 chars) combining `http <status>` (when present) and the error reason with any secrets
+ *   removed.
+ */
+export function formatFailureDetail(error: OpenRouterError): string | null {
+  if (error.reason) return error.reason;
+  if (error.kind === "cancelled") return "cancelled";
+
+  let detail = error.message ?? "";
+  if (error.status !== undefined) {
+    const prefix = new RegExp(`^OpenRouter answered ${error.status}:\\s*`, "i");
+    detail = detail.replace(prefix, "");
+  }
+  detail = sanitizeFailureText(detail);
+  if (detail.toLowerCase() === "no detail") detail = "";
+
+  const combined =
+    error.status !== undefined
+      ? detail
+        ? `http ${error.status}: ${detail}`
+        : `http ${error.status}`
+      : detail;
+  if (!combined) return null;
+  if (combined.length > MAX_FAILURE_DETAIL_CHARS) {
+    return `${combined.slice(0, MAX_FAILURE_DETAIL_CHARS - 1).trimEnd()}…`;
+  }
+  return combined;
+}
+
+function extractRawErrorText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { message?: unknown } | string;
+        message?: unknown;
+      };
+      const nested =
+        typeof parsed?.error === "string"
+          ? parsed.error
+          : (textOrNull(parsed?.error?.message) ?? textOrNull(parsed?.message));
+      if (nested && nested.trim()) return nested.trim();
+    } catch {
+      // Fall through to plain text.
+    }
+  }
+  return trimmed;
+}
+
+function extractErrorDetail(
+  failure: unknown,
+  fallback?: { recordMessage?: unknown; rawText?: string; statusText?: string },
+): string | null {
+  if (typeof failure === "string" && failure.trim()) return failure.trim();
+  if (failure && typeof failure === "object") {
+    const obj = failure as {
+      message?: unknown;
+      metadata?: unknown;
+    };
+    const msg = textOrNull(obj.message)?.trim() ?? "";
+    const metadata =
+      obj.metadata && typeof obj.metadata === "object"
+        ? (obj.metadata as { raw?: unknown; provider_name?: unknown })
+        : undefined;
+    const provider = textOrNull(metadata?.provider_name)?.trim() ?? "";
+    const rawText = textOrNull(metadata?.raw);
+    const rawMsg = rawText ? extractRawErrorText(rawText) : "";
+    if (msg && rawMsg && !msg.toLowerCase().includes(rawMsg.toLowerCase().slice(0, 40))) {
+      return `${msg} (${provider ? `${provider}: ` : ""}${rawMsg})`;
+    }
+    if (msg) {
+      return provider && msg === "Provider returned error" ? `${msg} (${provider})` : msg;
+    }
+    if (rawMsg) return provider ? `${provider}: ${rawMsg}` : rawMsg;
+  }
+  const topMsg = textOrNull(fallback?.recordMessage)?.trim();
+  if (topMsg) return topMsg;
+  if (fallback?.rawText) {
+    const stripped = fallback.rawText
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (stripped) return stripped;
+  }
+  const statusText = fallback?.statusText?.trim();
+  return statusText || null;
+}
+
+function extractNetworkCause(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const err = error as {
+    code?: unknown;
+    message?: unknown;
+    cause?: { code?: unknown; message?: unknown };
+  };
+  const code = textOrNull(err.cause?.code) ?? textOrNull(err.code);
+  if (code) return sanitizeFailureText(code).slice(0, 80);
+  const message = textOrNull(err.cause?.message) ?? textOrNull(err.message);
+  if (!message) return null;
+  const cleaned = sanitizeFailureText(message);
+  return cleaned ? cleaned.slice(0, 100) : null;
+}
+
 function redactedFailureError(
   status: number,
   rawMessage: unknown,
@@ -225,6 +349,7 @@ function redactedFailureError(
   // out first, and only then is the text cut.
   let detail = textOrNull(rawMessage) ?? "no detail";
   if (key) detail = detail.replaceAll(key, "[key]");
+  detail = sanitizeFailureText(detail) || "no detail";
   detail = detail.slice(0, 300);
   return new OpenRouterError(errorKind(status), `OpenRouter answered ${status}: ${detail}`, status);
 }
@@ -425,7 +550,11 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       if (timedOutReason || isTimeout(error)) {
         throw timeoutError(timedOutReason, init.timeoutMs, init.idleTimeoutMs);
       }
-      throw new OpenRouterError("unavailable", "OpenRouter could not be reached");
+      const netCause = extractNetworkCause(error);
+      throw new OpenRouterError(
+        "unavailable",
+        netCause ? `OpenRouter could not be reached (${netCause})` : "OpenRouter could not be reached",
+      );
     }
     budget.touch();
     return { response, budget };
@@ -440,8 +569,18 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     idleTimeoutMs?: number,
   ): Promise<Record<string, unknown>> {
     let body: unknown;
+    let rawText: string | undefined;
     try {
-      body = await response.json();
+      if (typeof response.text === "function") {
+        rawText = await response.text();
+        try {
+          body = rawText.trim() ? JSON.parse(rawText) : undefined;
+        } catch {
+          body = undefined;
+        }
+      } else {
+        body = await response.json();
+      }
     } catch (error) {
       if (callerSignal?.aborted) {
         throw new OpenRouterError("cancelled", "OpenRouter call was cancelled");
@@ -454,10 +593,17 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
     const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
 
     // OpenRouter can answer 200 with an error body when the upstream provider failed.
-    const failure = record.error as { message?: unknown; code?: unknown } | undefined;
+    const failure = record.error as { message?: unknown; code?: unknown; metadata?: unknown } | string | undefined;
     if (!response.ok || failure) {
-      const status = response.ok ? (numberOrNull(failure?.code) ?? 502) : response.status;
-      throw redactedFailureError(status, failure?.message, key);
+      const failureCode =
+        failure && typeof failure === "object" ? numberOrNull(failure.code) : null;
+      const status = response.ok ? (failureCode ?? 502) : response.status;
+      const detail = extractErrorDetail(failure, {
+        recordMessage: record.message,
+        rawText,
+        statusText: response.statusText,
+      });
+      throw redactedFailureError(status, detail, key);
     }
     if (body === undefined) {
       throw new OpenRouterError("unavailable", "OpenRouter's answer was not JSON");
@@ -588,10 +734,14 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       if (!parsed || typeof parsed !== "object") return;
       const chunk = parsed as Record<string, unknown>;
 
-      const topError = chunk.error as { message?: unknown; code?: unknown } | undefined;
+      const topError = chunk.error as
+        | { message?: unknown; code?: unknown; metadata?: unknown }
+        | string
+        | undefined;
       if (topError) {
-        const status = numberOrNull(topError.code) ?? 502;
-        throw redactedFailureError(status, topError.message, key);
+        const status =
+          (typeof topError === "object" ? numberOrNull(topError.code) : null) ?? 502;
+        throw redactedFailureError(status, extractErrorDetail(topError), key);
       }
 
       if (id === null) id = textOrNull(chunk.id);
@@ -607,10 +757,14 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       if (!choice) return;
       sawChoice = true;
 
-      const choiceError = choice.error as { message?: unknown; code?: unknown } | undefined;
+      const choiceError = choice.error as
+        | { message?: unknown; code?: unknown; metadata?: unknown }
+        | string
+        | undefined;
       if (choiceError) {
-        const status = numberOrNull(choiceError.code) ?? 502;
-        throw redactedFailureError(status, choiceError.message, key);
+        const status =
+          (typeof choiceError === "object" ? numberOrNull(choiceError.code) : null) ?? 502;
+        throw redactedFailureError(status, extractErrorDetail(choiceError), key);
       }
 
       const reason = textOrNull(choice.finish_reason);
@@ -732,7 +886,13 @@ export function createOpenRouterClient(options: OpenRouterOptions = {}): OpenRou
       if (budget.timedOut || isTimeout(error)) {
         throw timeoutError(budget.reason, timeoutMs, idleTimeoutMs);
       }
-      throw new OpenRouterError("unavailable", "OpenRouter's stream could not be read");
+      const streamCause = extractNetworkCause(error);
+      throw new OpenRouterError(
+        "unavailable",
+        streamCause
+          ? `OpenRouter's stream could not be read (${streamCause})`
+          : "OpenRouter's stream could not be read",
+      );
     } finally {
       clearHoldTimer();
       pendingTextDeltas = [];
