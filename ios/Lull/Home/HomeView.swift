@@ -75,6 +75,8 @@ struct HomeView: View {
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Above the chip, below the status bar (EdgeMargins).
+    @Environment(\.headerTop) private var headerTop
     /// The zone bar's height and the rest of the pinned section's (status or decision, buttons, feed bar), each measured on its own so
     /// where the bar goes does not change them: the ring is sized so its anchor times stay above the pinned section (see `HomeFit`).
     @State private var zoneBarHeight: Double = 0
@@ -138,7 +140,7 @@ struct HomeView: View {
         .overlay(alignment: .top) {
             if let n = family.joinNotice {
                 FamilyNoticeBanner(notice: n, initial: String(n.title.first ?? "?")) { withAnimation { family.dismissJoinNotice() } }
-                    .padding(.horizontal, 20).padding(.top, 56).transition(.move(edge: .top).combined(with: .opacity))
+                    .padding(.horizontal, 20).padding(.top, 56 + headerTop).transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         // the card: the system's own sheet with the card's content and detents, on the iPhone and, where a popover does not fit, on the iPad
@@ -383,7 +385,7 @@ struct HomeView: View {
         // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
         let window = h.zoneBar(now: now, approximate: stale)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
-        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height,
+        let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height - headerTop,   // the margin above the chip
                               zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
         let metrics = pinned ? RingMetrics(side: fit.side) : RingMetrics(side: side)
         let barPinned = !pinned || fit.zoneBarPinned
@@ -462,7 +464,7 @@ struct HomeView: View {
         // The header is pinned above the pages; Stats (iPhone, swipe right), the ring page and the day's feed (swipe left) sit side by side,
         // the dots above the bar.
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
+            topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).frame(width: columnWidth).zIndex(1)   // a capsule below the chip floats over the pages
             // the pages span the whole width (a swipe works beside the column too); their content is the column
             // The pager runs under the side safe areas, so a page is exactly as wide as what the scroll view shows and the next page cannot
             // peek in at an edge when the safe area is on one side only (a notch, a hinge). Each page keeps clear of the inset itself.
@@ -550,16 +552,16 @@ struct HomeView: View {
             .frame(width: side)
             .padding(.vertical, 14)
         }
-        .padding(.horizontal, 28).padding(.top, 14)
+        .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
     }
 
     /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
-        let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 40, availableHeight: .infinity)
+        let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
         let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
         return VStack(spacing: 0) {
-            topBar.padding(.horizontal, 20).zIndex(1)
+            topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
             ScrollView {
                 VStack(spacing: RailColumnFit.spacing) {
                     // the first screenful: the ring centred between the chip and the status card, which ends it
@@ -577,7 +579,7 @@ struct HomeView: View {
                     scrollingCards(h, now: now, stale: stale)
                     TodayTimelineView(store: store, open: openTimeline)
                 }
-                .padding(.horizontal, 20).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)
+                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)   // the chip's margin
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)

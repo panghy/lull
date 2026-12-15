@@ -70,6 +70,8 @@ struct RootView: View {
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
     /// the first frame is shown, so a window never draws once in the wrong layout.
     @State private var windowSize: CGSize = .zero
+    /// The window's safe area at the top (the status bar, the Dynamic Island): the headers start a margin below it (EdgeMargins).
+    @State private var safeTop: CGFloat = 0
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
     /// The bars' selection: a tap on the tab that shows still reaches here (Home tapped again goes back to the ring).
@@ -101,6 +103,9 @@ struct RootView: View {
 
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
+        .environment(\.headerTop, EdgeMargins.top(safeTop: safeTop))
+        .overlay { SafeAreaProbe() }
         .environment(\.layoutMode, layoutMode)
         .environment(\.verticalBarInUse, usesVerticalBar)
         .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
