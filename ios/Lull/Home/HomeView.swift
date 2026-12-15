@@ -84,7 +84,6 @@ struct HomeView: View {
                 let stale = store.planStaleShown
                 switch mode {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
-                case .portrait: phoneLayout(h, now: now, stale: stale, width: min(geo.size.width, mode.contentWidth ?? geo.size.width), height: geo.size.height, container: geo.size.width)
                 case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
                 case .rail:
                     // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has

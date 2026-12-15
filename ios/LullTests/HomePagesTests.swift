@@ -6,7 +6,7 @@ import XCTest
 @MainActor final class HomePagesTests: XCTestCase {
     func testTheFeedIsAPageOnThePhoneAndOnThePadInPortraitOnly() {
         XCTAssertTrue(HomePages.usesPages(.compact))
-        XCTAssertTrue(HomePages.usesPages(.portrait))
+        XCTAssertFalse(HomePages.usesPages(.rail), "the rail layouts never page")
         XCTAssertFalse(HomePages.usesPages(.wide), "the right column already shows the feed")
     }
 

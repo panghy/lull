@@ -2,35 +2,23 @@ import SwiftUI
 
 /// The layout, chosen from the window's size (not the device), so Split View and Stage Manager windows behave too.
 /// - `compact`, under 600 points wide: the iPhone layout (also the folded iPhone Duo's outer display).
-/// - `rail`, regular windows under 744 points wide, or landscape ones under 1000 (the unfolded iPhone Duo's 669 x 951 and 951 x 669, an iPad
-///   at half width): the side rail and the whole window for the content, one column, or two when the content area is 720 points or more.
+/// - `rail`, every other window (the unfolded iPhone Duo's 669 x 951 and 951 x 669, an iPad in portrait, an iPad at half width): the side
+///   rail and the whole window for the content, one column, or two when the content area is 720 points or more. No Home paging.
 /// - `wide`, 1000 points or more and wider than tall: the rail and two columns (the iPad in landscape).
-/// - `portrait`, the rest (an iPad in portrait, 744 points or more): the iPhone structure, widened.
 enum LayoutMode: Equatable {
-    case compact, portrait, wide, rail
+    case compact, wide, rail
 
     static func pick(size: CGSize) -> LayoutMode {
         if size.width < 600 { return .compact }
         if size.width >= 1000 && size.width > size.height { return .wide }
-        if size.width < portraitMinWidth || size.width > size.height { return .rail }
-        return .portrait
+        return .rail
     }
-    /// An iPad in portrait is at least this wide (the mini's 744).
-    static let portraitMinWidth = 744.0
 
     /// The left rail (Home, Chat, Log, Settings and the + at its foot) instead of the floating bar.
     var usesRail: Bool { self == .wide || self == .rail }
-    /// The widest the page's content gets, centred; nil on the iPhone and beside the rail, where it fills the space.
-    var contentWidth: Double? { self == .portrait ? 680 : nil }
-    /// History's column on the iPad (portrait; wide landscape has its list pane): the week row and the day, centred.
-    var historyWidth: Double? { self == .portrait ? 760 : nil }
-    /// The floating bar's widest.
-    var barWidth: Double? { self == .compact ? nil : 500 }
-    /// Labels under the icons of the floating bar when there is room (iPad portrait).
-    var barShowsLabels: Bool { self == .portrait }
     static let railWidth = 92.0
     /// The right column of the wide Home (status, actions, timeline).
-    static let sideColumnWidth = 420.0
+    static let sideColumnWidth = 340.0
 
     /// One width rule beside the rail: every screen fills the content area (the window less the rail), and with 720 points or more a
     /// screen that has a second pane shows it, this wide.
@@ -41,7 +29,7 @@ enum LayoutMode: Equatable {
         switch mode {
         case .wide: true
         case .rail: contentWidth >= secondPaneMinContent
-        case .compact, .portrait: false
+        case .compact: false
         }
     }
 }
@@ -190,19 +178,13 @@ extension View {
     func formSheet() -> some View { modifier(FormSheetSizing()) }
 }
 
-/// Chat on the iPad: a conversation column at most 760 points wide; in wide landscape a Today-at-a-glance panel beside it.
+/// Chat on the iPad: the conversation fills the content area; in wide landscape a Today-at-a-glance panel beside it.
 enum PadChat {
-    enum Layout: Equatable { case plain, column, columnWithGlance }
+    enum Layout: Equatable { case plain, columnWithGlance }
     static func layout(_ mode: LayoutMode) -> Layout {
-        switch mode { case .compact, .rail: .plain; case .wide: .columnWithGlance; case .portrait: .column }
+        switch mode { case .compact, .rail: .plain; case .wide: .columnWithGlance }
     }
-    static let columnWidth = 760.0
-    static let glanceWidth = 380.0
-}
-
-/// Settings on the iPad: one grouped list in a readable column.
-enum PadSettings {
-    static func width(_ mode: LayoutMode) -> Double? { mode == .portrait ? 640 : nil }   // wide has its own sections-and-detail split
+    static let glanceWidth = LayoutMode.secondaryPaneWidth
 }
 
 /// Keyboard shortcuts of the iPad (an external keyboard): Command plus the key; Asleep and Awake use Shift as well.

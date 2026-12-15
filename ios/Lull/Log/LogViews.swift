@@ -85,7 +85,7 @@ struct LogListView: View {
     var body: some View {
         if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: mode == .rail ? CGFloat(LayoutMode.secondaryPaneWidth) : 430)
+                listPane.frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
                 Rectangle().fill(Theme.line).frame(width: 1)
                 detailPane.frame(maxWidth: .infinity).background(Backdrop())
             }
@@ -158,14 +158,13 @@ struct LogListView: View {
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
             .contentMargins(.bottom, mode.usesRail ? 0 : 96, for: .scrollContent)
-            .frame(maxWidth: mode.historyWidth.map { CGFloat($0) }).frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity)
             .background(Backdrop())
             // the week row stays under the title; the list fades out under it
             .safeAreaBar(edge: .top) {
                 HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,
                                showCalendar: $showCalendar, calendarIsPopover: calendarIsPopover) { calendarView }
                     .padding(.horizontal, 16).padding(.bottom, 6)
-                    .frame(maxWidth: mode.historyWidth.map { CGFloat($0) + 32 }).frame(maxWidth: .infinity)
             }
             .sheet(isPresented: Binding(get: { showCalendar && !calendarIsPopover }, set: { showCalendar = $0 })) {
                 calendarView.presentationDetents([.medium, .large]).presentationBackground(.regularMaterial)

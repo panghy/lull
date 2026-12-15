@@ -13,12 +13,14 @@ import SwiftUI
         XCTAssertEqual(mode(320, 568), .compact)
     }
 
-    func testPortraitLayoutIsTheIPadsFullScreenPortrait() {
-        XCTAssertEqual(mode(744, 1133), .portrait, "iPad mini portrait")
-        XCTAssertEqual(mode(834, 1194), .portrait, "11 inch portrait")
-        XCTAssertEqual(mode(1024, 1366), .portrait, "13 inch portrait: wide enough but not wider than tall")
-        XCTAssertEqual(mode(1000, 1200), .portrait)
-        XCTAssertEqual(mode(797, 1194), .portrait, "11 inch at two thirds")
+    /// The one width rule covers the iPad too: its portrait windows use the rail, with no Home paging and no per-screen caps.
+    func testTheIPadInPortraitGetsTheRailLayout() {
+        XCTAssertEqual(mode(744, 1133), .rail, "iPad mini portrait")
+        XCTAssertEqual(mode(834, 1194), .rail, "11 inch portrait")
+        XCTAssertEqual(mode(1024, 1366), .rail, "13 inch portrait: wide enough but not wider than tall")
+        XCTAssertEqual(mode(1000, 1200), .rail)
+        XCTAssertEqual(mode(797, 1194), .rail, "11 inch at two thirds")
+        XCTAssertEqual(mode(1133, 744), .wide, "iPad mini landscape")
     }
 
     /// The unfolded iPhone Duo's inner display (regular width, regular height) and windows like it: the side rail, no paging.
@@ -45,22 +47,15 @@ import SwiftUI
 
     func testTheNavigationFollowsTheLayout() {
         XCTAssertFalse(LayoutMode.compact.usesRail)
-        XCTAssertFalse(LayoutMode.portrait.usesRail)
         XCTAssertTrue(LayoutMode.wide.usesRail)
         XCTAssertTrue(LayoutMode.rail.usesRail)
-        XCTAssertEqual(LayoutMode.compact.contentWidth, nil, "the iPhone layout fills the screen")
-        XCTAssertEqual(LayoutMode.portrait.contentWidth, 680)
-        XCTAssertEqual(LayoutMode.portrait.barWidth, 500)
     }
 
     func testTheRailLayoutFillsItsContentAreaWithNoPerScreenCaps() {
         let r = LayoutMode.rail
-        XCTAssertNil(r.contentWidth); XCTAssertNil(r.historyWidth)
-        XCTAssertFalse(r.barShowsLabels)
-        XCTAssertNil(PadSettings.width(r), "Settings fills the content area")
         XCTAssertEqual(PadChat.layout(r), .plain, "Chat fills it too (no 760 column)")
         XCTAssertFalse(HomePages.usesPages(r), "no Home paging beside a rail")
-        XCTAssertTrue(HomePages.usesPages(.portrait)); XCTAssertTrue(HomePages.usesPages(.compact))
+        XCTAssertTrue(HomePages.usesPages(.compact), "paging stays on the compact phone layout only")
         XCTAssertFalse(HomePages.usesPages(.wide))
     }
 
@@ -70,13 +65,13 @@ import SwiftUI
         XCTAssertTrue(LayoutMode.hasSecondPane(.rail, contentWidth: 951 - LayoutMode.railWidth), "the Duo in landscape: 859 pt")
         XCTAssertFalse(LayoutMode.hasSecondPane(.rail, contentWidth: 669 - LayoutMode.railWidth), "the Duo in portrait: one column")
         XCTAssertTrue(LayoutMode.hasSecondPane(.wide, contentWidth: 1000), "wide always has it")
-        XCTAssertFalse(LayoutMode.hasSecondPane(.portrait, contentWidth: 800)); XCTAssertFalse(LayoutMode.hasSecondPane(.compact, contentWidth: 400))
+        XCTAssertFalse(LayoutMode.hasSecondPane(.compact, contentWidth: 400))
         XCTAssertEqual(LayoutMode.secondaryPaneWidth, 340)
     }
 
     func testSettingsAndTheLogSplitWhereTheSecondPaneFits() {
         XCTAssertTrue(SettingsPart.usesSplit(.rail, contentWidth: 859)); XCTAssertFalse(SettingsPart.usesSplit(.rail, contentWidth: 559))
-        XCTAssertTrue(SettingsPart.usesSplit(.wide, contentWidth: 1000)); XCTAssertFalse(SettingsPart.usesSplit(.portrait, contentWidth: 800))
+        XCTAssertTrue(SettingsPart.usesSplit(.wide, contentWidth: 1000));
         XCTAssertTrue(LogDetail.usesSplit(.rail, contentWidth: 859)); XCTAssertFalse(LogDetail.usesSplit(.rail, contentWidth: 559))
         XCTAssertTrue(LogDetail.usesSplit(.wide, contentWidth: 1000)); XCTAssertFalse(LogDetail.usesSplit(.compact, contentWidth: 400))
     }
@@ -96,10 +91,10 @@ import SwiftUI
 
     func testOnTheIPadTheRingIsAsLargeAsTheColumnAndTheHeightAllowUpTo620() {
         // S = min(column, height x 360 / 340, 620)
-        XCTAssertEqual(RingMetrics.side(mode: .portrait, columnWidth: 680, availableHeight: 800), 620)
+        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 680, availableHeight: 800), 620)
         XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 760), 620)
         XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 500), 500 * 360 / 340, accuracy: 0.001)
-        XCTAssertEqual(RingMetrics.side(mode: .portrait, columnWidth: 560, availableHeight: 900), 560)
+        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 560, availableHeight: 900), 560)
     }
 
     func testTheCentreTextScalesWithTheRingBox() {

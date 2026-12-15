@@ -64,7 +64,7 @@ struct RootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
                 if !layoutMode.usesRail && !keyboardUp {
-                    TabBarView(selection: selection, openLog: { sheet = .log }).frame(maxWidth: layoutMode.barWidth.map { CGFloat($0) })
+                    TabBarView(selection: selection, openLog: { sheet = .log })
                 }
             }
             .opacity(windowSize == .zero ? 0 : 1)
@@ -163,7 +163,6 @@ struct RootView: View {
         case .history: LogListView(store: store).environment(\.inTab, true)
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
-                .frame(maxWidth: PadSettings.width(layoutMode).map { CGFloat($0) }).frame(maxWidth: .infinity)
         }
     }
 

@@ -15,7 +15,7 @@ struct PadChatPage<Chat: View>: View {
         // The conversation is one view in one place in every layout (the glance panel comes and goes beside it), so a draft survives a rotation.
         let layout = PadChat.layout(mode)
         HStack(spacing: 0) {
-            chat().frame(maxWidth: layout == .plain ? .infinity : PadChat.columnWidth).frame(maxWidth: .infinity)
+            chat().frame(maxWidth: .infinity)
             if layout == .columnWithGlance {
                 Rectangle().fill(Theme.line).frame(width: 1)
                 TodayGlance(store: store, openAsleep: openAsleep, openAwake: openAwake, openFeed: openFeed, openStir: openStir)
