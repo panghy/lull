@@ -47,7 +47,7 @@ struct SubscriptionPresentation: Equatable {
                 var parts: [String] = []
                 if let cadence = s.cadence { parts.append(cadence.displayName) }
                 if s.status == .trial { parts.append("Free trial") }
-                else if s.status == .gracePeriod { parts.append("Payment issue") }
+                else if s.status == .gracePeriod && (s.isPayer || s.showBillingGraceBanner) { parts.append("Payment issue") }
                 detailLine = parts.isEmpty ? nil : parts.joined(separator: " · ")
             }
         }
@@ -91,6 +91,7 @@ struct SubscriptionSection: View {
     var ownerName: String?
     var onSubscribe: () -> Void
     var onConnectKey: () -> Void
+    var onRestored: (() -> Void)? = nil
 
     @State private var showManageSubscriptions = false
     @State private var restoredBanner: String?
@@ -181,6 +182,7 @@ struct SubscriptionSection: View {
                     Task {
                         if await billing.restorePurchases() {
                             restoredBanner = "Subscription restored."
+                            onRestored?()
                         }
                     }
                 } label: {

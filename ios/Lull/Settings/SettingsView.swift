@@ -293,7 +293,8 @@ struct SettingsView: View {
                 isOwner: store.isFamilyOwner,
                 ownerName: store.familyOwnerName,
                 onSubscribe: { showPlanPicker = true },
-                onConnectKey: { model.beginKeyCard(); showKeyCard = true }
+                onConnectKey: { model.beginKeyCard(); showKeyCard = true },
+                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } }
             )
         case .modelKey:
             Section {
@@ -506,7 +507,10 @@ struct SettingsView: View {
                 }
                 .formSheet()
             }
-            .onChange(of: model.keySavedCount) { _, _ in showKeyCard = false }
+            .onChange(of: model.keySavedCount) { _, _ in
+                showKeyCard = false
+                Task { await billing.refreshStatus(); await store.refresh(showPlanning: true) }
+            }
             .sheet(isPresented: $addingCaregiver) { AddCaregiverSheet(family: family, familyBabies: store.babies.compactMap(\.name)).formSheet() }
             .confirmationDialog(family.leaveConfirmation,
                                 isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -531,8 +535,14 @@ struct SettingsView: View {
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
         }
-        .onChange(of: billing.status?.tier) { _, _ in
+        .onChange(of: billing.status?.tier) { oldTier, newTier in
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+            if oldTier != newTier {
+                Task {
+                    await model.load()
+                    if newTier?.isActive == true { await store.refresh(showPlanning: true) }
+                }
+            }
         }
         // the name of a model outside the shortlist is looked up on its own, so the page does not wait for it
         .task(id: model.settings?.model) { await model.resolveModelName() }

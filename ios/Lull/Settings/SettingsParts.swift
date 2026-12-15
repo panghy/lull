@@ -11,10 +11,9 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     static let sidebarWidth = 340.0
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
-    /// Model & key is shown only on BYOK (or before billing status has loaded on an older server).
+    /// Model & key is shown only once the family is confirmed on BYOK (never exposed while loading/offline or on managed/free tiers).
     static func showsModelKey(for billing: BillingStatusDTO?) -> Bool {
-        guard let billing else { return true }
-        return billing.tier == .byok
+        billing?.tier == .byok
     }
 
     static func visibleCases(for billing: BillingStatusDTO?) -> [SettingsPart] {

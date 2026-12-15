@@ -16,6 +16,8 @@ import XCTest
         XCTAssertFalse(SettingsPart.visibleCases(for: pro).contains(.modelKey), "Pro hides Model & key in iPad sidebar")
         XCTAssertTrue(SettingsPart.visibleCases(for: byok).contains(.modelKey), "BYOK shows Model & key in iPad sidebar")
         XCTAssertFalse(SettingsPart.visibleCases(for: free).contains(.modelKey), "Free hides Model & key")
+        XCTAssertFalse(SettingsPart.visibleCases(for: nil).contains(.modelKey), "Unknown/offline billing hides Model & key")
+        XCTAssertFalse(SettingsPart.visibleListBlocks(for: nil).contains(.modelKey), "Unknown/offline billing hides Model & key on iPhone")
 
         XCTAssertFalse(SettingsPart.visibleListBlocks(for: standard).contains(.modelKey), "Standard hides Model & key on iPhone")
         XCTAssertTrue(SettingsPart.visibleListBlocks(for: standard).contains(.subscription))
@@ -38,11 +40,15 @@ import XCTest
         XCTAssertNil(payerView.paidByLabel)
         XCTAssertNil(payerView.steppedDownNote)
 
-        let nonPayer = BillingStatusDTO.sample(tier: .pro, cadence: .monthly, status: .active, isPayer: false, payerName: "Jordan")
+        let nonPayer = BillingStatusDTO.sample(tier: .pro, cadence: .monthly, status: .gracePeriod, isPayer: false, payerName: "Jordan", showBillingGraceBanner: false)
         let nonPayerView = SubscriptionPresentation(status: nonPayer, isOwner: false, ownerName: "Jordan")
         XCTAssertEqual(nonPayerView.planTitle, "Lull Pro")
+        XCTAssertEqual(nonPayerView.detailLine, "Monthly", "caregivers never see payment failure detail during billing grace")
         XCTAssertFalse(nonPayerView.showsManageSubscriptions)
         XCTAssertEqual(nonPayerView.paidByLabel, "Paid by Jordan")
+
+        let payerGrace = BillingStatusDTO.sample(tier: .standard, cadence: .monthly, status: .gracePeriod, isPayer: true, payerName: "Clement", showBillingGraceBanner: true)
+        XCTAssertEqual(SubscriptionPresentation(status: payerGrace, isOwner: true, ownerName: nil).detailLine, "Monthly · Payment issue")
 
         let comp = BillingStatusDTO.sample(tier: .pro, isComplimentary: true, overrideReason: "founder")
         let compView = SubscriptionPresentation(status: comp, isOwner: true, ownerName: nil)
