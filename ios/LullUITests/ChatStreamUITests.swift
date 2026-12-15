@@ -86,4 +86,66 @@ final class ChatStreamUITests: XCTestCase {
         send(app, "hello")
         XCTAssertTrue(el(app, "chatDots").waitForExistence(timeout: 5))
     }
+
+    // MARK: Following a long reply
+
+    /// The bottom of `e` is inside the thread's visible area (a reply taller than the screen: its last line shows).
+    @MainActor func bottomShows(_ app: XCUIApplication, _ e: XCUIElement) -> Bool {
+        guard e.exists else { return false }
+        let scroll = el(app, "chatScroll").frame, f = e.frame
+        return f.maxY <= scroll.maxY + 2 && f.maxY > scroll.minY + 20
+    }
+    @MainActor func waitForText(_ app: XCUIApplication, containing s: String, timeout: TimeInterval = 30) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end { if (streamedText(app) ?? "").contains(s) { return true }; usleep(150_000) }
+        return false
+    }
+
+    /// A reply several screens long: the thread follows it as it streams, and its last line shows at the end.
+    @MainActor func testALongReplyStaysInViewAsItStreams() {
+        let app = launch("long", extra: ["LULL_SEED_CHAT": "long"])
+        send(app, "how is the day going")
+        let bubble = el(app, "chatReplyStreaming")
+        XCTAssertTrue(waitForText(app, containing: "Paragraph 3"), "the reply streams")
+        var checks = 0
+        for p in [8, 14, 20, 26] {
+            XCTAssertTrue(waitForText(app, containing: "Paragraph \(p):"))
+            usleep(300_000)
+            XCTAssertTrue(bottomShows(app, bubble), "following the reply at paragraph \(p): \(bubble.frame) in \(el(app, "chatScroll").frame)")
+            checks += 1
+        }
+        XCTAssertEqual(checks, 4)
+        let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
+        XCTAssertTrue(final.waitForExistence(timeout: 30), "the final message")
+        sleep(1)
+        XCTAssertTrue(bottomShows(app, final), "its last line shows: \(final.frame) in \(el(app, "chatScroll").frame)")
+    }
+
+    /// Scrolling up while the reply streams stops the following; scrolling back to the bottom starts it again.
+    @MainActor func testScrollingUpDuringTheStreamStopsFollowing() {
+        let app = launch("long", extra: ["LULL_SEED_CHAT": "long"])
+        send(app, "how is the day going")
+        let bubble = el(app, "chatReplyStreaming"), scroll = el(app, "chatScroll")
+        XCTAssertTrue(waitForText(app, containing: "Paragraph 5"))
+        scroll.swipeDown(); scroll.swipeDown()
+        // a few paragraphs later (scrolled up, the bubble may leave the loaded rows, so its text is not there to read): still where the
+        // reader left it
+        sleep(4)
+        XCTAssertFalse(bottomShows(app, bubble), "left where the reader scrolled: \(bubble.frame) in \(scroll.frame)")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch.exists,
+                       "the reply was still streaming")
+        // back to the bottom: followed again (the reply may have finished meanwhile: then its final message is what follows)
+        let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
+        for _ in 0..<6 where !bottomShows(app, bubble) && !bottomShows(app, final) { scroll.swipeUp(velocity: .fast) }
+        XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "back at the bottom")
+        if bubble.exists, let now = streamedText(app) {
+            let next = (1...30).first { !now.contains("Paragraph \($0):") } ?? 30
+            _ = waitForText(app, containing: "Paragraph \(min(next + 2, 30)):", timeout: 10)
+            usleep(300_000)
+            XCTAssertTrue(bottomShows(app, bubble) || bottomShows(app, final), "following again")
+        }
+        XCTAssertTrue(final.waitForExistence(timeout: 30))
+        sleep(1)
+        XCTAssertTrue(bottomShows(app, final), "the final message's last line shows")
+    }
 }

@@ -90,7 +90,7 @@ final class AppEnvironment {
             }
             if env["LULL_HAS_DATA"] == "0" || firstRun { mock.hasFamilyData = false }
             // LULL_CHAT_STREAM=1: the chat reply streams (dots, then words); =reset: words, a reset, then the words again; =slow: the dots
-            // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled).
+            // stay for 3 s; =drop: the connection drops after some words (the saved turn is pulled); =long: a reply several screens long.
             if let mode = env["LULL_CHAT_STREAM"] {
                 let words = ["Today he ", "is on track. ", "His next nap is ", "planned near 3:45, ", "a little after his usual window."]
                 // slow on purpose: a UI test needs seconds to look at each stage
@@ -99,6 +99,13 @@ final class AppEnvironment {
                 switch mode {
                 case "reset": mock.streamScript = [.delta("Let me check the "), .delta("log first. "), .reset] + words.map { .delta($0) }
                 case "drop": mock.streamScript = [.delta("Today he "), .delta("is on track. ")]; mock.streamEnd = .dropped
+                case "long":
+                    // a reply several screens long, a paragraph at a time, ending with a line to look for
+                    let paragraphs = (1...30).map { "Paragraph \($0): his naps were steady today, so the plan keeps the next one near 3:45 and bedtime at 7:00.\n\n" }
+                    let parts = paragraphs + ["That is the end of the reply."]
+                    mock.streamScript = parts.map { .delta($0) }
+                    mock.streamDelayMs = 700; mock.streamFirstDelayMs = 1500
+                    mock.chatReplyOverride = parts.joined()
                 default: mock.streamScript = words.map { .delta($0) }
                 }
             }
