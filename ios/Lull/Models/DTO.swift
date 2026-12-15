@@ -591,6 +591,8 @@ struct DebugCall: Codable, Identifiable, Hashable {
     var latencyMs: Int?
     var outcome: String
     var tools: [String]?
+    /// The server's validation notes ("idle_timeout" or "total_timeout" on a timeout, dropped rows, ...; "; " between notes). Nil on older calls.
+    var validation: String? = nil
 }
 
 /// The baby's profile (`baby` in the sign-in and sync answers, and the answer of `PATCH /api/baby`).

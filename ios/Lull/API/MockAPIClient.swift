@@ -782,10 +782,13 @@ final class MockAPIClient: APIClient {
     }
     func debugCalls() async throws -> [DebugCall] {
         try gate("settings"); try missing("debug")
+        // today, then yesterday evening, then three days ago; a call that timed out idle and one that hit the turn's cap
+        let ago: [TimeInterval] = [0, 600, 1200, 1800, 26 * 3600, 74 * 3600]
         return (0..<6).map { i in
-            DebugCall(id: "c\(i)", createdAt: clock().addingTimeInterval(Double(-i) * 600), purpose: i % 3 == 0 ? "chat" : "plan",
+            DebugCall(id: "c\(i)", createdAt: clock().addingTimeInterval(-ago[i]), purpose: i % 3 == 0 ? "chat" : "plan",
                       model: model, totalTokens: 2400 + i * 130, costUsd: 0.004 + Double(i) * 0.0007, latencyMs: 3100 + i * 210,
-                      outcome: i == 4 ? "repaired" : "ok", tools: ["update_plan", "set_sleep_gradient"])
+                      outcome: i == 4 ? "repaired" : (i == 1 || i == 5 ? "timeout" : "ok"), tools: ["update_plan", "set_sleep_gradient"],
+                      validation: i == 1 ? "idle_timeout" : (i == 5 ? "total_timeout" : nil))
         }
     }
     func signOut() async throws { try gate("signOut"); signedOut = true }

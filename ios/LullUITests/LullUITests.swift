@@ -2147,6 +2147,17 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["keyCardOpen"].waitForExistence(timeout: 5)); XCTAssertTrue(exists(app, "debugLink"))
     }
 
+    /// Settings → Debug: each call says when it ran (today's time, Yesterday, then the date) and which kind of timeout timed out.
+    @MainActor func testDebugCallsShowTheirTimeAndTheTimeoutKind() {
+        let app = launch(now: "2026-12-08T14:10")
+        tap(app, "tab.settings"); tap(app, "keyRow"); tap(app, "debugLink")
+        let whens = app.staticTexts.matching(identifier: "debugCall.when")
+        XCTAssertTrue(whens.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(whens.firstMatch.label.hasPrefix("2:10"), whens.firstMatch.label)
+        XCTAssertTrue(app.staticTexts["timeout · idle"].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Yesterday 12:10'")).firstMatch.exists)
+    }
+
     // MARK: Home: pinned header, ring higher, swipe to today's feed
 
     /// The header (the baby chip) stays put, there is no "Today" heading, and the ring starts right under the chip.
