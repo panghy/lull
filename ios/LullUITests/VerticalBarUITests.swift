@@ -58,6 +58,16 @@ final class VerticalBarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 8), "the + opens the Log sheet")
     }
 
+    /// In the strip layout Log and Settings keep their top areas: the baby chip and "History", and the large "Settings" title.
+    @MainActor func testLogAndSettingsKeepTheirTopAreasInTheStripLayout() throws {
+        let app = try launch()
+        tab(app, "history").tap()
+        XCTAssertTrue(app.staticTexts["History"].waitForExistence(timeout: 8), "the History title")
+        XCTAssertTrue(app.buttons["babyChip"].exists, "and the baby chip")
+        tab(app, "settings").tap()
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8), "the large Settings title")
+    }
+
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
     @MainActor func testShots() throws {
         let env = ProcessInfo.processInfo.environment

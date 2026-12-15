@@ -51,7 +51,7 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
                     NavigationStack {
                         ZStack { sky(t); content(t) }
                             .containerBackground(.clear, for: .navigation)
-                            .toolbar(.hidden, for: .navigationBar)
+                            .toolbar(t == .history || t == .settings ? .automatic : .hidden, for: .navigationBar)
                             .toolbar {
                                 ToolbarItem(placement: .bottomBar) {
                                     Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
