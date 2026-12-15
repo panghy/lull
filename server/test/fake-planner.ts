@@ -13,7 +13,7 @@
 import { desc, eq } from "drizzle-orm";
 
 import { findBaby } from "@/lib/account";
-import { plan } from "@/lib/db/schema";
+import { event as eventTable, plan } from "@/lib/db/schema";
 import { getDeps } from "@/lib/deps";
 import type {
   GradientPoint,
@@ -68,11 +68,12 @@ async function currentPlan(familyId: string): Promise<SavedPlan | null> {
     .select()
     .from(plan)
     .where(eq(plan.babyId, babyRow.id))
-    .orderBy(desc(plan.createdAt))
+    .orderBy(desc(plan.seq))
     .limit(1);
   if (!last) return null;
   return {
     id: last.id,
+    seq: last.seq,
     familyId,
     babyId: babyRow.id,
     rows: last.rows as PlanRow[],
@@ -80,6 +81,7 @@ async function currentPlan(familyId: string): Promise<SavedPlan | null> {
     note: last.note,
     trigger: last.trigger,
     dayStart: last.dayStart,
+    logRev: last.logRev,
     createdAt: last.createdAt,
     // The nudges read `rows`; the planner's own prompt list is not scripted here.
     prompts: [],
@@ -95,6 +97,12 @@ export async function savePlan(
   const { db, now } = getDeps();
   const previous = await currentPlan(familyId);
   const babyRow = await findBaby(db, familyId);
+  const [latestRev] = await db
+    .select({ rev: eventTable.rev })
+    .from(eventTable)
+    .where(eq(eventTable.babyId, babyRow.id))
+    .orderBy(desc(eventTable.rev))
+    .limit(1);
   // The test clock stands still; two plans saved in one instant must still have an order.
   lastCreatedAt = Math.max(now().getTime(), lastCreatedAt + 1);
   const [row] = await db
@@ -105,11 +113,13 @@ export async function savePlan(
       trigger: reason.kind,
       model: "test/scripted",
       status: "fresh",
+      logRev: latestRev?.rev ?? 0,
       createdAt: new Date(lastCreatedAt),
     })
     .returning();
   const saved: SavedPlan = {
     id: row!.id,
+    seq: row!.seq,
     familyId,
     babyId: babyRow.id,
     rows: rows as PlanRow[],
@@ -117,6 +127,7 @@ export async function savePlan(
     note: null,
     trigger: reason.kind,
     dayStart: null,
+    logRev: row!.logRev,
     createdAt: row!.createdAt,
     prompts: [],
   };

@@ -56,6 +56,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
       .returning();
     const saved: SavedPlan = {
       id: inserted!.id,
+      seq: inserted!.seq,
       familyId,
       babyId,
       rows: rows as unknown as PlanRow[],
@@ -63,6 +64,7 @@ describe("multi-baby alert nudges and silent sync pushes", () => {
       note: null,
       trigger: "manual",
       dayStart: ctx.now(),
+      logRev: inserted!.logRev,
       prompts: [],
       createdAt: inserted!.createdAt,
     };

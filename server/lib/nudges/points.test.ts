@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { clock, nudgeCopy, parsePromptId, promptIdOf } from "./kinds";
-import { matchingPoint, planPoints, planRows, rowForSleep } from "./points";
+import {
+  hasFeedFromWindowLead,
+  matchingPoint,
+  planPoints,
+  planRows,
+  rowForSleep,
+} from "./points";
 
 const t = (time: string) => `2026-12-08T${time}:00.000Z`;
 const at = (time: string) => new Date(t(time));
@@ -108,6 +114,12 @@ describe("planPoints", () => {
     expect(
       planPoints(dreamOnly, { dreamFeedOpen: true, feeds: [{ startAt: at("21:00") }] }),
     ).toEqual([]);
+
+    // Overdue window-lead check matches any feed at or after earliest - 1 h regardless of earlier rows.
+    const dreamRow = rows[1]!;
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("20:59") }])).toBe(false);
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("21:00") }])).toBe(true);
+    expect(hasFeedFromWindowLead(dreamRow, [{ startAt: at("21:05") }])).toBe(true);
   });
 
   it("has no put-down point for a row whose sleep has started", () => {
