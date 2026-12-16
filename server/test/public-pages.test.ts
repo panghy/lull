@@ -4,11 +4,24 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import RootLayout, { metadata as rootMetadata } from "../app/layout";
+import RootLayout, { metadata as rootMetadata, viewport as rootViewport } from "../app/layout";
 import HomePage from "../app/page";
 import PrivacyPage, { metadata as privacyMetadata } from "../app/privacy/page";
 import SupportPage, { metadata as supportMetadata } from "../app/support/page";
 import TermsPage, { metadata as termsMetadata } from "../app/terms/page";
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function readPngDimensions(filePath: string): { width: number; height: number } {
+  const buf = fs.readFileSync(filePath);
+  expect(buf.length).toBeGreaterThanOrEqual(24);
+  expect(buf.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+  expect(buf.subarray(12, 16).toString("ascii")).toBe("IHDR");
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
 
 function render(Component: () => React.ReactElement): string {
   return renderToStaticMarkup(React.createElement(Component));
@@ -81,7 +94,7 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("Family Sharing");
   });
 
-  it("renders /support with hello@lull.family contact and subscription/account help", () => {
+  it("renders /support with hello@lull.family contact, accurate caregiver limit, and account help", () => {
     expect(supportMetadata.title).toBe("Support");
     const html = render(SupportPage);
     expect(html).toContain("Support");
@@ -89,6 +102,58 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("Restore Purchases");
     expect(html).toContain("Delete account");
     expect(html).toContain("not medical advice");
+    expect(html).toContain("up to 6 caregivers total");
+    expect(html).not.toContain("invite up to 6 caregivers");
+  });
+
+  it("configures root Smart App Banner, SEO metadata, viewport themeColor, and per-route canonicals", () => {
+    expect(rootMetadata.metadataBase?.toString()).toBe("https://lull.family/");
+    expect(rootMetadata.itunes).toEqual({ appId: "6844405353" });
+    expect(rootMetadata.alternates?.canonical).toBe("/");
+    expect(rootMetadata.robots).toBeUndefined();
+
+    // themeColor must live on viewport export, not metadata (Next.js 16 deprecation).
+    expect(rootViewport.themeColor).toBe("#0a0b2c");
+    expect("themeColor" in rootMetadata).toBe(false);
+
+    const og = rootMetadata.openGraph as Record<string, unknown> | undefined;
+    expect(og).toBeDefined();
+    expect(og?.type).toBe("website");
+    expect(og?.siteName).toBe("Lull");
+    expect(String(og?.title ?? "")).toContain("Lull");
+    expect(String(og?.description ?? "")).toContain("baby sleep planner");
+
+    const twitter = rootMetadata.twitter as Record<string, unknown> | undefined;
+    expect(twitter).toBeDefined();
+    expect(twitter?.card).toBe("summary");
+    expect(String(twitter?.title ?? "")).toContain("Lull");
+
+    const metaText = JSON.stringify({
+      title: rootMetadata.title,
+      description: rootMetadata.description,
+      openGraph: rootMetadata.openGraph,
+      twitter: rootMetadata.twitter,
+    });
+    expect(metaText).not.toMatch(/claude|anthropic|openai|gpt-|gemini|haiku|sonnet|opus/i);
+    expect(metaText).not.toMatch(/diagnos|medical advice|pediatrician-approved|treat|cure/i);
+
+    // Subpages must declare their own canonical URLs instead of inheriting "/".
+    expect(privacyMetadata.alternates?.canonical).toBe("/privacy");
+    expect(termsMetadata.alternates?.canonical).toBe("/terms");
+    expect(supportMetadata.alternates?.canonical).toBe("/support");
+  });
+
+  it("ships valid PNG app icons without adding opengraph-image.png yet", () => {
+    const appDir = path.resolve(import.meta.dirname, "../app");
+    const iconDims = readPngDimensions(path.join(appDir, "icon.png"));
+    expect(iconDims.width).toBe(iconDims.height);
+    expect(iconDims.width).toBeGreaterThanOrEqual(192);
+    expect(iconDims.width).toBeLessThanOrEqual(512);
+
+    const appleIconDims = readPngDimensions(path.join(appDir, "apple-icon.png"));
+    expect(appleIconDims).toEqual({ width: 180, height: 180 });
+
+    expect(fs.existsSync(path.join(appDir, "opengraph-image.png"))).toBe(false);
   });
 
   it("maintains public repo hygiene in README.md and LICENSE", () => {
