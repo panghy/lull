@@ -54,7 +54,7 @@ const linkStyle: CSSProperties = {
 const pillCtaStyle: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
-  minHeight: 40,
+  minHeight: 44,
   padding: "0 16px",
   borderRadius: 9999,
   background: "#7a70b8",

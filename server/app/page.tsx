@@ -30,39 +30,44 @@ export const metadata: Metadata = {
   },
 };
 
-const FAQ_ITEMS = [
-  {
-    q: "Which AI does Lull use?",
-    a: "On Standard and Pro, Lull chooses the models and keeps upgrading them as better ones arrive. Standard is tuned for fast everyday planning; Pro spends more thought on the morning plan and on your questions. On Your own key, you pick.",
-  },
-  {
-    q: "Does every caregiver need to pay?",
-    a: "No. One subscription covers the whole family, up to 6 caregivers. Anyone who joins with your invite is covered at once.",
-  },
-  {
-    q: "What happens to my data if I cancel?",
-    a: "Nothing is deleted. Manual logging, history, edits and family sync keep working for free. Only AI planning, chat answers and nudges pause, and they come back the moment you resubscribe.",
-  },
-  {
-    q: "Can I use Apple Family Sharing?",
-    a: "No. Lull shares through its own QR invites instead, so one plan always stays with one family.",
-  },
-  {
-    q: "I already have an OpenRouter key. Do I need Standard?",
-    a: "No. Your own key (BYOK) costs $1.99 a month for the app, sync and reminders, and the AI usage is billed to your key.",
-  },
-  {
-    q: "Is there an Android version?",
-    a: "Not yet. Lull is on iPhone and iPad (iOS 26), and is free to download from the App Store.",
-  },
-  {
-    q: "Does Lull follow a specific sleep-training method?",
-    a: "No. Lull adapts to your family's routine and never pushes rigid schedules or cry-it-out. Whether you contact nap, feed to sleep, or put your baby down awake, Lull plans around what actually works for your baby.",
-  },
-] as const;
+function getFaqItems(appStoreLive: boolean) {
+  return [
+    {
+      q: "Which AI does Lull use?",
+      a: "On Standard and Pro, Lull chooses the models and keeps upgrading them as better ones arrive. Standard is tuned for fast everyday planning; Pro spends more thought on the morning plan and on your questions. On Your own key, you pick.",
+    },
+    {
+      q: "Does every caregiver need to pay?",
+      a: "No. One subscription covers the whole family, up to 6 caregivers. Anyone who joins with your invite is covered at once.",
+    },
+    {
+      q: "What happens to my data if I cancel?",
+      a: "Nothing is deleted. Manual logging, history, edits and family sync keep working for free. Only AI planning, chat answers and nudges pause, and they come back the moment you resubscribe.",
+    },
+    {
+      q: "Can I use Apple Family Sharing?",
+      a: "No. Lull shares through its own QR invites instead, so one plan always stays with one family.",
+    },
+    {
+      q: "I already have an OpenRouter key. Do I need Standard?",
+      a: "No. Your own key (BYOK) costs $1.99 a month for the app, sync and reminders, and the AI usage is billed to your key.",
+    },
+    {
+      q: "Is there an Android version?",
+      a: appStoreLive
+        ? "Not yet. Lull is on iPhone and iPad (iOS 26), and is free to download from the App Store."
+        : "Not yet. Lull is coming soon to iPhone and iPad (iOS 26), and will be free to download from the App Store.",
+    },
+    {
+      q: "Does Lull follow a specific sleep-training method?",
+      a: "No. Lull adapts to your family's routine and never pushes rigid schedules or cry-it-out. Whether you contact nap, feed to sleep, or put your baby down awake, Lull plans around what actually works for your baby.",
+    },
+  ] as const;
+}
 
 export default function HomePage() {
   const appStoreLive = isAppStoreLive();
+  const faqItems = getFaqItems(appStoreLive);
   const navCta = getAppStoreCta("Get Lull", appStoreLive, "#pricing");
   const heroCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
   const footerCta = getAppStoreCta("Download free", appStoreLive, "#pricing");
@@ -169,7 +174,9 @@ export default function HomePage() {
                 color: "var(--night-dim)",
               }}
             >
-              On the App Store · iPhone &amp; iPad (iOS 26)
+              {appStoreLive
+                ? "On the App Store · iPhone & iPad (iOS 26)"
+                : "Coming soon on the App Store · iPhone & iPad (iOS 26)"}
             </p>
             <h1
               style={{
@@ -1106,7 +1113,7 @@ export default function HomePage() {
                 minWidth: 0,
               }}
             >
-              {FAQ_ITEMS.map((item) => (
+              {faqItems.map((item) => (
                 <div
                   key={item.q}
                   style={{
@@ -1243,7 +1250,10 @@ export default function HomePage() {
               color: "var(--night-dim)",
             }}
           >
-            Lull is not medical advice. Available on the App Store for iPhone and iPad (iOS 26).
+            Lull is not medical advice.{" "}
+            {appStoreLive
+              ? "Available on the App Store for iPhone and iPad (iOS 26)."
+              : "Coming soon on the App Store for iPhone and iPad (iOS 26)."}{" "}
             Screens show a sample night for a baby named Milo.
           </p>
         </div>

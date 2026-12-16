@@ -139,8 +139,17 @@ describe("public lull.family pages & repo hygiene", () => {
 
     const html = render(HomePage);
     expect(html).not.toContain(APP_STORE_URL);
-    const comingSoonMatches = html.match(/Coming soon on the App Store/g) ?? [];
-    expect(comingSoonMatches.length).toBe(7);
+    // Pre-launch mode: all 7 CTAs plus hero eyebrow, footer, and FAQ stay consistent.
+    const comingSoonCtaMatches =
+      html.match(/href="#pricing"[^>]*>Coming soon on the App Store<\/a>/g) ?? [];
+    expect(comingSoonCtaMatches.length).toBe(7);
+    expect(html).toContain("Coming soon on the App Store · iPhone &amp; iPad (iOS 26)");
+    expect(html).toContain("Coming soon on the App Store for iPhone and iPad (iOS 26).");
+    expect(html).toContain(
+      "Not yet. Lull is coming soon to iPhone and iPad (iOS 26), and will be free to download from the App Store.",
+    );
+    expect(html).not.toContain("On the App Store");
+    expect(html).not.toContain("Available on the App Store");
 
     const meta = generateMetadata();
     expect(meta.itunes).toBeUndefined();
@@ -244,6 +253,8 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("not medical advice");
     expect(html).toContain("/lull-icon.png");
     expect(html).toContain("https://github.com/panghy/lull");
+    // SiteShell header CTA keeps >= 44px touch target height.
+    expect(html).toMatch(/class="lull-btn lull-btn-muted"[^>]*min-height:44px/);
   });
 
   it("renders /terms with non-medical disclaimer, Apple third-party terms, Texas law, and subscription terms", () => {
