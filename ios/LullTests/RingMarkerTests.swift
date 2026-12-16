@@ -94,9 +94,9 @@ import SwiftUI
     }
 
     func testEachMarkersColourSaysWhatIsInIt() {
-        // the busy afternoon: cluster feeding 12:40, 12:55, 1:10 (mint "…"), a wet diaper 1:40 alone, a bottle 2:12 and a diaper 2:16 (white "…")
+        // the busy afternoon: cluster feeding 12:40, 12:55, 1:10 (mint "…"), a wet diaper 1:40 alone, a bottle 2:25 and a diaper 2:29 (white "…")
         let ev = [bottle("f1", t(12, 40)), breast("f2", t(12, 55), t(13, 5)), breast("f3", t(13, 10), t(13, 20)), diaper("d1", t(13, 40), "wet"),
-                  bottle("f4", t(14, 12)), diaper("d2", t(14, 16), "both"), diaper("w1", t(9, 52), "wet"), diaper("w2", t(10, 0), "dirty")]
+                  bottle("f4", t(14, 25)), diaper("d2", t(14, 29), "both"), diaper("w1", t(9, 52), "wet"), diaper("w2", t(10, 0), "dirty")]
         let m = ring(ev, now: t(14, 30))
         let markers = m.markers(layout: l)
         XCTAssertEqual(markers.map(\.ids), [["w1", "w2"], ["f1", "f2", "f3"], ["d1"], ["f4", "d2"]])
@@ -124,7 +124,7 @@ import SwiftUI
     }
 
     func testTheTappedGroupIsTheMarkerHoldingThoseEntries() {
-        let ev = [bottle("f4", t(14, 12)), diaper("d2", t(14, 16), "both"), diaper("d1", t(13, 40), "wet")]
+        let ev = [bottle("f4", t(14, 25)), diaper("d2", t(14, 29), "both"), diaper("d1", t(13, 40), "wet")]
         let m = ring(ev, now: t(14, 30))
         XCTAssertEqual(m.marker(withIDs: ["f4", "d2"], layout: l)?.ids, ["f4", "d2"], "its popover is open: the sand ring goes on it")
         XCTAssertNil(m.marker(withIDs: ["f4"], layout: l), "not a marker of its own any more")

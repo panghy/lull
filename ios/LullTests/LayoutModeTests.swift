@@ -99,7 +99,7 @@ import SwiftUI
 
     func testTheRingBesideTheRailIsSizedLikeTheIPads() {
         XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 520, availableHeight: 900), 520)
-        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 700, availableHeight: 500), 500 * 360 / 340, accuracy: 0.001)
+        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 700, availableHeight: 400), 400 * DayRingLayout.aspectRatio, accuracy: 0.001)
     }
 
     // MARK: ring size
@@ -111,18 +111,18 @@ import SwiftUI
     }
 
     func testOnTheIPadTheRingIsAsLargeAsTheColumnAndTheHeightAllowUpTo620() {
-        // S = min(column, height x 360 / 340, 620)
+        // S = min(column, height x 360 / 246, 620)
         XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 680, availableHeight: 800), 620)
         XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 760), 620)
-        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 500), 500 * 360 / 340, accuracy: 0.001)
+        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 400), 400 * DayRingLayout.aspectRatio, accuracy: 0.001)
         XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 560, availableHeight: 900), 560)
     }
 
     func testTheCentreTextScalesWithTheRingBox() {
-        // u = S / 360 already scales everything: the box is S wide and 340/360 of that tall
+        // u = S / 360 already scales everything: the box is S wide and 246/360 of that tall
         let big = RingMetrics(side: 620), small = RingMetrics(side: 350)
         XCTAssertEqual(big.layout.boxSize.width, 620)
-        XCTAssertEqual(Double(big.layout.boxSize.height), 620 * 340 / 360, accuracy: 0.5)
+        XCTAssertEqual(Double(big.layout.boxSize.height), 620 * DayRingLayout.designHeight / DayRingLayout.designWidth, accuracy: 0.5)
         XCTAssertGreaterThan(big.innerWidth, small.innerWidth)
     }
 

@@ -1,16 +1,21 @@
 import SwiftUI
 
 /// Where things go on the day ring for one size: pure maths, no drawing. The numbers are the Home v2 mock's, in "mock units" (u):
-/// the ring sits in a box 360 u wide and 340 u tall, and u is the box's width divided by 360.
+/// the ring is a 210° sky dome in a box 360 u wide and 246 u tall, and u is the box's width divided by 360. Its ends rest on a horizon line.
 ///
-/// Angles here are SwiftUI's: 0 at 3 o'clock, increasing clockwise on the screen. The mock counts from 12 o'clock, so its 215 is 125 here.
+/// Angles here are SwiftUI's: 0 at 3 o'clock, increasing clockwise on the screen. The dome runs from 165 (left horizon) through 270 (the top) to 375 (right horizon).
 struct DayRingLayout: Equatable {
     let boxWidth: CGFloat
     init(boxWidth: CGFloat) { self.boxWidth = boxWidth }
 
-    var u: CGFloat { boxWidth / 360 }
-    var boxSize: CGSize { CGSize(width: 360 * u, height: 340 * u) }
-    /// The ring's centre: 180 u from the top and 160 u from the bottom (the anchor times sit under the ends).
+    static let designWidth: CGFloat = 360
+    static let designHeight: CGFloat = 246
+    /// Width over height: the one source for every ring box's height.
+    static let aspectRatio: Double = Double(designWidth / designHeight)
+
+    var u: CGFloat { boxWidth / Self.designWidth }
+    var boxSize: CGSize { CGSize(width: Self.designWidth * u, height: Self.designHeight * u) }
+    /// The arc's centre: 180 u from the top. The box ends 66 u below it, under the horizon.
     var center: CGPoint { CGPoint(x: 180 * u, y: 180 * u) }
     /// To the middle of the track.
     var radius: CGFloat { 146 * u }
@@ -27,6 +32,19 @@ struct DayRingLayout: Equatable {
     var runningFeedWidth: CGFloat { 10 * u }
     /// The centre text block: 62% of the box's width, centred on the ring's centre.
     var centerBlockWidth: CGFloat { 0.62 * boxWidth }
+
+    /// The waterline: level with both ends of the arc (about 217.8 u).
+    var horizonY: CGFloat { point(.degrees(DayRingGeometry.startDegrees), radius: radius).y }
+    /// The sea line runs a little past both ends, fading out.
+    var horizonLeftX: CGFloat { 10 * u }
+    var horizonRightX: CGFloat { 350 * u }
+    /// The centre block sits midway between the top of the window line and the horizon.
+    var centerBlockPosition: CGPoint { CGPoint(x: center.x, y: ((center.y - windowRadius) + horizonY) / 2) }
+    /// The endpoint times hang from here, under the water.
+    var timestampY: CGFloat { horizonY + 8 * u }
+    /// The horizon quote's top, on the timestamps' band.
+    var quoteY: CGFloat { horizonY + 8.5 * u }
+    var quoteMaxWidth: CGFloat { 196 * u }
 
     func point(_ a: Angle, radius r: CGFloat) -> CGPoint {
         CGPoint(x: center.x + r * CGFloat(cos(a.radians)), y: center.y + r * CGFloat(sin(a.radians)))
@@ -236,26 +254,6 @@ enum RingGlyphs {
         p.addLine(to: CGPoint(x: c.x - 1.4 * u, y: c.y + 3.4 * u))
         p.addLine(to: CGPoint(x: c.x + 4.8 * u, y: c.y - 3.4 * u))
         return p
-    }
-    /// The sun: a filled disc and eight rays.
-    static func sun(at c: CGPoint, u: CGFloat) -> (fill: Path, stroke: Path) {
-        var fill = Path(); fill.addEllipse(in: CGRect(x: c.x - 3.4 * u, y: c.y - 3.4 * u, width: 6.8 * u, height: 6.8 * u))
-        var s = Path()
-        func line(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) { s.move(to: CGPoint(x: c.x + x1 * u, y: c.y + y1 * u)); s.addLine(to: CGPoint(x: c.x + x2 * u, y: c.y + y2 * u)) }
-        line(0, -8.2, 0, -9.8); line(0, 8.2, 0, 9.8); line(-8.2, 0, -9.8, 0); line(8.2, 0, 9.8, 0)
-        line(-5.8, -5.8, -6.9, -6.9); line(5.8, -5.8, 6.9, -6.9); line(-5.8, 5.8, -6.9, 6.9); line(5.8, 5.8, 6.9, 6.9)
-        return (fill, s)
-    }
-    /// The sunset: a filled half disc on the horizon, two lines under it and three rays above.
-    static func sunset(at c: CGPoint, u: CGFloat) -> (fill: Path, stroke: Path) {
-        var fill = Path()
-        fill.addArc(center: CGPoint(x: c.x, y: c.y + 1.5 * u), radius: 5 * u, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
-        fill.closeSubpath()
-        var s = Path()
-        func line(_ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) { s.move(to: CGPoint(x: c.x + x1 * u, y: c.y + y1 * u)); s.addLine(to: CGPoint(x: c.x + x2 * u, y: c.y + y2 * u)) }
-        line(-8.5, 1.5, 8.5, 1.5); line(-5.5, 5.3, 5.5, 5.3)
-        line(0, -6.2, 0, -8); line(-6, -3.8, -7.2, -5); line(6, -3.8, 7.2, -5)
-        return (fill, s)
     }
 
     // MARK: Feed and diaper glyphs (revised Option A): line glyphs drawn around the badge's centre, 1.5x the mock's (the diaper 1.42x)

@@ -178,8 +178,10 @@ enum RingPopover {
         return CGRect(origin: origin, size: ideal)
     }
 
-    /// The ring's centre, where its label and countdown are: the middle half across, the middle 40% down.
-    static func centre(ofRing ring: CGRect) -> CGRect { ring.insetBy(dx: ring.width * 0.25, dy: ring.height * 0.3) }
+    /// The ring's centre, where its label and countdown are: the middle 56% across, 24% to 84% down the sky dome.
+    static func centre(ofRing ring: CGRect) -> CGRect {
+        CGRect(x: ring.minX + ring.width * 0.22, y: ring.minY + ring.height * 0.24, width: ring.width * 0.56, height: ring.height * 0.60)
+    }
 }
 
 /// The Log on the iPad in wide landscape: the list and the entry's detail side by side.

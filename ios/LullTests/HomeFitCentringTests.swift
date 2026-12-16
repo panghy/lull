@@ -76,10 +76,10 @@ import XCTest
 
     /// The ring leaves real room above and below it on the Duo's 669 x 951 (about 860 pt of scroll beside the rail, a 540 pt column).
     func testTheRailColumnsRingLeavesRoomAboveAndBelowIt() {
-        let visible = 860.0, status = 300.0
+        let visible = 760.0, status = 300.0
         let side = RailColumnFit.side(widthSide: 540, visible: visible, statusHeight: status)
         XCTAssertLessThan(side, 540, "the width alone would fill the screen")
-        let ringBox = side * 340 / 360
+        let ringBox = side * DayRingLayout.designHeight / DayRingLayout.designWidth
         let leftover = visible - RailColumnFit.topPadding - RailColumnFit.bottomMargin - status - 3 * RailColumnFit.spacing - ringBox
         XCTAssertGreaterThanOrEqual(leftover / 2, RailColumnFit.breathing - 0.5, "at least \(RailColumnFit.breathing) pt above and below the ring")
         XCTAssertEqual(RailColumnFit.side(widthSide: 620, visible: 1100, statusHeight: 300), 620, "a tall iPad keeps the full ring")

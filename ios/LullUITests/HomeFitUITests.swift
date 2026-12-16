@@ -25,9 +25,10 @@ final class HomeFitUITests: XCTestCase {
         XCTAssertGreaterThan(below, 0)
     }
 
-    /// Large text: the page does not fit, so a chevron says there is more below, and the first scroll dismisses it.
+    /// Large text with the zone bar showing: the page does not fit, so a chevron says there is more below, and the first scroll dismisses it.
+    /// (The 210° dome is short enough that large text with no zone bar now fits.)
     @MainActor func testLargeTextShowsTheMoreBelowHintAndTheFirstScrollDismissesIt() throws {
-        let app = try launch(category: "UICTContentSizeCategoryAccessibilityL")
+        let app = try launch(now: "2026-12-08T14:50", category: "UICTContentSizeCategoryAccessibilityL")
         let hint = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'homeMoreBelow' OR label == 'More below'")).firstMatch
         XCTAssertTrue(hint.waitForExistence(timeout: 8), "more below than fits")
         XCTAssertGreaterThanOrEqual(hint.frame.height, 43.5, "a 44 pt tap target: \(hint.frame)")

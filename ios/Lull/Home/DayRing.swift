@@ -248,13 +248,14 @@ struct DayRing: View {
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
         let entryByID = Dictionary(m.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let badgePoints: [(CGPoint, CGFloat)] = [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius)]
-        // each badge is cut out of the ring layer like the anchors, so the backdrop shows through it (also over a sleep it covers)
+        // each badge is cut out of the ring layer, so the backdrop shows through it (also over a sleep it covers)
         let markerHoles: [(CGPoint, CGFloat)] = markers.map { (l.point(.degrees($0.degrees), radius: l.radius), l.badgeRadius) }
             + m.predictedFeeds.map { (l.point(.degrees(m.ghostDegrees($0, layout: l)), radius: l.radius), l.badgeRadius) }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
+            // the dome rises out of the water: nothing of the ring layer below the horizon, so no round caps poke under it
+            L.clip(to: Path(CGRect(x: 0, y: 0, width: l.boxSize.width, height: l.horizonY)))
             // 1, 2: the track, and the part already passed shaded lavender, its round tip at now: an open sleep's round end sits on it
             // exactly, with no square corners under it (the ring has no now knob)
             L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
@@ -308,9 +309,9 @@ struct DayRing: View {
                 L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
                          with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
             }
-            // the badges and the anchors are cut out, so what is behind the ring shows through them
+            // the badges are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
-            for (c, r) in badgePoints + markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+            for (c, r) in markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
         }
 
         // 10: a glyph badge for every feed and diaper, on top of the sleeps (mint feeds, peach diapers); badges that would touch are one "…"
@@ -387,16 +388,12 @@ struct DayRing: View {
             c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
         }
 
-        // 11, 12: the anchors, a badge centred on each end of the track; a dotted outline marks an estimate
+        // 11, 12: the endpoint times, under the water at each end (the dawn and moon graphics are HorizonWaveView's); "~" marks an estimate
         for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] {
             let c = l.point(at, radius: l.radius)
-            let color = a.kind == .sun ? p.sunInk : p.sunset
-            let circle = Path(ellipseIn: CGRect(x: c.x - l.anchorRadius, y: c.y - l.anchorRadius, width: 2 * l.anchorRadius, height: 2 * l.anchorRadius))
-            ctx.stroke(circle, with: .color(color), style: a.isEstimate ? StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, dash: [1 * u, 4 * u]) : StrokeStyle(lineWidth: 1.6 * u))
-            let glyph = a.kind == .sun ? RingGlyphs.sun(at: c, u: u) : RingGlyphs.sunset(at: c, u: u)
-            ctx.fill(glyph.fill, with: .color(color))
-            ctx.stroke(glyph.stroke, with: .color(color), style: StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, lineJoin: .round))
-            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 21 * u), anchor: .top)   // hangs from under the badge, so a bigger text grows away from it
+            let x = at == startA ? max(c.x, 38 * u) : min(c.x, l.boxSize.width - 38 * u)
+            let color = increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)
+            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: x, y: l.timestampY), anchor: .top)
         }
 
         // Increase Contrast: a 2 pt tick across the track at the shading's edge, in the text colour (no knob either way)
@@ -425,6 +422,9 @@ struct PlanningLightView: View {
     var fixedProgress: Double?
     @State private var began = Date()
 
+    /// Under Reduce Motion "Updating plan…" takes the horizon quote's place, centred under the water.
+    static func labelPosition(layout l: DayRingLayout) -> CGPoint { CGPoint(x: l.center.x, y: l.quoteY + 7 * l.u) }
+
     static func draw(_ ctx: inout GraphicsContext, layout l: DayRingLayout, palette: RingPalette, progress: Double) {
         let span = PlanningLight.span(progress: progress)
         // one stroke along the track with a conic gradient: 0 at the light's tail, 30% in the middle, 0 at its head (no seams)
@@ -451,8 +451,8 @@ struct PlanningLightView: View {
         case .none: EmptyView()
         case .label:
             Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(palette.dim)
-                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: l.boxSize.width * 0.5)
-                .position(l.point(.degrees(90), radius: l.radius - 4 * l.u))
+                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: l.quoteMaxWidth)
+                .position(Self.labelPosition(layout: l))
                 .frame(width: l.boxSize.width, height: l.boxSize.height)
                 .accessibilityIdentifier("updating")
         case .shimmer:

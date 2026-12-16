@@ -60,7 +60,7 @@ import SwiftUI
     }
 
     func testAFeedOnTopOfASleepTakesTheTapAndTheRestOfThePillOpensTheSleep() throws {
-        let (m, _) = ring([sleep("s1", t(8, 56), t(9, 50)), bottle("f", t(9, 20))], now: t(11))
+        let (m, _) = ring([sleep("s1", t(8, 56), t(9, 50)), bottle("f", t(9, 10))], now: t(11))
         let ts = m.targets(layout: l, calendar: cal)
         let feed = try XCTUnwrap(ts.first { $0.action == .entry(id: "f") })
         XCTAssertEqual(DayRingModel.target(at: feed.center, in: ts, layout: l)?.action, .entry(id: "f"))

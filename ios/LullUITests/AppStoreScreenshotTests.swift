@@ -42,6 +42,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             "LULL_PARTNER": "1",
             "LULL_FAMILY": "sam",
             "LULL_TIER": "standard",
+            "LULL_SCREENSHOT": "1",
         ]
     }
 

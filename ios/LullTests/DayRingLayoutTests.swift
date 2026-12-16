@@ -13,15 +13,15 @@ import SwiftUI
     func testTheBoxAndTheTracksUnits() {
         let l = DayRingLayout(boxWidth: 360)
         XCTAssertEqual(l.u, 1, accuracy: 1e-9)
-        XCTAssertEqual(l.boxSize.width, 360, accuracy: 0.001); XCTAssertEqual(l.boxSize.height, 340, accuracy: 0.001)
-        XCTAssertEqual(l.center.x, 180, accuracy: 0.001); XCTAssertEqual(l.center.y, 180, accuracy: 0.001, "180 from the top, 160 from the bottom")
+        XCTAssertEqual(l.boxSize.width, 360, accuracy: 0.001); XCTAssertEqual(l.boxSize.height, 246, accuracy: 0.001)
+        XCTAssertEqual(l.center.x, 180, accuracy: 0.001); XCTAssertEqual(l.center.y, 180, accuracy: 0.001, "the arc centre: 180 from the top")
         XCTAssertEqual(l.radius, 146); XCTAssertEqual(l.trackWidth, 28); XCTAssertEqual(l.pillWidth, 20)
         XCTAssertEqual(l.windowRadius, 126); XCTAssertEqual(l.labelRadius, 171)
         XCTAssertEqual(l.anchorRadius, 15); XCTAssertEqual(l.badgeRadius, 13)
         let wide = DayRingLayout(boxWidth: 362)   // iPhone 17 Pro: 402 less 40
         XCTAssertEqual(wide.u, 362.0 / 360.0, accuracy: 1e-9)
         XCTAssertEqual(wide.radius, 146 * 362.0 / 360.0, accuracy: 1e-9)
-        XCTAssertEqual(wide.boxSize.height, 340 * 362.0 / 360.0, accuracy: 1e-9)
+        XCTAssertEqual(wide.boxSize.height, 246 * 362.0 / 360.0, accuracy: 1e-9)
     }
 
     func testTheClearCircleInsideTheTrackIsWiderThanTheCentreBlock() {
@@ -36,22 +36,22 @@ import SwiftUI
 
     // MARK: Angles
 
-    func testTheSweepIs290DegreesFrom125() {
-        XCTAssertEqual(DayRingGeometry.startDegrees, 125); XCTAssertEqual(DayRingGeometry.sweep, 290)
+    func testTheSweepIs210DegreesFrom165() {
+        XCTAssertEqual(DayRingGeometry.startDegrees, 165); XCTAssertEqual(DayRingGeometry.sweep, 210)
         let g = DayRingGeometry(start: t(7, 5), end: t(19))
-        XCTAssertEqual(g.degrees(at: t(7, 5)), 125, accuracy: 0.001, "bottom left")
-        XCTAssertEqual(g.degrees(at: t(19)), 415, accuracy: 0.001, "bottom right: the gap is 70 degrees")
-        XCTAssertEqual(g.degrees(at: t(11, 4)), 221.94, accuracy: 0.05, "the mock's 311.9 in its own convention (0 at 12 o'clock)")
-        XCTAssertEqual(g.degrees(at: t(3)), 125); XCTAssertEqual(g.degrees(at: t(23)), 415)
+        XCTAssertEqual(g.degrees(at: t(7, 5)), 165, accuracy: 0.001, "left horizon")
+        XCTAssertEqual(g.degrees(at: t(19)), 375, accuracy: 0.001, "right horizon: the gap is 150 degrees")
+        XCTAssertEqual(g.degrees(at: t(11, 4)), 235.20, accuracy: 0.05, "325.2 in the mock convention (0 at 12 o'clock)")
+        XCTAssertEqual(g.degrees(at: t(3)), 165); XCTAssertEqual(g.degrees(at: t(23)), 375)
     }
 
     func testPointsFollowTheScreenConvention() {
         let l = DayRingLayout(boxWidth: 360)
         let right = l.point(.degrees(0), radius: 100); XCTAssertEqual(right.x, 280, accuracy: 0.001); XCTAssertEqual(right.y, 180, accuracy: 0.001)
         let bottom = l.point(.degrees(90), radius: 100); XCTAssertEqual(bottom.y, 280, accuracy: 0.001)
-        let start = l.point(.degrees(125), radius: l.radius)
+        let start = l.point(.degrees(165), radius: l.radius)
         XCTAssertLessThan(start.x, l.center.x); XCTAssertGreaterThan(start.y, l.center.y, "the ring starts at the bottom left")
-        let end = l.point(.degrees(415), radius: l.radius)
+        let end = l.point(.degrees(375), radius: l.radius)
         XCTAssertGreaterThan(end.x, l.center.x); XCTAssertEqual(end.y, start.y, accuracy: 0.001, "and ends at the bottom right, level with it")
     }
 
@@ -89,9 +89,9 @@ import SwiftUI
 
     func testLabelsFollowTheRingAndTheLowerHalfIsFlipped() {
         let l = DayRingLayout(boxWidth: 360)
-        // 11:04 on the sample day: swift angle 221.94, mock angle 311.94, upper half: not flipped
-        let up = l.labelPlacement(at: .degrees(221.94))
-        XCTAssertEqual(deg(up.rotation), 311.94, accuracy: 0.01)
+        // 11:04 on the sample day: swift angle 235.20, mock angle 325.20, upper half: not flipped
+        let up = l.labelPlacement(at: .degrees(235.20))
+        XCTAssertEqual(deg(up.rotation), 325.20, accuracy: 0.01)
         XCTAssertEqual(hypot(up.point.x - l.center.x, up.point.y - l.center.y), 171, accuracy: 0.001)
         // at the bottom (mock 180): flipped a further 180, so upright
         let bottom = l.labelPlacement(at: .degrees(90))
@@ -105,8 +105,8 @@ import SwiftUI
 
     func testLabelsSitJustAfterTheirTime() {
         XCTAssertEqual(DayRingLayout.labelOffset(.past), 5); XCTAssertEqual(DayRingLayout.labelOffset(.open), 5); XCTAssertEqual(DayRingLayout.labelOffset(.planned), 6)
-        XCTAssertTrue(DayRingLayout.omitsPastLabel(atDegrees: 125 + 13), "within 14 degrees of the start: it would run into the anchor")
-        XCTAssertFalse(DayRingLayout.omitsPastLabel(atDegrees: 125 + 15))
+        XCTAssertTrue(DayRingLayout.omitsPastLabel(atDegrees: 165 + 13), "within 14 degrees of the start: it would run into the anchor")
+        XCTAssertFalse(DayRingLayout.omitsPastLabel(atDegrees: 165 + 15))
     }
 
     // MARK: The planning light
@@ -116,11 +116,11 @@ import SwiftUI
         XCTAssertEqual(PlanningLight.opacity(at: 0), 0, accuracy: 1e-9); XCTAssertEqual(PlanningLight.opacity(at: 1), 0, accuracy: 1e-9)
         XCTAssertEqual(PlanningLight.opacity(at: 0.5), 0.30, accuracy: 1e-9)
         XCTAssertGreaterThan(PlanningLight.opacity(at: 0.25), 0); XCTAssertLessThan(PlanningLight.opacity(at: 0.25), 0.30)
-        // one trip from the start to the end: the light's head runs from 125 to 415 (its tail 32 degrees behind, held at the start)
+        // one trip from the start to the end: the light's head runs from 165 to 375 (its tail 32 degrees behind, held at the start)
         let a = PlanningLight.span(progress: 0), b = PlanningLight.span(progress: 1)
-        XCTAssertEqual(a.upperBound, 125, accuracy: 0.01); XCTAssertEqual(b.upperBound, 415, accuracy: 0.01)
-        XCTAssertGreaterThanOrEqual(PlanningLight.span(progress: 0.5).lowerBound, 125)
-        XCTAssertLessThanOrEqual(PlanningLight.span(progress: 0.5).upperBound, 415)
+        XCTAssertEqual(a.upperBound, 165, accuracy: 0.01); XCTAssertEqual(b.upperBound, 375, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(PlanningLight.span(progress: 0.5).lowerBound, 165)
+        XCTAssertLessThanOrEqual(PlanningLight.span(progress: 0.5).upperBound, 375)
     }
 
     func testByNightAnOpenSleepLabelIsMovedOffTheAnchorNotDropped() {

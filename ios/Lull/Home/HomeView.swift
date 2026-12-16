@@ -311,14 +311,16 @@ struct HomeView: View {
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
                 .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
-            PlanningLightView(boxWidth: CGFloat(metrics.side),
-                              mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
-                                                           visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
-                              palette: palette, paused: scenePhase != .active)
-            // the centre block is centred on the ring's centre, 10 u below the box's middle
+            // the sea horizon under the dome: the wave, the dawn and moon, their shimmer (its own canvas: the ring never redraws per frame)
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+            let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                  visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
+            HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
+            PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
+            // the centre block sits midway between the top of the window line and the horizon
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
                 .dynamicTypeSize(...Theme.ringTypeLimit)
-                .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
