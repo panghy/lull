@@ -160,6 +160,12 @@ struct LogListView: View {
             .contentMargins(.bottom, mode.usesRail ? 0 : 96, for: .scrollContent)
             .frame(maxWidth: .infinity)
             .background(Backdrop())
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { g in
+                guard let delta = HistoryDaySwipe.delta(translation: g.translation) else { return }
+                var moved = false
+                withAnimation(.snappy) { moved = selection.move(days: delta, today: store.now, calendar: store.calendar) }
+                if moved { Haptics.tap() }
+            })
             // the week row stays under the title; the list fades out under it
             .safeAreaBar(edge: .top) {
                 HistoryWeekRow(selection: selection, today: store.now, calendar: store.calendar, marked: marked,

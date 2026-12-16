@@ -177,4 +177,69 @@ import XCTest
             XCTAssertEqual(HistoryDay.daysWithEntries([dec(choice, 8)], calendar: c), [day(2026, 12, 8, 0, 0, c)], choice)
         }
     }
+
+    // MARK: Swiping between days
+
+    func testADayMovesBackAndForwardAndTheWeekFollows() {
+        for first in [1, 2] {
+            let c = cal(firstWeekday: first)
+            let today = day(2026, 12, 13, 14, 0, c)   // Sunday
+            let sel = HistorySelection(today: today, calendar: c)
+            XCTAssertTrue(sel.move(days: -1, today: today, calendar: c))
+            XCTAssertEqual(sel.day, day(2026, 12, 12, 0, 0, c))
+            XCTAssertEqual(sel.weekStart, HistoryWeek.start(of: day(2026, 12, 12, 0, 0, c), calendar: c))
+            XCTAssertTrue(sel.move(days: 1, today: today, calendar: c))
+            XCTAssertEqual(sel.day, day(2026, 12, 13, 0, 0, c))
+            // across a week boundary
+            sel.select(day(2026, 12, 7, 0, 0, c), calendar: c)   // Monday
+            XCTAssertTrue(sel.move(days: -1, today: today, calendar: c))   // Sunday 6th
+            XCTAssertEqual(sel.day, day(2026, 12, 6, 0, 0, c))
+            XCTAssertEqual(sel.weekStart, HistoryWeek.start(of: day(2026, 12, 6, 0, 0, c), calendar: c), "first weekday \(first)")
+        }
+    }
+
+    func testADayMovesAcrossMonthYearAndClockChanges() {
+        let c = cal(firstWeekday: 1, tz: "America/Los_Angeles")
+        let today = day(2027, 6, 1, 12, 0, c)
+        let sel = HistorySelection(today: today, calendar: c)
+        sel.select(day(2027, 1, 1, 0, 0, c), calendar: c)
+        XCTAssertTrue(sel.move(days: -1, today: today, calendar: c))
+        XCTAssertEqual(sel.day, day(2026, 12, 31, 0, 0, c))
+        sel.select(day(2027, 3, 1, 0, 0, c), calendar: c)
+        XCTAssertTrue(sel.move(days: -1, today: today, calendar: c))
+        XCTAssertEqual(sel.day, day(2027, 2, 28, 0, 0, c))
+        sel.select(day(2027, 3, 13, 0, 0, c), calendar: c)   // spring forward is the 14th
+        XCTAssertTrue(sel.move(days: 1, today: today, calendar: c))
+        XCTAssertTrue(sel.move(days: 1, today: today, calendar: c))
+        XCTAssertEqual(sel.day, day(2027, 3, 15, 0, 0, c))
+        sel.select(day(2026, 11, 1, 0, 0, c), calendar: c)   // fall back on the 1st
+        XCTAssertTrue(sel.move(days: 1, today: day(2026, 12, 1, 0, 0, c), calendar: c))
+        XCTAssertEqual(sel.day, day(2026, 11, 2, 0, 0, c))
+        XCTAssertTrue(sel.move(days: -2, today: today, calendar: c))
+        XCTAssertEqual(sel.day, day(2026, 10, 31, 0, 0, c))
+    }
+
+    func testADayDoesNotMoveBeyondTodayAndSaysSo() {
+        let c = cal(firstWeekday: 1)
+        let today = day(2026, 12, 13, 14, 0, c)
+        let sel = HistorySelection(today: today, calendar: c)
+        XCTAssertFalse(sel.move(days: 1, today: today, calendar: c))
+        XCTAssertFalse(sel.move(days: 0, today: today, calendar: c))
+        XCTAssertEqual(sel.day, day(2026, 12, 13, 0, 0, c))
+        sel.select(day(2026, 12, 11, 0, 0, c), calendar: c)
+        XCTAssertTrue(sel.move(days: 5, today: today, calendar: c), "a jump past today stops at today")
+        XCTAssertEqual(sel.day, day(2026, 12, 13, 0, 0, c))
+        XCTAssertFalse(sel.move(days: 5, today: today, calendar: c))
+    }
+
+    func testOnlyAClearHorizontalDragChangesTheDay() {
+        func d(_ w: CGFloat, _ h: CGFloat) -> Int? { HistoryDaySwipe.delta(translation: CGSize(width: w, height: h)) }
+        XCTAssertEqual(d(80, 0), -1)
+        XCTAssertEqual(d(60, 20), -1)
+        XCTAssertEqual(d(-80, 0), 1)
+        XCTAssertEqual(d(-60, -20), 1)
+        XCTAssertNil(d(48, 0)); XCTAssertNil(d(-30, 0))
+        XCTAssertNil(d(0, 120)); XCTAssertNil(d(20, -200))
+        XCTAssertNil(d(60, 40)); XCTAssertNil(d(-60, 45))
+    }
 }

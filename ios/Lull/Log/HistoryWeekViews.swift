@@ -19,6 +19,23 @@ import SwiftUI
         let moved = calendar.date(byAdding: .weekOfYear, value: weeks, to: day) ?? day
         select(min(moved, calendar.startOfDay(for: today)), calendar: calendar)
     }
+    /// The swipe on the list: the day before or after (today at the latest). False when the day did not change.
+    @discardableResult func move(days: Int, today: Date = Date(), calendar: Calendar = .current) -> Bool {
+        let last = calendar.startOfDay(for: today)
+        let moved = calendar.date(byAdding: .day, value: days, to: day) ?? day
+        let target = calendar.startOfDay(for: min(moved, last))
+        guard target != day else { return false }
+        select(target, calendar: calendar)
+        return true
+    }
+}
+
+/// A swipe on the day list: right is the day before, left the day after. Short, vertical and diagonal drags are not swipes.
+enum HistoryDaySwipe {
+    static func delta(translation t: CGSize) -> Int? {
+        guard abs(t.width) > 48, abs(t.width) > abs(t.height) * 1.5 else { return nil }
+        return t.width > 0 ? -1 : 1
+    }
 }
 
 enum HistoryID {
