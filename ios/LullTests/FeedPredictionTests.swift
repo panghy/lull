@@ -327,8 +327,67 @@ import SwiftData
         XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue); XCTAssertFalse(due.isCountdown)
         XCTAssertEqual(due.seconds, (2 * 60 + 12) * 60, "the elapsed time under it")
         XCTAssertEqual(due.spoken, "Feed now. Awake for 2 h 12 min")
-        // a nap countdown wins: nap 3 at 4:55, the breast feed at 4:15 (overdue at 4:20, but the nap is 35 min away)
-        XCTAssertEqual(centre(t(16, 20)).label, "Nap in")
+        // a feed due now is sooner than a nap 35 min away: nap 3 at 4:55, the breast feed at 4:15 (due at 4:20)
+        XCTAssertEqual(centre(t(16, 20)).label, "Feed now")
+    }
+
+    // MARK: The centre: the soonest of the feed and the sleep
+
+    /// Nap 3 at 4:55 (cue 4:35, down by 5:10), one feed at `feedAt`: the centre, the headline and the chip at `now`.
+    func scene(feedAt: Date, now: Date, events: [EventDTO]? = nil) -> (centre: RingCentre, headline: String?, chip: String?) {
+        let ev = events ?? napped()
+        let p = plan(feeds: [feedRow("f", feedAt.addingTimeInterval(-15 * 60), feedAt, feedAt.addingTimeInterval(15 * 60), method: "bottle")])
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let feeds = FeedPrediction.list(plan: p, events: ev, home: h, now: now)
+        let c = RingCentre(home: h, plan: p, now: now, calendar: cal, feeds: feeds)
+        return (c, h.headline(now: now, calendar: cal, plan: p, feeds: feeds), c.chip ?? h.chip(now: now, calendar: cal, feeds: feeds))
+    }
+
+    func testAFeedSoonerThanTheNapIsTheCountdownAndTheHeadline() {
+        let s = scene(feedAt: t(16, 25), now: t(16, 10))   // feed in 15, nap in 45
+        XCTAssertEqual(s.centre.label, "Feed in"); XCTAssertEqual(s.centre.seconds, 15 * 60); XCTAssertTrue(s.centre.isCountdown)
+        XCTAssertEqual(s.headline, "Feed in 15 min · 4:25pm", "the headline agrees with the centre")
+        XCTAssertEqual(s.chip, "next nap about 4:55", "the chip under it keeps the nap in view")
+    }
+
+    func testANapSoonerThanTheFeedIsTheCountdown() {
+        let s = scene(feedAt: t(17, 25), now: t(16, 40))   // nap in 15, feed in 45
+        XCTAssertEqual(s.centre.label, "Nap in"); XCTAssertEqual(s.centre.seconds, 15 * 60)
+        XCTAssertFalse(s.headline?.hasPrefix("Feed") ?? true, "the headline is about the nap (its window is open): \(s.headline ?? "nil")")
+    }
+
+    func testATieGoesToTheSleep() {
+        let s = scene(feedAt: t(16, 55), now: t(16, 10))
+        XCTAssertEqual(s.centre.label, "Nap in"); XCTAssertEqual(s.centre.seconds, 45 * 60)
+    }
+
+    func testAFeedDueNowBeatsANapCountdown() {
+        let s = scene(feedAt: t(16, 15), now: t(16, 20))   // the feed was due at 4:15, the nap is 35 min away
+        XCTAssertEqual(s.centre.label, "Feed now"); XCTAssertTrue(s.centre.isDue)
+        XCTAssertEqual(s.headline, "Feed now · was due 4:15pm")
+    }
+
+    func testAnOverdueNapStillWins() {
+        let due = scene(feedAt: t(16, 15), now: t(17, 0))   // the nap was due at 4:55; the feed too
+        XCTAssertEqual(due.centre.label, "Nap now")
+        XCTAssertTrue(due.headline?.hasPrefix("Nap now") ?? false, "the headline is the nap's too: \(due.headline ?? "nil")")
+        XCTAssertEqual(scene(feedAt: t(17, 15), now: t(17, 0)).centre.label, "Nap now", "a feed in 15 min does not hide it")
+    }
+
+    func testBeyondTheHourTheChipNamesTheSoonerOfTheFeedAndTheNap() {
+        XCTAssertEqual(scene(feedAt: t(15, 15), now: t(14, 0)).chip, "next feed about 3:15", "feed at 3:15, nap at 4:55")
+        XCTAssertEqual(scene(feedAt: t(15, 15), now: t(14, 0)).centre.label, "Awake for")
+        XCTAssertEqual(scene(feedAt: t(17, 30), now: t(14, 0)).chip, "next nap about 4:55", "nap at 4:55, feed at 5:30")
+        // the nap's window is open (from the cue, 4:35): the chip is the window's, whatever the feed
+        XCTAssertEqual(scene(feedAt: t(16, 50), now: t(16, 40)).chip, "down by 5:10")
+        XCTAssertEqual(scene(feedAt: t(16, 50), now: t(16, 40)).centre.label, "Feed in", "the feed at 4:50 is sooner than the nap at 4:55")
+    }
+
+    func testAsleepAFeedSoonerThanTheWakeIsTheCountdown() {
+        let asleep = napped() + [sleep("s3", t(16, 50), nil)]   // nap 3, should wake by 5:40
+        let s = scene(feedAt: t(17, 20), now: t(17, 0), events: asleep)
+        XCTAssertEqual(s.centre.label, "Feed in"); XCTAssertEqual(s.centre.seconds, 20 * 60)
+        XCTAssertEqual(scene(feedAt: t(17, 55), now: t(17, 0), events: asleep).centre.label, "Wake in", "the wake at 5:40 is sooner")
     }
 
     func testAsleepOrStirringTheCentreCountsDownToTheFeedOrSaysFeedNow() {
@@ -384,7 +443,9 @@ import SwiftData
         XCTAssertEqual(headline(napped(), t(14, 16)), "Feed in 24 min · 2:40pm", "it ticks with the minute")
         XCTAssertEqual(headline(napped(), t(14, 50)), "Feed now · was due 2:40pm")
         XCTAssertEqual(headline(napped(), t(13, 30)), "Next nap around 4:55pm for ~45 minutes.", "more than an hour from anything: as before")
-        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45))], t(16, 0)), "Nap in 55 min · 4:55pm · ~45 min", "a nap within the hour comes first")
+        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45))], t(16, 0)), "Feed in 15 min · 4:15pm", "the feed at 4:15 is sooner than the nap at 4:55")
+        XCTAssertEqual(headline(napped() + [bottle("b1", t(14, 45)), bottle("b2", t(16, 5))], t(16, 6)), "Nap in 49 min · 4:55pm · ~45 min",
+                       "no feed ahead: the nap within the hour")
         XCTAssertEqual(headline(napped() + [sleep("s3", t(14, 0), nil)], t(14, 50)), "Feed now · was due 2:40pm", "a night feed while asleep")
     }
 
