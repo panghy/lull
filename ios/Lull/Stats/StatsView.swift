@@ -18,6 +18,10 @@ enum StatsColors {
     static let unspecified = Color.white.opacity(0.45)
     static let band = Color(red: 0xE6 / 255, green: 0xD1 / 255, blue: 0xA8 / 255)
     static let diapers = Color(red: 0xF2 / 255, green: 0xB4 / 255, blue: 0x8C / 255)
+    /// Diapers stacked by kind, warm peach to terracotta: wet the lightest, both the diapers peach, dirty the deepest.
+    static let diaperWet = Color(red: 0xF8 / 255, green: 0xD6 / 255, blue: 0xB4 / 255)
+    static let diaperBoth = diapers
+    static let diaperDirty = Color(red: 0xD0 / 255, green: 0x83 / 255, blue: 0x5E / 255)
     static let better = Color(red: 0x9F / 255, green: 0xE3 / 255, blue: 0xC9 / 255)
     /// Unselected bars while another is touched.
     static let dimmed = 0.4
@@ -521,7 +525,10 @@ struct StatsDayContent: View {
                               detail: day.bottles > 0 ? "avg \(Int((day.bottleTakenMl / Double(day.bottles)).rounded())) ml" : nil),
                     StatsTile(label: "Breastfeeding", value: StatsText.hm(day.breastMinutes * 60).replacingOccurrences(of: "0 min", with: "0 min"),
                               detail: StatsText.sides(left: day.leftMinutes, right: day.rightMinutes, both: day.bothMinutes)),
-                    StatsTile(label: "Diapers", key: StatsColors.diapers, value: "\(day.diapers)", detail: "\(day.wet) wet · \(day.dirty) dirty"),
+                    offset == 0
+                        ? StatsTile(label: "Feeds", value: "\(day.feeds)", detail: "\(day.bottles) bottles · \(day.breastFeeds) breast")
+                        : StatsTile(label: "Taken", value: "\(Int(day.bottleTakenMl.rounded())) ml",
+                                    detail: day.bottles > 0 ? "of \(Int(day.bottleOfferedMl.rounded())) offered" : nil),
                     offset == 0
                         ? StatsTile(label: "Last feed", value: day.lastFeed.map { StatsText.hm(now.timeIntervalSince($0)) } ?? "–",
                                     detail: day.lastFeed.map { "ago · \(StatsBaby.clock($0, store))" })
@@ -529,14 +536,67 @@ struct StatsDayContent: View {
                 ])
             }
         }
+        let diapers = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Diapers", note: offset == 0 ? (boundary == .midnight ? "since midnight" : "since the morning wake-up") : nil)
+            StatsCard {
+                StatsBigNumber(value: "\(day.diapers)", line1: day.diapers == 1 ? "diaper" : "diapers", line2: "\(day.wet) wet · \(day.dirty) dirty")
+                    .accessibilityIdentifier("stats.diapers.total")
+                StatsDiaperBar(day: day).padding(.horizontal, 18).padding(.bottom, 14)
+                StatsTiles(tiles: [
+                    StatsTile(label: "Wet", key: StatsColors.diaperWet, value: "\(day.wet)", detail: day.bothDiapers > 0 ? "with \(day.bothDiapers) both" : nil),
+                    StatsTile(label: "Dirty", key: StatsColors.diaperDirty, value: "\(day.dirty)", detail: day.bothDiapers > 0 ? "with \(day.bothDiapers) both" : nil),
+                ] + (offset == 0 ? [
+                    StatsTile(label: "Both", key: StatsColors.diaperBoth, value: "\(day.bothDiapers)", detail: "wet and dirty"),
+                    StatsTile(label: "Last diaper", value: day.lastDiaper.map { StatsText.hm(now.timeIntervalSince($0)) } ?? "–",
+                              detail: day.lastDiaper.map { "ago · \(StatsBaby.clock($0, store))" }),
+                ] : []))
+            }
+        }
         VStack(alignment: .leading, spacing: 10) {
             if columns == 2 {
-                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+                // Sleep and Feeding side by side at the top; Diapers under Sleep
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) { sleep; diapers }.frame(maxWidth: .infinity)
+                    feeding.frame(maxWidth: .infinity)
+                }
             } else {
                 sleep
                 feeding
+                diapers
             }
         }
+    }
+}
+
+/// The day's diapers in one bar, by kind (wet, both, dirty, and any logged without a kind), with a legend of the counts.
+struct StatsDiaperBar: View {
+    let day: StatsDay
+    static func parts(_ d: StatsDay) -> [(String, Int, Color)] {
+        [("Wet", d.wetOnly, StatsColors.diaperWet), ("Both", d.bothDiapers, StatsColors.diaperBoth), ("Dirty", d.dirtyOnly, StatsColors.diaperDirty),
+         ("Not specified", d.otherDiapers, StatsColors.unspecified)].filter { $0.1 > 0 }
+    }
+    var body: some View {
+        let parts = Self.parts(day)
+        VStack(alignment: .leading, spacing: 8) {
+            if parts.isEmpty {
+                Capsule().fill(Theme.line).frame(height: 14)
+            } else {
+                Chart {
+                    ForEach(parts, id: \.0) { p in
+                        BarMark(x: .value("Diapers", p.1), y: .value("Row", "diapers"), height: 14).foregroundStyle(p.2.opacity(0.85))
+                    }
+                }
+                .chartXAxis(.hidden).chartYAxis(.hidden).frame(height: 16)
+                .clipShape(Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Diapers, " + parts.map { "\($0.1) \($0.0.lowercased())" }.joined(separator: ", "))
+                .accessibilityIdentifier("stats.diaperBar.chart")
+            }
+            StatsLegend {
+                ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(p.1)") }
+            }
+        }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("stats.diaperBar")
     }
 }
 
@@ -703,9 +763,7 @@ struct StatsPeriodContent: View {
                               detail: bottleDetail),
                     StatsTile(label: "Breastfeeding", value: period.averageBreastMinutes.map { StatsText.hm($0 * 60) } ?? "–",
                               detail: ["a day", StatsText.sideShare(left: sides.left, right: sides.right, both: sides.both)].compactMap { $0 }.joined(separator: " · ")),
-                    StatsTile(label: "Diapers", key: StatsColors.diapers, value: period.averageDiapers.map { String(format: "%.1f", $0) } ?? "–",
-                              detail: month ? "a day" : ["a day", period.averageWet.map { String(format: "%.1f wet", $0) },
-                                                          period.averageDirty.map { String(format: "%.1f dirty", $0) }].compactMap { $0 }.joined(separator: " · ")),
+                    StatsTile(label: "Bottles", value: period.averageBottles.map { String(format: "%.1f", $0) } ?? "–", detail: "a day"),
                 ])
             }
             if columns == 2, let rows = Optional(StatsCompare.rows(period)), rows.contains(where: { $0.change != nil }) {
@@ -713,13 +771,31 @@ struct StatsPeriodContent: View {
                 StatsCompareCard(rows: rows)
             }
         }
+        let diapers = VStack(alignment: .leading, spacing: 10) {
+            StatsHeading(title: "Diapers", note: period.averageDiapers.map { String(format: "avg %.1f a day", $0) }
+                         ?? "\(period.loggedDiaperDays) of \(period.days.count) days logged")
+            StatsCard {
+                StatsDiaperChart(period: period, store: store).padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
+                StatsTiles(tiles: [
+                    StatsTile(label: "Diapers", key: StatsColors.diaperBoth, value: period.averageDiapers.map { String(format: "%.1f", $0) } ?? "–", detail: "a day"),
+                    StatsTile(label: "Wet", key: StatsColors.diaperWet, value: period.averageWet.map { String(format: "%.1f", $0) } ?? "–", detail: "a day"),
+                    StatsTile(label: "Dirty", key: StatsColors.diaperDirty, value: period.averageDirty.map { String(format: "%.1f", $0) } ?? "–", detail: "a day"),
+                    StatsTile(label: "Total", value: "\(period.totalDiapers)", detail: "\(period.totalWet) wet · \(period.totalDirty) dirty"),
+                ])
+            }
+        }
         VStack(alignment: .leading, spacing: 10) {
             if period.fillingIn { StatsFillingIn(name: store.baby?.name) }
             if columns == 2 {
-                HStack(alignment: .top, spacing: 20) { sleep.frame(maxWidth: .infinity); feeding.frame(maxWidth: .infinity) }
+                // Sleep and Feeding side by side at the top; Diapers under Sleep, the comparison under Feeding
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) { sleep; diapers }.frame(maxWidth: .infinity)
+                    feeding.frame(maxWidth: .infinity)
+                }
             } else {
                 sleep
                 feeding
+                diapers
             }
         }
     }
@@ -754,7 +830,7 @@ struct StatsFillingIn: View {
                 .frame(width: 40, height: 40).background(Circle().fill(Theme.sun.opacity(0.18)))
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(name.map { "\($0)'s" } ?? "Your baby's") stats are filling in").font(Theme.ui(18, weight: .bold)).foregroundStyle(Theme.text)
-                Text("Averages and trends show after \(StatsPeriod.minimumDays) full days. Keep logging sleeps and feeds; nothing else to set up.")
+                Text("Averages and trends show after \(StatsPeriod.minimumDays) full days. Keep logging sleeps, feeds and diapers; nothing else to set up.")
                     .font(Theme.ui(15)).foregroundStyle(Theme.textDim).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -890,6 +966,75 @@ struct StatsMilkChart: View {
                     StatsKey(color: StatsColors.formula, label: "Formula")
                     StatsKey(color: StatsColors.breastMilk, label: "Breast milk")
                     if period.days.contains(where: { $0.unspecifiedMl > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }
+                }
+            }
+        }
+    }
+}
+
+/// The diapers a day, stacked by kind (wet, both, dirty, not specified), with the average dashed. A tap on a day shows its counts.
+struct StatsDiaperChart: View {
+    let period: StatsPeriod
+    let store: AppStore
+    @State private var selected: Date?
+    /// Whole-number marks, about three of them.
+    static func yMarks(top: Int) -> [Int] {
+        let step = max(1, Int((Double(top) / 3).rounded(.up)))
+        return Array(stride(from: 0, through: top, by: step))
+    }
+    var body: some View {
+        let week = period.range == .week
+        let top = max(4, (period.days.map(\.diapers).max() ?? 0) + 1)
+        VStack(alignment: .leading, spacing: 10) {
+            Chart {
+                if let d = period.days.first(where: { $0.start == selected }) {
+                    RuleMark(x: .value("Day", StatsBaby.axisLabel(d, period: period, store: store)))
+                        .foregroundStyle(Color.white.opacity(0.14)).lineStyle(StrokeStyle(lineWidth: week ? 30 : 8)).accessibilityHidden(true)
+                }
+                ForEach(period.days) { d in
+                    let label = StatsBaby.axisLabel(d, period: period, store: store)
+                    let dim = selected != nil && selected != d.start
+                    if d.diaperLogged {
+                        ForEach(StatsDiaperBar.parts(d), id: \.0) { p in
+                            BarMark(x: .value("Day", label), y: .value("Diapers", p.1), width: .ratio(week ? 0.62 : 0.55))
+                                .foregroundStyle(p.2.opacity(0.85)).cornerRadius(week ? 5 : 2).opacity(dim ? StatsColors.dimmed : 1)
+                                .accessibilityLabel(StatsBaby.longDay(d.start, store))
+                                .accessibilityValue("\(p.1) \(p.0.lowercased())")
+                        }
+                    } else {
+                        BarMark(x: .value("Day", label), y: .value("Diapers", 0.1), width: .ratio(0.55)).foregroundStyle(Theme.line).opacity(dim ? StatsColors.dimmed : 1)
+                            .accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
+                    }
+                }
+                if let avg = period.averageDiapers {
+                    RuleMark(y: .value("Average", avg)).foregroundStyle(.white.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .trailing) { Text(String(format: "avg %.1f", avg)).font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.text) }
+                        .accessibilityLabel("Average").accessibilityValue(String(format: "%.1f diapers a day", avg))
+                }
+            }
+            .chartYScale(domain: 0...Double(top))
+            .chartYAxis { AxisMarks(position: .trailing, values: Self.yMarks(top: top)) { v in
+                AxisGridLine().foregroundStyle(Theme.line)
+                AxisValueLabel { Text("\(v.as(Int.self) ?? 0)").foregroundStyle(Theme.textDim) }
+            } }
+            .chartXAxis { AxisMarks(values: StatsBaby.axisValues(period, store: store)) { v in AxisValueLabel(collisionResolution: .disabled) { Text(v.as(String.self).map(StatsBaby.visibleAxis) ?? "").foregroundStyle(Theme.textDim) } } }
+            .chartXScale(domain: period.days.map { StatsBaby.axisLabel($0, period: period, store: store) })
+            .chartOverlay { proxy in StatsBarTaps(proxy: proxy, period: period, store: store, selected: $selected) }
+            .frame(height: 140).dynamicTypeSize(...Theme.ringTypeLimit)
+            .accessibilityIdentifier("stats.diaperChart")
+            if let d = period.days.first(where: { $0.start == selected }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(StatsBaby.dayName(d.start, store)): \(d.diapers) \(d.diapers == 1 ? "diaper" : "diapers")")
+                        .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text)
+                    StatsLegend { ForEach(StatsDiaperBar.parts(d), id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(p.1)") } }
+                }
+                .accessibilityElement(children: .combine).accessibilityIdentifier("stats.diaperChart.selection")
+            } else {
+                StatsLegend {
+                    StatsKey(color: StatsColors.diaperWet, label: "Wet")
+                    StatsKey(color: StatsColors.diaperBoth, label: "Both")
+                    StatsKey(color: StatsColors.diaperDirty, label: "Dirty")
+                    if period.days.contains(where: { $0.otherDiapers > 0 }) { StatsKey(color: StatsColors.unspecified, label: "Not specified") }
                 }
             }
         }

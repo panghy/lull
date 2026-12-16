@@ -97,6 +97,11 @@ final class StatsUITests: XCTestCase {
         XCTAssertLessThan(abs(average.frame.minY - milk.frame.minY), 120, "Sleep and Feeding side by side: \(average.frame) \(milk.frame)")
         XCTAssertGreaterThan(milk.frame.minX, average.frame.maxX - 40, "Feeding on the right")
         XCTAssertTrue(el(app, "stats.compare").waitForExistence(timeout: 3), "compared with the week before")
+        // Diapers under Sleep, on the left
+        let diapers = el(app, "stats.diaperChart")
+        for _ in 0..<4 where !(diapers.exists && diapers.isHittable) { el(app, "statsView").swipeUp() }
+        XCTAssertTrue(diapers.waitForExistence(timeout: 3))
+        XCTAssertLessThan(abs(diapers.frame.minX - average.frame.minX), 40, "Diapers in the left column, under Sleep: \(diapers.frame) \(average.frame)")
         XCTAssertFalse(el(app, "pageDots").exists, "no pager in the rail layout")
         XCUIDevice.shared.orientation = .portrait
     }
@@ -198,5 +203,71 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(milk.label.hasPrefix("Total "), milk.label)
         bar.tap()
         XCTAssertFalse(milk.waitForExistence(timeout: 1))
+    }
+
+    /// Diapers have their own section: a stacked chart a day in Week and Month, and the day's count with a bar by kind in Day; the Feeding
+    /// card has no Diapers tile any more.
+    @MainActor func testDiapersHaveTheirOwnSection() throws {
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        openStats(app)
+        let chart = el(app, "stats.diaperChart")
+        scrollClear(app, chart)
+        XCTAssertTrue(chart.exists, "Week: the diapers chart")
+        XCTAssertTrue(app.staticTexts["Diapers"].exists || app.staticTexts["DIAPERS"].exists, "its heading")
+        tapDay(chart, column: 6)
+        XCTAssertTrue(el(app, "stats.diaperChart.selection").waitForExistence(timeout: 2), "a touched day shows its diapers")
+        rangeTap(app, "month")
+        let month = el(app, "stats.diaperChart")
+        scrollClear(app, month)
+        XCTAssertTrue(month.exists, "Month: the diapers chart")
+        rangeTap(app, "day")
+        app.buttons["stats.prev"].tap()   // yesterday: a full day of diapers
+        let total = el(app, "stats.diapers.total")
+        scrollClear(app, total)
+        XCTAssertTrue(total.exists, "Day: the diapers count")
+        XCTAssertTrue(el(app, "stats.diaperBar").exists, "and its bar")
+        XCTAssertTrue(el(app, "stats.diaperBar.chart").exists, "by kind, on a day with diapers")
+        shot(app, "day-diapers")
+    }
+
+    /// Scrolls until `e` is on screen and clear of the floating tab bar (its bottom at least 150 pt above the window's).
+    @MainActor func scrollClear(_ app: XCUIApplication, _ e: XCUIElement) {
+        let h = app.windows.firstMatch.frame.height
+        for _ in 0..<8 where !(e.exists && e.isHittable && e.frame.maxY < h - 150) { el(app, "statsView").swipeUp() }
+    }
+
+    /// The range picker, after scrolling back to the top of the page.
+    @MainActor func rangeTap(_ app: XCUIApplication, _ range: String) {
+        let b = app.buttons["stats.range.\(range)"]
+        for _ in 0..<6 where !(b.exists && b.isHittable) { el(app, "statsView").swipeDown() }
+        b.tap()
+    }
+
+    /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
+    @MainActor func shot(_ app: XCUIApplication, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"], !dir.isEmpty else { return }
+        let tag = ProcessInfo.processInfo.environment["LULL_SHOT_TAG"] ?? "shot"
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png"))
+    }
+
+    @MainActor func testShotsOfTheDiapers() throws {
+        guard ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].map({ !$0.isEmpty }) ?? false else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        let app = launch(["LULL_STATS_HISTORY": "40"])
+        openStats(app)
+        let chart = el(app, "stats.diaperChart")
+        scrollClear(app, chart)
+        sleep(1)
+        shot(app, "week-diapers")
+        if !pad {
+            rangeTap(app, "day")
+            app.buttons["stats.prev"].tap()
+            let total = el(app, "stats.diapers.total")
+            scrollClear(app, total)
+            sleep(1)
+            shot(app, "day-diapers")
+        }
+        if pad { XCUIDevice.shared.orientation = .portrait }
     }
 }
