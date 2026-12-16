@@ -51,6 +51,7 @@ struct LullLiveActivityWidget: Widget {
                             HStack(spacing: 8) {
                                 Text(context.isStale ? p.staleLine : (p.targetLabel ?? ""))
                                     .font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+                                    .layoutPriority(1)   // the bar gives way, so "… · was due 4:50" is not cut short
                                 LullZoneBar(track: p.track, tint: p.tint.color, height: 4)
                             }
                         }

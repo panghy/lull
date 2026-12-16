@@ -608,6 +608,7 @@ export type LiveActivityJobKind =
   | "put_down_end"
   | "feed_upcoming"
   | "feed_due"
+  | "feed_overdue"
   | "feed_end"
   | "wake_soon"
   | "wake_window_open"

@@ -3,8 +3,9 @@ import Foundation
 /// The Live Activity a baby should show now, worked out on the phone with the same rules as the server's `projectLiveActivityState`
 /// (`server/lib/live-activities/project.ts`): an active breast feed, then an active daytime nap (must wake > should wake > stirring >
 /// wake soon > can wake > asleep), then the calm night with its two exceptions (a night or dream feed 30 minutes before, the morning wake
-/// 30 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. A
-/// `ten_more` in the last 10 minutes holds its card back. Nil: no card.
+/// 30 minutes before), then awake: the put-down from 60 minutes before its ideal time and predicted feeds from 30 minutes before. Each
+/// turns overdue (coral) at its down-by, or 15 minutes past its time, and shows for 2 hours more. A `ten_more` in the last 10 minutes
+/// holds its card back. Nil: no card.
 ///
 /// The phone runs it after its own writes, so the card follows a tap at once; the server's pushes follow the same rules for the other
 /// phones and for the times nothing is written. Night comes from the app's own night rule (`HomeModel.isNight`).
@@ -20,6 +21,10 @@ enum LiveActivityProjection {
     static let morningOverrun: TimeInterval = 2 * 3600
     static let sameNight: TimeInterval = 18 * 3600
     static let minRealSleep: TimeInterval = 20 * 60
+    /// A put-down with no down-by, or a due feed, turns overdue this long after its time.
+    static let overdueAfter: TimeInterval = 15 * 60
+    /// An overdue put-down or feed shows this long past its last time, then the card ends.
+    static let overdueWindow: TimeInterval = 2 * 3600
 
     struct Input {
         var babyName: String?
@@ -42,22 +47,18 @@ enum LiveActivityProjection {
 
     static func idealDown(_ r: PlanRow) -> Date { r.gradient?.idealDown ?? r.likely }
 
-    /// When an unhad put-down stops showing: a nap's planned end, bedtime's down-by plus 90 minutes (never `latest`, a start time).
+    /// When an unhad put-down stops showing: 2 hours after its down-by (or ideal), and for a nap never before its planned end (never
+    /// `latest`, a start time).
     static func putDownEnd(_ r: PlanRow) -> Date {
         let ideal = idealDown(r), g = r.gradient
-        if r.kind == PlanKind.nap {
-            if let s = g?.shouldWakeBy { return max(ideal.addingTimeInterval(20 * 60), s) }
-            if let m = g?.mustWakeBy { return max(ideal.addingTimeInterval(20 * 60), m) }
-            let planned = ideal.addingTimeInterval(65 * 60)
-            if let must = g?.mustDownBy { return max(planned, must.addingTimeInterval(60 * 60)) }
-            return planned
-        }
-        if let must = g?.mustDownBy { return must.addingTimeInterval(90 * 60) }
-        return ideal.addingTimeInterval(120 * 60)
+        let anchor = g?.mustDownBy ?? ideal
+        guard r.kind == PlanKind.nap else { return anchor.addingTimeInterval(overdueWindow) }
+        let planned = g?.shouldWakeBy ?? g?.mustWakeBy ?? ideal.addingTimeInterval(65 * 60)
+        return max(planned, anchor.addingTimeInterval(overdueWindow))
     }
 
-    /// When an unfed predicted feed stops showing: its latest time, but never sooner than 30 minutes after its likely time.
-    static func feedEnd(_ r: PlanRow) -> Date { max(r.latest, r.likely.addingTimeInterval(30 * 60)) }
+    /// When an unfed predicted feed stops showing: 2 hours after its latest (or likely) time.
+    static func feedEnd(_ r: PlanRow) -> Date { max(r.latest, r.likely).addingTimeInterval(overdueWindow) }
 
     /// `shouldWakeBy ?? canWakeFrom ?? mustWakeBy`.
     static func idealWake(_ g: Gradient?) -> Date? { g?.shouldWakeBy ?? g?.canWakeFrom ?? g?.mustWakeBy }
@@ -103,7 +104,7 @@ enum LiveActivityProjection {
         if let sleep = openSleep {
             let matched = HomeModel.row(for: sleep, rows: rows)
             let morning = overnightWake(sleep, base: base, rows: rows, matched: matched, live: live, now: now, nightStartedAt: i.nightStartedAt)
-            func nightFeed(_ c: FeedCandidate) -> State { feedState(base, c, isNight: true, asleepSince: sleep.start) }
+            func nightFeed(_ c: FeedCandidate) -> State { feedState(base, c, isNight: true, asleepSince: sleep.start, now: now) }
             switch (morning, feed) {
             case (nil, nil): return nil
             case (let m?, nil): return m.state
@@ -121,11 +122,11 @@ enum LiveActivityProjection {
         switch (putDown, feed) {
         case (nil, nil): return nil
         case (let p?, nil): return p.state
-        case (nil, let f?): return feedState(base, f, isNight: i.isNight, asleepSince: nil)
+        case (nil, let f?): return feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now)
         case (let p?, let f?):
-            if p.isDue != f.isDue { return p.isDue ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil) }
+            if p.isDue != f.isDue { return p.isDue ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now) }
             if p.isDue { return p.state }
-            return p.target <= f.likely ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil)
+            return p.target <= f.likely ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now)
         }
     }
 
@@ -281,7 +282,7 @@ enum LiveActivityProjection {
         s.planRowId = c.row.id
         if c.row.kind == PlanKind.bedtime { s.isBedtime = true }
         s.staleAt = sec(c.end)
-        if let must = c.must, now >= must {
+        if now >= c.must ?? c.ideal.addingTimeInterval(overdueAfter) {
             s.phase = LullActivityPhase.putDownOverdue.rawValue; s.targetKind = LullActivityTargetKind.napOverdue.rawValue; s.targetTimeAt = sec(c.ideal)
             return Candidate(state: s, isDue: true, target: c.ideal)
         }
@@ -345,9 +346,10 @@ enum LiveActivityProjection {
         c.filter(\.isDue).max { $0.likely < $1.likely } ?? c.min { $0.likely < $1.likely }
     }
 
-    private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?) -> State {
+    private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?, now: Date) -> State {
         var s = base
-        s.phase = (c.isDue ? LullActivityPhase.feedDue : .feedUpcoming).rawValue
+        let overdue = c.isDue && now >= c.likely.addingTimeInterval(overdueAfter)
+        s.phase = (overdue ? LullActivityPhase.feedOverdue : c.isDue ? .feedDue : .feedUpcoming).rawValue
         s.planRowId = c.row.id
         if isNight { s.isNight = true }
         if c.row.kind == PlanKind.dreamFeed { s.isDreamFeed = true }

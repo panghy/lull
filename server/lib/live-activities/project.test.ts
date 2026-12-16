@@ -338,7 +338,7 @@ describe("projectLiveActivityState", () => {
       feedMethod: "bottle",
       feedAmountMl: 120,
       asleepSinceAt: unixSec(s2.startAt),
-      staleAt: unixSec(dt("03:30", "2026-12-09")),
+      staleAt: unixSec(dt("05:30", "2026-12-09")),
     });
 
     // 06:30 AM (30m before morning shouldWakeBy 07:00, falling back to bedtime row after night waking): night_wake_soon
@@ -422,8 +422,8 @@ describe("projectLiveActivityState", () => {
     });
     const plan = { rows: [nap, feed], logRev: 5 };
 
-    expect(putDownEndOf(nap)).toEqual(dt("15:15"));
-    expect(feedEndOf(feed)).toEqual(dt("14:40"));
+    expect(putDownEndOf(nap)).toEqual(dt("16:15"));
+    expect(feedEndOf(feed)).toEqual(dt("16:10"));
 
     // 12:59 -> before 60m lead -> null
     expect(project({ now: dt("12:59"), plan })).toBeNull();
@@ -436,7 +436,7 @@ describe("projectLiveActivityState", () => {
       windowEndAt: unixSec(dt("14:00")),
       targetKind: "ideal_down",
       targetTimeAt: unixSec(dt("14:00")),
-      staleAt: unixSec(dt("15:15")),
+      staleAt: unixSec(dt("16:15")),
     });
 
     // 13:45 -> both upcoming (nap 14:00 vs feed 14:10) -> earlier target (nap) wins
@@ -453,25 +453,42 @@ describe("projectLiveActivityState", () => {
     expect(project({ now: dt("14:20"), plan })).toMatchObject({
       phase: "put_down_overdue",
       targetKind: "nap_overdue",
-      staleAt: unixSec(dt("15:15")),
+      staleAt: unixSec(dt("16:15")),
     });
 
-    // Bedtime bounded cutoff: mustDownBy + 90m
+    // Nap without mustDownBy escalates from put_down_ideal -> put_down_overdue at idealDown + 15m
+    const napNoMust = napRow("nap-no-must", { likely: "14:00", idealDown: "14:00", shouldWakeBy: "15:00" });
+    expect(project({ now: dt("14:14"), plan: { rows: [napNoMust], logRev: 5 } })?.phase).toBe("put_down_ideal");
+    expect(project({ now: dt("14:15"), plan: { rows: [napNoMust], logRev: 5 } })).toMatchObject({
+      phase: "put_down_overdue",
+      targetKind: "nap_overdue",
+      staleAt: unixSec(dt("16:00")),
+    });
+
+    // Bedtime bounded cutoff: mustDownBy + 2h
     const bed = bedtimeRow({ likely: "19:30", idealDown: "19:30", mustDownBy: "20:00" });
-    expect(putDownEndOf(bed)).toEqual(dt("21:30"));
-    expect(project({ now: dt("21:25"), plan: { rows: [bed], logRev: 5 } })).toMatchObject({
+    expect(putDownEndOf(bed)).toEqual(dt("22:00"));
+    expect(project({ now: dt("21:55"), plan: { rows: [bed], logRev: 5 } })).toMatchObject({
       phase: "put_down_overdue",
       isBedtime: true,
     });
-    expect(project({ now: dt("21:30"), plan: { rows: [bed], logRev: 5 } })).toBeNull();
+    expect(project({ now: dt("22:00"), plan: { rows: [bed], logRev: 5 } })).toBeNull();
 
-    // Feed coverage: unseen bottle (rev > plan.logRev) suppresses feed_due
+    // Feed amber -> red escalation: feed_due for first 15m, feed_overdue at +15m, stays alive 2h, suppressed by unseen bottle
     const feedOnlyPlan = { rows: [feed], logRev: 5 };
-    expect(project({ now: dt("14:25"), plan: feedOnlyPlan })).toMatchObject({
+    expect(project({ now: dt("14:24"), plan: feedOnlyPlan })).toMatchObject({
       phase: "feed_due",
       feedAmountMl: 125,
-      staleAt: unixSec(dt("14:40")),
+      staleAt: unixSec(dt("16:10")),
     });
+    expect(project({ now: dt("14:25"), plan: feedOnlyPlan })).toMatchObject({
+      phase: "feed_overdue",
+      targetKind: "feed_now",
+      targetTimeAt: unixSec(dt("14:10")),
+      feedAmountMl: 125,
+      staleAt: unixSec(dt("16:10")),
+    });
+    expect(project({ now: dt("16:10"), plan: feedOnlyPlan })).toBeNull();
     const loggedBottle = ev("feed_bottle", dt("13:55"), { rev: 20 });
     expect(project({ now: dt("14:25"), plan: feedOnlyPlan, events: [loggedBottle] })).toBeNull();
   });
@@ -575,13 +592,14 @@ describe("projectLiveActivityState", () => {
       `put_down_ideal@${iso("14:00")}`,
       `put_down_overdue@${iso("14:15")}`,
       `feed_upcoming@${iso("15:00")}`,
-      `put_down_end@${iso("15:15")}`,
       `feed_due@${iso("15:30")}`,
-      `feed_end@${iso("16:00")}`,
+      `feed_overdue@${iso("15:45")}`,
+      `put_down_end@${iso("16:15")}`,
+      `feed_end@${iso("18:00")}`,
     ]);
   });
 
-  it("keeps serialized APNs push-to-start payload well under 1.2 KB across all 13 phases", () => {
+  it("keeps serialized APNs push-to-start payload well under 1.2 KB across all 14 phases", () => {
     const seen = new Set<LiveActivityPhase>();
     const samples: (ReturnType<typeof project>)[] = [];
 
@@ -620,6 +638,7 @@ describe("projectLiveActivityState", () => {
       project({ now: dt("16:20"), plan: { rows: [awakeNap], logRev: 1 }, familyBabyCount: 2 }), // put_down_overdue
       project({ now: dt("14:40"), plan: { rows: [predFeed], logRev: 1 }, familyBabyCount: 2 }), // feed_upcoming
       project({ now: dt("15:05"), plan: { rows: [predFeed], logRev: 1 }, familyBabyCount: 2 }), // feed_due
+      project({ now: dt("15:20"), plan: { rows: [predFeed], logRev: 1 }, familyBabyCount: 2 }), // feed_overdue
       project({ now: dt("13:35"), events: [napSleep, feed], familyBabyCount: 2 }), // feed_breast
     );
 
@@ -639,7 +658,7 @@ describe("projectLiveActivityState", () => {
       });
       expect(Buffer.byteLength(apnsPayload, "utf8"), s!.phase).toBeLessThan(1200);
     }
-    expect(seen.size).toBe(13);
+    expect(seen.size).toBe(14);
   });
 
   it("handles [canWakeFrom, mustWakeBy) without shouldWakeBy across daytime nap, stirring, overnight wake, and QStash jobs", () => {

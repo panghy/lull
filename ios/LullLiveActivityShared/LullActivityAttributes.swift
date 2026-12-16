@@ -87,11 +87,11 @@ nonisolated enum LullActivityPhase: String, Codable, CaseIterable, Sendable {
     case nap, napStirring = "nap_stirring", napWakeSoon = "nap_wake_soon", napWakeOpen = "nap_wake_open"
     case napShouldWake = "nap_should_wake", napMustWake = "nap_must_wake", nightWakeSoon = "night_wake_soon"
     case putDownSoon = "put_down_soon", putDownIdeal = "put_down_ideal", putDownOverdue = "put_down_overdue"
-    case feedUpcoming = "feed_upcoming", feedDue = "feed_due", feedBreast = "feed_breast"
+    case feedUpcoming = "feed_upcoming", feedDue = "feed_due", feedOverdue = "feed_overdue", feedBreast = "feed_breast"
 
     var isSleep: Bool { [.nap, .napStirring, .napWakeSoon, .napWakeOpen, .napShouldWake, .napMustWake, .nightWakeSoon].contains(self) }
     var isPutDown: Bool { [.putDownSoon, .putDownIdeal, .putDownOverdue].contains(self) }
-    var isFeedPrompt: Bool { self == .feedUpcoming || self == .feedDue }
+    var isFeedPrompt: Bool { self == .feedUpcoming || self == .feedDue || self == .feedOverdue }
 }
 
 nonisolated enum LullActivityTargetKind: String, Codable, CaseIterable, Sendable {
@@ -147,20 +147,25 @@ nonisolated struct LullActivityRequest: Equatable, Sendable {
 nonisolated enum LullDeepLink: Equatable, Sendable {
     /// `lull://baby/<id>`: that baby's Home.
     case baby(String)
-    /// `lull://baby/<id>/feed/<rowId>`: that baby's Home, with the Feeding card of a predicted feed open.
-    case feed(baby: String, rowId: String)
+    /// `lull://baby/<id>/feed/<rowId>`: that baby's Home, with the Feeding card of a predicted feed open; `lull://baby/<id>/feed`, the
+    /// Feeding card.
+    case feed(baby: String, rowId: String?)
+    /// `lull://baby/<id>/sleep`: that baby's Home, with the Sleep entry open (Log Actual on an overdue put-down).
+    case sleep(baby: String)
 
     static let scheme = "lull"
 
     var babyId: String {
-        switch self { case .baby(let b), .feed(let b, _): b }
+        switch self { case .baby(let b), .feed(let b, _), .sleep(let b): b }
     }
 
     var url: URL {
         switch self {
         case .baby(let b): URL(string: "\(Self.scheme)://baby/\(b)")!
-        case .feed(let b, let r):
+        case .feed(let b, nil): URL(string: "\(Self.scheme)://baby/\(b)/feed")!
+        case .feed(let b, let r?):
             URL(string: "\(Self.scheme)://baby/\(b)/feed/\(r.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? r)")!
+        case .sleep(let b): URL(string: "\(Self.scheme)://baby/\(b)/sleep")!
         }
     }
 
@@ -171,6 +176,8 @@ nonisolated enum LullDeepLink: Equatable, Sendable {
         guard let raw = parts.first, UUID(uuidString: raw) != nil else { return nil }
         let id = raw.lowercased()
         if parts.count == 3, parts[1] == "feed", let row = parts[2].removingPercentEncoding, !row.isEmpty { self = .feed(baby: id, rowId: row); return }
+        if parts.count == 2, parts[1] == "feed" { self = .feed(baby: id, rowId: nil); return }
+        if parts.count == 2, parts[1] == "sleep" { self = .sleep(baby: id); return }
         guard parts.count == 1 else { return nil }
         self = .baby(id)
     }

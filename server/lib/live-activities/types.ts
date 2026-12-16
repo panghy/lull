@@ -11,6 +11,7 @@ export type LiveActivityPhase =
   | "put_down_overdue"
   | "feed_upcoming"
   | "feed_due"
+  | "feed_overdue"
   | "feed_breast";
 
 export type LiveActivityTargetKind =

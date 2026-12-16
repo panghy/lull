@@ -76,7 +76,7 @@ import SwiftUI
 
     // MARK: The wire contract (server fixture)
 
-    func testEveryServerFixtureDecodesAndCoversAll13Phases() throws {
+    func testEveryServerFixtureDecodesAndCoversEveryPhase() throws {
         let (babyId, states) = try fixture()
         XCTAssertEqual(babyId, babyId.lowercased())
         var phases: Set<String> = []
@@ -157,7 +157,13 @@ import SwiftUI
         p = LullActivityPresentation(babyId: "b", state: over, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Bedtime overdue")
         XCTAssertEqual(p.clock, .countUp(from: t(19)), "how long it has been due, not a frozen 0:00")
-        XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Asleep"])
+        XCTAssertEqual(p.tint, .coral)
+        XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Asleep Now"])
+        XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/sleep", "Log Actual opens the Sleep entry")
+        XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .asleep)
+        var soonDown = over; soonDown.phase = LullActivityPhase.putDownIdeal.rawValue; soonDown.targetKind = "ideal_down"
+        p = LullActivityPresentation(babyId: "b", state: soonDown, calendar: cal)
+        XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Asleep"], "not yet overdue: the snooze")
         XCTAssertEqual(p.pills[0].request.point, "must_down_by")
 
         var bottle = base(.feedUpcoming); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.targetKind = "feed_at"; bottle.targetTimeAt = sec(t(15))
@@ -195,6 +201,40 @@ import SwiftUI
         // a 24-hour phone
         Fmt.use24hOverride = true
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).targetLabel, "Ideal wake 14:30")
+    }
+
+    func testOverdueFeedsAreCoralWithLogActualAndANowButton() throws {
+        var bottle = base(.feedOverdue); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.feedAmountMl = 120
+        bottle.targetKind = "feed_now"; bottle.targetTimeAt = sec(t(15))
+        var p = LullActivityPresentation(babyId: "b", state: bottle, now: t(15, 20), calendar: cal)
+        XCTAssertEqual(p.tint, .coral); XCTAssertEqual(p.symbol, "drop.fill")
+        XCTAssertEqual(p.phaseLabel, "Feed overdue")
+        XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00")
+        XCTAssertEqual(p.clock, .countUp(from: t(15)), "how long it has been due")
+        XCTAssertEqual(p.track, .solid)
+        XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Log 120 ml"])
+        XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/feed/feed-2")
+        XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .logBottle); XCTAssertEqual(p.pills[1].request.amountMl, 120)
+        XCTAssertTrue(p.accessibilityLabel.contains("Feed overdue, due 20 minutes ago"), p.accessibilityLabel)
+
+        // no amount: one link only (Log feed opens the Feeding card)
+        var noAmount = bottle; noAmount.feedAmountMl = nil
+        p = LullActivityPresentation(babyId: "b", state: noAmount, calendar: cal)
+        XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Log feed"])
+        XCTAssertEqual(p.pills.compactMap(\.link).count, 1)
+
+        var breast = bottle; breast.feedMethod = "breast"; breast.feedAmountMl = nil; breast.planRowId = nil
+        p = LullActivityPresentation(babyId: "b", state: breast, calendar: cal)
+        XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Start Now"])
+        XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/feed")
+        XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .startFeed)
+
+        var dream = bottle; dream.isDreamFeed = true
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: dream, calendar: cal).phaseLabel, "Dream feed overdue")
+
+        // the stopwatch is coral only when it counts how late it is
+        XCTAssertEqual(p.clockColor, LullPalette.coral)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: base(.feedDue), calendar: cal).clockColor, LullPalette.text)
     }
 
     func testTheIntentCarriesTheRequest() {
@@ -713,11 +753,27 @@ import SwiftUI
 
     // MARK: Deep links
 
+    func testEachLogAndFeedSheetHasItsOwnId() {
+        func prefill(_ row: String) -> FeedPrefill {
+            FeedPrefill(prediction: FeedPrediction(id: row, method: .bottle, earliest: t(14, 30), likely: t(14, 40), latest: t(15), isDueNow: true,
+                                                   at: t(14, 40)),
+                        now: t(15), lastMilk: "formula", suggestedSide: nil)
+        }
+        let sheets: [RootView.Sheet] = [.log, .logEntry(.sleep), .logEntry(.diaper), .logEntry(.feed), .feed,
+                                        .predictedFeed(prefill("feed-2")), .predictedFeed(prefill("feed-3")), .asleep, .stir(nil)]
+        XCTAssertEqual(Set(sheets.map(\.id)).count, sheets.count, "a Log Actual link replaces whatever Log or Feeding sheet is open")
+        XCTAssertEqual(RootView.Sheet.predictedFeed(prefill("feed-2")).id, RootView.Sheet.predictedFeed(prefill("feed-2")).id, "stable")
+    }
+
     func testDeepLinks() async throws {
         let id = mia.id
         XCTAssertEqual(LullDeepLink(url: URL(string: "lull://baby/\(id.uppercased())")!), .baby(id))
         XCTAssertEqual(LullDeepLink(url: URL(string: "lull://baby/\(id)/feed/feed-2")!), .feed(baby: id, rowId: "feed-2"))
         XCTAssertEqual(LullDeepLink(url: LullDeepLink.feed(baby: id, rowId: "feed 2").url), .feed(baby: id, rowId: "feed 2"))
+        XCTAssertEqual(LullDeepLink(url: URL(string: "lull://baby/\(id)/sleep")!), .sleep(baby: id))
+        XCTAssertEqual(LullDeepLink.sleep(baby: id).url.absoluteString, "lull://baby/\(id)/sleep")
+        XCTAssertEqual(LullDeepLink(url: URL(string: "lull://baby/\(id)/feed")!), .feed(baby: id, rowId: nil))
+        XCTAssertEqual(LullDeepLink.feed(baby: id, rowId: nil).url.absoluteString, "lull://baby/\(id)/feed")
         XCTAssertNil(LullDeepLink(url: URL(string: "lull://baby/not-a-uuid")!))
         XCTAssertNil(LullDeepLink(url: URL(string: "lull://baby/\(id)/other")!))
         XCTAssertNil(LullDeepLink(url: URL(string: "lull://settings")!))
@@ -765,20 +821,30 @@ import SwiftUI
         XCTAssertEqual(soon.phaseKind, .putDownSoon)
         XCTAssertEqual(soon.windowStartAt, sec(t(13))); XCTAssertEqual(soon.windowEndAt, sec(t(14)))
         XCTAssertEqual(soon.target, .idealDown); XCTAssertEqual(soon.targetTimeAt, sec(t(14)))
-        XCTAssertEqual(soon.staleAt, sec(t(15, 30)), "a nap's planned end")
+        XCTAssertEqual(soon.staleAt, sec(t(16, 15)), "2 hours past down-by (later than the planned end)")
         let ideal = try XCTUnwrap(project([nap], at: t(14, 5)))
         XCTAssertEqual(ideal.phaseKind, .putDownIdeal); XCTAssertEqual(ideal.target, .downBy); XCTAssertEqual(ideal.targetTimeAt, sec(t(14, 15)))
         XCTAssertEqual(ideal.windowStartAt, sec(t(14))); XCTAssertEqual(ideal.windowEndAt, sec(t(14, 15)))
         let over = try XCTUnwrap(project([nap], at: t(14, 20)))
         XCTAssertEqual(over.phaseKind, .putDownOverdue); XCTAssertNil(over.windowEndAt, "unbounded")
-        XCTAssertNotNil(project([nap], at: t(15, 29)), "kept past latest (a start time), until the planned end")
-        XCTAssertNil(project([nap], at: t(15, 30)))
+        XCTAssertEqual(over.target, .napOverdue); XCTAssertEqual(over.targetTimeAt, sec(t(14)), "counts up from the ideal time")
+        XCTAssertNotNil(project([nap], at: t(16, 14)), "kept for 2 hours past down-by")
+        XCTAssertNil(project([nap], at: t(16, 15)))
 
-        // bedtime: down-by plus 90 minutes
+        // no down-by: overdue 15 minutes past the ideal time, and shown 2 hours past it
+        let open = napRow("n2", ideal: t(14), must: nil)
+        XCTAssertEqual(project([open], at: t(14, 10))?.phaseKind, .putDownIdeal)
+        let late = try XCTUnwrap(project([open], at: t(14, 15)))
+        XCTAssertEqual(late.phaseKind, .putDownOverdue); XCTAssertEqual(late.target, .napOverdue); XCTAssertEqual(late.targetTimeAt, sec(t(14)))
+        XCTAssertNotNil(project([open], at: t(15, 59)))
+        XCTAssertNil(project([open], at: t(16)))
+
+        // bedtime: down-by plus 2 hours
         let bed = napRow("bed", ideal: t(19), must: t(19, 15), kind: PlanKind.bedtime)
         let b = try XCTUnwrap(project([bed], at: t(20, 40)))
         XCTAssertEqual(b.isBedtime, true); XCTAssertEqual(b.phaseKind, .putDownOverdue)
-        XCTAssertNil(project([bed], at: t(20, 45)))
+        XCTAssertNotNil(project([bed], at: t(21, 14)))
+        XCTAssertNil(project([bed], at: t(21, 15)))
         XCTAssertNil(project([bed], at: t(18, 30), isNight: true), "never by night")
 
         // a sleep had for the row satisfies it
@@ -800,10 +866,17 @@ import SwiftUI
         let up = try XCTUnwrap(project([feed], at: t(14, 35)))
         XCTAssertEqual(up.phaseKind, .feedUpcoming); XCTAssertEqual(up.feedAmountMl, 120); XCTAssertEqual(up.feedMethod, "bottle")
         XCTAssertEqual(up.windowStartAt, sec(t(14, 30))); XCTAssertEqual(up.windowEndAt, sec(t(15)))
-        XCTAssertEqual(up.staleAt, sec(t(15, 30)), "feedEnd: never sooner than 30 minutes after likely")
+        XCTAssertEqual(up.staleAt, sec(t(17, 10)), "feedEnd: 2 hours past its latest time")
         let due = try XCTUnwrap(project([feed], at: t(15, 5)))
         XCTAssertEqual(due.phaseKind, .feedDue); XCTAssertEqual(due.target, .feedNow); XCTAssertNil(due.windowStartAt)
-        XCTAssertNil(project([feed], at: t(15, 30)))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: due, calendar: cal).tint, .sand, "due: amber")
+        XCTAssertEqual(project([feed], at: t(15, 14))?.phaseKind, .feedDue)
+        let over = try XCTUnwrap(project([feed], at: t(15, 20)))
+        XCTAssertEqual(over.phaseKind, .feedOverdue, "15 minutes past due")
+        XCTAssertEqual(over.target, .feedNow); XCTAssertEqual(over.targetTimeAt, sec(t(15))); XCTAssertEqual(over.staleAt, sec(t(17, 10)))
+        XCTAssertNil(over.windowStartAt); XCTAssertNil(over.windowEndAt)
+        XCTAssertNotNil(project([feed], at: t(17, 9)))
+        XCTAssertNil(project([feed], at: t(17, 10)), "2 hours past its latest time: the card ends")
         // a bottle the plan did not see covers it
         XCTAssertNil(project([feed], [ev(EventKind.bottle, t(14, 50), ["takenMl": 120])], at: t(14, 55)))
         XCTAssertNotNil(project([feed], [ev(EventKind.bottle, t(10), ["takenMl": 120])], at: t(14, 55), planCreated: t(11)), "a feed the plan saw does not")

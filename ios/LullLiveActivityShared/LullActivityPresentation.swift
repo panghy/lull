@@ -32,7 +32,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         var prominent: Bool
         var tint: Tint
         var accessibilityLabel: String
-        /// A button that opens the app instead of acting (Log feed with no amount to log).
+        /// A button that opens the app instead of acting (Log feed with no amount to log, Log Actual).
         var link: URL? = nil
     }
 
@@ -92,7 +92,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         switch p {
         case .nap, .napStirring, .napWakeSoon, .napWakeOpen, .nightWakeSoon: .lavender
         case .putDownSoon, .putDownIdeal, .napShouldWake, .feedDue: .sand
-        case .putDownOverdue, .napMustWake: .coral
+        case .putDownOverdue, .napMustWake, .feedOverdue: .coral
         case .feedBreast, .feedUpcoming: .mint
         }
     }
@@ -103,7 +103,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .nap, .napStirring: "moon.zzz.fill"
         case .napWakeSoon, .napWakeOpen, .napShouldWake, .napMustWake, .nightWakeSoon: "sun.horizon.fill"
         case .putDownSoon, .putDownIdeal, .putDownOverdue: "moon.stars.fill"
-        case .feedUpcoming, .feedDue, .feedBreast: "drop.fill"
+        case .feedUpcoming, .feedDue, .feedOverdue, .feedBreast: "drop.fill"
         }
     }
 
@@ -121,6 +121,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .putDownOverdue: return bed ? "Bedtime overdue" : "Nap overdue"
         case .feedUpcoming: return dream ? "Dream feed soon" : "Feed soon"
         case .feedDue: return dream ? "Dream feed now" : "Feed now"
+        case .feedOverdue: return dream ? "Dream feed overdue" : "Feed overdue"
         case .feedBreast:
             switch s.feedSide { case "left": return "Feeding · Left"; case "right": return "Feeding · Right"; default: return "Feeding" }
         }
@@ -137,7 +138,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         default: break
         }
         switch p {
-        case .putDownIdeal, .putDownOverdue, .feedDue:
+        case .putDownIdeal, .putDownOverdue, .feedDue, .feedOverdue:
             // due: how long since it was due (the target is the ideal or likely time)
             if let target { return .countUp(from: target) }
         default:
@@ -160,7 +161,8 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .feedAt, .feedNow:
             let what = feedName(s)
             guard let t else { return what }
-            return s.target == .feedNow ? "\(what) · due \(t)" : "\(what) · \(t)"
+            guard s.target == .feedNow else { return "\(what) · \(t)" }
+            return p == .feedOverdue ? "\(what) · was due \(t)" : "\(what) · due \(t)"
         case nil:
             if p == .feedBreast, s.asleepSince == nil, let started = s.startedDate { return "Started \(Fmt.clock(started, calendar: calendar))" }
             return nil
@@ -184,8 +186,8 @@ nonisolated struct LullActivityPresentation: Equatable {
         func req(_ a: LullActivityAction, point: String? = nil, amount: Int? = nil) -> LullActivityRequest {
             LullActivityRequest(babyId: babyId, action: a, eventId: s.openEventId, rowId: s.planRowId, isNight: s.night, amountMl: amount, point: point)
         }
-        func secondary(_ title: String, _ r: LullActivityRequest, _ spoken: String) -> Pill {
-            Pill(title: title, request: r, prominent: false, tint: tint, accessibilityLabel: spoken)
+        func secondary(_ title: String, _ r: LullActivityRequest, _ spoken: String, link: URL? = nil) -> Pill {
+            Pill(title: title, request: r, prominent: false, tint: tint, accessibilityLabel: spoken, link: link)
         }
         func primary(_ title: String, _ r: LullActivityRequest, _ spoken: String, tint t: Tint? = nil, link: URL? = nil) -> Pill {
             Pill(title: title, request: r, prominent: true, tint: t ?? tint, accessibilityLabel: spoken, link: link)
@@ -200,18 +202,31 @@ nonisolated struct LullActivityPresentation: Equatable {
             let point = p == .napMustWake ? "must_wake_by" : "should_wake_by"
             return [secondary("Push 10 min", req(.tenMore, point: point), "Push 10 minutes"),
                     primary("Awake", req(.wakeNow, point: point), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)]
-        case .putDownSoon, .putDownIdeal, .putDownOverdue:
+        case .putDownSoon, .putDownIdeal:
             return [secondary("Push 10 min", req(.tenMore, point: "must_down_by"), "Push 10 minutes"), primary("Asleep", req(.asleep), "Asleep: start the sleep")]
-        case .feedUpcoming, .feedDue:
+        case .putDownOverdue:
+            // overdue: the sleep may have started without a tap (Log Actual opens the Sleep entry), or starts now
+            return [secondary("Log Actual", req(.asleep), "Log actual sleep time in Lull", link: LullDeepLink.sleep(baby: babyId).url),
+                    primary("Asleep Now", req(.asleep), "Asleep now: start the sleep")]
+        case .feedUpcoming, .feedDue, .feedOverdue:
             let dream = s.isDreamFeed == true
             let second = dream ? secondary("Skip", req(.skip), "Skip the dream feed")
                                : secondary("Push 10 min", req(.tenMore, point: "feed"), "Push 10 minutes")
+            let feedLink = LullDeepLink.feed(baby: babyId, rowId: s.planRowId).url
             if s.feedMethod == "bottle" {
                 if let ml = s.feedAmountMl {
+                    if p == .feedOverdue {
+                        return [secondary("Log Actual", req(.logBottle), "Log actual feed in Lull", link: feedLink),
+                                primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle now")]
+                    }
                     return [second, primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle")]
                 }
-                let link = s.planRowId.map { LullDeepLink.feed(baby: babyId, rowId: $0).url } ?? LullDeepLink.baby(babyId).url
-                return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: link)]
+                // no amount: Log feed already opens the Feeding card, so no second link
+                return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: feedLink)]
+            }
+            if p == .feedOverdue {
+                return [secondary("Log Actual", req(.startFeed), "Log actual feed in Lull", link: feedLink),
+                        primary("Start Now", req(.startFeed), "Start a breast feed now")]
             }
             return [second, primary("Start feed", req(.startFeed), "Start a breast feed")]
         case .feedBreast:
@@ -235,7 +250,7 @@ nonisolated struct LullActivityPresentation: Equatable {
             parts.append("\(lead) in \(minutes(to.timeIntervalSince(now)))")
         case .countUp(let from):
             let since = minutes(now.timeIntervalSince(from))
-            parts.append(phase == .putDownOverdue || phase == .putDownIdeal || phase == .feedDue ? "\(label), due \(since) ago" : "\(label) for \(since)")
+            parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
         case .paused(let seconds): parts.append("\(label), paused at \(minutes(TimeInterval(seconds)))")
         case .none: parts.append(label)
         }

@@ -254,6 +254,8 @@ function alertForStart(state: LiveActivityContentState): { title: string; body: 
         return state.isDreamFeed ? "Dream feed soon" : "Feed soon";
       case "feed_due":
         return state.isDreamFeed ? "Dream feed now" : "Feed now";
+      case "feed_overdue":
+        return state.isDreamFeed ? "Dream feed overdue" : "Feed overdue";
     }
   })();
   const title = state.showBabyName ? `${state.babyName} · ${phaseLabel}` : phaseLabel;

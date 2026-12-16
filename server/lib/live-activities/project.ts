@@ -20,6 +20,8 @@ const HOUR_MS = 60 * MINUTE_MS;
 export const PUT_DOWN_LEAD_MS = 60 * MINUTE_MS;
 export const FEED_LEAD_MS = 30 * MINUTE_MS;
 export const WAKE_LEAD_MS = 30 * MINUTE_MS;
+export const OVERDUE_AFTER_MS = 15 * MINUTE_MS;
+export const OVERDUE_WINDOW_MS = 2 * HOUR_MS;
 export const SNOOZE_MS = 10 * MINUTE_MS;
 export const STIR_LASTS_MS = 60 * MINUTE_MS;
 export const ACTIVE_STALE_MS = 7 * HOUR_MS + 45 * MINUTE_MS;
@@ -70,38 +72,34 @@ export function idealDownOf(row: PlanRow): Date | undefined {
   return parseIso(row.gradient?.idealDown) ?? parseIso(row.likely);
 }
 
+export function putDownOverdueAtOf(row: PlanRow): Date | undefined {
+  const ideal = idealDownOf(row);
+  if (!ideal) return undefined;
+  return parseIso(row.gradient?.mustDownBy) ?? new Date(ideal.getTime() + OVERDUE_AFTER_MS);
+}
+
 export function putDownEndOf(row: PlanRow): Date | undefined {
   const ideal = idealDownOf(row);
   if (!ideal) return undefined;
   const g = row.gradient;
-  const mustDownBy = parseIso(g?.mustDownBy);
+  const overdueAnchor = parseIso(g?.mustDownBy) ?? ideal;
+  const overdueFloor = overdueAnchor.getTime() + OVERDUE_WINDOW_MS;
   if (row.kind === "nap") {
-    const shouldWakeBy = parseIso(g?.shouldWakeBy);
-    if (shouldWakeBy) {
-      return new Date(Math.max(ideal.getTime() + 20 * MINUTE_MS, shouldWakeBy.getTime()));
-    }
-    const mustWakeBy = parseIso(g?.mustWakeBy);
-    if (mustWakeBy) {
-      return new Date(Math.max(ideal.getTime() + 20 * MINUTE_MS, mustWakeBy.getTime()));
-    }
-    const plannedEnd = ideal.getTime() + 65 * MINUTE_MS;
-    if (mustDownBy) {
-      return new Date(Math.max(plannedEnd, mustDownBy.getTime() + 60 * MINUTE_MS));
-    }
-    return new Date(plannedEnd);
+    const plannedEnd =
+      parseIso(g?.shouldWakeBy)?.getTime() ??
+      parseIso(g?.mustWakeBy)?.getTime() ??
+      ideal.getTime() + 65 * MINUTE_MS;
+    return new Date(Math.max(plannedEnd, overdueFloor));
   }
-  if (mustDownBy) return new Date(mustDownBy.getTime() + 90 * MINUTE_MS);
-  return new Date(ideal.getTime() + 120 * MINUTE_MS);
+  return new Date(overdueFloor);
 }
 
 export function feedEndOf(row: PlanRow): Date | undefined {
   const likely = parseIso(row.likely);
   if (!likely) return undefined;
   const latest = parseIso(row.latest);
-  if (latest) {
-    return new Date(Math.max(latest.getTime(), likely.getTime() + 30 * MINUTE_MS));
-  }
-  return new Date(likely.getTime() + 60 * MINUTE_MS);
+  const anchor = Math.max(latest?.getTime() ?? likely.getTime(), likely.getTime());
+  return new Date(anchor + OVERDUE_WINDOW_MS);
 }
 
 export function idealWakeOf(gradient: Gradient | undefined): Date | undefined {
@@ -300,6 +298,7 @@ interface FeedCandidate {
   likely: Date;
   end: Date;
   isDue: boolean;
+  isOverdue: boolean;
 }
 
 function eligibleFeeds(
@@ -332,10 +331,11 @@ function eligibleFeeds(
     if (!likely || !end) continue;
     if (nowMs < likely.getTime() - FEED_LEAD_MS || nowMs >= end.getTime()) continue;
     const isDue = row.kind === "dream_feed" ? likely.getTime() <= nowMs : Boolean(row.dueNow) || likely.getTime() <= nowMs;
+    const isOverdue = nowMs >= likely.getTime() + OVERDUE_AFTER_MS;
     const times = rowTimesById.get(row.id);
     if (isDue && times && hasFeedFromWindowLead(times, unseenFeeds)) continue;
     if (activeRowSnoozeUntil(row.id, liveEvents, nowMs)) continue;
-    out.push({ row, likely, end, isDue });
+    out.push({ row, likely, end, isDue, isOverdue });
   }
 
   // At most one due feed at a time: keep only the latest due row (matches iOS FeedPrediction.list).
@@ -361,13 +361,13 @@ function buildFeedState(
   candidate: FeedCandidate,
   options: { isNight: boolean; asleepSinceAt?: number },
 ): LiveActivityContentState {
-  const { row, likely, end, isDue } = candidate;
+  const { row, likely, end, isDue, isOverdue } = candidate;
   const method = feedMethodOf(row);
   const amountMl = feedAmountMlOf(row);
   const likelySec = unixSec(likely);
   const state: LiveActivityContentState = {
     ...base,
-    phase: isDue ? "feed_due" : "feed_upcoming",
+    phase: isOverdue ? "feed_overdue" : isDue ? "feed_due" : "feed_upcoming",
     planRowId: row.id,
     ...(options.isNight ? { isNight: true } : {}),
     ...(row.kind === "dream_feed" ? { isDreamFeed: true } : {}),
@@ -831,7 +831,8 @@ export function projectLiveActivityState(
         staleAt: unixSec(end),
       };
 
-      if (mustDownBy && nowMs >= mustDownBy.getTime()) {
+      const overdueAt = putDownOverdueAtOf(row);
+      if (overdueAt && nowMs >= overdueAt.getTime()) {
         putDownCandidate = {
           state: {
             ...common,
@@ -951,8 +952,8 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     if (!ideal || !end) continue;
     add("put_down_soon", row.id, new Date(ideal.getTime() - PUT_DOWN_LEAD_MS));
     add("put_down_ideal", row.id, ideal);
-    const mustDownBy = parseIso(row.gradient?.mustDownBy);
-    if (mustDownBy) add("put_down_overdue", row.id, mustDownBy);
+    const overdueAt = putDownOverdueAtOf(row);
+    if (overdueAt) add("put_down_overdue", row.id, overdueAt);
     add("put_down_end", row.id, end);
   }
 
@@ -975,6 +976,7 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     if (!likely || !end) continue;
     add("feed_upcoming", row.id, new Date(likely.getTime() - FEED_LEAD_MS));
     add("feed_due", row.id, likely);
+    add("feed_overdue", row.id, new Date(likely.getTime() + OVERDUE_AFTER_MS));
     add("feed_end", row.id, end);
   }
 
