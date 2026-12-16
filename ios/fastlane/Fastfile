@@ -8,6 +8,7 @@ require_relative "asc_signing_helpers"
 require_relative "screenshot_helpers"
 
 default_platform(:ios)
+skip_docs
 
 FASTLANE_DIR = File.expand_path(File.dirname(__FILE__))
 IOS_DIR = File.expand_path("..", FASTLANE_DIR)
@@ -146,22 +147,26 @@ def build_release_ipa!(skip_tests: false, skip_verify: false)
   # Note: ios/project.yml sets CFBundleVersion to UTC yymmddHHMM during Release archives before signing.
   ipa_path = nil
   begin
-    AscSigningHelpers.with_xcodebuild_signing_args do |xcargs|
-      ipa_path = build_app(
-        project: File.join(IOS_DIR, "Lull.xcodeproj"),
-        scheme: "Lull",
-        configuration: "Release",
-        export_method: "app-store",
-        # gym forwards xcargs to both archive and -exportArchive; passing export_xcargs too would duplicate the flags.
-        xcargs: xcargs,
-        export_options: {
-          signingStyle: "automatic",
-          teamID: "6947A73B2N"
-        },
-        output_directory: BUILD_DIR,
-        output_name: "Lull.ipa",
-        clean: true
-      )
+    AscSigningHelpers.with_system_rsync_first do
+      AscSigningHelpers.with_xcodebuild_signing_args do |xcargs|
+        AscSigningHelpers.with_redacted_gym_output do
+          ipa_path = build_app(
+            project: File.join(IOS_DIR, "Lull.xcodeproj"),
+            scheme: "Lull",
+            configuration: "Release",
+            export_method: "app-store",
+            # gym forwards xcargs to both archive and -exportArchive; passing export_xcargs too would duplicate the flags.
+            xcargs: xcargs,
+            export_options: {
+              signingStyle: "automatic",
+              teamID: "6947A73B2N"
+            },
+            output_directory: BUILD_DIR,
+            output_name: "Lull.ipa",
+            clean: true
+          )
+        end
+      end
     end
   rescue AscSigningHelpers::Error => e
     UI.user_error!(e.message)
@@ -169,6 +174,22 @@ def build_release_ipa!(skip_tests: false, skip_verify: false)
 
   verify_signed_ipa!(ipa_path) unless skip_verify
   ipa_path
+end
+
+def run_altool_upload_with_resume_recovery
+  captured = nil
+  begin
+    AscSigningHelpers.with_captured_ui_output do |lines|
+      captured = lines
+      yield
+    end
+    false
+  rescue => e
+    altool_lines = (captured || []).select { |l| l.include?("[altool]") }
+    combined = (altool_lines + [e.message.to_s]).join("\n")
+    raise unless AscSigningHelpers.harmless_altool_resume_error?(combined)
+    true
+  end
 end
 
 platform :ios do
@@ -276,7 +297,31 @@ platform :ios do
       UI.important("wait_processing:false skips group assignment and changelog updates in TestFlight.")
     end
 
-    upload_to_testflight(**pilot_opts)
+    recovered = run_altool_upload_with_resume_recovery do
+      upload_to_testflight(**pilot_opts)
+    end
+
+    if recovered
+      versions = begin
+        AscSigningHelpers.ipa_bundle_versions(ipa_path)
+      rescue AscSigningHelpers::Error => e
+        UI.user_error!(e.message)
+      end
+
+      UI.important(
+        "altool confirmed UPLOAD SUCCEEDED for #{versions[:app_version]} (#{versions[:build_number]}) " \
+        "and only logged the harmless CDUploaderStateInfoResumeFilePath warning."
+      )
+      if wait_processing
+        UI.important("Continuing TestFlight processing wait and distribution via upload_to_testflight(distribute_only: true)...")
+        distribute_opts = pilot_opts.reject { |k, _| k == :ipa }.merge(
+          distribute_only: true,
+          app_version: versions[:app_version],
+          build_number: versions[:build_number]
+        )
+        upload_to_testflight(**distribute_opts)
+      end
+    end
   end
 
   desc "Build, verify signed IPA, and upload binary + metadata/screenshots to App Store Connect (submit_for_review defaults to false)"
@@ -296,7 +341,7 @@ platform :ios do
     automatic_release = to_bool(options[:automatic_release], false)
     phased_release = to_bool(options[:phased_release], false)
 
-    upload_to_app_store(
+    deliver_opts = {
       api_key: api_key,
       ipa: ipa_path,
       skip_metadata: skip_metadata,
@@ -309,7 +354,33 @@ platform :ios do
       run_precheck_before_submit: false,
       precheck_include_in_app_purchases: false,
       app_review_information: build_review_information
-    )
+    }
+
+    recovered = run_altool_upload_with_resume_recovery do
+      upload_to_app_store(**deliver_opts)
+    end
+
+    if recovered
+      versions = begin
+        AscSigningHelpers.ipa_bundle_versions(ipa_path)
+      rescue AscSigningHelpers::Error => e
+        UI.user_error!(e.message)
+      end
+
+      UI.important(
+        "altool confirmed UPLOAD SUCCEEDED for #{versions[:app_version]} (#{versions[:build_number]}) " \
+        "and only logged the harmless CDUploaderStateInfoResumeFilePath warning."
+      )
+      if submit_for_review
+        UI.important("Continuing App Store submission via upload_to_app_store(skip_binary_upload: true)...")
+        upload_to_app_store(**deliver_opts.merge(
+          skip_binary_upload: true,
+          skip_metadata: true,
+          skip_screenshots: true,
+          app_version: versions[:app_version]
+        ))
+      end
+    end
   end
 
   desc "Capture automated mock-data App Store & App Review screenshots across multiple simulators"
