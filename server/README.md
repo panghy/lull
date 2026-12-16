@@ -10,7 +10,7 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 
 | Route | What it does |
 |---|---|
-| `GET /api/health` | `{ ok, service, commit, db, push }`. `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. `push` is `ok` or `unconfigured` (see [Nudges](#nudges)). |
+| `GET /api/health` | `{ ok, service, commit, db, push, billing }`. Returns `503` with `ok: false` when `db` is `outdated` or `error` (`200` with `ok: true` for `ok` or `unconfigured`). `commit` is the Git commit Vercel deployed. `db` is `ok`, `outdated` (a migration this code needs was not applied), `unconfigured` (no `DATABASE_URL`) or `error`. `push` is `ok` or `unconfigured` (see [Nudges](#nudges)). `billing` is `ok` (Production StoreKit verifier active) or `sandbox_only`. |
 | `POST /api/auth/apple` | Sign in with Apple. Returns the device token, the family, the member, the device and the baby. |
 | `POST /api/auth/signout` | Signs this device out. `204`. |
 | `PATCH /api/device` | Registers the APNs token, app build and tool manifest of this device. |
@@ -990,6 +990,7 @@ Rules:
 | `APNS_KEY_ID`, `APNS_PRIVATE_KEY` | Optional: a separate APNs key (Key ID and the text of its `.p8` file) of the same team. Set both or neither. |
 | `PUBLIC_BASE_URL` | Optional: the origin QStash calls back (`https://lull.family`). On Vercel production the project's production domain is used. |
 | `APPLE_APP_ID` | Optional: `<TEAM_ID>.<BUNDLE_ID>` served in `/.well-known/apple-app-site-association`. Default `6947A73B2N.baby.lull.app`. |
+| `APPLE_APP_STORE_ID` | Optional: numeric App Store Connect Apple ID for Production StoreKit 2 and ASSN v2 JWS verification (separate from `APPLE_APP_ID`, which is for AASA). Default `6844405353`. |
 
 `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` and `ENCRYPTION_KEY` are optional as a
 group. Without the three Apple key variables, or without `ENCRYPTION_KEY`, sign-in works and

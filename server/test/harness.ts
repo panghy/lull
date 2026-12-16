@@ -503,6 +503,7 @@ export function createFakeStoreKit(): FakeStoreKit {
       return token;
     },
     verifier: {
+      productionEnabled: true,
       async verifyTransaction(jws) {
         const found = transactions.get(jws);
         if (!found) throw new StoreKitVerificationError("Unknown fake transaction JWS.");

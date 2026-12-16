@@ -1,7 +1,7 @@
 import { X509Certificate } from "node:crypto";
 
 import { VerificationStatus } from "@apple/app-store-server-library";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   APPLE_ROOT_CA_G2_DER,
@@ -11,6 +11,9 @@ import {
 } from "./apple-roots";
 import {
   createAppleStoreKitVerifier,
+  DEFAULT_APPLE_APP_STORE_ID,
+  getDefaultStoreKitVerifier,
+  resolveAppleAppStoreId,
   shouldFallbackToSandbox,
   StoreKitVerificationError,
 } from "./apple-verifier";
@@ -111,6 +114,18 @@ describe("createAppleStoreKitVerifier (SignedDataVerifier wrapper)", () => {
     expect(shouldFallbackToSandbox(VerificationStatus.RETRYABLE_VERIFICATION_FAILURE)).toBe(false);
   });
 
+  it("exposes productionEnabled truthfully based on appAppleId configuration", () => {
+    expect(verifier.productionEnabled).toBe(true);
+    expect(verifier.appAppleId).toBe(1234567890);
+
+    const sandboxOnly = createAppleStoreKitVerifier({
+      bundleId: APP_BUNDLE_ID,
+      enableOnlineChecks: false,
+    });
+    expect(sandboxOnly.productionEnabled).toBe(false);
+    expect(sandboxOnly.appAppleId).toBeUndefined();
+  });
+
   it("marks RETRYABLE_VERIFICATION_FAILURE as retryable so routes return 503", () => {
     const retryable = new StoreKitVerificationError(
       "OCSP unreachable",
@@ -123,4 +138,67 @@ describe("createAppleStoreKitVerifier (SignedDataVerifier wrapper)", () => {
     expect(retryable.retryable).toBe(true);
     expect(fatal.retryable).toBe(false);
   });
+});
+
+describe("resolveAppleAppStoreId & getDefaultStoreKitVerifier (APPLE_APP_STORE_ID vs APPLE_APP_ID)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("falls back to DEFAULT_APPLE_APP_STORE_ID (6844405353) when neither env var is set", () => {
+    vi.stubEnv("APPLE_APP_STORE_ID", "");
+    vi.stubEnv("APPLE_APP_ID", "");
+
+    expect(DEFAULT_APPLE_APP_STORE_ID).toBe(6844405353);
+    expect(resolveAppleAppStoreId()).toBe(6844405353);
+
+    const verifier = getDefaultStoreKitVerifier();
+    expect(verifier.productionEnabled).toBe(true);
+    expect(verifier.appAppleId).toBe(6844405353);
+  });
+
+  it("ignores AASA APPLE_APP_ID strings like 6947A73B2N.baby.lull.app and keeps Production enabled", () => {
+    vi.stubEnv("APPLE_APP_STORE_ID", "");
+    vi.stubEnv("APPLE_APP_ID", "6947A73B2N.baby.lull.app");
+
+    expect(resolveAppleAppStoreId()).toBe(DEFAULT_APPLE_APP_STORE_ID);
+
+    const verifier = getDefaultStoreKitVerifier();
+    expect(verifier.productionEnabled).toBe(true);
+    expect(verifier.appAppleId).toBe(DEFAULT_APPLE_APP_STORE_ID);
+  });
+
+  it("prefers APPLE_APP_STORE_ID over both AASA and numeric APPLE_APP_ID values", () => {
+    vi.stubEnv("APPLE_APP_STORE_ID", " 1234567890 ");
+    vi.stubEnv("APPLE_APP_ID", "6947A73B2N.baby.lull.app");
+
+    expect(resolveAppleAppStoreId()).toBe(1234567890);
+    expect(getDefaultStoreKitVerifier().productionEnabled).toBe(true);
+    expect(getDefaultStoreKitVerifier().appAppleId).toBe(1234567890);
+
+    vi.stubEnv("APPLE_APP_ID", "9876543210");
+    expect(resolveAppleAppStoreId()).toBe(1234567890);
+  });
+
+  it("preserves backward compatibility with numeric-only APPLE_APP_ID when APPLE_APP_STORE_ID is unset", () => {
+    vi.stubEnv("APPLE_APP_STORE_ID", "");
+    vi.stubEnv("APPLE_APP_ID", "9876543210");
+
+    expect(resolveAppleAppStoreId()).toBe(9876543210);
+
+    const verifier = getDefaultStoreKitVerifier();
+    expect(verifier.productionEnabled).toBe(true);
+    expect(verifier.appAppleId).toBe(9876543210);
+  });
+
+  it.each(["0", "-1", "abc", "123.45", "1e5", "9007199254740993"])(
+    "ignores invalid APPLE_APP_STORE_ID %j and falls back cleanly",
+    (bad) => {
+      vi.stubEnv("APPLE_APP_STORE_ID", bad);
+      vi.stubEnv("APPLE_APP_ID", "6947A73B2N.baby.lull.app");
+
+      expect(resolveAppleAppStoreId()).toBe(DEFAULT_APPLE_APP_STORE_ID);
+      expect(getDefaultStoreKitVerifier().productionEnabled).toBe(true);
+    },
+  );
 });

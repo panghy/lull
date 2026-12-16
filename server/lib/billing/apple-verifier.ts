@@ -73,7 +73,36 @@ export interface VerifiedNotification {
   signedDate: Date | undefined;
 }
 
+export const DEFAULT_APPLE_APP_STORE_ID = 6844405353;
+
+const NUMERIC_APP_STORE_ID_RE = /^\d+$/;
+
+function parsePositiveSafeInt(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !NUMERIC_APP_STORE_ID_RE.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/**
+ * Resolves the numeric App Store Connect Apple ID used for Production StoreKit 2 / ASSN v2 JWS
+ * verification. Prefers `APPLE_APP_STORE_ID`, then a numeric-only `APPLE_APP_ID` (ignoring AASA
+ * `<TEAM_ID>.<BUNDLE_ID>` strings such as `6947A73B2N.baby.lull.app`), and falls back to
+ * `DEFAULT_APPLE_APP_STORE_ID` (`6844405353`).
+ */
+export function resolveAppleAppStoreId(env: NodeJS.ProcessEnv = process.env): number {
+  return (
+    parsePositiveSafeInt(env.APPLE_APP_STORE_ID) ??
+    parsePositiveSafeInt(env.APPLE_APP_ID) ??
+    DEFAULT_APPLE_APP_STORE_ID
+  );
+}
+
 export interface StoreKitVerifier {
+  /** True when the Production SignedDataVerifier is active (false when Sandbox-only). */
+  readonly productionEnabled: boolean;
+  /** Numeric App Store ID configured for the Production verifier, when enabled. */
+  readonly appAppleId?: number;
   verifyTransaction(signedTransactionInfo: string): Promise<VerifiedTransaction>;
   verifyRenewalInfo(signedRenewalInfo: string): Promise<VerifiedRenewalInfo>;
   verifyNotification(signedPayload: string): Promise<VerifiedNotification>;
@@ -159,14 +188,21 @@ export function createAppleStoreKitVerifier(options: AppleVerifierOptions = {}):
   const enableOnlineChecks = options.enableOnlineChecks ?? true;
   const rootCerts = options.rootCerts ?? APPLE_ROOT_CERTS;
 
+  const validAppAppleId =
+    typeof options.appAppleId === "number" &&
+    Number.isSafeInteger(options.appAppleId) &&
+    options.appAppleId > 0
+      ? options.appAppleId
+      : undefined;
+
   const prodVerifier =
-    typeof options.appAppleId === "number" && Number.isSafeInteger(options.appAppleId) && options.appAppleId > 0
+    validAppAppleId !== undefined
       ? new SignedDataVerifier(
           rootCerts,
           enableOnlineChecks,
           Environment.PRODUCTION,
           bundleId,
-          options.appAppleId,
+          validAppAppleId,
         )
       : undefined;
   const sandboxVerifier = new SignedDataVerifier(
@@ -196,6 +232,8 @@ export function createAppleStoreKitVerifier(options: AppleVerifierOptions = {}):
   }
 
   return {
+    productionEnabled: prodVerifier !== undefined,
+    ...(validAppAppleId !== undefined ? { appAppleId: validAppAppleId } : {}),
     async verifyTransaction(signedTransactionInfo: string): Promise<VerifiedTransaction> {
       const decoded = await tryEnvironments((v) =>
         v.verifyAndDecodeTransaction(signedTransactionInfo),
@@ -228,21 +266,19 @@ function toVerificationError(error: unknown): StoreKitVerificationError {
   );
 }
 
-let cachedDefaultVerifier: StoreKitVerifier | undefined;
+let cachedDefaultVerifier: { appAppleId: number; verifier: StoreKitVerifier } | undefined;
 
 export function getDefaultStoreKitVerifier(): StoreKitVerifier {
-  if (!cachedDefaultVerifier) {
-    const rawAppId = process.env.APPLE_APP_ID?.trim();
-    const parsedAppId = rawAppId ? Number(rawAppId) : undefined;
-    const appAppleId =
-      typeof parsedAppId === "number" && Number.isSafeInteger(parsedAppId) && parsedAppId > 0
-        ? parsedAppId
-        : undefined;
-    cachedDefaultVerifier = createAppleStoreKitVerifier({
-      bundleId: APP_BUNDLE_ID,
+  const appAppleId = resolveAppleAppStoreId();
+  if (!cachedDefaultVerifier || cachedDefaultVerifier.appAppleId !== appAppleId) {
+    cachedDefaultVerifier = {
       appAppleId,
-      enableOnlineChecks: true,
-    });
+      verifier: createAppleStoreKitVerifier({
+        bundleId: APP_BUNDLE_ID,
+        appAppleId,
+        enableOnlineChecks: true,
+      }),
+    };
   }
-  return cachedDefaultVerifier;
+  return cachedDefaultVerifier.verifier;
 }

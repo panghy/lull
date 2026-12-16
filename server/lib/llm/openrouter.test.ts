@@ -127,6 +127,27 @@ describe("the OpenRouter client", () => {
     expect(result.message).toEqual({ role: "assistant", content: "ok" });
   });
 
+  it("forwards provider routing preferences when supplied and omits them otherwise", async () => {
+    const { openrouter, seen } = client(() =>
+      json({ choices: [{ message: { role: "assistant", content: "ok" } }] }),
+    );
+
+    await openrouter.chat(KEY, {
+      model: "a/b",
+      messages: [{ role: "user", content: "hi" }],
+      provider: { data_collection: "deny" },
+    });
+    await openrouter.chat(KEY, {
+      model: "a/b",
+      messages: [{ role: "user", content: "hi" }],
+    });
+
+    const withProvider = JSON.parse(String(seen[0]!.init.body)) as Record<string, unknown>;
+    const withoutProvider = JSON.parse(String(seen[1]!.init.body)) as Record<string, unknown>;
+    expect(withProvider.provider).toEqual({ data_collection: "deny" });
+    expect("provider" in withoutProvider).toBe(false);
+  });
+
   it("parses cached_tokens and cache_write_tokens from JSON and SSE usage payloads", async () => {
     const { openrouter: jsonClient } = client(() =>
       json({

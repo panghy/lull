@@ -56,6 +56,7 @@ export interface ChatCall {
     messages: ChatMessage[];
     tools?: ToolDefinition[];
     reasoning?: { effort: string };
+    provider?: { data_collection?: "deny" | "allow" };
     stream?: boolean;
   };
   /** The names of the tools offered in this request. */

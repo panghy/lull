@@ -68,6 +68,8 @@ export interface ChatRequest {
   tools?: ToolDefinition[];
   /** Absent: the model's own default. */
   reasoning?: { effort: "none" | "low" | "medium" | "high" };
+  /** OpenRouter provider routing preferences (e.g. `{ data_collection: "deny" }` for managed tiers). */
+  provider?: { data_collection?: "deny" | "allow" };
 }
 
 export interface ChatUsage {
