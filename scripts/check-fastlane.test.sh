@@ -85,6 +85,18 @@ seed_valid() {
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array/>
@@ -306,10 +318,69 @@ if err="$("$here/check-fastlane.sh" "$tmp/bad-privacy-flags" 2>&1)"; then
 fi
 [[ "$err" == *"NSPrivacyCollectedDataTypeLinked"* && "$err" == *"NSPrivacyCollectedDataTypeTracking"* && "$err" == *"NSPrivacyCollectedDataTypePurposes"* ]] || fail "must report invalid Linked/Tracking/Purposes, got: $err"
 
-# 16. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
-tests=15
+# 16. PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeProductInteraction fails
+seed_valid "$tmp/missing-privacy-interaction"
+python3 - "$tmp/missing-privacy-interaction/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+d["NSPrivacyCollectedDataTypes"] = [
+    x for x in d["NSPrivacyCollectedDataTypes"]
+    if x["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypeProductInteraction"
+]
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/missing-privacy-interaction" 2>&1)"; then
+  fail "PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeProductInteraction must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeProductInteraction"* ]] || fail "must report missing NSPrivacyCollectedDataTypeProductInteraction, got: $err"
+
+# 17. ProductInteraction linked to the user, or for app functionality, fails
+seed_valid "$tmp/bad-privacy-interaction"
+python3 - "$tmp/bad-privacy-interaction/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+for x in d["NSPrivacyCollectedDataTypes"]:
+    if x["NSPrivacyCollectedDataType"] == "NSPrivacyCollectedDataTypeProductInteraction":
+        x["NSPrivacyCollectedDataTypeLinked"] = True
+        x["NSPrivacyCollectedDataTypePurposes"] = ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/bad-privacy-interaction" 2>&1)"; then
+  fail "linked or non-analytics ProductInteraction must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeProductInteraction must set NSPrivacyCollectedDataTypeLinked = false"* && "$err" == *"NSPrivacyCollectedDataTypePurposeAnalytics"* ]] || fail "must report ProductInteraction Linked/Purposes, got: $err"
+
+# 18. An undeclared extra data type fails
+seed_valid "$tmp/extra-privacy-type"
+python3 - "$tmp/extra-privacy-type/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+d["NSPrivacyCollectedDataTypes"].append({
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
+    "NSPrivacyCollectedDataTypeLinked": False,
+    "NSPrivacyCollectedDataTypeTracking": False,
+    "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+})
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/extra-privacy-type" 2>&1)"; then
+  fail "an unexpected collected data type must fail"
+fi
+[[ "$err" == *"unexpected NSPrivacyCollectedDataTypes: NSPrivacyCollectedDataTypePreciseLocation"* ]] || fail "must report the unexpected type, got: $err"
+
+# 19. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
+tests=18
 if command -v ruby >/dev/null 2>&1; then
-  tests=17
+  tests=20
   seed_valid "$tmp/bad-ruby"
   printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
   if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then

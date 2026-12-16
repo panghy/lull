@@ -29,12 +29,16 @@ import { createOpenRouterMock, VALID_KEY, type OpenRouterMock } from "./openrout
 
 export const MIGRATIONS_FOLDER = path.resolve(import.meta.dirname, "../drizzle");
 
-/** Tables that are decoupled from family cascade delete (billing/override/logs use ON DELETE SET NULL). */
+/**
+ * Tables that are decoupled from family cascade delete (billing/override/logs use ON DELETE SET
+ * NULL; `product_event` holds no family link at all).
+ */
 export const GLOBAL_TABLES = [
   "apple_notification_log",
   "entitlement_override",
   "family_subscription",
   "model_price",
+  "product_event",
 ];
 export const TEST_AUDIENCE = "baby.lull.app";
 
@@ -239,6 +243,11 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     load: () => import("@/app/api/events/[id]/route"),
   },
   { pattern: /^\/api\/sync$/, params: [], load: () => import("@/app/api/sync/route") },
+  {
+    pattern: /^\/api\/telemetry$/,
+    params: [],
+    load: () => import("@/app/api/telemetry/route"),
+  },
   { pattern: /^\/api\/account$/, params: [], load: () => import("@/app/api/account/route") },
   {
     pattern: /^\/api\/account\/leave$/,

@@ -93,21 +93,37 @@ import XCTest
         let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
         XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false)
         let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
-        let expectedTypes: Set<String> = [
-            "NSPrivacyCollectedDataTypeName",
-            "NSPrivacyCollectedDataTypeUserID",
-            "NSPrivacyCollectedDataTypePurchaseHistory",
-            "NSPrivacyCollectedDataTypeOtherUserContent",
-            "NSPrivacyCollectedDataTypeDeviceID"
+        let appFunctionality = (linked: true, purposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+        let expected: [String: (linked: Bool, purposes: [String])] = [
+            "NSPrivacyCollectedDataTypeName": appFunctionality,
+            "NSPrivacyCollectedDataTypeUserID": appFunctionality,
+            "NSPrivacyCollectedDataTypePurchaseHistory": appFunctionality,
+            "NSPrivacyCollectedDataTypeOtherUserContent": appFunctionality,
+            "NSPrivacyCollectedDataTypeDeviceID": appFunctionality,
+            "NSPrivacyCollectedDataTypeProductInteraction": (linked: false, purposes: ["NSPrivacyCollectedDataTypePurposeAnalytics"]),
         ]
         let declaredTypes = collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String }
-        XCTAssertEqual(collected.count, expectedTypes.count)
-        XCTAssertEqual(Set(declaredTypes), expectedTypes)
+        XCTAssertEqual(collected.count, expected.count)
+        XCTAssertEqual(Set(declaredTypes), Set(expected.keys))
         for entry in collected {
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypePurposes"] as? [String],
-                           ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+            let type = try XCTUnwrap(entry["NSPrivacyCollectedDataType"] as? String)
+            let rule = try XCTUnwrap(expected[type], type)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, rule.linked, type)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false, type)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypePurposes"] as? [String], rule.purposes, type)
         }
+    }
+
+    func testPrivacyManifestDeclaresUnlinkedProductInteractionForAnalytics() throws {
+        let bundle = Bundle(for: AppStore.self)
+        let url = try XCTUnwrap(bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let entries = collected.filter { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeProductInteraction" }
+        XCTAssertEqual(entries.count, 1)
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, false)
+        XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
+        XCTAssertEqual(entry["NSPrivacyCollectedDataTypePurposes"] as? [String], ["NSPrivacyCollectedDataTypePurposeAnalytics"])
     }
 }

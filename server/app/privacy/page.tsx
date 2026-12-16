@@ -78,6 +78,15 @@ export default function PrivacyPage() {
             and connect OpenRouter, your OpenRouter API key is encrypted at rest (AES-256-GCM) on
             Lull&apos;s server and is never stored in plaintext on your device.
           </li>
+          <li>
+            <strong>Product Interaction (Not Linked to You):</strong> A small set of in-app funnel
+            events (for example, finishing onboarding, viewing plans, or starting a purchase), tagged
+            with a random identifier that the app resets when you sign out and that is not linked to
+            your account, family, device, or Apple ID. These events never include names, baby
+            details, log contents, chat messages, IP addresses, or advertising identifiers. On
+            lull.family, we use cookie-less web analytics that counts page views without cookies or
+            cross-site tracking.
+          </li>
         </ul>
       </div>
 
@@ -96,13 +105,18 @@ export default function PrivacyPage() {
           Verify Apple subscription entitlements, enforce fair-use and abuse protections, and
           maintain service reliability.
         </li>
+        <li>
+          Measure, in aggregate only, how many people complete onboarding, view plans, and subscribe,
+          so we can improve the app. We never use this to profile individuals or for advertising.
+        </li>
       </ul>
 
       <h2 style={sectionTitleStyle}>3. Service Providers &amp; AI Processing</h2>
       <p>We share data only with the infrastructure providers needed to run Lull:</p>
       <ul>
         <li>
-          <strong>Vercel</strong> (application hosting and API compute)
+          <strong>Vercel</strong> (application hosting and API compute, plus Vercel Web Analytics:
+          cookie-less, aggregate page-view counts for lull.family)
         </li>
         <li>
           <strong>Neon</strong> (managed PostgreSQL database storage)
@@ -157,6 +171,11 @@ export default function PrivacyPage() {
           <code>originalTransactionId</code>, subscription status, and webhook deduplication logs)
           may be retained after deletion only as needed to honor Restore Purchases, handle Apple
           refunds/notifications, or meet legal/accounting obligations.
+        </li>
+        <li>
+          <strong>Product interaction events:</strong> Unlinked funnel events cannot be tied back to
+          your account, so they are not removed by account deletion. They are automatically deleted
+          after 90 days.
         </li>
       </ul>
 

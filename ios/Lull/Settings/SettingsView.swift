@@ -519,7 +519,7 @@ struct SettingsView: View {
             .background(Backdrop())
             .scrollDismissesKeyboard(.interactively)
             .sheet(isPresented: $showPlanPicker) {
-                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+                PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .settings) {
                     Task { await model.load(); await store.refresh(showPlanning: true) }
                 }
             }

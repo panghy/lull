@@ -74,6 +74,35 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("not medical advice");
   });
 
+  it("discloses unlinked product analytics and cookie-less web analytics on /privacy", () => {
+    const html = render(PrivacyPage);
+    const section = (n: number) => {
+      const start = html.indexOf(`>${n}. `);
+      const end = html.indexOf(`>${n + 1}. `, start);
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(start, end === -1 ? undefined : end);
+    };
+    expect(section(1)).toContain("Product Interaction");
+    expect(section(1)).toMatch(/random identifier/i);
+    expect(section(1)).toMatch(/not linked to your account/i);
+    expect(section(1)).toMatch(/cookie-less/i);
+    expect(section(2)).toMatch(/aggregate/i);
+    expect(section(3)).toContain("Vercel Web Analytics");
+    expect(section(3)).toMatch(/cookie-less/i);
+    expect(section(5)).toContain("90 days");
+  });
+
+  it("renders cookie-less Vercel Web Analytics inside the root layout body", () => {
+    const source = fs.readFileSync(path.resolve(import.meta.dirname, "../app/layout.tsx"), "utf8");
+    expect(source).toContain('import { Analytics } from "@vercel/analytics/next";');
+    const body = source.slice(source.indexOf("<body"), source.indexOf("</body>"));
+    expect(body).toContain("<Analytics />");
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
+    );
+    expect(pkg.dependencies["@vercel/analytics"]).toBeTruthy();
+  });
+
   it("renders /terms with non-medical disclaimer, Apple third-party terms, Texas law, and subscription terms", () => {
     expect(termsMetadata.title).toBe("Terms of Use");
     const html = render(TermsPage);
