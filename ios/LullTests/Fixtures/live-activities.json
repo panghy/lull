@@ -109,7 +109,7 @@
       "babyColorIndex": 2,
       "showBabyName": false,
       "planRowId": "nap-3",
-      "staleAt": 1796767200,
+      "staleAt": 1796771700,
       "phase": "put_down_soon",
       "windowStartAt": 1796760000,
       "windowEndAt": 1796763600,
@@ -122,7 +122,7 @@
       "babyColorIndex": 2,
       "showBabyName": false,
       "planRowId": "nap-3",
-      "staleAt": 1796767200,
+      "staleAt": 1796771700,
       "phase": "put_down_ideal",
       "targetKind": "down_by",
       "targetTimeAt": 1796764500,
@@ -135,7 +135,7 @@
       "babyColorIndex": 2,
       "showBabyName": false,
       "planRowId": "nap-3",
-      "staleAt": 1796767200,
+      "staleAt": 1796771700,
       "phase": "put_down_overdue",
       "targetKind": "nap_overdue",
       "targetTimeAt": 1796763600
@@ -151,7 +151,7 @@
       "feedAmountMl": 120,
       "targetKind": "feed_at",
       "targetTimeAt": 1796760000,
-      "staleAt": 1796761800,
+      "staleAt": 1796769000,
       "windowStartAt": 1796758200,
       "windowEndAt": 1796760000
     },
@@ -166,7 +166,20 @@
       "feedAmountMl": 120,
       "targetKind": "feed_now",
       "targetTimeAt": 1796760000,
-      "staleAt": 1796761800
+      "staleAt": 1796769000
+    },
+    "feed_overdue": {
+      "schemaVersion": 1,
+      "babyName": "Theo",
+      "babyColorIndex": 2,
+      "showBabyName": false,
+      "phase": "feed_overdue",
+      "planRowId": "feed-2",
+      "feedMethod": "bottle",
+      "feedAmountMl": 120,
+      "targetKind": "feed_now",
+      "targetTimeAt": 1796760000,
+      "staleAt": 1796769000
     },
     "feed_breast_overlap_night": {
       "schemaVersion": 1,
@@ -195,7 +208,7 @@
       "asleepSinceAt": 1796778000,
       "targetKind": "feed_at",
       "targetTimeAt": 1796787000,
-      "staleAt": 1796788800,
+      "staleAt": 1796796000,
       "windowStartAt": 1796785200,
       "windowEndAt": 1796787000
     }
