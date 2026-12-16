@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// The card's spacing rules, pure so they can be tested.
+enum ActionCardLayout {
+    static let horizontalPadding: CGFloat = 24
+    static let headerToContentSpacing: CGFloat = 8
+    static let contentToActionSpacing: CGFloat = 20
+    static let scrollFadeHeight: CGFloat = 14
+
+    static func topPadding(scrolls: Bool, hasBack: Bool) -> CGFloat {
+        guard scrolls else { return 20 }
+        return hasBack ? 20 : 28
+    }
+
+    static func bottomPadding(scrolls: Bool) -> CGFloat { scrolls ? 12 : 20 }
+
+    static func fittedHeight(headerHeight: CGFloat, contentHeight: CGFloat, actionHeight: CGFloat, hasBack: Bool, hasAction: Bool) -> CGFloat {
+        let top = topPadding(scrolls: true, hasBack: hasBack)
+        let bottom = bottomPadding(scrolls: true)
+        let actionBlock = hasAction ? (contentToActionSpacing + actionHeight) : 0
+        return ceil(top + headerHeight + headerToContentSpacing + contentHeight + actionBlock + bottom)
+    }
+
+    static func overflows(contentHeight: CGFloat, viewportHeight: CGFloat) -> Bool {
+        viewportHeight > 0 && contentHeight > viewportHeight + 1
+    }
+}
+
 /// The one card Asleep, Awake, Stirring and Feeding open: it rises from the bottom, only as tall as its content (Feeding can grow up
 /// to the full height, and scrolls inside), with the drag handle on its top edge. A caps eyebrow with the time it will log, a serif
 /// title, an optional hint, the content, then one full-width main action. There is no Cancel: dragging it down or tapping outside
@@ -34,12 +60,10 @@ struct ActionCard<Content: View>: View {
     @State private var headerHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var actionHeight: CGFloat = 0
-    /// The home indicator's inset under the card (0 on a phone with a home button), measured.
-    @State private var bottomInset: CGFloat = 0
-    /// The card's height: its parts, their gaps (8 + 8), the content's 4 pt and the scroll view's 2 pt of padding, the card's padding
-    /// (18 above for the handle, 12 below) and the bottom safe area the sheet runs into.
+    @State private var scrollViewportHeight: CGFloat = 0
     private var fittedHeight: CGFloat {
-        SheetFit.height(content: 18 + headerHeight + 8 + contentHeight + 4 + 2 + (actionTitle == nil ? 0 : 8 + actionHeight) + 12, bottomInset: bottomInset)
+        ActionCardLayout.fittedHeight(headerHeight: headerHeight, contentHeight: contentHeight, actionHeight: actionHeight,
+                                      hasBack: back != nil, hasAction: actionTitle != nil)
     }
     private var measured: Bool { contentHeight > 0 && (actionTitle == nil || actionHeight > 0) }
 
@@ -49,7 +73,7 @@ struct ActionCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ActionCardLayout.headerToContentSpacing) {
             VStack(alignment: .leading, spacing: 4) {
                 if let back {
                     // a round glass Back at the top left, beside the grabber
@@ -74,32 +98,39 @@ struct ActionCard<Content: View>: View {
                 }
                 if let hint { Text(hint).font(Theme.ui(15)).foregroundStyle(Theme.sheetDim).fixedSize(horizontal: false, vertical: true) }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - headerHeight) >= 1 { headerHeight = $0 } }
             if scrolls {
+                let fade = ActionCardLayout.overflows(contentHeight: contentHeight, viewportHeight: scrollViewportHeight)
                 ScrollView {
-                    content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                    content().frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - contentHeight) >= 1 { contentHeight = $0 } }
                 }
+                .frame(maxHeight: (!fixedSheetSize && contentHeight > 0) ? contentHeight : nil)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - scrollViewportHeight) >= 1 { scrollViewportHeight = $0 } }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
-                // the content scrolls under the pinned action through a soft fade
-                .mask(VStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14) })
-                .padding(.bottom, 2)
+                // the content scrolls under the pinned action through a soft fade, only when it overflows
+                .mask(VStack(spacing: 0) {
+                    Rectangle()
+                    if fade { LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: ActionCardLayout.scrollFadeHeight) }
+                })
             } else {
-                content().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
+                content().frame(maxWidth: .infinity, alignment: .leading)
             }
             // one full-width main action; a long label ("Back asleep · 1:26 AM") stays on one line
             if let actionTitle {
                 Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
                     .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled)
+                    .padding(.top, ActionCardLayout.contentToActionSpacing - ActionCardLayout.headerToContentSpacing)
                     .accessibilityLabel(actionLabel ?? actionTitle)
                     .accessibilityIdentifier(actionID)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }
             }
         }
-        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+        .padding(.horizontal, ActionCardLayout.horizontalPadding)
+        .padding(.top, ActionCardLayout.topPadding(scrolls: scrolls, hasBack: back != nil))
+        .padding(.bottom, ActionCardLayout.bottomPadding(scrolls: scrolls))
         .frame(width: width)
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomInset = $0 }
         // a sheet: Liquid Glass over Home (the sky blurred, the state's tint); a popover on the iPad keeps the sky (its own backing)
         .background { if !scrolls { Backdrop() } }
         .presentationBackground { TintedGlass() }
