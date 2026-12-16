@@ -150,8 +150,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         }
         homeApp.terminate()
 
-        // 3. Ask Lull Chat (calm adaptive conversation + follow-up suggestions)
-        let chatApp = launchMock(extra: ["LULL_SHEET": "chat", "LULL_SEED_CHAT": "1"])
+        // 3. Ask Lull Chat (rich multi-turn conversation + logged receipt + adaptive guidance)
+        let chatApp = launchMock(extra: ["LULL_SHEET": "chat", "LULL_SEED_CHAT": "showcase"])
         XCTAssertTrue(chatApp.descendants(matching: .any)["modelText"].firstMatch.waitForExistence(timeout: 12))
         try capture(to: listingDir, filename: "\(prefix)-03_Chat.png", settleSeconds: 1)
         chatApp.terminate()
@@ -171,11 +171,19 @@ final class AppStoreScreenshotTests: XCTestCase {
         try capture(to: listingDir, filename: "\(prefix)-04_Stats.png", settleSeconds: 2)
         statsApp.terminate()
 
-        // 5. Log History & Whole-Family Caregiver Sync (shows partner Sam's logged bottle + sleeps + diapers)
+        // 5. Log History & Whole-Family Caregiver Sync (on split layouts, select an entry so the right detail pane is populated)
         let historyApp = launchMock(extra: ["LULL_SHEET": "list"])
         let bottleRow = historyApp.descendants(matching: .any)["logRow.feed_bottle"].firstMatch
         let sleepRow = historyApp.descendants(matching: .any)["logRow.sleep"].firstMatch
         XCTAssertTrue(bottleRow.waitForExistence(timeout: 10) || sleepRow.waitForExistence(timeout: 4))
+        let detailEmpty = historyApp.descendants(matching: .any)["logDetailEmpty"].firstMatch
+        if detailEmpty.waitForExistence(timeout: 2) {
+            let rowToSelect = bottleRow.exists ? bottleRow : sleepRow
+            rowToSelect.tap()
+            let notEmpty = NSPredicate(format: "exists == false")
+            let exp = XCTNSPredicateExpectation(predicate: notEmpty, object: detailEmpty)
+            XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 6), .completed, "Split Log detail pane must populate after selecting a row")
+        }
         try capture(to: listingDir, filename: "\(prefix)-05_History.png", settleSeconds: 1)
         historyApp.terminate()
 
