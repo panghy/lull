@@ -1,15 +1,18 @@
 import type { CSSProperties, ReactNode } from "react";
 
+import { getAppStoreCta } from "./appStore";
+
 const shellStyle: CSSProperties = {
   minHeight: "100vh",
-  background: "linear-gradient(180deg, #1b1d52 0%, #0a0b2c 42%, #080922 100%)",
-  color: "#f0f0fc",
+  background: "linear-gradient(180deg, #0a0a18 0%, #05060e 52%, #05060e 100%)",
+  color: "#bdb6cc",
+  fontFamily: "var(--font-ui)",
 };
 
 const containerStyle: CSSProperties = {
-  maxWidth: 760,
+  maxWidth: 780,
   margin: "0 auto",
-  padding: "28px 20px 64px",
+  padding: "24px 20px 64px",
 };
 
 const headerStyle: CSSProperties = {
@@ -17,24 +20,30 @@ const headerStyle: CSSProperties = {
   alignItems: "center",
   justifyContent: "space-between",
   gap: 16,
-  paddingBottom: 24,
-  borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+  paddingBottom: 20,
+  borderBottom: "1px solid #ffffff0f",
   flexWrap: "wrap",
 };
 
 const brandStyle: CSSProperties = {
-  color: "#f0f0fc",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 12,
+  color: "#bdb6cc",
   textDecoration: "none",
-  fontSize: 22,
+  fontFamily: 'var(--font-fraunces), "New York", Georgia, serif',
+  fontSize: 24,
   fontWeight: 600,
   letterSpacing: "-0.02em",
 };
 
 const navStyle: CSSProperties = {
   display: "flex",
+  alignItems: "center",
   gap: 18,
   flexWrap: "wrap",
-  fontSize: 14,
+  fontSize: 15,
+  fontWeight: 500,
 };
 
 const linkStyle: CSSProperties = {
@@ -42,43 +51,58 @@ const linkStyle: CSSProperties = {
   textDecoration: "none",
 };
 
+const pillCtaStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  minHeight: 44,
+  padding: "0 16px",
+  borderRadius: 9999,
+  background: "#7a70b8",
+  color: "#05060e",
+  fontSize: 14,
+  fontWeight: 600,
+  textDecoration: "none",
+};
+
 const footerStyle: CSSProperties = {
   marginTop: 56,
   paddingTop: 24,
-  borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-  color: "#a8abd6",
+  borderTop: "1px solid #ffffff0f",
+  color: "#8a85a6",
   fontSize: 13,
   display: "flex",
   flexDirection: "column",
-  gap: 10,
+  gap: 12,
 };
 
 export const cardStyle: CSSProperties = {
-  background: "rgba(29, 31, 85, 0.65)",
-  border: "1px solid rgba(255, 255, 255, 0.1)",
-  borderRadius: 16,
+  background: "#11111f",
+  border: "1px solid #ffffff0f",
+  borderRadius: 20,
   padding: 20,
 };
 
 export const headingStyle: CSSProperties = {
-  fontSize: 34,
-  lineHeight: 1.2,
+  fontFamily: 'var(--font-fraunces), "New York", Georgia, serif',
+  fontSize: 36,
+  lineHeight: 1.15,
   fontWeight: 600,
   letterSpacing: "-0.02em",
   margin: "32px 0 12px",
-  color: "#f0f0fc",
+  color: "#bdb6cc",
 };
 
 export const sectionTitleStyle: CSSProperties = {
-  fontSize: 20,
+  fontFamily: 'var(--font-fraunces), "New York", Georgia, serif',
+  fontSize: 22,
   lineHeight: 1.3,
   fontWeight: 600,
   margin: "32px 0 10px",
-  color: "#f0f0fc",
+  color: "#bdb6cc",
 };
 
 export const mutedStyle: CSSProperties = {
-  color: "#a8abd6",
+  color: "#8a85a6",
 };
 
 export const accentLinkStyle: CSSProperties = {
@@ -88,12 +112,21 @@ export const accentLinkStyle: CSSProperties = {
 };
 
 export function SiteShell({ children }: { children: ReactNode }) {
+  const navCta = getAppStoreCta("Get Lull", undefined, "/#pricing");
+
   return (
     <div style={shellStyle}>
       <div style={containerStyle}>
         <header style={headerStyle}>
           <a href="/" style={brandStyle}>
-            Lull
+            <img
+              src="/lull-icon.png"
+              alt=""
+              width={40}
+              height={40}
+              style={{ width: 40, height: 40, borderRadius: 10 }}
+            />
+            <span>Lull</span>
           </a>
           <nav aria-label="Primary" style={navStyle}>
             <a href="/privacy" style={linkStyle}>
@@ -105,6 +138,14 @@ export function SiteShell({ children }: { children: ReactNode }) {
             <a href="/support" style={linkStyle}>
               Support
             </a>
+            <a
+              className="lull-btn lull-btn-muted"
+              href={navCta.href}
+              style={pillCtaStyle}
+              {...(navCta.isExternal ? { rel: "noopener noreferrer" } : {})}
+            >
+              {navCta.label}
+            </a>
           </nav>
         </header>
 
@@ -115,7 +156,7 @@ export function SiteShell({ children }: { children: ReactNode }) {
             Lull is a sleep planning and tracking tool, not medical advice. Always consult your
             pediatrician for medical concerns.
           </p>
-          <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "10px 18px", flexWrap: "wrap", alignItems: "center" }}>
             <span>© 2026 Clement Pang (Lull)</span>
             <a href="/privacy" style={linkStyle}>
               Privacy Policy
@@ -125,6 +166,13 @@ export function SiteShell({ children }: { children: ReactNode }) {
             </a>
             <a href="/support" style={linkStyle}>
               Support
+            </a>
+            <a
+              href="https://github.com/panghy/lull"
+              style={linkStyle}
+              rel="noopener noreferrer"
+            >
+              Source code
             </a>
             <a href="mailto:hello@lull.family" style={linkStyle}>
               hello@lull.family

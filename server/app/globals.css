@@ -1,0 +1,398 @@
+:root {
+  /* Night page surfaces */
+  --night-bg: #05060e;
+  --night-bg-top: #0a0a18;
+  --night-card: #11111f;
+  --night-card-hi: #191930;
+  --night-line: #ffffff0f;
+  --night-line-strong: #ffffff1a;
+  --night-pill-border: #ffffff29;
+  --night-status: #7a70b817;
+
+  /* Night text */
+  --night-text: #bdb6cc;
+  --night-dim: #8a85a6;
+  --night-faint: #55516b;
+
+  /* Accents & semantic colors */
+  --accent: #b5abf7;
+  --accent-hover: #d6cffc;
+  --accent-muted: #7a70b8;
+  --on-accent: #0e1030;
+  --on-accent-muted: #05060e;
+  --lavender-solid: #6e61cc;
+  --ring-night: #4f4790;
+  --ring-night-now: #7f74c4;
+  --ring-feed: #5e9484;
+  --ring-feed-avatar: #93dcc4;
+  --ring-diaper: #f2b48c;
+  --sand: #e6d1a8;
+  --sun: #fcd466;
+  --sunset: #fa9454;
+
+  /* Typography */
+  --font-display: var(--font-fraunces), "New York", Georgia, serif;
+  --font-ui: var(--font-inter), -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+
+  /* Responsive iPhone bezel width */
+  --phone-width: 318px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--night-bg);
+}
+
+body {
+  margin: 0;
+  background-color: var(--night-bg);
+  color: var(--night-text);
+  font-family: var(--font-ui);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.stars {
+  position: absolute;
+  inset: 0 0 38% 0;
+  pointer-events: none;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, #fff9 99%, transparent),
+    radial-gradient(0.8px 0.8px at 27% 42%, #fff6 99%, transparent),
+    radial-gradient(1px 1px at 44% 9%, #fff8 99%, transparent),
+    radial-gradient(1.3px 1.3px at 63% 31%, #fff9 99%, transparent),
+    radial-gradient(0.7px 0.7px at 78% 14%, #fff5 99%, transparent),
+    radial-gradient(1px 1px at 88% 48%, #fff7 99%, transparent),
+    radial-gradient(0.9px 0.9px at 35% 72%, #fff5 99%, transparent),
+    radial-gradient(1.1px 1.1px at 56% 60%, #fff8 99%, transparent),
+    radial-gradient(0.8px 0.8px at 6% 80%, #fff6 99%, transparent),
+    radial-gradient(1.2px 1.2px at 94% 76%, #fff7 99%, transparent),
+    radial-gradient(1px 1px at 70% 4%, #fff6 99%, transparent),
+    radial-gradient(0.9px 0.9px at 20% 6%, #fff5 99%, transparent);
+}
+
+.lull-page {
+  font-family: var(--font-ui);
+  color: var(--night-text);
+  background: var(--night-bg);
+  overflow-x: clip;
+}
+
+.lull-container {
+  position: relative;
+  max-width: 1240px;
+  margin: 0 auto;
+}
+
+.lull-nav {
+  position: relative;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 32px;
+}
+
+.lull-nav-link {
+  color: var(--night-text);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lull-nav-link:hover {
+  color: var(--accent-hover);
+}
+
+.lull-hero {
+  position: relative;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 56px 24px 96px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 56px;
+}
+
+.lull-hero-phones {
+  flex: 1 1 520px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 0;
+  min-height: 670px;
+  position: relative;
+  min-width: 0;
+}
+
+.lull-section {
+  padding: 96px 24px;
+}
+
+.lull-footer {
+  position: relative;
+  background: linear-gradient(180deg, var(--night-bg) 0%, var(--night-bg-top) 100%);
+  padding: 80px 24px 48px;
+  border-top: 1px solid var(--night-line);
+  overflow: hidden;
+}
+
+.lull-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.lull-btn:hover {
+  filter: brightness(1.08);
+}
+
+.lull-btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.lull-btn-primary:hover {
+  color: var(--on-accent);
+}
+
+.lull-btn-muted {
+  background: var(--accent-muted);
+  color: var(--on-accent-muted);
+}
+
+.lull-btn-muted:hover {
+  color: var(--on-accent-muted);
+}
+
+.lull-btn-surface-hi {
+  background: var(--night-card-hi);
+  border: 1px solid var(--night-line-strong);
+  color: var(--night-text);
+}
+
+.lull-btn-surface-hi:hover {
+  color: var(--night-text);
+}
+
+.lull-phone {
+  position: relative;
+  flex: none;
+  width: var(--phone-width);
+  max-width: 100%;
+  border-radius: 52px;
+  background: #000000;
+  padding: 9px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.lull-phone-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 780 / 1695;
+  border-radius: 43px;
+  background: #05060e;
+}
+
+.lull-phone-back {
+  transform: translateY(36px) rotate(-4deg);
+  margin-right: -84px;
+  opacity: 0.78;
+}
+
+.lull-how-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 24px;
+}
+
+.lull-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 16px;
+}
+
+.lull-pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 16px;
+}
+
+.lull-toggle-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 9999px;
+  font: 600 15px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.lull-faq-item {
+  border-bottom: 1px solid var(--night-line);
+}
+
+.lull-faq-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 16px 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--night-text);
+  user-select: none;
+}
+
+.lull-faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lull-faq-summary:hover {
+  color: var(--accent-hover);
+}
+
+.lull-faq-summary::after {
+  content: "+";
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--night-card);
+  border: 1px solid var(--night-line-strong);
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.lull-faq-item[open] > .lull-faq-summary::after {
+  content: "−";
+  background: var(--night-card-hi);
+}
+
+.lull-faq-answer {
+  margin: 0;
+  padding: 0 36px 20px 0;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--night-dim);
+  max-width: 42em;
+}
+
+@media (max-width: 1279px) {
+  .lull-section {
+    padding: 72px 24px;
+  }
+
+  .lull-hero {
+    padding: 44px 24px 72px;
+  }
+}
+
+@media (max-width: 1019px) {
+  .lull-hero-phones {
+    flex-basis: 100%;
+    min-height: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .lull-nav {
+    padding: 16px 18px;
+    gap: 12px 20px;
+  }
+
+  .lull-hero {
+    padding: 36px 18px 56px;
+    gap: 40px;
+  }
+
+  .lull-section {
+    padding: 56px 18px;
+  }
+
+  .lull-footer {
+    padding: 56px 18px 40px;
+  }
+}
+
+@media (max-width: 760px) {
+  .lull-phone-back {
+    display: none;
+  }
+}
+
+@media (max-width: 399px) {
+  :root {
+    --phone-width: 288px;
+  }
+
+  .lull-phone {
+    border-radius: 44px;
+    padding: 8px;
+  }
+
+  .lull-phone-screen {
+    border-radius: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lull-btn,
+  .lull-toggle-btn {
+    transition:
+      transform 0.12s ease-out,
+      filter 0.12s ease-out,
+      background-color 0.15s ease-out,
+      color 0.15s ease-out;
+  }
+
+  .lull-btn:active,
+  .lull-toggle-btn:active {
+    transform: scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

@@ -2,15 +2,42 @@ import fs from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import RootLayout, { metadata as rootMetadata, viewport as rootViewport } from "../app/layout";
-import HomePage from "../app/page";
+vi.mock("next/font/google", () => ({
+  Fraunces: () => ({
+    variable: "--font-fraunces",
+    className: "mock-fraunces",
+  }),
+  Inter: () => ({
+    variable: "--font-inter",
+    className: "mock-inter",
+  }),
+}));
+
+import { APP_STORE_URL, isAppStoreLive } from "../app/_components/appStore";
+import { PricingSection } from "../app/_components/landing/PricingSection";
+import { getPricingCards } from "../app/_components/landing/pricing";
+import RootLayout, {
+  buildRootMetadata,
+  generateMetadata,
+  viewport as rootViewport,
+} from "../app/layout";
+import HomePage, { metadata as homeMetadata } from "../app/page";
 import PrivacyPage, { metadata as privacyMetadata } from "../app/privacy/page";
 import SupportPage, { metadata as supportMetadata } from "../app/support/page";
 import TermsPage, { metadata as termsMetadata } from "../app/terms/page";
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const ORIGINAL_APP_STORE_LIVE = process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+
+afterEach(() => {
+  if (ORIGINAL_APP_STORE_LIVE === undefined) {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+  } else {
+    process.env.NEXT_PUBLIC_APP_STORE_LIVE = ORIGINAL_APP_STORE_LIVE;
+  }
+});
 
 function readPngDimensions(filePath: string): { width: number; height: number } {
   const buf = fs.readFileSync(filePath);
@@ -23,33 +50,221 @@ function readPngDimensions(filePath: string): { width: number; height: number } 
   };
 }
 
+function assertValidWebp(filePath: string): void {
+  const buf = fs.readFileSync(filePath);
+  expect(buf.length).toBeGreaterThanOrEqual(16);
+  expect(buf.subarray(0, 4).toString("ascii")).toBe("RIFF");
+  expect(buf.subarray(8, 12).toString("ascii")).toBe("WEBP");
+}
+
 function render(Component: () => React.ReactElement): string {
   return renderToStaticMarkup(React.createElement(Component));
 }
 
 describe("public lull.family pages & repo hygiene", () => {
-  it("renders a public marketing landing page at / with opaque tiers, links, and non-medical disclosure", () => {
+  it("renders the night landing page at / with real iOS screenshots, Monthly default pricing, 7 App Store CTAs, and spec fixes", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    expect(isAppStoreLive()).toBe(true);
+
     const html = render(HomePage);
     expect(html).toContain("Lull");
+    expect(html).toContain("iPhone &amp; iPad · iOS 26");
+    expect(html).toContain("Restful nights, calmer days.");
+    expect(html).toContain(
+      "Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.",
+    );
+    expect(html).toContain("Free manual logging forever · Up to 6 caregivers");
+    // Single Hero CTA (secondary "See how it works" button removed).
+    expect(html).not.toContain("See how it works");
+
+    // Monthly toggle is active by default, with all 6 SKU prices visible in initial SSR HTML.
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Monthly<\/button>/);
+    expect(html).toMatch(/aria-pressed="false"[^>]*>Annual · save up to 23%<\/button>/);
+    expect(html).toContain("$1.99");
+    expect(html).toContain("$19.99");
     expect(html).toContain("$12.99");
     expect(html).toContain("$119.99");
     expect(html).toContain("$24.99");
     expect(html).toContain("$239.99");
-    expect(html).toContain("$1.99");
-    expect(html).toContain("$19.99");
+
+    // Real iOS screenshots embedded inside phone bezels.
+    expect(html).toContain('src="/screenshots/home.webp"');
+    expect(html).toContain('src="/screenshots/chat.webp"');
+    expect(html).toContain('src="/screenshots/subscription.webp"');
+    expect(html).toContain('src="/screenshots/plans.webp"');
+    expect(html).toMatch(/src="\/screenshots\/home\.webp"[^>]*fetchPriority="high"|fetchpriority="high"[^>]*src="\/screenshots\/home\.webp"|src="\/screenshots\/home\.webp"[^>]*fetchpriority="high"/i);
+    expect(html).toMatch(/src="\/screenshots\/subscription\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/subscription\.webp"/);
+    expect(html).toMatch(/src="\/screenshots\/plans\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/plans\.webp"/);
+    expect(html).not.toContain("Sample screens show Milo");
+
+    // All 7 CTAs link directly to the App Store when live.
+    const appStoreMatches = html.match(
+      new RegExp(`href="${APP_STORE_URL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`, "g"),
+    );
+    expect(appStoreMatches?.length).toBe(7);
+
+    // Internal relative links & footer requirements.
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('href="/terms"');
+    expect(html).toContain('href="/support"');
+    expect(html).toContain('href="https://github.com/panghy/lull"');
+    expect(html).toContain('href="mailto:hello@lull.family"');
+    expect(html).toContain("© 2026 Clement Pang (Lull)");
+    expect(html).not.toContain('href="https://lull.family/privacy"');
+    expect(html).not.toContain('href="https://lull.family/terms"');
+    expect(html).not.toContain('href="https://lull.family/support"');
+
+    // Factual & compliance copy fixes.
+    expect(html).toContain("4</p>");
+    expect(html).toContain("babies per family");
+    expect(html).not.toMatch(/>8<\/p>\s*<p[^>]*>babies per family/);
+    expect(html).toContain("6</p>");
+    expect(html).toContain("caregivers total");
+    expect(html).toContain("(BYOK)");
+    expect(html).toContain("iOS 26");
+    expect(html).toContain("Live Activities");
+    expect(html).toContain("10-second Undo");
+    expect(html).toContain("Does Lull follow a specific sleep-training method?");
+    expect(html).toContain("encrypted OpenRouter key");
     expect(html).toContain("manual logging");
     expect(html).toContain("not medical advice");
-    expect(html).toContain("/privacy");
-    expect(html).toContain("/terms");
-    expect(html).toContain("/support");
-    // Opaque managed models: never promise specific model IDs or vendor names for Standard/Pro.
+
+    // All 7 FAQ items use native collapsed <details>/<summary> accordions (100% SSR-indexed).
+    const detailsMatches = html.match(/<details[\s>]/g) ?? [];
+    const summaryMatches = html.match(/<summary[\s>]/g) ?? [];
+    expect(detailsMatches.length).toBe(7);
+    expect(summaryMatches.length).toBe(7);
+    expect(html).not.toMatch(/<details[^>]*\sopen(?:=|\s|>)/);
+
+    // US English normalization.
+    expect(html).toContain("color");
+    expect(html).toContain("canceled");
+    expect(html).not.toMatch(/\bcolour\b/i);
+    expect(html).not.toMatch(/\bcancelled\b/i);
+
+    // Semantic HTML & accessibility: strictly one <h1>.
+    const h1Matches = html.match(/<h1[\s>]/g) ?? [];
+    expect(h1Matches.length).toBe(1);
+
+    // Opaque managed models: never promise specific model IDs or vendor names.
     expect(html).not.toMatch(/claude|anthropic|openai|gpt-|gemini|haiku|sonnet|opus/i);
-    // Root layout is indexable for public launch.
+
+    // Security / CSP hygiene: zero Claude Design runtime or CDN artifacts.
+    expect(html).not.toMatch(
+      /open-from-disk|support\.js|<x-dc|<dc-import|<sc-for|<sc-if|unpkg\.com|cdn\.jsdelivr/i,
+    );
+
+    // Root layout renders cleanly with font variables.
+    const rootMetadata = generateMetadata();
     expect(rootMetadata.robots).toBeUndefined();
     const layoutHtml = renderToStaticMarkup(
       React.createElement(RootLayout, { children: React.createElement("div", null, "ok") }),
     );
     expect(layoutHtml).toContain("ok");
+    expect(layoutHtml).toContain("--font-fraunces");
+    expect(layoutHtml).toContain("--font-inter");
+  });
+
+  it("gates all 7 CTAs and Smart App Banner cleanly when NEXT_PUBLIC_APP_STORE_LIVE is false", () => {
+    process.env.NEXT_PUBLIC_APP_STORE_LIVE = "false";
+    expect(isAppStoreLive()).toBe(false);
+
+    const html = render(HomePage);
+    expect(html).not.toContain(APP_STORE_URL);
+    // Pre-launch mode: all 7 CTAs plus hero eyebrow, footer, and FAQ stay consistent.
+    const comingSoonCtaMatches =
+      html.match(/href="#pricing"[^>]*>Coming soon on the App Store<\/a>/g) ?? [];
+    expect(comingSoonCtaMatches.length).toBe(7);
+    expect(html).toContain("Coming soon · iPhone &amp; iPad (iOS 26)");
+    expect(html).toContain("Coming soon for iPhone &amp; iPad (iOS 26)");
+    expect(html).toContain(
+      "Not yet. Lull is coming soon to iPhone and iPad (iOS 26) on the App Store.",
+    );
+    expect(html).not.toContain("On the App Store");
+    expect(html).not.toContain("Available on the App Store");
+    expect(html).not.toContain("free to download on iPhone");
+
+    const meta = generateMetadata();
+    expect(meta.itunes).toBeUndefined();
+
+    // Flipping back to "true" restores App Store CTAs and Smart App Banner.
+    process.env.NEXT_PUBLIC_APP_STORE_LIVE = "true";
+    expect(isAppStoreLive()).toBe(true);
+    expect(generateMetadata().itunes).toEqual({ appId: "6844405353" });
+    expect(buildRootMetadata(false).itunes).toBeUndefined();
+    expect(buildRootMetadata(true).itunes).toEqual({ appId: "6844405353" });
+  });
+
+  it("defaults PricingSection to Monthly and computes Monthly/Annual cards accurately with trials on Standard/BYOK and none on Pro", () => {
+    const monthlyCards = getPricingCards("monthly");
+    expect(monthlyCards.map((c) => c.id)).toEqual(["free", "byok", "standard", "pro"]);
+
+    const [freeM, byokM, standardM, proM] = monthlyCards;
+    expect(freeM?.price).toBe("$0");
+    expect(freeM?.per).toBe("forever");
+    expect(freeM?.hasTrial).toBe(false);
+
+    expect(byokM?.price).toBe("$1.99");
+    expect(byokM?.per).toBe("a month");
+    expect(byokM?.savePercent).toBe(16);
+    expect(byokM?.hasTrial).toBe(true);
+    expect(byokM?.note).toContain("$19.99/yr");
+    expect(byokM?.note).toContain("save 16%");
+    expect(byokM?.note).toContain("7-day free trial");
+
+    expect(standardM?.price).toBe("$12.99");
+    expect(standardM?.per).toBe("a month");
+    expect(standardM?.savePercent).toBe(23);
+    expect(standardM?.hasTrial).toBe(true);
+    expect(standardM?.recommended).toBe(true);
+    expect(standardM?.note).toContain("$119.99/yr");
+    expect(standardM?.note).toContain("save 23%");
+    expect(standardM?.note).toContain("7-day free trial");
+
+    expect(proM?.price).toBe("$24.99");
+    expect(proM?.per).toBe("a month");
+    expect(proM?.savePercent).toBe(20);
+    expect(proM?.hasTrial).toBe(false);
+    expect(proM?.note).toContain("$239.99/yr");
+    expect(proM?.note).toContain("save 20%");
+    expect(proM?.note).not.toContain("7-day free trial");
+
+    const annualCards = getPricingCards("annual");
+    const [, byokA, standardA, proA] = annualCards;
+    expect(byokA?.price).toBe("$19.99");
+    expect(byokA?.per).toBe("a year");
+    expect(byokA?.note).toContain("$1.67/mo");
+    expect(byokA?.note).toContain("$1.99/mo");
+    expect(byokA?.note).toContain("7-day free trial");
+
+    expect(standardA?.price).toBe("$119.99");
+    expect(standardA?.per).toBe("a year");
+    expect(standardA?.note).toContain("$10.00/mo");
+    expect(standardA?.note).toContain("$12.99/mo");
+    expect(standardA?.note).toContain("7-day free trial");
+
+    expect(proA?.price).toBe("$239.99");
+    expect(proA?.per).toBe("a year");
+    expect(proA?.note).toContain("$20.00/mo");
+    expect(proA?.note).toContain("$24.99/mo");
+    expect(proA?.note).toContain("No free trial");
+
+    // Default PricingSection renders Monthly active with all 6 SKU prices present.
+    const defaultHtml = renderToStaticMarkup(
+      React.createElement(PricingSection, { appStoreLive: true }),
+    );
+    expect(defaultHtml).toMatch(/aria-pressed="true"[^>]*>Monthly<\/button>/);
+    expect(defaultHtml).toMatch(/aria-pressed="false"[^>]*>Annual · save up to 23%<\/button>/);
+    expect(defaultHtml).toContain("$12.99");
+    expect(defaultHtml).toContain("$119.99/yr");
+
+    const annualHtml = renderToStaticMarkup(
+      React.createElement(PricingSection, { appStoreLive: true, initialPeriod: "annual" }),
+    );
+    expect(annualHtml).toMatch(/aria-pressed="false"[^>]*>Monthly<\/button>/);
+    expect(annualHtml).toMatch(/aria-pressed="true"[^>]*>Annual · save up to 23%<\/button>/);
+    expect(annualHtml).toContain("a year");
+    expect(annualHtml).toContain("$119.99");
   });
 
   it("renders /privacy matching PrivacyInfo.xcprivacy collected data types and operator contact", () => {
@@ -72,6 +287,10 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("Delete account");
     expect(html).toMatch(/do not sell|never sell|no cross-app tracking/i);
     expect(html).toContain("not medical advice");
+    expect(html).toContain("/lull-icon.png");
+    expect(html).toContain("https://github.com/panghy/lull");
+    // SiteShell header CTA keeps >= 44px touch target height.
+    expect(html).toMatch(/class="lull-btn lull-btn-muted"[^>]*min-height:44px/);
   });
 
   it("discloses unlinked product analytics and cookie-less web analytics on /privacy", () => {
@@ -136,13 +355,21 @@ describe("public lull.family pages & repo hygiene", () => {
   });
 
   it("configures root Smart App Banner, SEO metadata, viewport themeColor, and per-route canonicals", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const rootMetadata = generateMetadata();
+
     expect(rootMetadata.metadataBase?.toString()).toBe("https://lull.family/");
     expect(rootMetadata.itunes).toEqual({ appId: "6844405353" });
     expect(rootMetadata.alternates?.canonical).toBe("/");
     expect(rootMetadata.robots).toBeUndefined();
 
+    // Landing page title uses exact absolute title while subpages inherit layout template.
+    expect(homeMetadata.title).toEqual({
+      absolute: "Lull — Calm baby sleep tracker & nap planner for iPhone",
+    });
+
     // themeColor must live on viewport export, not metadata (Next.js 16 deprecation).
-    expect(rootViewport.themeColor).toBe("#0a0b2c");
+    expect(rootViewport.themeColor).toBe("#05060e");
     expect("themeColor" in rootMetadata).toBe(false);
 
     const og = rootMetadata.openGraph as Record<string, unknown> | undefined;
@@ -159,6 +386,7 @@ describe("public lull.family pages & repo hygiene", () => {
 
     const metaText = JSON.stringify({
       title: rootMetadata.title,
+      homeTitle: homeMetadata.title,
       description: rootMetadata.description,
       openGraph: rootMetadata.openGraph,
       twitter: rootMetadata.twitter,
@@ -172,8 +400,10 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(supportMetadata.alternates?.canonical).toBe("/support");
   });
 
-  it("ships valid PNG app icons without adding opengraph-image.png yet", () => {
+  it("ships valid PNG app icons, public lull-icon.png (256x256), opengraph-image.png (1200x630), and 4 WebP iOS screenshots", () => {
     const appDir = path.resolve(import.meta.dirname, "../app");
+    const publicDir = path.resolve(import.meta.dirname, "../public");
+
     const iconDims = readPngDimensions(path.join(appDir, "icon.png"));
     expect(iconDims.width).toBe(iconDims.height);
     expect(iconDims.width).toBeGreaterThanOrEqual(192);
@@ -182,7 +412,15 @@ describe("public lull.family pages & repo hygiene", () => {
     const appleIconDims = readPngDimensions(path.join(appDir, "apple-icon.png"));
     expect(appleIconDims).toEqual({ width: 180, height: 180 });
 
-    expect(fs.existsSync(path.join(appDir, "opengraph-image.png"))).toBe(false);
+    const publicIconDims = readPngDimensions(path.join(publicDir, "lull-icon.png"));
+    expect(publicIconDims).toEqual({ width: 256, height: 256 });
+
+    const ogDims = readPngDimensions(path.join(appDir, "opengraph-image.png"));
+    expect(ogDims).toEqual({ width: 1200, height: 630 });
+
+    for (const file of ["home.webp", "chat.webp", "plans.webp", "subscription.webp"]) {
+      assertValidWebp(path.join(publicDir, "screenshots", file));
+    }
   });
 
   it("maintains public repo hygiene in README.md and LICENSE", () => {
