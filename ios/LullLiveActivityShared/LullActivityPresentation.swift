@@ -198,14 +198,14 @@ nonisolated struct LullActivityPresentation: Equatable {
             return [secondary("Back asleep", req(.settle), "Back asleep"), awake]
         case .napShouldWake, .napMustWake:
             let point = p == .napMustWake ? "must_wake_by" : "should_wake_by"
-            return [secondary("10 min", req(.tenMore, point: point), "Ten more minutes"),
+            return [secondary("Push 10 min", req(.tenMore, point: point), "Push 10 minutes"),
                     primary("Awake", req(.wakeNow, point: point), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)]
         case .putDownSoon, .putDownIdeal, .putDownOverdue:
-            return [secondary("10 min", req(.tenMore, point: "must_down_by"), "Ten more minutes"), primary("Asleep", req(.asleep), "Asleep: start the sleep")]
+            return [secondary("Push 10 min", req(.tenMore, point: "must_down_by"), "Push 10 minutes"), primary("Asleep", req(.asleep), "Asleep: start the sleep")]
         case .feedUpcoming, .feedDue:
             let dream = s.isDreamFeed == true
             let second = dream ? secondary("Skip", req(.skip), "Skip the dream feed")
-                               : secondary("10 min", req(.tenMore, point: "feed"), "Ten more minutes")
+                               : secondary("Push 10 min", req(.tenMore, point: "feed"), "Push 10 minutes")
             if s.feedMethod == "bottle" {
                 if let ml = s.feedAmountMl {
                     return [second, primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle")]
