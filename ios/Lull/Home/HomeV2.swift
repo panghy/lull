@@ -115,17 +115,19 @@ enum PlanningIndicator {
 struct RingMetrics: Equatable {
     /// Below 390 points the feed bar's switch button shows only its arrows.
     static func isNarrow(width: Double) -> Bool { width < 390 }
-    /// The ring box's width. The box is 246/360 of that tall, and everything inside scales by side / 360.
+    /// The ring box's width. The box is 274/360 of that tall, and everything inside scales by side / 360.
     var side: Double
     init(side: Double) { self.side = side }
     /// The iPhone: the screen's width less 20 points each side, at most 380.
     init(width: Double) { self.init(side: Self.side(mode: .compact, columnWidth: width, availableHeight: .infinity)) }
 
     /// On the iPhone the screen less 20 points each side (at most 380). On the iPad as large as the column and the height allow:
-    /// S = min(column, height x 360 / 246, 620).
+    /// S = min(column, height x 360 / 274, 760).
+    /// The largest ring box on the iPad (the 13 inch in landscape).
+    static let padMaxSide = 760.0
     static func side(mode: LayoutMode, columnWidth: Double, availableHeight: Double) -> Double {
         if mode == .compact { return min(columnWidth - 40, 380) }
-        return min(columnWidth, availableHeight * DayRingLayout.aspectRatio, 620)
+        return min(columnWidth, availableHeight * DayRingLayout.aspectRatio, padMaxSide)
     }
 
     var layout: DayRingLayout { DayRingLayout(boxWidth: CGFloat(side)) }
@@ -155,6 +157,8 @@ struct HomeFit: Equatable {
     static let belowFoldGap = 26.0
     /// Between the zone bar and the rest of the pinned section.
     static let pinnedSpacing = 12.0
+    /// The context pill under the dome (with its 8 pt gap): kept in every state, so the ring never changes size when it comes and goes.
+    static let externalChipHeight = 34.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
     /// The bar's height for the fit: its height while it shows (within the hour of its event), none while it is hidden. Its room is not kept:
@@ -162,7 +166,7 @@ struct HomeFit: Equatable {
     static func zoneBarHeight(shown: Bool, measured: Double) -> Double { shown ? measured : 0 }
 
     static func fit(widthSide: Double, pageHeight: Double, zoneBarHeight: Double, restHeight: Double) -> HomeFit {
-        func side(pinned: Double) -> Double { (pageHeight - pinned - overhead) * DayRingLayout.aspectRatio }
+        func side(pinned: Double) -> Double { (pageHeight - pinned - overhead - externalChipHeight) * DayRingLayout.aspectRatio }
         let floor = min(widthSide, minSide)
         let withBar = side(pinned: zoneBarHeight + (zoneBarHeight > 0 ? pinnedSpacing : 0) + restHeight)
         let measured = restHeight > 0
@@ -629,7 +633,7 @@ extension HomeModel {
 
 // MARK: The ring
 
-/// The day ring: the day from wake-up to bedtime on a 210 degree sky dome, open at the bottom. At night it is the night: bedtime to the morning.
+/// The day ring: the day from wake-up to bedtime on a 230 degree sky dome, open at the bottom. At night it is the night: bedtime to the morning.
 struct DayRingGeometry: Equatable {
     var start: Date
     var end: Date
@@ -638,9 +642,11 @@ struct DayRingGeometry: Equatable {
     var endIsGuess = false
     /// An anchor that is a guess, not the plan's: shown with a "~".
     var isGuess: Bool { startIsGuess || endIsGuess }
-    static let startDegrees = 165.0, sweep = 210.0
+    /// The dome's sweep (230 recommended; 250 for comparison): everything else follows from it.
+    static let sweep = 230.0
+    static let startDegrees = 270.0 - sweep / 2.0
 
-    /// 165 at the start (left horizon), 270 at the top, 375 at the end (right horizon): a 150 degree gap at the bottom. Outside the ring: the nearest end.
+    /// 155 at the start (left horizon), 270 at the top, 385 at the end (right horizon): a 130 degree gap at the bottom. Outside the ring: the nearest end.
     func degrees(at t: Date) -> Double {
         let f = min(1, max(0, t.timeIntervalSince(start) / max(1, end.timeIntervalSince(start))))
         return Self.startDegrees + Self.sweep * f
@@ -800,7 +806,7 @@ enum RailColumnFit {
     static func side(widthSide: Double, visible: Double, statusHeight: Double) -> Double {
         guard visible > 0 else { return widthSide }
         let status = statusHeight > 0 ? statusHeight : statusEstimate
-        let room = heroMinHeight(visible: visible) - status - 3 * spacing - 2 * breathing
+        let room = heroMinHeight(visible: visible) - status - 3 * spacing - 2 * breathing - HomeFit.externalChipHeight
         let fits = room * DayRingLayout.aspectRatio
         return min(widthSide, max(min(widthSide, HomeFit.minSide), fits))
     }

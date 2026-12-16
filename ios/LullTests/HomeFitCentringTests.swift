@@ -80,7 +80,7 @@ import XCTest
         let side = RailColumnFit.side(widthSide: 540, visible: visible, statusHeight: status)
         XCTAssertLessThan(side, 540, "the width alone would fill the screen")
         let ringBox = side * DayRingLayout.designHeight / DayRingLayout.designWidth
-        let leftover = visible - RailColumnFit.topPadding - RailColumnFit.bottomMargin - status - 3 * RailColumnFit.spacing - ringBox
+        let leftover = visible - RailColumnFit.topPadding - RailColumnFit.bottomMargin - status - 3 * RailColumnFit.spacing - ringBox - HomeFit.externalChipHeight
         XCTAssertGreaterThanOrEqual(leftover / 2, RailColumnFit.breathing - 0.5, "at least \(RailColumnFit.breathing) pt above and below the ring")
         XCTAssertEqual(RailColumnFit.side(widthSide: 620, visible: 1100, statusHeight: 300), 620, "a tall iPad keeps the full ring")
         XCTAssertEqual(RailColumnFit.side(widthSide: 540, visible: 500, statusHeight: 300), HomeFit.minSide, "a short window: 230 pt, then it scrolls")

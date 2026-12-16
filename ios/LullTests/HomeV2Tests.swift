@@ -125,13 +125,13 @@ import UserNotifications
 
     // MARK: The ring
 
-    func testTheRingMapsTheDayOntoTwoHundredTenDegrees() {
+    func testTheRingMapsTheDayOntoTwoHundredThirtyDegrees() {
         let g = DayRingGeometry(start: t(7), end: t(19))
-        XCTAssertEqual(g.degrees(at: t(7)), 165, accuracy: 0.01, "the wake-up anchor: the left horizon")
-        XCTAssertEqual(g.degrees(at: t(19)), 375, accuracy: 0.01, "bedtime: the right horizon")
+        XCTAssertEqual(g.degrees(at: t(7)), 155, accuracy: 0.01, "the wake-up anchor: the left horizon")
+        XCTAssertEqual(g.degrees(at: t(19)), 385, accuracy: 0.01, "bedtime: the right horizon")
         XCTAssertEqual(g.degrees(at: t(13)), 270, accuracy: 0.01, "midday: top")
-        XCTAssertEqual(g.degrees(at: t(3)), 165, "before the day starts: the start")
-        XCTAssertEqual(g.degrees(at: t(23)), 375, "after: the end")
+        XCTAssertEqual(g.degrees(at: t(3)), 155, "before the day starts: the start")
+        XCTAssertEqual(g.degrees(at: t(23)), 385, "after: the end")
     }
 
     func testTheRingSpanComesFromThePlanOrTheFirstWake() {
@@ -249,8 +249,8 @@ import UserNotifications
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(19, 0), "from the plan's bedtime")
         XCTAssertEqual(g.end, night(7, 0), "to the morning")
-        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 165)
-        XCTAssertLessThan(g.degrees(at: night(2, 14)), 375, "now is inside the ring, not pinned at its end")
+        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 155)
+        XCTAssertLessThan(g.degrees(at: night(2, 14)), 385, "now is inside the ring, not pinned at its end")
     }
 
     func testAtNightWithNoPlanTheRingStartsAtTheBedtimeGuess() {
@@ -386,7 +386,7 @@ import UserNotifications
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(18, 50), "tonight's ring starts when he went down, not last night at 7:30")
         XCTAssertEqual(g.end, night(7, 0))
-        XCTAssertLessThan(g.degrees(at: t(18, 55)), 175, "now is at the start of the ring, not pinned at its end")
+        XCTAssertLessThan(g.degrees(at: t(18, 55)), 165, "now is at the start of the ring, not pinned at its end")
     }
 
     func testWithNoPlanAnEveningSleepFromHalfPastSixIsTheNight() {
@@ -868,12 +868,12 @@ import UserNotifications
 
     func testATallBannerShrinksTheRingJustEnoughForItsAnchorTimes() {
         // iPhone 16e: 390 wide; a two-line banner makes the pinned section taller than the ring's room
-        let f = HomeFit.fit(widthSide: 350, pageHeight: 600, zoneBarHeight: 96, restHeight: 200)
+        let f = HomeFit.fit(widthSide: 350, pageHeight: 650, zoneBarHeight: 96, restHeight: 200)
         XCTAssertTrue(f.zoneBarPinned)
         XCTAssertLessThan(f.side, 350)
         XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
-        // the ring's box (246/360 of its side) and the fixed parts above and below it fill the room exactly
-        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + 96 + HomeFit.pinnedSpacing + 200, 600, accuracy: 0.001)
+        // the ring's box (274/360 of its side), the context pill under it and the fixed parts above and below fill the room exactly
+        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 96 + HomeFit.pinnedSpacing + 200, 650, accuracy: 0.001)
     }
 
     func testOnAShortPhoneTheZoneBarScrollsUnderTheRingRatherThanShrinkingItTooFar() {
@@ -882,7 +882,7 @@ import UserNotifications
         XCTAssertFalse(f.zoneBarPinned, "the bar moves under the ring, into the scroll")
         XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
         XCTAssertLessThanOrEqual(f.side, 335)
-        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + 280, 590, accuracy: 0.001, "the anchors just clear the pinned section")
+        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 280, 590, accuracy: 0.001, "the anchors just clear the pinned section")
     }
 
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {

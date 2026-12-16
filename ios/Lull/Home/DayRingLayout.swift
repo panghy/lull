@@ -1,21 +1,25 @@
 import SwiftUI
 
 /// Where things go on the day ring for one size: pure maths, no drawing. The numbers are the Home v2 mock's, in "mock units" (u):
-/// the ring is a 210° sky dome in a box 360 u wide and 246 u tall, and u is the box's width divided by 360. Its ends rest on a horizon line.
+/// the ring is a sky dome (`DayRingGeometry.sweep`, 230°) in a box 360 u wide and 274 u tall, and u is the box's width divided by 360. Its ends rest on a horizon line.
 ///
-/// Angles here are SwiftUI's: 0 at 3 o'clock, increasing clockwise on the screen. The dome runs from 165 (left horizon) through 270 (the top) to 375 (right horizon).
+/// Angles here are SwiftUI's: 0 at 3 o'clock, increasing clockwise on the screen. The dome runs from 155 (left horizon) through 270 (the top) to 385 (right horizon).
 struct DayRingLayout: Equatable {
     let boxWidth: CGFloat
     init(boxWidth: CGFloat) { self.boxWidth = boxWidth }
 
     static let designWidth: CGFloat = 360
-    static let designHeight: CGFloat = 246
+    /// The horizon in units, level with both ends of the arc; the box ends about 32 u under it (an even number of units).
+    static let horizonUnits: Double = 180 + 146 * sin(DayRingGeometry.startDegrees * .pi / 180)
+    static let designHeight: CGFloat = CGFloat((((horizonUnits + 32) / 2).rounded(.up)) * 2)
+    /// Half the open bottom, in degrees: taps split there between the two ends.
+    static let halfGap: Double = (360 - DayRingGeometry.sweep) / 2
     /// Width over height: the one source for every ring box's height.
     static let aspectRatio: Double = Double(designWidth / designHeight)
 
     var u: CGFloat { boxWidth / Self.designWidth }
     var boxSize: CGSize { CGSize(width: Self.designWidth * u, height: Self.designHeight * u) }
-    /// The arc's centre: 180 u from the top. The box ends 66 u below it, under the horizon.
+    /// The arc's centre: 180 u from the top.
     var center: CGPoint { CGPoint(x: 180 * u, y: 180 * u) }
     /// To the middle of the track.
     var radius: CGFloat { 146 * u }
@@ -33,18 +37,25 @@ struct DayRingLayout: Equatable {
     /// The centre text block: 62% of the box's width, centred on the ring's centre.
     var centerBlockWidth: CGFloat { 0.62 * boxWidth }
 
-    /// The waterline: level with both ends of the arc (about 217.8 u).
+    /// The waterline: level with both ends of the arc (about 241.7 u).
     var horizonY: CGFloat { point(.degrees(DayRingGeometry.startDegrees), radius: radius).y }
     /// The sea line runs a little past both ends, fading out.
     var horizonLeftX: CGFloat { 10 * u }
     var horizonRightX: CGFloat { 350 * u }
-    /// The centre block sits midway between the top of the window line and the horizon.
-    var centerBlockPosition: CGPoint { CGPoint(x: center.x, y: ((center.y - windowRadius) + horizonY) / 2) }
+    /// The centre block sits a little below the middle between the top of the window line and the horizon (the context pill is under the dome).
+    var centerBlockPosition: CGPoint {
+        let winTop = center.y - windowRadius
+        return CGPoint(x: center.x, y: winTop + 0.54 * (horizonY - winTop))
+    }
     /// The endpoint times hang from here, under the water.
-    var timestampY: CGFloat { horizonY + 8 * u }
+    var timestampY: CGFloat { horizonY + 10 * u }
     /// The horizon quote's top, on the timestamps' band.
-    var quoteY: CGFloat { horizonY + 8.5 * u }
-    var quoteMaxWidth: CGFloat { 196 * u }
+    var quoteY: CGFloat { horizonY + 10.5 * u }
+    /// Between the endpoint times, with room for them on both sides.
+    var quoteMaxWidth: CGFloat {
+        let span = 2 * radius * CGFloat(cos((DayRingGeometry.startDegrees - 180) * .pi / 180))
+        return max(120 * u, span - 86 * u)
+    }
 
     func point(_ a: Angle, radius r: CGFloat) -> CGPoint {
         CGPoint(x: center.x + r * CGFloat(cos(a.radians)), y: center.y + r * CGFloat(sin(a.radians)))

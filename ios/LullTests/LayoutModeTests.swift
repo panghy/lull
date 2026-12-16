@@ -102,6 +102,15 @@ import SwiftUI
         XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 700, availableHeight: 400), 400 * DayRingLayout.aspectRatio, accuracy: 0.001)
     }
 
+    func testTheIPad13PortraitHomeIsOneColumnAndLandscapeLayoutsKeepTwo() {
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.rail, contentWidth: 940, isLandscape: false), "iPad 13 inch portrait: one column")
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: 859, isLandscape: true), "the Duo in landscape: two panes")
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: 1100, isLandscape: true))
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.rail, contentWidth: 700, isLandscape: true), "too narrow either way")
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.wide, contentWidth: 940, isLandscape: false))
+        XCTAssertFalse(LayoutMode.homeHasSecondPane(.compact, contentWidth: 940, isLandscape: true))
+    }
+
     // MARK: ring size
 
     func testOnTheIPhoneTheRingIsTheScreenLess20PointsEachSideAtMost380() {
@@ -111,15 +120,17 @@ import SwiftUI
     }
 
     func testOnTheIPadTheRingIsAsLargeAsTheColumnAndTheHeightAllowUpTo620() {
-        // S = min(column, height x 360 / 246, 620)
-        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 680, availableHeight: 800), 620)
-        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 760), 620)
+        // S = min(column, height x 360 / 274, 760)
+        XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 900, availableHeight: 1000), 760)
+        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 760), 700)
+        XCTAssertEqual(RingMetrics.padMaxSide, 760)
+        XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 860, availableHeight: 822), 760, "iPad 13 inch landscape: the larger dome")
         XCTAssertEqual(RingMetrics.side(mode: .wide, columnWidth: 700, availableHeight: 400), 400 * DayRingLayout.aspectRatio, accuracy: 0.001)
         XCTAssertEqual(RingMetrics.side(mode: .rail, columnWidth: 560, availableHeight: 900), 560)
     }
 
     func testTheCentreTextScalesWithTheRingBox() {
-        // u = S / 360 already scales everything: the box is S wide and 246/360 of that tall
+        // u = S / 360 already scales everything: the box is S wide and 274/360 of that tall
         let big = RingMetrics(side: 620), small = RingMetrics(side: 350)
         XCTAssertEqual(big.layout.boxSize.width, 620)
         XCTAssertEqual(Double(big.layout.boxSize.height), 620 * DayRingLayout.designHeight / DayRingLayout.designWidth, accuracy: 0.5)

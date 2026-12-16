@@ -29,10 +29,11 @@ enum LayoutMode: Equatable {
     static let homeRingMin = 420.0
     static let homeSecondPaneMinContent = homeRingMin + secondaryPaneWidth + homePanePadding   // 844
     static func homeRingColumn(contentWidth: Double) -> Double { contentWidth - secondaryPaneWidth - homePanePadding }
-    static func homeHasSecondPane(_ mode: LayoutMode, contentWidth: Double) -> Bool {
+    /// Beside the rail Home splits only in landscape: a tall portrait screen (the 13 inch iPad) reads better as one column.
+    static func homeHasSecondPane(_ mode: LayoutMode, contentWidth: Double, isLandscape: Bool = true) -> Bool {
         switch mode {
         case .wide: true
-        case .rail: contentWidth >= homeSecondPaneMinContent
+        case .rail: isLandscape && contentWidth >= homeSecondPaneMinContent
         case .compact: false
         }
     }

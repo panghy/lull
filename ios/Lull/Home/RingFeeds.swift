@@ -233,9 +233,8 @@ extension DayRingModel {
             guard let arc = t.arc else { return hypot(t.center.x - p.x, t.center.y - p.y) }
             // the nearest point of the arc: the tap's angle, held to the arc's ends (the open bottom split at 6 o'clock)
             var a = atan2(Double(p.y - l.center.y), Double(p.x - l.center.x)) * 180 / .pi
-            let halfGap = (360 - DayRingGeometry.sweep) / 2
-            while a < DayRingGeometry.startDegrees - halfGap { a += 360 }
-            while a >= DayRingGeometry.startDegrees + DayRingGeometry.sweep + halfGap { a -= 360 }
+            while a < DayRingGeometry.startDegrees - DayRingLayout.halfGap { a += 360 }
+            while a >= DayRingGeometry.startDegrees + DayRingGeometry.sweep + DayRingLayout.halfGap { a -= 360 }
             let q = l.point(.degrees(min(max(a, arc.lowerBound), arc.upperBound)), radius: l.radius)
             return hypot(q.x - p.x, q.y - p.y)
         }
