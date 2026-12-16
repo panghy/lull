@@ -671,4 +671,41 @@ class AscSigningHelpersTest < Minitest::Test
     )
     assert_equal({ distribute_external: true, submit_beta_review: true }, blank_env_falls_back)
   end
+
+  def test_ui_proxies_delegate_select_via_send_instead_of_kernel_select
+    calls = []
+    target = Object.new
+    target.define_singleton_method(:select) do |prompt, choices|
+      calls << [prompt, choices]
+      choices.first
+    end
+
+    redacting_proxy = AscSigningHelpers::RedactingUIProxy.new(target) { |s| AscSigningHelpers.redact_signing_args(s) }
+    capturing_proxy = AscSigningHelpers::CapturingUIProxy.new(target)
+
+    # FastlaneCore::UI.method_missing dispatches via ui_object.send(method_sym, *args).
+    assert_equal "a", redacting_proxy.send(:select, "Pick one", ["a", "b"])
+    assert_equal "a", capturing_proxy.send(:select, "Pick two", ["a", "b"])
+    assert_equal [["Pick one", ["a", "b"]], ["Pick two", ["a", "b"]]], calls
+  end
+
+  def test_ipa_bundle_versions_parses_binary_plist_with_data_and_date_keys
+    py = <<~'PY'
+      import datetime, plistlib, sys
+      data = {
+          "CFBundleIdentifier": "baby.lull.app",
+          "CFBundleShortVersionString": "1.0",
+          "CFBundleVersion": "2612161122",
+          "BinaryBlob": b"\x00\x01\x02\xff",
+          "BuildTimestamp": datetime.datetime(2026, 12, 16, 12, 0, 0),
+      }
+      sys.stdout.buffer.write(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+    PY
+    bplist, err, status = Open3.capture3("python3", "-c", py, binmode: true)
+    assert status.success?, "python3 failed to generate binary plist: #{err}"
+    assert bplist.b.start_with?("bplist".b)
+
+    ipa = write_stored_zip(File.join(@dir, "Lull-bplist.ipa"), [["Payload/Lull.app/Info.plist", bplist]])
+    assert_equal({ app_version: "1.0", build_number: "2612161122" }, AscSigningHelpers.ipa_bundle_versions(ipa))
+  end
 end

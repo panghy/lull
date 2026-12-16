@@ -57,6 +57,10 @@ module AscSigningHelpers
       @target.respond_to?(name, include_private)
     end
 
+    def select(*args, **kwargs, &block)
+      @target.public_send(:select, *args, **kwargs, &block)
+    end
+
     def method_missing(name, *args, **kwargs, &block)
       if REDACTED_METHODS.include?(name) && !args.empty? && args.first.is_a?(String)
         args = [@redactor.call(args.first), *args[1..]]
@@ -77,6 +81,10 @@ module AscSigningHelpers
 
     def respond_to_missing?(name, include_private = false)
       @target.respond_to?(name, include_private)
+    end
+
+    def select(*args, **kwargs, &block)
+      @target.public_send(:select, *args, **kwargs, &block)
     end
 
     def method_missing(name, *args, **kwargs, &block)
@@ -303,7 +311,7 @@ module AscSigningHelpers
     raise Error, "Empty Info.plist data" if plist_bytes.nil? || plist_bytes.empty?
 
     parsed = if plist_bytes.b.start_with?("bplist".b)
-               parse_plist_via_external_tool(plist_bytes)
+               parse_binary_plist_versions(plist_bytes)
              else
                parse_xml_plist_versions(plist_bytes)
              end
@@ -316,11 +324,22 @@ module AscSigningHelpers
     { app_version: app_version, build_number: build_number }
   end
 
+  def parse_binary_plist_versions(plist_bytes)
+    xml_out, stderr, status = begin
+      Open3.capture3("plutil", "-convert", "xml1", "-o", "-", "-", stdin_data: plist_bytes, binmode: true)
+    rescue Errno::ENOENT
+      return parse_plist_with_python(plist_bytes)
+    end
+    raise Error, "Failed to convert binary Info.plist via plutil: #{stderr}" unless status.success?
+
+    parse_xml_plist_versions(xml_out)
+  end
+
   def parse_xml_plist_versions(plist_bytes)
     begin
       require "rexml/document"
     rescue LoadError
-      return parse_plist_via_external_tool(plist_bytes)
+      return parse_plist_with_python(plist_bytes)
     end
 
     doc = begin
@@ -345,14 +364,10 @@ module AscSigningHelpers
     { app_version: values["CFBundleShortVersionString"], build_number: values["CFBundleVersion"] }
   end
 
-  def parse_plist_via_external_tool(plist_bytes)
-    stdout, stderr, status = begin
-      Open3.capture3("plutil", "-convert", "json", "-o", "-", "-", stdin_data: plist_bytes, binmode: true)
-    rescue Errno::ENOENT
-      py = "import json, plistlib, sys; d = plistlib.loads(sys.stdin.buffer.read()); " \
-           "print(json.dumps({'CFBundleShortVersionString': d.get('CFBundleShortVersionString'), 'CFBundleVersion': d.get('CFBundleVersion')}))"
-      Open3.capture3("python3", "-c", py, stdin_data: plist_bytes, binmode: true)
-    end
+  def parse_plist_with_python(plist_bytes)
+    py = "import json, plistlib, sys; d = plistlib.loads(sys.stdin.buffer.read()); " \
+         "print(json.dumps({'CFBundleShortVersionString': d.get('CFBundleShortVersionString'), 'CFBundleVersion': d.get('CFBundleVersion')}))"
+    stdout, stderr, status = Open3.capture3("python3", "-c", py, stdin_data: plist_bytes, binmode: true)
     raise Error, "Failed to parse Info.plist: #{stderr}" unless status.success?
 
     data = JSON.parse(stdout)

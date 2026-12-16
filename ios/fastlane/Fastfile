@@ -289,6 +289,7 @@ platform :ios do
 
     pilot_opts = {
       api_key: api_key,
+      app_platform: "ios",
       ipa: ipa_path,
       skip_waiting_for_build_processing: !wait_processing,
       distribute_external: distribute_external,
