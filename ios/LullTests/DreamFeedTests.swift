@@ -290,6 +290,156 @@ import SwiftData
         XCTAssertFalse(s.feedPredictions.contains { $0.id == "df" }, "not set is off, as on the server")
     }
 
+    // MARK: The dream feed's decision card on Home
+
+    var clock: Date!
+    /// A store at `now`: the plan with the dream feed, the switch on, asleep for the night since 7:05 pm.
+    func dreamStore(at now: Date, switchOn: Bool = true) async throws -> AppStore {
+        clock = t(19)
+        let mock = MockAPIClient(clock: { self.clock }, seed: false); mock.calendar = cal
+        mock.usePlan(plan())
+        let c = try LullSchema.container(inMemory: true); Self.containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let s = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.clock }, calendar: cal)
+        await s.refresh()
+        var b = try XCTUnwrap(s.baby)
+        b.dreamFeed = switchOn ? .open : .off; s.setBabyFromEdit(b)
+        s.log(EventKind.sleep, start: t(19, 5), payload: ["location": "crib"])
+        s.setPlanForTesting(plan())
+        clock = now
+        return s
+    }
+    func dfDecisions(_ s: AppStore) -> [EventDTO] { s.events.filter { $0.type == EventKind.decision } }
+    func serverDreamFeed(deadline: Date?) -> DecisionDTO {
+        DecisionDTO(id: "df:dream_feed", text: "Theo's dream feed is due.",
+                    actions: [DecisionAction(id: "FEEDING", label: "Feeding", choice: "feeding"),
+                              DecisionAction(id: "SKIP", label: "Skip", choice: "skip")], deadline: deadline)
+    }
+
+    /// Clement's bug: past its latest time the card went and left "Dream feed overdue" on top alone.
+    func testTheDreamFeedCardStaysWhileTheRingSaysDreamFeedNowOrOverdue() async throws {
+        let s = try await dreamStore(at: t(22, 29))
+        XCTAssertNil(s.homeDecision(now: t(22, 29)), "before its time")
+        clock = t(22, 30)
+        XCTAssertEqual(s.homeDecision(now: t(22, 30))?.id, "df:ideal_dream_feed", "Dream feed now")
+        clock = t(23, 5)
+        XCTAssertEqual(s.homeDecision(now: t(23, 5))?.id, "df:ideal_dream_feed", "Dream feed overdue: still there")
+        clock = t(24, 59)
+        XCTAssertEqual(s.homeDecision(now: t(24, 59))?.id, "df:ideal_dream_feed", "a minute before the end of the window")
+        clock = t(25)
+        XCTAssertNil(s.homeDecision(now: t(25)), "past the window")
+        XCTAssertEqual(centre(s.events, now: t(25)).label, "Asleep for", "with the ring's Dream feed overdue")
+    }
+
+    func testFeedingOnTheCardOpensTheFeedSheetAndLogsTheDreamFeedsPromptOnSave() async throws {
+        let s = try await dreamStore(at: t(22, 35))
+        let d = try XCTUnwrap(s.homeDecision(now: t(22, 35)))
+        let feeding = try XCTUnwrap(d.actions.first { $0.choice == "feeding" })
+        XCTAssertEqual(s.choose(feeding, in: d), .feed)
+        XCTAssertTrue(dfDecisions(s).isEmpty, "nothing logged yet")
+        XCTAssertEqual(s.pendingDecision?.decisionId, "df:dream_feed")
+        XCTAssertEqual(s.pendingDecision?.category, NudgeCategory.dreamFeed)
+        s.cancelPendingDecision()
+        XCTAssertEqual(s.homeDecision(now: t(22, 35))?.id, "df:ideal_dream_feed", "cancelled: the card stays")
+
+        XCTAssertEqual(s.choose(feeding, in: d), .feed)
+        clock = t(22, 36)
+        s.log(EventKind.bottle, start: t(22, 36), end: t(22, 36), payload: ["takenMl": 120])
+        clock = t(22, 37)
+        let e = try XCTUnwrap(dfDecisions(s).last)
+        XCTAssertEqual(e.text("choice"), "feeding")
+        XCTAssertEqual(e.text("promptId"), "df:dream_feed")
+        XCTAssertEqual(e.text("category"), "DREAM_FEED")
+        XCTAssertNil(s.homeDecision(now: t(22, 37)))
+        XCTAssertFalse(s.feedPredictions.contains { $0.id == "df" }, "and Dream feed now")
+    }
+
+    func testStartingABreastFeedFromTheCardClosesIt() async throws {
+        let s = try await dreamStore(at: t(22, 35))
+        let d = try XCTUnwrap(s.homeDecision(now: t(22, 35)))
+        XCTAssertEqual(s.choose(try XCTUnwrap(d.actions.first { $0.choice == "feeding" }), in: d), .feed)
+        s.log(EventKind.breast, start: t(22, 35))
+        XCTAssertEqual(dfDecisions(s).last?.text("promptId"), "df:dream_feed")
+        XCTAssertNil(s.homeDecision(now: t(22, 36)))
+    }
+
+    func testABottleLoggedElsewhereClosesTheLocalAndTheServersCard() async throws {
+        let s = try await dreamStore(at: t(22, 40))
+        XCTAssertEqual(s.homeDecision(now: t(22, 40))?.id, "df:ideal_dream_feed")
+        s.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        XCTAssertEqual(s.homeDecision(now: t(22, 40))?.id, "df:dream_feed", "the server's card wins: never two")
+        s.log(EventKind.bottle, start: t(22, 40), end: t(22, 40), payload: ["takenMl": 120])
+        XCTAssertNil(s.decision, "the server's card is answered")
+        XCTAssertNil(s.homeDecision(now: t(22, 41)))
+    }
+
+    func testSkipOnTheCardClearsTheDreamFeedEverywhere() async throws {
+        let s = try await dreamStore(at: t(22, 50))
+        let d = try XCTUnwrap(s.homeDecision(now: t(22, 50)))
+        XCTAssertNil(s.choose(try XCTUnwrap(d.actions.first { $0.choice == "skip" }), in: d))
+        let e = try XCTUnwrap(dfDecisions(s).last)
+        XCTAssertEqual(e.text("choice"), "skip")
+        XCTAssertEqual(e.text("promptId"), "df:dream_feed")
+        XCTAssertEqual(e.text("category"), "DREAM_FEED")
+        XCTAssertNil(s.homeDecision(now: t(22, 51)))
+        XCTAssertFalse(s.feedPredictions.contains { $0.id == "df" })
+        XCTAssertEqual(centre(s.events, now: t(22, 51)).label, "Asleep for")
+        XCTAssertEqual(s.dreamFeedIDs, [], "the Live Activity and the nudge let go")
+    }
+
+    func testTheCardNeverLingersIntoTheMorningOrWithTheSwitchOff() async throws {
+        let s = try await dreamStore(at: t(23, 20))
+        XCTAssertNotNil(s.homeDecision(now: t(23, 20)))
+        s.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        s.upForTheDay(at: t(23, 30))
+        clock = t(23, 40)
+        XCTAssertFalse(s.home.isNight)
+        XCTAssertNil(s.homeDecision(now: t(23, 40)), "up for the day: neither card, though the window runs to 1 am")
+
+        let off = try await dreamStore(at: t(22, 40), switchOn: false)
+        XCTAssertNil(off.homeDecision(now: t(22, 40)), "the switch off: no local card")
+        off.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        XCTAssertNil(off.homeDecision(now: t(22, 40)), "nor the server's")
+    }
+
+    func testANightWakingKeepsTheCard() async throws {
+        let s = try await dreamStore(at: t(22, 20))
+        let open = try XCTUnwrap(s.home.openSleep)
+        s.endOpen(open, at: t(22, 20))
+        clock = t(22, 35)
+        XCTAssertTrue(s.home.isNight); XCTAssertEqual(s.home.phase, .awake)
+        XCTAssertEqual(s.homeDecision(now: t(22, 35))?.id, "df:ideal_dream_feed")
+    }
+
+    func testAServerCardWithAShortDeadlineHandsOverToTheLocalOne() async throws {
+        let s = try await dreamStore(at: t(22, 40))
+        s.setDecisionForTesting(serverDreamFeed(deadline: t(23)))
+        XCTAssertEqual(s.homeDecision(now: t(22, 40))?.id, "df:dream_feed")
+        clock = t(23, 5)
+        XCTAssertEqual(s.homeDecision(now: t(23, 5))?.id, "df:ideal_dream_feed", "seamless past the server's deadline")
+        clock = t(24, 59)
+        XCTAssertEqual(s.homeDecision(now: t(24, 59))?.id, "df:ideal_dream_feed")
+        clock = t(25)
+        XCTAssertNil(s.homeDecision(now: t(25)))
+    }
+
+    func testAStaleServerDreamFeedCardIsHidden() async throws {
+        let fed = try await dreamStore(at: t(22, 40))
+        fed.log(EventKind.bottle, start: t(22, 38), end: t(22, 38), payload: ["takenMl": 120])
+        fed.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        XCTAssertNil(fed.homeDecision(now: t(22, 40)), "fed already")
+
+        let skipped = try await dreamStore(at: t(22, 40))
+        skipped.skipDreamFeed(rowID: "df")
+        skipped.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        XCTAssertNil(skipped.homeDecision(now: t(22, 40)), "skipped already")
+
+        let feeding = try await dreamStore(at: t(22, 40))
+        feeding.log(EventKind.breast, start: t(22, 39))
+        feeding.setDecisionForTesting(serverDreamFeed(deadline: t(25)))
+        XCTAssertNil(feeding.homeDecision(now: t(22, 40)), "a breast feed is running")
+    }
+
     // MARK: The Dream feed window nudge
 
     func testTheDreamFeedNudgeGoesOnceAFeedCoversItOrTheSwitchIsOff() {

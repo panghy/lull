@@ -766,17 +766,31 @@ final class AppStore {
         noteAnswer(eventID: eventID, rev: rev, replanPending: replanPending, planLogRev: planLogRev, baby: baby)
     }
 
+    /// The server's card, unless its deadline passed. A dream-feed card goes with "Dream feed now" / "overdue": once the feed is logged
+    /// (here or elsewhere), skipped, past its window, the switch is off, the night is over, or a breast feed runs.
     func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
         guard let d, !planAwaited else { return nil }
         if let deadline = d.deadline, deadline <= now { return nil }
+        if Self.isDreamFeedDecision(d),
+           !dreamFeedOn || !home.isNight || feed != nil || !feedPredictions.contains(where: { $0.isDreamFeed && !$0.isPastWindow }) {
+            return nil
+        }
         return d
     }
 
+    /// The server's card about the dream feed: its prompt `<row>:dream_feed`, or a feed card (Feeding, not a wake or put-down card).
+    static func isDreamFeedDecision(_ d: DecisionDTO) -> Bool {
+        d.id.hasSuffix(":dream_feed") || DecisionBanner.topic(d) == .feed
+    }
+
     /// The one decision card on Home: the server's (unless 10 more hid it for 10 minutes), else Home's own at the ideal time
-    /// (`IdealTimeCards`). Never two.
+    /// (`IdealTimeCards`), or the dream feed's while it is due. Never two.
     func homeDecision(now: Date) -> DecisionDTO? {
         if let d = visibleDecision(decision, now: now), !snoozed(d.id, now: now) { return d }
-        return IdealTimeCards.card(rows: plan?.rows ?? [], openSleep: home.openSleep, events: events, now: now, baby: ref)
+        let h = home
+        let feeds = feed == nil ? feedPredictions : []
+        return IdealTimeCards.card(rows: plan?.rows ?? [], openSleep: h.openSleep, events: events, now: now, baby: ref,
+                                   feeds: feeds, isNight: h.isNight, overdueWake: OverdueWake.find(home: h, plan: plan, now: now) != nil)
     }
 
     /// A 10 more on this prompt (here or on another phone) in the last 10 minutes.
@@ -798,7 +812,11 @@ final class AppStore {
         localShift(for: e)
         reloadEvents()
         flushSoon()
-        if type == EventKind.breast || type == EventKind.bottle { completeDecision("feeding", at: e.start) }
+        if type == EventKind.breast || type == EventKind.bottle {
+            completeDecision("feeding", at: e.start)
+            // a feed logged anywhere (+, the ring's Log it, the Live Activity) answers the server's dream-feed card at once
+            if let d = decision, Self.isDreamFeedDecision(d) { markAnswered(d.id); decision = nil; saveExtra() }
+        }
         return e
     }
 
@@ -1598,7 +1616,13 @@ final class AppStore {
         case "waking_now":
             // Home's own wake card names no sleep: the server's prompts for the nap (its pushes) stay as they are
             if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: now) { follow = .awake(c); p.sleepId = local ? nil : s.id }
-        case "feeding" where feed == nil: follow = .feed
+        case "feeding" where feed == nil:
+            follow = .feed
+            // Home's dream feed card: the feed's decision goes on the server's prompt, as its push does (IdealTimeCards.answerContext)
+            if local, let d {
+                let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: nil)
+                p.decisionId = c.promptId; p.category = c.category
+            }
         default: break
         }
         if let follow { pendingDecision = p; return follow }
@@ -1611,6 +1635,9 @@ final class AppStore {
             let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: home.openSleep?.id)
             context["decisionId"] = c.promptId
             if let sid = c.sleepId { context["sleepId"] = sid }
+            if let cat = c.category { context["category"] = cat }
+            // the server's card for the same prompt is answered too
+            if !snooze, decision?.id == c.promptId { markAnswered(c.promptId); decision = nil }
         }
         applyDecision(choice: action.choice, context: context, question: pick.question, answer: pick.answer)
         if !snooze, let d, decision?.id == d.id { decision = nil }

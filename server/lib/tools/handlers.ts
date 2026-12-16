@@ -14,6 +14,7 @@ import type { Db } from "../db/client";
 import { event, profileFact } from "../db/schema";
 import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
 import { HttpError } from "../http";
+import { OVERDUE_WINDOW_MS } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
@@ -334,11 +335,25 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
   const choices = args.actions.map((action) => action.choice);
   if (new Set(choices).size !== choices.length) return fail("actions: each choice may appear once");
-  if (args.deadline && Date.parse(args.deadline) <= draft.context.now.getTime()) {
-    return fail("deadline: must be in the future");
-  }
   if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
     return fail(`rowId: the plan has no row "${args.rowId}"`);
+  }
+  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until
+  // max(latest, likely) + the overdue window (the app's `LiveActivityProjection.feedEnd`).
+  const dreamFeedRow =
+    args.point === "dream_feed"
+      ? draft.rows?.find((row) => row.id === args.rowId && row.kind === "dream_feed")
+      : undefined;
+  const deadline = dreamFeedRow
+    ? new Date(
+        Math.max(Date.parse(dreamFeedRow.latest), Date.parse(dreamFeedRow.likely)) +
+          OVERDUE_WINDOW_MS,
+      ).toISOString()
+    : args.deadline
+      ? iso(args.deadline)
+      : undefined;
+  if (deadline && Date.parse(deadline) <= draft.context.now.getTime()) {
+    return fail("deadline: must be in the future");
   }
   draft.decision = {
     // A decision about a gradient point shares its id with the push for that point.
@@ -351,7 +366,7 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
       label: decisionActionLabel(action.choice, draft.context.baby.pronoun),
       choice: action.choice,
     })),
-    ...(args.deadline ? { deadline: iso(args.deadline) } : {}),
+    ...(deadline ? { deadline } : {}),
     ...(args.rowId ? { rowId: args.rowId } : {}),
     ...(args.point ? { point: args.point } : {}),
     shownAt: draft.context.now.toISOString(),

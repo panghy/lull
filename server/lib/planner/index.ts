@@ -70,7 +70,13 @@ import {
   type TurnInput,
   type TurnResult,
 } from "./turn";
-import type { PlanRow, QuestionAnswer, ReplanReason, ReplanResult } from "./types";
+import type {
+  DecisionRecord,
+  PlanRow,
+  QuestionAnswer,
+  ReplanReason,
+  ReplanResult,
+} from "./types";
 import { updateJson } from "./update";
 
 export { onPlanSaved } from "./hooks";
@@ -858,6 +864,31 @@ async function prepareClaimed(
   return prepared;
 }
 
+const DECISION_CLEARING_TYPES = new Set([
+  "sleep",
+  "decision",
+  "day_start",
+  "feed_bottle",
+  "feed_breast",
+]);
+
+/**
+ * Whether logged events make the open decision card stale. A sleep card goes with a new sleep
+ * state, an answer, or starting the day. A dream-feed card is not about sleep: a night waking
+ * keeps it; a feed, an answer, or starting the day closes it.
+ */
+export function clearsOpenDecision(
+  open: DecisionRecord | null | undefined,
+  types: readonly string[],
+): boolean {
+  if (!open) return false;
+  const isDreamFeed = open.point === "dream_feed" || open.id.endsWith(":dream_feed");
+  const clearing = isDreamFeed
+    ? ["feed_bottle", "feed_breast", "decision", "day_start"]
+    : ["sleep", "decision", "day_start"];
+  return types.some((type) => clearing.includes(type));
+}
+
 export interface PlanAfterEventsOutcome {
   /** True when a deleted event aborted an in-flight event turn and skipped its own re-plan. */
   cancelledInFlight: boolean;
@@ -956,16 +987,14 @@ export async function planAfterEvents(
   );
   if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel, cancelledPairs };
 
-  // A new sleep state, an answer, or starting the day makes the open decision card stale.
-  if (
-    effective.some(
-      (change) =>
-        change.event.type === "sleep" ||
-        change.event.type === "decision" ||
-        change.event.type === "day_start",
-    )
-  ) {
-    if ((await readState(db, babyId))?.decision) {
+  if (effective.some((change) => DECISION_CLEARING_TYPES.has(change.event.type))) {
+    const open = ((await readState(db, babyId))?.decision ?? null) as DecisionRecord | null;
+    if (
+      clearsOpenDecision(
+        open,
+        effective.map((change) => change.event.type),
+      )
+    ) {
       await saveStatus(db, babyId, { decision: null });
     }
   }
