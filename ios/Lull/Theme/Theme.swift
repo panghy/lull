@@ -220,6 +220,10 @@ enum ButtonGlass {
     /// A picked chip or segment: this share of a main button's tint, and an accent stroke this wide.
     static let selectedShare = 0.8
     static let selectedStroke: CGFloat = 1.75
+    /// A disabled button: no glass (Liquid Glass is drawn in its own layer, so an opacity around it does not dim it), a faint flat shape
+    /// (white 3%, a 6% rim of 0.6 pt) and the label at 32%.
+    static let disabledLabelOpacity = 0.32, disabledFill = 0.03, disabledStroke = 0.06
+    static let disabledStrokeWidth: CGFloat = 0.6
     static func tintOpacity(for c: Color) -> Double { luminance(c) > 0.55 ? brightTint : tint }
     /// WCAG relative luminance of a colour.
     static func luminance(_ c: Color) -> Double {
@@ -250,9 +254,33 @@ extension View {
     /// make them, as an opaque background did: a stir chip shrank to its text).
     /// A picked option also gets a 1.75 pt accent stroke: a cue that is not colour alone (WCAG 1.4.11), clear at night and with Reduce
     /// Transparency.
-    func glassButton<S: Shape>(_ role: GlassRole, in shape: S) -> some View {
-        contentShape(.interaction, shape).contentShape(.accessibility, shape).glassEffect(role.glass, in: shape)
-            .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+    /// Off (`enabled` false, or the environment's `isEnabled` when it is nil: a `.disabled` around the button) it has no glass, only the
+    /// faint flat shape of `ButtonGlass`, and the whole label at 32%.
+    func glassButton<S: InsettableShape>(_ role: GlassRole, in shape: S, enabled: Bool? = nil) -> some View {
+        modifier(GlassButtonModifier(role: role, shape: shape, enabled: enabled))
+    }
+    /// The disabled look on its own (a control drawing its own glass, as Send).
+    func disabledGlass<S: InsettableShape>(in shape: S) -> some View {
+        opacity(ButtonGlass.disabledLabelOpacity)
+            .background(shape.fill(.white.opacity(ButtonGlass.disabledFill)))
+            // the rim inside the shape: the button keeps its size (a centred stroke made Send 0.6 pt taller)
+            .overlay(shape.strokeBorder(.white.opacity(ButtonGlass.disabledStroke), lineWidth: ButtonGlass.disabledStrokeWidth))
+    }
+}
+
+struct GlassButtonModifier<S: InsettableShape>: ViewModifier {
+    let role: GlassRole
+    let shape: S
+    let enabled: Bool?
+    @Environment(\.isEnabled) private var envEnabled
+    func body(content: Content) -> some View {
+        let base = content.contentShape(.interaction, shape).contentShape(.accessibility, shape)
+        if enabled ?? envEnabled {
+            base.glassEffect(role.glass, in: shape)
+                .overlay { if case .selected(let c) = role { shape.stroke(c, lineWidth: ButtonGlass.selectedStroke) } }
+        } else {
+            base.disabledGlass(in: shape)
+        }
     }
 }
 
@@ -295,7 +323,7 @@ struct GlassActionButton: View {
         label.buttonStyle(.plain).foregroundStyle(Theme.text).contentShape(shape)
             .glassButton(action.isProminent(in: phase) ? .prominent(action.tint) : .plain, in: shape)
         .hoverEffect(.lift)
-        .disabled(locked).opacity(locked ? 0.5 : 1)
+        .disabled(locked)   // off: no glass and a faint label (glassButton), not an opacity the glass ignores
         .accessibilityIdentifier(id)
     }
 }

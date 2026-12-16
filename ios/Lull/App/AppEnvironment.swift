@@ -62,6 +62,8 @@ final class AppEnvironment {
             // LULL_MISSING_ROUTES=settings,onboarding,plan,chat: the proposed routes answer 404, like the server today.
             // LULL_SLOW_PULL=<seconds>: every pull takes that long (the planning light shows while it runs).
             if let d = Double(env["LULL_SLOW_PULL"] ?? "") { mock.onSnapshot = { try? await Task.sleep(for: .seconds(d)) } }
+            // LULL_SLOW_WRITE=<seconds>: every write takes that long (its plan too: the sleep buttons stay locked meanwhile, up to 15 s).
+            if let d = Double(env["LULL_SLOW_WRITE"] ?? "") { mock.onPut = { try? await Task.sleep(for: .seconds(d)) } }
             mock.decisionIsPutDown = env["LULL_DECISION"] == "putdown"
             mock.missingRoutes = Set((env["LULL_MISSING_ROUTES"] ?? "").split(separator: ",").map(String.init))
             // LULL_PLAN_NOTE=text: the plan is flagged with that note (the planner's `plan.status == "flagged"`).

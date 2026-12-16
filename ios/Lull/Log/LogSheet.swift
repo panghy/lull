@@ -139,7 +139,7 @@ struct BigAction: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) { Text(title) }
-            .buttonStyle(BigButtonStyle(tint: tint, filled: filled)).disabled(!enabled).opacity(enabled ? 1 : 0.5).accessibilityIdentifier(id)
+            .buttonStyle(BigButtonStyle(tint: tint, filled: filled)).disabled(!enabled).accessibilityIdentifier(id)
     }
 }
 
