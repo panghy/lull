@@ -122,6 +122,7 @@ export async function compactIfNeeded(
       {
         model,
         reasoning,
+        ...(billingMode === "managed" ? { provider: { data_collection: "deny" } } : {}),
         messages: applyCacheBreakpoints(
           [
             { role: "system", content: COMPACT_PROMPT },

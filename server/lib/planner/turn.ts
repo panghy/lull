@@ -174,7 +174,7 @@ function problemToFix(
   }
   switch (failure.kind) {
     case "no_credit":
-      return "Your OpenRouter key is out of credit. Add credit at openrouter.ai.";
+      return "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.";
     case "invalid_key":
       return "OpenRouter no longer accepts your key. Enter a new key in Settings.";
     case "rejected":
@@ -399,6 +399,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       const setting = reasoningSetting(reasoning, cached?.reasoningMandatory === true);
       return setting ? { reasoning: setting } : {};
     })(),
+    ...(billingMode === "managed" ? { provider: { data_collection: "deny" } } : {}),
   };
 
   const stored =

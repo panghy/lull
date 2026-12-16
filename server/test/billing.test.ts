@@ -765,6 +765,7 @@ describe("billing API (/api/billing/sync, /api/billing/status, /api/webhooks/app
     const owner = await ctx.signIn("apple-sub-ocsp");
     ctx.useDeps({
       storeKit: {
+        productionEnabled: true,
         async verifyTransaction() {
           throw new StoreKitVerificationError(
             "OCSP responder unavailable",

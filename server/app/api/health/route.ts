@@ -24,8 +24,18 @@ type DbStatus = "ok" | "outdated" | "unconfigured" | "error";
  */
 type PushStatus = "ok" | "unconfigured";
 
+/**
+ * - `ok`: the Production StoreKit 2 / ASSN v2 verifier is active (with Sandbox fallback).
+ * - `sandbox_only`: no Production verifier is active; Production receipts and notifications fail closed.
+ */
+type BillingStatus = "ok" | "sandbox_only";
+
 function pushStatus(): PushStatus {
   return nudgeServices(getDeps()) ? "ok" : "unconfigured";
+}
+
+function billingStatus(): BillingStatus {
+  return getDeps().storeKit.productionEnabled ? "ok" : "sandbox_only";
 }
 
 /** How many migrations this build of the server expects (drizzle/meta/_journal.json). */
@@ -48,14 +58,17 @@ async function dbStatus(): Promise<DbStatus> {
 }
 
 export async function GET(): Promise<Response> {
+  const db = await dbStatus();
+  const ok = db !== "error" && db !== "outdated";
   return Response.json(
     {
-      ok: true,
+      ok,
       service: "lull-server",
       commit: process.env.VERCEL_GIT_COMMIT_SHA || null,
-      db: await dbStatus(),
+      db,
       push: pushStatus(),
+      billing: billingStatus(),
     },
-    { headers: { "cache-control": "no-store" } },
+    { status: ok ? 200 : 503, headers: { "cache-control": "no-store" } },
   );
 }

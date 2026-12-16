@@ -434,7 +434,11 @@ describe("S6: a key problem is not an outage", () => {
   }
 
   it.each([
-    [402, "credit", "Your OpenRouter key is out of credit"],
+    [
+      402,
+      "credit",
+      "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.",
+    ],
     [401, "key", "OpenRouter no longer accepts your key"],
     [404, "model", "OpenRouter refused the request for the model anthropic/claude-sonnet-5.5"],
   ])("says what is wrong when OpenRouter answers %i (%s)", async (status, _what, line) => {
@@ -451,6 +455,10 @@ describe("S6: a key problem is not an outage", () => {
     expect(pushed.body.update.statusLine).toContain(line);
     expect(pushed.body.update.statusLine).not.toContain("could not be reached");
     expect(said.body.messages.map((m: any) => m.text)).toEqual([expect.stringContaining(line)]);
+    if (status === 402) {
+      expect(pushed.body.update.statusLine.toLowerCase()).not.toContain("openrouter.ai");
+      expect(said.body.messages[0].text.toLowerCase()).not.toContain("openrouter.ai");
+    }
   });
 
   it("still says the model could not be reached for a real outage", async () => {

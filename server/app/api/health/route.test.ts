@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createAppleStoreKitVerifier } from "@/lib/billing/apple-verifier";
 import type { Db } from "@/lib/db/client";
 import { setDepsForTests, type Deps } from "@/lib/deps";
 import { createTestDb, MIGRATIONS_FOLDER } from "@/test/harness";
@@ -45,21 +46,25 @@ describe("GET /api/health", () => {
   });
 
   describe("database", () => {
-    it("says unconfigured when there is no DATABASE_URL", async () => {
+    it("says unconfigured with HTTP 200 when there is no DATABASE_URL", async () => {
       vi.stubEnv("DATABASE_URL", "");
 
-      expect(await (await GET()).json()).toMatchObject({ ok: true, db: "unconfigured" });
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, db: "unconfigured", billing: "ok" });
     });
 
-    it("says ok when the database answers and has the schema", async () => {
+    it("says ok with HTTP 200 when the database answers and has the schema", async () => {
       const testDb = await createTestDb();
       useDb(testDb.db);
 
-      expect(await (await GET()).json()).toMatchObject({ ok: true, db: "ok" });
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, db: "ok", billing: "ok" });
       await testDb.close();
     }, 60_000);
 
-    it("says outdated when the database is missing a migration the code needs", async () => {
+    it("returns HTTP 503 and ok: false when the database is missing a migration the code needs", async () => {
       // Every migration but the last, as after a deploy whose migration step was skipped.
       const behind = path.join(mkdtempSync(path.join(tmpdir(), "lull-migrations-")), "drizzle");
       cpSync(MIGRATIONS_FOLDER, behind, { recursive: true });
@@ -73,13 +78,13 @@ describe("GET /api/health", () => {
 
       const res = await GET();
 
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ ok: true, db: "outdated" });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ ok: false, db: "outdated" });
       await testDb.close();
       rmSync(path.dirname(behind), { recursive: true, force: true });
     }, 60_000);
 
-    it("says error when the database was never migrated", async () => {
+    it("returns HTTP 503 and ok: false when the database was never migrated", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const empty = path.join(mkdtempSync(path.join(tmpdir(), "lull-migrations-")), "drizzle");
       mkdirSync(path.join(empty, "meta"), { recursive: true });
@@ -90,19 +95,22 @@ describe("GET /api/health", () => {
       const testDb = await createTestDb(empty);
       useDb(testDb.db);
 
-      expect(await (await GET()).json()).toMatchObject({ ok: true, db: "error" });
+      const res = await GET();
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ ok: false, db: "error" });
       await testDb.close();
       rmSync(path.dirname(empty), { recursive: true, force: true });
     }, 60_000);
 
-    it("says error, and stays up, when the database fails", async () => {
+    it("returns HTTP 503 and ok: false when the database fails", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       useDb({ execute: () => Promise.reject(new Error("connection refused")) } as unknown as Db);
 
       const res = await GET();
 
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ ok: true, db: "error" });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ ok: false, db: "error" });
     });
   });
 
@@ -126,5 +134,41 @@ describe("GET /api/health", () => {
         expect(await (await GET()).json()).toMatchObject({ ok: true, push: "unconfigured" });
       },
     );
+  });
+
+  describe("billing", () => {
+    const db = { execute: () => Promise.resolve({ rows: [{ applied: 99 }] }) } as unknown as Db;
+
+    it("reports ok when Production StoreKit verification is active (including with AASA APPLE_APP_ID set)", async () => {
+      vi.stubEnv("APPLE_APP_STORE_ID", "");
+      vi.stubEnv("APPLE_APP_ID", "6947A73B2N.baby.lull.app");
+      useDb(db);
+
+      const res = await GET();
+      const body = (await res.json()) as Record<string, unknown>;
+
+      expect(res.status).toBe(200);
+      expect(body).toMatchObject({ ok: true, db: "ok", billing: "ok" });
+      expect(Object.keys(body).sort()).toEqual([
+        "billing",
+        "commit",
+        "db",
+        "ok",
+        "push",
+        "service",
+      ]);
+    });
+
+    it("reports sandbox_only when the StoreKit verifier has no Production verifier", async () => {
+      setDepsForTests({
+        db,
+        now: () => new Date(),
+        storeKit: createAppleStoreKitVerifier({ enableOnlineChecks: false }),
+      } as Deps);
+
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, db: "ok", billing: "sandbox_only" });
+    });
   });
 });
