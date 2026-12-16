@@ -569,9 +569,8 @@ final class LullUITests: XCTestCase {
     @MainActor func testYourNameIsSavedInSettings() {
         let app = launch()
         tap(app, "tab.settings")
-        let field = app.textFields["yourName"]
-        if !field.waitForExistence(timeout: 5) { app.swipeUp() }
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        // Account is near the end of Settings (under Subscription since #197, and Notifications' Live Activities since #220): scroll to it
+        let field = settingsRow(app, "yourName")
         // the family's name for this phone (the mock's "Clement"), replaced
         let deadline = Date().addingTimeInterval(5)
         while (field.value as? String) != "Clement" && Date() < deadline { usleep(200_000) }
