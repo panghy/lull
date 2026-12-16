@@ -121,10 +121,11 @@ struct ActionCard<Content: View>: View {
             if let actionTitle {
                 Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
                     .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled)
-                    .padding(.top, ActionCardLayout.contentToActionSpacing - ActionCardLayout.headerToContentSpacing)
                     .accessibilityLabel(actionLabel ?? actionTitle)
                     .accessibilityIdentifier(actionID)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }
+                    // measured before the gap padding: the button's own height
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { if abs($0 - actionHeight) >= 1 { actionHeight = $0 } }
+                    .padding(.top, ActionCardLayout.contentToActionSpacing - ActionCardLayout.headerToContentSpacing)
             }
         }
         .padding(.horizontal, ActionCardLayout.horizontalPadding)
