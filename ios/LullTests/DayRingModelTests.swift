@@ -258,4 +258,21 @@ import XCTest
         }
         XCTAssertNotEqual(RingPalette.night.coral, RingPalette.day.coral, "muted at night")
     }
+
+    /// The overrun is kept on the ring: an overdue time at or after the ring's end draws nothing (never a coral dot on the end anchor),
+    /// and one that runs past the end stops there.
+    func testTheOverrunIsClampedToTheRing() throws {
+        func night(canWake: Date, should: Date, must: Date) -> PlanDTO {
+            PlanDTO(rows: [PlanRow(id: "nb", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                                   gradient: Gradient(canWakeFrom: canWake, shouldWakeBy: should, mustWakeBy: must), sleepEventId: "ns")],
+                    dayStart: t(7, 5), createdAt: t(19))
+        }
+        let ev = [sleep("ns", t(19, 10), nil)]
+        let atEnd = ring(now: t(31, 20), events: ev, plan: night(canWake: t(30, 30), should: t(30, 50), must: t(31)))
+        XCTAssertTrue(atEnd.isNight); XCTAssertEqual(atEnd.end, t(31))
+        XCTAssertNil(atEnd.overrun, "must wake 7:00, the ring ends 7:00: nothing to draw")
+        let across = ring(now: t(31, 10), events: ev, plan: night(canWake: t(30, 15), should: t(30, 30), must: t(30, 45)))
+        XCTAssertEqual(across.end, t(31))
+        XCTAssertEqual(across.overrun, t(30, 45)...t(31), "from must wake 6:45 to the ring's end, not to now")
+    }
 }

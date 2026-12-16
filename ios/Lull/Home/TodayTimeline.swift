@@ -82,7 +82,7 @@ enum TodayTimeline {
             let name = f.name
             let amount = f.method != .breast ? f.amountMl : nil
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
-            let spokenWhen = f.isDueNow ? "now" : "around " + clock(f.likely)
+            let spokenWhen = f.isOverdue ? "overdue, was due " + clock(f.likely) : f.isDueNow ? "now" : "around " + clock(f.likely)
             // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 pm"
             let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\($0) ml · " } ?? "") + "was due " + clock(f.likely)
                                                                       : when + (amount.map { " for ~\($0) ml" } ?? "")

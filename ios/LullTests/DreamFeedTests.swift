@@ -223,6 +223,14 @@ import SwiftData
         XCTAssertEqual(row.detail, "~120 ml · was due 10:30 pm")
     }
 
+    /// A Skip on its nudge clears it at once, inside its window too (as the Live Activity does), not only past its latest time.
+    func testASkipInsideItsWindowClearsTheDreamFeedAtOnce() {
+        let skip = EventDTO(type: EventKind.decision, start: t(22, 10), payload: FeedPrediction.skipDecision(rowID: "df"))
+        XCTAssertTrue(list(night(), now: t(22, 15)).contains { $0.id == "df" })
+        XCTAssertFalse(list(night() + [skip], now: t(22, 15)).contains { $0.id == "df" }, "skipped inside its window: gone")
+        XCTAssertFalse(list(night() + [skip], now: t(22, 50)).contains { $0.id == "df" }, "and not back once due")
+    }
+
     /// 15 minutes past its time it is overdue, in the same words everywhere: "Dream feed overdue".
     func testAnOverdueDreamFeedSaysDreamFeedOverdueEverywhere() throws {
         let ev = night(), fs = list(ev, now: t(22, 44))

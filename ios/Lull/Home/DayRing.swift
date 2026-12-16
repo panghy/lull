@@ -164,9 +164,12 @@ struct DayRingModel: Equatable {
         func anchor(_ kind: Anchor.Kind, _ t: Date, estimate: Bool) -> Anchor {
             Anchor(kind: kind, time: t, isEstimate: estimate, text: (estimate ? "~" : "") + Fmt.clockAmPm(t, calendar: calendar).uppercased())
         }
-        var overrun: ClosedRange<Date>?
-        if let o = overdue, o.pastDownBy, o.overdueAt < now { overrun = o.overdueAt...now }
-        else if let w = OverdueWake.find(home: h, plan: plan, now: now), w.mustWakeBy < now { overrun = w.mustWakeBy...now }
+        // kept on the ring: an overdue time at or past its end draws nothing
+        let overdueFrom = overdue.flatMap { $0.pastDownBy ? $0.overdueAt : nil } ?? OverdueWake.find(home: h, plan: plan, now: now)?.mustWakeBy
+        let overrun = overdueFrom.flatMap { from -> ClosedRange<Date>? in
+            let lo = max(from, g.start), hi = min(now, g.end)
+            return lo < hi ? lo...hi : nil
+        }
         let startAnchor = anchor(g.isNight ? .sunset : .sun, g.start, estimate: g.startIsGuess)
         let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,

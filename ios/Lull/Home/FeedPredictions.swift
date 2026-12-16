@@ -69,8 +69,8 @@ struct FeedPrediction: Equatable, Identifiable {
     ///   unless a feed the plan did not see started from an hour before its window: it was fed, early, late or as the next one.
     /// - A due feed is overdue 15 minutes past its likely time; 2 hours past its latest time it is past its window (`isPastWindow`,
     ///   listed only), as on the Live Activity.
-    /// - A dream feed is due from its likely time. Past its latest time it stays until a feed is logged, unless it was skipped (a Skip on
-    ///   its nudge), the switch is off, or the night is over (awake again after it).
+    /// - A dream feed is due from its likely time. A Skip on its nudge clears it at once; past its latest time it stays until a feed is
+    ///   logged, unless the switch is off or the night is over (awake again after it).
     /// - `dreamFeedOn`: the baby's Dream feed switch is on. Off, the plan's dream feed rows show nowhere (the plan made before the switch
     ///   changed keeps its row until the next re-plan).
     /// - `logged`: predictions this phone pressed Log it on (`loggedKey`), with the event logged: that row is covered while the event exists.
@@ -98,11 +98,10 @@ struct FeedPrediction: Equatable, Identifiable {
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
             let pastWindow = now >= LiveActivityProjection.feedEnd(r)
-            if dream, now > r.latest {
-                // kept until a feed is logged, unless skipped from its nudge or the night is over (he woke for the day after it)
-                if skipped(r, events: events) { continue }
-                if home.phase == .awake, !home.isNight, home.since > r.likely { continue }
-            }
+            // a Skip on its nudge clears it at once (as on the Live Activity); past its latest time it is kept until a feed is logged,
+            // unless the night is over (he woke for the day after it)
+            if dream, skipped(r, events: events) { continue }
+            if dream, now > r.latest, home.phase == .awake, !home.isNight, home.since > r.likely { continue }
             let overdue = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
             // fed since an hour before its window (a feed the plan did not see): superseded, never "Feed now" right after a feed
             if overdue, allFeeds.contains(where: { $0.start >= r.earliest.addingTimeInterval(-earlyLead) }) { continue }
