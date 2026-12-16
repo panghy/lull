@@ -41,6 +41,12 @@ without an Xcode GUI login. Credentials resolve in this order:
 
 Inline keys are written to a `0600` temp `.p8` that is deleted when the build ends, even on failure. `asc_api_key` (metadata/TestFlight upload) uses the same resolution.
 
+Release builds also handle three Mac Studio / Xcode 26 sharp edges automatically:
+
+- **System `rsync` shim:** When Homebrew `rsync` precedes `/usr/bin/rsync` on `PATH`, `build_app` temporarily prepends a single-binary `rsync -> /usr/bin/rsync` shim so `xcodebuild -exportArchive` succeeds without affecting other tools, then restores `PATH` and removes the temp shim dir.
+- **Masked `gym` signing output:** `-authenticationKeyPath`, `-authenticationKeyID`, and `-authenticationKeyIssuerID` are redacted to `[REDACTED]` in Fastlane's `Summary for gym` table and command logs while `xcodebuild` still receives the real flags.
+- **Harmless `altool` resume warning:** If `altool` confirms `UPLOAD SUCCEEDED` and only logs `CDUploaderStateInfoResumeFilePath`, `beta` and `release` recover cleanly (completing TestFlight wait/changelog/group distribution or App Store submission) while still failing closed on any other error. `Fastfile` also sets `skip_docs` so local runs do not overwrite this `README.md`.
+
 ### Optional Environment Variables
 
 | Variable | Purpose |
@@ -49,7 +55,9 @@ Inline keys are written to a `0600` temp `.p8` that is deleted when the build en
 | `APP_REVIEW_NOTES_BYOK_KEY` | Optional capped OpenRouter test key appended to App Review notes at upload time (never committed). |
 | `APP_REVIEW_FIRST_NAME` / `LAST_NAME` / `EMAIL` | Override defaults from `metadata/review_information/`. |
 | `TESTFLIGHT_GROUPS` | Comma-separated TestFlight groups for `beta` (default: `Family`). |
-| `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta`. |
+| `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta` (required by `pilot` for non-interactive external submissions). |
+| `TESTFLIGHT_DISTRIBUTE_EXTERNAL` | Override external TestFlight distribution for `beta` (defaults to `true` when `wait_processing` is `true` and `groups` is non-empty, such as `Family`; set `false` for internal-only uploads). |
+| `TESTFLIGHT_SUBMIT_BETA_REVIEW` | Override TestFlight Beta App Review submission for `beta` (defaults to `distribute_external`). |
 | `FASTLANE_TEST_DESTINATION` | Simulator destination for unit tests (default: `platform=iOS Simulator,name=iPhone 17 Pro`). |
 | `FASTLANE_SCREENSHOT_DEVICES` | Comma-separated presets (`iphone_69`, `iphone_65`, `iphone_63`, `ipad_13_landscape`, `ipad_13`) or simulator names for `screenshots` (default: `iphone_69,iphone_63,ipad_13_landscape`). |
 | `FASTLANE_SCREENSHOT_LOCALE` | Target locale folder under `fastlane/screenshots/` (default: `en-US`). |
@@ -71,10 +79,11 @@ bundle exec fastlane ios metadata_pull
 # Optional: also pull screenshots
 bundle exec fastlane ios metadata_pull screenshots:true
 
-# Build Release IPA (runs xcodegen, LullTests, and pre-upload IPA verification) and upload to TestFlight
-bundle exec fastlane ios beta
+# Build Release IPA (runs xcodegen, LullTests, and pre-upload IPA verification), upload to TestFlight, and submit for external Family group review
+bundle exec fastlane ios beta changelog:"Sandbox billing test"
 # Optional flags:
 # bundle exec fastlane ios beta changelog:"Sandbox billing test" groups:"Family"
+# bundle exec fastlane ios beta distribute_external:false
 # bundle exec fastlane ios beta skip_tests:true wait_processing:false
 
 # Build Release IPA + upload binary, metadata, and screenshots to App Store Connect
