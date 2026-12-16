@@ -233,4 +233,46 @@ import XCTest
         XCTAssertEqual(target.label, "Planned nap about 2:00 PM")
         XCTAssertEqual(try XCTUnwrap(target.arc).lowerBound, m.degrees(at: t(14, 10)), accuracy: 1e-9)
     }
+
+    // MARK: Overdue: the coral overrun arc
+
+    /// A put-down past its down-by: a coral arc from the down-by to now, and the put-down window stays on the ring (not the next sleep's).
+    func testAnOverdueNapDrawsACoralOverrunAndKeepsItsWindow() {
+        XCTAssertNil(ring(now: t(15, 0), events: events(open: false)).overrun, "Nap now: due, not overdue")
+        let m = ring(now: t(15, 30), events: events(open: false))
+        XCTAssertEqual(m.overrun, t(15, 10)...t(15, 30))
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .putDown, opens: t(14, 35), turns: t(14, 55), closes: t(15, 10))], "its window, kept")
+        XCTAssertNil(ring(now: t(17, 10), events: events(open: false)).overrun, "2 hours past its down-by: gone")
+    }
+
+    /// Asleep past the must-wake: a coral arc from it to now.
+    func testASleepPastMustWakeDrawsACoralOverrun() {
+        XCTAssertNil(ring(now: t(12, 50), events: events(open: true)).overrun)
+        XCTAssertEqual(ring(now: t(13, 30), events: events(open: true)).overrun, t(13, 10)...t(13, 30))
+    }
+
+    /// Each palette has its own coral, never the sand of due or the mint of a feed.
+    func testEachPaletteHasItsCoral() {
+        for p in [RingPalette.day, .night, .light] {
+            XCTAssertNotEqual(p.coral, p.sand); XCTAssertNotEqual(p.coral, p.mint)
+        }
+        XCTAssertNotEqual(RingPalette.night.coral, RingPalette.day.coral, "muted at night")
+    }
+
+    /// The overrun is kept on the ring: an overdue time at or after the ring's end draws nothing (never a coral dot on the end anchor),
+    /// and one that runs past the end stops there.
+    func testTheOverrunIsClampedToTheRing() throws {
+        func night(canWake: Date, should: Date, must: Date) -> PlanDTO {
+            PlanDTO(rows: [PlanRow(id: "nb", kind: PlanKind.bedtime, earliest: t(19, 10), likely: t(19, 10), latest: t(19, 30),
+                                   gradient: Gradient(canWakeFrom: canWake, shouldWakeBy: should, mustWakeBy: must), sleepEventId: "ns")],
+                    dayStart: t(7, 5), createdAt: t(19))
+        }
+        let ev = [sleep("ns", t(19, 10), nil)]
+        let atEnd = ring(now: t(31, 20), events: ev, plan: night(canWake: t(30, 30), should: t(30, 50), must: t(31)))
+        XCTAssertTrue(atEnd.isNight); XCTAssertEqual(atEnd.end, t(31))
+        XCTAssertNil(atEnd.overrun, "must wake 7:00, the ring ends 7:00: nothing to draw")
+        let across = ring(now: t(31, 10), events: ev, plan: night(canWake: t(30, 15), should: t(30, 30), must: t(30, 45)))
+        XCTAssertEqual(across.end, t(31))
+        XCTAssertEqual(across.overrun, t(30, 45)...t(31), "from must wake 6:45 to the ring's end, not to now")
+    }
 }

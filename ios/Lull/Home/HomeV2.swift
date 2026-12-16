@@ -83,10 +83,12 @@ struct ZoneBarModel: Equatable {
     /// Where a tick's left edge goes: centred on its place, but never past the bar's ends.
     static func tickX(slot: Double, width: Double, tickWidth: Double) -> Double { min(max(width * slot - tickWidth / 2, 0), width - tickWidth) }
 
+    func isPastLimit(now: Date) -> Bool { end <= now }
+
     func timeLeft(now: Date) -> String {
         if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }
         let left = end.timeIntervalSince(now)
-        if left <= 0 { return "past the limit" }
+        if isPastLimit(now: now) { return "past the limit" }
         return HomeModel.durationText(left) + " left"
     }
 }
@@ -207,8 +209,9 @@ struct HomeScroll: Equatable {
 /// "Dream feed in" 20 min), with the window in the chip under it; otherwise, or once the event is overdue, the elapsed time as before
 /// ("Awake for", "Asleep for"; stirring is asleep). Whole minutes, rounded up, so it never says 0 before the time.
 /// A planned nap (or bedtime) whose ideal put-down time passed with no sleep since its cue: it stays on Home until it is over. "Nap now"
-/// until its down-by time, then "Nap overdue"; gone at the nap's planned end (`DayRingGeometry.plannedNapSpan`; bedtime: its down-by),
-/// once it was had (the server's put-down guard: `had`), or while asleep.
+/// until its down-by time (else 15 minutes past the ideal time), then "Nap overdue"; gone 2 hours past its down-by (else its ideal time),
+/// for a nap never before its planned end (`LiveActivityProjection.putDownEnd`, as the Live Activity), once it was had (the server's
+/// put-down guard: `had`), or while asleep.
 struct OverdueSleep: Equatable {
     var row: PlanRow
     var ideal: Date
@@ -216,6 +219,8 @@ struct OverdueSleep: Equatable {
     var downBy: Date?
     var end: Date
     var pastDownBy: Bool
+    /// When it turns overdue: the down-by, else 15 minutes past the ideal time.
+    var overdueAt: Date { downBy ?? ideal.addingTimeInterval(LiveActivityProjection.overdueAfter) }
     var isBedtime: Bool { row.kind == PlanKind.bedtime }
     var label: String { (isBedtime ? "Bedtime" : "Nap") + (pastDownBy ? " overdue" : " now") }
     /// "was due 2:55 pm · down by 3:10 pm".
@@ -223,20 +228,21 @@ struct OverdueSleep: Equatable {
         "was due \(Fmt.clockAmPm(ideal, calendar: calendar))" + (downBy.map { " · down by \(Fmt.clockAmPm($0, calendar: calendar))" } ?? "")
     }
 
-    /// The latest overdue planned sleep, if any.
+    /// The latest planned sleep whose time has come, when it is still due or overdue.
     static func find(home h: HomeModel, plan: PlanDTO?, now: Date) -> OverdueSleep? {
         guard h.phase == .awake, h.sinceKnown else { return nil }
         let rows = plan?.rows ?? []
-        let all = rows.filter(\.isSleep).compactMap { r -> OverdueSleep? in
-            let g = r.gradient, ideal = g?.idealDown ?? r.likely
-            guard ideal <= now else { return nil }
-            let downBy = g?.mustDownBy ?? r.latest
-            if h.pastSleeps.contains(where: { had($0, row: r, rows: rows, downBy: downBy) }) { return nil }
-            let end = r.kind == PlanKind.nap ? DayRingGeometry.plannedNapSpan(r).end : downBy
-            guard now < end else { return nil }
-            return OverdueSleep(row: r, ideal: ideal, downBy: g?.mustDownBy, end: end, pastDownBy: now >= downBy)
-        }
-        return all.max { $0.ideal < $1.ideal }
+        // only the latest sleep whose time has come: a later one supersedes it, had or not
+        guard let r = rows.filter({ $0.isSleep && ($0.gradient?.idealDown ?? $0.likely) <= now })
+            .max(by: { ($0.gradient?.idealDown ?? $0.likely) < ($1.gradient?.idealDown ?? $1.likely) }) else { return nil }
+        let g = r.gradient, ideal = g?.idealDown ?? r.likely
+        let downBy = g?.mustDownBy ?? r.latest
+        if h.pastSleeps.contains(where: { had($0, row: r, rows: rows, downBy: downBy) }) { return nil }
+        let end = LiveActivityProjection.putDownEnd(r)
+        guard now < end else { return nil }
+        var over = OverdueSleep(row: r, ideal: ideal, downBy: g?.mustDownBy, end: end, pastDownBy: false)
+        over.pastDownBy = now >= over.overdueAt
+        return over
     }
 
     /// The server's put-down guard (`sleepSatisfiesPutDown`, #188), so the app and the alert agree: the sleep is this row's (the row the
@@ -254,7 +260,23 @@ struct OverdueSleep: Equatable {
     static let realSleep: TimeInterval = 20 * 60
 }
 
+/// Asleep past the must-wake time (a daytime nap, or the night's morning): "Must wake", counting up from it, for 2 hours
+/// (`LiveActivityProjection.morningOverrun`) or until awake.
+struct OverdueWake: Equatable {
+    var mustWakeBy: Date
+    var end: Date
+
+    static func find(home h: HomeModel, plan: PlanDTO?, now: Date) -> OverdueWake? {
+        guard h.phase == .asleep, let must = RingCentre.wakeGradient(home: h, plan: plan)?.mustWakeBy, now >= must,
+              h.since < must else { return nil }
+        let end = must.addingTimeInterval(LiveActivityProjection.morningOverrun)
+        return now < end ? OverdueWake(mustWakeBy: must, end: end) : nil
+    }
+}
+
 struct RingCentre: Equatable {
+    /// How the centre reads: the plain elapsed time, a lavender countdown, a sand "now", or a coral stopwatch of how late.
+    enum Tone: Equatable { case normal, countdown, due, overdue }
     var label: String
     /// Nil when nothing says when the day began (no plan, nothing logged).
     var seconds: TimeInterval?
@@ -270,6 +292,10 @@ struct RingCentre: Equatable {
     var showsElapsedWord = false
     /// "Nap overdue": no chip (the down-by passed; not the next sleep's chip either).
     var hidesChip = false
+    /// Overdue: `seconds` is how late, and the chip says when it was due and the elapsed time ("was due 2:55 · awake 2h 45m").
+    var isOverdue = false
+
+    var tone: Tone { isOverdue ? .overdue : isDue ? .due : isCountdown ? .countdown : .normal }
 
     static let countdownWindow: TimeInterval = 60 * 60
 
@@ -283,6 +309,9 @@ struct RingCentre: Equatable {
     /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min": what VoiceOver reads.
     var spoken: String {
         guard let seconds else { return label }
+        if isOverdue {
+            return HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late") + (chipSpoken.map { ", \($0)" } ?? "")
+        }
         if isDue, let e = elapsedLabel { return "\(label). \(e) \(HomeModel.durationText(seconds))" }
         let base = "\(label) \(HomeModel.durationText(seconds))"
         guard isCountdown else { return base }
@@ -293,6 +322,25 @@ struct RingCentre: Equatable {
          showsElapsedWord: Bool = false, hidesChip: Bool = false) {
         self.label = label; self.seconds = seconds; self.isCountdown = isCountdown; self.chip = chip; self.chipSpoken = chipSpoken
         self.isDue = isDue; self.elapsedLabel = elapsedLabel; self.showsElapsedWord = showsElapsedWord; self.hidesChip = hidesChip
+    }
+
+    /// The coral stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
+    static func overdue(_ label: String, since due: Date, home h: HomeModel, now: Date, calendar: Calendar) -> RingCentre {
+        let late = floor(max(0, now.timeIntervalSince(due)) / 60) * 60
+        let at = Fmt.clock(due, calendar: calendar)
+        let elapsed = h.centerSeconds(now: now)
+        let word = h.phase == .asleep ? "asleep" : "awake"
+        let chip = "was due \(at)" + (elapsed.map { " · \(word) \(HomeModel.durationCompact($0))" } ?? "")
+        let spoken = "was due \(at)" + (elapsed.map { ", \(word) for \(HomeModel.spoken(HomeModel.durationText($0)))" } ?? "")
+        var c = RingCentre(label: label, seconds: late, isCountdown: false, chip: chip, chipSpoken: spoken, isDue: true, elapsedLabel: h.centerLabel)
+        c.isOverdue = true
+        return c
+    }
+
+    /// The gradient whose wake the centre counts to while asleep: the sleep's own row, else by night the plan's bedtime row (the morning).
+    static func wakeGradient(home h: HomeModel, plan: PlanDTO?) -> Gradient? {
+        let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
+        return own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
     }
 
     /// The soonest thing first. An overdue nap or bedtime ("Nap now") before anything; then a predicted feed that is due ("Feed now",
@@ -312,13 +360,21 @@ struct RingCentre: Equatable {
         let napWake = h.phase == .asleep && !h.isNight && next?.0.isWindow == true
         let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
-            // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
-            let chip = over.pastDownBy ? nil : over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
-            self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
-                      elapsedLabel: h.centerLabel, showsElapsedWord: true, hidesChip: over.pastDownBy)
+            if over.pastDownBy {
+                // overdue: a coral stopwatch of how late since the ideal time
+                self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
+            } else {
+                // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
+                let chip = over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
+                self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
+                          elapsedLabel: h.centerLabel, showsElapsedWord: true)
+            }
+        } else if let wake = OverdueWake.find(home: h, plan: plan, now: now) {
+            self = .overdue("Must wake", since: wake.mustWakeBy, home: h, now: now, calendar: calendar)
         } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
-            // a feed due now is sooner than any countdown
-            self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+            // a feed due now is sooner than any countdown; 15 minutes late, a coral stopwatch
+            if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar) }
+            else { self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel) }
         } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
             self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else if let (e, left) = next {
@@ -359,8 +415,7 @@ struct RingCentre: Equatable {
             let window = g?.mustDownBy.map { ("ideal \(clock(ideal)) · down by \(clock($0))", "ideal time \(clock(ideal)), down by \(clock($0))") }
             return [Event(label: row.kind == PlanKind.bedtime ? "Bedtime in" : "Nap in", at: ideal, chip: window?.0, chipSpoken: window?.1, isWindow: true)]
         case .asleep:
-            let own = h.sleepRow?.gradient.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil }
-            let g = own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
+            let g = wakeGradient(home: h, plan: plan)
             var out: [Event] = []
             if let wake = g?.shouldWakeBy ?? g?.mustWakeBy {
                 let must = g?.mustWakeBy.map { "must wake by \(clock($0))" }
@@ -522,6 +577,10 @@ extension HomeModel {
         // A nap's status is about the nap: bedtime is named only when it is the next sleep.
         switch phase {
         case .asleep:
+            if let over = OverdueWake.find(home: self, plan: plan, now: now) {
+                let due = clock(over.mustWakeBy)
+                return HeadlineLine("Must wake · was due \(due)", sentence: "Must wake. It was due at \(due).")
+            }
             guard let g = sleepRow?.gradient, let by = g.mustWakeBy ?? g.shouldWakeBy else { return nil }
             // within the hour of the wake (the time the centre counts to): how long
             if let left = (g.shouldWakeBy ?? g.mustWakeBy).flatMap({ RingCentre.countdown(to: $0, now: now) }) {

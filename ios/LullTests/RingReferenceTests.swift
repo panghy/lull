@@ -63,12 +63,27 @@ import SwiftUI
         let chatBottle = { (id: String, at: Date) in EventDTO(id: id, type: EventKind.bottle, start: at, end: nil, payload: ["takenMl": 90], updatedAt: at) }
         out.append(Scene(name: "feeds-cluster", now: t(14, 50), events: [s1, s2done, f1, bottle("c1", t(11, 50)), bottle("c2", t(12, 0)), bottle("c3", t(12, 8)),
                                                                           chatBottle("cb1", t(13, 30)), chatBottle("cb2", t(14, 10))], plan: plan))
+        // overdue (coral), as the Live Activity: a nap past its down-by, a feed due (sand) and 25 minutes late (coral), a nap past must-wake,
+        // and by night a dream feed and the morning wake past their time
+        out.append(Scene(name: "overdue-nap", now: t(15, 32), events: [s1, s2done, f1, f2, f3], plan: plan))
+        var feed = PlanRow(id: "pf", kind: PlanKind.feed, earliest: t(13, 45), likely: t(14, 0), latest: t(14, 15)); feed.method = "bottle"
+        feed.volumeMl = VolumeRange(min: 110, max: 130)
+        let feedPlan = day([nap1(), nap2(), bed(), feed])
+        out.append(Scene(name: "due-feed", now: t(14, 8), events: [s1, s2done, f1, f2], plan: feedPlan))
+        out.append(Scene(name: "overdue-feed", now: t(14, 25), events: [s1, s2done, f1, f2], plan: feedPlan))
+        out.append(Scene(name: "overdue-wake", now: t(16, 22), events: [s1, s2done, sleep("s3", t(14, 56), nil), f1, f2, f3], plan: stirPlan))
+        var dream = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: t(22), likely: t(22, 30), latest: t(23)); dream.method = "bottle"
+        dream.volumeMl = VolumeRange(min: 110, max: 130)
+        out.append(Scene(name: "night-overdue-dream-feed", now: t(23, 0), events: [sleep("ns1", t(19, 10), nil)],
+                         plan: PlanDTO(rows: [nightBed, dream], dayStart: t(7, 5), createdAt: t(19, 0))))
+        out.append(Scene(name: "night-overdue-wake", now: t(31, 15), events: [sleep("ns1", t(19, 10), t(23, 40)), sleep("ns2", t(24, 5), nil), bottle("nf", t(23, 52))], plan: np))
         return out
     }
 
     func testRenderTheReferenceStates() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ringref")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var overdue: [UIImage] = []
         for sc in scenes() {
             let h = HomeModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal)
             let ring = DayRingModel.make(events: sc.events, plan: sc.plan, now: sc.now, calendar: cal, home: h, feedPaused: sc.paused, planIsStale: sc.stale)
@@ -94,7 +109,15 @@ import SwiftUI
             try data.write(to: dir.appendingPathComponent(sc.name + ".png"))
             XCTAssertEqual(image.size.width * image.scale, 1206, accuracy: 1, sc.name)
             XCTAssertEqual(image.size.height * image.scale, 1146, accuracy: 1, sc.name)
+            if sc.name.contains("due-") { overdue.append(image) }
         }
+        // the due and overdue states side by side, three to a row
+        let cell = CGSize(width: 402, height: 382), cols = 3, rows = (overdue.count + cols - 1) / cols
+        let format = UIGraphicsImageRendererFormat(); format.scale = 2
+        let sheet = UIGraphicsImageRenderer(size: CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows)), format: format).image { _ in
+            for (i, im) in overdue.enumerated() { im.draw(in: CGRect(origin: CGPoint(x: CGFloat(i % cols) * cell.width, y: CGFloat(i / cols) * cell.height), size: cell)) }
+        }
+        try XCTUnwrap(sheet.pngData()).write(to: dir.appendingPathComponent("overdue-sheet.png"))
     }
 
     // MARK: Feed and diaper markers (revised Option A): the mock's four scenes and the three group kinds, dark and light

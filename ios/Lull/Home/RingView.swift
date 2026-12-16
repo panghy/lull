@@ -11,6 +11,11 @@ struct ZoneBarView: View {
     /// half-faded above the pinned section. VoiceOver still hears it in the bar's label.
     var showsTimeLeft = true
 
+    /// "past the limit" is coral (the night's own by night); the time left, the text.
+    static func timeLeftColor(bar: ZoneBarModel, now: Date, night: Bool) -> Color {
+        bar.isPastLimit(now: now) ? (night ? RingPalette.night : RingPalette.day).coral : Theme.text
+    }
+
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
 
@@ -31,7 +36,8 @@ struct ZoneBarView: View {
             if showsTimeLeft {
                 HStack {
                     Spacer()
-                    Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.text).accessibilityIdentifier("zoneLeft")
+                    Text(bar.timeLeft(now: now)).font(Theme.ui(15, weight: .semibold)).foregroundStyle(Self.timeLeftColor(bar: bar, now: now, night: night))
+                        .accessibilityIdentifier("zoneLeft")
                 }
             }
             GeometryReader { g in

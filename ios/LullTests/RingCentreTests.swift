@@ -83,6 +83,43 @@ import XCTest
         XCTAssertEqual(late.chip, "must wake by 7:00")
     }
 
+    // MARK: Past must-wake: the coral stopwatch
+
+    /// Asleep past the must-wake time: "Must wake", counting up from it in coral, with the time it was due and how long asleep; for 2 hours
+    /// (`LiveActivityProjection.morningOverrun`), or until awake.
+    func testPastMustWakeTheCentreCountsUpHowLate() throws {
+        let ev = napped() + [sleep("s3", t(14, 55), nil)]
+        let c = centre(ev, now: t(16, 20))
+        XCTAssertEqual(c.label, "Must wake"); XCTAssertEqual(c.tone, .overdue)
+        XCTAssertEqual(c.seconds, 20 * 60, "since the must-wake 4:00")
+        XCTAssertFalse(c.isCountdown); XCTAssertFalse(c.showsElapsedWord); XCTAssertFalse(c.hidesChip)
+        XCTAssertEqual(c.chip, "was due 4:00 · asleep 1h 25m")
+        XCTAssertEqual(c.spoken, "Must wake, 20 minutes late, was due 4:00, asleep for 1 hour 25 minutes")
+        XCTAssertEqual(centre(ev, now: t(15, 59)).label, "Asleep for", "before the must-wake: as before")
+        XCTAssertEqual(centre(ev, now: t(17, 59)).label, "Must wake")
+        XCTAssertEqual(centre(ev, now: t(18)).label, "Asleep for", "2 hours past it: gone")
+        let o = try XCTUnwrap(OverdueWake.find(home: HomeModel.make(events: ev, plan: plan(), now: t(16, 20), calendar: cal), plan: plan(), now: t(16, 20)))
+        XCTAssertEqual(o.mustWakeBy, t(16)); XCTAssertEqual(o.end, t(18))
+        XCTAssertNil(OverdueWake.find(home: HomeModel.make(events: napped(), plan: plan(), now: t(16, 20), calendar: cal), plan: plan(), now: t(16, 20)),
+                     "awake: nothing to wake")
+    }
+
+    func testTheMorningPastMustWakeIsMustWakeToo() {
+        let ev = [sleep("n1", t(19, 10), t(23, 40)), sleep("n2", t(24, 5), nil)]
+        let p = PlanDTO(rows: [plan().rows[1]], dayStart: t(7, 5), createdAt: t(19))
+        let c = centre(ev, now: t(31, 10), plan: p)
+        XCTAssertEqual(c.label, "Must wake"); XCTAssertEqual(c.seconds, 10 * 60)
+        XCTAssertEqual(c.chip, "was due 7:00 · asleep 7h 5m")
+    }
+
+    /// The tones: lavender countdown, sand due, coral overdue, else the plain elapsed time.
+    func testTheTones() {
+        XCTAssertEqual(centre(napped(), now: t(14, 37)).tone, .countdown)
+        XCTAssertEqual(centre(napped(), now: t(15, 2)).tone, .due)
+        XCTAssertEqual(centre(napped(), now: t(13, 50)).tone, .normal)
+        XCTAssertEqual(centre(napped(), now: t(15, 20)).tone, .overdue)
+    }
+
     func testWholeMinutesRoundedUpSoItNeverSaysZeroBeforeTheTime() {
         let c = centre(napped(), now: t(14, 36, 30))   // 18 min 30 s left
         XCTAssertEqual(c.seconds, 19 * 60)

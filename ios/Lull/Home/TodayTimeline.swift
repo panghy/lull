@@ -82,15 +82,16 @@ enum TodayTimeline {
             let name = f.name
             let amount = f.method != .breast ? f.amountMl : nil
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
-            let spokenWhen = f.isDueNow ? "now" : "around " + clock(f.likely)
-            // a due dream feed: "Dream feed now", "~120 ml · was due 10:30 pm"
-            let detail = f.isDueNow && f.isDreamFeed ? (amount.map { "~\($0) ml · " } ?? "") + "was due " + clock(f.likely)
-                                                     : when + (amount.map { " for ~\($0) ml" } ?? "")
-            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? (f.isDreamFeed ? f.dueLabel : "\(name) · feed now") : name,
+            let spokenWhen = f.isOverdue ? "overdue, was due " + clock(f.likely) : f.isDueNow ? "now" : "around " + clock(f.likely)
+            // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 pm"
+            let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\($0) ml · " } ?? "") + "was due " + clock(f.likely)
+                                                                      : when + (amount.map { " for ~\($0) ml" } ?? "")
+            let dueTitle = f.isDreamFeed ? f.dueLabel : "\(name) · \(f.dueLabel.lowercased())"
+            up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? dueTitle : name,
                             detail: detail,
                             symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
                             spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed,
-                            skipDreamFeedRowID: f.isPastWindow ? f.id : nil))
+                            skipDreamFeedRowID: f.isDreamFeed && now > f.latest ? f.id : nil))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
         if g.isNight { up.removeAll { $0.time > g.end } }
