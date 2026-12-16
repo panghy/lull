@@ -121,6 +121,7 @@ import UIKit
                 if !seen.insert(b).inserted || (!known.contains(b) && !unsure.contains(b)) { await h.end(immediately: true) }
             }
         }
+        if scope != nil, let current = store.currentBabyID?.lowercased(), handle(for: current) != nil, currentCacheStale { unsure.insert(current) }
         let now = store.now.timeIntervalSince1970
         for baby in scope.map({ $0.map { $0.lowercased() }.sorted() }) ?? babyIds where !unsure.contains(baby) {
             if holds[baby] != nil { continue }
@@ -130,12 +131,21 @@ import UIKit
         await uploadPending()
     }
 
+    /// The foreground's pull is over: every card, when it worked; only the tokens, when it did not (the cache is not the server's).
+    func afterRefresh() async {
+        if store.planNotRefreshed { await uploadPending() } else { await reconcile() }
+    }
+
+    /// The baby on screen's cache is not the server's yet: its pull failed, or has not run since launch.
+    private var currentCacheStale: Bool { store.planNotRefreshed || !store.pulledSinceLaunch }
+
     /// The babies with a card that are not on screen, pulled (and the list, for a card of a baby not in it). Returns those whose cache
-    /// could not be brought up to date.
+    /// could not be brought up to date, with the baby on screen when its own pull did not work.
     private func pullRunning() async -> Set<String> {
         let running = Set(host.running.map { $0.babyId.lowercased() })
         var unsure: Set<String> = []
         if !running.isSubset(of: Set(babyIds)), !(await store.refreshBabies()) { unsure = running.subtracting(babyIds) }
+        if let current = store.currentBabyID?.lowercased(), running.contains(current), currentCacheStale { unsure.insert(current) }
         let known = Set(babyIds)
         for b in running.sorted() where known.contains(b) && !store.isCurrentBaby(b) {
             if !(await store.pullOther(b)) { unsure.insert(b) }

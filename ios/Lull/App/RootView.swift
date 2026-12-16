@@ -141,6 +141,7 @@ struct RootView: View {
         .task {
             // The first .active phase change also refreshes; refresh() shares one pull between callers.
             await store.refresh(showPlanning: true)
+            await AppEnvironment.shared.liveActivities.afterRefresh()
             // A backstop: the sign-in already sent the manifest, but a failed or older registration must not leave the
             // planner without tools.
             await AppEnvironment.shared.registrar.registerManifest()
@@ -151,7 +152,7 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .background { store.pauseRetries() }
-            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
+            if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
     }
 

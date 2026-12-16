@@ -577,6 +577,37 @@ import SwiftUI
         XCTAssertTrue(stranger.ended)
     }
 
+    func testTheCardOfTheBabyOnScreenWaitsForItsOwnPull() async throws {
+        let mock = makeMock()
+        let store = try makeStore(mock)
+        await store.refresh()
+        XCTAssertEqual(store.currentBabyID, theo.id)
+        // the partner put Theo down; the server started his card on this phone
+        let sleep = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-40 * 60), payload: ["location": "crib"], updatedAt: clockNow)
+        _ = try await BabyScope.$current.withValue(theo.id) { try await mock.pushEvents([sleep]) }
+        let host = FakeHost()
+        var started = base(.nap); started.openEventId = sleep.id
+        let card = FakeHandle(babyId: theo.id, state: started, host: host)
+        host.handles = [card]
+        let manager = makeManager(store, mock, host: host)
+
+        // the foreground's pull fails: Theo's cache has no sleep, so nothing may end or change his card
+        mock.offline = true
+        await store.refresh()
+        XCTAssertTrue(store.planNotRefreshed)
+        await manager.afterRefresh()
+        await manager.reconcile()
+        await manager.reconcile(only: [theo.id])
+        XCTAssertFalse(card.ended); XCTAssertTrue(card.updates.isEmpty)
+        // the pull works: the card follows the sleep
+        mock.offline = false
+        await store.refresh()
+        XCTAssertFalse(store.planNotRefreshed)
+        await manager.afterRefresh()
+        XCTAssertFalse(card.ended)
+        XCTAssertEqual(card.state.openEventId, sleep.id); XCTAssertEqual(card.state.startedAt, sec(sleep.start))
+    }
+
     func testASilentWakeSendsTheTokensActivityKitHasNow() async throws {
         let (mock, store) = try await twoBabies()
         let host = FakeHost()

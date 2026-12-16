@@ -1418,9 +1418,12 @@ final class AppStore {
 
     /// The last pull failed for want of a connection (not a server error).
     private(set) var lastPullOffline = false
+    /// A pull of the baby on screen has worked since launch: its cache is the server's, not what was on the phone.
+    private(set) var pulledSinceLaunch = false
 
     private func markSynced() {
         lastPullOffline = false
+        pulledSinceLaunch = true
         connectionWorked()
         stopRetries()
         if planNotRefreshed { setStale(false) }

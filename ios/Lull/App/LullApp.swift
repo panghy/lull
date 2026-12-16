@@ -55,7 +55,7 @@ struct LullApp: App {
             .tint(Theme.lavender)
         }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { env.session.reloadIfNeeded(); env.liveActivities.scheduleReconcile() }
+            if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
         }
     }
 }
