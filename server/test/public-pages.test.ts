@@ -69,7 +69,7 @@ describe("public lull.family pages & repo hygiene", () => {
     const html = render(HomePage);
     expect(html).toContain("Lull");
     expect(html).toContain("iPhone &amp; iPad · iOS 26");
-    expect(html).toContain("A sleep plan that bends with your day.");
+    expect(html).toContain("Restful nights, calmer days.");
     expect(html).toContain(
       "Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.",
     );

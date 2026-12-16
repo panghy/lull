@@ -184,9 +184,10 @@ export default function HomePage() {
                 lineHeight: 1.05,
                 color: "var(--night-text)",
                 letterSpacing: "-0.5px",
+                maxWidth: "13ch",
               }}
             >
-              A sleep plan that bends with your day.
+              Restful nights, calmer days.
             </h1>
             <p
               style={{
