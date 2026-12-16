@@ -12,6 +12,22 @@ import {
 export const metadata: Metadata = {
   title: "Terms of Use",
   description: "Terms of Use and auto-renewing subscription terms for Lull.",
+  alternates: {
+    canonical: "/terms",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: "/terms",
+    siteName: "Lull",
+    title: "Terms of Use — Lull",
+    description: "Terms of Use and auto-renewing subscription terms for Lull.",
+  },
+  twitter: {
+    card: "summary",
+    title: "Terms of Use — Lull",
+    description: "Terms of Use and auto-renewing subscription terms for Lull.",
+  },
 };
 
 export default function TermsPage() {

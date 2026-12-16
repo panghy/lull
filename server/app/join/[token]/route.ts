@@ -27,6 +27,7 @@ const JOIN_HTML = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="apple-itunes-app" content="app-id=6844405353">
   <title>Join a family on Lull</title>
   <style>
     body {
@@ -43,12 +44,23 @@ const JOIN_HTML = `<!doctype html>
     main { max-width: 360px; }
     h1 { font-size: 20px; margin: 0 0 10px; }
     p { margin: 0; color: #b7bcc6; }
+    a.cta {
+      display: inline-block;
+      margin-top: 20px;
+      padding: 12px 20px;
+      border-radius: 12px;
+      background: #f3f1ec;
+      color: #0d1016;
+      font-weight: 600;
+      text-decoration: none;
+    }
   </style>
 </head>
 <body>
   <main>
     <h1>Join a family on Lull</h1>
     <p>Install Lull on your iPhone, then open this invite link again or scan the QR code from the sign-in screen.</p>
+    <a class="cta" href="https://apps.apple.com/app/id6844405353" rel="noopener noreferrer">Download Lull on the App Store</a>
   </main>
 </body>
 </html>`;

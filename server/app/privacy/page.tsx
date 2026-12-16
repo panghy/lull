@@ -12,6 +12,22 @@ import {
 export const metadata: Metadata = {
   title: "Privacy Policy",
   description: "How Lull collects, uses, and protects your family's data.",
+  alternates: {
+    canonical: "/privacy",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: "/privacy",
+    siteName: "Lull",
+    title: "Privacy Policy — Lull",
+    description: "How Lull collects, uses, and protects your family's data.",
+  },
+  twitter: {
+    card: "summary",
+    title: "Privacy Policy — Lull",
+    description: "How Lull collects, uses, and protects your family's data.",
+  },
 };
 
 export default function PrivacyPage() {

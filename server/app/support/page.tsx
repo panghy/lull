@@ -12,6 +12,22 @@ import {
 export const metadata: Metadata = {
   title: "Support",
   description: "Help with Lull subscriptions, caregivers, and account management.",
+  alternates: {
+    canonical: "/support",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: "/support",
+    siteName: "Lull",
+    title: "Support — Lull",
+    description: "Help with Lull subscriptions, caregivers, and account management.",
+  },
+  twitter: {
+    card: "summary",
+    title: "Support — Lull",
+    description: "Help with Lull subscriptions, caregivers, and account management.",
+  },
 };
 
 export default function SupportPage() {
@@ -49,9 +65,9 @@ export default function SupportPage() {
         <div style={cardStyle}>
           <h2 style={{ fontSize: 17, margin: "0 0 6px" }}>Share Lull with caregivers</h2>
           <p style={{ ...mutedStyle, fontSize: 14, margin: 0 }}>
-            A family owner can invite up to 6 caregivers under{" "}
-            <strong>Settings → Caregivers → Add a caregiver</strong>. Everyone in the family shares
-            one subscription automatically.
+            A family can include up to 6 caregivers total. A family owner can add caregivers under{" "}
+            <strong>Settings → Caregivers → Add a caregiver</strong>, and everyone in the family
+            shares one subscription automatically.
           </p>
         </div>
 
