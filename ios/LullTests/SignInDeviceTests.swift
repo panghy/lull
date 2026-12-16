@@ -39,8 +39,15 @@ import XCTest
         let path = #filePath.replacingOccurrences(of: "LullTests/SignInDeviceTests.swift", with: "Lull/App/RootView.swift")
         let src = try String(contentsOfFile: path, encoding: .utf8)
         let task = try XCTUnwrap(src.range(of: ".task {"))
-        let afterTask = String(src[task.lowerBound...].prefix(400))
-        XCTAssertTrue(afterTask.contains("registerManifest"), "RootView's .task registers the manifest")
+        // the whole .task block, to its closing brace (a fixed length broke when the block grew, #220), and nothing after it
+        var depth = 0, end = src.endIndex
+        for i in src[task.lowerBound...].indices {
+            if src[i] == "{" { depth += 1 } else if src[i] == "}" { depth -= 1; if depth == 0 { end = src.index(after: i); break } }
+        }
+        XCTAssertNotEqual(end, src.endIndex, "the .task block closes")
+        let block = String(src[task.lowerBound..<end])
+        XCTAssertTrue(block.contains("registerManifest"), "RootView's .task registers the manifest")
+        XCTAssertFalse(block.contains(".onChange(of: scenePhase)"), "only the .task block")
     }
 
     func testTheBuildStringIsVersionAndBuildNumber() {
