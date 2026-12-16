@@ -4,6 +4,7 @@ require "open3"
 require "tempfile"
 require "time"
 require "tmpdir"
+require_relative "asc_signing_helpers"
 require_relative "screenshot_helpers"
 
 default_platform(:ios)
@@ -28,32 +29,18 @@ def deliver_force?(options)
 end
 
 def asc_api_key
-  key_id = ENV["ASC_KEY_ID"].to_s.strip
-  issuer_id = ENV["ASC_ISSUER_ID"].to_s.strip
-  key_filepath = ENV["ASC_KEY_FILEPATH"].to_s.strip
-  key_content = ENV["ASC_KEY_CONTENT"].to_s.strip
-
-  if key_id.empty? || issuer_id.empty? || (key_filepath.empty? && key_content.empty?)
-    UI.user_error!(
-      "Missing App Store Connect API credentials. Set ASC_KEY_ID, ASC_ISSUER_ID, and either " \
-      "ASC_KEY_FILEPATH (path to AuthKey_*.p8) or ASC_KEY_CONTENT (raw or base64 .p8). " \
-      "See ios/fastlane/README.md."
-    )
+  params = begin
+    AscSigningHelpers.build_asc_api_key_params
+  rescue AscSigningHelpers::Error => e
+    UI.user_error!(e.message)
   end
 
-  params = {
-    key_id: key_id,
-    issuer_id: issuer_id,
-    in_house: false
-  }
-
-  if !key_filepath.empty?
-    expanded = File.expand_path(key_filepath)
-    UI.user_error!("ASC_KEY_FILEPATH does not exist: #{expanded}") unless File.exist?(expanded)
-    params[:key_filepath] = expanded
-  else
-    params[:key_content] = key_content
-    params[:is_key_content_base64] = !key_content.include?("BEGIN PRIVATE KEY")
+  if params.nil?
+    UI.user_error!(
+      "Missing App Store Connect API credentials. Set ASC_KEY_ID, ASC_ISSUER_ID, and either " \
+      "ASC_KEY_FILEPATH (path to AuthKey_*.p8) or ASC_KEY_CONTENT (raw or base64 .p8), or provide " \
+      "ASC_API_KEY_JSON_PATH / ~/.appstoreconnect/fastlane_api_key.json. See ios/fastlane/README.md."
+    )
   end
 
   app_store_connect_api_key(**params)
@@ -157,21 +144,28 @@ def build_release_ipa!(skip_tests: false, skip_verify: false)
   end
 
   # Note: ios/project.yml sets CFBundleVersion to UTC yymmddHHMM during Release archives before signing.
-  ipa_path = build_app(
-    project: File.join(IOS_DIR, "Lull.xcodeproj"),
-    scheme: "Lull",
-    configuration: "Release",
-    export_method: "app-store",
-    xcargs: "-allowProvisioningUpdates",
-    export_xcargs: "-allowProvisioningUpdates",
-    export_options: {
-      signingStyle: "automatic",
-      teamID: "6947A73B2N"
-    },
-    output_directory: BUILD_DIR,
-    output_name: "Lull.ipa",
-    clean: true
-  )
+  ipa_path = nil
+  begin
+    AscSigningHelpers.with_xcodebuild_signing_args do |xcargs|
+      ipa_path = build_app(
+        project: File.join(IOS_DIR, "Lull.xcodeproj"),
+        scheme: "Lull",
+        configuration: "Release",
+        export_method: "app-store",
+        xcargs: xcargs,
+        export_xcargs: xcargs,
+        export_options: {
+          signingStyle: "automatic",
+          teamID: "6947A73B2N"
+        },
+        output_directory: BUILD_DIR,
+        output_name: "Lull.ipa",
+        clean: true
+      )
+    end
+  rescue AscSigningHelpers::Error => e
+    UI.user_error!(e.message)
+  end
 
   verify_signed_ipa!(ipa_path) unless skip_verify
   ipa_path

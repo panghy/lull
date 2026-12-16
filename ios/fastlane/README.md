@@ -29,6 +29,18 @@ export ASC_KEY_FILEPATH="$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8"
 # export ASC_KEY_CONTENT="$(base64 < "$HOME/.appstoreconnect/AuthKey_${ASC_KEY_ID}.p8" | tr -d '\n')"
 ```
 
+### Headless Xcode Cloud signing (Mac Studio / CI)
+
+`beta` and other release lanes pass the same App Store Connect API key to `xcodebuild`
+(`-authenticationKeyPath/-authenticationKeyID/-authenticationKeyIssuerID`) so cloud-managed signing works
+without an Xcode GUI login. Credentials resolve in this order:
+
+1. `ASC_KEY_ID` + `ASC_ISSUER_ID` + (`ASC_KEY_FILEPATH` or `ASC_KEY_CONTENT`).
+2. A JSON file at `ASC_API_KEY_JSON_PATH`, or by default `~/.appstoreconnect/fastlane_api_key.json`, with `key_id`, `issuer_id`, and either `key` (PEM or base64 PEM) or `key_filepath`.
+3. Neither set: falls back to plain `-allowProvisioningUpdates` (relies on the local Xcode account).
+
+Inline keys are written to a `0600` temp `.p8` that is deleted when the build ends, even on failure. `asc_api_key` (metadata/TestFlight upload) uses the same resolution.
+
 ### Optional Environment Variables
 
 | Variable | Purpose |
