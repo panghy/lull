@@ -436,4 +436,44 @@ module AscSigningHelpers
   ensure
     ui_class.ui_object = prev_ui if swapped_ui
   end
+
+  def parse_bool(value, default)
+    return default if value.nil?
+    return value if value == true || value == false
+    text = value.to_s.strip.downcase
+    return default if text.empty?
+    %w[1 true yes y].include?(text)
+  end
+
+  def resolve_option_or_env_bool(options, key, env, env_key, default)
+    opts = options || {}
+    raw = if opts.key?(key)
+            opts[key]
+          elsif opts.key?(key.to_s)
+            opts[key.to_s]
+          end
+    unless raw.nil? || (raw.is_a?(String) && raw.strip.empty?)
+      return parse_bool(raw, default)
+    end
+
+    env_val = env && env[env_key]
+    unless env_val.nil? || env_val.to_s.strip.empty?
+      return parse_bool(env_val, default)
+    end
+
+    default
+  end
+
+  # Computes TestFlight external distribution and Beta App Review submission flags.
+  # Defaults to external submission when waiting for processing with non-empty groups (e.g. Family).
+  def beta_distribution_flags(options: {}, env: ENV, wait_processing: true, groups: [])
+    default_external = !!wait_processing && !Array(groups).empty?
+    distribute_external = resolve_option_or_env_bool(
+      options, :distribute_external, env, "TESTFLIGHT_DISTRIBUTE_EXTERNAL", default_external
+    )
+    submit_beta_review = resolve_option_or_env_bool(
+      options, :submit_beta_review, env, "TESTFLIGHT_SUBMIT_BETA_REVIEW", distribute_external
+    )
+    { distribute_external: distribute_external, submit_beta_review: submit_beta_review }
+  end
 end

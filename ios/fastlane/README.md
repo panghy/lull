@@ -55,7 +55,9 @@ Release builds also handle three Mac Studio / Xcode 26 sharp edges automatically
 | `APP_REVIEW_NOTES_BYOK_KEY` | Optional capped OpenRouter test key appended to App Review notes at upload time (never committed). |
 | `APP_REVIEW_FIRST_NAME` / `LAST_NAME` / `EMAIL` | Override defaults from `metadata/review_information/`. |
 | `TESTFLIGHT_GROUPS` | Comma-separated TestFlight groups for `beta` (default: `Family`). |
-| `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta`. |
+| `TESTFLIGHT_CHANGELOG` | "What to Test" notes for `beta` (required by `pilot` for non-interactive external submissions). |
+| `TESTFLIGHT_DISTRIBUTE_EXTERNAL` | Override external TestFlight distribution for `beta` (defaults to `true` when `wait_processing` is `true` and `groups` is non-empty, such as `Family`; set `false` for internal-only uploads). |
+| `TESTFLIGHT_SUBMIT_BETA_REVIEW` | Override TestFlight Beta App Review submission for `beta` (defaults to `distribute_external`). |
 | `FASTLANE_TEST_DESTINATION` | Simulator destination for unit tests (default: `platform=iOS Simulator,name=iPhone 17 Pro`). |
 | `FASTLANE_SCREENSHOT_DEVICES` | Comma-separated presets (`iphone_69`, `iphone_65`, `iphone_63`, `ipad_13_landscape`, `ipad_13`) or simulator names for `screenshots` (default: `iphone_69,iphone_63,ipad_13_landscape`). |
 | `FASTLANE_SCREENSHOT_LOCALE` | Target locale folder under `fastlane/screenshots/` (default: `en-US`). |
@@ -77,10 +79,11 @@ bundle exec fastlane ios metadata_pull
 # Optional: also pull screenshots
 bundle exec fastlane ios metadata_pull screenshots:true
 
-# Build Release IPA (runs xcodegen, LullTests, and pre-upload IPA verification) and upload to TestFlight
-bundle exec fastlane ios beta
+# Build Release IPA (runs xcodegen, LullTests, and pre-upload IPA verification), upload to TestFlight, and submit for external Family group review
+bundle exec fastlane ios beta changelog:"Sandbox billing test"
 # Optional flags:
 # bundle exec fastlane ios beta changelog:"Sandbox billing test" groups:"Family"
+# bundle exec fastlane ios beta distribute_external:false
 # bundle exec fastlane ios beta skip_tests:true wait_processing:false
 
 # Build Release IPA + upload binary, metadata, and screenshots to App Store Connect

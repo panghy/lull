@@ -275,11 +275,17 @@ platform :ios do
     )
 
     wait_processing = to_bool(options[:wait_processing], true)
-    distribute_external = to_bool(options[:distribute_external], false)
-    submit_beta_review = to_bool(options[:submit_beta_review], distribute_external)
     changelog = (options[:changelog] || ENV["TESTFLIGHT_CHANGELOG"]).to_s.strip
     groups_raw = (options[:groups] || ENV.fetch("TESTFLIGHT_GROUPS", "Family")).to_s
     groups = groups_raw.split(",").map(&:strip).reject(&:empty?)
+    beta_flags = AscSigningHelpers.beta_distribution_flags(
+      options: options,
+      env: ENV,
+      wait_processing: wait_processing,
+      groups: groups
+    )
+    distribute_external = beta_flags[:distribute_external]
+    submit_beta_review = beta_flags[:submit_beta_review]
 
     pilot_opts = {
       api_key: api_key,

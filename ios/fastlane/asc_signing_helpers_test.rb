@@ -591,4 +591,84 @@ class AscSigningHelpersTest < Minitest::Test
     after_err_rows = fake_pt.collect_rows(options: options_hash)
     assert_equal raw_xcargs, after_err_rows.find { |k, _| k == "xcargs" }[1]
   end
+
+  # --- Item 5: beta_distribution_flags ---
+
+  def test_beta_distribution_flags_defaults_external_and_review_when_waiting_with_groups
+    got = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: {},
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: true, submit_beta_review: true }, got)
+  end
+
+  def test_beta_distribution_flags_respects_explicit_options_and_env_precedence
+    explicit_false = AscSigningHelpers.beta_distribution_flags(
+      options: { distribute_external: false },
+      env: {},
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: false, submit_beta_review: false }, explicit_false)
+
+    env_false = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: { "TESTFLIGHT_DISTRIBUTE_EXTERNAL" => "false" },
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: false, submit_beta_review: false }, env_false)
+
+    opt_beats_env = AscSigningHelpers.beta_distribution_flags(
+      options: { distribute_external: true },
+      env: { "TESTFLIGHT_DISTRIBUTE_EXTERNAL" => "false" },
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: true, submit_beta_review: true }, opt_beats_env)
+
+    review_opt_false = AscSigningHelpers.beta_distribution_flags(
+      options: { distribute_external: true, submit_beta_review: false },
+      env: {},
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: true, submit_beta_review: false }, review_opt_false)
+
+    review_env_false = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: { "TESTFLIGHT_SUBMIT_BETA_REVIEW" => "0" },
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: true, submit_beta_review: false }, review_env_false)
+  end
+
+  def test_beta_distribution_flags_disables_default_when_not_waiting_or_groups_empty
+    no_wait = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: {},
+      wait_processing: false,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: false, submit_beta_review: false }, no_wait)
+
+    empty_groups = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: {},
+      wait_processing: true,
+      groups: []
+    )
+    assert_equal({ distribute_external: false, submit_beta_review: false }, empty_groups)
+
+    blank_env_falls_back = AscSigningHelpers.beta_distribution_flags(
+      options: {},
+      env: { "TESTFLIGHT_DISTRIBUTE_EXTERNAL" => "   ", "TESTFLIGHT_SUBMIT_BETA_REVIEW" => "" },
+      wait_processing: true,
+      groups: ["Family"]
+    )
+    assert_equal({ distribute_external: true, submit_beta_review: true }, blank_env_falls_back)
+  end
 end
