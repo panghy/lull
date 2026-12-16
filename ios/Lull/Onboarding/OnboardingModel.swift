@@ -196,6 +196,22 @@ struct BackfillDraft: Equatable {
     /// Settings → Add baby: the same card and the question and today steps, for a new baby. The key, the model and the
     /// notifications belong to the account and are skipped. Every request is about the new baby, not the one on screen.
     let adding: Bool
+    @ObservationIgnored var telemetry: Telemetry = .shared
+    @ObservationIgnored private var startedTracked = false
+    @ObservationIgnored private var babyAddedTracked = false
+
+    /// The first-run flow opened (once per screen; Add baby is not onboarding).
+    func trackStarted() {
+        guard !adding, !startedTracked else { return }
+        startedTracked = true
+        telemetry.track(.onboardingStarted)
+    }
+
+    private func trackBabyAdded() {
+        guard !babyAddedTracked else { return }
+        babyAddedTracked = true
+        telemetry.track(.babyAdded(source: adding ? .addBaby : .onboarding))
+    }
     /// The new baby, once the server has it.
     private(set) var addedBaby: BabyDTO?
     /// Made on the phone, so a retry of `POST /babies` returns the same baby instead of a second one. Kept on the phone until the
@@ -436,6 +452,7 @@ struct BackfillDraft: Equatable {
                 addedBaby = saved
                 store.saveBlob(Self.pendingAddKey, String?.none)   // the server has it: the next Add baby is a new baby
                 store.babyAdded(saved)
+                trackBabyAdded()
                 if isFreeMode {
                     askShowNewBaby = true
                 } else {
@@ -445,6 +462,7 @@ struct BackfillDraft: Equatable {
             }
             let saved = try await scoped { try await api.updateBaby(baby.fields(calendar: calendar)) }
             if epoch == store.currentEpoch { store.setBaby(saved) }
+            trackBabyAdded()
             await registerDevice()
             if let billing {
                 if billing.status == nil { await billing.refreshStatus() }
@@ -494,7 +512,7 @@ struct BackfillDraft: Equatable {
     @discardableResult
     func chooseManagedPlan(tier: BillingTier, cadence: BillingCadence) async -> Bool {
         guard let billing else { return false }
-        let ok = await billing.purchase(tier: tier, cadence: cadence)
+        let ok = await billing.purchase(tier: tier, cadence: cadence, source: .onboarding)
         if ok {
             subscribedInOnboarding = true
             path = .managed
@@ -507,7 +525,7 @@ struct BackfillDraft: Equatable {
     @discardableResult
     func chooseBYOKPlan(cadence: BillingCadence) async -> Bool {
         guard let billing else { return false }
-        let ok = await billing.purchase(tier: .byok, cadence: cadence)
+        let ok = await billing.purchase(tier: .byok, cadence: cadence, source: .onboarding)
         if ok {
             subscribedInOnboarding = true
             path = .byok

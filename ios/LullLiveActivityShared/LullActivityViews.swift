@@ -180,7 +180,7 @@ struct LullLockScreenCard: View {
             }
             LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
                 .font(LullActivityFont.display(28, .semibold, relativeTo: .title))
-                .foregroundStyle(LullPalette.text)
+                .foregroundStyle(p.clockColor)
                 .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .frame(maxWidth: alignment == .leading ? .infinity : 140, alignment: alignment)
@@ -263,7 +263,7 @@ struct LullWatchCard: View {
             }
             LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
                 .font(LullActivityFont.display(22, .semibold))
-                .foregroundStyle(LullPalette.text)
+                .foregroundStyle(p.clockColor)
                 .lineLimit(1).minimumScaleFactor(0.6)
             if let t = p.targetLabel {
                 Text(t).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
@@ -327,6 +327,11 @@ struct LullIslandMinimal: View {
         }
         .accessibilityLabel(p.accessibilityLabel)
     }
+}
+
+extension LullActivityPresentation {
+    /// The timer's colour: coral when it is overdue or a must-wake (counting how late it is), else the text colour.
+    var clockColor: Color { tint == .coral ? tint.color : LullPalette.text }
 }
 
 extension LullActivityPresentation.Track {

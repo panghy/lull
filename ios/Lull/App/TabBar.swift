@@ -59,6 +59,8 @@ enum NotificationRouting {
     static let openHome = Notification.Name("lull.openHome")
     /// A Live Activity's Log feed (a predicted bottle with no amount): the Feeding card of that prediction (`userInfo["rowId"]`).
     static let openPredictedFeed = Notification.Name("lull.openPredictedFeed")
+    /// A Live Activity's Log Actual on an overdue put-down: the Sleep entry, to log when the sleep really began.
+    static let openLogSleep = Notification.Name("lull.openLogSleep")
 }
 
 /// Home, Chat, a big + (the Log sheet), History, Settings. Icons only.

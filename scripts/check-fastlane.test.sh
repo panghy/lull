@@ -13,7 +13,96 @@ fail() {
 
 seed_valid() {
   local root="$1"
-  mkdir -p "$root/fastlane/metadata/en-US" "$root/fastlane/metadata/review_information"
+  mkdir -p "$root/fastlane/metadata/en-US" "$root/fastlane/metadata/review_information" "$root/Lull/Resources"
+  cat >"$root/Lull/Resources/PrivacyInfo.xcprivacy" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeName</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypePurchaseHistory</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>
+EOF
   cat >"$root/Gemfile" <<'EOF'
 source "https://rubygems.org"
 gem "fastlane", "~> 2.228"
@@ -182,10 +271,116 @@ if err="$("$here/check-fastlane.sh" "$tmp/too-many-shots" 2>&1)"; then
 fi
 [[ "$err" == *"APP_IPAD_PRO_3GEN_129"* ]] || fail "must report ASC display slot overflow, got: $err"
 
-# 13. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
-tests=12
+# 13. PrivacyInfo.xcprivacy with malformed XML fails
+seed_valid "$tmp/bad-privacy-xml"
+printf '<plist><dict><unclosed></plist>\n' >"$tmp/bad-privacy-xml/Lull/Resources/PrivacyInfo.xcprivacy"
+if err="$("$here/check-fastlane.sh" "$tmp/bad-privacy-xml" 2>&1)"; then
+  fail "malformed PrivacyInfo.xcprivacy XML must fail"
+fi
+[[ "$err" == *"PrivacyInfo.xcprivacy"* ]] || fail "must name PrivacyInfo.xcprivacy on invalid XML, got: $err"
+
+# 14. PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeName fails
+seed_valid "$tmp/missing-privacy-name"
+python3 - "$tmp/missing-privacy-name/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+d["NSPrivacyCollectedDataTypes"] = [
+    x for x in d["NSPrivacyCollectedDataTypes"]
+    if x["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypeName"
+]
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/missing-privacy-name" 2>&1)"; then
+  fail "PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeName must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeName"* ]] || fail "must report missing NSPrivacyCollectedDataTypeName, got: $err"
+
+# 15. PrivacyInfo.xcprivacy with wrong flags/purposes on NSPrivacyCollectedDataTypeName fails
+seed_valid "$tmp/bad-privacy-flags"
+python3 - "$tmp/bad-privacy-flags/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+for x in d["NSPrivacyCollectedDataTypes"]:
+    if x["NSPrivacyCollectedDataType"] == "NSPrivacyCollectedDataTypeName":
+        x["NSPrivacyCollectedDataTypeLinked"] = False
+        x["NSPrivacyCollectedDataTypeTracking"] = True
+        x["NSPrivacyCollectedDataTypePurposes"] = []
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/bad-privacy-flags" 2>&1)"; then
+  fail "PrivacyInfo.xcprivacy with invalid flags/purposes must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeLinked"* && "$err" == *"NSPrivacyCollectedDataTypeTracking"* && "$err" == *"NSPrivacyCollectedDataTypePurposes"* ]] || fail "must report invalid Linked/Tracking/Purposes, got: $err"
+
+# 16. PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeProductInteraction fails
+seed_valid "$tmp/missing-privacy-interaction"
+python3 - "$tmp/missing-privacy-interaction/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+d["NSPrivacyCollectedDataTypes"] = [
+    x for x in d["NSPrivacyCollectedDataTypes"]
+    if x["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypeProductInteraction"
+]
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/missing-privacy-interaction" 2>&1)"; then
+  fail "PrivacyInfo.xcprivacy missing NSPrivacyCollectedDataTypeProductInteraction must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeProductInteraction"* ]] || fail "must report missing NSPrivacyCollectedDataTypeProductInteraction, got: $err"
+
+# 17. ProductInteraction linked to the user, or for app functionality, fails
+seed_valid "$tmp/bad-privacy-interaction"
+python3 - "$tmp/bad-privacy-interaction/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+for x in d["NSPrivacyCollectedDataTypes"]:
+    if x["NSPrivacyCollectedDataType"] == "NSPrivacyCollectedDataTypeProductInteraction":
+        x["NSPrivacyCollectedDataTypeLinked"] = True
+        x["NSPrivacyCollectedDataTypePurposes"] = ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/bad-privacy-interaction" 2>&1)"; then
+  fail "linked or non-analytics ProductInteraction must fail"
+fi
+[[ "$err" == *"NSPrivacyCollectedDataTypeProductInteraction must set NSPrivacyCollectedDataTypeLinked = false"* && "$err" == *"NSPrivacyCollectedDataTypePurposeAnalytics"* ]] || fail "must report ProductInteraction Linked/Purposes, got: $err"
+
+# 18. An undeclared extra data type fails
+seed_valid "$tmp/extra-privacy-type"
+python3 - "$tmp/extra-privacy-type/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib, sys
+p = sys.argv[1]
+with open(p, "rb") as f:
+    d = plistlib.load(f)
+d["NSPrivacyCollectedDataTypes"].append({
+    "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation",
+    "NSPrivacyCollectedDataTypeLinked": False,
+    "NSPrivacyCollectedDataTypeTracking": False,
+    "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+})
+with open(p, "wb") as f:
+    plistlib.dump(d, f)
+PY
+if err="$("$here/check-fastlane.sh" "$tmp/extra-privacy-type" 2>&1)"; then
+  fail "an unexpected collected data type must fail"
+fi
+[[ "$err" == *"unexpected NSPrivacyCollectedDataTypes: NSPrivacyCollectedDataTypePreciseLocation"* ]] || fail "must report the unexpected type, got: $err"
+
+# 19. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
+tests=18
 if command -v ruby >/dev/null 2>&1; then
-  tests=14
+  tests=20
   seed_valid "$tmp/bad-ruby"
   printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
   if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then

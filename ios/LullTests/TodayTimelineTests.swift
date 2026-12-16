@@ -276,7 +276,7 @@ import XCTest
     }
 
     func testAnEmptyComingUpIsHiddenByDayToo() {
-        XCTAssertEqual(build([bottle("f", t(19, 30))], now: t(20)).map(\.id).first, .earlier, "after bedtime's row: nothing coming up")
+        XCTAssertEqual(build([bottle("f", t(19, 30))], now: t(21, 5)).map(\.id).first, .earlier, "2 hours past bedtime's row: nothing coming up")
     }
 
     func testAnOpenNapIsStillGoingAndNothingShowsIdsOrKeys() {
@@ -306,12 +306,27 @@ import XCTest
     }
 
     func testPastPlanRowsAreNotComingUp() {
-        XCTAssertEqual(build([], now: t(16)).first?.entries.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is in the past")
+        XCTAssertEqual(build([], now: t(17)).first?.entries.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is 2 hours past")
     }
 
     func testDurationsReadShort() {
         XCTAssertEqual(TodayTimeline.shortDuration(54 * 60), "54 min")
         XCTAssertEqual(TodayTimeline.shortDuration(94 * 60), "1 h 34")
         XCTAssertEqual(TodayTimeline.shortDuration(120 * 60), "2 h")
+    }
+
+    /// VoiceOver says an overdue feed's row is overdue, with when it was due, not "now".
+    func testAnOverdueFeedsRowIsSpokenAsOverdue() throws {
+        var f = PlanRow(id: "pf", kind: PlanKind.feed, earliest: t(13, 45), likely: t(14), latest: t(14, 15))
+        f.method = "bottle"; f.volumeMl = VolumeRange(min: 110, max: 130)
+        let p = PlanDTO(rows: plan().rows + [f], dayStart: t(7, 5), createdAt: t(7))
+        func row(_ now: Date) throws -> TodayTimeline.Entry {
+            let ev = [sleep("s", t(11, 4), t(12, 38))]
+            let feeds = FeedPrediction.list(plan: p, events: ev, home: HomeModel.make(events: ev, plan: p, now: now, calendar: cal), now: now)
+            let s = TodayTimeline.sections(events: ev, plan: p, now: now, calendar: cal, baby: baby, feeds: feeds)
+            return try XCTUnwrap(s.flatMap(\.entries).first { $0.id == "predicted-pf" })
+        }
+        XCTAssertEqual(try row(t(14, 5)).spoken, "Bottle, now, about 120 ml", "due: now")
+        XCTAssertEqual(try row(t(14, 20)).spoken, "Bottle, overdue, was due 2:00 pm, about 120 ml")
     }
 }

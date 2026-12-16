@@ -891,6 +891,8 @@ final class MockAPIClient: APIClient {
         try gate("billingStatus"); try missing("billing")
         return billingStatusValue
     }
+    /// The mock server keeps no events.
+    func sendTelemetry(_ payload: TelemetryPayload) async throws {}
     func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
         try gate("billingSync"); try missing("billing"); try ownerOnly()
         syncBillingCalls.append(BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))

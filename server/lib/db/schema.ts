@@ -608,6 +608,7 @@ export type LiveActivityJobKind =
   | "put_down_end"
   | "feed_upcoming"
   | "feed_due"
+  | "feed_overdue"
   | "feed_end"
   | "wake_soon"
   | "wake_window_open"
@@ -635,4 +636,39 @@ export const liveActivityJob = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("live_activity_job_baby_status_idx").on(t.babyId, t.status)],
+);
+
+export type ProductEventName =
+  | "sign_in_completed"
+  | "onboarding_started"
+  | "baby_added"
+  | "paywall_viewed"
+  | "paywall_plan_tapped"
+  | "purchase_started"
+  | "purchase_completed"
+  | "purchase_cancelled"
+  | "first_event_logged"
+  | "qr_invite_shared"
+  | "rating_prompt_shown";
+
+/**
+ * First-party funnel events. `anon_id` is a random id the app rotates on sign-out; it is never
+ * linked to a family, member, device or Apple account, so the table has no foreign keys.
+ */
+export const productEvent = pgTable(
+  "product_event",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    anonId: uuid("anon_id").notNull(),
+    eventName: text("event_name").$type<ProductEventName>().notNull(),
+    properties: jsonb("properties").$type<Record<string, string | boolean>>().notNull().default({}),
+    appVersion: text("app_version"),
+    osVersion: text("os_version"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("product_event_created_at_idx").on(t.createdAt),
+    index("product_event_event_name_created_at_idx").on(t.eventName, t.createdAt),
+    index("product_event_anon_id_created_at_idx").on(t.anonId, t.createdAt),
+  ],
 );

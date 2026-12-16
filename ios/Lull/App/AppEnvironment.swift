@@ -174,6 +174,15 @@ final class AppEnvironment {
         } else {
             connector = .system
         }
+        #if DEBUG
+        let debugBuild = true
+        #else
+        let debugBuild = false
+        #endif
+        let telemetryAPI = api
+        Telemetry.shared.configure(enabled: Telemetry.isEnabled(debug: debugBuild, isMock: isMock, environment: env)) { p in
+            try await telemetryAPI.sendTelemetry(p)
+        }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
         // the unit tests' host app shows no Live Activities
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
@@ -266,8 +275,12 @@ final class AppEnvironment {
         session.reloadIfNeeded()
         guard session.token != nil, await store.openBaby(id: link.babyId) else { return }
         NotificationCenter.default.post(name: NotificationRouting.openHome, object: nil)
-        if case .feed(_, let row) = link {
-            NotificationCenter.default.post(name: NotificationRouting.openPredictedFeed, object: nil, userInfo: ["rowId": row])
+        switch link {
+        case .feed(_, let row):
+            NotificationCenter.default.post(name: NotificationRouting.openPredictedFeed, object: nil, userInfo: row.map { ["rowId": $0] })
+        case .sleep:
+            NotificationCenter.default.post(name: NotificationRouting.openLogSleep, object: nil)
+        case .baby: break
         }
     }
 
@@ -278,6 +291,7 @@ final class AppEnvironment {
         store.afterSignIn(baby: s.baby, joining: joining)
         session.token = s.token
         store.expiryNotice = nil
+        Telemetry.shared.track(.signInCompleted(source: joining ? .joinInvite : .signIn, isNewFamily: s.created == true))
         billing.startListening()
         await billing.refreshStatus()
     }

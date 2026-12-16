@@ -47,6 +47,7 @@ struct OnboardingView: View {
         }
         .preferredColorScheme(.dark)
         .task {
+            model.trackStarted()
             model.billing?.startListening()
             await model.loadExistingBaby()
         }
@@ -166,6 +167,7 @@ private struct PlanPickerStep: View {
             PlanPickerContent(
                 billing: billing,
                 isOnboarding: true,
+                source: .onboarding,
                 onSelectManaged: { tier, cadence in _ = await model.chooseManagedPlan(tier: tier, cadence: cadence) },
                 onSelectBYOK: { cadence in _ = await model.chooseBYOKPlan(cadence: cadence) },
                 onRestore: { _ = await model.restoreFromPlanPicker() },

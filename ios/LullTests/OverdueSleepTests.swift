@@ -9,7 +9,7 @@ import XCTest
     let baby = BabyRef(name: "Theo", pronoun: .he)
     override func setUp() { Fmt.use24hOverride = false }
     override func tearDown() { Fmt.use24hOverride = nil }
-    func t(_ h: Int, _ m: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: h, minute: m))! }
+    func t(_ h: Int, _ m: Int = 0, _ s: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: h, minute: m, second: s))! }
 
     /// Up at 7:00, a nap at 12:00–13:00; the next nap: cue 2:40, ideal 2:55, down by 3:10, wake by 3:40 (45 min); bedtime ideal 7:00, down by 7:20.
     func plan() -> PlanDTO {
@@ -35,12 +35,29 @@ import XCTest
         XCTAssertEqual(o.detail(calendar: cal), "was due 2:55 pm · down by 3:10 pm")
     }
 
-    func testPastDownByItIsNapOverdueUntilThePlannedEnd() throws {
+    /// As the Live Activity (`LiveActivityProjection.putDownEnd`): shown 2 hours past its down-by, never before its planned end.
+    func testPastDownByItIsNapOverdueForTwoHours() throws {
         let o = try XCTUnwrap(overdue(t(15, 20)))
         XCTAssertEqual(o.label, "Nap overdue")
         XCTAssertTrue(o.pastDownBy)
-        XCTAssertNotNil(overdue(t(15, 35)), "until the planned end: 2:55 + 45 min = 3:40")
-        XCTAssertNil(overdue(t(15, 41)), "gone after it")
+        XCTAssertEqual(o.overdueAt, t(15, 10), "the down-by")
+        XCTAssertEqual(o.end, t(17, 10), "3:10 + 2 h, later than the planned end 3:40")
+        XCTAssertNotNil(overdue(t(15, 41)), "past the planned end: still overdue")
+        XCTAssertNotNil(overdue(t(17, 9)))
+        XCTAssertNil(overdue(t(17, 10)), "gone 2 hours past its down-by")
+    }
+
+    /// No down-by: overdue 15 minutes past the ideal time (not at the plan's latest), and shown 2 hours past the ideal time or until its planned end.
+    func testWithoutADownByItIsOverdueFifteenMinutesPastTheIdealTime() throws {
+        let nap = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 40),
+                          gradient: Gradient(cueFrom: t(14, 40), idealDown: t(14, 55), shouldWakeBy: t(15, 40)))
+        let p = PlanDTO(rows: [nap], dayStart: t(7), createdAt: t(7))
+        XCTAssertEqual(overdue(t(15, 9), events: napEvents(), plan: p)?.label, "Nap now", "14 minutes late")
+        let o = try XCTUnwrap(overdue(t(15, 10), events: napEvents(), plan: p))
+        XCTAssertEqual(o.label, "Nap overdue", "15 minutes late (the plan's latest is 3:40)")
+        XCTAssertEqual(o.overdueAt, t(15, 10))
+        XCTAssertEqual(o.end, t(16, 55), "2:55 + 2 h")
+        XCTAssertNil(overdue(t(16, 55), events: napEvents(), plan: p))
     }
 
     /// Only a real nap (20 min or more, near its time: `PlanShift.isNap`) ends it; a short false start does not.
@@ -53,13 +70,17 @@ import XCTest
         XCTAssertNil(overdue(t(15, 5), events: asleep), "asleep now")
     }
 
-    func testBedtimeUntilItsDownBy() throws {
+    func testBedtimeIsOverdueForTwoHoursPastItsDownBy() throws {
         let ev = napEvents() + [EventDTO(type: EventKind.sleep, start: t(14, 55), end: t(15, 40))]
         XCTAssertNil(overdue(t(18, 59), events: ev))
         let o = try XCTUnwrap(overdue(t(19, 5), events: ev))
         XCTAssertEqual(o.label, "Bedtime now")
         XCTAssertEqual(o.detail(calendar: cal), "was due 7:00 pm · down by 7:20 pm")
-        XCTAssertNil(overdue(t(19, 21), events: ev), "gone past its down-by")
+        let late = try XCTUnwrap(overdue(t(19, 21), events: ev), "past its down-by: overdue, not gone")
+        XCTAssertEqual(late.label, "Bedtime overdue")
+        XCTAssertEqual(late.end, t(21, 20))
+        XCTAssertNotNil(overdue(t(21, 19), events: ev))
+        XCTAssertNil(overdue(t(21, 20), events: ev), "gone 2 hours past its down-by")
     }
 
     // MARK: Where it shows
@@ -75,6 +96,37 @@ import XCTest
         let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
                               calendar: cal, feeds: [])
         XCTAssertEqual(late.label, "Nap overdue")
+        XCTAssertEqual(late.tone, .overdue)
+        XCTAssertEqual(late.seconds, 25 * 60, "how late: since the ideal 2:55")
+    }
+
+    // MARK: The coral stopwatch
+
+    func centre(_ now: Date, events: [EventDTO]? = nil) -> RingCentre {
+        let ev = events ?? napEvents()
+        return RingCentre(home: HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal), plan: plan(), now: now, calendar: cal, feeds: [])
+    }
+
+    func testDueIsSandOverTheAwakeTimeAndOverdueCountsUpHowLate() {
+        let due = centre(t(15, 0))
+        XCTAssertEqual(due.tone, .due)
+        XCTAssertTrue(due.showsElapsedWord); XCTAssertEqual(due.seconds, 2 * 3600, "the awake time")
+        let over = centre(t(15, 20, 40))
+        XCTAssertEqual(over.tone, .overdue); XCTAssertTrue(over.isOverdue)
+        XCTAssertEqual(over.seconds, 25 * 60, "whole minutes, rounded down")
+        XCTAssertEqual(over.chip, "was due 2:55 · awake 2h 20m")
+        XCTAssertEqual(over.spoken, "Nap overdue, 25 minutes late, was due 2:55, awake for 2 hours 20 minutes")
+        XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(over), "the stopwatch reads the chip")
+        XCTAssertEqual(DayRingCenter.titleLabel(over, home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal)), "Nap overdue")
+        XCTAssertEqual(centre(t(13, 50)).tone, .normal)
+    }
+
+    func testBedtimeOverdueCountsUpFromItsIdealTime() {
+        let ev = napEvents() + [EventDTO(type: EventKind.sleep, start: t(14, 55), end: t(15, 40))]
+        let c = centre(t(20, 10), events: ev)
+        XCTAssertEqual(c.label, "Bedtime overdue")
+        XCTAssertEqual(c.seconds, 70 * 60)
+        XCTAssertEqual(c.chip, "was due 7:00 · awake 4h 30m")
     }
 
     func testTheHeadline() {
@@ -92,8 +144,8 @@ import XCTest
         XCTAssertEqual(up.first?.title, "Nap now")
         XCTAssertEqual(up.first?.detail, "was due 2:55 pm · down by 3:10 pm")
         XCTAssertEqual(up.filter { $0.id == "plan-n2" }.count, 1, "the nap once")
-        let gone = TodayTimeline.sections(events: napEvents(), plan: plan(), now: t(15, 41), calendar: cal, baby: baby).first { $0.id == .comingUp }
-        XCTAssertFalse(gone?.entries.contains { $0.id == "plan-n2" } ?? false, "past its end")
+        let gone = TodayTimeline.sections(events: napEvents(), plan: plan(), now: t(17, 10), calendar: cal, baby: baby).first { $0.id == .comingUp }
+        XCTAssertFalse(gone?.entries.contains { $0.id == "plan-n2" } ?? false, "2 hours past its down-by")
     }
 
     // MARK: Review on #189
@@ -107,8 +159,9 @@ import XCTest
         XCTAssertFalse(c.hidesChip)
         let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
                               calendar: cal, feeds: [])
-        XCTAssertTrue(late.hidesChip, "no chip once overdue (not the next sleep's)")
-        XCTAssertNil(late.chip)
+        XCTAssertFalse(late.hidesChip, "its own chip once overdue (never the next sleep's)")
+        XCTAssertEqual(late.chip, "was due 2:55 · awake 2h 20m")
+        XCTAssertFalse(late.showsElapsedWord, "the number is how late, not the awake time")
         let calm = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(14), calendar: cal), plan: plan(), now: t(14),
                               calendar: cal, feeds: [])
         XCTAssertFalse(calm.showsElapsedWord); XCTAssertFalse(calm.hidesChip)

@@ -17,6 +17,7 @@ import {
   nudge,
   plan,
   plannerState,
+  productEvent,
   profileFact,
   question,
 } from "@/lib/db/schema";
@@ -130,6 +131,11 @@ describe("DELETE /api/account", () => {
       notificationUuid: "acct-test-uuid-1",
       notificationType: "TEST",
       environment: "production",
+    });
+    await ctx.db.insert(productEvent).values({
+      anonId: "3f1c2a4b-8d7e-4f60-9a1b-2c3d4e5f6a7b",
+      eventName: "onboarding_started",
+      properties: { step: "baby" },
     });
     const keep = await ctx.signIn("sub-keep");
     await ctx.db.insert(entitlementOverride).values({

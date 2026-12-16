@@ -894,4 +894,27 @@ import UserNotifications
                        "the ring waits for the pinned section's size, so it never shows at one size and jumps to another")
         XCTAssertTrue(HomeFit.fit(widthSide: 335, pageHeight: 700, zoneBarHeight: 96, restHeight: 150).measured)
     }
+
+    // MARK: Past the limit: coral
+
+    /// The zone bar's time left turns coral once the window has closed ("past the limit"), in the palette of the time of day.
+    func testTheZoneBarsTimeLeftIsCoralPastTheLimit() throws {
+        let bar = ZoneBarModel(title: "Nap window", start: t(12, 38), end: t(15, 10), marks: [])
+        XCTAssertEqual(bar.timeLeft(now: t(15, 20)), "past the limit")
+        XCTAssertTrue(bar.isPastLimit(now: t(15, 10))); XCTAssertFalse(bar.isPastLimit(now: t(15, 9)))
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), RingPalette.day.coral)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: true), RingPalette.night.coral)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15), night: false), Theme.text, "time left: the usual text")
+    }
+
+    /// The headline names the overdue nap as the centre does, and the stopwatch's chip keeps the time it was due.
+    func testTheHeadlineAndTheCentreAgreeOnAnOverdueNap() {
+        let ev = [EventDTO(id: "s", type: EventKind.sleep, start: t(11, 4), end: t(12, 38), updatedAt: t(12, 38))]
+        let now = t(15, 30)
+        let h = HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal)
+        let c = RingCentre(home: h, plan: plan(), now: now, calendar: cal, feeds: [])
+        XCTAssertEqual(c.label, "Nap overdue"); XCTAssertEqual(c.seconds, 35 * 60)
+        XCTAssertEqual(h.headline(now: now, calendar: cal, plan: plan()), "Nap overdue · was due 2:55pm")
+        XCTAssertEqual(c.chip, "was due 2:55 · awake 2h 52m")
+    }
 }

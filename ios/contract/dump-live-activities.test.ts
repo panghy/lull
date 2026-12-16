@@ -158,6 +158,7 @@ describe.skipIf(!out)("dump live activity contract fixtures", () => {
       put_down_overdue: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [awakeNap], logRev: 1 }, events: [], now: dt("16:20") })!,
       feed_upcoming: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [predBottle], logRev: 1 }, events: [], now: dt("14:40") })!,
       feed_due: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [predBottle], logRev: 1 }, events: [], now: dt("15:05") })!,
+      feed_overdue: projectLiveActivityState({ baby, familyBabyCount: 1, timeZone: TZ, plan: { rows: [predBottle], logRev: 1 }, events: [], now: dt("15:20") })!,
       feed_breast_overlap_night: projectLiveActivityState({
         baby,
         familyBabyCount: 2,
@@ -177,7 +178,7 @@ describe.skipIf(!out)("dump live activity contract fixtures", () => {
     };
 
     const phases = new Set<LiveActivityPhase>(Object.values(cases).map((c) => c.phase));
-    expect(phases.size).toBe(13);
+    expect(phases.size).toBe(14);
 
     for (const [name, state] of Object.entries(cases)) {
       const payload = JSON.stringify({

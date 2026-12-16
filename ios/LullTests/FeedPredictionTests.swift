@@ -497,6 +497,74 @@ import SwiftData
         XCTAssertTrue(up[0].isFuture)
     }
 
+    // MARK: Overdue: 15 minutes past its time (as the Live Activity's feed_overdue)
+
+    func testFifteenMinutesPastItsTimeAFeedIsOverdue() throws {
+        let due = try XCTUnwrap(predictions(napped(), now: t(14, 54)).first)
+        XCTAssertTrue(due.isDueNow); XCTAssertFalse(due.isOverdue, "14 minutes late: due")
+        XCTAssertEqual(due.dueLabel, "Feed now")
+        let over = try XCTUnwrap(predictions(napped(), now: t(14, 55)).first)
+        XCTAssertTrue(over.isOverdue, "15 minutes past 2:40")
+        XCTAssertEqual(over.dueLabel, "Feed overdue")
+        XCTAssertFalse(try XCTUnwrap(predictions(napped(), now: t(14, 15)).first).isOverdue, "not due: never overdue")
+    }
+
+    /// The ring, the centre and the headline let go of it 2 hours past its latest time (`LiveActivityProjection.feedEnd`); Coming up keeps it.
+    func testTwoHoursPastItsLatestTimeTheRingLetsGo() throws {
+        let p = plan(feeds: [feedRow("feed-1", t(14, 25), t(14, 40), t(14, 55), method: "bottle")])
+        let before = try XCTUnwrap(predictions([], now: t(16, 54), plan: p).first)
+        XCTAssertFalse(before.isPastWindow)
+        let after = try XCTUnwrap(predictions([], now: t(16, 55), plan: p).first, "still listed")
+        XCTAssertTrue(after.isPastWindow, "2:55 + 2 h")
+        let h = HomeModel.make(events: napped(), plan: p, now: t(16, 56), calendar: cal)
+        let ring = DayRingModel.make(events: napped(), plan: p, now: t(16, 56), calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(ring.predictedFeeds.isEmpty)
+        let c = RingCentre(home: h, plan: p, now: t(16, 56), calendar: cal, feeds: FeedPrediction.list(plan: p, events: napped(), home: h, now: t(16, 56)))
+        XCTAssertNotEqual(c.label, "Feed overdue")
+    }
+
+    func testTheCentreCountsUpAnOverdueFeedInCoral() {
+        let ev = napped(), p = plan(), now = t(15, 0)
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        let c = RingCentre(home: h, plan: p, now: now, calendar: cal, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: now))
+        XCTAssertEqual(c.label, "Feed overdue"); XCTAssertEqual(c.tone, .overdue); XCTAssertTrue(c.isDue)
+        XCTAssertEqual(c.seconds, 20 * 60, "since 2:40")
+        XCTAssertEqual(c.chip, "was due 2:40 · awake 2h 22m")
+        XCTAssertFalse(c.showsElapsedWord)
+        XCTAssertEqual(c.spoken, "Feed overdue, 20 minutes late, was due 2:40, awake for 2 hours 22 minutes")
+        let due = RingCentre(home: h, plan: p, now: t(14, 50), calendar: cal, feeds: FeedPrediction.list(plan: p, events: ev, home: h, now: t(14, 50)))
+        XCTAssertEqual(due.tone, .due)
+    }
+
+    func testAnOverdueFeedSaysFeedOverdueOnTheCardTheHeadlineAndComingUp() throws {
+        let ev = napped(), p = plan(), now = t(15, 0)
+        let f = try XCTUnwrap(predictions(ev, now: now).first)
+        let card = PredictedFeedCard(prediction: f, now: now, suggestedSide: nil, calendar: cal)
+        XCTAssertEqual(card.kicker, "Feed overdue")
+        XCTAssertEqual(card.title, "Bottle, overdue")
+        XCTAssertEqual(card.summary, "Was due 2:40 pm · ~120 ml")
+        XCTAssertEqual(card.voiceOver, "Feed overdue: bottle, about 120 millilitres, was due 2:40 PM")
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        XCTAssertEqual(h.headline(now: now, calendar: cal, plan: p, feeds: predictions(ev, now: now)), "Feed overdue · was due 2:40pm")
+        let up = try XCTUnwrap(TodayTimeline.sections(events: ev, plan: p, now: now, calendar: cal, baby: .they, feeds: predictions(ev, now: now))
+            .first { $0.id == .comingUp }).entries
+        let row = try XCTUnwrap(up.first { $0.id == "predicted-feed-1" })
+        XCTAssertEqual(row.title, "Bottle · feed overdue")
+        XCTAssertEqual(row.detail, "~120 ml · was due 2:40 pm")
+    }
+
+    /// The ghost: mint while coming, sand while due, coral once overdue (with a halo).
+    func testTheGhostIsMintSandThenCoral() throws {
+        let ev = napped()
+        let coming = try XCTUnwrap(predictions(ev, now: t(14, 15)).first)
+        XCTAssertEqual(GhostStyle(coming, now: t(14, 15)).tint, .mint); XCTAssertFalse(GhostStyle(coming, now: t(14, 15)).halo)
+        let due = try XCTUnwrap(predictions(ev, now: t(14, 50)).first)
+        XCTAssertEqual(GhostStyle(due, now: t(14, 50)).tint, .sand); XCTAssertTrue(GhostStyle(due, now: t(14, 50)).prominent)
+        let over = try XCTUnwrap(predictions(ev, now: t(15, 0)).first)
+        let s = GhostStyle(over, now: t(15, 0))
+        XCTAssertEqual(s.tint, .coral); XCTAssertTrue(s.prominent); XCTAssertTrue(s.halo)
+    }
+
     // MARK: An overdue feed stays until a feeding is logged
 
     /// Past its likely time with nothing logged, a predicted feed stays as "Feed now" until a bottle or a breast feed is logged.
@@ -525,7 +593,7 @@ import SwiftData
         let up = try XCTUnwrap(TodayTimeline.sections(events: [], plan: plan(), now: t(15, 30), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
                                                       feeds: feeds).first { $0.id == .comingUp })
         let short = ComingUp.collapsed(up.entries)
-        XCTAssertTrue(short.contains { $0.id == "predicted-feed-1" && $0.title.contains("feed now") }, short.map(\.title).description)
+        XCTAssertTrue(short.contains { $0.id == "predicted-feed-1" && $0.title.contains("feed overdue") }, short.map(\.title).description)
         XCTAssertFalse(short.contains { $0.id == "predicted-feed-2" }, "the later feed is behind Show all")
     }
 }

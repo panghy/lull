@@ -66,6 +66,8 @@ struct DayRingModel: Equatable {
     var stirs: [Stir] = []
     /// The planner's predicted feeds on this ring: ghosts (one due now sits at now).
     var predictedFeeds: [FeedPrediction] = []
+    /// Overdue: a put-down past its down-by, or a sleep past its must-wake, from then to now (a coral arc on the window line).
+    var overrun: ClosedRange<Date>? = nil
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
     /// The elapsed part of the track: from the ring's start to now (all of it once the ring's end has passed); nil before the start. It is
@@ -114,7 +116,9 @@ struct DayRingModel: Equatable {
             guard let gr, let o = gr.cueFrom, let c = gr.mustDownBy ?? gr.idealDown else { return nil }
             return Window(kind: .putDown, opens: o, turns: gr.idealDown, closes: c)
         }
-        if h.phase == .awake { if let w = putDown(h.sleepRow?.gradient) { windows.append(w) } }
+        let overdue = h.phase == .awake ? OverdueSleep.find(home: h, plan: plan, now: now) : nil
+        // an overdue put-down keeps its own window (once past its down-by Home's next sleep is the one after it)
+        if h.phase == .awake { if let w = putDown((overdue?.row ?? h.sleepRow)?.gradient) { windows.append(w) } }
         else {
             if let gr = h.sleepRow?.gradient, let o = gr.canWakeFrom, let c = gr.mustWakeBy ?? gr.shouldWakeBy {
                 windows.append(Window(kind: .wake, opens: o, turns: gr.shouldWakeBy, closes: c))
@@ -160,6 +164,12 @@ struct DayRingModel: Equatable {
         func anchor(_ kind: Anchor.Kind, _ t: Date, estimate: Bool) -> Anchor {
             Anchor(kind: kind, time: t, isEstimate: estimate, text: (estimate ? "~" : "") + Fmt.clockAmPm(t, calendar: calendar).uppercased())
         }
+        // kept on the ring: an overdue time at or past its end draws nothing
+        let overdueFrom = overdue.flatMap { $0.pastDownBy ? $0.overdueAt : nil } ?? OverdueWake.find(home: h, plan: plan, now: now)?.mustWakeBy
+        let overrun = overdueFrom.flatMap { from -> ClosedRange<Date>? in
+            let lo = max(from, g.start), hi = min(now, g.end)
+            return lo < hi ? lo...hi : nil
+        }
         let startAnchor = anchor(g.isNight ? .sunset : .sun, g.start, estimate: g.startIsGuess)
         let endAnchor = anchor(g.isNight ? .sun : .sunset, g.end, estimate: g.endIsGuess || now < g.end)
         return DayRingModel(start: g.start, end: g.end, now: now, isNight: g.isNight, startAnchor: startAnchor, endAnchor: endAnchor, sleeps: sleeps,
@@ -168,7 +178,8 @@ struct DayRingModel: Equatable {
                             bedtimeRowID: g.isNight ? nil : plan?.rows.last(where: { $0.kind == PlanKind.bedtime && $0.likely > now })?.id,
                             diapers: diapers, stirs: stirs,
                             predictedFeeds: FeedPrediction.list(plan: plan, events: events, home: h, now: now, logged: loggedPredictions, knowledge: feedKnowledge, dreamFeedOn: dreamFeedOn)
-                                .filter { $0.at >= g.start && $0.at <= g.end && !$0.isPastWindow })   // a dream feed past its window: listed only
+                                .filter { $0.at >= g.start && $0.at <= g.end && !$0.isPastWindow },   // past its window: listed only
+                            overrun: overrun)
     }
 }
 
@@ -272,6 +283,17 @@ struct DayRing: View {
                     P.stroke(pill, with: .color(p.lavender), style: dotted)
                 }
             }
+            // overdue: a coral arc on the window line from the overdue time to now, with a soft glow
+            if let o = m.overrun {
+                let line = l.arc(from: ang(o.lowerBound), to: ang(o.upperBound), radius: l.windowRadius)
+                if style.glow > 0 {
+                    L.drawLayer { G in
+                        G.addFilter(.blur(radius: 3 * u))
+                        G.stroke(line, with: .color(p.coral.opacity(0.5 * style.glow)), style: StrokeStyle(lineWidth: 6 * u, lineCap: .round))
+                    }
+                }
+                L.stroke(line, with: .color(p.coral), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
+            }
             // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
             let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
             let tubes: [(pill: Path, color: Color)] = m.sleeps.map { s in
@@ -296,16 +318,21 @@ struct DayRing: View {
         let lw = (increasedContrast ? 2.2 : 1.6) * u
         let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
         // predicted feeds first (the logged badges go over them): a ghost badge, never merged, with a dashed mint
-        // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph; the dream feed's has a moon
+        // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph; the dream feed's has a moon.
+        // Due it is sand; overdue coral, with a soft halo
         for f in m.predictedFeeds {
             let c = l.point(.degrees(m.ghostDegrees(f, layout: l)), radius: l.radius)
             let r = l.badgeRadius - lw / 2
-            let style = GhostStyle(f, now: m.now), prominent = style.prominent
+            let style = GhostStyle(f, now: m.now), prominent = style.prominent, tint = style.color(in: p)
+            if style.halo {
+                let hr = l.badgeRadius + 3 * u
+                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - hr, y: c.y - hr, width: 2 * hr, height: 2 * hr)), with: .color(tint.opacity(0.4)), lineWidth: 2 * u)
+            }
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - l.badgeRadius, y: c.y - l.badgeRadius, width: 2 * l.badgeRadius, height: 2 * l.badgeRadius)), with: .color(p.bg.opacity(0.72)))
-            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(p.mint),
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(tint),
                        style: prominent ? line : StrokeStyle(lineWidth: lw, lineCap: .round, dash: [2.6 * u, 2.6 * u]))
             let glyph = style.glyph == .drop ? RingGlyphs.drop(at: c, u: u) : RingGlyphs.bottle(at: c, u: u)
-            ctx.stroke(glyph, with: .color(p.mint.opacity(prominent ? 1 : 0.6)), style: line)
+            ctx.stroke(glyph, with: .color(tint.opacity(prominent ? 1 : 0.6)), style: line)
             if style.moon {
                 // a dark rim so it reads over the track and the outline, then the moon in the night's lavender
                 let moon = RingGlyphs.moon(at: c, u: u, badgeRadius: l.badgeRadius)
@@ -466,7 +493,7 @@ struct DayRingCenter: View {
         VStack(spacing: 6) {
             // the label (bold, 5.4% of the box); a countdown or "Feed now" in the accent colour, so it reads at a glance
             Text(centre.label).font(.system(size: 0.054 * w, weight: .bold))
-                .foregroundStyle(centre.isCountdown || centre.isDue ? Theme.accent : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(Self.labelColor(centre.tone, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
             // "Nap now": the number is the awake time, so it is named ("Awake for"), never read as how late
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
@@ -476,10 +503,11 @@ struct DayRingCenter: View {
                 let parts = HomeModel.durationParts(seconds)
                 // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 21% of the box, 16% for two parts
                 let size = (parts.count > 1 ? 0.16 : 0.21) * w
+                let ink = centre.isOverdue ? palette.coral : palette.text
                 ViewThatFits(in: .horizontal) {
-                    Self.durationText(parts, size: size, color: palette.text).fixedSize()
-                    Self.durationText(parts, size: size * 0.82, color: palette.text).fixedSize()
-                    Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: palette.text).fixedSize()
+                    Self.durationText(parts, size: size, color: ink).fixedSize()
+                    Self.durationText(parts, size: size * 0.82, color: ink).fixedSize()
+                    Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: ink).fixedSize()
                 }
                 .frame(height: size * 1.02)
                 .accessibilityElement(children: .combine)
@@ -491,8 +519,8 @@ struct DayRingCenter: View {
             // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
             if !centre.hidesChip, let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds) {
                 // sand while the window is open or the plan is old; no outline
-                Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
-                    .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(0.04 * w, weight: .medium))
+                    .foregroundStyle(centre.isOverdue || ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Capsule().fill(palette.chipBg))
                     .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
@@ -515,7 +543,17 @@ struct DayRingCenter: View {
     /// What VoiceOver calls the title: the countdown's or "Feed now" label, else the state ("Asleep" while stirring, as the screen shows).
     static func titleLabel(_ c: RingCentre, home: HomeModel) -> String { c.isCountdown || c.isDue ? c.label : home.title }
     /// The window chip is read with the countdown ("Nap in 5 minutes, ideal time 2:55, down by 3:10"): not a second time.
-    static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { c.isCountdown && c.chip != nil }
+    static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { (c.isCountdown || c.isOverdue) && c.chip != nil }
+
+    /// The label's colour: lavender counting down, sand when due, coral overdue, else the text.
+    static func labelColor(_ tone: RingCentre.Tone, palette: RingPalette) -> Color {
+        switch tone {
+        case .countdown: Theme.accent
+        case .due: palette.sand
+        case .overdue: palette.coral
+        case .normal: palette.text
+        }
+    }
 
     /// "18" heavy and "min" smaller beside it: the number at the size (SF Pro Display Heavy, fixed-width digits), its unit at 42%, bold.
     static func durationText(_ parts: [(number: String, unit: String)], size: CGFloat, color: Color) -> some View {

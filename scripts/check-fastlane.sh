@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Validates ios/fastlane config, App Store Connect metadata limits, public-repo
-# secret/PII hygiene, and Ruby syntax (when ruby is installed or REQUIRE_RUBY=1).
+# secret/PII hygiene, PrivacyInfo.xcprivacy, and Ruby syntax (when ruby is installed or REQUIRE_RUBY=1).
 set -euo pipefail
 
 ios_dir="${1:-$(cd "$(dirname "$0")/.." && pwd)/ios}"
@@ -225,7 +225,84 @@ if (errors.length > 0) {
 }
 NODE
 
-# 6. Ruby syntax check
+# 6. PrivacyInfo.xcprivacy validation
+python3 - "$ios_dir/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
+import os
+import plistlib
+import sys
+
+manifest_path = sys.argv[1]
+errors = []
+
+if not os.path.isfile(manifest_path):
+    print(f"fastlane check error: missing required file: Lull/Resources/PrivacyInfo.xcprivacy", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    with open(manifest_path, "rb") as f:
+        plist = plistlib.load(f)
+except Exception as exc:
+    print(f"fastlane check error: Lull/Resources/PrivacyInfo.xcprivacy is not valid plist XML: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if not isinstance(plist, dict):
+    errors.append("Lull/Resources/PrivacyInfo.xcprivacy: root element must be a dict")
+else:
+    if plist.get("NSPrivacyTracking") is not False:
+        errors.append("Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyTracking must be false")
+
+    collected = plist.get("NSPrivacyCollectedDataTypes")
+    app_functionality = (True, ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+    # Per type: (NSPrivacyCollectedDataTypeLinked, NSPrivacyCollectedDataTypePurposes).
+    expected_rules = {
+        "NSPrivacyCollectedDataTypeName": app_functionality,
+        "NSPrivacyCollectedDataTypeUserID": app_functionality,
+        "NSPrivacyCollectedDataTypePurchaseHistory": app_functionality,
+        "NSPrivacyCollectedDataTypeOtherUserContent": app_functionality,
+        "NSPrivacyCollectedDataTypeDeviceID": app_functionality,
+        "NSPrivacyCollectedDataTypeProductInteraction": (False, ["NSPrivacyCollectedDataTypePurposeAnalytics"]),
+    }
+    expected_types = list(expected_rules)
+    if not isinstance(collected, list):
+        errors.append("Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes must be an array")
+    else:
+        seen = set()
+        for idx, entry in enumerate(collected):
+            if not isinstance(entry, dict):
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes[{idx}] must be a dict")
+                continue
+            dtype = entry.get("NSPrivacyCollectedDataType")
+            if not isinstance(dtype, str) or not dtype:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes[{idx}] missing NSPrivacyCollectedDataType string")
+                continue
+            if dtype in seen:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: duplicate NSPrivacyCollectedDataType {dtype}")
+            seen.add(dtype)
+            if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypeTracking = false")
+            rule = expected_rules.get(dtype)
+            if rule is None:
+                continue
+            linked, purposes = rule
+            if entry.get("NSPrivacyCollectedDataTypeLinked") is not linked:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypeLinked = {str(linked).lower()}")
+            if entry.get("NSPrivacyCollectedDataTypePurposes") != purposes:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypePurposes = [{', '.join(purposes)}]")
+
+        missing = [t for t in expected_types if t not in seen]
+        if missing:
+            errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: missing NSPrivacyCollectedDataTypes: {', '.join(missing)}")
+        unexpected = sorted(seen - set(expected_types))
+        if unexpected:
+            errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: unexpected NSPrivacyCollectedDataTypes: {', '.join(unexpected)}")
+
+if errors:
+    for err in errors:
+        print(f"fastlane check error: {err}", file=sys.stderr)
+    sys.exit(1)
+PY
+
+# 7. Ruby syntax check
 ruby_files=(
   "$ios_dir/Gemfile"
   "$ios_dir/fastlane/Appfile"

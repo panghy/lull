@@ -153,7 +153,7 @@ struct HomeView: View {
             } else { ringSheetContent(s).formSheet() }
         }
         .sheet(isPresented: $showPlanPicker) {
-            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName) {
+            PlanPickerSheet(billing: billing, isOwner: store.isFamilyOwner, ownerName: store.familyOwnerName, source: .home) {
                 Task { await store.refresh(showPlanning: true) }
             }
         }
