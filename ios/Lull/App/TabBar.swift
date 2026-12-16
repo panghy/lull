@@ -57,6 +57,8 @@ enum NotificationRouting {
     /// A tap on a banner or on one of its buttons opens Home; swiping the notification away does not.
     static func opensHome(actionID: String) -> Bool { actionID != UNNotificationDismissActionIdentifier }
     static let openHome = Notification.Name("lull.openHome")
+    /// A Live Activity's Log feed (a predicted bottle with no amount): the Feeding card of that prediction (`userInfo["rowId"]`).
+    static let openPredictedFeed = Notification.Name("lull.openPredictedFeed")
 }
 
 /// Home, Chat, a big + (the Log sheet), History, Settings. Icons only.

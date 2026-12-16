@@ -40,7 +40,11 @@ struct LullApp: App {
             .sheet(isPresented: Binding(get: { env.join.presented }, set: { if !$0 && env.join.presented { env.join.finish() } })) {
                 JoinSheet(join: env.join, env: env)
             }
-            .onOpenURL { url in Task { _ = await env.join.open(url: url) } }
+            .onOpenURL { url in
+                // lull://baby/<id> from a Live Activity; anything else is an invite link
+                if let link = LullDeepLink(url: url) { Task { await env.openDeepLink(link) } }
+                else { Task { _ = await env.join.open(url: url) } }
+            }
             .task { await openTestLink() }
             .task(id: env.session.token != nil) {
                 if env.session.token != nil {
@@ -50,7 +54,9 @@ struct LullApp: App {
             .preferredColorScheme(.dark)
             .tint(Theme.lavender)
         }
-        .onChange(of: scenePhase) { _, p in if p == .active { env.session.reloadIfNeeded() } }
+        .onChange(of: scenePhase) { _, p in
+            if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
+        }
     }
 }
 

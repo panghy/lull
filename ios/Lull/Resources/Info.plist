@@ -18,17 +18,30 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>baby.lull.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>lull</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Lull reads the QR code of a family invite with the camera.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Fraunces.ttf</string>
 		<string>Inter.ttf</string>
 	</array>
-	<key>NSCameraUsageDescription</key>
-	<string>Lull reads the QR code of a family invite with the camera.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>

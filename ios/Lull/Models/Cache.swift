@@ -67,9 +67,12 @@ final class PendingOp {
     var clock: Date?
     /// The baby of the event: the write goes out with this baby's `X-Lull-Baby`, whichever baby is on screen. "" as for `CachedEvent`.
     var babyId: String = ""
+    /// "commit" or "undo" for a write made by a Lock Screen button or its Undo: sent as `X-Lull-Widget-Action`. Nil for every other write.
+    var widgetAction: String? = nil
 
-    init(kind: String, eventID: String, createdAt: Date, clock: Date? = nil, babyId: String = "") {
+    init(kind: String, eventID: String, createdAt: Date, clock: Date? = nil, babyId: String = "", widgetAction: String? = nil) {
         id = UUID(); self.kind = kind; self.eventID = eventID; self.createdAt = createdAt; self.clock = clock; self.babyId = babyId
+        self.widgetAction = widgetAction
     }
 }
 

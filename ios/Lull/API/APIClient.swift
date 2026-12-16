@@ -14,6 +14,10 @@ enum APIError: Error, Equatable {
 struct DeviceInfo: Encodable, Equatable {
     /// Nil before the parent has allowed notifications: the server takes any of the fields.
     var apnsToken: String?
+    /// The push-to-start token of Lull's Live Activities (`Activity.pushToStartTokenUpdates`): the server starts a card with it.
+    /// Nil leaves the server's as it is; `clearsLiveActivityStartToken` sends null (Live Activities turned off).
+    var liveActivityStartToken: String?
+    var clearsLiveActivityStartToken = false
     var apnsEnvironment: String
     var platform = "iphone"
     var appBuild: String
@@ -26,15 +30,21 @@ struct DeviceInfo: Encodable, Equatable {
         "log_event@1", "edit_event@1", "delete_event@1", "get_events@1", "get_daily_summaries@1", "get_profile@1", "get_age_reference@1",
     ]
 
-    init(apnsToken: String? = nil, apnsEnvironment: String = DeviceInfo.currentEnvironment, appBuild: String) {
-        self.apnsToken = apnsToken; self.apnsEnvironment = apnsEnvironment; self.appBuild = appBuild
+    init(apnsToken: String? = nil, liveActivityStartToken: String? = nil, clearsLiveActivityStartToken: Bool = false,
+         apnsEnvironment: String = DeviceInfo.currentEnvironment, appBuild: String) {
+        self.apnsToken = apnsToken; self.liveActivityStartToken = liveActivityStartToken
+        self.clearsLiveActivityStartToken = clearsLiveActivityStartToken; self.apnsEnvironment = apnsEnvironment; self.appBuild = appBuild
     }
 
-    private enum CodingKeys: String, CodingKey { case apnsToken, apnsEnvironment, platform, appBuild, toolManifest }
+    private enum CodingKeys: String, CodingKey { case apnsToken, liveActivityStartToken, apnsEnvironment, platform, appBuild, toolManifest }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        // The environment belongs to the token: without a token it is left out.
-        if let apnsToken { try c.encode(apnsToken, forKey: .apnsToken); try c.encode(apnsEnvironment, forKey: .apnsEnvironment) }
+        if let apnsToken { try c.encode(apnsToken, forKey: .apnsToken) }
+        if let liveActivityStartToken { try c.encode(liveActivityStartToken, forKey: .liveActivityStartToken) }
+        else if clearsLiveActivityStartToken { try c.encodeNil(forKey: .liveActivityStartToken) }
+        // The environment belongs to the tokens: sent with either one (a phone with alerts off can still have a start token, and a
+        // sandbox build must not be taken for production), left out with neither.
+        if apnsToken != nil || liveActivityStartToken != nil { try c.encode(apnsEnvironment, forKey: .apnsEnvironment) }
         try c.encode(platform, forKey: .platform); try c.encode(appBuild, forKey: .appBuild); try c.encode(toolManifest, forKey: .toolManifest)
     }
 
@@ -54,6 +64,24 @@ struct DeviceInfo: Encodable, Equatable {
 enum BabyScope {
     @TaskLocal static var current: String?
     static let header = "X-Lull-Baby"
+}
+
+/// A write made by a Lock Screen button (`commit`) or its Undo (`undo`). The queue keeps it with the write and the HTTP client sends it as
+/// `X-Lull-Widget-Action` on `POST /events`, `PATCH /events/:id` and `DELETE /events/:id`, so the server holds the partner pushes back
+/// while the card shows its 10-second Undo, and lets them go on Undo.
+enum WidgetActionScope {
+    @TaskLocal static var current: String?
+    static let header = "X-Lull-Widget-Action"
+    static let commit = "commit"
+    static let undo = "undo"
+}
+
+/// Body of `PUT /api/live-activities`: this device's push token for one baby's Live Activity.
+struct LiveActivityRegistration: Encodable, Equatable {
+    var activityId: String
+    var babyId: String
+    var pushToken: String
+    var apnsEnvironment: String? = DeviceInfo.currentEnvironment
 }
 
 /// The server's error code in a JSON error body (`{"error":{"code":"..."}}`), or nil.
@@ -106,6 +134,10 @@ protocol APIClient: AnyObject {
     /// An edit of an event the server has. 404 `not_found`: it is deleted there. 409: the stored event is newer.
     func patchEvent(_ event: EventDTO) async throws -> EventResponse
     func registerDevice(_ device: DeviceInfo) async throws
+    /// `PUT /api/live-activities`: the push token of a Live Activity on this device (one per baby; a newer activity replaces the older).
+    func upsertLiveActivity(_ registration: LiveActivityRegistration) async throws
+    /// `DELETE /api/live-activities/:activityId`: the activity ended on this device. Idempotent.
+    func deleteLiveActivity(activityId: String) async throws
     /// `PATCH /api/baby`: name, birth date, due date, feeding types.
     func updateBaby(_ fields: BabyFields) async throws -> BabyDTO
     /// A `PATCH /api/baby` that changes only the pronoun.
@@ -224,6 +256,7 @@ final class HTTPAPIClient: APIClient {
         if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
         if let d = deviceProvider() { req.setValue(d, forHTTPHeaderField: "X-Lull-Device") }
         if let b = BabyScope.current { req.setValue(b, forHTTPHeaderField: BabyScope.header) }
+        if let w = WidgetActionScope.current { req.setValue(w, forHTTPHeaderField: WidgetActionScope.header) }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try LullJSON.encoder.encode(AnyEncodable(body))
@@ -272,6 +305,12 @@ final class HTTPAPIClient: APIClient {
     }
     func patchEvent(_ event: EventDTO) async throws -> EventResponse { try await send("PATCH", "events/\(event.id)", PatchBody(event)) }
     func registerDevice(_ device: DeviceInfo) async throws { _ = try await request("PATCH", "device", body: device) }
+    func upsertLiveActivity(_ registration: LiveActivityRegistration) async throws {
+        _ = try await BabyScope.$current.withValue(nil) { try await request("PUT", "live-activities", body: registration) }
+    }
+    func deleteLiveActivity(activityId: String) async throws {
+        _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "live-activities/\(activityId)") }
+    }
     func updateBaby(_ fields: BabyFields) async throws -> BabyDTO {
         let r: BabyResponse = try await send("PATCH", "baby", fields)
         return r.baby

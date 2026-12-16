@@ -4,16 +4,7 @@ import SwiftUI
 enum BabyLook {
     /// One per possible baby (a family has up to 8), the same on every phone: picked by the baby's colour slot from the server,
     /// which does not shift when a sibling is removed (by its place in the family's list, oldest first, from an older server).
-    static let colours: [Color] = [
-        Color(red: 0.71, green: 0.67, blue: 0.97),   // lavender
-        Color(red: 0.58, green: 0.86, blue: 0.77),   // mint
-        Color(red: 0.99, green: 0.83, blue: 0.40),   // sun
-        Color(red: 0.98, green: 0.58, blue: 0.33),   // sunset
-        Color(red: 0.90, green: 0.82, blue: 0.66),   // sand
-        Color(red: 1.00, green: 0.55, blue: 0.53),   // coral
-        Color(red: 0.66, green: 0.67, blue: 0.84),   // slate
-        Color(red: 0.93, green: 0.66, blue: 0.86),   // rose
-    ]
+    static let colours: [Color] = LullBabyColours.all
 
     static func colourIndex(of id: String, in babies: [BabyDTO]) -> Int {
         if let slot = babies.first(where: { $0.id == id })?.colorIndex, colours.indices.contains(slot) { return slot }

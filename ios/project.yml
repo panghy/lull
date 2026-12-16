@@ -24,9 +24,16 @@ targets:
           - Billing/Products.storekit
       - path: Lull/Billing/Products.storekit
         buildPhase: none
+      # the Live Activity's attributes, palette and presentation: compiled into the app and the widget extension
+      - path: LullLiveActivityShared
+    dependencies:
+      - target: LullWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app
+        # the Lock Screen intents run their action only in the app's process
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) LULL_APP
         PRODUCT_NAME: Lull
         INFOPLIST_KEY_CFBundleDisplayName: Lull
         GENERATE_INFOPLIST_FILE: NO
@@ -39,11 +46,20 @@ targets:
         basedOnDependencyAnalysis: false
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+          - $(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/PlugIns/LullWidgets.appex/Info.plist
         script: |
           # Release builds (Archive) get the UTC time as build number (yymmddHHMM): unique and rising for every upload.
-          # Runs before code signing, so the signature covers it.
+          # Computed once and written to the app and its embedded widget extension, which must match (ITMS-90473).
+          # Runs before the app is signed, so its signature covers it; the extension, signed when it was embedded, is signed again.
           if [ "$CONFIGURATION" = "Release" ]; then
-            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(date -u +%y%m%d%H%M)" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+            BUILD_NUM=$(date -u +%y%m%d%H%M)
+            APPEX="$TARGET_BUILD_DIR/$WRAPPER_NAME/PlugIns/LullWidgets.appex"
+            if [ ! -f "$APPEX/Info.plist" ]; then echo "error: LullWidgets.appex is not embedded in $WRAPPER_NAME"; exit 1; fi
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$APPEX/Info.plist"
+            if [ "$CODE_SIGNING_ALLOWED" != "NO" ] && [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ]; then
+              /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --preserve-metadata=identifier,entitlements,flags --timestamp=none "$APPEX"
+            fi
           fi
     info:
       path: Lull/Resources/Info.plist
@@ -57,6 +73,11 @@ targets:
         UIRequiresFullScreen: false
         UIUserInterfaceStyle: Dark
         UIBackgroundModes: [remote-notification]
+        NSSupportsLiveActivities: true
+        # lull://baby/<id>: a tap on the Live Activity opens that baby's Home
+        CFBundleURLTypes:
+          - CFBundleURLName: baby.lull.app
+            CFBundleURLSchemes: [lull]
         NSCameraUsageDescription: Lull reads the QR code of a family invite with the camera.
         ITSAppUsesNonExemptEncryption: false
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -69,6 +90,38 @@ targets:
         # the OpenRouter sign-in's https callback (lull.family serves the apple-app-site-association)
         com.apple.developer.associated-domains: ["webcredentials:lull.family", "applinks:lull.family"]
         com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.security.application-groups: [group.baby.lull.app]
+  LullWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LullWidgets
+      - path: LullLiveActivityShared
+      # the card's faces, as in the app (the extension cannot read the app's bundle)
+      - path: Lull/Resources/Fonts
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.widgets
+        PRODUCT_NAME: LullWidgets
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: LullWidgets/Resources/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS: LullWidgets/Resources/LullWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: LullWidgets/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Lull
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts: [Fraunces.ttf, Inter.ttf]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: LullWidgets/Resources/LullWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.baby.lull.app]
   LullTests:
     type: bundle.unit-test
     platform: iOS
