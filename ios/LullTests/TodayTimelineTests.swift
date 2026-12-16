@@ -276,7 +276,7 @@ import XCTest
     }
 
     func testAnEmptyComingUpIsHiddenByDayToo() {
-        XCTAssertEqual(build([bottle("f", t(19, 30))], now: t(20)).map(\.id).first, .earlier, "after bedtime's row: nothing coming up")
+        XCTAssertEqual(build([bottle("f", t(19, 30))], now: t(21, 5)).map(\.id).first, .earlier, "2 hours past bedtime's row: nothing coming up")
     }
 
     func testAnOpenNapIsStillGoingAndNothingShowsIdsOrKeys() {
@@ -306,7 +306,7 @@ import XCTest
     }
 
     func testPastPlanRowsAreNotComingUp() {
-        XCTAssertEqual(build([], now: t(16)).first?.entries.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is in the past")
+        XCTAssertEqual(build([], now: t(17)).first?.entries.filter { $0.kind == .planned }.map(\.title), ["Bedtime"], "the 2:55 nap row is 2 hours past")
     }
 
     func testDurationsReadShort() {

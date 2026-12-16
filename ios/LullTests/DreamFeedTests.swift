@@ -74,16 +74,21 @@ import SwiftData
     /// not nag about it.
     func testPastItsWindowTheDreamFeedStaysInTheListButTheRingDoesNotNag() throws {
         XCTAssertTrue(list(night(), now: t(23)).contains { $0.id == "df" && $0.isDueNow && !$0.isPastWindow }, "at the end of its window: due")
-        let late = try XCTUnwrap(list(night(), now: t(23, 30)).first { $0.id == "df" }, "11:30 pm, nothing logged: still listed")
+        // as the Live Activity (`LiveActivityProjection.feedEnd`): on the ring for 2 hours past its latest time (11 pm + 2 h = 1 am)
+        let over = try XCTUnwrap(list(night(), now: t(23, 30)).first { $0.id == "df" })
+        XCTAssertTrue(over.isOverdue); XCTAssertFalse(over.isPastWindow, "11:30 pm: still on the ring, overdue")
+        XCTAssertEqual(centre(night(), now: t(23, 30)).label, "Dream feed overdue")
+        XCTAssertTrue(ring(night(), now: t(23, 30)).predictedFeeds.contains { $0.id == "df" }, "its coral ghost")
+        let late = try XCTUnwrap(list(night(), now: t(25)).first { $0.id == "df" }, "1 am, nothing logged: still listed")
         XCTAssertTrue(late.isDueNow); XCTAssertTrue(late.isPastWindow)
         XCTAssertTrue(list(night(), now: t(26)).contains { $0.id == "df" }, "2 am: still there until a feed is logged")
         XCTAssertFalse(list(night() + [bottle("b", t(26, 10))], now: t(26, 20)).contains { $0.id == "df" }, "a feed logged: gone")
-        let c = centre(night(), now: t(23, 30))
+        let c = centre(night(), now: t(25, 30))
         XCTAssertFalse(c.isDue); XCTAssertEqual(c.label, "Asleep for", "the centre does not nag")
-        let h = HomeModel.make(events: night(), plan: plan(), now: t(23, 30), calendar: cal)
-        let line = h.headlineLine(now: t(23, 30), calendar: cal, plan: plan(), feeds: list(night(), now: t(23, 30)))?.text ?? ""
-        XCTAssertFalse(line.contains("now"), line)
-        XCTAssertFalse(ring(night(), now: t(23, 30)).predictedFeeds.contains { $0.id == "df" }, "no ghost on the ring past its window")
+        let h = HomeModel.make(events: night(), plan: plan(), now: t(25, 30), calendar: cal)
+        let line = h.headlineLine(now: t(25, 30), calendar: cal, plan: plan(), feeds: list(night(), now: t(25, 30)))?.text ?? ""
+        XCTAssertFalse(line.contains("now") || line.contains("overdue"), line)
+        XCTAssertFalse(ring(night(), now: t(25, 30)).predictedFeeds.contains { $0.id == "df" }, "no ghost on the ring past its window")
     }
 
     func testTheLateDreamFeedGoesWhenSwitchedOffSkippedOrTheNightEnds() {
@@ -102,7 +107,7 @@ import SwiftData
         let up = try XCTUnwrap(TodayTimeline.sections(events: night(), plan: plan(), now: t(23, 30), calendar: cal, baby: BabyRef(name: "Theo", pronoun: .he),
                                                       feeds: feeds).first { $0.id == .comingUp })
         let row = try XCTUnwrap(up.entries.first { $0.id == "predicted-df" })
-        XCTAssertEqual(row.title, "Dream feed now")
+        XCTAssertEqual(row.title, "Dream feed overdue", "an hour late")
         XCTAssertTrue(row.detail.hasSuffix("was due 10:30 pm"), row.detail)
     }
 
@@ -154,8 +159,8 @@ import SwiftData
     }
 
     func testAnOverdueDreamFeedsCardSaysNow() throws {
-        let df = try XCTUnwrap(list(night(), now: t(22, 45)).first { $0.id == "df" })
-        let c = PredictedFeedCard(prediction: df, now: t(22, 45), suggestedSide: nil, calendar: cal)
+        let df = try XCTUnwrap(list(night(), now: t(22, 40)).first { $0.id == "df" })
+        let c = PredictedFeedCard(prediction: df, now: t(22, 40), suggestedSide: nil, calendar: cal)
         XCTAssertEqual(c.kicker, "Dream feed now")
         XCTAssertEqual(c.title, "Dream feed, now")
         XCTAssertEqual(c.summary, "Now for ~120 ml · was due 10:30 pm")
@@ -191,10 +196,10 @@ import SwiftData
         XCTAssertEqual(centre(night(), now: t(22, 10)).label, "Dream feed in")
         XCTAssertEqual(centre(night(), now: t(22, 10)).seconds.map { Int($0 / 60) }, 20)
         XCTAssertEqual(centre(night() + [bottle("b", t(22, 0))], now: t(22, 10)).label, "Asleep for", "fed: nothing to count down to")
-        let due = centre(night(), now: t(22, 45))
+        let due = centre(night(), now: t(22, 40))
         XCTAssertEqual(due.label, "Dream feed now"); XCTAssertTrue(due.isDue)
-        let h = HomeModel.make(events: night(), plan: plan(), now: t(22, 45), calendar: cal)
-        let line = h.headlineLine(now: t(22, 45), calendar: cal, plan: plan(), feeds: list(night(), now: t(22, 45)))
+        let h = HomeModel.make(events: night(), plan: plan(), now: t(22, 40), calendar: cal)
+        let line = h.headlineLine(now: t(22, 40), calendar: cal, plan: plan(), feeds: list(night(), now: t(22, 40)))
         XCTAssertEqual(line?.text, "Dream feed now · was due 10:30pm")
     }
 
@@ -206,7 +211,7 @@ import SwiftData
     // MARK: One wording for the due dream feed
 
     func testADueDreamFeedSaysDreamFeedNowEverywhere() throws {
-        let ev = night(), now = t(22, 45), fs = list(ev, now: now)
+        let ev = night(), now = t(22, 40), fs = list(ev, now: now)
         XCTAssertEqual(centre(ev, now: now).label, "Dream feed now")
         let df = try XCTUnwrap(fs.first { $0.id == "df" })
         XCTAssertEqual(PredictedFeedCard(prediction: df, now: now, suggestedSide: nil, calendar: cal).kicker, "Dream feed now")
@@ -216,6 +221,28 @@ import SwiftData
         let row = try XCTUnwrap(s.flatMap(\.entries).first { $0.kind == .predicted })
         XCTAssertEqual(row.title, "Dream feed now")
         XCTAssertEqual(row.detail, "~120 ml · was due 10:30 pm")
+    }
+
+    /// 15 minutes past its time it is overdue, in the same words everywhere: "Dream feed overdue".
+    func testAnOverdueDreamFeedSaysDreamFeedOverdueEverywhere() throws {
+        let ev = night(), fs = list(ev, now: t(22, 44))
+        XCTAssertFalse(try XCTUnwrap(fs.first { $0.id == "df" }).isOverdue, "14 minutes late: due")
+        let now = t(22, 50), over = list(ev, now: now)
+        let df = try XCTUnwrap(over.first { $0.id == "df" })
+        XCTAssertTrue(df.isOverdue); XCTAssertEqual(df.dueLabel, "Dream feed overdue")
+        let c = centre(ev, now: now)
+        XCTAssertEqual(c.label, "Dream feed overdue"); XCTAssertEqual(c.tone, .overdue)
+        XCTAssertEqual(c.seconds, 20 * 60, "since 10:30")
+        XCTAssertEqual(c.chip, "was due 10:30 · asleep 3h 45m")
+        let card = PredictedFeedCard(prediction: df, now: now, suggestedSide: nil, calendar: cal)
+        XCTAssertEqual(card.kicker, "Dream feed overdue")
+        XCTAssertEqual(card.summary, "Was due 10:30 pm · ~120 ml")
+        let h = HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal)
+        XCTAssertEqual(h.headlineLine(now: now, calendar: cal, plan: plan(), feeds: over)?.text, "Dream feed overdue · was due 10:30pm")
+        let row = try XCTUnwrap(TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: .they, feeds: over).flatMap(\.entries)
+            .first { $0.kind == .predicted })
+        XCTAssertEqual(row.title, "Dream feed overdue")
+        XCTAssertEqual(GhostStyle(df, now: now).tint, .coral)
     }
 
     // MARK: The Dream feed switch

@@ -233,4 +233,29 @@ import XCTest
         XCTAssertEqual(target.label, "Planned nap about 2:00 PM")
         XCTAssertEqual(try XCTUnwrap(target.arc).lowerBound, m.degrees(at: t(14, 10)), accuracy: 1e-9)
     }
+
+    // MARK: Overdue: the coral overrun arc
+
+    /// A put-down past its down-by: a coral arc from the down-by to now, and the put-down window stays on the ring (not the next sleep's).
+    func testAnOverdueNapDrawsACoralOverrunAndKeepsItsWindow() {
+        XCTAssertNil(ring(now: t(15, 0), events: events(open: false)).overrun, "Nap now: due, not overdue")
+        let m = ring(now: t(15, 30), events: events(open: false))
+        XCTAssertEqual(m.overrun, t(15, 10)...t(15, 30))
+        XCTAssertEqual(m.windows, [DayRingModel.Window(kind: .putDown, opens: t(14, 35), turns: t(14, 55), closes: t(15, 10))], "its window, kept")
+        XCTAssertNil(ring(now: t(17, 10), events: events(open: false)).overrun, "2 hours past its down-by: gone")
+    }
+
+    /// Asleep past the must-wake: a coral arc from it to now.
+    func testASleepPastMustWakeDrawsACoralOverrun() {
+        XCTAssertNil(ring(now: t(12, 50), events: events(open: true)).overrun)
+        XCTAssertEqual(ring(now: t(13, 30), events: events(open: true)).overrun, t(13, 10)...t(13, 30))
+    }
+
+    /// Each palette has its own coral, never the sand of due or the mint of a feed.
+    func testEachPaletteHasItsCoral() {
+        for p in [RingPalette.day, .night, .light] {
+            XCTAssertNotEqual(p.coral, p.sand); XCTAssertNotEqual(p.coral, p.mint)
+        }
+        XCTAssertNotEqual(RingPalette.night.coral, RingPalette.day.coral, "muted at night")
+    }
 }

@@ -151,4 +151,23 @@ import SwiftUI
         XCTAssertFalse(PlanningIndicator.isVisible(tabActive: true, scene: .background), "the app is not on screen")
         XCTAssertTrue(PlanningIndicator.isVisible(tabActive: true, scene: .inactive), "still on screen (Control Centre over it)")
     }
+
+    // MARK: The ghost's tint
+
+    func ghost(likely: Date, latest: Date, due: Bool, now: Date) -> FeedPrediction {
+        FeedPrediction(id: "f", method: .bottle, earliest: likely.addingTimeInterval(-900), likely: likely, latest: latest, isDueNow: due,
+                       at: due ? now : likely, isOverdue: due && now >= likely.addingTimeInterval(LiveActivityProjection.overdueAfter))
+    }
+
+    func testTheGhostIsMintSandOrCoral() {
+        let mint = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: false, now: t(14)), now: t(14))
+        XCTAssertEqual(mint.tint, .mint); XCTAssertFalse(mint.prominent); XCTAssertFalse(mint.halo)
+        let sand = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: true, now: t(14, 45)), now: t(14, 45))
+        XCTAssertEqual(sand.tint, .sand); XCTAssertTrue(sand.prominent); XCTAssertFalse(sand.halo)
+        let coral = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: true, now: t(14, 55)), now: t(14, 55))
+        XCTAssertEqual(coral.tint, .coral); XCTAssertTrue(coral.prominent); XCTAssertTrue(coral.halo)
+        XCTAssertEqual(coral.color(in: .night), RingPalette.night.coral)
+        XCTAssertEqual(sand.color(in: .day), RingPalette.day.sand)
+        XCTAssertEqual(mint.color(in: .light), RingPalette.light.mint)
+    }
 }

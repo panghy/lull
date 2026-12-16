@@ -36,12 +36,15 @@ struct FeedPrediction: Equatable, Identifiable {
     var at: Date
     /// The plan's dream feed (a "dream_feed" row): a feed like the others, with a moon on its ghost and its own name.
     var isDreamFeed = false
-    /// A dream feed past its window, still not logged: kept in Coming up ("Dream feed now · was due 10:30 pm"), but the ring, its centre,
-    /// the headline and the nudge do not nag about it.
+    /// Due, still not logged 2 hours past its latest time (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 pm"),
+    /// but the ring, its centre, the headline and the nudge let go of it.
     var isPastWindow = false
+    /// Due and 15 minutes past its likely time (`LiveActivityProjection.overdueAfter`): coral, "Feed overdue".
+    var isOverdue = false
 
-    /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now".
-    var dueLabel: String { isDreamFeed ? "Dream feed now" : "Feed now" }
+    /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now"; 15
+    /// minutes late, "Dream feed overdue" or "Feed overdue".
+    var dueLabel: String { (isDreamFeed ? "Dream feed" : "Feed") + (isOverdue ? " overdue" : " now") }
 
     func isInWindow(now: Date) -> Bool { now >= earliest && now <= latest }
     /// Log it logs at the predicted time, or now when that is still ahead.
@@ -64,8 +67,10 @@ struct FeedPrediction: Equatable, Identifiable {
     ///   has its feed.
     /// - A row whose likely time has passed (or the server marked `dueNow`) is due now ("Feed now", at now), awake or asleep (a night feed),
     ///   unless a feed the plan did not see started from an hour before its window: it was fed, early, late or as the next one.
-    /// - A dream feed is due from its likely time. Past its window it stays (`isPastWindow`, listed only) until a feed is logged, unless it
-    ///   was skipped (a Skip on its nudge), the switch is off, or the night is over (awake again after it).
+    /// - A due feed is overdue 15 minutes past its likely time; 2 hours past its latest time it is past its window (`isPastWindow`,
+    ///   listed only), as on the Live Activity.
+    /// - A dream feed is due from its likely time. Past its latest time it stays until a feed is logged, unless it was skipped (a Skip on
+    ///   its nudge), the switch is off, or the night is over (awake again after it).
     /// - `dreamFeedOn`: the baby's Dream feed switch is on. Off, the plan's dream feed rows show nowhere (the plan made before the switch
     ///   changed keeps its row until the next re-plan).
     /// - `logged`: predictions this phone pressed Log it on (`loggedKey`), with the event logged: that row is covered while the event exists.
@@ -92,8 +97,8 @@ struct FeedPrediction: Equatable, Identifiable {
         var out: [FeedPrediction] = []
         for r in rows where !taken.contains(r.id) {
             let dream = r.kind == PlanKind.dreamFeed
-            let pastWindow = dream && now > r.latest
-            if pastWindow {
+            let pastWindow = now >= LiveActivityProjection.feedEnd(r)
+            if dream, now > r.latest {
                 // kept until a feed is logged, unless skipped from its nudge or the night is over (he woke for the day after it)
                 if skipped(r, events: events) { continue }
                 if home.phase == .awake, !home.isNight, home.since > r.likely { continue }
@@ -104,7 +109,8 @@ struct FeedPrediction: Equatable, Identifiable {
             let method: Method = r.method == "bottle" ? .bottle : (r.method == "breast" ? .breast : .unknown)
             out.append(FeedPrediction(id: r.id, method: method, earliest: r.earliest, likely: r.likely, latest: r.latest, volume: r.volumeMl,
                                       why: r.why?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty, isDueNow: overdue, at: overdue ? now : r.likely,
-                                      isDreamFeed: r.kind == PlanKind.dreamFeed, isPastWindow: pastWindow))
+                                      isDreamFeed: r.kind == PlanKind.dreamFeed, isPastWindow: pastWindow,
+                                      isOverdue: overdue && now >= r.likely.addingTimeInterval(LiveActivityProjection.overdueAfter)))
         }
         // several overdue rows: only the latest is "now"
         let due = out.filter(\.isDueNow)
@@ -150,17 +156,21 @@ struct PredictedFeedCard: Equatable {
     init(prediction p: FeedPrediction, now: Date, suggestedSide: String?, calendar: Calendar) {
         let name = p.name
         kicker = p.isDueNow ? p.dueLabel : (p.isDreamFeed ? "Dream feed" : "Predicted feed")
-        title = p.isDueNow ? "\(name), now" : "\(name), in about \(HomeModel.durationText(max(60, ceil(p.likely.timeIntervalSince(now) / 60) * 60)))"
+        title = p.isOverdue ? "\(name), overdue" : p.isDueNow ? "\(name), now"
+            : "\(name), in about \(HomeModel.durationText(max(60, ceil(p.likely.timeIntervalSince(now) / 60) * 60)))"
         isBottle = p.method == .bottle || (p.method == .unknown && p.amountMl != nil)
         let at = Fmt.clockAmPm(p.likely, calendar: calendar)
         let amount = isBottle ? p.amountMl.map { " for ~\($0) ml" } ?? "" : ""
         let side = p.method == .breast ? suggestedSide.map { ", start on the \($0) side" } ?? "" : ""
-        summary = p.isDueNow ? "Now\(amount)\(side) · was due \(at)" : "~\(at)\(amount)\(side)"
+        let shortAmount = isBottle ? p.amountMl.map { " · ~\($0) ml" } ?? "" : ""
+        summary = p.isOverdue ? "Was due \(at)\(shortAmount)\(side)" : p.isDueNow ? "Now\(amount)\(side) · was due \(at)" : "~\(at)\(amount)\(side)"
         why = p.why
         // Log it opens the Feeding card, prefilled: nothing is logged until it is saved
         logLabel = p.isDreamFeed ? "Log this dream feed" : (p.method == .bottle ? "Log this bottle" : (p.method == .breast ? "Log this breast feed" : "Log this feed"))
         let spokenAmount = isBottle ? p.amountMl.map { ", about \($0) millilitres" } ?? "" : ""
-        voiceOver = p.isDueNow
+        voiceOver = p.isOverdue
+            ? (p.isDreamFeed ? p.dueLabel : "\(p.dueLabel): \(name.lowercased())") + "\(spokenAmount), was due \(RingText.time(p.likely, calendar: calendar))"
+            : p.isDueNow
             ? (p.isDreamFeed ? "Dream feed now" : "Feed now: \(name.lowercased())") + "\(spokenAmount), predicted for \(RingText.time(p.likely, calendar: calendar))"
             : "Predicted \(name.lowercased())\(spokenAmount), most likely \(RingText.time(p.likely, calendar: calendar))"
     }
