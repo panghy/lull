@@ -161,6 +161,64 @@ import XCTest
     }
 
     /// Minutes by side only when a feed was on one side; a feed on both is "both sides", never split by guess.
+    /// Diapers by kind, each counted once (wet only, dirty only, both, and a kind not given), and the last one; `wet` and `dirty` still
+    /// count a both in each.
+    func testADaysDiapersByKindAndTheLastOne() {
+        let ev = [diaper("2026-12-15T07:00", "wet"), diaper("2026-12-15T09:00", "dirty"), diaper("2026-12-15T11:00", "both"),
+                  diaper("2026-12-15T12:30", "both"), EventDTO(type: EventKind.diaper, start: t("2026-12-15T13:40")),
+                  diaper("2026-12-14T23:00", "wet")]
+        let w = StatsEngine.window(containing: t("2026-12-15T14:15"), boundary: .midnight, events: ev, calendar: cal)
+        let d = StatsEngine.day(w, events: ev, now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertEqual(d.diapers, 5)
+        XCTAssertEqual(d.wetOnly, 1); XCTAssertEqual(d.dirtyOnly, 1); XCTAssertEqual(d.bothDiapers, 2); XCTAssertEqual(d.otherDiapers, 1)
+        XCTAssertEqual(d.wet, 3); XCTAssertEqual(d.dirty, 3)
+        XCTAssertEqual(d.lastDiaper, t("2026-12-15T13:40"))
+        XCTAssertTrue(d.diaperLogged)
+        let none = StatsEngine.day(w, events: [bottle("2026-12-15T10:00", taken: 120)], now: t("2026-12-15T14:15"), calendar: cal)
+        XCTAssertFalse(none.diaperLogged); XCTAssertNil(none.lastDiaper); XCTAssertEqual(none.otherDiapers, 0)
+    }
+
+    /// Diaper averages are over the days with a diaper logged, not the days with a feed: a week of feeds with diapers on 4 days averages
+    /// those 4; diapers on days with no feed count too.
+    func testDiaperAveragesAreOverTheDaysWithADiaper() {
+        let now = t("2026-12-15T14:15")
+        var ev = regularDays(from: 1, to: 14)
+        for d in [8, 10, 12, 14] {
+            let day = String(format: "2026-12-%02d", d)
+            ev += [diaper("\(day)T08:00", "wet"), diaper("\(day)T12:00", "dirty"), diaper("\(day)T17:00", "both")]
+        }
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: now, boundary: .midnight, calendar: cal)
+        XCTAssertEqual(p.loggedFeedDays, 7); XCTAssertEqual(p.loggedDiaperDays, 4)
+        XCTAssertEqual(p.averageDiapers!, 3, accuracy: 0.001, "over the 4 days with diapers, not the 7 with feeds")
+        XCTAssertEqual(p.averageWet!, 2, accuracy: 0.001); XCTAssertEqual(p.averageDirty!, 2, accuracy: 0.001)
+        XCTAssertEqual(p.totalDiapers, 12); XCTAssertEqual(p.totalWet, 8); XCTAssertEqual(p.totalDirty, 8)
+        XCTAssertEqual(p.averageBottles!, 1, accuracy: 0.001)
+        // no feeds at all: the diapers still average
+        var noFeeds: [EventDTO] = []
+        for d in 8...14 { noFeeds.append(diaper(String(format: "2026-12-%02dT09:00", d), "wet")) }
+        let q = StatsEngine.period(.week, offset: 0, events: noFeeds, now: now, boundary: .midnight, calendar: cal)
+        XCTAssertNil(q.averageFeeds); XCTAssertEqual(q.averageDiapers!, 1, accuracy: 0.001)
+        XCTAssertNil(StatsEngine.period(.week, offset: 0, events: Array(noFeeds.prefix(2)), now: now, boundary: .midnight, calendar: cal).averageDiapers,
+                     "fewer than 3 days with diapers: no average yet")
+    }
+
+    /// The comparison's Diapers row: the change over the days with diapers, and nothing when no diapers were logged.
+    func testTheComparisonsDiapersRow() {
+        let now = t("2026-12-15T14:15")
+        var ev = regularDays(from: 1, to: 14)
+        for d in 1...14 {
+            let day = String(format: "2026-12-%02d", d)
+            ev += [diaper("\(day)T08:00", "wet"), diaper("\(day)T12:00", "dirty"), diaper("\(day)T17:00", "wet")]
+            if d >= 8 { ev.append(diaper("\(day)T20:00", "both")) }   // this week: one more a day
+        }
+        let p = StatsEngine.period(.week, offset: 0, events: ev, now: now, boundary: .midnight, calendar: cal)
+        let row = StatsCompare.rows(p).first { $0.label == "Diapers" }
+        XCTAssertEqual(row?.value, "4.0 a day"); XCTAssertEqual(row?.change, "▲ +1.0")
+        let unlogged = StatsCompare.rows(StatsEngine.period(.week, offset: 0, events: regularDays(from: 1, to: 14), now: now, boundary: .midnight, calendar: cal))
+            .first { $0.label == "Diapers" }
+        XCTAssertEqual(unlogged?.value, "–"); XCTAssertNil(unlogged?.change)
+    }
+
     func testTheSidesText() {
         XCTAssertEqual(StatsText.sides(left: 14, right: 12, both: 0), "left 14 · right 12")
         XCTAssertEqual(StatsText.sides(left: 14, right: 0, both: 20), "left 14 · both 20")

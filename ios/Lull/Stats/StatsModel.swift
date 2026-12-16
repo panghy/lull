@@ -59,6 +59,13 @@ struct StatsDay: Equatable, Identifiable {
     /// A diaper that was both counts as wet and as dirty.
     var wet = 0
     var dirty = 0
+    /// Each diaper once, by kind: wet only, dirty only, both, and (`otherDiapers`) a diaper logged without a kind.
+    var wetOnly = 0
+    var dirtyOnly = 0
+    var bothDiapers = 0
+    var otherDiapers: Int { max(0, diapers - wetOnly - dirtyOnly - bothDiapers) }
+    var lastDiaper: Date?
+    var diaperLogged: Bool { diapers > 0 }
     /// Statuses logged in the day or in the 12 hours before it (teething, sick, travel, regression), in order.
     var statuses: [String] = []
 
@@ -78,6 +85,11 @@ struct StatsPeriod: Equatable {
 
     var loggedSleepDays: Int { days.filter(\.sleepLogged).count }
     var loggedFeedDays: Int { days.filter(\.feedLogged).count }
+    var loggedDiaperDays: Int { diaperDays.count }
+    var totalDiapers: Int { days.map(\.diapers).reduce(0, +) }
+    /// A both counts in each.
+    var totalWet: Int { days.map(\.wet).reduce(0, +) }
+    var totalDirty: Int { days.map(\.dirty).reduce(0, +) }
     var fillingIn: Bool { loggedSleepDays < Self.minimumDays }
 
     private func average(_ ds: [StatsDay], _ f: (StatsDay) -> Double) -> Double? {
@@ -85,6 +97,8 @@ struct StatsPeriod: Equatable {
     }
     private var sleepDays: [StatsDay] { days.filter(\.sleepLogged) }
     private var feedDays: [StatsDay] { days.filter(\.feedLogged) }
+    /// Diaper averages are over the days with a diaper logged, whatever was fed.
+    private var diaperDays: [StatsDay] { days.filter(\.diaperLogged) }
 
     var averageTotal: Double? { average(sleepDays) { $0.total } }
     var averageNight: Double? { average(sleepDays) { $0.night } }
@@ -93,9 +107,10 @@ struct StatsPeriod: Equatable {
     var averageMilk: Double? { average(feedDays) { $0.milkMl } }
     var averageFeeds: Double? { average(feedDays) { Double($0.feeds) } }
     var averageBreastMinutes: Double? { average(feedDays) { $0.breastMinutes } }
-    var averageDiapers: Double? { average(feedDays) { Double($0.diapers) } }
-    var averageWet: Double? { average(feedDays) { Double($0.wet) } }
-    var averageDirty: Double? { average(feedDays) { Double($0.dirty) } }
+    var averageBottles: Double? { average(feedDays) { Double($0.bottles) } }
+    var averageDiapers: Double? { average(diaperDays) { Double($0.diapers) } }
+    var averageWet: Double? { average(diaperDays) { Double($0.wet) } }
+    var averageDirty: Double? { average(diaperDays) { Double($0.dirty) } }
     /// The average bottle (taken, and offered) over the period's bottles.
     var averageBottle: (taken: Double, offered: Double)? {
         let n = days.map(\.bottles).reduce(0, +)
@@ -252,6 +267,13 @@ enum StatsEngine {
                 let kind = e.text("kind")
                 if kind == "wet" || kind == "both" { d.wet += 1 }
                 if kind == "dirty" || kind == "both" { d.dirty += 1 }
+                switch kind {
+                case "wet": d.wetOnly += 1
+                case "dirty": d.dirtyOnly += 1
+                case "both": d.bothDiapers += 1
+                default: break
+                }
+                d.lastDiaper = max(d.lastDiaper ?? e.start, e.start)
             case EventKind.status where e.start >= w.start.addingTimeInterval(-Self.statusLead) && e.start < w.end:
                 if let k = e.text("kind"), !d.statuses.contains(k) { d.statuses.append(k) }
             default: break
