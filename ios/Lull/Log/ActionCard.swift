@@ -91,7 +91,7 @@ struct ActionCard<Content: View>: View {
             // one full-width main action; a long label ("Back asleep · 1:26 AM") stays on one line
             if let actionTitle {
                 Button { Haptics.ok(); onAction() } label: { Text(actionTitle).oneLine().minimumScaleFactor(0.7) }
-                    .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled).opacity(actionEnabled ? 1 : 0.5)
+                    .buttonStyle(BigButtonStyle(tint: actionTint, height: 56)).disabled(!actionEnabled)
                     .accessibilityLabel(actionLabel ?? actionTitle)
                     .accessibilityIdentifier(actionID)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionHeight = $0 }

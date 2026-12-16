@@ -47,7 +47,8 @@ final class ChatComposerUITests: XCTestCase {
         XCTAssertTrue(input(app).waitForExistence(timeout: 10))
         let text = input(app).frame
         let box = text.insetBy(dx: 0, dy: -fieldPadding)
-        XCTAssertEqual(send.frame.height, box.height, accuracy: 2, "send \(send.frame) one-line field \(box)")
+        // 52 pt against a 50 pt measured box: exactly at the 2 pt edge, so a float's rounding (52.0000015, the disabled look) tipped it over
+        XCTAssertEqual(send.frame.height, box.height, accuracy: 2.5, "send \(send.frame) one-line field \(box)")
         XCTAssertEqual(send.frame.maxY, box.maxY, accuracy: 2, "bottom aligned")
         // three lines (a hardware Shift+Return is not available here: long text wraps)
         input(app).tap(); input(app).typeText(String(repeating: "Is a long nap after a short night fine for him today? ", count: 2))

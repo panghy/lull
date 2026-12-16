@@ -261,7 +261,7 @@ struct ChatView: View {
                         .padding(.horizontal, 16).frame(minHeight: 44)
                 }
                 .buttonStyle(.plain).glassButton(.plain, in: Capsule())
-                .disabled(store.chatBusy).opacity(store.chatBusy ? 0.5 : 1)
+                .disabled(store.chatBusy)   // off: no glass and a faint label (glassButton)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityHint("Sends \u{2018}\(retry)\u{2019} again")
                 .accessibilityIdentifier("chatRetry")
@@ -318,13 +318,15 @@ struct ChatView: View {
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
                 .accessibilityElement(children: .contain).accessibilityIdentifier("chatField")
                 Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(ChatColors.onSend)
+                    // on: the sun-yellow glass with a dark arrow; off (nothing to send, or a reply coming): no glass, a faint circle and a light
+                    // arrow at 32% (the dark one would vanish on the dark sky)
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .bold)).foregroundStyle(canSend ? ChatColors.onSend : Theme.text)
                         .frame(width: Self.fieldHeight, height: Self.fieldHeight)
                         .contentShape(Circle())   // the whole circle is the target (52 pt, over the 44 pt minimum)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.tint(ChatColors.send).interactive(), in: .circle)
-                .opacity(canSend ? 1 : 0.45).disabled(!canSend)
+                .modifier(SendGlass(on: canSend))
+                .disabled(!canSend)
                 .accessibilityLabel("Send").accessibilityIdentifier("chatSend")
             }
         }
@@ -491,9 +493,10 @@ enum ChatQuestionLayout {
     }
 }
 
-
-
-
-
-
-
+/// Send's look: the sun-yellow glass when there is something to send, the shared disabled look (`disabledGlass`) when not.
+private struct SendGlass: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.glassEffect(.regular.tint(ChatColors.send).interactive(), in: .circle) } else { content.disabledGlass(in: Circle()) }
+    }
+}

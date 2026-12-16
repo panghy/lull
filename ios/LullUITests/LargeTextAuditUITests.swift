@@ -375,6 +375,57 @@ final class GlassContrastUITests: XCTestCase {
         }
     }
 
+    // MARK: Disabled glass buttons look off (Liquid Glass ignores an opacity around it: they stayed as bright as enabled ones)
+
+    /// A disabled button's label: faint (under 3:1) and at least `factor` times fainter than an enabled one.
+    @MainActor func assertDimmed(_ off: Double, than on: Double, factor: Double = 2.5, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        print("CONTRAST \(what) off \(String(format: "%.2f", off)) on \(String(format: "%.2f", on))")
+        XCTAssertLessThan(off, 3, "\(what): off looks off", file: file, line: line)
+        XCTAssertGreaterThan(on, off * factor, "\(what): clearly fainter than on", file: file, line: line)
+    }
+
+    /// The Sleep entry's Log sleep is off while the new sleep overlaps one already logged (the night mock's open night).
+    @MainActor func testADisabledLogActionIsVisiblyDimmed() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        app.buttons["logButton"].tap(); app.buttons["tile.sleep"].tap()
+        let save = app.buttons["sleep.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8)); XCTAssertTrue(app.descendants(matching: .any)["overlapWarning"].exists)
+        XCTAssertFalse(save.isEnabled, "off while it overlaps")
+        sleep(2)
+        let shot = XCUIScreen.main.screenshot()
+        assertDimmed(contrast(shot, save.frame, inset: 6), than: contrast(shot, app.buttons["start.minus5"].frame, inset: 6), "Log sleep")
+    }
+
+    /// Send is off with nothing to send; on once there is text.
+    @MainActor func testTheSendButtonIsDimmedUntilThereIsSomethingToSend() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch(["LULL_SHEET": "chat"])
+        let send = app.buttons["chatSend"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10)); XCTAssertFalse(send.isEnabled, "nothing to send")
+        sleep(2)
+        let off = contrast(XCUIScreen.main.screenshot(), send.frame, inset: 4)
+        app.textFields["chatInput"].tap(); app.textFields["chatInput"].typeText("How is the day going")
+        XCTAssertTrue(send.isEnabled)
+        sleep(2)
+        let on = contrast(XCUIScreen.main.screenshot(), send.frame, inset: 4)
+        assertDimmed(off, than: on, "Send")
+    }
+
+    /// After a sleep change the sleep buttons are locked (up to 15 s) while its plan comes: they look off, then on again.
+    @MainActor func testLockedSleepButtonsAreVisiblyDimmed() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
+        let app = launch(["LULL_SLOW_WRITE": "8"])
+        app.buttons["btn.asleep"].tap(); XCTAssertTrue(app.buttons["confirm.asleep"].waitForExistence(timeout: 8)); app.buttons["confirm.asleep"].tap()
+        let awake = app.buttons["btn.awake"]
+        XCTAssertTrue(awake.waitForExistence(timeout: 8)); XCTAssertFalse(awake.isEnabled, "locked while the plan comes")
+        sleep(1)
+        let off = contrast(XCUIScreen.main.screenshot(), awake.frame, inset: 6)
+        XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: awake)], timeout: 20) == .completed)
+        sleep(1)
+        assertDimmed(off, than: contrast(XCUIScreen.main.screenshot(), awake.frame, inset: 6), "Awake, locked")
+    }
+
     @MainActor func testTheGlassButtonLabelsAreReadable() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("measured on the iPhone") }
         var app = launch()
@@ -436,5 +487,25 @@ extension LargeTextAuditShots {
         }
         app = launch([:], category: Self.ax2); tap(app, "logButton"); tap(app, "tile.sleep")
         XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8)); shot("5-sleep-ax2"); app.terminate()
+    }
+}
+
+extension LargeTextAuditShots {
+    /// Disabled glass buttons: Log sleep off (an overlapping sleep, at night), Send off and on, Awake locked after Asleep. LULL_SHOT_DIR as above.
+    @MainActor func testDisabledGlassShots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["LULL_SHOT_DIR"], !dir.isEmpty else { throw XCTSkip("LULL_SHOT_DIR not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tag = env["LULL_SHOT_TAG"] ?? "off"
+        func shot(_ name: String) { sleep(2); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png")) }
+        let l = "UICTContentSizeCategoryL"
+        var app = launch(["LULL_NOW": "2026-12-08T02:50", "LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"], category: l)
+        tap(app, "logButton"); tap(app, "tile.sleep"); XCTAssertTrue(el(app, "sleep.save").waitForExistence(timeout: 8)); shot("1-log-sleep-off"); app.terminate()
+        app = launch(["LULL_SHEET": "chat"], category: l)
+        XCTAssertTrue(el(app, "chatSend").waitForExistence(timeout: 10)); shot("2-send-off")
+        tap(app, "chatInput"); app.textFields["chatInput"].typeText("How is the day going"); shot("3-send-on"); app.terminate()
+        app = launch(["LULL_SLOW_WRITE": "8"], category: l)
+        tap(app, "btn.asleep"); tap(app, "confirm.asleep"); XCTAssertTrue(el(app, "btn.awake").waitForExistence(timeout: 8)); shot("4-awake-locked")
+        app.terminate()
     }
 }
