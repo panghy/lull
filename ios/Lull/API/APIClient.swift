@@ -198,6 +198,8 @@ protocol APIClient: AnyObject {
     func billingStatus() async throws -> BillingStatusDTO
     /// `POST /api/billing/sync`: verifies both StoreKit 2 JWS payloads and returns updated billing status.
     func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO
+    /// `POST /api/telemetry`: one unlinked funnel event (`Telemetry`).
+    func sendTelemetry(_ payload: TelemetryPayload) async throws
 }
 
 extension APIClient {
@@ -465,6 +467,19 @@ final class HTTPAPIClient: APIClient {
     func billingStatus() async throws -> BillingStatusDTO { try await get("billing/status") }
     func syncBilling(signedTransactionInfo: String, signedRenewalInfo: String) async throws -> BillingStatusDTO {
         try await send("POST", "billing/sync", BillingSyncRequest(signedTransactionInfo: signedTransactionInfo, signedRenewalInfo: signedRenewalInfo))
+    }
+    /// Only the token and the body: no device or baby header travels with an event.
+    func sendTelemetry(_ payload: TelemetryPayload) async throws {
+        var req = URLRequest(url: base.appending(path: "telemetry"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 5
+        if let t = tokenProvider() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try LullJSON.encoder.encode(payload)
+        let (_, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw APIError.server((resp as? HTTPURLResponse)?.statusCode ?? 0, "")
+        }
     }
 }
 

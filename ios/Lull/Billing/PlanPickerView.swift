@@ -4,6 +4,7 @@ import SwiftUI
 struct PlanPickerContent: View {
     @Bindable var billing: BillingManager
     var isOnboarding: Bool
+    var source: PaywallSource
     var isOwner: Bool = true
     var ownerName: String? = nil
     var onSelectManaged: (BillingTier, BillingCadence) async -> Void
@@ -13,6 +14,7 @@ struct PlanPickerContent: View {
 
     @State private var cadence: BillingCadence = .annual
     @State private var selectedTier: BillingTier = .standard
+    @State private var viewTracked = false
 
     private var busy: Bool { billing.purchasing || billing.restoring }
 
@@ -65,12 +67,14 @@ struct PlanPickerContent: View {
                 busy: billing.purchasing,
                 id: "planPicker.subscribe"
             ) {
+                Telemetry.shared.track(.paywallPlanTapped(source: source, tier: selectedTier, period: cadence))
                 Task { await onSelectManaged(selectedTier, cadence) }
             }
             .disabled(!isOwner || busy)
 
             VStack(spacing: 10) {
                 Button {
+                    Telemetry.shared.track(.paywallPlanTapped(source: source, tier: .byok, period: cadence))
                     Task { await onSelectBYOK(cadence) }
                 } label: {
                     Text(byokLinkLabel)
@@ -83,6 +87,7 @@ struct PlanPickerContent: View {
 
                 if let onContinueFree {
                     Button {
+                        Telemetry.shared.track(.paywallPlanTapped(source: source, tier: .free, period: nil))
                         onContinueFree()
                     } label: {
                         Text("Continue free (manual logging)")
@@ -122,6 +127,11 @@ struct PlanPickerContent: View {
                     .accessibilityIdentifier("planPicker.nonMedicalDisclosure")
             }
             .padding(.top, 6)
+        }
+        .onAppear {
+            guard !viewTracked else { return }
+            viewTracked = true
+            Telemetry.shared.track(.paywallViewed(source: source, period: cadence))
         }
         .task { await billing.loadProducts() }
     }
@@ -215,6 +225,7 @@ struct PlanPickerSheet: View {
     @Bindable var billing: BillingManager
     var isOwner: Bool
     var ownerName: String?
+    var source: PaywallSource
     var onSuccess: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
@@ -224,16 +235,17 @@ struct PlanPickerSheet: View {
                 PlanPickerContent(
                     billing: billing,
                     isOnboarding: false,
+                    source: source,
                     isOwner: isOwner,
                     ownerName: ownerName,
                     onSelectManaged: { tier, cadence in
-                        if await billing.purchase(tier: tier, cadence: cadence) {
+                        if await billing.purchase(tier: tier, cadence: cadence, source: source) {
                             onSuccess?()
                             dismiss()
                         }
                     },
                     onSelectBYOK: { cadence in
-                        if await billing.purchase(tier: .byok, cadence: cadence) {
+                        if await billing.purchase(tier: .byok, cadence: cadence, source: source) {
                             onSuccess?()
                             dismiss()
                         }

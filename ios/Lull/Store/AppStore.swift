@@ -11,6 +11,7 @@ final class AppStore {
     let session: SessionStore
     let clock: () -> Date
     let calendar: Calendar
+    @ObservationIgnored var telemetry: Telemetry = .shared
 
     private(set) var events: [EventDTO] = [] { didSet { eventsRevision &+= 1; onFeedsChanged?() } }
     /// Goes up with every change to `events` (Stats caches its sums by it).
@@ -278,6 +279,7 @@ final class AppStore {
             return withWidgetAction(widgetAction) { log(type, start: start, end: end, payload: payload, source: source) }
         }
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
+        telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
         context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
         withWidgetAction(widgetAction) { enqueue("put", e.id) }
         flushSoon()
@@ -790,6 +792,7 @@ final class AppStore {
     @discardableResult
     func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], source: String = "tap") -> EventDTO {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
+        telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
         context.insert(CachedEvent(e, localOnly: true, babyId: currentKey))
         enqueue("put", e.id)
         localShift(for: e)
@@ -1875,7 +1878,10 @@ final class AppStore {
 
     private func apply(turn: ChatTurn) {
         for e in turn.events ?? [] {
-            if let c = cached(e.id) { c.apply(e); c.localOnly = false } else { context.insert(CachedEvent(e, babyId: currentKey)) }
+            if let c = cached(e.id) { c.apply(e); c.localOnly = false } else {
+                context.insert(CachedEvent(e, babyId: currentKey))
+                if !e.deleted { telemetry.trackFirstEvent(type: e.type, source: e.source, onboarding: onboardingPending) }
+            }
         }
         try? context.save()
         reloadEvents()
@@ -1966,6 +1972,7 @@ final class AppStore {
 
     func wipeLocal() {
         epoch += 1; sessionEpoch += 1
+        telemetry.rotate()   // the next account's events cannot be joined to this one's
         chatBusy = false; chatStream = nil; chatSuggestion = nil; chatInput = ""
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]

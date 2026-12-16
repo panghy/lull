@@ -252,13 +252,17 @@ else:
         errors.append("Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyTracking must be false")
 
     collected = plist.get("NSPrivacyCollectedDataTypes")
-    expected_types = [
-        "NSPrivacyCollectedDataTypeName",
-        "NSPrivacyCollectedDataTypeUserID",
-        "NSPrivacyCollectedDataTypePurchaseHistory",
-        "NSPrivacyCollectedDataTypeOtherUserContent",
-        "NSPrivacyCollectedDataTypeDeviceID",
-    ]
+    app_functionality = (True, ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+    # Per type: (NSPrivacyCollectedDataTypeLinked, NSPrivacyCollectedDataTypePurposes).
+    expected_rules = {
+        "NSPrivacyCollectedDataTypeName": app_functionality,
+        "NSPrivacyCollectedDataTypeUserID": app_functionality,
+        "NSPrivacyCollectedDataTypePurchaseHistory": app_functionality,
+        "NSPrivacyCollectedDataTypeOtherUserContent": app_functionality,
+        "NSPrivacyCollectedDataTypeDeviceID": app_functionality,
+        "NSPrivacyCollectedDataTypeProductInteraction": (False, ["NSPrivacyCollectedDataTypePurposeAnalytics"]),
+    }
+    expected_types = list(expected_rules)
     if not isinstance(collected, list):
         errors.append("Lull/Resources/PrivacyInfo.xcprivacy: NSPrivacyCollectedDataTypes must be an array")
     else:
@@ -274,12 +278,16 @@ else:
             if dtype in seen:
                 errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: duplicate NSPrivacyCollectedDataType {dtype}")
             seen.add(dtype)
-            if entry.get("NSPrivacyCollectedDataTypeLinked") is not True:
-                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypeLinked = true")
             if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
                 errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypeTracking = false")
-            if entry.get("NSPrivacyCollectedDataTypePurposes") != ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]:
-                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypePurposes = [NSPrivacyCollectedDataTypePurposeAppFunctionality]")
+            rule = expected_rules.get(dtype)
+            if rule is None:
+                continue
+            linked, purposes = rule
+            if entry.get("NSPrivacyCollectedDataTypeLinked") is not linked:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypeLinked = {str(linked).lower()}")
+            if entry.get("NSPrivacyCollectedDataTypePurposes") != purposes:
+                errors.append(f"Lull/Resources/PrivacyInfo.xcprivacy: {dtype} must set NSPrivacyCollectedDataTypePurposes = [{', '.join(purposes)}]")
 
         missing = [t for t in expected_types if t not in seen]
         if missing:

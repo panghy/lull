@@ -107,6 +107,7 @@ struct AddCaregiverSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var invite: InviteDTO?
     @State private var failed = false
+    @State private var qrTracked = false
 
     var body: some View {
         NavigationStack {
@@ -120,6 +121,11 @@ struct AddCaregiverSheet: View {
                                 Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(width: 250, height: 250)
                                     .padding(16).background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white))
                                     .accessibilityLabel("QR code for the invite").accessibilityIdentifier("caregiverQR")
+                                    .onAppear {
+                                        guard !qrTracked else { return }
+                                        qrTracked = true
+                                        Telemetry.shared.track(.qrInviteShared(method: .qrDisplayed))
+                                    }
                             }
                         }
                         Label(family.expiryText(invite.expiresAt), systemImage: "timer").font(Theme.ui(15)).foregroundStyle(Theme.text)
@@ -129,6 +135,7 @@ struct AddCaregiverSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: 48).glassButton(.plain, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         }
                         .buttonStyle(.plain).accessibilityIdentifier("shareInvite")
+                        .simultaneousGesture(TapGesture().onEnded { Telemetry.shared.track(.qrInviteShared(method: .shareLink)) })
                         Text("Anyone with this code or link can join until it expires. It works once.")
                             .font(Theme.ui(13)).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                     } else if failed {

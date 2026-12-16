@@ -264,6 +264,7 @@ final class BillingManager {
     @ObservationIgnored var onBecameFree: (() -> Void)?
     @ObservationIgnored var onStatusChanged: ((BillingStatusDTO) -> Void)?
     @ObservationIgnored var onUnauthorized: (() -> Void)?
+    @ObservationIgnored var telemetry: Telemetry = .shared
 
     init(api: APIClient, backend: StoreKitBackend = LiveStoreKitBackend()) {
         self.api = api
@@ -314,8 +315,12 @@ final class BillingManager {
     }
 
     @discardableResult
-    func purchase(tier: BillingTier, cadence: BillingCadence) async -> Bool {
+    func purchase(tier: BillingTier, cadence: BillingCadence, source: PaywallSource = .settings) async -> Bool {
         guard let productID = BillingProductID.productID(tier: tier, cadence: cadence) else { return false }
+        telemetry.track(.purchaseStarted(source: source, tier: tier, period: cadence))
+        let cancelled = { (reason: PurchaseCancelReason) in
+            self.telemetry.track(.purchaseCancelled(source: source, tier: tier, period: cadence, reason: reason))
+        }
         error = nil
         purchasing = true
         defer { purchasing = false }
@@ -332,15 +337,19 @@ final class BillingManager {
                                                      signedRenewalInfo: payload.signedRenewalInfo)
                 await payload.finish()
                 apply(next)
+                telemetry.track(.purchaseCompleted(source: source, tier: tier, period: cadence, isTrial: next.status == .trial))
                 return true
             case .pending:
                 error = "Your purchase is pending approval. Lull will activate your plan as soon as Apple confirms it."
+                cancelled(.pending)
                 return false
             case .userCancelled:
+                cancelled(.userCancelled)
                 return false
             }
         } catch {
             self.error = Self.message(for: error)
+            cancelled(.failed)
             return false
         }
     }
