@@ -25,8 +25,18 @@ struct RootView: View {
         case stir(String?)
         /// The confirm sheet is built when it opens, from the sleep as it was then.
         case awake(SleepConfirm)
+        /// One per route and prefill: a Log Actual link (or another prediction's Log it) while a Log or Feeding sheet is open replaces it,
+        /// rather than leaving the open one's route or prefill on screen.
         var id: String {
-            switch self { case .log, .logEntry: "log"; case .feed, .predictedFeed: "feed"; case .asleep: "asleep"; case .awake: "awake"; case .stir: "stir" }
+            switch self {
+            case .log: "log"
+            case .logEntry(let r): "log.\(r)"
+            case .feed: "feed"
+            case .predictedFeed(let f): "feed.\(f.id)"
+            case .asleep: "asleep"
+            case .awake: "awake"
+            case .stir: "stir"
+            }
         }
     }
     /// Stats is a rail destination only: on the phone it is Home's first page (`HomePages`).
@@ -129,15 +139,19 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openLogSleep)) { _ in sheet = .logEntry(.sleep) }
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
-            switch s {
-            case .log: LogSheet(store: store).formSheet()
-            case .logEntry(let r): LogSheet(store: store, startRoute: r).logFormSheet(regular: hSizeClass == .regular)
-            case .feed: LogSheet(store: store, startRoute: .feed).logFormSheet(regular: hSizeClass == .regular)
-            case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).logFormSheet(regular: hSizeClass == .regular)
-            case .asleep: AsleepConfirmSheet(store: store).formSheet()
-            case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
-            case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
+            Group {
+                switch s {
+                case .log: LogSheet(store: store).formSheet()
+                case .logEntry(let r): LogSheet(store: store, startRoute: r).logFormSheet(regular: hSizeClass == .regular)
+                case .feed: LogSheet(store: store, startRoute: .feed).logFormSheet(regular: hSizeClass == .regular)
+                case .predictedFeed(let f): LogSheet(store: store, startRoute: .feed, prefill: f).logFormSheet(regular: hSizeClass == .regular)
+                case .asleep: AsleepConfirmSheet(store: store).formSheet()
+                case .awake(let c): AwakeConfirmSheet(store: store, confirm: c).formSheet()
+                case .stir(let id): StirDetailsSheet(store: store, sleepID: id).formSheet()
+                }
             }
+            // a Live Activity link for another baby switches the baby under an open sheet: it starts again, for that baby
+            .id(store.currentBabyID)
         }
         .task {
             // The first .active phase change also refreshes; refresh() shares one pull between callers.

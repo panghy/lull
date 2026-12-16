@@ -98,8 +98,7 @@ import SwiftUI
             XCTAssertEqual(p.pills.count, 2, name)
             XCTAssertFalse(p.accessibilityLabel.isEmpty, name)
         }
-        // every phase but feed_overdue, which the server fixture adds with the overdue rules (the decode above covers it once it does)
-        XCTAssertTrue(Set(LullActivityPhase.allCases.map(\.rawValue)).subtracting(phases).isSubset(of: ["feed_overdue"]), "the fixture has every phase")
+        XCTAssertEqual(phases, Set(LullActivityPhase.allCases.map(\.rawValue)), "the fixture has every phase")
     }
 
     func testFixtureOverlapAndMultiBabyFieldsDecode() throws {
@@ -753,6 +752,18 @@ import SwiftUI
     }
 
     // MARK: Deep links
+
+    func testEachLogAndFeedSheetHasItsOwnId() {
+        func prefill(_ row: String) -> FeedPrefill {
+            FeedPrefill(prediction: FeedPrediction(id: row, method: .bottle, earliest: t(14, 30), likely: t(14, 40), latest: t(15), isDueNow: true,
+                                                   at: t(14, 40)),
+                        now: t(15), lastMilk: "formula", suggestedSide: nil)
+        }
+        let sheets: [RootView.Sheet] = [.log, .logEntry(.sleep), .logEntry(.diaper), .logEntry(.feed), .feed,
+                                        .predictedFeed(prefill("feed-2")), .predictedFeed(prefill("feed-3")), .asleep, .stir(nil)]
+        XCTAssertEqual(Set(sheets.map(\.id)).count, sheets.count, "a Log Actual link replaces whatever Log or Feeding sheet is open")
+        XCTAssertEqual(RootView.Sheet.predictedFeed(prefill("feed-2")).id, RootView.Sheet.predictedFeed(prefill("feed-2")).id, "stable")
+    }
 
     func testDeepLinks() async throws {
         let id = mia.id
