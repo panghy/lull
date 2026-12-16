@@ -30,11 +30,13 @@ struct LullActivityClockText: View {
     let clock: LullActivityPresentation.Clock
     /// The start of the countdown's range (the bar's), so the text does not reserve room for hours it will never show.
     var countdownFrom: Date?
+    /// How long a count-up runs before it stops: a whole night's sleep (the projection keeps a night's sleep for 18 hours).
+    static let countUpSpan: TimeInterval = 18 * 3600
 
     var body: some View {
         switch clock {
         case .countUp(let from):
-            Text(timerInterval: from...from.addingTimeInterval(12 * 3600), countsDown: false).monospacedDigit()
+            Text(timerInterval: from...from.addingTimeInterval(Self.countUpSpan), countsDown: false).monospacedDigit()
         case .countDown(let to):
             Text(timerInterval: min(countdownFrom ?? to.addingTimeInterval(-2 * 3600), to)...to, countsDown: true).monospacedDigit()
         case .paused(let seconds):

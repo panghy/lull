@@ -197,9 +197,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napStirring:
             return [secondary("Back asleep", req(.settle), "Back asleep"), awake]
         case .napShouldWake, .napMustWake:
-            let point = p == .napMustWake ? "must_wake" : "should_wake"
+            let point = p == .napMustWake ? "must_wake_by" : "should_wake_by"
             return [secondary("10 min", req(.tenMore, point: point), "Ten more minutes"),
-                    primary("Awake", req(.wakeNow), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)]
+                    primary("Awake", req(.wakeNow, point: point), s.night ? "Awake: up for the day" : "Awake: end the nap", tint: .sun)]
         case .putDownSoon, .putDownIdeal, .putDownOverdue:
             return [secondary("10 min", req(.tenMore, point: "must_down_by"), "Ten more minutes"), primary("Asleep", req(.asleep), "Asleep: start the sleep")]
         case .feedUpcoming, .feedDue:

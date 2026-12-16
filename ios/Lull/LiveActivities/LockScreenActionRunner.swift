@@ -49,7 +49,7 @@ import Foundation
             }
             if r.action == .wakeNow {
                 var p: [String: JSONValue] = ["choice": "waking_now", "sleepId": .string(sleep.id)]
-                if let row = r.rowId { p["promptId"] = .string("\(row):\(r.point ?? "should_wake")") }
+                if let row = r.rowId { p["promptId"] = .string("\(row):\(r.point ?? "should_wake_by")") }
                 ids.append(s.log(EventKind.decision, payload: p, source: Self.source, forBaby: baby, widgetAction: Self.commit).id)
             }
             return .undoable(label: label, targetEventIds: ids, sleepId: sleep.id, reopen: nil)

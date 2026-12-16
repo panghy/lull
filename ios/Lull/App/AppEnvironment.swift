@@ -232,7 +232,7 @@ final class AppEnvironment {
         store.onFeedsChanged = { [weak self] in
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
-            self?.liveActivities.scheduleReconcile()   // the card follows a write made here at once
+            self?.reconcileCurrentBaby()   // the card follows a write made here at once
         }
         store.registerTools = { [weak self] in await self?.registrar.resendManifest() }
         store.onPronounChanged = { [weak self] in
@@ -244,14 +244,13 @@ final class AppEnvironment {
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
-            self?.liveActivities.scheduleReconcile()
+            self?.reconcileCurrentBaby()
         }
         store.onSyncFailed = { [weak self, store] plan, events in
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
-        let live = liveActivities
-        store.onSyncOK = { n.clear(); Task { await r.retryIfNeeded() }; live.scheduleReconcile() }
+        store.onSyncOK = { [weak self] in n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby() }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
@@ -333,6 +332,12 @@ final class AppEnvironment {
     func leftFamily() {
         store.finishLeavingFamily()
         afterSignOut()
+    }
+
+    /// The card of the baby on screen, whose cache just changed (the other babies' caches did not).
+    private func reconcileCurrentBaby() {
+        guard let id = store.currentBabyID else { return }
+        liveActivities.scheduleReconcile(only: id)
     }
 
     private func afterSignOut() {

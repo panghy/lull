@@ -223,14 +223,17 @@ final class AppStore {
     static let babiesMaxAge: TimeInterval = 600
 
     /// The baby list from the server. A list without the baby on screen means it was removed elsewhere.
-    func refreshBabies(force: Bool = true) async {
-        if !force, let t = babiesFetchedAt, now.timeIntervalSince(t) < Self.babiesMaxAge { return }
+    /// False when the list could not be fetched.
+    @discardableResult
+    func refreshBabies(force: Bool = true) async -> Bool {
+        if !force, let t = babiesFetchedAt, now.timeIntervalSince(t) < Self.babiesMaxAge { return true }
         let myEpoch = sessionEpoch
-        guard signedIn, let answer = try? await api.babies(), sessionEpoch == myEpoch else { return }
+        guard signedIn, let answer = try? await api.babies(), sessionEpoch == myEpoch else { return false }
         let list = answer.babies
         setMaxBabies(answer.maxBabies)
         babiesFetchedAt = now
         applyBabies(list)
+        return true
     }
 
     /// The server's limit as the list says it, kept on the phone for the next launch; none (an older server) falls back to 8.
@@ -307,16 +310,19 @@ final class AppStore {
     }
 
     /// Pulls a baby that is not on screen into its own cache (a sync push named it, or the switcher opened).
-    func pullOther(_ id: String) async {
+    /// False when this baby's cache could not be brought up to date (no connection, a server error); true also when the server says
+    /// the baby is gone (it is forgotten here).
+    @discardableResult
+    func pullOther(_ id: String) async -> Bool {
         let id = id.lowercased()
-        guard signedIn, id != currentBabyID, babies.contains(where: { $0.id == id }) else { return }
+        guard signedIn, id != currentBabyID, babies.contains(where: { $0.id == id }) else { return false }
         let myEpoch = sessionEpoch
         var since = blob("cursor", String.self, baby: id)
         do {
             while true {
                 let from = since
                 let page = try await BabyScope.$current.withValue(id) { try await api.sync(since: from, limit: Self.maxBatch) }
-                guard sessionEpoch == myEpoch, id != currentBabyID else { return }
+                guard sessionEpoch == myEpoch, id != currentBabyID else { return false }
                 let pending = Set(allOps().map(\.eventID))
                 for e in page.events where !pending.contains(e.id) {
                     if let c = cached(e.id) { if c.dto != e { c.apply(e) }; c.localOnly = false }
@@ -329,9 +335,11 @@ final class AppStore {
                 if let b = page.baby, let i = babies.firstIndex(where: { $0.id == id }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
                 if !page.hasMore || page.cursor == from { break }
             }
+            return true
         } catch {
-            guard sessionEpoch == myEpoch else { return }
-            if let e = error as? APIError, e.isBabyNotFound { await babyNotFound(id) }
+            guard sessionEpoch == myEpoch else { return false }
+            if let e = error as? APIError, e.isBabyNotFound { await babyNotFound(id); return true }
+            return false
         }
     }
 

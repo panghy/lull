@@ -162,8 +162,8 @@ enum LiveActivityProjection {
                 s.targetTimeAt = sec(ideal)
                 let start = soon ? max(sleep.start, ideal.addingTimeInterval(-wakeLead)) : sleep.start
                 if ideal > start { s.windowStartAt = sec(start); s.windowEndAt = sec(ideal) }
-            } else if let canWake, should == nil, must == nil, now >= canWake {
-                s.targetKind = LullActivityTargetKind.wakeOpen.rawValue; s.targetTimeAt = sec(canWake)
+            } else if let canWake, should == nil, now >= canWake {
+                openWake(&s, canWake: canWake, must: must)
             }
             return s
         }
@@ -173,8 +173,8 @@ enum LiveActivityProjection {
             s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(ideal)
             return s
         }
-        if let canWake, should == nil, must == nil, now >= canWake {
-            phase(.napWakeOpen); s.targetKind = LullActivityTargetKind.wakeOpen.rawValue; s.targetTimeAt = sec(canWake)
+        if let canWake, should == nil, now >= canWake {
+            phase(.napWakeOpen); openWake(&s, canWake: canWake, must: must)
             return s
         }
         phase(.nap)
@@ -186,14 +186,24 @@ enum LiveActivityProjection {
         return s
     }
 
+    /// From `canWakeFrom` with no `shouldWakeBy`: a bar to `mustWakeBy` when there is one after it, else an open wake.
+    private static func openWake(_ s: inout State, canWake: Date, must: Date?) {
+        if let must, must > canWake {
+            s.windowStartAt = sec(canWake); s.windowEndAt = sec(must)
+            s.targetKind = LullActivityTargetKind.wakeBy.rawValue; s.targetTimeAt = sec(must)
+        } else {
+            s.targetKind = LullActivityTargetKind.wakeOpen.rawValue; s.targetTimeAt = sec(canWake)
+        }
+    }
+
     // MARK: The night
 
     private struct Candidate { var state: State; var isDue: Bool; var target: Date }
 
-    /// The bedtime row whose morning wake this night's sleep counts down to: its own row when it has a wake gradient, else the night's
+    /// The bedtime row whose morning wake this night's sleep counts down to: its own row when it is a bedtime row with a wake gradient, else the night's
     /// bedtime row (a later sleep of the night).
     static func overnightWakeRow(rows: [PlanRow], matched: PlanRow?, nightStartedAt: Date?) -> PlanRow? {
-        if let matched, idealWake(matched.gradient) != nil { return matched }
+        if let matched, matched.kind == PlanKind.bedtime, idealWake(matched.gradient) != nil { return matched }
         for r in rows.filter({ $0.kind == PlanKind.bedtime && idealWake($0.gradient) != nil }).reversed() {
             guard let wake = idealWake(r.gradient) else { continue }
             guard let started = nightStartedAt else { return r }
@@ -235,8 +245,8 @@ enum LiveActivityProjection {
             if now < ideal {
                 s.windowStartAt = sec(max(sleep.start, ideal.addingTimeInterval(-wakeLead))); s.windowEndAt = sec(ideal)
                 s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(ideal)
-            } else if let canWake, should == nil, must == nil {
-                s.targetKind = LullActivityTargetKind.wakeOpen.rawValue; s.targetTimeAt = sec(canWake)
+            } else if let canWake, should == nil {
+                openWake(&s, canWake: canWake, must: must)
             }
             return Candidate(state: s, isDue: now >= ideal, target: ideal)
         }
@@ -246,8 +256,8 @@ enum LiveActivityProjection {
             s.targetKind = LullActivityTargetKind.wakeIn.rawValue; s.targetTimeAt = sec(ideal)
             return Candidate(state: s, isDue: false, target: ideal)
         }
-        if let canWake, should == nil, must == nil, now >= canWake {
-            s.phase = LullActivityPhase.napWakeOpen.rawValue; s.targetKind = LullActivityTargetKind.wakeOpen.rawValue; s.targetTimeAt = sec(canWake)
+        if let canWake, should == nil, now >= canWake {
+            s.phase = LullActivityPhase.napWakeOpen.rawValue; openWake(&s, canWake: canWake, must: must)
             return Candidate(state: s, isDue: true, target: canWake)
         }
         return nil

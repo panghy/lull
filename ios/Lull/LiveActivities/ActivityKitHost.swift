@@ -7,6 +7,8 @@ import Foundation
     var babyId: String { get }
     /// The state on the card now (`activity.content.state`).
     var state: LullActivityAttributes.ContentState { get }
+    /// The activity's push token now (`activity.pushToken`), read without waiting for its stream: a silent wake can send it at once.
+    var pushToken: String? { get }
     func update(_ state: LullActivityAttributes.ContentState, staleDate: Date?) async
     func end(immediately: Bool) async
 }
@@ -16,6 +18,8 @@ import Foundation
     /// iOS Settings → Lull → Live Activities.
     var areActivitiesEnabled: Bool { get }
     var running: [LiveActivityHandle] { get }
+    /// The push-to-start token now (`Activity.pushToStartToken`), read without waiting for its stream.
+    var pushToStartToken: String? { get }
     func request(babyId: String, state: LullActivityAttributes.ContentState, staleDate: Date?) throws -> LiveActivityHandle
     /// Starts the streams: the push-to-start token, each activity's push token, and the activities that end.
     func observe(startToken: @escaping (String) -> Void, pushToken: @escaping (_ activityId: String, _ babyId: String, _ token: String) -> Void,
@@ -35,6 +39,7 @@ extension Data {
         var activityId: String { activity.id }
         var babyId: String { activity.attributes.babyId }
         var state: LullActivityAttributes.ContentState { activity.content.state }
+        var pushToken: String? { activity.pushToken?.hexToken }
         func update(_ state: LullActivityAttributes.ContentState, staleDate: Date?) async {
             await activity.update(ActivityContent(state: state, staleDate: staleDate))
         }
@@ -49,6 +54,7 @@ extension Data {
     private var observing = false
 
     var areActivitiesEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+    var pushToStartToken: String? { Activity<LullActivityAttributes>.pushToStartToken?.hexToken }
 
     var running: [LiveActivityHandle] {
         Activity<LullActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }.map(Handle.init)
@@ -91,6 +97,7 @@ extension Data {
 @MainActor final class NoLiveActivityHost: LiveActivityHost {
     var areActivitiesEnabled: Bool { false }
     var running: [LiveActivityHandle] { [] }
+    var pushToStartToken: String? { nil }
     struct Unavailable: Error {}
     func request(babyId: String, state: LullActivityAttributes.ContentState, staleDate: Date?) throws -> LiveActivityHandle { throw Unavailable() }
     func observe(startToken: @escaping (String) -> Void, pushToken: @escaping (String, String, String) -> Void, ended: @escaping (String) -> Void) {}

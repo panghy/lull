@@ -148,7 +148,8 @@ import SwiftUI
         p = LullActivityPresentation(babyId: "b", state: must, calendar: cal)
         XCTAssertEqual(p.tint, .coral)
         XCTAssertEqual(p.pills.map(\.request.action), [.tenMore, .wakeNow])
-        XCTAssertEqual(p.pills[0].request.point, "must_wake")
+        XCTAssertEqual(p.pills[0].request.point, "must_wake_by", "the server's prompt point (parsePromptId)")
+        XCTAssertEqual(p.pills[1].request.point, "must_wake_by", "Awake's waking_now answers the same prompt")
         XCTAssertEqual(p.track, .solid)
         XCTAssertEqual(p.clock, .countUp(from: start))
 
@@ -198,12 +199,12 @@ import SwiftUI
 
     func testTheIntentCarriesTheRequest() {
         let r = LullActivityRequest(babyId: "9B1D2C3E-0000-4000-8000-0000000000B2", action: .tenMore, eventId: nil, rowId: "nap-2", isNight: true,
-                                    amountMl: nil, point: "should_wake", token: nil)
+                                    amountMl: nil, point: "should_wake_by", token: nil)
         let back = LullActivityIntent(r).request
         XCTAssertEqual(back?.babyId, r.babyId.lowercased())
         XCTAssertEqual(back?.action, .tenMore)
         XCTAssertNil(back?.eventId); XCTAssertNil(back?.amountMl); XCTAssertNil(back?.token)
-        XCTAssertEqual(back?.rowId, "nap-2"); XCTAssertEqual(back?.point, "should_wake"); XCTAssertEqual(back?.isNight, true)
+        XCTAssertEqual(back?.rowId, "nap-2"); XCTAssertEqual(back?.point, "should_wake_by"); XCTAssertEqual(back?.isNight, true)
     }
 
     // MARK: Device and Live Activity routes
@@ -320,7 +321,7 @@ import SwiftUI
         // by night: Up for the day ends the sleep and starts the day, with the waking_now decision in the wake zone; Undo takes all back
         guard case .undoable(let nightLabel, let nightIds, _, _) = try XCTUnwrap(runner.run(LullActivityRequest(babyId: mia.id, action: .wakeNow,
                                                                                                             eventId: sleep.id, rowId: "m-bed", isNight: true,
-                                                                                                            point: "must_wake")))
+                                                                                                            point: "must_wake_by")))
         else { return XCTFail() }
         XCTAssertEqual(nightLabel, "Up for the day")
         XCTAssertEqual(nightIds.count, 3)
@@ -329,7 +330,7 @@ import SwiftUI
         let day = try XCTUnwrap(all.first { $0.id == nightIds[1] })
         XCTAssertEqual(day.type, EventKind.dayStart); XCTAssertEqual(day.source, "widget")
         let decision = try XCTUnwrap(all.first { $0.id == nightIds[2] })
-        XCTAssertEqual(decision.text("choice"), "waking_now"); XCTAssertEqual(decision.text("promptId"), "m-bed:must_wake")
+        XCTAssertEqual(decision.text("choice"), "waking_now"); XCTAssertEqual(decision.text("promptId"), "m-bed:must_wake_by")
         XCTAssertEqual(decision.text("sleepId"), sleep.id)
         XCTAssertNotNil(mock.events[sleep.id]?.end)
         runner.undo(UndoBanner(token: "y", label: nightLabel, actionKind: "wake_now", targetEventIds: nightIds, sleepId: sleep.id, expiresAt: 0),
@@ -545,6 +546,140 @@ import SwiftUI
         XCTAssertTrue(gone.ended); XCTAssertTrue(second.ended); XCTAssertFalse(first.ended)
     }
 
+    // MARK: Review fixes: stale caches, tokens on a silent wake, the hold, the switch offline, prompt points
+
+    func testAFullReconcileKeepsACardWhoseBabyCouldNotBePulled() async throws {
+        let mock = makeMock()
+        let store = try makeStore(mock)
+        await store.refresh()   // Theo only: Mia's events are not on this phone
+        // the partner put Mia down; the server started her card on this phone
+        let sleep = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-40 * 60), payload: ["location": "crib"], updatedAt: clockNow)
+        _ = try await BabyScope.$current.withValue(mia.id) { try await mock.pushEvents([sleep]) }
+        let host = FakeHost()
+        var started = base(.nap); started.openEventId = sleep.id
+        let card = FakeHandle(babyId: mia.id, state: started, host: host)
+        let stranger = FakeHandle(babyId: "00000000-0000-4000-8000-00000000beef", state: base(), host: host)
+        host.handles = [card, stranger]
+        let manager = makeManager(store, mock, host: host)
+
+        // a pull or a write about Theo: Mia's card is not looked at
+        await manager.reconcile(only: [theo.id])
+        XCTAssertFalse(card.ended); XCTAssertTrue(card.updates.isEmpty)
+        // offline: neither Mia's pull nor the list works, so no card ends from what this phone has
+        mock.offline = true
+        await manager.reconcile()
+        XCTAssertFalse(card.ended); XCTAssertTrue(card.updates.isEmpty); XCTAssertFalse(stranger.ended)
+        // online: Mia is pulled first, so her card follows the sleep; the list says the other baby is gone
+        mock.offline = false
+        await manager.reconcile()
+        XCTAssertFalse(card.ended)
+        XCTAssertEqual(card.state.openEventId, sleep.id); XCTAssertEqual(card.state.babyName, "Mia")
+        XCTAssertTrue(stranger.ended)
+    }
+
+    func testASilentWakeSendsTheTokensActivityKitHasNow() async throws {
+        let (mock, store) = try await twoBabies()
+        let host = FakeHost()
+        let card = FakeHandle(babyId: mia.id, state: base(), host: host)
+        host.handles = [card]
+        let token = String(repeating: "cd", count: 32)
+        host.pushToStartToken = hex64; card.pushToken = token
+        let manager = makeManager(store, mock, host: host)
+        await manager.uploadPending()   // no token stream has delivered anything yet
+        XCTAssertEqual(mock.devices.last?.liveActivityStartToken, hex64)
+        XCTAssertEqual(mock.liveActivities[card.activityId]?.pushToken, token)
+        XCTAssertEqual(mock.liveActivities[card.activityId]?.babyId, mia.id)
+        let next = String(repeating: "ef", count: 32)
+        card.pushToken = next
+        await manager.reconcile()
+        XCTAssertEqual(mock.liveActivities[card.activityId]?.pushToken, next)
+    }
+
+    func testTheUndoHoldStartsBeforeTheWritesAreSentAndNothingReplacesIt() async throws {
+        let (mock, store) = try await twoBabies()
+        let host = FakeHost()
+        let manager = makeManager(store, mock, host: host)
+        await manager.reconcile()
+        let card = try XCTUnwrap(host.handles.first { $0.babyId == mia.id })
+        let sending = Gate(), undoWindow = Gate()
+        manager.flushWrites = { await sending.wait() }
+        manager.wait = { _ in await undoWindow.wait() }
+        manager.newToken = { "tok-1" }
+        let tap = Task { await manager.perform(LullActivityRequest(babyId: mia.id, action: .asleep, rowId: "m-n2")) }
+        try await until { undoWindow.waiting }
+        XCTAssertTrue(sending.waiting, "the 10 seconds run while the writes are still going out")
+        XCTAssertEqual(card.state.localUndo?.token, "tok-1")
+        // past the card's own expiry time, a sync, the foreground or a settle still leave the hold alone
+        clockNow = clockNow.addingTimeInterval(60)
+        await manager.reconcile()
+        await manager.reconcile(only: [mia.id])
+        await manager.settle(mia.id)
+        XCTAssertEqual(card.state.localUndo?.token, "tok-1")
+        undoWindow.open()
+        // the card settles at the end of the hold, without waiting for the writes
+        try await until { card.state.localUndo == nil }
+        XCTAssertEqual(card.state.phaseKind, .nap)
+        XCTAssertNil(manager.holds[mia.id])
+        sending.open()
+        await tap.value
+    }
+
+    func testTurningOffOfflineClearsTheTokensOnceTheServerIsBack() async throws {
+        let (mock, store) = try await twoBabies()
+        let host = FakeHost()
+        let manager = makeManager(store, mock, host: host)
+        await manager.startTokenChanged(hex64)
+        await manager.reconcile()
+        let card = try XCTUnwrap(host.handles.first { $0.babyId == mia.id })
+        await manager.pushTokenChanged(activityId: card.activityId, babyId: mia.id, token: hex64)
+        XCTAssertNotNil(mock.liveActivities[card.activityId])
+
+        mock.offline = true
+        await manager.setEnabled(false)
+        XCTAssertTrue(card.ended)
+        XCTAssertNotEqual(mock.devices.last?.clearsLiveActivityStartToken, true, "not sent yet")
+        XCTAssertTrue(manager.defaults.bool(forKey: LiveActivityManager.pendingClearKey))
+        mock.offline = false
+        await manager.reconcile()
+        XCTAssertEqual(mock.devices.last?.clearsLiveActivityStartToken, true)
+        XCTAssertTrue(mock.deletedLiveActivities.contains(card.activityId))
+        XCTAssertNil(mock.liveActivities[card.activityId])
+        XCTAssertFalse(manager.defaults.bool(forKey: LiveActivityManager.pendingClearKey))
+        let sent = mock.devices.count
+        await manager.uploadPending()
+        XCTAssertEqual(mock.devices.count, sent, "sent once")
+
+        // off and on again while offline: the clear is dropped, and the start token goes back
+        mock.offline = true
+        await manager.setEnabled(false)
+        await manager.setEnabled(true)
+        mock.offline = false
+        await manager.uploadPending()
+        XCTAssertEqual(mock.devices.last?.liveActivityStartToken, hex64)
+        XCTAssertNotEqual(mock.devices.last?.clearsLiveActivityStartToken, true)
+    }
+
+    func testWakingNowAnswersTheServersWakePrompt() async throws {
+        let (_, store) = try await twoBabies()
+        let runner = LockScreenActionRunner(store: store)
+        _ = runner.run(LullActivityRequest(babyId: mia.id, action: .asleep))
+        let sleep = try XCTUnwrap(store.openSleep(ofBaby: mia.id))
+        guard case .undoable(_, let ids, _, _) = try XCTUnwrap(runner.run(LullActivityRequest(babyId: mia.id, action: .wakeNow, eventId: sleep.id,
+                                                                                             rowId: "m-n2")))
+        else { return XCTFail() }
+        await store.flush()
+        let decision = try XCTUnwrap(store.events(ofBaby: mia.id).first { $0.id == ids.last })
+        XCTAssertEqual(decision.text("promptId"), "m-n2:should_wake_by", "the server's parsePromptId point")
+        var should = base(.napShouldWake); should.openEventId = sleep.id; should.planRowId = "m-n2"
+        let pills = LullActivityPresentation(babyId: mia.id, state: should, calendar: cal).pills
+        XCTAssertEqual(pills.map(\.request.action), [.tenMore, .wakeNow])
+        XCTAssertEqual(pills.map(\.request.point), ["should_wake_by", "should_wake_by"])
+    }
+
+    func testACountUpRunsAWholeNight() {
+        XCTAssertGreaterThanOrEqual(LullActivityClockText.countUpSpan, LiveActivityProjection.sameNight, "an 18-hour night's sleep never stops ticking")
+    }
+
     // MARK: Deep links
 
     func testDeepLinks() async throws {
@@ -742,6 +877,37 @@ import SwiftUI
         XCTAssertEqual(s.staleAt, sec(t(23, 30).addingTimeInterval(7 * 3600 + 45 * 60)))
     }
 
+    func testACanWakeRowWithAMustWakeCountsDownToItLikeTheServer() throws {
+        let row = napRow(ideal: t(13), must: t(13, 15), mustWake: t(15), canWake: t(14))
+        let s = sleep("s1", t(13, 2))
+        let open = try XCTUnwrap(project([row], [s], at: t(14, 5)))
+        XCTAssertEqual(open.phaseKind, .napWakeOpen)
+        XCTAssertEqual(open.windowStartAt, sec(t(14))); XCTAssertEqual(open.windowEndAt, sec(t(15)))
+        XCTAssertEqual(open.target, .wakeBy); XCTAssertEqual(open.targetTimeAt, sec(t(15)))
+        let stir = ev(EventKind.stir, t(14, 8), ["level": "stirring", "sleepId": "s1"])
+        let stirring = try XCTUnwrap(project([row], [s, stir], at: t(14, 10)))
+        XCTAssertEqual(stirring.phaseKind, .napStirring); XCTAssertEqual(stirring.target, .wakeBy)
+        XCTAssertEqual(stirring.windowStartAt, sec(t(14))); XCTAssertEqual(stirring.windowEndAt, sec(t(15)))
+        XCTAssertEqual(project([row], [s], at: t(15, 1))?.phaseKind, .napMustWake)
+        // the morning: the same rule on the bedtime row
+        let bed = napRow("bed", ideal: t(19), must: t(19, 15), mustWake: t(7, 0, day: 12), canWake: t(6, 0, day: 12), kind: PlanKind.bedtime)
+        let morning = try XCTUnwrap(project([bed], [sleep("n", t(19, 5))], at: t(6, 10, day: 12), isNight: true, nightStartedAt: t(19, 5)))
+        XCTAssertEqual(morning.phaseKind, .napWakeOpen); XCTAssertEqual(morning.isNight, true)
+        XCTAssertEqual(morning.windowStartAt, sec(t(6, 0, day: 12))); XCTAssertEqual(morning.windowEndAt, sec(t(7, 0, day: 12)))
+        XCTAssertEqual(morning.target, .wakeBy); XCTAssertEqual(morning.targetTimeAt, sec(t(7, 0, day: 12)))
+    }
+
+    func testALateNapRunningIntoTheNightCountsDownToBedtimesMorning() throws {
+        let late = napRow("n3", ideal: t(17), must: t(17, 15), should: t(18), mustWake: t(18, 30))
+        let bed = napRow("bed", ideal: t(19), must: t(19, 15), should: t(6, 30, day: 12), mustWake: t(7, 0, day: 12), canWake: t(6, 0, day: 12),
+                         kind: PlanKind.bedtime)
+        XCTAssertEqual(LiveActivityProjection.overnightWakeRow(rows: [late, bed], matched: late, nightStartedAt: t(17, 5))?.id, "bed",
+                       "a nap row is never the morning's row")
+        XCTAssertEqual(LiveActivityProjection.overnightWakeRow(rows: [late, bed], matched: bed, nightStartedAt: t(19, 5))?.id, "bed")
+        let s = try XCTUnwrap(project([late, bed], [sleep("s1", t(17, 5))], at: t(6, 10, day: 12), isNight: true, nightStartedAt: t(17, 5)))
+        XCTAssertEqual(s.planRowId, "bed"); XCTAssertEqual(s.phaseKind, .nightWakeSoon)
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
     /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, and
@@ -824,6 +990,7 @@ import SwiftUI
     let activityId = UUID().uuidString
     let babyId: String
     var state: LullActivityAttributes.ContentState
+    var pushToken: String?
     var updates: [LullActivityAttributes.ContentState] = []
     var staleDates: [Date?] = []
     var ended = false
@@ -837,6 +1004,7 @@ import SwiftUI
     var areActivitiesEnabled = true
     var handles: [FakeHandle] = []
     var running: [LiveActivityHandle] { handles }
+    var pushToStartToken: String?
     func request(babyId: String, state: LullActivityAttributes.ContentState, staleDate: Date?) throws -> LiveActivityHandle {
         let h = FakeHandle(babyId: babyId, state: state, host: self)
         handles.append(h)
