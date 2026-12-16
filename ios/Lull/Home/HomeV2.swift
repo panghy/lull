@@ -295,9 +295,10 @@ struct RingCentre: Equatable {
         self.isDue = isDue; self.elapsedLabel = elapsedLabel; self.showsElapsedWord = showsElapsedWord; self.hidesChip = hidesChip
     }
 
-    /// A nap, bedtime, wake or dream feed countdown first; else a predicted feed: "Feed now" when one is due, "Feed in" ("Dream feed in")
-    /// within the hour (awake, asleep or stirring: night feeds too); else the elapsed time. `feeds` nil: not known, the plan's dream feeds
-    /// count down; known: only a dream feed still predicted (not fed, not due).
+    /// The soonest thing first. An overdue nap or bedtime ("Nap now") before anything; then a predicted feed that is due ("Feed now",
+    /// "Dream feed now"), except during a daytime nap whose wake counts down (the wake first: a regular feed waits); then, within the hour, the soonest countdown of the nap or bedtime, the wake, the dream feed and the predicted feeds
+    /// ("Feed in", awake, asleep or stirring: night feeds too), a tie going to the sleep; else the elapsed time. `feeds` nil: not known, the
+    /// plan's dream feeds count down; known: only a dream feed still predicted (not fed, not due).
     init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds allFeeds: [FeedPrediction]? = nil) {
         // a dream feed past its window is listed in Coming up only: the centre does not nag about it
         let feeds = allFeeds?.filter { !$0.isPastWindow }
@@ -306,20 +307,33 @@ struct RingCentre: Equatable {
             .filter { e in feeds == nil || e.dreamFeedRowID.map(ahead.contains) ?? true }
             .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
             .min { $0.0.at < $1.0.at }
+        // a daytime nap with its wake within the hour: the wake first, before a regular feed (due or not): a napping baby is not fed; at
+        // night (night feeds) and for a dream feed, the soonest still wins
+        let napWake = h.phase == .asleep && !h.isNight && next?.0.isWindow == true
+        let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
             let chip = over.pastDownBy ? nil : over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
             self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
                       elapsedLabel: h.centerLabel, showsElapsedWord: true, hidesChip: over.pastDownBy)
+        } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
+            // a feed due now is sooner than any countdown
+            self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
+        } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
+            self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
-        } else if let feeds, let due = feeds.first(where: \.isDueNow) {
-            self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
-        } else if let (f, left) = (feeds ?? []).lazy.filter({ !$0.isDueNow }).compactMap({ f in RingCentre.countdown(to: f.likely, now: now).map { (f, $0) } }).first {
-            self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else {
             self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
         }
+    }
+
+    /// The soonest predicted feed (not due) within the hour, when it comes before `event` (a tie goes to the event: the sleep).
+    static func soonerFeed(_ feeds: [FeedPrediction]?, than event: Date?, now: Date) -> (FeedPrediction, TimeInterval)? {
+        guard let (f, left) = (feeds ?? []).filter({ !$0.isDueNow }).sorted(by: { $0.likely < $1.likely })
+            .lazy.compactMap({ f in RingCentre.countdown(to: f.likely, now: now).map { (f, $0) } }).first else { return nil }
+        if let event, event <= f.likely { return nil }
+        return (f, left)
     }
 
     /// An event the centre can count down to.
@@ -416,8 +430,10 @@ extension HomeModel {
         return now.timeIntervalSince(since)
     }
 
-    /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old.
-    func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false) -> String? {
+    /// "wake by 1:10", "down by 3:10", "next nap about 2:55" before the window opens; "about" when the plan is old. Before the window, a
+    /// predicted feed sooner than the nap and more than an hour away (within the hour the centre counts down to it) is named instead:
+    /// "next feed about 2:15", "dream feed about 10:30".
+    func chip(now: Date, calendar: Calendar = .current, approximate: Bool = false, feeds: [FeedPrediction]? = nil) -> String? {
         // at night, until the morning window opens: "morning from 6:30" (the close time of the night)
         if isNight, let close = nightCloseAt, now < close { return "morning from \(approximate ? "about " : "")\(Fmt.clock(close, calendar: calendar))" }
         guard sinceKnown, let z = zone, let must = z.mustPoint else { return nil }
@@ -426,7 +442,13 @@ extension HomeModel {
         case .wake: return "wake by \(about)\(Fmt.clock(must, calendar: calendar))"
         case .putDown:
             if let row = sleepRow, let cue = row.gradient?.cueFrom, now < cue {
-                let at = Fmt.clock(row.gradient?.idealDown ?? row.likely, calendar: calendar)
+                let sleepAt = row.gradient?.idealDown ?? row.likely
+                if let f = (feeds ?? []).filter({ !$0.isPastWindow && !$0.isDueNow && $0.likely > now }).min(by: { $0.likely < $1.likely }),
+                   f.likely < sleepAt, RingCentre.countdown(to: f.likely, now: now) == nil {
+                    let fat = Fmt.clock(f.likely, calendar: calendar)
+                    return f.isDreamFeed ? "dream feed about \(fat)" : "next feed about \(fat)"
+                }
+                let at = Fmt.clock(sleepAt, calendar: calendar)
                 return row.kind == PlanKind.bedtime ? "bedtime about \(at)" : "next nap about \(at)"
             }
             return "down by \(about)\(Fmt.clock(must, calendar: calendar))"
@@ -487,12 +509,13 @@ extension HomeModel {
         let feeds = feeds.filter { !$0.isPastWindow }   // a dream feed past its window: Coming up only
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
-            if c.isDue, let f = feeds.first(where: \.isDueNow) {
+            if c.isDue, let f = feeds.first(where: \.isDueNow), c.label == f.dueLabel {
                 let what = f.dueLabel
                 return HeadlineLine("\(what) · was due \(clock(f.likely))", sentence: "\(what). It was due at \(clock(f.likely)).")
             }
-            if c.isCountdown, c.label == "Feed in", let left = c.seconds, let f = feeds.first(where: { !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }) {
-                return HeadlineLine("Feed in \(dur(left)) · \(clock(f.likely))", sentence: "Feed in \(dur(left)), around \(clock(f.likely)).")
+            if c.isCountdown, c.label == "Feed in" || c.label == "Dream feed in", let left = c.seconds,
+               let f = feeds.filter({ !$0.isDueNow && RingCentre.countdown(to: $0.likely, now: now) != nil }).min(by: { $0.likely < $1.likely }) {
+                return HeadlineLine("\(c.label) \(dur(left)) · \(clock(f.likely))", sentence: "\(c.label) \(dur(left)), around \(clock(f.likely)).")
             }
         }
         if isNight, let close = nightCloseAt, now < close { return HeadlineLine("Before \(clock(close)) it's still night.") }

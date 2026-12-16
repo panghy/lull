@@ -488,7 +488,7 @@ struct DayRingCenter: View {
                     .accessibilityIdentifier("stateTimer")
             }
             // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
-            if !centre.hidesChip, let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale) {
+            if !centre.hidesChip, let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds) {
                 // sand while the window is open or the plan is old; no outline
                 Label(chip, systemImage: home.isNight ? "sunrise" : "flag").font(Theme.ui(0.04 * w, weight: .medium))
                     .foregroundStyle(ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
