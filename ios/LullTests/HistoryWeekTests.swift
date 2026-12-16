@@ -162,4 +162,19 @@ import XCTest
         XCTAssertEqual(HistoryDay.entryTime(for: day(2026, 12, 4, 0, 0, c), now: now, calendar: c), day(2026, 12, 4, 14, 10, c))
         XCTAssertEqual(HistoryDay.entryTime(for: day(2026, 12, 13, 0, 0, c), now: now, calendar: c), now, "today: now")
     }
+
+    func testActionLoggedDecisionsAreHiddenFromTheDayAndDoNotMarkIt() {
+        let c = cal(firstWeekday: 1)
+        func dec(_ choice: String, _ d: Int) -> EventDTO {
+            EventDTO(id: choice, type: EventKind.decision, start: day(2026, 12, d, 9, 0, c), payload: ["choice": .string(choice)], updatedAt: day(2026, 12, d, 9, 0, c))
+        }
+        for choice in ["putting_down", "waking_now", "feeding"] {
+            XCTAssertTrue(HistoryDay.events(on: day(2026, 12, 8, 0, 0, c), in: [dec(choice, 8)], calendar: c).isEmpty, choice)
+            XCTAssertTrue(HistoryDay.daysWithEntries([dec(choice, 8)], calendar: c).isEmpty, choice)
+        }
+        for choice in ["ten_more", "let_sleep", "not_tired", "skip", "mystery"] {
+            XCTAssertEqual(HistoryDay.events(on: day(2026, 12, 8, 0, 0, c), in: [dec(choice, 8)], calendar: c).count, 1, choice)
+            XCTAssertEqual(HistoryDay.daysWithEntries([dec(choice, 8)], calendar: c), [day(2026, 12, 8, 0, 0, c)], choice)
+        }
+    }
 }

@@ -114,7 +114,7 @@ enum TodayTimeline {
         /// the night's. `wake`: the wake-up row to add, when it is inside the window.
         func earlier(from start: Date, until end: Date, nightOnly: Bool, wake: Date?) -> (entries: [Entry], summary: String?) {
             var past: [Entry] = []
-            let window = events.filter { !$0.deleted && $0.start >= start && $0.start < end && $0.start <= now }
+            let window = events.filter { !$0.deleted && $0.start >= start && $0.start < end && $0.start <= now && !DecisionText.hidesInTimeline($0) }
             for e in window {
                 switch e.type {
                 case EventKind.bottle, EventKind.breast, EventKind.diaper:

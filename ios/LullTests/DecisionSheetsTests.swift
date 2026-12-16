@@ -203,4 +203,25 @@ import SwiftData
         store.log(EventKind.bottle, payload: ["offeredMl": 90])
         XCTAssertFalse(store.sleepControlsLocked(now: clockNow))
     }
+
+    func testOnlyTheActionLoggedChoicesAreHiddenInTheTimeline() {
+        func dec(_ choice: String?) -> EventDTO {
+            EventDTO(id: "x", type: EventKind.decision, start: clockNow, payload: choice.map { ["choice": .string($0)] } ?? [:], updatedAt: clockNow)
+        }
+        for c in ["putting_down", "waking_now", "feeding"] { XCTAssertTrue(DecisionText.hidesInTimeline(dec(c)), c) }
+        for c in ["ten_more", "let_sleep", "not_tired", "skip", "mystery"] { XCTAssertFalse(DecisionText.hidesInTimeline(dec(c)), c) }
+        XCTAssertFalse(DecisionText.hidesInTimeline(dec(nil)))
+        let bottle = EventDTO(id: "b", type: EventKind.bottle, start: clockNow, payload: ["choice": "feeding"], updatedAt: clockNow)
+        XCTAssertFalse(DecisionText.hidesInTimeline(bottle), "only decisions")
+    }
+
+    func testHiddenDecisionsAreStillStored() async throws {
+        let (store, _) = try makeStore(decision: false)
+        store.setDecisionForTesting(overduePrompt())
+        store.choose(action("putting_down", "Putting down"))
+        XCTAssertNotNil(store.confirm(SleepConfirm.asleep(now: clockNow, location: "crib")))
+        XCTAssertEqual(decisions(store).count, 1)
+        store.applyDecision(choice: "feeding")
+        XCTAssertEqual(decisions(store).count, 2)
+    }
 }

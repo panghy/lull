@@ -74,10 +74,10 @@ enum HistoryMonth {
 /// One day of History: its entries (by the day each one started), newest first, and what they add up to.
 enum HistoryDay {
     static func events(on day: Date, in events: [EventDTO], calendar: Calendar) -> [EventDTO] {
-        events.filter { calendar.isDate($0.start, inSameDayAs: day) }.sorted { $0.start > $1.start }
+        events.filter { calendar.isDate($0.start, inSameDayAs: day) && !DecisionText.hidesInTimeline($0) }.sorted { $0.start > $1.start }
     }
     static func daysWithEntries(_ events: [EventDTO], calendar: Calendar) -> Set<Date> {
-        Set(events.map { calendar.startOfDay(for: $0.start) })
+        Set(events.filter { !DecisionText.hidesInTimeline($0) }.map { calendar.startOfDay(for: $0.start) })
     }
 
     /// "2 naps · 1 night · 6 feeds · 3 diapers": what the day holds, the kinds without any left out. A night is what Home calls one
