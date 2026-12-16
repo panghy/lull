@@ -83,15 +83,7 @@ export default function HomePage() {
         <div className="stars" aria-hidden="true" />
 
         <nav className="lull-nav" aria-label="Primary">
-          <a
-            href="#top"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              color: "var(--night-text)",
-            }}
-          >
+          <a className="lull-nav-brand" href="#top">
             <img
               src="/lull-icon.png"
               alt=""
@@ -111,16 +103,7 @@ export default function HomePage() {
             </span>
           </a>
 
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "4px 24px",
-              flex: "1 1 auto",
-              fontWeight: 500,
-              fontSize: 15,
-            }}
-          >
+          <div className="lull-nav-links">
             <a className="lull-nav-link" href="#how">
               How it works
             </a>
@@ -136,7 +119,7 @@ export default function HomePage() {
           </div>
 
           <a
-            className="lull-btn lull-btn-muted"
+            className="lull-btn lull-btn-muted lull-nav-cta"
             href={navCta.href}
             {...(navCta.isExternal ? { rel: "noopener noreferrer" } : {})}
             style={{
@@ -153,15 +136,7 @@ export default function HomePage() {
         </nav>
 
         <div id="top" className="lull-hero">
-          <div
-            style={{
-              flex: "1 1 440px",
-              display: "flex",
-              flexDirection: "column",
-              gap: 24,
-              minWidth: 0,
-            }}
-          >
+          <div className="lull-hero-copy">
             <p
               style={{
                 margin: 0,
@@ -252,7 +227,7 @@ export default function HomePage() {
               src="/screenshots/chat.webp"
               alt="Ask Lull chat screen logging a 120 ml bottle in plain words with one-tap Undo and an updated nap and bedtime plan"
               className="lull-phone-back"
-              loading="eager"
+              loading="lazy"
             />
             <PhoneFrame
               src="/screenshots/home.webp"
@@ -313,13 +288,8 @@ export default function HomePage() {
               >
                 <div
                   aria-hidden="true"
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    minHeight: 236,
-                    justifyContent: "flex-end",
-                  }}
+                  className="lull-how-visual"
+                  style={{ gap: 10 }}
                 >
                   <div
                     style={{
@@ -420,13 +390,8 @@ export default function HomePage() {
               >
                 <div
                   aria-hidden="true"
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                    minHeight: 236,
-                    justifyContent: "flex-end",
-                  }}
+                  className="lull-how-visual"
+                  style={{ gap: 12 }}
                 >
                   <div
                     style={{
@@ -547,13 +512,8 @@ export default function HomePage() {
               >
                 <div
                   aria-hidden="true"
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                    minHeight: 236,
-                    justifyContent: "flex-end",
-                  }}
+                  className="lull-how-visual"
+                  style={{ gap: 12 }}
                 >
                   <div
                     style={{
@@ -1210,20 +1170,31 @@ export default function HomePage() {
             style={{
               display: "flex",
               flexWrap: "wrap",
-              gap: "8px 28px",
+              gap: "4px 28px",
               fontWeight: 500,
               fontSize: 15,
-              lineHeight: "44px",
               alignItems: "center",
             }}
           >
-            <a href="/privacy">Privacy</a>
-            <a href="/terms">Terms</a>
-            <a href="/support">Support</a>
-            <a href="https://github.com/panghy/lull" rel="noopener noreferrer">
+            <a className="lull-footer-link" href="/privacy">
+              Privacy
+            </a>
+            <a className="lull-footer-link" href="/terms">
+              Terms
+            </a>
+            <a className="lull-footer-link" href="/support">
+              Support
+            </a>
+            <a
+              className="lull-footer-link"
+              href="https://github.com/panghy/lull"
+              rel="noopener noreferrer"
+            >
               Source code
             </a>
-            <a href="mailto:hello@lull.family">hello@lull.family</a>
+            <a className="lull-footer-link" href="mailto:hello@lull.family">
+              hello@lull.family
+            </a>
             <span style={{ color: "var(--night-dim)", fontWeight: 400 }}>
               © 2026 Clement Pang (Lull)
             </span>
