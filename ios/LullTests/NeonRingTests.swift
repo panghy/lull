@@ -59,12 +59,12 @@ import XCTest
         let parts = DayRing.Style(model: day, increasedContrast: false)
         XCTAssertFalse(parts.drawsKnob, "the shading's edge is now")
         XCTAssertFalse(parts.drawsTick)
-        XCTAssertEqual(parts.shadingOpacity, 0.6); XCTAssertEqual(parts.glow, 1)
+        XCTAssertEqual(parts.shadingOpacity, 0.22, "faint, so the nap tubes stand out"); XCTAssertEqual(parts.glow, 1)
         let contrast = DayRing.Style(model: day, increasedContrast: true)
-        XCTAssertTrue(contrast.drawsTick); XCTAssertEqual(contrast.shadingOpacity, 0.7); XCTAssertEqual(contrast.glow, 0)
+        XCTAssertTrue(contrast.drawsTick); XCTAssertEqual(contrast.shadingOpacity, 0.35); XCTAssertEqual(contrast.glow, 0)
         var night = day; night.isNight = true
         let n = DayRing.Style(model: night, increasedContrast: false)
-        XCTAssertEqual(n.shadingOpacity, 0.5); XCTAssertEqual(n.glow, 0.5, "halved at night")
+        XCTAssertEqual(n.shadingOpacity, 0.18); XCTAssertEqual(n.glow, 0.5, "halved at night")
     }
 
     // MARK: Planned labels near a badge
