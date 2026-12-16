@@ -534,7 +534,7 @@ describe("Live Activities E2E", () => {
     ).toBe(true);
 
     // Seed a pending QStash job on baby 2, then DELETE /api/babies/:id -> cancels baby 2 QStash job,
-    // pushes event:"end" for baby 2, and updates baby 1 showBabyName: false!
+    // pushes event:"end" for baby 2, and updates baby 1 showBabyName stays true
     await ctx.db.insert(liveActivityJob).values({
       babyId: baby2Id,
       kind: "put_down_soon",
@@ -564,7 +564,7 @@ describe("Live Activities E2E", () => {
         (p) =>
           p.deviceToken === PUSH_TOKEN_A &&
           p.payload.aps.event === "update" &&
-          p.payload.aps["content-state"].showBabyName === false,
+          p.payload.aps["content-state"].showBabyName === true,
       ),
     ).toBe(true);
   });

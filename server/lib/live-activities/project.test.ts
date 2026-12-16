@@ -271,6 +271,13 @@ describe("projectLiveActivityState", () => {
     expect(open?.windowEndAt).toBeUndefined();
   });
 
+  it("always sets showBabyName: true, even for a single-baby family", () => {
+    const nap = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000000301" });
+    for (const familyBabyCount of [1, 2]) {
+      expect(project({ now: dt("13:20"), events: [nap], familyBabyCount })).toMatchObject({ showBabyName: true, babyName: "Theo" });
+    }
+  });
+
   it("tracks active breast feed day and night, overlapping open sleep with asleepSinceAt", () => {
     const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000000201" });
     const feed = ev("feed_breast", dt("22:30"), {

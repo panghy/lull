@@ -408,7 +408,7 @@ function evaluateContext(input: LiveActivityProjectionInput): EvaluatedContext {
     schemaVersion: 1 as const,
     babyName: babyLabelOf(input.baby.name),
     babyColorIndex: clampedColorIndex(input.baby.colorIndex),
-    showBabyName: input.familyBabyCount >= 2,
+    showBabyName: true,
   };
   const rows = input.plan?.rows ?? [];
   const rowTimes = toPlanRowTimes(rows);

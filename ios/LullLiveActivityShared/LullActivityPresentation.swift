@@ -37,7 +37,7 @@ nonisolated struct LullActivityPresentation: Equatable {
     }
 
     var babyId: String
-    /// Set when the family has two babies or more.
+    /// Always set for decoded states; kept optional for callers that omit it.
     var babyName: String?
     var babyColorIndex: Int
     var babyInitial: String
@@ -62,7 +62,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         self.babyId = babyId
         let phase = s.phaseKind ?? .nap
         let name = s.babyName.trimmingCharacters(in: .whitespacesAndNewlines)
-        babyName = s.showBabyName ? (name.isEmpty ? "Baby" : name) : nil
+        babyName = name.isEmpty ? "Baby" : name
         babyColorIndex = s.babyColorIndex
         babyInitial = name.first.map { String($0).uppercased() } ?? "B"
         bodyURL = LullDeepLink.baby(babyId).url

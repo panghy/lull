@@ -258,7 +258,7 @@ function alertForStart(state: LiveActivityContentState): { title: string; body: 
         return state.isDreamFeed ? "Dream feed overdue" : "Feed overdue";
     }
   })();
-  const title = state.showBabyName ? `${state.babyName} · ${phaseLabel}` : phaseLabel;
+  const title = `${state.babyName} · ${phaseLabel}`;
   return { title, body: "Open Lull for details." };
 }
 
@@ -431,7 +431,7 @@ export async function syncLiveActivitiesForBaby(
       schemaVersion: 1,
       babyName: input.baby.name?.trim() || "Baby",
       babyColorIndex: Math.max(0, Math.min(7, Math.trunc(input.baby.colorIndex))),
-      showBabyName: input.familyBabyCount >= 2,
+      showBabyName: true,
       phase: "nap",
     };
     await Promise.all(
