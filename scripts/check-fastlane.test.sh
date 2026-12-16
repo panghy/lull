@@ -127,6 +127,10 @@ EOF
 module ScreenshotHelpers
 end
 EOF
+  cat >"$root/fastlane/asc_signing_helpers.rb" <<'EOF'
+module AscSigningHelpers
+end
+EOF
   printf '2026 Clement Pang\n' >"$root/fastlane/metadata/copyright.txt"
   printf 'LIFESTYLE\n' >"$root/fastlane/metadata/primary_category.txt"
   printf 'UTILITIES\n' >"$root/fastlane/metadata/secondary_category.txt"
@@ -446,6 +450,8 @@ if command -v ruby >/dev/null 2>&1; then
       raise "longest prefix must match landscape first, got: #{val[:errors]}" unless val[:errors].empty? && val[:files].size == 2
     end
   ' || fail "ScreenshotHelpers Ruby unit tests failed"
+
+  ruby "$here/../ios/fastlane/asc_signing_helpers_test.rb" >/dev/null || fail "AscSigningHelpers Ruby unit tests failed"
 fi
 
 echo "check-fastlane: $tests tests passed"

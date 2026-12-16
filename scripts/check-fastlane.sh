@@ -32,6 +32,7 @@ for (const rel of [
   "fastlane/Deliverfile",
   "fastlane/Fastfile",
   "fastlane/screenshot_helpers.rb",
+  "fastlane/asc_signing_helpers.rb",
 ]) {
   const val = readTrimmed(rel);
   if (val !== null && val.length === 0) {
@@ -309,6 +310,7 @@ ruby_files=(
   "$ios_dir/fastlane/Deliverfile"
   "$ios_dir/fastlane/Fastfile"
   "$ios_dir/fastlane/screenshot_helpers.rb"
+  "$ios_dir/fastlane/asc_signing_helpers.rb"
 )
 
 if command -v ruby >/dev/null 2>&1; then
