@@ -659,19 +659,10 @@ final class LullUITests: XCTestCase {
         tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2), "answered once the sleep is confirmed")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5)); XCTAssertEqual(app.staticTexts["stateTitle"].label, "Asleep")
-        // the History shows the question and the answer, opens a read-only detail with one action
+        // the sleep it logged shows in History; the decision row would only repeat it
         tap(app, "tab.history")
-        let row = app.buttons["logRow.decision"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertTrue(row.label.contains("Arden is overdue") && row.label.contains("Putting down"), row.label)
-        XCTAssertFalse(row.label.contains("putting_down") || row.label.contains("promptId") || row.label.contains("must_down_by"), row.label)
-        row.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["decisionDetail"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.datePickers.firstMatch.exists, "no time to change")
-        XCTAssertFalse(app.buttons["saveEvent"].exists)
-        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }   // Delete ends the form
-        tap(app, "deleteEvent"); tap(app, "confirmDelete")
-        XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
+        XCTAssertTrue(app.buttons["logRow.sleep"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["logRow.decision"].exists, "an action-logged decision is hidden")
     }
 
     @MainActor func testReturningWithAnOldPlanShowsThePlanningLightNotTheStaleMessageWhileItLoads() {
@@ -703,6 +694,18 @@ final class LullUITests: XCTestCase {
         tap(app, "decision.let_sleep")
         XCTAssertFalse(app.descendants(matching: .any)["decisionBanner"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.buttons["btn.asleep"].waitForExistence(timeout: 5))
+        // a non-redundant answer stays in History as a read-only detail with one action
+        tap(app, "tab.history")
+        let row = app.buttons["logRow.decision"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertFalse(row.label.contains("let_sleep") || row.label.contains("promptId"), row.label)
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["decisionDetail"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.datePickers.firstMatch.exists, "no time to change")
+        XCTAssertFalse(app.buttons["saveEvent"].exists)
+        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }
+        tap(app, "deleteEvent"); tap(app, "confirmDelete")
+        XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
         tap(app, "tab.settings")
         settingsRow(app, "keyRow")
         // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it

@@ -329,4 +329,19 @@ import XCTest
         XCTAssertEqual(try row(t(14, 5)).spoken, "Bottle, now, about 120 ml", "due: now")
         XCTAssertEqual(try row(t(14, 20)).spoken, "Bottle, overdue, was due 2:00 pm, about 120 ml")
     }
+
+    func testActionLoggedDecisionsAreHiddenButOtherAnswersStay() {
+        func dec(_ id: String, _ choice: String, _ time: Date) -> EventDTO {
+            EventDTO(id: id, type: EventKind.decision, start: time, payload: ["choice": .string(choice)], updatedAt: time)
+        }
+        let hidden = ["putting_down", "waking_now", "feeding"], shown = ["ten_more", "let_sleep", "not_tired", "skip", "mystery"]
+        let all = hidden + shown
+        // by day, then at night: tonight (evening of the 10th) and yesterday (daytime of the 10th)
+        let scenarios: [(now: Date, hour: Int, day: Int)] = [(t(13), 8, 11), (t(2, 14), 21, 10), (t(2, 14), 9, 10)]
+        for (n, sc) in scenarios.enumerated() {
+            let ev = all.enumerated().map { dec("\($1)-\(n)", $1, t(sc.hour, 10 + $0, day: sc.day)) }
+            let got = Set(build(ev, now: sc.now, usePlan: false).flatMap(\.entries).filter { $0.kind == .decision }.flatMap(\.eventIDs))
+            XCTAssertEqual(got, Set(shown.map { "\($0)-\(n)" }), "scenario \(n)")
+        }
+    }
 }

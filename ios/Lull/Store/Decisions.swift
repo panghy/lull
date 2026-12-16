@@ -19,6 +19,12 @@ enum DecisionFollowUp: Equatable {
 
 /// A decision in plain words: the question and the answer the parent saw, or (for an older one) words made from its choice and prompt.
 enum DecisionText {
+    static let eventLoggingChoices: Set<String> = ["putting_down", "waking_now", "feeding"]
+    /// The sleep or feed these choices logged already shows in the timeline and History, so the decision row would repeat it.
+    static func hidesInTimeline(_ e: EventDTO) -> Bool {
+        e.type == EventKind.decision && eventLoggingChoices.contains(e.text("choice") ?? "")
+    }
+
     /// The words of the banner's buttons and the notification buttons (the server's labels are the same); "Let <him> sleep" follows the pronoun.
     static let answers = ["waking_now": "Wake now", "ten_more": "10 more minutes", "putting_down": "Putting down",
                           "not_tired": "Not tired", "feeding": "Feeding", "skip": "Skip"]
