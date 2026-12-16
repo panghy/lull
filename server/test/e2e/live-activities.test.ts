@@ -135,9 +135,12 @@ describe("Live Activities E2E", () => {
     expect(starts[0]!.payload.aps.attributes).toEqual({ babyId: phoneA.baby.id });
     expect(starts[0]!.payload.aps["content-state"]).toMatchObject({
       schemaVersion: 1,
+      showBabyName: true,
       phase: "nap",
       openEventId: sleepEv.id,
     });
+
+    expect(starts[0]!.payload.aps.alert).toEqual({ title: expect.stringContaining(" · "), body: "Open Lull for details." });
 
     const wakes = reconcileWakes();
     expect(wakes).toHaveLength(1);
@@ -556,7 +559,7 @@ describe("Live Activities E2E", () => {
     ).toBe(true);
     expect(
       liveActivityPushes().some(
-        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "end",
+        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "end" && p.payload.aps["content-state"]?.showBabyName === true,
       ),
     ).toBe(true);
     expect(
@@ -632,7 +635,7 @@ describe("Live Activities E2E", () => {
     expect(removedB.status).toBe(204);
     expect(
       liveActivityPushes().some(
-        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "end",
+        (p) => p.deviceToken === PUSH_TOKEN_B && p.payload.aps.event === "end" && p.payload.aps["content-state"]?.showBabyName === true,
       ),
     ).toBe(true);
 
@@ -642,7 +645,7 @@ describe("Live Activities E2E", () => {
     expect(leftC.status).toBe(204);
     expect(
       liveActivityPushes().some(
-        (p) => p.deviceToken === "33".repeat(32) && p.payload.aps.event === "end",
+        (p) => p.deviceToken === "33".repeat(32) && p.payload.aps.event === "end" && p.payload.aps["content-state"]?.showBabyName === true,
       ),
     ).toBe(true);
 
@@ -666,7 +669,7 @@ describe("Live Activities E2E", () => {
     expect(deletedAcc.status).toBe(204);
     expect(
       liveActivityPushes().some(
-        (p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps.event === "end",
+        (p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps.event === "end" && p.payload.aps["content-state"]?.showBabyName === true,
       ),
     ).toBe(true);
     expect(
