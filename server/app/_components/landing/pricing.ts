@@ -103,17 +103,20 @@ export function getPricingCards(period: BillingPeriod): ComputedPricingCard[] {
     const price = annual ? `$${tier.annualPrice.toFixed(2)}` : `$${tier.monthlyPrice.toFixed(2)}`;
     const per = annual ? "a year" : "a month";
     const monthlyEquivalent = (tier.annualPrice / 12).toFixed(2);
-    const baseNote = annual
-      ? `About $${monthlyEquivalent}/mo yearly (vs. $${tier.monthlyPrice.toFixed(2)}/mo) · Save ${savePercent}%.`
-      : `Or $${tier.annualPrice.toFixed(2)}/yr · Save ${savePercent}%.`;
-    const trialSuffix = tier.hasTrial ? " 7-day free trial." : " No free trial.";
+    const note = annual
+      ? `About $${monthlyEquivalent}/mo yearly (vs. $${tier.monthlyPrice.toFixed(2)}/mo) · Save ${savePercent}%.${
+          tier.hasTrial ? " 7-day free trial." : " No free trial."
+        }`
+      : `Or $${tier.annualPrice.toFixed(2)}/yr (save ${savePercent}%)${
+          tier.hasTrial ? " · 7-day free trial." : "."
+        }`;
 
     return {
       ...tier,
       price,
       per,
       savePercent,
-      note: `${baseNote}${trialSuffix}`,
+      note,
     };
   });
 }

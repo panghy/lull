@@ -2,10 +2,7 @@ import type { Metadata } from "next";
 
 import { getAppStoreCta, isAppStoreLive } from "./_components/appStore";
 import { PricingSection } from "./_components/landing/PricingSection";
-import { AskLullMockup } from "./_components/landing/mockups/AskLullMockup";
-import { HomeNightMockup } from "./_components/landing/mockups/HomeNightMockup";
-import { PlanPickerMockup } from "./_components/landing/mockups/PlanPickerMockup";
-import { SubscriptionMockup } from "./_components/landing/mockups/SubscriptionMockup";
+import { PhoneFrame } from "./_components/landing/mockups/PhoneFrame";
 
 const LANDING_TITLE = "Lull — Calm baby sleep tracker & nap planner for iPhone";
 const LANDING_DESCRIPTION =
@@ -189,9 +186,7 @@ export default function HomePage() {
                 letterSpacing: "-0.5px",
               }}
             >
-              Log in plain words.
-              <br />
-              Lull keeps the plan.
+              A sleep plan that bends with your day.
             </h1>
             <p
               style={{
@@ -203,8 +198,7 @@ export default function HomePage() {
                 color: "var(--night-dim)",
               }}
             >
-              Tap or speak a feed, nap, or stir. Lull quietly adapts the rest of your baby&apos;s
-              day.
+              Log naps, feeds, and stirs in seconds. Lull quietly adapts the rest of the day.
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
               <a
@@ -238,20 +232,6 @@ export default function HomePage() {
                 ) : null}
                 {heroCta.label}
               </a>
-              <a
-                className="lull-btn lull-btn-surface"
-                href="#how"
-                style={{
-                  minHeight: 60,
-                  padding: "0 24px",
-                  borderRadius: 20,
-                  fontWeight: 600,
-                  fontSize: 17,
-                  lineHeight: 1.2,
-                }}
-              >
-                See how it works
-              </a>
             </div>
             <p
               style={{
@@ -262,13 +242,23 @@ export default function HomePage() {
                 color: "var(--night-dim)",
               }}
             >
-              Free manual logging &amp; 6-caregiver sync forever · Optional AI
+              Free manual logging forever · Up to 6 caregivers
             </p>
           </div>
 
           <div className="lull-hero-phones">
-            <AskLullMockup className="lull-phone-back" />
-            <HomeNightMockup />
+            <PhoneFrame
+              src="/screenshots/chat.webp"
+              alt="Ask Lull chat screen logging a 120 ml bottle in plain words with one-tap Undo and an updated nap and bedtime plan"
+              className="lull-phone-back"
+              loading="eager"
+            />
+            <PhoneFrame
+              src="/screenshots/home.webp"
+              alt="Lull live day ring showing 5 minutes until the next nap, ideal put-down window, and one-tap Asleep and Feeding buttons"
+              style={{ zIndex: 1 }}
+              priority
+            />
           </div>
         </div>
       </header>
@@ -696,7 +686,11 @@ export default function HomePage() {
             style={{ display: "flex", flexWrap: "wrap", gap: 64, alignItems: "center" }}
           >
             <div style={{ flex: "1 1 330px", display: "flex", justifyContent: "center", minWidth: 0 }}>
-              <SubscriptionMockup />
+              <PhoneFrame
+                src="/screenshots/subscription.webp"
+                alt="Lull Settings screen showing one Lull Standard subscription covering up to 6 family caregivers, manual logging free forever, and Live Activities"
+                loading="lazy"
+              />
             </div>
 
             <div
@@ -868,7 +862,11 @@ export default function HomePage() {
                   minWidth: 0,
                 }}
               >
-                <PlanPickerMockup />
+                <PhoneFrame
+                  src="/screenshots/plans.webp"
+                  alt="In-app Lull plan picker comparing Standard, Pro, bring your own OpenRouter key (BYOK), and free manual logging"
+                  loading="lazy"
+                />
                 <p
                   style={{
                     margin: 0,
@@ -1242,8 +1240,8 @@ export default function HomePage() {
             Lull is not medical advice ·{" "}
             {appStoreLive
               ? "iPhone & iPad (iOS 26)"
-              : "Coming soon for iPhone & iPad (iOS 26)"}{" "}
-            · Sample screens show Milo.
+              : "Coming soon for iPhone & iPad (iOS 26)"}
+            .
           </p>
         </div>
       </footer>

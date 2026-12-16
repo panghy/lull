@@ -12,7 +12,7 @@ interface PricingSectionProps {
 
 export function PricingSection({
   appStoreLive = isAppStoreLive(),
-  initialPeriod = "annual",
+  initialPeriod = "monthly",
 }: PricingSectionProps) {
   const [period, setPeriod] = useState<BillingPeriod>(initialPeriod);
   const annual = period === "annual";

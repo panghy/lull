@@ -12,7 +12,6 @@
   /* Night text */
   --night-text: #bdb6cc;
   --night-dim: #8a85a6;
-  --night-dim-mockup: #77728f;
   --night-faint: #55516b;
 
   /* Accents & semantic colors */
@@ -35,8 +34,8 @@
   --font-display: var(--font-fraunces), "New York", Georgia, serif;
   --font-ui: var(--font-inter), -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 
-  /* Responsive phone scale */
-  --phone-scale: 0.8;
+  /* Responsive iPhone bezel width */
+  --phone-width: 318px;
 }
 
 *,
@@ -146,7 +145,7 @@ a:hover {
   justify-content: center;
   align-items: flex-end;
   gap: 0;
-  min-height: 693px;
+  min-height: 670px;
   position: relative;
   min-width: 0;
 }
@@ -193,16 +192,6 @@ a:hover {
   color: var(--on-accent-muted);
 }
 
-.lull-btn-surface {
-  background: var(--night-card);
-  border: 1px solid var(--night-line-strong);
-  color: var(--night-text);
-}
-
-.lull-btn-surface:hover {
-  color: var(--night-text);
-}
-
 .lull-btn-surface-hi {
   background: var(--night-card-hi);
   border: 1px solid var(--night-line-strong);
@@ -216,31 +205,28 @@ a:hover {
 .lull-phone {
   position: relative;
   flex: none;
-  width: calc(390px * var(--phone-scale) + 18px);
-  height: calc(844px * var(--phone-scale) + 18px);
-  border-radius: calc(54px * var(--phone-scale) / 0.8);
+  width: var(--phone-width);
+  max-width: 100%;
+  border-radius: 52px;
   background: #000000;
   padding: 9px;
-  box-shadow: 0 0 0 1px #ffffff14;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
-.lull-phone-viewport {
-  width: calc(390px * var(--phone-scale));
-  height: calc(844px * var(--phone-scale));
-  border-radius: calc(45px * var(--phone-scale) / 0.8);
-  overflow: hidden;
-}
-
-.lull-phone-inner {
-  width: 390px;
-  height: 844px;
-  transform: scale(var(--phone-scale));
-  transform-origin: 0 0;
+.lull-phone-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 780 / 1695;
+  border-radius: 43px;
+  background: #05060e;
 }
 
 .lull-phone-back {
-  transform: translateY(40px) rotate(-4deg);
-  margin-right: -90px;
+  transform: translateY(36px) rotate(-4deg);
+  margin-right: -84px;
   opacity: 0.78;
 }
 
@@ -376,7 +362,16 @@ a:hover {
 
 @media (max-width: 399px) {
   :root {
-    --phone-scale: 0.72;
+    --phone-width: 288px;
+  }
+
+  .lull-phone {
+    border-radius: 44px;
+    padding: 8px;
+  }
+
+  .lull-phone-screen {
+    border-radius: 36px;
   }
 }
 
