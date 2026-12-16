@@ -29,10 +29,11 @@ enum LayoutMode: Equatable {
     static let homeRingMin = 420.0
     static let homeSecondPaneMinContent = homeRingMin + secondaryPaneWidth + homePanePadding   // 844
     static func homeRingColumn(contentWidth: Double) -> Double { contentWidth - secondaryPaneWidth - homePanePadding }
-    static func homeHasSecondPane(_ mode: LayoutMode, contentWidth: Double) -> Bool {
+    /// Beside the rail Home splits only in landscape: a tall portrait screen (the 13 inch iPad) reads better as one column.
+    static func homeHasSecondPane(_ mode: LayoutMode, contentWidth: Double, isLandscape: Bool = true) -> Bool {
         switch mode {
         case .wide: true
-        case .rail: contentWidth >= homeSecondPaneMinContent
+        case .rail: isLandscape && contentWidth >= homeSecondPaneMinContent
         case .compact: false
         }
     }
@@ -178,8 +179,10 @@ enum RingPopover {
         return CGRect(origin: origin, size: ideal)
     }
 
-    /// The ring's centre, where its label and countdown are: the middle half across, the middle 40% down.
-    static func centre(ofRing ring: CGRect) -> CGRect { ring.insetBy(dx: ring.width * 0.25, dy: ring.height * 0.3) }
+    /// The ring's centre, where its label and countdown are: the middle 56% across, 24% to 84% down the sky dome.
+    static func centre(ofRing ring: CGRect) -> CGRect {
+        CGRect(x: ring.minX + ring.width * 0.22, y: ring.minY + ring.height * 0.24, width: ring.width * 0.56, height: ring.height * 0.60)
+    }
 }
 
 /// The Log on the iPad in wide landscape: the list and the entry's detail side by side.

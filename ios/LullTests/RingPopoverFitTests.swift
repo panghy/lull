@@ -70,9 +70,18 @@ import SwiftUI
 
     func testAPopoverThatMissesTheCentreKeepsItsPlace() {
         // a target over the ring's top: a short card under it ends before the centre, so it stays under it
-        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 120), anchor: target(258, 60), container: miniLandscape, avoid: centre),
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 100), anchor: target(258, 60), container: miniLandscape, avoid: centre),
                        .below, "under it: the card ends before the centre")
-        XCTAssertFalse(RingPopover.frame(.below, ideal: CGSize(width: 440, height: 120), anchor: target(258, 60), container: miniLandscape).intersects(centre))
+        XCTAssertFalse(RingPopover.frame(.below, ideal: CGSize(width: 440, height: 100), anchor: target(258, 60), container: miniLandscape).intersects(centre))
+    }
+
+    /// The 210° dome (480 × 328): the centre is the readout's own footprint, the middle 56% across and 24%...84% down.
+    func testTheDomesCentreIsTheReadoutsFootprintAndCardsOpenBesideIt() {
+        let dome = CGRect(x: 40, y: 110, width: 480, height: 328)
+        let c = RingPopover.centre(ofRing: dome)
+        XCTAssertEqual(c.minX, 40 + 480 * 0.22, accuracy: 1e-9); XCTAssertEqual(c.minY, 110 + 328 * 0.24, accuracy: 1e-9)
+        XCTAssertEqual(c.width, 480 * 0.56, accuracy: 1e-9); XCTAssertEqual(c.height, 328 * 0.60, accuracy: 1e-9)
+        XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 300), anchor: target(450, 150), container: miniLandscape, avoid: c), .trailing)
     }
 
     func testWithNoRoomBesideItTheOldRuleStands() {

@@ -2,7 +2,7 @@ import XCTest
 import SwiftUI
 @testable import Lull
 
-/// Renders the ring for the Home v2 mock's sample day, in each of its states, at iPhone 17 Pro width (402 x 382 pt, 3x), to compare with the
+/// Renders the ring for the Home v2 mock's sample day, in each of its states, at iPhone 17 Pro width (402 x 350 pt, 3x), to compare with the
 /// mock's reference images by eye. The PNGs go to the test's temporary directory under `ringref/`.
 @MainActor final class RingReferenceTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
@@ -92,27 +92,32 @@ import SwiftUI
             let backdrop = h.isNight ? Color(red: 7 / 255, green: 8 / 255, blue: 18 / 255) : Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x3C / 255)
             let view = ZStack(alignment: .topLeading) {
                 backdrop
+                VStack(spacing: 8) {
                 ZStack {
                     DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                    HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                     if let p = sc.planningProgress { PlanningLightView(boxWidth: CGFloat(metrics.side), mode: .shimmer, palette: palette, fixedProgress: p) }
                     DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal, plan: sc.plan)
-                        .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                        .position(metrics.layout.centerBlockPosition)
                 }
                 .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal, plan: sc.plan)
+                }
                 .offset(x: 20, y: 20)
             }
-            .frame(width: 402, height: 382)
+            .frame(width: 402, height: 350)
             let r = ImageRenderer(content: view)
             r.scale = 3
             let image = try XCTUnwrap(r.uiImage, sc.name)
             let data = try XCTUnwrap(image.pngData())
             try data.write(to: dir.appendingPathComponent(sc.name + ".png"))
             XCTAssertEqual(image.size.width * image.scale, 1206, accuracy: 1, sc.name)
-            XCTAssertEqual(image.size.height * image.scale, 1146, accuracy: 1, sc.name)
+            XCTAssertEqual(image.size.height * image.scale, 1050, accuracy: 1, sc.name)
             if sc.name.contains("due-") { overdue.append(image) }
         }
         // the due and overdue states side by side, three to a row
-        let cell = CGSize(width: 402, height: 382), cols = 3, rows = (overdue.count + cols - 1) / cols
+        let cell = CGSize(width: 402, height: 350), cols = 3, rows = (overdue.count + cols - 1) / cols
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
         let sheet = UIGraphicsImageRenderer(size: CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows)), format: format).image { _ in
             for (i, im) in overdue.enumerated() { im.draw(in: CGRect(origin: CGPoint(x: CGFloat(i % cols) * cell.width, y: CGFloat(i / cols) * cell.height), size: cell)) }
@@ -168,15 +173,20 @@ import SwiftUI
                 let metrics = RingMetrics(width: 402)
                 let view = ZStack(alignment: .topLeading) {
                     backdrop
+                    VStack(spacing: 8) {
                     ZStack {
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                        HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                         DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
-                            .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                            .position(metrics.layout.centerBlockPosition)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                    DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
+                    }
                     .offset(x: 20, y: 20)
                 }
-                .frame(width: 402, height: 382)
+                .frame(width: 402, height: 350)
                 let r = ImageRenderer(content: view)
                 r.scale = 3
                 let image = try XCTUnwrap(r.uiImage, sc.name)
@@ -211,15 +221,20 @@ import SwiftUI
             let metrics = RingMetrics(width: 402)
             let view = ZStack(alignment: .topLeading) {
                 backdrop
+                VStack(spacing: 8) {
                 ZStack {
                     DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                    HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                     DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
-                        .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                        .position(metrics.layout.centerBlockPosition)
                 }
                 .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
+                }
                 .offset(x: 20, y: 20)
             }
-            .frame(width: 402, height: 382)
+            .frame(width: 402, height: 350)
             let r = ImageRenderer(content: view)
             r.scale = 3
             try XCTUnwrap(XCTUnwrap(r.uiImage, sc.name).pngData()).write(to: dir.appendingPathComponent(sc.name + ".png"))

@@ -248,13 +248,14 @@ struct DayRing: View {
         let dotted = StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, dash: [0.1 * u, 4.8 * u])
         let markers = m.markers(layout: l)
         let entryByID = Dictionary(m.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let badgePoints: [(CGPoint, CGFloat)] = [(l.point(startA, radius: l.radius), l.anchorRadius), (l.point(endA, radius: l.radius), l.anchorRadius)]
-        // each badge is cut out of the ring layer like the anchors, so the backdrop shows through it (also over a sleep it covers)
+        // each badge is cut out of the ring layer, so the backdrop shows through it (also over a sleep it covers)
         let markerHoles: [(CGPoint, CGFloat)] = markers.map { (l.point(.degrees($0.degrees), radius: l.radius), l.badgeRadius) }
             + m.predictedFeeds.map { (l.point(.degrees(m.ghostDegrees($0, layout: l)), radius: l.radius), l.badgeRadius) }
 
         let mintOpacity = (m.runningFeed?.isPaused ?? false) ? 0.45 : 1.0
         ctx.drawLayer { L in
+            // the dome rises out of the water: nothing of the ring layer below the horizon, so no round caps poke under it
+            L.clip(to: Path(CGRect(x: 0, y: 0, width: l.boxSize.width, height: l.horizonY)))
             // 1, 2: the track, and the part already passed shaded lavender, its round tip at now: an open sleep's round end sits on it
             // exactly, with no square corners under it (the ring has no now knob)
             L.stroke(l.arc(from: startA, to: endA, radius: l.radius), with: .color(p.track), style: StrokeStyle(lineWidth: l.trackWidth, lineCap: .round))
@@ -308,9 +309,17 @@ struct DayRing: View {
                 L.stroke(l.cappedArc(from: from, to: .degrees(l.arcEndAtNow(start: from.degrees, now: nowA.degrees)), width: l.runningFeedWidth),
                          with: .color(p.mint.opacity(mintOpacity)), style: StrokeStyle(lineWidth: l.runningFeedWidth, lineCap: .round))
             }
-            // the badges and the anchors are cut out, so what is behind the ring shows through them
+            // the badges are cut out, so what is behind the ring shows through them
             L.blendMode = .destinationOut
-            for (c, r) in badgePoints + markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+            for (c, r) in markerHoles { L.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(.black)) }
+            // both ends dissolve into the horizon glow: clear within 13 u of the sun and the moon, fading in by 34 u (28 u with Increase Contrast)
+            let dissolve = SwiftUI.Gradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.92), location: 0.38),
+                                                    .init(color: .black.opacity(0.38), location: 0.68), .init(color: .clear, location: 1)])
+            let rOuter = (increasedContrast ? 28 : 34) * u
+            for c in [l.point(startA, radius: l.radius), l.point(endA, radius: l.radius)] {
+                L.fill(Path(ellipseIn: CGRect(x: c.x - rOuter, y: c.y - rOuter, width: 2 * rOuter, height: 2 * rOuter)),
+                       with: .radialGradient(dissolve, center: c, startRadius: 13 * u, endRadius: rOuter))
+            }
         }
 
         // 10: a glyph badge for every feed and diaper, on top of the sleeps (mint feeds, peach diapers); badges that would touch are one "…"
@@ -387,16 +396,12 @@ struct DayRing: View {
             c2.draw(Text(lab.text).font(font).monospacedDigit().foregroundColor(color), at: .zero, anchor: .center)
         }
 
-        // 11, 12: the anchors, a badge centred on each end of the track; a dotted outline marks an estimate
+        // 11, 12: the endpoint times, under the water at each end (the dawn and moon graphics are HorizonWaveView's); "~" marks an estimate
         for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] {
             let c = l.point(at, radius: l.radius)
-            let color = a.kind == .sun ? p.sunInk : p.sunset
-            let circle = Path(ellipseIn: CGRect(x: c.x - l.anchorRadius, y: c.y - l.anchorRadius, width: 2 * l.anchorRadius, height: 2 * l.anchorRadius))
-            ctx.stroke(circle, with: .color(color), style: a.isEstimate ? StrokeStyle(lineWidth: 1.6 * u, lineCap: .round, dash: [1 * u, 4 * u]) : StrokeStyle(lineWidth: 1.6 * u))
-            let glyph = a.kind == .sun ? RingGlyphs.sun(at: c, u: u) : RingGlyphs.sunset(at: c, u: u)
-            ctx.fill(glyph.fill, with: .color(color))
-            ctx.stroke(glyph.stroke, with: .color(color), style: StrokeStyle(lineWidth: 1.7 * u, lineCap: .round, lineJoin: .round))
-            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: c.x, y: c.y + 21 * u), anchor: .top)   // hangs from under the badge, so a bigger text grows away from it
+            let x = at == startA ? max(c.x, 38 * u) : min(c.x, l.boxSize.width - 38 * u)
+            let color = increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)
+            ctx.draw(Text(a.text).font(Theme.ui(12.5 * u, weight: .semibold)).foregroundColor(color), at: CGPoint(x: x, y: l.timestampY), anchor: .top)
         }
 
         // Increase Contrast: a 2 pt tick across the track at the shading's edge, in the text colour (no knob either way)
@@ -425,6 +430,9 @@ struct PlanningLightView: View {
     var fixedProgress: Double?
     @State private var began = Date()
 
+    /// Under Reduce Motion "Updating plan…" takes the horizon quote's place, centred under the water.
+    static func labelPosition(layout l: DayRingLayout) -> CGPoint { CGPoint(x: l.center.x, y: l.quoteY + 7 * l.u) }
+
     static func draw(_ ctx: inout GraphicsContext, layout l: DayRingLayout, palette: RingPalette, progress: Double) {
         let span = PlanningLight.span(progress: progress)
         // one stroke along the track with a conic gradient: 0 at the light's tail, 30% in the middle, 0 at its head (no seams)
@@ -451,8 +459,9 @@ struct PlanningLightView: View {
         case .none: EmptyView()
         case .label:
             Text(PlanningIndicator.labelText).font(Theme.ui(13, weight: .medium)).foregroundStyle(palette.dim)
-                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: l.boxSize.width * 0.5)
-                .position(l.point(.degrees(90), radius: l.radius - 4 * l.u))
+                .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: l.quoteMaxWidth)
+                .dynamicTypeSize(...Theme.ringTypeLimit)
+                .position(Self.labelPosition(layout: l))
                 .frame(width: l.boxSize.width, height: l.boxSize.height)
                 .accessibilityIdentifier("updating")
         case .shimmer:
@@ -472,7 +481,7 @@ struct PlanningLightView: View {
     }
 }
 
-/// The centre of the ring: the label, the duration and the chip, at the mock's sizes (fractions of the ring box's width). A long value falls
+/// The centre of the ring: the label and the duration, at the mock's sizes (the context pill is `DayRingChip`, under the dome) (fractions of the ring box's width). A long value falls
 /// back to a smaller size and then to its short form ("2h 49m").
 struct DayRingCenter: View {
     let home: HomeModel
@@ -486,13 +495,15 @@ struct DayRingCenter: View {
 
     /// The plan: the centre counts down to its next event within the hour.
     var plan: PlanDTO? = nil
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let w = CGFloat(metrics.side)
         let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar, feeds: ring.predictedFeeds)
+        let ic = contrast == .increased
         VStack(spacing: 6) {
-            // the label (bold, 5.4% of the box); a countdown or "Feed now" in the accent colour, so it reads at a glance
-            Text(centre.label).font(.system(size: 0.054 * w, weight: .bold))
+            // the label (semibold, 5.4% of the box); a countdown or "Feed now" in the accent colour, so it reads at a glance
+            Text(centre.label).font(.system(size: 0.054 * w, weight: .semibold))
                 .foregroundStyle(Self.labelColor(centre.tone, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
             // "Nap now": the number is the awake time, so it is named ("Awake for"), never read as how late
@@ -501,13 +512,13 @@ struct DayRingCenter: View {
             }
             if let seconds = centre.seconds {
                 let parts = HomeModel.durationParts(seconds)
-                // readable across the room: SF Pro Display Heavy with fixed-width digits (no jumping), 21% of the box, 16% for two parts
+                // readable across the room, and calm: SF Pro medium (semibold with Increase Contrast) with fixed-width digits, 21% of the box, 16% for two parts
                 let size = (parts.count > 1 ? 0.16 : 0.21) * w
                 let ink = centre.isOverdue ? palette.coral : palette.text
                 ViewThatFits(in: .horizontal) {
-                    Self.durationText(parts, size: size, color: ink).fixedSize()
-                    Self.durationText(parts, size: size * 0.82, color: ink).fixedSize()
-                    Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: ink).fixedSize()
+                    Self.durationText(parts, size: size, color: ink, increasedContrast: ic).fixedSize()
+                    Self.durationText(parts, size: size * 0.82, color: ink, increasedContrast: ic).fixedSize()
+                    Self.durationText(HomeModel.durationCompactParts(seconds), size: size, color: ink, increasedContrast: ic).fixedSize()
                 }
                 .frame(height: size * 1.02)
                 .accessibilityElement(children: .combine)
@@ -515,16 +526,6 @@ struct DayRingCenter: View {
             } else {
                 Text(HomeModel.firstLogLine(baby)).font(Theme.ui(16)).foregroundStyle(palette.dim).multilineTextAlignment(.center)
                     .accessibilityIdentifier("stateTimer")
-            }
-            // counting down, the window ("ideal 2:55 · down by 3:10", "must wake by 1:10"); else the usual chip
-            if !centre.hidesChip, let chip = centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds) {
-                // sand while the window is open or the plan is old; no outline
-                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(0.04 * w, weight: .medium))
-                    .foregroundStyle(centre.isOverdue || ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.horizontal, 12).padding(.vertical, 5)
-                    .background(Capsule().fill(palette.chipBg))
-                    .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
-                    .accessibilityHidden(Self.chipHiddenFromVoiceOver(centre))
             }
         }
         .frame(width: metrics.innerWidth)
@@ -555,17 +556,53 @@ struct DayRingCenter: View {
         }
     }
 
-    /// "18" heavy and "min" smaller beside it: the number at the size (SF Pro Display Heavy, fixed-width digits), its unit at 42%, bold.
-    static func durationText(_ parts: [(number: String, unit: String)], size: CGFloat, color: Color) -> some View {
+    /// "18" and "min" smaller beside it: the number at the size (medium, semibold with Increase Contrast; fixed-width digits), its unit at 40%,
+    /// medium and a little softer.
+    static func durationText(_ parts: [(number: String, unit: String)], size: CGFloat, color: Color, increasedContrast: Bool = false) -> some View {
         // each number sits on one baseline with its unit, a gap between them and a wider one between the two parts
         HStack(alignment: .lastTextBaseline, spacing: 0.16 * size) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
                 HStack(alignment: .lastTextBaseline, spacing: 0.08 * size) {
-                    Text(p.number).font(.system(size: size, weight: .heavy, design: .default).monospacedDigit()).tracking(-0.02 * size)
-                    Text(p.unit).font(.system(size: size * 0.42, weight: .bold, design: .default))
+                    Text(p.number).font(.system(size: size, weight: increasedContrast ? .semibold : .medium, design: .default).monospacedDigit()).tracking(-0.025 * size)
+                    Text(p.unit).font(.system(size: size * 0.40, weight: increasedContrast ? .semibold : .medium, design: .default))
+                        .foregroundStyle(color.opacity(increasedContrast ? 0.95 : 0.80))
                 }
             }
         }
         .foregroundStyle(color)
+    }
+}
+
+/// The context pill ("next nap about 3:35", "ideal 3:35 · down by 4:00", "was due 2:55 · awake 2h 52m"): under the dome, 8 pt below it and
+/// above the zone bar, so the readout has the sky to itself. Its row keeps its height when there is no pill, so nothing below it moves.
+struct DayRingChip: View {
+    let home: HomeModel
+    let ring: DayRingModel
+    let palette: RingPalette
+    let now: Date
+    let stale: Bool
+    let metrics: RingMetrics
+    var calendar: Calendar = .current
+    var plan: PlanDTO? = nil
+
+    var body: some View {
+        let w = CGFloat(metrics.side)
+        let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar, feeds: ring.predictedFeeds)
+        let chip = centre.hidesChip ? nil : (centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds))
+        Group {
+            if let chip {
+                // sand while the window is open, overdue or the plan is old; no outline
+                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(0.04 * w, weight: .medium))
+                    .foregroundStyle(centre.isOverdue || ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(Capsule().fill(palette.chipBg))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
+                    .accessibilityHidden(DayRingCenter.chipHiddenFromVoiceOver(centre))
+            } else {
+                Label(" ", systemImage: "flag").font(Theme.ui(0.04 * w, weight: .medium)).padding(.vertical, 5).hidden().accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: w)
+        .dynamicTypeSize(...Theme.ringTypeLimit)
     }
 }

@@ -106,7 +106,7 @@ struct HomeView: View {
                 case .rail:
                     // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
                     // room, else one column that scrolls: the ring, the status and buttons, then the feed
-                    if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width) {
+                    if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width, isLandscape: geo.size.width > geo.size.height) {
                         wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
                     } else {
                         railColumnLayout(h, now: now, stale: stale, size: geo.size)
@@ -308,17 +308,21 @@ struct HomeView: View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
                                      feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn)
         let palette: RingPalette = h.isNight ? .night : .day
+        // the dome, and the context pill 8 pt under it
+        VStack(spacing: 8) {
         ZStack {
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
                 .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
-            PlanningLightView(boxWidth: CGFloat(metrics.side),
-                              mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
-                                                           visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
-                              palette: palette, paused: scenePhase != .active)
-            // the centre block is centred on the ring's centre, 10 u below the box's middle
+            // the sea horizon under the dome: the wave, the dawn and moon, their shimmer (its own canvas: the ring never redraws per frame)
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+            let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                  visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
+            HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
+            PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
+            // the centre block sits midway between the top of the window line and the horizon
             DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
                 .dynamicTypeSize(...Theme.ringTypeLimit)
-                .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
             DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
@@ -345,6 +349,8 @@ struct HomeView: View {
             }
                 // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
+        }
+        DayRingChip(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: store.calendar, plan: store.plan)
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
@@ -520,11 +526,11 @@ struct HomeView: View {
         .scrollIndicators(.hidden).refreshable { await store.pullToRefresh() }.accessibilityIdentifier("feedScroll")
     }
 
-    /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 620); on the right, in a
+    /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 760); on the right, in a
     /// column, the status, the buttons and the cards.
     private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
-        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 190))
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 210))   // room for the context pill and the zone bar
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone

@@ -46,16 +46,20 @@ struct TodayGlance: View {
             let palette: RingPalette = h.isNight ? .night : .day
             ScrollView {
                 VStack(spacing: 14) {
+                    VStack(spacing: 8) {
                     ZStack {
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                        PlanningLightView(boxWidth: CGFloat(metrics.side),
-                                          mode: PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
-                                                                       visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase)),
-                                          palette: palette, paused: scenePhase != .active)
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+                        let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
+                                                              visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
+                        HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
+                        PlanningLightView(boxWidth: CGFloat(metrics.side), mode: planning, palette: palette, paused: scenePhase != .active)
                         DayRingCenter(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, baby: store.ref, calendar: store.calendar, plan: store.plan)
-                            .position(x: metrics.layout.center.x, y: metrics.layout.center.y)
+                            .position(metrics.layout.centerBlockPosition)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
+                    DayRingChip(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: store.calendar, plan: store.plan)
+                    }
                     .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
                     if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
                         ?? store.statusLine.map(HomeModel.HeadlineLine.init) {

@@ -125,13 +125,13 @@ import UserNotifications
 
     // MARK: The ring
 
-    func testTheRingMapsTheDayOntoTwoHundredSeventyDegrees() {
+    func testTheRingMapsTheDayOntoTwoHundredThirtyDegrees() {
         let g = DayRingGeometry(start: t(7), end: t(19))
-        XCTAssertEqual(g.degrees(at: t(7)), 125, accuracy: 0.01, "the wake-up anchor: bottom left")
-        XCTAssertEqual(g.degrees(at: t(19)), 415, accuracy: 0.01, "bedtime: bottom right")
+        XCTAssertEqual(g.degrees(at: t(7)), 155, accuracy: 0.01, "the wake-up anchor: the left horizon")
+        XCTAssertEqual(g.degrees(at: t(19)), 385, accuracy: 0.01, "bedtime: the right horizon")
         XCTAssertEqual(g.degrees(at: t(13)), 270, accuracy: 0.01, "midday: top")
-        XCTAssertEqual(g.degrees(at: t(3)), 125, "before the day starts: the start")
-        XCTAssertEqual(g.degrees(at: t(23)), 415, "after: the end")
+        XCTAssertEqual(g.degrees(at: t(3)), 155, "before the day starts: the start")
+        XCTAssertEqual(g.degrees(at: t(23)), 385, "after: the end")
     }
 
     func testTheRingSpanComesFromThePlanOrTheFirstWake() {
@@ -249,8 +249,8 @@ import UserNotifications
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(19, 0), "from the plan's bedtime")
         XCTAssertEqual(g.end, night(7, 0), "to the morning")
-        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 125)
-        XCTAssertLessThan(g.degrees(at: night(2, 14)), 415, "now is inside the ring, not pinned at its end")
+        XCTAssertGreaterThan(g.degrees(at: night(2, 14)), 155)
+        XCTAssertLessThan(g.degrees(at: night(2, 14)), 385, "now is inside the ring, not pinned at its end")
     }
 
     func testAtNightWithNoPlanTheRingStartsAtTheBedtimeGuess() {
@@ -386,7 +386,7 @@ import UserNotifications
         XCTAssertTrue(g.isNight)
         XCTAssertEqual(g.start, t(18, 50), "tonight's ring starts when he went down, not last night at 7:30")
         XCTAssertEqual(g.end, night(7, 0))
-        XCTAssertLessThan(g.degrees(at: t(18, 55)), 140, "now is at the start of the ring, not pinned at its end")
+        XCTAssertLessThan(g.degrees(at: t(18, 55)), 165, "now is at the start of the ring, not pinned at its end")
     }
 
     func testWithNoPlanAnEveningSleepFromHalfPastSixIsTheNight() {
@@ -427,7 +427,7 @@ import UserNotifications
             XCTAssertLessThanOrEqual(m.innerWidth, 2 * (m.radius - 14 * u) - 16, "\(w): the track is 28 wide, keep clear of it")
             XCTAssertGreaterThan(m.innerWidth, 150, "\(w): still room for the value")
             XCTAssertEqual(m.innerWidth, 0.62 * m.side, accuracy: 0.001)
-            XCTAssertEqual(m.boxHeight, m.side * 340 / 360, accuracy: 0.001)
+            XCTAssertEqual(m.boxHeight, m.side / DayRingLayout.aspectRatio, accuracy: 0.001)
         }
     }
 
@@ -868,21 +868,21 @@ import UserNotifications
 
     func testATallBannerShrinksTheRingJustEnoughForItsAnchorTimes() {
         // iPhone 16e: 390 wide; a two-line banner makes the pinned section taller than the ring's room
-        let f = HomeFit.fit(widthSide: 350, pageHeight: 700, zoneBarHeight: 96, restHeight: 200)
+        let f = HomeFit.fit(widthSide: 350, pageHeight: 650, zoneBarHeight: 96, restHeight: 200)
         XCTAssertTrue(f.zoneBarPinned)
         XCTAssertLessThan(f.side, 350)
         XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
-        // the ring's box (340/360 of its side) and the fixed parts above and below it fill the room exactly
-        XCTAssertEqual(f.side * 340 / 360 + HomeFit.overhead + 96 + HomeFit.pinnedSpacing + 200, 700, accuracy: 0.001)
+        // the ring's box (274/360 of its side), the context pill under it and the fixed parts above and below fill the room exactly
+        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 96 + HomeFit.pinnedSpacing + 200, 650, accuracy: 0.001)
     }
 
     func testOnAShortPhoneTheZoneBarScrollsUnderTheRingRatherThanShrinkingItTooFar() {
         // iPhone SE: 375 wide, 667 tall; with the bar pinned the ring would be far below 80%
-        let f = HomeFit.fit(widthSide: 335, pageHeight: 590, zoneBarHeight: 96, restHeight: 230)
+        let f = HomeFit.fit(widthSide: 335, pageHeight: 590, zoneBarHeight: 96, restHeight: 280)
         XCTAssertFalse(f.zoneBarPinned, "the bar moves under the ring, into the scroll")
         XCTAssertGreaterThanOrEqual(f.side, HomeFit.minSide)
         XCTAssertLessThanOrEqual(f.side, 335)
-        XCTAssertEqual(f.side * 340 / 360 + HomeFit.overhead + 230, 590, accuracy: 0.001, "the anchors just clear the pinned section")
+        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 280, 590, accuracy: 0.001, "the anchors just clear the pinned section")
     }
 
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {
