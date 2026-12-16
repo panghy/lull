@@ -176,15 +176,15 @@ final class MockAPIClient: APIClient {
     }
 
     /// LULL_FEED_PREDICTIONS=1: a predicted bottle in about 25 minutes (110–130 ml) and a breast feed in about 2 hours; `=due`: the bottle
-    /// was due 10 minutes ago and nothing was logged ("Feed now").
+    /// was due 10 minutes ago and nothing was logged ("Feed now"); `=overdue`: due 20 minutes ago, past the 15 minute overdue mark.
     static func feedRows(now: Date) -> [PlanRow] {
         let mode = ProcessInfo.processInfo.environment["LULL_FEED_PREDICTIONS"]
-        guard mode == "1" || mode == "due" else { return [] }
+        guard mode == "1" || mode == "due" || mode == "overdue" else { return [] }
         let m: (Double) -> Date = { now.addingTimeInterval($0 * 60) }
-        let likely = mode == "due" ? -10.0 : 25
+        let likely = mode == "due" ? -10.0 : (mode == "overdue" ? -20 : 25)
         var bottle = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: m(likely - 15), likely: m(likely), latest: m(likely + 15),
                              why: "About 3 hours since the last bottle.")
-        bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" ? true : nil
+        bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" || mode == "overdue" ? true : nil
         var breast = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: m(105), likely: m(120), latest: m(135), why: "After the nap.")
         breast.method = "breast"
         return [bottle, breast]

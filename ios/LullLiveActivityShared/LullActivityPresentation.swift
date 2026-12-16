@@ -7,7 +7,7 @@ import Foundation
 /// number is a native timer anchored to a time (`Clock`), and the bar is a native timer progress over a fixed range (`Track`). `now` is
 /// read only for the VoiceOver sentence.
 nonisolated struct LullActivityPresentation: Equatable {
-    enum Tint: Equatable { case lavender, sand, coral, mint, sun }
+    enum Tint: Equatable { case lavender, sand, overdue, mint, sun }
 
     enum Clock: Equatable {
         /// Counts up from the time (asleep for, feeding for, overdue for).
@@ -92,7 +92,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         switch p {
         case .nap, .napStirring, .napWakeSoon, .napWakeOpen, .nightWakeSoon: .lavender
         case .putDownSoon, .putDownIdeal, .napShouldWake, .feedDue: .sand
-        case .putDownOverdue, .napMustWake, .feedOverdue: .coral
+        case .putDownOverdue, .napMustWake, .feedOverdue: .overdue
         case .feedBreast, .feedUpcoming: .mint
         }
     }

@@ -89,4 +89,23 @@ import XCTest
         XCTAssertEqual(RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: 0),
                        RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: RailColumnFit.statusEstimate), "an estimate until the status is measured")
     }
+
+    // MARK: Tall portrait (iPad): the hero rides up under the top bar
+
+    /// The unfolded Duo in portrait (669 x 951, ~860 pt beside the rail) keeps its centred first screenful; the iPads in portrait (mini
+    /// ~1045 pt, 13 inch ~1285 pt) anchor the dome near the top bar so Coming Up and the start of the day's feed show above the fold.
+    func testOnlyShorterRailColumnsCentreTheHero() {
+        XCTAssertEqual(RailColumnFit.tallPortraitMinVisible, 960)
+        XCTAssertEqual(RailColumnFit.tallTopPadding, 8); XCTAssertEqual(RailColumnFit.tallTimelineGap, 20)
+        XCTAssertGreaterThan(RailColumnFit.tallTimelineGap, RailColumnFit.spacing)
+        XCTAssertTrue(RailColumnFit.centresHero(visible: 860), "the unfolded Duo in portrait")
+        XCTAssertTrue(RailColumnFit.centresHero(visible: 760))
+        XCTAssertTrue(RailColumnFit.centresHero(visible: 959))
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 0), "not measured yet")
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 960))
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 1045), "iPad mini in portrait")
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 1120), "iPad 11 inch in portrait")
+        XCTAssertFalse(RailColumnFit.centresHero(visible: 1285), "iPad 13 inch in portrait")
+        XCTAssertEqual(RailColumnFit.side(widthSide: 760, visible: 1285, statusHeight: 300), 760, "the 13 inch keeps its full ring")
+    }
 }

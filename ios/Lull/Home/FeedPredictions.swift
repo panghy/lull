@@ -39,7 +39,7 @@ struct FeedPrediction: Equatable, Identifiable {
     /// Due, still not logged 2 hours past its latest time (`LiveActivityProjection.feedEnd`): kept in Coming up ("was due 10:30 pm"),
     /// but the ring, its centre, the headline and the nudge let go of it.
     var isPastWindow = false
-    /// Due and 15 minutes past its likely time (`LiveActivityProjection.overdueAfter`): coral, "Feed overdue".
+    /// Due and 15 minutes past its likely time (`LiveActivityProjection.overdueAfter`): the warm amber overdue accent, "Feed overdue".
     var isOverdue = false
 
     /// The due state's one wording, on the ring's centre, the card, the headline and Coming up: "Dream feed now" or "Feed now"; 15

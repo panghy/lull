@@ -72,7 +72,11 @@ enum Theme {
     static let lavenderSolid = Color(red: 0.43, green: 0.38, blue: 0.80)
     static let sun = Color(red: 0.99, green: 0.83, blue: 0.40)
     static let sunset = Color(red: 0.98, green: 0.58, blue: 0.33)
+    /// Destructive actions, safety banners and errors. Never the overdue accent.
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.40)
+    /// Overdue (a nap or bedtime past its down-by, a feed late, asleep past must-wake): a calm warm amber-orange (#F59342), warmer than
+    /// sand and with none of coral's alarm.
+    static let overdue = Color(red: 0.961, green: 0.576, blue: 0.259)
     static let sand = Color(red: 0.90, green: 0.82, blue: 0.66)
 
     static func display(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Fraunces", size, weight) }

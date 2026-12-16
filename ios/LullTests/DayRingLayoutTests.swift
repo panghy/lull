@@ -159,15 +159,32 @@ import SwiftUI
                        at: due ? now : likely, isOverdue: due && now >= likely.addingTimeInterval(LiveActivityProjection.overdueAfter))
     }
 
-    func testTheGhostIsMintSandOrCoral() {
+    func testTheGhostIsMintSandOrOverdueAmber() {
         let mint = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: false, now: t(14)), now: t(14))
         XCTAssertEqual(mint.tint, .mint); XCTAssertFalse(mint.prominent); XCTAssertFalse(mint.halo)
         let sand = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: true, now: t(14, 45)), now: t(14, 45))
         XCTAssertEqual(sand.tint, .sand); XCTAssertTrue(sand.prominent); XCTAssertFalse(sand.halo)
-        let coral = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: true, now: t(14, 55)), now: t(14, 55))
-        XCTAssertEqual(coral.tint, .coral); XCTAssertTrue(coral.prominent); XCTAssertTrue(coral.halo)
-        XCTAssertEqual(coral.color(in: .night), RingPalette.night.coral)
+        let over = GhostStyle(ghost(likely: t(14, 40), latest: t(14, 55), due: true, now: t(14, 55)), now: t(14, 55))
+        XCTAssertEqual(over.tint, .overdue); XCTAssertTrue(over.prominent); XCTAssertTrue(over.halo)
+        XCTAssertEqual(over.color(in: .night), RingPalette.night.overdue)
+        XCTAssertEqual(over.color(in: .day), RingPalette.day.overdue)
         XCTAssertEqual(sand.color(in: .day), RingPalette.day.sand)
         XCTAssertEqual(mint.color(in: .light), RingPalette.light.mint)
+    }
+
+    // MARK: The overdue accent: a calm warm amber-orange, apart from the destructive coral and the golden sand
+
+    func testTheOverdueAccentIsAWarmAmberDistinctFromCoralAndSand() {
+        func hex(_ v: UInt32) -> Color { Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255, opacity: 1) }
+        XCTAssertEqual(RingPalette.day.overdue, hex(0xF59342))
+        XCTAssertEqual(RingPalette.night.overdue, hex(0xCC7D3B))
+        XCTAssertEqual(RingPalette.light.overdue, hex(0xAD520E))
+        for p in [RingPalette.day, .night, .light] {
+            XCTAssertNotEqual(p.overdue, p.coral); XCTAssertNotEqual(p.overdue, p.sand)
+        }
+        XCTAssertNotEqual(RingPalette.night.overdue, RingPalette.day.overdue, "muted by night")
+        XCTAssertEqual(Theme.overdue, Color(red: 0.961, green: 0.576, blue: 0.259))
+        XCTAssertEqual(Theme.coral, Color(red: 1.0, green: 0.42, blue: 0.40), "coral (#FF6B66) stays for destructive actions and errors")
+        XCTAssertNotEqual(Theme.overdue, Theme.coral)
     }
 }

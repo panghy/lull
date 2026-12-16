@@ -250,7 +250,8 @@ import SwiftData
         let row = try XCTUnwrap(TodayTimeline.sections(events: ev, plan: plan(), now: now, calendar: cal, baby: .they, feeds: over).flatMap(\.entries)
             .first { $0.kind == .predicted })
         XCTAssertEqual(row.title, "Dream feed overdue")
-        XCTAssertEqual(GhostStyle(df, now: now).tint, .coral)
+        XCTAssertEqual(GhostStyle(df, now: now).tint, .overdue); XCTAssertTrue(GhostStyle(df, now: now).halo)
+        XCTAssertEqual(GhostStyle(df, now: now).color(in: .night), RingPalette.night.overdue)
     }
 
     // MARK: The Dream feed switch

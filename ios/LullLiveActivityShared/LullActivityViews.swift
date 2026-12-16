@@ -18,7 +18,7 @@ extension LullActivityPresentation.Tint {
         switch self {
         case .lavender: LullPalette.lavender
         case .sand: LullPalette.sand
-        case .coral: LullPalette.coral
+        case .overdue: LullPalette.overdue
         case .mint: LullPalette.mint
         case .sun: LullPalette.sun
         }
@@ -330,8 +330,8 @@ struct LullIslandMinimal: View {
 }
 
 extension LullActivityPresentation {
-    /// The timer's colour: coral when it is overdue or a must-wake (counting how late it is), else the text colour.
-    var clockColor: Color { tint == .coral ? tint.color : LullPalette.text }
+    /// The timer's colour: the warm amber overdue accent when it is overdue or a must-wake (counting how late it is), else the text colour.
+    var clockColor: Color { tint == .overdue ? tint.color : LullPalette.text }
 }
 
 extension LullActivityPresentation.Track {

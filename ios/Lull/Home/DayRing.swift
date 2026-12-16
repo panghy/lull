@@ -66,7 +66,7 @@ struct DayRingModel: Equatable {
     var stirs: [Stir] = []
     /// The planner's predicted feeds on this ring: ghosts (one due now sits at now).
     var predictedFeeds: [FeedPrediction] = []
-    /// Overdue: a put-down past its down-by, or a sleep past its must-wake, from then to now (a coral arc on the window line).
+    /// Overdue: a put-down past its down-by, or a sleep past its must-wake, from then to now (a warm amber arc on the window line).
     var overrun: ClosedRange<Date>? = nil
 
     func degrees(at t: Date) -> Double { DayRingGeometry(start: start, end: end).degrees(at: t) }
@@ -284,16 +284,16 @@ struct DayRing: View {
                     P.stroke(pill, with: .color(p.lavender), style: dotted)
                 }
             }
-            // overdue: a coral arc on the window line from the overdue time to now, with a soft glow
+            // overdue: a warm amber arc on the window line from the overdue time to now, with a soft glow
             if let o = m.overrun {
                 let line = l.arc(from: ang(o.lowerBound), to: ang(o.upperBound), radius: l.windowRadius)
                 if style.glow > 0 {
                     L.drawLayer { G in
                         G.addFilter(.blur(radius: 3 * u))
-                        G.stroke(line, with: .color(p.coral.opacity(0.5 * style.glow)), style: StrokeStyle(lineWidth: 6 * u, lineCap: .round))
+                        G.stroke(line, with: .color(p.overdue.opacity(0.5 * style.glow)), style: StrokeStyle(lineWidth: 6 * u, lineCap: .round))
                     }
                 }
-                L.stroke(line, with: .color(p.coral), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
+                L.stroke(line, with: .color(p.overdue), style: StrokeStyle(lineWidth: (increasedContrast ? 4 : 3) * u, lineCap: .round))
             }
             // 3, 4: past sleeps, and the open one whose round end touches the shading's edge: neon tubes
             let pillStroke = StrokeStyle(lineWidth: l.pillWidth, lineCap: .round)
@@ -328,7 +328,7 @@ struct DayRing: View {
         let line = StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
         // predicted feeds first (the logged badges go over them): a ghost badge, never merged, with a dashed mint
         // outline, a 72% fill and its glyph at 60%; inside its window, or due now, a solid outline and a full glyph; the dream feed's has a moon.
-        // Due it is sand; overdue coral, with a soft halo
+        // Due it is sand; overdue the warm amber accent, with a soft halo
         for f in m.predictedFeeds {
             let c = l.point(.degrees(m.ghostDegrees(f, layout: l)), radius: l.radius)
             let r = l.badgeRadius - lw / 2
@@ -514,7 +514,7 @@ struct DayRingCenter: View {
                 let parts = HomeModel.durationParts(seconds)
                 // readable across the room, and calm: SF Pro medium (semibold with Increase Contrast) with fixed-width digits, 21% of the box, 16% for two parts
                 let size = (parts.count > 1 ? 0.16 : 0.21) * w
-                let ink = centre.isOverdue ? palette.coral : palette.text
+                let ink = Self.timerColor(isOverdue: centre.isOverdue, palette: palette)
                 ViewThatFits(in: .horizontal) {
                     Self.durationText(parts, size: size, color: ink, increasedContrast: ic).fixedSize()
                     Self.durationText(parts, size: size * 0.82, color: ink, increasedContrast: ic).fixedSize()
@@ -546,12 +546,15 @@ struct DayRingCenter: View {
     /// The window chip is read with the countdown ("Nap in 5 minutes, ideal time 2:55, down by 3:10"): not a second time.
     static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { (c.isCountdown || c.isOverdue) && c.chip != nil }
 
-    /// The label's colour: lavender counting down, sand when due, coral overdue, else the text.
+    /// The stopwatch's colour: the warm amber overdue accent while it counts how late it is, else the text.
+    static func timerColor(isOverdue: Bool, palette: RingPalette) -> Color { isOverdue ? palette.overdue : palette.text }
+
+    /// The label's colour: lavender counting down, sand when due, the warm amber accent overdue, else the text.
     static func labelColor(_ tone: RingCentre.Tone, palette: RingPalette) -> Color {
         switch tone {
         case .countdown: Theme.accent
         case .due: palette.sand
-        case .overdue: palette.coral
+        case .overdue: palette.overdue
         case .normal: palette.text
         }
     }
@@ -576,6 +579,11 @@ struct DayRingCenter: View {
 /// The context pill ("next nap about 3:35", "ideal 3:35 · down by 4:00", "was due 2:55 · awake 2h 52m"): under the dome, 8 pt below it and
 /// above the zone bar, so the readout has the sky to itself. Its row keeps its height when there is no pill, so nothing below it moves.
 struct DayRingChip: View {
+    /// The chip's ink: the warm amber overdue accent, sand while the window is open or the plan is old, else the text.
+    static func color(isOverdue: Bool, windowIsOpen: Bool, stale: Bool, palette: RingPalette) -> Color {
+        isOverdue ? palette.overdue : (windowIsOpen || stale ? palette.sand : palette.text)
+    }
+
     let home: HomeModel
     let ring: DayRingModel
     let palette: RingPalette
@@ -591,9 +599,9 @@ struct DayRingChip: View {
         let chip = centre.hidesChip ? nil : (centre.chip ?? home.chip(now: now, calendar: calendar, approximate: stale, feeds: ring.predictedFeeds))
         Group {
             if let chip {
-                // sand while the window is open, overdue or the plan is old; no outline
+                // amber overdue, sand while the window is open or the plan is old; no outline
                 Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(0.04 * w, weight: .medium))
-                    .foregroundStyle(centre.isOverdue || ring.windowIsOpen || stale ? palette.sand : palette.text).lineLimit(1).minimumScaleFactor(0.7)
+                    .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(Capsule().fill(palette.chipBg))
                     .accessibilityElement(children: .ignore).accessibilityLabel(chip).accessibilityIdentifier("zoneChip")
