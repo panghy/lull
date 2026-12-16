@@ -296,7 +296,7 @@ struct RingCentre: Equatable {
     }
 
     /// The soonest thing first. An overdue nap or bedtime ("Nap now") before anything; then a predicted feed that is due ("Feed now",
-    /// "Dream feed now"); then, within the hour, the soonest countdown of the nap or bedtime, the wake, the dream feed and the predicted feeds
+    /// "Dream feed now"), except during a daytime nap whose wake counts down (the wake first: a regular feed waits); then, within the hour, the soonest countdown of the nap or bedtime, the wake, the dream feed and the predicted feeds
     /// ("Feed in", awake, asleep or stirring: night feeds too), a tie going to the sleep; else the elapsed time. `feeds` nil: not known, the
     /// plan's dream feeds count down; known: only a dream feed still predicted (not fed, not due).
     init(home h: HomeModel, plan: PlanDTO?, now: Date, calendar: Calendar = .current, feeds allFeeds: [FeedPrediction]? = nil) {
@@ -307,15 +307,19 @@ struct RingCentre: Equatable {
             .filter { e in feeds == nil || e.dreamFeedRowID.map(ahead.contains) ?? true }
             .compactMap { e in RingCentre.countdown(to: e.at, now: now).map { (e, $0) } }
             .min { $0.0.at < $1.0.at }
+        // a daytime nap with its wake within the hour: the wake first, before a regular feed (due or not): a napping baby is not fed; at
+        // night (night feeds) and for a dream feed, the soonest still wins
+        let napWake = h.phase == .asleep && !h.isNight && next?.0.isWindow == true
+        let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
             let chip = over.pastDownBy ? nil : over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
             self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
                       elapsedLabel: h.centerLabel, showsElapsedWord: true, hidesChip: over.pastDownBy)
-        } else if let feeds, let due = feeds.first(where: \.isDueNow) {
+        } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
             // a feed due now is sooner than any countdown
             self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel)
-        } else if let (f, left) = RingCentre.soonerFeed(feeds, than: next?.0.at, now: now) {
+        } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
             self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)

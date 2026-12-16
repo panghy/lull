@@ -334,10 +334,11 @@ import SwiftData
     // MARK: The centre: the soonest of the feed and the sleep
 
     /// Nap 3 at 4:55 (cue 4:35, down by 5:10), one feed at `feedAt`: the centre, the headline and the chip at `now`.
-    func scene(feedAt: Date, now: Date, events: [EventDTO]? = nil) -> (centre: RingCentre, headline: String?, chip: String?) {
+    func scene(feedAt: Date, now: Date, events: [EventDTO]? = nil, night: Bool = false) -> (centre: RingCentre, headline: String?, chip: String?) {
         let ev = events ?? napped()
         let p = plan(feeds: [feedRow("f", feedAt.addingTimeInterval(-15 * 60), feedAt, feedAt.addingTimeInterval(15 * 60), method: "bottle")])
-        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        var h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        if night { h.isNight = true }
         let feeds = FeedPrediction.list(plan: p, events: ev, home: h, now: now)
         let c = RingCentre(home: h, plan: p, now: now, calendar: cal, feeds: feeds)
         return (c, h.headline(now: now, calendar: cal, plan: p, feeds: feeds), c.chip ?? h.chip(now: now, calendar: cal, feeds: feeds))
@@ -383,11 +384,27 @@ import SwiftData
         XCTAssertEqual(scene(feedAt: t(16, 50), now: t(16, 40)).centre.label, "Feed in", "the feed at 4:50 is sooner than the nap at 4:55")
     }
 
-    func testAsleepAFeedSoonerThanTheWakeIsTheCountdown() {
-        let asleep = napped() + [sleep("s3", t(16, 50), nil)]   // nap 3, should wake by 5:40
-        let s = scene(feedAt: t(17, 20), now: t(17, 0), events: asleep)
-        XCTAssertEqual(s.centre.label, "Feed in"); XCTAssertEqual(s.centre.seconds, 20 * 60)
-        XCTAssertEqual(scene(feedAt: t(17, 55), now: t(17, 0), events: asleep).centre.label, "Wake in", "the wake at 5:40 is sooner")
+    /// A daytime nap with its wake within the hour: the wake comes first, even before a feed that is due or sooner (the parent is not asked
+    /// to feed a napping baby). Nap 3 from 4:50, should wake by 5:40.
+    func testDuringADaytimeNapTheWakeCountdownComesBeforeAFeed() {
+        let asleep = napped() + [sleep("s3", t(16, 50), nil)]
+        let due = scene(feedAt: t(17, 25), now: t(17, 30), events: asleep)   // the bottle was due at 5:25; the wake in 10
+        XCTAssertEqual(due.centre.label, "Wake in"); XCTAssertEqual(due.centre.seconds, 10 * 60); XCTAssertFalse(due.centre.isDue)
+        XCTAssertTrue(due.headline?.hasPrefix("Wake in 10 min") ?? false, "the headline too: \(due.headline ?? "nil")")
+        let soon = scene(feedAt: t(17, 30), now: t(17, 15), events: asleep)   // the bottle in 15, the wake in 25
+        XCTAssertEqual(soon.centre.label, "Wake in"); XCTAssertEqual(soon.centre.seconds, 25 * 60)
+        XCTAssertTrue(soon.headline?.hasPrefix("Wake in 25 min") ?? false, soon.headline ?? "nil")
+        // with no wake countdown yet (the wake more than an hour away) the feed counts down as before:
+        // testAsleepOrStirringTheCentreCountsDownToTheFeedOrSaysFeedNow
+    }
+
+    /// At night a feed while asleep (a night feed) still comes before a later wake.
+    func testAtNightAFeedStillComesBeforeTheWake() {
+        let asleep = napped() + [sleep("s3", t(16, 50), nil)]
+        let due = scene(feedAt: t(16, 55), now: t(17, 0), events: asleep, night: true)   // due at 4:55, the wake in 40
+        XCTAssertEqual(due.centre.label, "Feed now"); XCTAssertTrue(due.centre.isDue)
+        let soon = scene(feedAt: t(17, 20), now: t(17, 0), events: asleep, night: true)   // in 20, the wake in 40
+        XCTAssertEqual(soon.centre.label, "Feed in"); XCTAssertEqual(soon.centre.seconds, 20 * 60)
     }
 
     func testAsleepOrStirringTheCentreCountsDownToTheFeedOrSaysFeedNow() {
