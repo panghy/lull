@@ -11,10 +11,13 @@ struct ZoneBarView: View {
     /// half-faded above the pinned section. VoiceOver still hears it in the bar's label.
     var showsTimeLeft = true
 
-    /// "past the limit" is coral (the night's own by night); the time left, the text.
+    /// "past the limit" is the warm amber overdue accent (the night's own by night); the time left, the text.
     static func timeLeftColor(bar: ZoneBarModel, now: Date, night: Bool) -> Color {
-        bar.isPastLimit(now: now) ? (night ? RingPalette.night : RingPalette.day).coral : Theme.text
+        bar.isPastLimit(now: now) ? (night ? RingPalette.night : RingPalette.day).overdue : Theme.text
     }
+
+    /// The day bar's right end: it flows into the overdue amber of "past the limit".
+    static let dayGradientEnd = RingPalette.day.overdue.opacity(0.9)
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
     static func labelWidth(barWidth: Double, count: Int) -> Double { min(76, barWidth / Double(max(1, count))) }
@@ -43,7 +46,7 @@ struct ZoneBarView: View {
             GeometryReader { g in
                 let w = g.size.width
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
+                    Rectangle().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Self.dayGradientEnd],
                                                   startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
                     // ticks and labels share the same fixed places; the knob moves between them by time
                     ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in

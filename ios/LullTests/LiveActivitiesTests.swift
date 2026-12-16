@@ -146,7 +146,7 @@ import SwiftUI
         var must = base(.napMustWake); must.openEventId = "s1"; must.planRowId = "nap-2"; must.startedAt = sec(start)
         must.targetKind = "wake_now"; must.targetTimeAt = sec(t(15))
         p = LullActivityPresentation(babyId: "b", state: must, calendar: cal)
-        XCTAssertEqual(p.tint, .coral)
+        XCTAssertEqual(p.tint, .overdue)
         XCTAssertEqual(p.pills.map(\.request.action), [.tenMore, .wakeNow])
         XCTAssertEqual(p.pills[0].request.point, "must_wake_by", "the server's prompt point (parsePromptId)")
         XCTAssertEqual(p.pills[1].request.point, "must_wake_by", "Awake's waking_now answers the same prompt")
@@ -157,7 +157,7 @@ import SwiftUI
         p = LullActivityPresentation(babyId: "b", state: over, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Bedtime overdue")
         XCTAssertEqual(p.clock, .countUp(from: t(19)), "how long it has been due, not a frozen 0:00")
-        XCTAssertEqual(p.tint, .coral)
+        XCTAssertEqual(p.tint, .overdue)
         XCTAssertEqual(p.pills.map(\.title), ["Log Actual", "Asleep Now"])
         XCTAssertEqual(p.pills[0].link?.absoluteString, "lull://baby/b/sleep", "Log Actual opens the Sleep entry")
         XCTAssertNil(p.pills[1].link); XCTAssertEqual(p.pills[1].request.action, .asleep)
@@ -207,11 +207,11 @@ import SwiftUI
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).targetLabel, "Ideal wake 14:30")
     }
 
-    func testOverdueFeedsAreCoralWithLogActualAndANowButton() throws {
+    func testOverdueFeedsAreWarmAmberWithLogActualAndANowButton() throws {
         var bottle = base(.feedOverdue); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.feedAmountMl = 120
         bottle.targetKind = "feed_now"; bottle.targetTimeAt = sec(t(15))
         var p = LullActivityPresentation(babyId: "b", state: bottle, now: t(15, 20), calendar: cal)
-        XCTAssertEqual(p.tint, .coral); XCTAssertEqual(p.symbol, "drop.fill")
+        XCTAssertEqual(p.tint, .overdue); XCTAssertEqual(p.symbol, "drop.fill")
         XCTAssertEqual(p.phaseLabel, "Feed overdue")
         XCTAssertEqual(p.targetLabel, "Bottle ~120 ml · was due 3:00")
         XCTAssertEqual(p.clock, .countUp(from: t(15)), "how long it has been due")
@@ -237,8 +237,22 @@ import SwiftUI
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: dream, calendar: cal).phaseLabel, "Dream feed overdue")
 
         // the stopwatch is coral only when it counts how late it is
-        XCTAssertEqual(p.clockColor, LullPalette.coral)
+        XCTAssertEqual(p.clockColor, LullPalette.overdue)
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: base(.feedDue), calendar: cal).clockColor, LullPalette.text)
+    }
+
+    /// Overdue is a calm warm amber-orange, never the destructive coral: the same tint on the Lock Screen, StandBy and the Dynamic Island.
+    func testOverduePhasesUseTheWarmAmberOverdueTint() {
+        for ph in [LullActivityPhase.putDownOverdue, .napMustWake, .feedOverdue] {
+            XCTAssertEqual(LullActivityPresentation.tint(ph), .overdue, "\(ph)")
+        }
+        XCTAssertEqual(LullActivityPresentation.Tint.overdue.color, LullPalette.overdue)
+        XCTAssertEqual(LullPalette.overdue, LullPalette.hex(0xF59342))
+        XCTAssertNotEqual(LullPalette.overdue, LullPalette.coral, "coral stays for destructive actions and errors")
+        XCTAssertNotEqual(LullPalette.overdue, LullPalette.sand)
+        var must = base(.napMustWake); must.targetKind = "wake_now"; must.targetTimeAt = sec(t(15))
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: must, calendar: cal).clockColor, LullPalette.overdue)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: base(.nap), calendar: cal).clockColor, LullPalette.text)
     }
 
     func testTheIntentCarriesTheRequest() {

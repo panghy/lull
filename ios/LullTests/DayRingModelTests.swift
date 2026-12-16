@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Lull
 
 /// What is on the ring for the mock's sample day (7:05 AM to 7:00 PM).
@@ -274,5 +275,22 @@ import XCTest
         let across = ring(now: t(31, 10), events: ev, plan: night(canWake: t(30, 15), should: t(30, 30), must: t(30, 45)))
         XCTAssertEqual(across.end, t(31))
         XCTAssertEqual(across.overrun, t(30, 45)...t(31), "from must wake 6:45 to the ring's end, not to now")
+    }
+
+    // MARK: Overdue colours on the dome: the warm amber accent
+
+    func testTheOverdueEyebrowStopwatchAndChipAreTheWarmAmberAccent() {
+        for p in [RingPalette.day, .night, .light] {
+            XCTAssertEqual(DayRingCenter.labelColor(.overdue, palette: p), p.overdue)
+            XCTAssertEqual(DayRingCenter.labelColor(.due, palette: p), p.sand)
+            XCTAssertEqual(DayRingCenter.labelColor(.normal, palette: p), p.text)
+            XCTAssertNotEqual(DayRingCenter.labelColor(.overdue, palette: p), p.coral)
+            XCTAssertEqual(DayRingCenter.timerColor(isOverdue: true, palette: p), p.overdue)
+            XCTAssertEqual(DayRingCenter.timerColor(isOverdue: false, palette: p), p.text)
+            XCTAssertEqual(DayRingChip.color(isOverdue: true, windowIsOpen: true, stale: true, palette: p), p.overdue, "overdue wins")
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: true, stale: false, palette: p), p.sand)
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: false, stale: true, palette: p), p.sand)
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: false, stale: false, palette: p), p.text)
+        }
     }
 }

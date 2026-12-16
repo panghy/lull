@@ -20,7 +20,10 @@ nonisolated enum LullPalette {
     // The colours of meaning (`Theme`).
     static let lavender = Color(red: 0.71, green: 0.67, blue: 0.97)
     static let sand = Color(red: 0.90, green: 0.82, blue: 0.66)
+    /// Destructive and error red; overdue is `overdue`.
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.40)
+    /// Overdue: the app's calm warm amber-orange (`Theme.overdue`, `RingPalette.day.overdue`).
+    static let overdue = hex(0xF59342)
     static let sun = Color(red: 0.99, green: 0.83, blue: 0.40)
     /// The ring's mint (`RingPalette.day.mint`).
     static let mint = hex(0x93DCC4)

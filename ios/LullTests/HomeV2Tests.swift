@@ -898,12 +898,14 @@ import UserNotifications
     // MARK: Past the limit: coral
 
     /// The zone bar's time left turns coral once the window has closed ("past the limit"), in the palette of the time of day.
-    func testTheZoneBarsTimeLeftIsCoralPastTheLimit() throws {
+    func testTheZoneBarsTimeLeftIsOverdueAmberPastTheLimit() throws {
         let bar = ZoneBarModel(title: "Nap window", start: t(12, 38), end: t(15, 10), marks: [])
         XCTAssertEqual(bar.timeLeft(now: t(15, 20)), "past the limit")
         XCTAssertTrue(bar.isPastLimit(now: t(15, 10))); XCTAssertFalse(bar.isPastLimit(now: t(15, 9)))
-        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), RingPalette.day.coral)
-        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: true), RingPalette.night.coral)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), RingPalette.day.overdue)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: true), RingPalette.night.overdue)
+        XCTAssertNotEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), Theme.coral, "calm amber, not the destructive coral")
+        XCTAssertEqual(ZoneBarView.dayGradientEnd, RingPalette.day.overdue.opacity(0.9), "the day bar flows into the overdue amber")
         XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15), night: false), Theme.text, "time left: the usual text")
     }
 

@@ -260,6 +260,82 @@ import SwiftUI
         XCTAssertLessThan(maxAlpha(image, in: CGRect(x: l.point(.degrees(DayRingGeometry.startDegrees), radius: l.radius).x - 6, y: l.horizonY - 16, width: 12, height: 10), scale: 1), 30, "nothing above the water")
     }
 
+    // MARK: Sun rays and the brighter glow
+
+    func testSevenSunRaysFanAcrossTheUpperHemisphereClearOfTheWater() {
+        let R = HorizonSunRays.self
+        XCTAssertEqual(R.anglesDegrees, [195, 220, 245, 270, 295, 320, 345])
+        XCTAssertEqual(R.anglesDegrees.count, 7)
+        for a in R.anglesDegrees {
+            XCTAssertGreaterThanOrEqual(a, 180 + 15, "15° above the waterline on the left"); XCTAssertLessThanOrEqual(a, 360 - 15, "and on the right")
+        }
+        for (a, b) in zip(R.anglesDegrees, R.anglesDegrees.reversed()) { XCTAssertEqual(a - 270, 270 - b, accuracy: 1e-9, "symmetric about straight up") }
+        XCTAssertEqual(R.anglesDegrees.indices.filter { R.isPrimary(index: $0) }.map { R.anglesDegrees[$0] }, [220, 270, 320])
+        let u: CGFloat = 1.5
+        XCTAssertEqual(R.innerRadius(u: u), 11.5 * u, accuracy: 1e-9)
+        XCTAssertGreaterThan(R.innerRadius(u: u), 9.5 * u, "clears the half sun")
+        for i in R.anglesDegrees.indices {
+            let day = R.outerRadius(index: i, night: false, reduceTransparency: false, u: u)
+            let night = R.outerRadius(index: i, night: true, reduceTransparency: false, u: u)
+            let rt = R.outerRadius(index: i, night: false, reduceTransparency: true, u: u)
+            XCTAssertEqual(day, (R.isPrimary(index: i) ? 21.5 : 17.5) * u, accuracy: 1e-9)
+            XCTAssertEqual(night, (R.isPrimary(index: i) ? 18.0 : 15.0) * u, accuracy: 1e-9)
+            XCTAssertLessThan(night, day, "calmer by night"); XCTAssertEqual(rt, day - 2 * u, accuracy: 1e-9, "trimmed for Reduce Transparency")
+            XCTAssertGreaterThan(rt, R.innerRadius(u: u))
+        }
+        XCTAssertGreaterThan(R.outerRadius(index: 3, night: false, reduceTransparency: false, u: u), R.outerRadius(index: 2, night: false, reduceTransparency: false, u: u),
+                             "primaries are longer")
+        XCTAssertEqual(R.baseHalfWidth(u: u, increasedContrast: false), 0.95 * u, accuracy: 1e-9)
+        XCTAssertEqual(R.baseHalfWidth(u: u, increasedContrast: true), 1.15 * u, accuracy: 1e-9)
+        XCTAssertEqual(R.tipHalfWidth(u: u), 0.22 * u, accuracy: 1e-9)
+        XCTAssertEqual(R.peakAlpha(.day, increasedContrast: false), 0.42, accuracy: 1e-9)
+        XCTAssertEqual(R.peakAlpha(.night, increasedContrast: false), 0.22, accuracy: 1e-9)
+        XCTAssertEqual(R.peakAlpha(.light, increasedContrast: false), 0.36, accuracy: 1e-9)
+        XCTAssertLessThan(R.peakAlpha(.night, increasedContrast: false), R.peakAlpha(.day, increasedContrast: false), "dimmer by night")
+        XCTAssertEqual(R.peakAlpha(.day, increasedContrast: true), 0.56, accuracy: 1e-9)
+        XCTAssertLessThanOrEqual(R.peakAlpha(.day, increasedContrast: true), 0.68)
+        // a tapered wedge from the inner to the outer radius
+        let c = CGPoint(x: 50, y: 100)
+        let up = R.ray(index: 3, center: c, night: false, reduceTransparency: false, increasedContrast: false, u: u)
+        XCTAssertEqual(up.inner.y, c.y - 11.5 * u, accuracy: 1e-6); XCTAssertEqual(up.outer.y, c.y - 21.5 * u, accuracy: 1e-6)
+        XCTAssertEqual(up.inner.x, c.x, accuracy: 1e-6)
+        let b = up.path.boundingRect
+        XCTAssertEqual(b.width, 2 * 0.95 * u, accuracy: 0.05); XCTAssertLessThanOrEqual(b.maxY, c.y - 11.5 * u + 0.01)
+        XCTAssertGreaterThanOrEqual(b.minY, c.y - 21.5 * u - 0.01)
+    }
+
+    func render(palette: RingPalette, night: Bool, ic: Bool = false, rt: Bool = false, transition: (HorizonTransition, HorizonTransition.Phase)? = nil) throws -> CGImage {
+        let l = DayRingLayout(boxWidth: 360)
+        let view = Canvas { ctx, _ in
+            HorizonWaveView.draw(&ctx, layout: l, palette: palette, isNight: night, phase: HorizonWaveMotion.stillPhase, transition: transition, increasedContrast: ic, reduceTransparency: rt)
+        }.frame(width: l.boxSize.width, height: l.boxSize.height)
+        let r = ImageRenderer(content: view); r.scale = 1
+        return try XCTUnwrap(r.cgImage)
+    }
+
+    func testTheDawnShowsRaysAndBothBodiesHaveABrighterHalo() throws {
+        let l = DayRingLayout(boxWidth: 360), u = l.u
+        let ends = (l.point(.degrees(DayRingGeometry.startDegrees), radius: l.radius).x, l.point(.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep), radius: l.radius).x)
+        let day = try render(palette: .day, night: false)
+        let ccY = l.horizonY + 1 * u
+        // the straight-up ray, between the crest and its tip
+        XCTAssertGreaterThan(maxAlpha(day, in: CGRect(x: ends.0 - 1, y: ccY - 19 * u, width: 2, height: 6 * u), scale: 1), 40, "a ray above the dawn")
+        // the sun's halo reaches past the rays (26 u up), the moon's past 22 u above its glow centre
+        XCTAssertGreaterThan(maxAlpha(day, in: CGRect(x: ends.0 - 2, y: l.horizonY - 27 * u, width: 4, height: 2 * u), scale: 1), 20, "the sun's wider halo")
+        XCTAssertGreaterThan(maxAlpha(day, in: CGRect(x: ends.1 - 2, y: l.horizonY - 6 * u - 23 * u, width: 4, height: 2 * u), scale: 1), 20, "the moon's wider halo")
+        // by night the dawn is on the right, its rays calmer but still there
+        let night = try render(palette: .night, night: true)
+        let dayRay = maxAlpha(day, in: CGRect(x: ends.0 - 1, y: ccY - 17 * u, width: 2, height: 4 * u), scale: 1)
+        let nightRay = maxAlpha(night, in: CGRect(x: ends.1 - 1, y: ccY - 17 * u, width: 2, height: 4 * u), scale: 1)
+        XCTAssertGreaterThan(nightRay, 0, "night rays"); XCTAssertLessThan(nightRay, dayRay, "dimmer by night")
+        // and nothing is drawn below the water's edge from the rays (the sky clip): the ray band never reaches the timestamps
+        for (ic, rt) in [(false, false), (true, false), (false, true), (true, true)] {
+            let img = try render(palette: .day, night: false, ic: ic, rt: rt)
+            XCTAssertEqual(img.height, 274)
+            XCTAssertGreaterThan(maxAlpha(img, in: CGRect(x: ends.0 - 1, y: ccY - 17 * u, width: 2, height: 4 * u), scale: 1), 0, "ic:\(ic) rt:\(rt): a ray")
+        }
+    }
+
     // MARK: Perspective water
 
     func testSixCrestsRecedeWithPerspectiveSpacingAndASoftEnvelope() {

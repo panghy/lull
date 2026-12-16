@@ -279,7 +279,7 @@ struct OverdueWake: Equatable {
 }
 
 struct RingCentre: Equatable {
-    /// How the centre reads: the plain elapsed time, a lavender countdown, a sand "now", or a coral stopwatch of how late.
+    /// How the centre reads: the plain elapsed time, a lavender countdown, a sand "now", or a warm amber stopwatch of how late.
     enum Tone: Equatable { case normal, countdown, due, overdue }
     var label: String
     /// Nil when nothing says when the day began (no plan, nothing logged).
@@ -328,7 +328,7 @@ struct RingCentre: Equatable {
         self.isDue = isDue; self.elapsedLabel = elapsedLabel; self.showsElapsedWord = showsElapsedWord; self.hidesChip = hidesChip
     }
 
-    /// The coral stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
+    /// The warm amber stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
     static func overdue(_ label: String, since due: Date, home h: HomeModel, now: Date, calendar: Calendar) -> RingCentre {
         let late = floor(max(0, now.timeIntervalSince(due)) / 60) * 60
         let at = Fmt.clock(due, calendar: calendar)
@@ -365,7 +365,7 @@ struct RingCentre: Equatable {
         let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             if over.pastDownBy {
-                // overdue: a coral stopwatch of how late since the ideal time
+                // overdue: a warm amber stopwatch of how late since the ideal time
                 self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
             } else {
                 // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
@@ -376,7 +376,7 @@ struct RingCentre: Equatable {
         } else if let wake = OverdueWake.find(home: h, plan: plan, now: now) {
             self = .overdue("Must wake", since: wake.mustWakeBy, home: h, now: now, calendar: calendar)
         } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
-            // a feed due now is sooner than any countdown; 15 minutes late, a coral stopwatch
+            // a feed due now is sooner than any countdown; 15 minutes late, a warm amber stopwatch
             if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar) }
             else { self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel) }
         } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
@@ -796,6 +796,19 @@ enum RailColumnFit {
     static let breathing = 44.0
     /// The status card and buttons before they are measured.
     static let statusEstimate = 300.0
+
+    /// Tall portrait canvases (iPad mini ~1045 pt, iPad 11" ~1120 pt, iPad 13" ~1285 pt) anchor the hero near the top bar so Coming Up
+    /// and the start of Earlier Today/Tonight appear above the fold. Shorter single-column rail windows (unfolded Duo 669×951, visible ~860 pt)
+    /// keep the centered first-screenful hero.
+    static let tallPortraitMinVisible = 960.0
+    /// A tall canvas: the hero's gap under the top bar, and the gap between the status card and the cards and the day's feed under it.
+    static let tallTopPadding = 8.0
+    static let tallTimelineGap = 20.0
+
+    /// Whether the hero fills and centres the first screenful (measured and shorter than `tallPortraitMinVisible`).
+    static func centresHero(visible: Double) -> Bool {
+        visible > 0 && visible < tallPortraitMinVisible
+    }
 
     /// The hero's least height: the visible scroll less its padding, so the status card ends the first screenful and the spacers centre the
     /// ring. When the hero needs more (large text, the zone bar on a short window) it grows and the page scrolls.

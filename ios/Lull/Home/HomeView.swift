@@ -567,26 +567,34 @@ struct HomeView: View {
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
         let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
         let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
+        // the unfolded Duo (and shorter rail windows) centre the hero in the first screenful; a tall iPad in portrait anchors it under the
+        // top bar so Coming Up and the start of the day's feed show above the fold
+        let centres = RailColumnFit.centresHero(visible: railVisible)
+        let tall = railVisible > 0 && !centres
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
             ScrollView {
                 VStack(spacing: RailColumnFit.spacing) {
-                    // the first screenful: the ring centred between the chip and the status card, which ends it
+                    // the first screenful: the ring centred between the chip and the status card, which ends it (tall: the ring near the top)
                     VStack(spacing: RailColumnFit.spacing) {
-                        Spacer(minLength: 0)
+                        if centres { Spacer(minLength: 0) }
                         ringBlock(h, now: now, stale: stale, metrics: metrics)
                         if let bar = visibleZoneBar(h, now: now, stale: stale) {
                             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                         }
-                        Spacer(minLength: 0)
+                        if centres { Spacer(minLength: 0) }
                         VStack(spacing: RailColumnFit.spacing) { statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false) }
                             .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railStatusHeight) >= 1 { railStatusHeight = $0 } }
                     }
-                    .frame(minHeight: railVisible > 0 ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
-                    scrollingCards(h, now: now, stale: stale)
-                    TodayTimelineView(store: store, open: openTimeline)
+                    .frame(minHeight: centres ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
+                    VStack(spacing: RailColumnFit.spacing) {
+                        scrollingCards(h, now: now, stale: stale)
+                        TodayTimelineView(store: store, open: openTimeline)
+                    }
+                    .padding(.top, tall ? RailColumnFit.tallTimelineGap - RailColumnFit.spacing : 0)
                 }
-                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)   // the chip's margin
+                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, tall ? RailColumnFit.tallTopPadding : RailColumnFit.topPadding)
+                .padding(.bottom, 24)   // the chip's margin
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
