@@ -604,6 +604,20 @@ final class MockAPIClient: APIClient {
             chat = [ChatMessageDTO(id: "w1", kind: "parent", text: String(long.prefix(260)), createdAt: t.addingTimeInterval(-3000)),
                     ChatMessageDTO(id: "w2", kind: "model", text: long, createdAt: t.addingTimeInterval(-2990))]
         }
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "showcase" {
+            let t = clock()
+            chat = [
+                ChatMessageDTO(id: "sc1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-14400)),
+                ChatMessageDTO(id: "sc2", kind: "parent", text: "He woke early from his morning nap — only 45 minutes instead of his usual hour.", createdAt: t.addingTimeInterval(-10800)),
+                ChatMessageDTO(id: "sc3", kind: "model", text: "A shorter morning nap is very normal at this age. I pulled his second nap slightly earlier to 12:05 so he does not get overtired, and kept bedtime steady around 7:10.", createdAt: t.addingTimeInterval(-10785)),
+                ChatMessageDTO(id: "sc4", kind: "parent", text: "He just finished a 120 ml bottle with Sam and seems happy, not fussy at all.", createdAt: t.addingTimeInterval(-5400)),
+                ChatMessageDTO(id: "sc5", kind: "receipt", text: "Logged bottle · 120 ml formula", createdAt: t.addingTimeInterval(-5390), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
+                ChatMessageDTO(id: "sc6", kind: "model", text: "Great timing on that feed — a full bottle before the afternoon stretch usually buys a steadier third nap. Watch for sleepy cues starting around 3:20.", createdAt: t.addingTimeInterval(-5375)),
+                ChatMessageDTO(id: "sc7", kind: "parent", text: "If he fights the 3:45 nap or only takes a 30-minute catnap, should bedtime move earlier tonight?", createdAt: t.addingTimeInterval(-900)),
+                ChatMessageDTO(id: "sc8", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-892)),
+                ChatMessageDTO(id: "sc9", kind: "model", text: "Yes. If nap 3 stays under 35 minutes, aim for bedtime closer to 6:45 instead of 7:10. If he skips it completely, start your bedtime routine around 6:20 so he catches up gently overnight.", createdAt: t.addingTimeInterval(-885)),
+            ]
+        }
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),

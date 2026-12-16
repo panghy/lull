@@ -31,6 +31,7 @@ for (const rel of [
   "fastlane/Appfile",
   "fastlane/Deliverfile",
   "fastlane/Fastfile",
+  "fastlane/screenshot_helpers.rb",
 ]) {
   const val = readTrimmed(rel);
   if (val !== null && val.length === 0) {
@@ -163,6 +164,59 @@ const walk = (dir) => {
 };
 walk(fastlaneDir);
 
+// 5b. Validate PNG screenshots under fastlane/screenshots/ if any exist
+const dimToAscSlot = new Map([
+  ["1320x2868", "APP_IPHONE_69"], ["2868x1320", "APP_IPHONE_69"],
+  ["1290x2796", "APP_IPHONE_69"], ["2796x1290", "APP_IPHONE_69"],
+  ["1260x2736", "APP_IPHONE_69"], ["2736x1260", "APP_IPHONE_69"],
+  ["1284x2778", "APP_IPHONE_65"], ["2778x1284", "APP_IPHONE_65"],
+  ["1242x2688", "APP_IPHONE_65"], ["2688x1242", "APP_IPHONE_65"],
+  ["1206x2622", "APP_IPHONE_63"], ["2622x1206", "APP_IPHONE_63"],
+  ["1179x2556", "APP_IPHONE_63"], ["2556x1179", "APP_IPHONE_63"],
+  ["1170x2532", "APP_IPHONE_63"], ["2532x1170", "APP_IPHONE_63"],
+  ["2064x2752", "APP_IPAD_PRO_3GEN_129"], ["2752x2064", "APP_IPAD_PRO_3GEN_129"],
+  ["2048x2732", "APP_IPAD_PRO_3GEN_129"], ["2732x2048", "APP_IPAD_PRO_3GEN_129"],
+  ["1668x2420", "APP_IPAD_PRO_11"], ["2420x1668", "APP_IPAD_PRO_11"],
+  ["1668x2388", "APP_IPAD_PRO_11"], ["2388x1668", "APP_IPAD_PRO_11"],
+]);
+const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const shotCounts = new Map();
+const screenshotsDir = path.join(fastlaneDir, "screenshots");
+
+const walkShots = (dir) => {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(iosDir, full);
+    if (entry.isDirectory()) {
+      walkShots(full);
+      continue;
+    }
+    if (!/\.png$/i.test(entry.name)) continue;
+    const buf = fs.readFileSync(full);
+    if (buf.length < 24 || !buf.subarray(0, 8).equals(pngSig) || buf.subarray(12, 16).toString("ascii") !== "IHDR") {
+      fail(`invalid PNG screenshot header: ${rel}`);
+      continue;
+    }
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    const key = `${width}x${height}`;
+    const slot = dimToAscSlot.get(key);
+    if (!slot) {
+      fail(`unsupported App Store screenshot dimensions ${key} in ${rel}`);
+      continue;
+    }
+    const locale = path.relative(screenshotsDir, path.dirname(full)) || "root";
+    const slotKey = `${locale}:${slot}`;
+    const count = (shotCounts.get(slotKey) || 0) + 1;
+    shotCounts.set(slotKey, count);
+    if (count > 10) {
+      fail(`too many screenshots (${count} > 10) for ${slotKey}`);
+    }
+  }
+};
+walkShots(screenshotsDir);
+
 if (errors.length > 0) {
   for (const err of errors) {
     console.error(`fastlane check error: ${err}`);
@@ -177,6 +231,7 @@ ruby_files=(
   "$ios_dir/fastlane/Appfile"
   "$ios_dir/fastlane/Deliverfile"
   "$ios_dir/fastlane/Fastfile"
+  "$ios_dir/fastlane/screenshot_helpers.rb"
 )
 
 if command -v ruby >/dev/null 2>&1; then

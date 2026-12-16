@@ -2,7 +2,9 @@ require "fileutils"
 require "json"
 require "open3"
 require "tempfile"
+require "time"
 require "tmpdir"
+require_relative "screenshot_helpers"
 
 default_platform(:ios)
 
@@ -316,28 +318,137 @@ platform :ios do
     )
   end
 
-  desc "Capture XCUITest screenshots into build/fastlane/screenshots.xcresult (scaffold for App Store frames)"
+  desc "Capture automated mock-data App Store & App Review screenshots across multiple simulators"
   lane :screenshots do |options|
     generate_project!
-    FileUtils.mkdir_p(BUILD_DIR)
-    xcresult = File.join(BUILD_DIR, "screenshots.xcresult")
-    FileUtils.rm_rf(xcresult)
 
-    test_target = options[:test] || "LullUITests/LullUITests/testScreenshotsOfOnboardingMonetization"
-    destination = options[:destination] || ENV.fetch("FASTLANE_TEST_DESTINATION", "platform=iOS Simulator,name=iPhone 17 Pro")
+    locale = (options[:locale] || ENV.fetch("FASTLANE_SCREENSHOT_LOCALE", "en-US")).to_s.strip
+    output_dir = File.join(FASTLANE_DIR, "screenshots", locale)
+    review_dir = File.join(BUILD_DIR, "review_screenshots", locale)
+    derived_data = File.join(BUILD_DIR, "ScreenshotsDerivedData")
 
+    devices_raw = (options[:devices] || ENV["FASTLANE_SCREENSHOT_DEVICES"] || ScreenshotHelpers::DEFAULT_PRESETS.join(",")).to_s
+    requested = devices_raw.split(",").map(&:strip).reject(&:empty?)
+    clean_output = to_bool(options[:clean], true)
+    include_review = to_bool(options[:review], true)
+    include_plan_picker_in_listing = to_bool(options[:include_plan_picker_in_listing], false)
+
+    simctl_out, simctl_err, simctl_status = Open3.capture3("xcrun", "simctl", "list", "devices", "available", "-j")
+    UI.user_error!("Failed to list iOS simulators via simctl: #{simctl_err}") unless simctl_status.success?
+
+    resolved = ScreenshotHelpers.resolve_targets(simctl_out, requested)
+    resolved[:warnings].each { |w| UI.important(w) }
+    targets = resolved[:targets]
+    if targets.empty?
+      UI.user_error!(
+        "No available iOS simulators matched devices=#{requested.join(',')}. " \
+        "Run `xcrun simctl list devices available` and pass devices:'iPhone 17 Pro Max,iPad Pro 13-inch (M4)'."
+      )
+    end
+
+    if clean_output
+      Dir.glob(File.join(output_dir, "*.{png,PNG}")).each { |f| File.delete(f) }
+      FileUtils.rm_rf(review_dir) if include_review
+    end
+    FileUtils.mkdir_p(output_dir)
+    FileUtils.mkdir_p(review_dir) if include_review
+
+    UI.message("Building LullUITests once for iOS Simulator...")
     Dir.chdir(IOS_DIR) do
       sh(
-        "xcodebuild", "test",
+        "xcodebuild", "build-for-testing",
         "-project", "Lull.xcodeproj",
         "-scheme", "Lull",
-        "-destination", destination,
-        "-only-testing:#{test_target}",
-        "-resultBundlePath", xcresult,
+        "-derivedDataPath", derived_data,
+        "-destination", "generic/platform=iOS Simulator",
         "CODE_SIGNING_ALLOWED=NO"
       )
     end
 
-    UI.success("Captured screenshots in #{xcresult}. Export final framed PNGs into ios/fastlane/screenshots/en-US/ (see ios/fastlane/screenshots/README.md).")
+    # simctl requires full ISO-8601 with milliseconds and timezone offset so the status bar shows 9:41 AM Tue Dec 8 in local time.
+    status_bar_time = Time.new(2026, 12, 8, 9, 41, 0).iso8601(3)
+    expected_orientations = {}
+
+    targets.each_with_index do |target, idx|
+      udid = target[:udid]
+      expected_orientations[target[:prefix]] = target[:orientation]
+      UI.message("Capturing #{target[:label]} (#{target[:name]}, #{target[:orientation]}, #{udid})...")
+
+      Open3.capture3("xcrun", "simctl", "boot", udid)
+      _, bs_err, bs_status = Open3.capture3("xcrun", "simctl", "bootstatus", udid, "-b")
+      UI.user_error!("Simulator #{target[:name]} (#{udid}) failed to boot: #{bs_err}") unless bs_status.success?
+
+      Open3.capture3("xcrun", "simctl", "ui", udid, "appearance", "dark")
+      sb_out, sb_err, sb_status = Open3.capture3(
+        "xcrun", "simctl", "status_bar", udid, "override",
+        "--time", status_bar_time,
+        "--dataNetwork", "wifi",
+        "--wifiMode", "active",
+        "--wifiBars", "3",
+        "--cellularMode", "active",
+        "--cellularBars", "4",
+        "--operatorName", "",
+        "--batteryState", "charged",
+        "--batteryLevel", "100"
+      )
+      unless sb_status.success?
+        UI.user_error!("simctl status_bar override failed for #{target[:name]} (#{udid}): #{sb_err} #{sb_out}")
+      end
+
+      begin
+        test_env = {
+          "TEST_RUNNER_LULL_APPSTORE_SHOTS_DIR" => output_dir,
+          "TEST_RUNNER_LULL_SHOT_PREFIX" => target[:prefix],
+          "TEST_RUNNER_LULL_ORIENTATION" => target[:orientation]
+        }
+        if include_review && idx == 0
+          test_env["TEST_RUNNER_LULL_REVIEW_SHOTS_DIR"] = review_dir
+        end
+        if include_plan_picker_in_listing
+          test_env["TEST_RUNNER_LULL_INCLUDE_PLAN_PICKER_IN_LISTING"] = "1"
+        end
+
+        Dir.chdir(IOS_DIR) do
+          cmd = [
+            "xcodebuild", "test-without-building",
+            "-project", "Lull.xcodeproj",
+            "-scheme", "Lull",
+            "-derivedDataPath", derived_data,
+            "-destination", "id=#{udid}",
+            "-only-testing:LullUITests/AppStoreScreenshotTests/testCaptureAppStoreScreenshots",
+            "CODE_SIGNING_ALLOWED=NO"
+          ]
+          stdout, stderr, status = Open3.capture3(test_env, *cmd)
+          unless status.success?
+            UI.error(stderr) unless stderr.empty?
+            UI.error(stdout.lines.last(40).join)
+            UI.user_error!("Screenshot capture failed on #{target[:name]} (#{target[:orientation]}).")
+          end
+        end
+      ensure
+        Open3.capture3("xcrun", "simctl", "status_bar", udid, "clear")
+      end
+    end
+
+    validation = ScreenshotHelpers.validate_screenshots_dir(output_dir, expected_orientations: expected_orientations)
+    unless validation[:errors].empty?
+      UI.user_error!("Captured screenshots failed App Store dimension validation:\n#{validation[:errors].join("\n")}")
+    end
+    if validation[:files].empty?
+      UI.user_error!("No App Store screenshots were produced in #{output_dir} (test may have been skipped).")
+    end
+
+    UI.success("Captured #{validation[:files].size} App Store screenshot(s) in #{output_dir}:")
+    validation[:files].each do |f|
+      UI.message("  - #{File.basename(f[:path])} (#{f[:width]}x#{f[:height]})")
+    end
+    if include_review
+      review_files = Dir.exist?(review_dir) ? Dir.glob(File.join(review_dir, "*.{png,PNG}")).sort : []
+      if review_files.empty?
+        UI.user_error!("No App Review screenshots were produced in #{review_dir} (review:true).")
+      end
+      UI.success("Captured #{review_files.size} App Review screenshot(s) in #{review_dir}:")
+      review_files.each { |p| UI.message("  - #{File.basename(p)}") }
+    end
   end
 end

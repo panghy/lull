@@ -34,6 +34,10 @@ platform :ios do
   end
 end
 EOF
+  cat >"$root/fastlane/screenshot_helpers.rb" <<'EOF'
+module ScreenshotHelpers
+end
+EOF
   printf '2026 Clement Pang\n' >"$root/fastlane/metadata/copyright.txt"
   printf 'LIFESTYLE\n' >"$root/fastlane/metadata/primary_category.txt"
   printf 'UTILITIES\n' >"$root/fastlane/metadata/secondary_category.txt"
@@ -121,16 +125,132 @@ if err="$("$here/check-fastlane.sh" "$tmp/medical-cat" 2>&1)"; then
 fi
 [[ "$err" == *"primary_category.txt"* ]] || fail "must name primary_category.txt, got: $err"
 
-# 10. Invalid Ruby syntax fails when ruby is available
-tests=9
+# 10. Invalid screenshot PNG dimensions under screenshots/en-US/ fails
+seed_valid "$tmp/bad-shot"
+mkdir -p "$tmp/bad-shot/fastlane/screenshots/en-US"
+node -e '
+const fs = require("fs");
+const buf = Buffer.alloc(24);
+Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+buf.writeUInt32BE(13, 8);
+buf.write("IHDR", 12);
+buf.writeUInt32BE(500, 16);
+buf.writeUInt32BE(500, 20);
+fs.writeFileSync(process.argv[1], buf);
+' "$tmp/bad-shot/fastlane/screenshots/en-US/01_Home.png"
+if err="$("$here/check-fastlane.sh" "$tmp/bad-shot" 2>&1)"; then
+  fail "500x500 screenshot must fail dimension check"
+fi
+[[ "$err" == *"500x500"* ]] || fail "must report invalid dimensions, got: $err"
+
+# 11. Valid App Store Connect 1320x2868 screenshot passes
+seed_valid "$tmp/good-shot"
+mkdir -p "$tmp/good-shot/fastlane/screenshots/en-US"
+node -e '
+const fs = require("fs");
+const buf = Buffer.alloc(24);
+Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+buf.writeUInt32BE(13, 8);
+buf.write("IHDR", 12);
+buf.writeUInt32BE(1320, 16);
+buf.writeUInt32BE(2868, 20);
+fs.writeFileSync(process.argv[1], buf);
+' "$tmp/good-shot/fastlane/screenshots/en-US/iPhone-6.9-01_Home.png"
+"$here/check-fastlane.sh" "$tmp/good-shot" >/dev/null || fail "valid 1320x2868 PNG must pass"
+
+# 12. More than 10 screenshots across portrait+landscape in the same ASC display slot fails
+seed_valid "$tmp/too-many-shots"
+mkdir -p "$tmp/too-many-shots/fastlane/screenshots/en-US"
+node -e '
+const fs = require("fs");
+const path = require("path");
+const dir = process.argv[1];
+const writePng = (name, w, h) => {
+  const buf = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
+  buf.writeUInt32BE(13, 8);
+  buf.write("IHDR", 12);
+  buf.writeUInt32BE(w, 16);
+  buf.writeUInt32BE(h, 20);
+  fs.writeFileSync(path.join(dir, name), buf);
+};
+for (let i = 1; i <= 6; i++) writePng(`iPad-p-${i}.png`, 2064, 2752);
+for (let i = 1; i <= 5; i++) writePng(`iPad-l-${i}.png`, 2752, 2064);
+' "$tmp/too-many-shots/fastlane/screenshots/en-US"
+if err="$("$here/check-fastlane.sh" "$tmp/too-many-shots" 2>&1)"; then
+  fail "11 screenshots across portrait+landscape in same iPad 13 slot must fail"
+fi
+[[ "$err" == *"APP_IPAD_PRO_3GEN_129"* ]] || fail "must report ASC display slot overflow, got: $err"
+
+# 13. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
+tests=12
 if command -v ruby >/dev/null 2>&1; then
-  tests=10
+  tests=14
   seed_valid "$tmp/bad-ruby"
   printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
   if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then
     fail "invalid Ruby syntax must fail"
   fi
   [[ "$err" == *"Fastfile"* ]] || fail "must name Fastfile on syntax error, got: $err"
+
+  ruby -I"$here/../ios/fastlane" -e '
+    require "json"
+    require "screenshot_helpers"
+
+    simctl = JSON.generate({
+      "devices" => {
+        "com.apple.CoreSimulator.SimRuntime.iOS-26-2" => [
+          { "name" => "iPhone 17 Pro Max", "udid" => "OLD-PM", "isAvailable" => true },
+          { "name" => "iPad Pro 13-inch (M4)", "udid" => "OLD-PAD", "isAvailable" => true }
+        ],
+        "com.apple.CoreSimulator.SimRuntime.iOS-26-5" => [
+          { "name" => "iPhone 17 Pro Max", "udid" => "NEW-PM", "isAvailable" => true },
+          { "name" => "iPhone 17 Pro", "udid" => "NEW-PRO", "isAvailable" => true },
+          { "name" => "iPad Pro 13-inch (M5)", "udid" => "NEW-PAD", "isAvailable" => true },
+          { "name" => "iPhone 16 Plus", "udid" => "UNAVAIL", "isAvailable" => false }
+        ]
+      }
+    })
+
+    res = ScreenshotHelpers.resolve_targets(simctl, ScreenshotHelpers::DEFAULT_PRESETS)
+    raise "expected 3 default targets, got #{res[:targets].size}" unless res[:targets].size == 3
+    raise "must pick newest runtime" unless res[:targets][0][:udid] == "NEW-PM"
+    raise "must resolve iPhone 6.3" unless res[:targets][1][:udid] == "NEW-PRO"
+    raise "default iPad target must be landscape" unless res[:targets][2][:udid] == "NEW-PAD" && res[:targets][2][:orientation] == "landscape"
+
+    both_ipad = ScreenshotHelpers.resolve_targets(simctl, %w[ipad_13 ipad_13_landscape])
+    raise "must allow portrait + landscape on same iPad UDID" unless both_ipad[:targets].size == 2 && both_ipad[:targets][0][:orientation] == "portrait" && both_ipad[:targets][1][:orientation] == "landscape"
+
+    dedup = ScreenshotHelpers.resolve_targets(simctl, ["iphone_69", "iPhone 17 Pro Max"])
+    raise "must deduplicate same UDID + orientation" unless dedup[:targets].size == 1
+
+    missing = ScreenshotHelpers.resolve_targets(simctl, ["iphone_65"])
+    raise "unavailable device must warn, not resolve" unless missing[:targets].empty? && !missing[:warnings].empty?
+
+    raise "1320x2868 must be valid" unless ScreenshotHelpers.allowed_dimension?(1320, 2868)
+    raise "1320x2868 portrait must be valid" unless ScreenshotHelpers.allowed_dimension?(1320, 2868, orientation: "portrait")
+    raise "1320x2868 must fail landscape check" if ScreenshotHelpers.allowed_dimension?(1320, 2868, orientation: "landscape")
+    raise "2064x2752 must be valid" unless ScreenshotHelpers.allowed_dimension?(2064, 2752)
+    raise "2064x2752 must fail landscape check" if ScreenshotHelpers.allowed_dimension?(2064, 2752, orientation: "landscape")
+    raise "2752x2064 must pass landscape check" unless ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "landscape")
+    raise "2752x2064 must fail portrait check" if ScreenshotHelpers.allowed_dimension?(2752, 2064, orientation: "portrait")
+    raise "500x500 must be rejected" if ScreenshotHelpers.allowed_dimension?(500, 500)
+
+    require "tmpdir"
+    Dir.mktmpdir do |shot_dir|
+      write_png = ->(name, w, h) do
+        buf = "\x89PNG\r\n\x1a\n".b + [13].pack("N") + "IHDR".b + [w, h].pack("NN")
+        File.binwrite(File.join(shot_dir, name), buf)
+      end
+      write_png.call("iPad-13-01_Home.png", 2064, 2752)
+      write_png.call("iPad-13-Landscape-01_Home.png", 2752, 2064)
+      val = ScreenshotHelpers.validate_screenshots_dir(
+        shot_dir,
+        expected_orientations: { "iPad-13" => "portrait", "iPad-13-Landscape" => "landscape" }
+      )
+      raise "longest prefix must match landscape first, got: #{val[:errors]}" unless val[:errors].empty? && val[:files].size == 2
+    end
+  ' || fail "ScreenshotHelpers Ruby unit tests failed"
 fi
 
 echo "check-fastlane: $tests tests passed"
