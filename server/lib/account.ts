@@ -715,7 +715,7 @@ export async function deleteBabyById(
       lastPushTimestamp: tok.lastPushTimestamp,
       babyName: target.name?.trim() || "Baby",
       babyColorIndex: Math.max(0, Math.min(7, target.colorIndex)),
-      showBabyName: babies.length >= 2,
+      showBabyName: true,
     }));
     const remainingSiblingId =
       babies.length === 2 ? babies.find((row) => row.id !== id)?.id : undefined;

@@ -165,7 +165,6 @@ async function collectLiveActivityTokenSnapshots(
   if (babies.length === 0) return [];
   const babyIds = babies.map((row) => row.id);
   const babyById = new Map(babies.map((row) => [row.id, row]));
-  const showBabyName = babies.length >= 2;
 
   const rows = memberId
     ? await tx
@@ -199,7 +198,7 @@ async function collectLiveActivityTokenSnapshots(
       lastPushTimestamp: row.lastPushTimestamp,
       babyName: b?.name?.trim() || "Baby",
       babyColorIndex: Math.max(0, Math.min(7, b?.colorIndex ?? 0)),
-      showBabyName,
+      showBabyName: true,
     };
   });
 }

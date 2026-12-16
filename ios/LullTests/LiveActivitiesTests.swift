@@ -135,7 +135,7 @@ import SwiftUI
         XCTAssertEqual(p.pills.map(\.title), ["Stirring", "Awake"])
         XCTAssertEqual(p.pills[1].tint, .sun, "the Awake button is sun")
         XCTAssertEqual(p.pills[1].request, LullActivityRequest(babyId: "b", action: .awake, eventId: "s1", rowId: "nap-2"))
-        XCTAssertEqual(p.accessibilityLabel, "Wake in 20 minutes, ideal wake at 2:30 pm")
+        XCTAssertEqual(p.accessibilityLabel, "Theo, Wake in 20 minutes, ideal wake at 2:30 pm")
         XCTAssertEqual(p.bodyURL.absoluteString, "lull://baby/b")
 
         // a night wake: Awake is Up for the day
@@ -195,6 +195,10 @@ import SwiftUI
         XCTAssertEqual(p.pills[0].request, LullActivityRequest(babyId: "b", action: .undo, token: "tok"))
         XCTAssertTrue(p.accessibilityLabel.contains("Feed saved. Undo available"))
 
+        // the name shows for a single-baby family too, even from an older payload that says showBabyName: false
+        XCTAssertEqual(nap.showBabyName, false)
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).babyName, "Theo")
+        XCTAssertTrue(LullActivityPresentation(babyId: "b", state: nap, calendar: cal).accessibilityLabel.contains("Theo"))
         // two babies: the name and its colour
         var two = nap; two.showBabyName = true; two.babyName = "  "
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: two, calendar: cal).babyName, "Baby")
@@ -813,6 +817,11 @@ import SwiftUI
     }
     func sleep(_ id: String, _ s: Date, _ e: Date? = nil) -> EventDTO { EventDTO(id: id, type: EventKind.sleep, start: s, end: e, updatedAt: s) }
     func ev(_ type: String, _ at: Date, _ p: [String: JSONValue] = [:]) -> EventDTO { EventDTO(type: type, start: at, end: at, payload: p, updatedAt: at) }
+
+    func testProjectionAlwaysShowsTheBabyName() throws {
+        let s = try XCTUnwrap(project([], [sleep("s1", t(13))], at: t(13, 20)))
+        XCTAssertTrue(s.showBabyName, "babyCount == 1 still shows the name")
+    }
 
     func testPutDownLeadEscalationAndEnd() throws {
         let nap = napRow(ideal: t(14), must: t(14, 15), should: t(15, 30))

@@ -75,7 +75,7 @@ enum LiveActivityProjection {
     static func project(_ i: Input) -> State? {
         let now = i.now
         let name = (i.babyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = State(babyName: name.isEmpty ? "Baby" : name, babyColorIndex: max(0, min(7, i.colorIndex)), showBabyName: i.babyCount >= 2,
+        let base = State(babyName: name.isEmpty ? "Baby" : name, babyColorIndex: max(0, min(7, i.colorIndex)), showBabyName: true,
                          phase: .nap)
         let rows = i.plan?.rows ?? []
         let live = i.events.filter { !$0.deleted && $0.start <= now }

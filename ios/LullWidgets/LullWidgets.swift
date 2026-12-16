@@ -95,10 +95,10 @@ extension LullActivityAttributes.ContentState {
     fileprivate static let napSoon = Self(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .putDownSoon, planRowId: "nap-3",
                                           windowStartAt: Date().timeIntervalSince1970 - 900, windowEndAt: Date().timeIntervalSince1970 + 2700,
                                           targetKind: .idealDown, targetTimeAt: Date().timeIntervalSince1970 + 2700)
-    fileprivate static let nap = Self(babyName: "Theo", babyColorIndex: 2, showBabyName: false, phase: .nap, openEventId: "e1", planRowId: "nap-2",
+    fileprivate static let nap = Self(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .nap, openEventId: "e1", planRowId: "nap-2",
                                       startedAt: Date().timeIntervalSince1970 - 2400, windowStartAt: Date().timeIntervalSince1970 - 2400,
                                       windowEndAt: Date().timeIntervalSince1970 + 3000, targetKind: .wakeBy, targetTimeAt: Date().timeIntervalSince1970 + 3000)
-    fileprivate static let feeding = Self(babyName: "Theo", babyColorIndex: 2, showBabyName: false, phase: .feedBreast, openEventId: "e2", feedSide: "left",
+    fileprivate static let feeding = Self(babyName: "Theo", babyColorIndex: 2, showBabyName: true, phase: .feedBreast, openEventId: "e2", feedSide: "left",
                                           startedAt: Date().timeIntervalSince1970 - 640)
 }
 
