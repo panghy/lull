@@ -126,6 +126,7 @@ struct RootView: View {
                 sheet = .predictedFeed(FeedPrefill(prediction: p, now: store.now, lastMilk: store.prefs.lastMilk, suggestedSide: store.suggestedSide))
             } else { sheet = .feed }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NotificationRouting.openLogSleep)) { _ in sheet = .logEntry(.sleep) }
         // closing a sheet that a decision button opened without confirming it drops that choice: the banner stays
         .sheet(item: $sheet, onDismiss: { store.cancelPendingDecision() }) { s in
             switch s {

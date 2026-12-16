@@ -266,8 +266,12 @@ final class AppEnvironment {
         session.reloadIfNeeded()
         guard session.token != nil, await store.openBaby(id: link.babyId) else { return }
         NotificationCenter.default.post(name: NotificationRouting.openHome, object: nil)
-        if case .feed(_, let row) = link {
-            NotificationCenter.default.post(name: NotificationRouting.openPredictedFeed, object: nil, userInfo: ["rowId": row])
+        switch link {
+        case .feed(_, let row):
+            NotificationCenter.default.post(name: NotificationRouting.openPredictedFeed, object: nil, userInfo: row.map { ["rowId": $0] })
+        case .sleep:
+            NotificationCenter.default.post(name: NotificationRouting.openLogSleep, object: nil)
+        case .baby: break
         }
     }
 
