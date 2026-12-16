@@ -157,12 +157,12 @@ import SwiftUI
         p = LullActivityPresentation(babyId: "b", state: over, calendar: cal)
         XCTAssertEqual(p.phaseLabel, "Bedtime overdue")
         XCTAssertEqual(p.clock, .countUp(from: t(19)), "how long it has been due, not a frozen 0:00")
-        XCTAssertEqual(p.pills.map(\.title), ["10 min", "Asleep"])
+        XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Asleep"])
         XCTAssertEqual(p.pills[0].request.point, "must_down_by")
 
         var bottle = base(.feedUpcoming); bottle.planRowId = "feed-2"; bottle.feedMethod = "bottle"; bottle.targetKind = "feed_at"; bottle.targetTimeAt = sec(t(15))
         p = LullActivityPresentation(babyId: "b", state: bottle, calendar: cal)
-        XCTAssertEqual(p.pills.map(\.title), ["10 min", "Log feed"], "no amount: the button opens the Feeding card")
+        XCTAssertEqual(p.pills.map(\.title), ["Push 10 min", "Log feed"], "no amount: the button opens the Feeding card")
         XCTAssertEqual(p.pills[1].link?.absoluteString, "lull://baby/b/feed/feed-2")
         bottle.feedAmountMl = 120
         p = LullActivityPresentation(babyId: "b", state: bottle, calendar: cal)
@@ -170,7 +170,7 @@ import SwiftUI
         XCTAssertEqual(p.pills[1].request.action, .logBottle)
         XCTAssertEqual(p.pills[1].request.amountMl, 120)
         bottle.feedMethod = "breast"
-        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: bottle, calendar: cal).pills.map(\.title), ["10 min", "Start feed"])
+        XCTAssertEqual(LullActivityPresentation(babyId: "b", state: bottle, calendar: cal).pills.map(\.title), ["Push 10 min", "Start feed"])
 
         var feeding = base(.feedBreast); feeding.openEventId = "f1"; feeding.feedSide = "right"; feeding.startedAt = sec(t(14))
         p = LullActivityPresentation(babyId: "b", state: feeding, calendar: cal)
