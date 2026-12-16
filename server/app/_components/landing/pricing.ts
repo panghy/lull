@@ -27,12 +27,11 @@ export const PRICING_TIERS: readonly PricingTierDefinition[] = [
     monthlyPrice: 0,
     annualPrice: 0,
     hasTrial: false,
-    blurb: "Free manual logging for every family, with no plan attached.",
+    blurb: "Manual logging, free forever.",
     items: [
-      "Log sleep, feeds, diapers and stirs",
-      "Full history and the Today timeline",
-      "Sync with up to 6 caregivers",
-      "Yours forever, no trial",
+      "Sleep, feeds, diapers & stirs",
+      "Full history & Today timeline",
+      "Sync up to 6 caregivers",
     ],
     ctaLabel: "Download free",
   },
@@ -43,12 +42,11 @@ export const PRICING_TIERS: readonly PricingTierDefinition[] = [
     monthlyPrice: 1.99,
     annualPrice: 19.99,
     hasTrial: true,
-    blurb: "For people who already pay for an OpenRouter key.",
+    blurb: "Bring your own OpenRouter key.",
     items: [
       "Everything in Free",
-      "AI planning and chat on your key",
-      "Pick the model and reasoning level",
-      "Your key, your usage costs",
+      "AI planning & chat on your key",
+      "Pick model & reasoning level",
     ],
     ctaLabel: "Try 7 days free",
   },
@@ -59,12 +57,11 @@ export const PRICING_TIERS: readonly PricingTierDefinition[] = [
     annualPrice: 119.99,
     hasTrial: true,
     recommended: true,
-    blurb: "Fast, reliable everyday planning and chat.",
+    blurb: "Fast everyday planning and chat.",
     items: [
       "Everything in Free",
-      "AI plans, chat and questions",
-      "Lull picks and upgrades the AI",
-      "No account or key to set up",
+      "Adaptive plans, chat & questions",
+      "Auto-upgraded AI, zero setup",
     ],
     ctaLabel: "Try 7 days free",
   },
@@ -74,12 +71,11 @@ export const PRICING_TIERS: readonly PricingTierDefinition[] = [
     monthlyPrice: 24.99,
     annualPrice: 239.99,
     hasTrial: false,
-    blurb: "Deeper reasoning for tough nights, transitions and chat.",
+    blurb: "Deeper reasoning for tough nights.",
     items: [
       "Everything in Standard",
-      "Deeper thinking on the morning plan",
-      "Deeper answers in chat",
-      "Best for regressions and big changes",
+      "Deeper morning plan & chat",
+      "Built for regressions & transitions",
     ],
     ctaLabel: "Go Pro",
   },
@@ -108,9 +104,9 @@ export function getPricingCards(period: BillingPeriod): ComputedPricingCard[] {
     const per = annual ? "a year" : "a month";
     const monthlyEquivalent = (tier.annualPrice / 12).toFixed(2);
     const baseNote = annual
-      ? `About $${monthlyEquivalent}/mo billed yearly (vs. $${tier.monthlyPrice.toFixed(2)}/mo) · Save ${savePercent}%.`
+      ? `About $${monthlyEquivalent}/mo yearly (vs. $${tier.monthlyPrice.toFixed(2)}/mo) · Save ${savePercent}%.`
       : `Or $${tier.annualPrice.toFixed(2)}/yr · Save ${savePercent}%.`;
-    const trialSuffix = tier.hasTrial ? " 7-day free trial." : " No free trial — upgrade anytime.";
+    const trialSuffix = tier.hasTrial ? " 7-day free trial." : " No free trial.";
 
     return {
       ...tier,

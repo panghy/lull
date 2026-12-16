@@ -29,7 +29,7 @@ export function PricingSection({
           justifyContent: "space-between",
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 720 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 640 }}>
           <h2
             style={{
               margin: 0,
@@ -40,11 +40,11 @@ export function PricingSection({
               color: "var(--night-text)",
             }}
           >
-            Free to log. Pay only for the planning.
+            Free to log. Pay only for planning.
           </h2>
-          <p style={{ margin: 0, fontWeight: 400, fontSize: 18, lineHeight: 1.55 }}>
-            Every plan is one family-wide subscription, billed by Apple. Lull chooses the AI behind
-            Standard and Pro and keeps upgrading it, so you never have to.
+          <p style={{ margin: 0, fontWeight: 400, fontSize: 18, lineHeight: 1.5, color: "var(--night-dim)" }}>
+            One Apple subscription covers your whole family. Lull automatically upgrades the AI
+            behind Standard and Pro.
           </p>
         </div>
 
@@ -162,9 +162,9 @@ export function PricingSection({
                   margin: 0,
                   fontWeight: 400,
                   fontSize: 15,
-                  lineHeight: 1.45,
+                  lineHeight: 1.4,
                   color: "var(--night-dim)",
-                  minHeight: 44,
+                  minHeight: 24,
                 }}
               >
                 {card.blurb}

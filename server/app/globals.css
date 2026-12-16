@@ -271,6 +271,66 @@ a:hover {
   cursor: pointer;
 }
 
+.lull-faq-item {
+  border-bottom: 1px solid var(--night-line);
+}
+
+.lull-faq-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 16px 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--night-text);
+  user-select: none;
+}
+
+.lull-faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lull-faq-summary:hover {
+  color: var(--accent-hover);
+}
+
+.lull-faq-summary::after {
+  content: "+";
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--night-card);
+  border: 1px solid var(--night-line-strong);
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.lull-faq-item[open] > .lull-faq-summary::after {
+  content: "−";
+  background: var(--night-card-hi);
+}
+
+.lull-faq-answer {
+  margin: 0;
+  padding: 0 36px 20px 0;
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--night-dim);
+  max-width: 42em;
+}
+
 @media (max-width: 1279px) {
   .lull-section {
     padding: 72px 24px;

@@ -61,7 +61,10 @@ describe("public lull.family pages & repo hygiene", () => {
 
     const html = render(HomePage);
     expect(html).toContain("Lull");
-    expect(html).toContain("Log the night in plain words. Lull keeps the plan.");
+    expect(html).toContain("iPhone &amp; iPad · iOS 26");
+    expect(html).toContain("Log in plain words.");
+    expect(html).toContain("Lull keeps the plan.");
+    expect(html).toContain("Free manual logging &amp; 6-caregiver sync forever · Optional AI");
 
     // All 6 SKU prices visible in initial SSR HTML (Annual default + inline monthly comparison).
     expect(html).toContain("$1.99");
@@ -90,11 +93,10 @@ describe("public lull.family pages & repo hygiene", () => {
 
     // Factual & compliance copy fixes.
     expect(html).toContain("4</p>");
-    expect(html).toContain("babies per family, twins included");
-    expect(html).not.toContain("8</p><p");
+    expect(html).toContain("babies per family");
     expect(html).not.toMatch(/>8<\/p>\s*<p[^>]*>babies per family/);
     expect(html).toContain("6</p>");
-    expect(html).toContain("caregivers on one subscription");
+    expect(html).toContain("caregivers total");
     expect(html).toContain("(BYOK)");
     expect(html).toContain("iOS 26");
     expect(html).toContain("Live Activities");
@@ -103,6 +105,13 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("encrypted OpenRouter key");
     expect(html).toContain("manual logging");
     expect(html).toContain("not medical advice");
+
+    // All 7 FAQ items use native collapsed <details>/<summary> accordions (100% SSR-indexed).
+    const detailsMatches = html.match(/<details[\s>]/g) ?? [];
+    const summaryMatches = html.match(/<summary[\s>]/g) ?? [];
+    expect(detailsMatches.length).toBe(7);
+    expect(summaryMatches.length).toBe(7);
+    expect(html).not.toMatch(/<details[^>]*\sopen(?:=|\s|>)/);
 
     // US English normalization.
     expect(html).toContain("color");
@@ -143,13 +152,14 @@ describe("public lull.family pages & repo hygiene", () => {
     const comingSoonCtaMatches =
       html.match(/href="#pricing"[^>]*>Coming soon on the App Store<\/a>/g) ?? [];
     expect(comingSoonCtaMatches.length).toBe(7);
-    expect(html).toContain("Coming soon on the App Store · iPhone &amp; iPad (iOS 26)");
-    expect(html).toContain("Coming soon on the App Store for iPhone and iPad (iOS 26).");
+    expect(html).toContain("Coming soon · iPhone &amp; iPad (iOS 26)");
+    expect(html).toContain("Coming soon for iPhone &amp; iPad (iOS 26)");
     expect(html).toContain(
-      "Not yet. Lull is coming soon to iPhone and iPad (iOS 26), and will be free to download from the App Store.",
+      "Not yet. Lull is coming soon to iPhone and iPad (iOS 26) on the App Store.",
     );
     expect(html).not.toContain("On the App Store");
     expect(html).not.toContain("Available on the App Store");
+    expect(html).not.toContain("free to download on iPhone");
 
     const meta = generateMetadata();
     expect(meta.itunes).toBeUndefined();

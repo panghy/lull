@@ -34,33 +34,33 @@ function getFaqItems(appStoreLive: boolean) {
   return [
     {
       q: "Which AI does Lull use?",
-      a: "On Standard and Pro, Lull chooses the models and keeps upgrading them as better ones arrive. Standard is tuned for fast everyday planning; Pro spends more thought on the morning plan and on your questions. On Your own key, you pick.",
+      a: "On Standard and Pro, Lull chooses and upgrades the models automatically. On Your own key, you pick.",
     },
     {
       q: "Does every caregiver need to pay?",
-      a: "No. One subscription covers the whole family, up to 6 caregivers. Anyone who joins with your invite is covered at once.",
+      a: "No. One subscription covers up to 6 caregivers in your family.",
     },
     {
-      q: "What happens to my data if I cancel?",
-      a: "Nothing is deleted. Manual logging, history, edits and family sync keep working for free. Only AI planning, chat answers and nudges pause, and they come back the moment you resubscribe.",
+      q: "What happens if I cancel?",
+      a: "Nothing is deleted. Manual logging, history, and family sync stay free forever.",
     },
     {
       q: "Can I use Apple Family Sharing?",
-      a: "No. Lull shares through its own QR invites instead, so one plan always stays with one family.",
+      a: "No. Lull shares through its own QR invites so one plan stays with one family.",
     },
     {
       q: "I already have an OpenRouter key. Do I need Standard?",
-      a: "No. Your own key (BYOK) costs $1.99 a month for the app, sync and reminders, and the AI usage is billed to your key.",
+      a: "No. Your own key (BYOK) is $1.99/mo for the app and sync; AI usage bills to your key.",
     },
     {
       q: "Is there an Android version?",
       a: appStoreLive
-        ? "Not yet. Lull is on iPhone and iPad (iOS 26), and is free to download from the App Store."
-        : "Not yet. Lull is coming soon to iPhone and iPad (iOS 26), and will be free to download from the App Store.",
+        ? "Not yet. Lull is free to download on iPhone and iPad (iOS 26) from the App Store."
+        : "Not yet. Lull is coming soon to iPhone and iPad (iOS 26) on the App Store.",
     },
     {
       q: "Does Lull follow a specific sleep-training method?",
-      a: "No. Lull adapts to your family's routine and never pushes rigid schedules or cry-it-out. Whether you contact nap, feed to sleep, or put your baby down awake, Lull plans around what actually works for your baby.",
+      a: "No. Lull never pushes cry-it-out or rigid schedules — it adapts to whatever works for your baby.",
     },
   ] as const;
 }
@@ -175,8 +175,8 @@ export default function HomePage() {
               }}
             >
               {appStoreLive
-                ? "On the App Store · iPhone & iPad (iOS 26)"
-                : "Coming soon on the App Store · iPhone & iPad (iOS 26)"}
+                ? "iPhone & iPad · iOS 26"
+                : "Coming soon · iPhone & iPad (iOS 26)"}
             </p>
             <h1
               style={{
@@ -184,26 +184,27 @@ export default function HomePage() {
                 fontFamily: "var(--font-display)",
                 fontWeight: 600,
                 fontSize: "clamp(40px, 5.2vw, 64px)",
-                lineHeight: 1.04,
+                lineHeight: 1.05,
                 color: "var(--night-text)",
                 letterSpacing: "-0.5px",
               }}
             >
-              Log the night in plain words. Lull keeps the plan.
+              Log in plain words.
+              <br />
+              Lull keeps the plan.
             </h1>
             <p
               style={{
                 margin: 0,
-                maxWidth: "34em",
+                maxWidth: "28em",
                 fontWeight: 400,
                 fontSize: 19,
-                lineHeight: 1.55,
-                color: "var(--night-text)",
+                lineHeight: 1.5,
+                color: "var(--night-dim)",
               }}
             >
-              Tap a button or just say what happened: a bottle at 11:45, a stir at 2:15. Lull logs
-              it, then quietly keeps the day&apos;s plan for your baby: the next nap, bedtime, the
-              dream feed and the morning wake, each with the reason why.
+              Tap or speak a feed, nap, or stir. Lull quietly adapts the rest of your baby&apos;s
+              day.
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
               <a
@@ -212,11 +213,11 @@ export default function HomePage() {
                 {...(heroCta.isExternal ? { rel: "noopener noreferrer" } : {})}
                 style={{
                   gap: 10,
-                  minHeight: 64,
+                  minHeight: 60,
                   padding: "0 28px",
                   borderRadius: 20,
                   fontWeight: 600,
-                  fontSize: appStoreLive ? 19 : 17,
+                  fontSize: appStoreLive ? 18 : 17,
                   lineHeight: 1.2,
                 }}
               >
@@ -241,7 +242,7 @@ export default function HomePage() {
                 className="lull-btn lull-btn-surface"
                 href="#how"
                 style={{
-                  minHeight: 64,
+                  minHeight: 60,
                   padding: "0 24px",
                   borderRadius: 20,
                   fontWeight: 600,
@@ -257,12 +258,11 @@ export default function HomePage() {
                 margin: 0,
                 fontWeight: 400,
                 fontSize: 15,
-                lineHeight: 1.5,
+                lineHeight: 1.45,
                 color: "var(--night-dim)",
               }}
             >
-              Free to download. Manual logging and 6-caregiver sync are free forever. Adaptive AI
-              plans include a 7-day free trial (or $1.99/mo with your own key).
+              Free manual logging &amp; 6-caregiver sync forever · Optional AI
             </p>
           </div>
 
@@ -281,7 +281,7 @@ export default function HomePage() {
           style={{ background: "var(--night-bg)", borderTop: "1px solid var(--night-line)" }}
         >
           <div className="lull-container" style={{ display: "flex", flexDirection: "column", gap: 56 }}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 16, maxWidth: 760 }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 680 }}>
               <h2
                 style={{
                   margin: 0,
@@ -292,13 +292,19 @@ export default function HomePage() {
                   color: "var(--night-text)",
                 }}
               >
-                Built for 3 AM, when you have one free hand.
+                Built for 3 AM, one-handed.
               </h2>
-              <p style={{ margin: 0, fontWeight: 400, fontSize: 18, lineHeight: 1.55 }}>
-                The screen takes its color from what your baby is doing. After bedtime it goes
-                near-black, dims its text and keeps the big buttons where your thumb already is.
-                Lock Screen Live Activities keep the live timer visible at a glance, and every tap
-                gives you a 10-second Undo.
+              <p
+                style={{
+                  margin: 0,
+                  fontWeight: 400,
+                  fontSize: 18,
+                  lineHeight: 1.5,
+                  color: "var(--night-dim)",
+                }}
+              >
+                The screen shifts color for sleep, keeps Lock Screen Live Activities at a glance,
+                and gives every tap a 10-second Undo.
               </p>
             </div>
 
@@ -396,10 +402,17 @@ export default function HomePage() {
                 >
                   Say it however it comes out
                 </h3>
-                <p style={{ margin: 0, fontWeight: 400, fontSize: 16, lineHeight: 1.55 }}>
-                  Type or dictate a line. Lull turns it into feeds, sleeps, diapers and stirs, shows
-                  a receipt for each, and lets you undo with one tap. Back-dating and edits work the
-                  same way.
+                <p
+                  style={{
+                    margin: 0,
+                    fontWeight: 400,
+                    fontSize: 16,
+                    lineHeight: 1.5,
+                    color: "var(--night-dim)",
+                  }}
+                >
+                  Type or dictate a line. Lull logs feeds, sleeps, diapers, and stirs with one-tap
+                  Undo.
                 </p>
               </article>
 
@@ -517,10 +530,16 @@ export default function HomePage() {
                 >
                   A plan that explains itself
                 </h3>
-                <p style={{ margin: 0, fontWeight: 400, fontSize: 16, lineHeight: 1.55 }}>
-                  Lull plans naps, bedtime, the dream feed and the morning around what actually
-                  happened today, and every card says why. When the night changes, the plan changes
-                  with it.
+                <p
+                  style={{
+                    margin: 0,
+                    fontWeight: 400,
+                    fontSize: 16,
+                    lineHeight: 1.5,
+                    color: "var(--night-dim)",
+                  }}
+                >
+                  Naps, feeds, and bedtime adapt to today — and every card says why.
                 </p>
               </article>
 
@@ -647,11 +666,19 @@ export default function HomePage() {
                     color: "var(--night-text)",
                   }}
                 >
-                  It asks, briefly, when it isn&apos;t sure
+                  It asks, briefly, when unsure
                 </h3>
-                <p style={{ margin: 0, fontWeight: 400, fontSize: 16, lineHeight: 1.55 }}>
-                  One question at a time, with one-tap answers, and it goes away on its own if you
-                  are busy. Your answers make tomorrow&apos;s plan fit your baby better.
+                <p
+                  style={{
+                    margin: 0,
+                    fontWeight: 400,
+                    fontSize: 16,
+                    lineHeight: 1.5,
+                    color: "var(--night-dim)",
+                  }}
+                >
+                  One-tap questions that vanish if you&apos;re busy, making tomorrow&apos;s plan
+                  fit better.
                 </p>
               </article>
             </div>
@@ -698,13 +725,13 @@ export default function HomePage() {
                   margin: 0,
                   fontWeight: 400,
                   fontSize: 18,
-                  lineHeight: 1.55,
-                  maxWidth: "34em",
+                  lineHeight: 1.5,
+                  color: "var(--night-dim)",
+                  maxWidth: "32em",
                 }}
               >
-                Invite a partner, a grandparent or the nanny with a QR code. Everyone logs into the
-                same day and sees the same plan, and nobody else pays. Your own entries carry no
-                name; theirs carry just theirs.
+                Invite partners, grandparents, or a nanny by QR code — everyone sees the same live
+                day and nobody else pays.
               </p>
 
               <div className="lull-stats-grid">
@@ -733,11 +760,11 @@ export default function HomePage() {
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.45,
+                      lineHeight: 1.4,
                       color: "var(--night-dim)",
                     }}
                   >
-                    caregivers on one subscription
+                    caregivers total
                   </p>
                 </div>
 
@@ -766,11 +793,11 @@ export default function HomePage() {
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.45,
+                      lineHeight: 1.4,
                       color: "var(--night-dim)",
                     }}
                   >
-                    babies per family, twins included
+                    babies per family
                   </p>
                 </div>
 
@@ -799,11 +826,11 @@ export default function HomePage() {
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.45,
+                      lineHeight: 1.4,
                       color: "var(--night-dim)",
                     }}
                   >
-                    person pays, through Apple
+                    person pays
                   </p>
                 </div>
               </div>
@@ -812,15 +839,14 @@ export default function HomePage() {
                 style={{
                   margin: 0,
                   fontWeight: 400,
-                  fontSize: 15,
-                  lineHeight: 1.55,
+                  fontSize: 14,
+                  lineHeight: 1.5,
                   color: "var(--night-dim)",
                   maxWidth: "38em",
                 }}
               >
-                If the person paying leaves the family, the rest keep AI planning for 7 more days
-                and can pick up the plan themselves. Lull shares through its own invites, so Apple
-                Family Sharing is not used.
+                7-day transition grace if the payer leaves · Shares by QR invite (Apple Family
+                Sharing not used).
               </p>
             </div>
           </div>
@@ -854,7 +880,7 @@ export default function HomePage() {
                     maxWidth: 300,
                   }}
                 >
-                  The same choice in the app, right after your baby&apos;s profile.
+                  Same choice in the app.
                 </p>
               </div>
 
@@ -863,13 +889,13 @@ export default function HomePage() {
                   flex: "999 1 460px",
                   display: "flex",
                   flexDirection: "column",
-                  gap: 16,
+                  gap: 14,
                   minWidth: 0,
                 }}
               >
                 <h3
                   style={{
-                    margin: "0 0 8px",
+                    margin: "0 0 6px",
                     fontFamily: "var(--font-display)",
                     fontWeight: 600,
                     fontSize: 32,
@@ -882,13 +908,13 @@ export default function HomePage() {
 
                 <div
                   style={{
-                    padding: 24,
+                    padding: 20,
                     borderRadius: 20,
                     background: "var(--night-card)",
                     border: "1px solid var(--night-line)",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 8,
+                    gap: 6,
                   }}
                 >
                   <h4
@@ -907,24 +933,23 @@ export default function HomePage() {
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.5,
+                      lineHeight: 1.45,
                       color: "var(--night-dim)",
                     }}
                   >
-                    In an unusually heavy month, Lull moves to its faster planner until your
-                    allowance refreshes. It never stops answering.
+                    Heavy months step down to our faster planner until your allowance refreshes.
                   </p>
                 </div>
 
                 <div
                   style={{
-                    padding: 24,
+                    padding: 20,
                     borderRadius: 20,
                     background: "var(--night-card)",
                     border: "1px solid var(--night-line)",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 8,
+                    gap: 6,
                   }}
                 >
                   <h4
@@ -943,24 +968,23 @@ export default function HomePage() {
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.5,
+                      lineHeight: 1.45,
                       color: "var(--night-dim)",
                     }}
                   >
-                    Planning keeps running for 16 days while Apple retries, and only the person
-                    paying sees a quiet note.
+                    Planning runs for 16 days while Apple retries, with a quiet payer-only note.
                   </p>
                 </div>
 
                 <div
                   style={{
-                    padding: 24,
+                    padding: 20,
                     borderRadius: 20,
                     background: "var(--night-card)",
                     border: "1px solid var(--night-line)",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 8,
+                    gap: 6,
                   }}
                 >
                   <h4
@@ -972,19 +996,18 @@ export default function HomePage() {
                       color: "var(--night-text)",
                     }}
                   >
-                    If you stop paying
+                    If you cancel
                   </h4>
                   <p
                     style={{
                       margin: 0,
                       fontWeight: 400,
                       fontSize: 15,
-                      lineHeight: 1.5,
+                      lineHeight: 1.45,
                       color: "var(--night-dim)",
                     }}
                   >
-                    AI planning pauses. Logging, history, edits and syncing with your family stay
-                    free, and nothing is deleted.
+                    AI pauses; manual logging, history, and family sync stay free forever.
                   </p>
                 </div>
               </div>
@@ -999,10 +1022,8 @@ export default function HomePage() {
                 color: "var(--night-dim)",
               }}
             >
-              Prices in US dollars. 7-day free trial for eligible new subscribers. Start, switch, or
-              cancel plans anytime inside the iOS app. Subscriptions renew automatically until
-              canceled in Apple Settings at least 24 hours before renewal. Upgrades take effect at
-              once; downgrades at renewal. Restore Purchases is in Settings.
+              USD. 7-day free trial for eligible new subscribers. Auto-renews until canceled in
+              Apple Settings 24 hours before renewal · Restore Purchases in Settings.
             </p>
           </div>
         </section>
@@ -1070,9 +1091,8 @@ export default function HomePage() {
                   </span>
                 </div>
                 <p style={{ margin: 0, fontWeight: 400, fontSize: 15, lineHeight: 1.5 }}>
-                  Lull helps you keep track and plan around sleep and feeding. It is not a medical
-                  device and does not give medical advice. If your baby seems unwell, call your
-                  pediatrician or local emergency number.
+                  Lull is a sleep and feeding planner, not medical advice. Call your pediatrician
+                  if your baby seems unwell.
                 </p>
               </div>
 
@@ -1098,9 +1118,8 @@ export default function HomePage() {
                   What Lull keeps
                 </span>
                 <p style={{ margin: 0, fontWeight: 400, fontSize: 15, lineHeight: 1.5 }}>
-                  Your Sign in with Apple ID, purchase history, baby logs and chat, push token, and
-                  (on BYOK) your encrypted OpenRouter key. Never sold, no ads, no cross-app tracking
-                  — all listed in the App Store privacy label.
+                  Apple ID, purchases, baby logs/chat, push token, and (on BYOK) your encrypted
+                  OpenRouter key. Never sold, no ads, no tracking.
                 </p>
               </div>
             </div>
@@ -1114,40 +1133,10 @@ export default function HomePage() {
               }}
             >
               {faqItems.map((item) => (
-                <div
-                  key={item.q}
-                  style={{
-                    padding: "22px 0",
-                    borderBottom: "1px solid var(--night-line)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
-                  <h3
-                    style={{
-                      margin: 0,
-                      fontWeight: 600,
-                      fontSize: 19,
-                      lineHeight: 1.35,
-                      color: "var(--night-text)",
-                    }}
-                  >
-                    {item.q}
-                  </h3>
-                  <p
-                    style={{
-                      margin: 0,
-                      fontWeight: 400,
-                      fontSize: 16,
-                      lineHeight: 1.55,
-                      color: "var(--night-dim)",
-                      maxWidth: "44em",
-                    }}
-                  >
-                    {item.a}
-                  </p>
-                </div>
+                <details key={item.q} className="lull-faq-item">
+                  <summary className="lull-faq-summary">{item.q}</summary>
+                  <p className="lull-faq-answer">{item.a}</p>
+                </details>
               ))}
             </div>
           </div>
@@ -1196,7 +1185,7 @@ export default function HomePage() {
                     color: "var(--night-dim)",
                   }}
                 >
-                  A calm baby log that keeps the plan.
+                  Calm baby sleep &amp; feeding log.
                 </p>
               </div>
             </div>
@@ -1250,11 +1239,11 @@ export default function HomePage() {
               color: "var(--night-dim)",
             }}
           >
-            Lull is not medical advice.{" "}
+            Lull is not medical advice ·{" "}
             {appStoreLive
-              ? "Available on the App Store for iPhone and iPad (iOS 26)."
-              : "Coming soon on the App Store for iPhone and iPad (iOS 26)."}{" "}
-            Screens show a sample night for a baby named Milo.
+              ? "iPhone & iPad (iOS 26)"
+              : "Coming soon for iPhone & iPad (iOS 26)"}{" "}
+            · Sample screens show Milo.
           </p>
         </div>
       </footer>
