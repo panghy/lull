@@ -191,7 +191,8 @@ struct DayRing: View {
             .accessibilityHidden(true)
     }
 
-    /// What the ring draws beyond its shapes: the elapsed shading (lavender 60%, 50% at night, 70% with Increase Contrast), the neon arcs'
+    /// What the ring draws beyond its shapes: the elapsed shading (lavender 22%, 18% at night, 35% with Increase Contrast:
+    /// faint, so the lavender nap tubes stand out from it), the neon arcs'
     /// glow (halved at night, none with Increase Contrast), a 2 pt tick at now with Increase Contrast, and never a now knob.
     struct Style: Equatable {
         var shadingOpacity: Double
@@ -200,7 +201,7 @@ struct DayRing: View {
         var drawsTick: Bool
         let drawsKnob = false
         init(model m: DayRingModel, increasedContrast: Bool) {
-            shadingOpacity = increasedContrast ? 0.7 : (m.isNight ? 0.5 : 0.6)
+            shadingOpacity = increasedContrast ? 0.35 : (m.isNight ? 0.18 : 0.22)
             glow = increasedContrast ? 0 : (m.isNight ? 0.5 : 1)
             drawsTick = increasedContrast
         }
