@@ -68,4 +68,14 @@ describe("GET /join/[token]", () => {
     expect(csp).toContain("base-uri 'none'");
     expect(csp).toContain("form-action 'none'");
   });
+
+  it("uses border-box 100svh mobile layout, >=44px CTA touch target, and midnight/lavender Lull theme", async () => {
+    const html = await call(SAMPLE_TOKEN).text();
+
+    expect(html).toContain("box-sizing: border-box");
+    expect(html).toContain("min-height: 100svh");
+    expect(html).toContain("background: #05060e");
+    expect(html).toContain("background: #b5abf7");
+    expect(html).toContain("min-height: 44px");
+  });
 });

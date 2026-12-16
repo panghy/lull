@@ -93,6 +93,7 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain('src="/screenshots/subscription.webp"');
     expect(html).toContain('src="/screenshots/plans.webp"');
     expect(html).toMatch(/src="\/screenshots\/home\.webp"[^>]*fetchPriority="high"|fetchpriority="high"[^>]*src="\/screenshots\/home\.webp"|src="\/screenshots\/home\.webp"[^>]*fetchpriority="high"/i);
+    expect(html).toMatch(/src="\/screenshots\/chat\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/chat\.webp"/);
     expect(html).toMatch(/src="\/screenshots\/subscription\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/subscription\.webp"/);
     expect(html).toMatch(/src="\/screenshots\/plans\.webp"[^>]*loading="lazy"|loading="lazy"[^>]*src="\/screenshots\/plans\.webp"/);
     expect(html).not.toContain("Sample screens show Milo");
@@ -421,6 +422,52 @@ describe("public lull.family pages & repo hygiene", () => {
     for (const file of ["home.webp", "chat.webp", "plans.webp", "subscription.webp"]) {
       assertValidWebp(path.join(publicDir, "screenshots", file));
     }
+  });
+
+  it("applies mobile web audit fixes: compact 1-row nav, >=44px touch targets, mobile pricing order, auto how-it-works height, and lazy chat.webp", () => {
+    delete process.env.NEXT_PUBLIC_APP_STORE_LIVE;
+    const homeHtml = render(HomePage);
+    const css = fs.readFileSync(path.resolve(import.meta.dirname, "../app/globals.css"), "utf8");
+
+    // P0: mobile navbar hides redundant nav CTA and tightens the 4 anchor links onto one row.
+    expect(homeHtml).toContain('class="lull-nav-brand"');
+    expect(homeHtml).toContain('class="lull-nav-links"');
+    expect(homeHtml).toContain('class="lull-btn lull-btn-muted lull-nav-cta"');
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-nav-cta\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-nav-links\s*\{[^}]*font-size:\s*14px/);
+
+    // P1: >= 44px touch targets on brand, nav, and footer links across /, /privacy, /terms, /support.
+    expect(css).toMatch(/\.lull-nav-brand\s*\{[^}]*min-height:\s*44px/);
+    expect(css).toMatch(/\.lull-footer-link\s*\{[^}]*min-height:\s*44px/);
+    expect(homeHtml).toContain('class="lull-footer-link" href="/privacy"');
+    expect(homeHtml).toContain('class="lull-footer-link" href="/terms"');
+    expect(homeHtml).toContain('class="lull-footer-link" href="/support"');
+    expect(homeHtml).toContain('class="lull-footer-link" href="https://github.com/panghy/lull"');
+    expect(homeHtml).toContain('class="lull-footer-link" href="mailto:hello@lull.family"');
+
+    for (const SubPage of [PrivacyPage, TermsPage, SupportPage]) {
+      const subHtml = render(SubPage);
+      expect(subHtml).toMatch(/href="\/"[^>]*min-height:44px/);
+      expect(subHtml).toMatch(/href="\/privacy"[^>]*min-height:44px/);
+      expect(subHtml).toMatch(/href="\/terms"[^>]*min-height:44px/);
+      expect(subHtml).toMatch(/href="\/support"[^>]*min-height:44px/);
+      expect(subHtml).toMatch(/href="mailto:hello@lull\.family"[^>]*min-height:44px/);
+    }
+
+    // P1: mobile single-column pricing cards order Free -> Standard -> Pro -> BYOK while keeping Monthly default.
+    expect(homeHtml).toContain('class="lull-pricing-card lull-pricing-card-free"');
+    expect(homeHtml).toContain('class="lull-pricing-card lull-pricing-card-standard"');
+    expect(homeHtml).toContain('class="lull-pricing-card lull-pricing-card-pro"');
+    expect(homeHtml).toContain('class="lull-pricing-card lull-pricing-card-byok"');
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-pricing-card-free\s*\{\s*order:\s*1;/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-pricing-card-standard\s*\{\s*order:\s*2;/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-pricing-card-pro\s*\{\s*order:\s*3;/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-pricing-card-byok\s*\{\s*order:\s*4;/);
+
+    // P1: How-it-works decorative preview uses .lull-how-visual with min-height: auto on mobile.
+    expect(homeHtml).toContain('class="lull-how-visual"');
+    expect(css).toMatch(/\.lull-how-visual\s*\{[^}]*min-height:\s*236px/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.lull-how-visual\s*\{[^}]*min-height:\s*auto/);
   });
 
   it("maintains public repo hygiene in README.md and LICENSE", () => {

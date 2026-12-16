@@ -117,6 +117,23 @@ a:hover {
   gap: 16px 32px;
 }
 
+.lull-nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  color: var(--night-text);
+}
+
+.lull-nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  flex: 1 1 auto;
+  font-weight: 500;
+  font-size: 15px;
+}
+
 .lull-nav-link {
   color: var(--night-text);
   min-height: 44px;
@@ -128,6 +145,12 @@ a:hover {
   color: var(--accent-hover);
 }
 
+.lull-footer-link {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
 .lull-hero {
   position: relative;
   max-width: 1240px;
@@ -137,6 +160,14 @@ a:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 56px;
+}
+
+.lull-hero-copy {
+  flex: 1 1 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
 }
 
 .lull-hero-phones {
@@ -234,6 +265,13 @@ a:hover {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 24px;
+}
+
+.lull-how-visual {
+  display: flex;
+  flex-direction: column;
+  min-height: 236px;
+  justify-content: flex-end;
 }
 
 .lull-stats-grid {
@@ -336,17 +374,51 @@ a:hover {
 
 @media (max-width: 767px) {
   .lull-nav {
-    padding: 16px 18px;
-    gap: 12px 20px;
+    padding: 12px 18px 8px;
+    gap: 4px 16px;
+  }
+
+  .lull-nav-cta {
+    display: none;
+  }
+
+  .lull-nav-links {
+    flex-basis: 100%;
+    gap: 4px 14px;
+    font-size: 14px;
   }
 
   .lull-hero {
-    padding: 36px 18px 56px;
-    gap: 40px;
+    padding: 16px 18px 48px;
+    gap: 28px;
+  }
+
+  .lull-hero-copy {
+    gap: 16px;
   }
 
   .lull-section {
     padding: 56px 18px;
+  }
+
+  .lull-how-visual {
+    min-height: auto;
+  }
+
+  .lull-pricing-card-free {
+    order: 1;
+  }
+
+  .lull-pricing-card-standard {
+    order: 2;
+  }
+
+  .lull-pricing-card-pro {
+    order: 3;
+  }
+
+  .lull-pricing-card-byok {
+    order: 4;
   }
 
   .lull-footer {
