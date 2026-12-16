@@ -252,11 +252,11 @@ struct HorizonWaveView: View {
 
         // 3: six crests gliding from the horizon toward the viewer, spaced and tapered by perspective, born and dissolving softly
         let depths = W.depths(progress: θ / (2 * .pi))
-        for (i, s) in depths.enumerated() {
+        for s in depths {
             let env = W.envelope(s)
             guard env > 0.001 else { continue }
             let span = W.span(s: s, layout: l)
-            let crest = W.crest(band: i, s: s, from: span.lowerBound, to: span.upperBound, layout: l, phase: θ)
+            let crest = W.crest(s: s, from: span.lowerBound, to: span.upperBound, layout: l)
             ctx.stroke(crest, with: feathered(W.baseOpacity(s: s, night: isNight, increasedContrast: ic),
                                               from: CGPoint(x: span.lowerBound, y: 0), to: CGPoint(x: span.upperBound, y: 0)),
                        style: StrokeStyle(lineWidth: W.lineWidth(s: s, layout: l, increasedContrast: ic), lineCap: .round, lineJoin: .round))
@@ -383,14 +383,14 @@ struct HorizonWaveView: View {
             G.fill(Path(ellipseIn: CGRect(x: -22 * u, y: -22 * u, width: 44 * u, height: 44 * u)),
                    with: .radialGradient(SwiftUI.Gradient(colors: [hi.opacity(peak * 0.25), hi.opacity(0)]), center: .zero, startRadius: 0, endRadius: 22 * u))
         }
-        for (i, s) in W.depths(progress: θ / (2 * .pi)).enumerated() {
+        for s in W.depths(progress: θ / (2 * .pi)) {
             let alpha = peak * pow(1 - s, 0.7) * pow(max(0, sin(.pi * s)), 0.6)
             guard alpha > 0.002 else { continue }
-            let sway = (1.2 + 2.2 * s) * Double(u) * sin(θ + Double(i) * 1.15)
+            let sway = Double(W.sway(s: s, layout: l))
             let hw = (11.0 + 14.0 * (1.0 - abs(s - 0.35))) * Double(u)
             let x0 = x + CGFloat(sway - hw), x1 = x + CGFloat(sway + hw)
             let span = W.span(s: s, layout: l)
-            let crest = W.crest(band: i, s: s, from: x0, to: x1, layout: l, phase: θ, spanForPhase: span)
+            let crest = W.crest(s: s, from: x0, to: x1, layout: l, spanForPhase: span)
             ctx.stroke(crest, with: .linearGradient(SwiftUI.Gradient(stops: [.init(color: lo.opacity(0), location: 0), .init(color: lo.opacity(alpha * 0.7), location: 0.25),
                                                                              .init(color: hi.opacity(alpha), location: 0.5), .init(color: lo.opacity(alpha * 0.7), location: 0.75),
                                                                              .init(color: lo.opacity(0), location: 1)]),
@@ -431,12 +431,27 @@ enum HorizonPerspectiveWater {
         let k = CGFloat(s) * 14 * l.u
         return (l.horizonLeftX + 10 * l.u - k)...(l.horizonRightX - 10 * l.u + k)
     }
-    /// Short ripples near the horizon, broad calm swells in front; neighbouring crests move against each other.
-    static func waveOffset(f: Double, s: Double, band i: Int, phase θ: Double, layout l: DayRingLayout) -> CGFloat {
-        (0.45 + 1.15 * CGFloat(s)) * l.u * CGFloat(sin(2 * .pi * (3.2 - 1.2 * s) * f + (i % 2 == 0 ? 1 : -1) * 0.4 * θ + Double(i) * 1.1))
+    /// Band i's depth at a point of the loop (not wrapped: band i at the end of the loop is band i + 1 at its start).
+    static func depth(band i: Int, progress p: Double) -> Double { (Double(i) + p) / Double(bandCount) }
+    /// Band i's undulation at a point of the loop.
+    static func crestOffset(f: Double, band i: Int, progress p: Double, layout l: DayRingLayout) -> CGFloat {
+        waveOffset(f: f, s: depth(band: i, progress: p), layout: l)
+    }
+    /// How far the sun's or moon's light on band i sways sideways at a point of the loop.
+    static func shimmerSway(band i: Int, progress p: Double, layout l: DayRingLayout) -> CGFloat {
+        sway(s: depth(band: i, progress: p), layout: l)
+    }
+    /// Short ripples near the horizon, broad calm swells in front. A function of depth only, so a crest changes shape smoothly as it travels
+    /// and is the same crest on both sides of the loop's wrap.
+    static func waveOffset(f: Double, s: Double, layout l: DayRingLayout) -> CGFloat {
+        (0.45 + 1.15 * CGFloat(s)) * l.u * CGFloat(sin(2 * .pi * (3.2 - 1.2 * s) * f + 6.6 * s))
+    }
+    /// The light's sideways sway on a crest at depth s: also a function of depth only.
+    static func sway(s: Double, layout l: DayRingLayout) -> CGFloat {
+        (1.2 + 2.2 * CGFloat(s)) * l.u * CGFloat(sin(2 * .pi * 2.0 * s))
     }
     /// The crest between two x's (the undulation measured along its own span, so a part of it matches the whole).
-    static func crest(band i: Int, s: Double, from x0: CGFloat, to x1: CGFloat, layout l: DayRingLayout, phase θ: Double,
+    static func crest(s: Double, from x0: CGFloat, to x1: CGFloat, layout l: DayRingLayout,
                       spanForPhase: ClosedRange<CGFloat>? = nil) -> Path {
         let span = spanForPhase ?? (x0...x1)
         let base = y(s: s, layout: l), n = 40
@@ -444,7 +459,7 @@ enum HorizonPerspectiveWater {
         for k in 0...n {
             let x = x0 + (x1 - x0) * CGFloat(k) / CGFloat(n)
             let f = Double((x - span.lowerBound) / max(1, span.upperBound - span.lowerBound))
-            let pt = CGPoint(x: x, y: base + waveOffset(f: f, s: s, band: i, phase: θ, layout: l))
+            let pt = CGPoint(x: x, y: base + waveOffset(f: f, s: s, layout: l))
             if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
         }
         return p

@@ -288,6 +288,21 @@ import SwiftUI
         XCTAssertEqual(far.lowerBound, 6, accuracy: 1e-9); XCTAssertEqual(far.upperBound, 354, accuracy: 1e-9)
     }
 
+    /// Regression: when the 10 s loop wraps, band i (at the front of its slot) hands over to band i + 1 at the same depth; the crest's shape
+    /// and its light must be the same on both sides of the wrap, or every crest snaps once a loop.
+    func testTheWaterLoopsWithoutASnap() {
+        let l = DayRingLayout(boxWidth: 760)
+        let W = HorizonPerspectiveWater.self
+        for i in 0..<(W.bandCount - 1) {
+            XCTAssertEqual(W.depth(band: i, progress: 1), W.depth(band: i + 1, progress: 0), accuracy: 1e-12)
+            for f in stride(from: 0.0, through: 1.0, by: 0.125) {
+                XCTAssertEqual(W.crestOffset(f: f, band: i, progress: 1, layout: l), W.crestOffset(f: f, band: i + 1, progress: 0, layout: l),
+                               accuracy: 1e-6, "band \(i) at f \(f)")
+            }
+            XCTAssertEqual(W.shimmerSway(band: i, progress: 1, layout: l), W.shimmerSway(band: i + 1, progress: 0, layout: l), accuracy: 1e-6, "sway \(i)")
+        }
+    }
+
     // MARK: Endpoint dissolve
 
     func testTheNightSleepDissolvesBeforeTheMoonAndShowsMidArc() throws {
