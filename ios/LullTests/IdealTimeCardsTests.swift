@@ -117,6 +117,75 @@ import SwiftData
         XCTAssertNil(card([nap("bed", kind: PlanKind.bedtime)], open: sleep(at(14, 0)), now: at(16, 30)), "a bedtime sleep is not woken")
     }
 
+    // MARK: dream feed
+
+    /// The dream feed: 22:00 – 23:00, likely 22:30; due from 22:30, overdue from 22:45, on the ring until 01:00 (`feedEnd`: latest + 2 h).
+    func dreamRow() -> PlanRow {
+        var r = PlanRow(id: "df", kind: PlanKind.dreamFeed, earliest: at(22, 0), likely: at(22, 30), latest: at(23, 0))
+        r.method = "bottle"
+        return r
+    }
+    func bed() -> PlanRow {
+        PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: at(18, 45), likely: at(19, 0), latest: at(19, 20))
+    }
+    /// Asleep for the night since 19:05 (or awake from `wokeAt`, a night waking).
+    func nightEvents(wokeAt: Date? = nil) -> [EventDTO] { [sleep(at(19, 5), end: wokeAt, id: "n1")] }
+    func dreamCard(events extra: [EventDTO] = [], wokeAt: Date? = nil, now: Date, isNight: Bool = true, overdueWake: Bool = false,
+                   baby: BabyRef? = nil) -> DecisionDTO? {
+        let ev = nightEvents(wokeAt: wokeAt) + extra
+        let plan = PlanDTO(rows: [bed(), dreamRow()], createdAt: at(19, 0))
+        let home = HomeModel.make(events: ev, plan: plan, now: now, calendar: cal)
+        let feeds = FeedPrediction.list(plan: plan, events: ev, home: home, now: now)
+        return IdealTimeCards.card(rows: plan.rows, openSleep: home.openSleep, events: ev, now: now, baby: baby ?? theo,
+                                   feeds: feeds, isNight: isNight, overdueWake: overdueWake)
+    }
+
+    func testTheDreamFeedCardShowsFromItsLikelyTimeUntilTheEndOfItsOverdueWindow() throws {
+        XCTAssertNil(dreamCard(now: at(22, 29)), "before its time: the ring counts down")
+        let c = try XCTUnwrap(dreamCard(now: at(22, 30)), "Dream feed now")
+        XCTAssertEqual(c.id, "df:ideal_dream_feed")
+        XCTAssertEqual(c.text, "Time for Theo's dream feed")
+        XCTAssertEqual(c.actions.map(\.choice), ["feeding", "skip"])
+        XCTAssertEqual(c.actions.map(\.label), ["Feeding", "Skip"])
+        XCTAssertNil(c.deadline, "it goes with the window, not a deadline")
+        XCTAssertEqual(DecisionBanner.topic(c), .feed, "the bottle glyph")
+        XCTAssertEqual(dreamCard(now: at(23, 5))?.id, "df:ideal_dream_feed", "Dream feed overdue: the card stays")
+        XCTAssertEqual(dreamCard(now: at(24, 59))?.id, "df:ideal_dream_feed", "a minute before the end of its window")
+        XCTAssertNil(dreamCard(now: at(25, 0)), "past its window: gone with the ring's Dream feed overdue")
+        XCTAssertEqual(dreamCard(now: at(22, 30), baby: BabyRef(name: nil, pronoun: .she))?.text, "Time for her dream feed")
+    }
+
+    func testTheDreamFeedCardNeedsTheNightAndNoMustWake() {
+        XCTAssertNil(dreamCard(now: at(23, 5), isNight: false), "the day: never")
+        XCTAssertNil(dreamCard(now: at(23, 5), overdueWake: true), "never over Must wake")
+    }
+
+    func testTheDreamFeedCardStaysThroughANightWaking() {
+        XCTAssertEqual(dreamCard(wokeAt: at(22, 20), now: at(22, 35))?.id, "df:ideal_dream_feed", "awake in the night: still Feeding or Skip")
+    }
+
+    func testAFeedOrAnAnswerClosesTheDreamFeedCard() {
+        let bottle = EventDTO(id: "b", type: EventKind.bottle, start: at(22, 40), end: at(22, 40), payload: ["takenMl": 120])
+        XCTAssertNil(dreamCard(events: [bottle], now: at(22, 45)), "fed")
+        XCTAssertNil(dreamCard(events: [answer("skip", "df:dream_feed", at: at(22, 35))], now: at(22, 45)), "skipped")
+        XCTAssertNil(dreamCard(events: [answer("feeding", "df:dream_feed", at: at(22, 35))], now: at(22, 45)),
+                     "Feeding on another phone, before its feed arrives")
+        XCTAssertEqual(dreamCard(events: [answer("skip", "df:dream_feed", at: at(22, 35) - 86400)], now: at(22, 45))?.id, "df:ideal_dream_feed",
+                       "last night's skip is not this one")
+    }
+
+    func testTheDreamFeedCardsAnswersGoOnTheServersPrompt() {
+        XCTAssertTrue(IdealTimeCards.isLocal("df:ideal_dream_feed"))
+        for choice in ["feeding", "skip"] {
+            let c = IdealTimeCards.answerContext(cardID: "df:ideal_dream_feed", choice: choice, openSleepID: "N1")
+            XCTAssertEqual(c.promptId, "df:dream_feed"); XCTAssertNil(c.sleepId); XCTAssertEqual(c.category, NudgeCategory.dreamFeed)
+        }
+        let skip = IdealTimeCards.answerContext(cardID: "nap-3:ideal_down", choice: "skip", openSleepID: nil)
+        XCTAssertEqual(skip.promptId, "nap-3:must_down_by"); XCTAssertNil(skip.category)
+        let let_ = IdealTimeCards.answerContext(cardID: "nap-3:ideal_wake", choice: "let_sleep", openSleepID: "S1")
+        XCTAssertEqual(let_.promptId, "nap-3:should_wake_by"); XCTAssertEqual(let_.sleepId, "s1"); XCTAssertNil(let_.category)
+    }
+
     // MARK: the banner
 
     func testTheBannersShortWordsAndIcons() throws {
