@@ -167,4 +167,27 @@ class AscSigningHelpersTest < Minitest::Test
     assert_equal "DK", got[:key_id]
     assert_nil AscSigningHelpers.build_asc_api_key_params(env: {}, default_json_path: @missing_default)
   end
+
+  def test_partial_env_raises_even_with_valid_json
+    json = write_json("key_id" => "JK", "issuer_id" => "JI", "key" => PEM)
+    err = assert_raises(AscSigningHelpers::Error) do
+      AscSigningHelpers.resolve_credentials(env: { "ASC_KEY_ID" => "K", "ASC_API_KEY_JSON_PATH" => json }, default_json_path: @missing_default)
+    end
+    assert_includes err.message, "ASC_ISSUER_ID"
+    assert_includes err.message, "ASC_KEY_FILEPATH"
+    assert_raises(AscSigningHelpers::Error) do
+      AscSigningHelpers.resolve_credentials(env: { "ASC_KEY_FILEPATH" => "/x.p8" }, default_json_path: @missing_default)
+    end
+  end
+
+  def test_non_object_json_raises
+    ["[]", "null", "42"].each do |body|
+      path = File.join(@dir, "bad.json")
+      File.write(path, body)
+      err = assert_raises(AscSigningHelpers::Error) do
+        AscSigningHelpers.resolve_credentials(env: { "ASC_API_KEY_JSON_PATH" => path }, default_json_path: @missing_default)
+      end
+      assert_includes err.message, "must be a JSON object"
+    end
+  end
 end

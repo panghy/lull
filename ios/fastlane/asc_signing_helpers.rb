@@ -36,7 +36,13 @@ module AscSigningHelpers
     path = env["ASC_KEY_FILEPATH"].to_s.strip
     content = env["ASC_KEY_CONTENT"].to_s.strip
 
-    if !key_id.empty? && !issuer.empty? && !(path.empty? && content.empty?)
+    if [key_id, issuer, path, content].any? { |v| !v.empty? }
+      missing = []
+      missing << "ASC_KEY_ID" if key_id.empty?
+      missing << "ASC_ISSUER_ID" if issuer.empty?
+      missing << "ASC_KEY_FILEPATH or ASC_KEY_CONTENT" if path.empty? && content.empty?
+      raise Error, "Incomplete ASC_* environment credentials; missing: #{missing.join(', ')}" unless missing.empty?
+
       return { key_id: key_id, issuer_id: issuer, key_filepath: checked_file(path, env, "ASC_KEY_FILEPATH") } unless path.empty?
       return { key_id: key_id, issuer_id: issuer, key_content: pem_from(content) }
     end
@@ -57,6 +63,8 @@ module AscSigningHelpers
     rescue JSON::ParserError
       raise Error, "App Store Connect API key JSON is not valid JSON: #{json_path}"
     end
+    raise Error, "App Store Connect API key JSON must be a JSON object: #{json_path}" unless data.is_a?(Hash)
+
     key_id = data["key_id"].to_s.strip
     issuer = data["issuer_id"].to_s.strip
     fp = data["key_filepath"].to_s.strip

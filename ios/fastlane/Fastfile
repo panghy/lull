@@ -152,8 +152,8 @@ def build_release_ipa!(skip_tests: false, skip_verify: false)
         scheme: "Lull",
         configuration: "Release",
         export_method: "app-store",
+        # gym forwards xcargs to both archive and -exportArchive; passing export_xcargs too would duplicate the flags.
         xcargs: xcargs,
-        export_xcargs: xcargs,
         export_options: {
           signingStyle: "automatic",
           teamID: "6947A73B2N"
