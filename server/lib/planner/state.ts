@@ -27,8 +27,16 @@ export async function readState(db: Db | Tx, babyId: string): Promise<PlannerSta
   return row;
 }
 
+export interface ActiveTriggerInfo {
+  eventId: string;
+  mode: "created" | "updated";
+  preEventFingerprint?: string | null;
+}
+
 export interface ClaimResult {
   claimed: boolean;
+  /** The `turn_generation` observed at claim time (used for stale-write rejection at commit). */
+  claimedGeneration: number;
   /** The `pending_event_ids` cleared by this claim (`[]` when not claimed or `keepPending`). */
   clearedPendingIds: string[];
   /** The `pending_since` cleared by this claim (`null` when not claimed or `keepPending`). */
@@ -55,7 +63,11 @@ export async function claimCall(
   babyId: string,
   now: Date,
   force: boolean,
-  options: { keepPending?: boolean; resetRetry?: boolean } = {},
+  options: {
+    keepPending?: boolean;
+    resetRetry?: boolean;
+    activeTrigger?: ActiveTriggerInfo;
+  } = {},
 ): Promise<ClaimResult> {
   const leaseUntil = new Date(now.getTime() + LEASE_MS);
   const windowStart = new Date(now.getTime() - DEBOUNCE_MS);
@@ -73,6 +85,7 @@ export async function claimCall(
     if (!exists) {
       return {
         claimed: false,
+        claimedGeneration: 0,
         clearedPendingIds: [],
         clearedPendingSince: null,
         clearedPendingReason: null,
@@ -85,18 +98,37 @@ export async function claimCall(
         pendingSince: plannerState.pendingSince,
         pendingReason: plannerState.pendingReason,
         lastCallAt: plannerState.lastCallAt,
+        turnGeneration: plannerState.turnGeneration,
       })
       .from(plannerState)
       .where(eq(plannerState.babyId, babyId))
       .for("no key update");
+    const hasPriorPending =
+      !options.keepPending &&
+      ((before?.pendingEventIds.length ?? 0) > 0 ||
+        before?.pendingSince != null ||
+        before?.pendingReason != null);
+    const activeFields =
+      options.activeTrigger && !hasPriorPending
+        ? {
+            activeTriggerEventId: options.activeTrigger.eventId,
+            activeTriggerMode: options.activeTrigger.mode,
+            activePreEventFingerprint: options.activeTrigger.preEventFingerprint ?? null,
+          }
+        : {
+            activeTriggerEventId: null,
+            activeTriggerMode: null,
+            activePreEventFingerprint: null,
+          };
     const claimed = await tx
       .insert(plannerState)
-      .values({ babyId, lastCallAt: now, leaseUntil })
+      .values({ babyId, lastCallAt: now, leaseUntil, ...activeFields })
       .onConflictDoUpdate({
         target: plannerState.babyId,
         set: {
           lastCallAt: now,
           leaseUntil,
+          ...activeFields,
           ...(options.keepPending
             ? {}
             : { pendingSince: null, pendingEventIds: [], pendingReason: null, retryAfter: null }),
@@ -104,10 +136,14 @@ export async function claimCall(
         },
         setWhere: force ? free : and(free, outsideWindow),
       })
-      .returning({ babyId: plannerState.babyId });
+      .returning({
+        babyId: plannerState.babyId,
+        turnGeneration: plannerState.turnGeneration,
+      });
     if (claimed.length === 0) {
       return {
         claimed: false,
+        claimedGeneration: before?.turnGeneration ?? 0,
         clearedPendingIds: [],
         clearedPendingSince: null,
         clearedPendingReason: null,
@@ -116,6 +152,7 @@ export async function claimCall(
     }
     return {
       claimed: true,
+      claimedGeneration: claimed[0]!.turnGeneration,
       clearedPendingIds: options.keepPending ? [] : (before?.pendingEventIds ?? []),
       clearedPendingSince: options.keepPending ? null : (before?.pendingSince ?? null),
       clearedPendingReason: options.keepPending ? null : (before?.pendingReason ?? null),
@@ -125,7 +162,47 @@ export async function claimCall(
 }
 
 export async function releaseCall(db: Db | Tx, babyId: string): Promise<void> {
-  await db.update(plannerState).set({ leaseUntil: null }).where(eq(plannerState.babyId, babyId));
+  await db
+    .update(plannerState)
+    .set({
+      leaseUntil: null,
+      activeTriggerEventId: null,
+      activeTriggerMode: null,
+      activePreEventFingerprint: null,
+    })
+    .where(eq(plannerState.babyId, babyId));
+}
+
+/**
+ * Clears any stored undo checkpoint and increments `turn_generation` inside a committing
+ * transaction (profile edits, clock-driven `settleNight`, Dream Feed drop, non-model answer
+ * persistence) so a later Undo cannot tip-snap across a newer mutation.
+ */
+export async function invalidateUndoCheckpoint(
+  tx: Db | Tx,
+  babyId: string,
+  options: { upsert?: boolean } = {},
+): Promise<void> {
+  if (options.upsert) {
+    await tx
+      .insert(plannerState)
+      .values({ babyId, undoCheckpoint: null, turnGeneration: 1 })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          undoCheckpoint: null,
+          turnGeneration: sql`${plannerState.turnGeneration} + 1`,
+        },
+      });
+    return;
+  }
+  await tx
+    .update(plannerState)
+    .set({
+      undoCheckpoint: null,
+      turnGeneration: sql`${plannerState.turnGeneration} + 1`,
+    })
+    .where(eq(plannerState.babyId, babyId));
 }
 
 /**

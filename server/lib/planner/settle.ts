@@ -20,6 +20,7 @@ import {
   type NightState,
 } from "./night";
 import { insertPlan, latestPlanRow, toSavedPlan } from "./plans";
+import { invalidateUndoCheckpoint } from "./state";
 import { dayState } from "./summaries";
 import type { PlanRow } from "./types";
 
@@ -100,9 +101,10 @@ export async function settleNight(
     const [state] = await tx
       .select({ leaseUntil: plannerState.leaseUntil })
       .from(plannerState)
-      .where(eq(plannerState.babyId, inForce.babyId));
+      .where(eq(plannerState.babyId, inForce.babyId))
+      .for("no key update");
     if (state?.leaseUntil && state.leaseUntil.getTime() > now.getTime()) return "busy" as const;
-    return insertPlan(tx, {
+    const inserted = await insertPlan(tx, {
       babyId: inForce.babyId,
       rows: inForce.rows as PlanRow[],
       status: inForce.status,
@@ -116,6 +118,8 @@ export async function settleNight(
       logRev: inForce.logRev,
       createdAt: now,
     });
+    await invalidateUndoCheckpoint(tx, inForce.babyId, { upsert: true });
+    return inserted;
   });
   // Another plan was saved in between: it has decided the night for itself.
   if (!saved) return loadContext(db, familyId, now, inForce.babyId);
@@ -173,6 +177,7 @@ export async function dropDreamFeedFromPlan(
       // `latestPlan` order by `desc(plan.seq)`, so the new row still wins cleanly.
       createdAt: latest.createdAt,
     });
+    await invalidateUndoCheckpoint(tx, babyId, { upsert: true });
     return { inserted, previousPlanId: latest.id };
   });
   if (!saved) return false;

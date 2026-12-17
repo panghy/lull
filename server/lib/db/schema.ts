@@ -29,7 +29,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import type { PlanRow } from "../planner/types";
+import type { PlanRow, UndoCheckpoint } from "../planner/types";
 import type { Pronoun } from "../pronoun";
 
 export type MemberRole = "owner" | "caregiver";
@@ -500,6 +500,16 @@ export const plannerState = pgTable("planner_state", {
   /** Summary of the chat turns up to and including `summaryThroughSeq`. */
   summary: text("summary"),
   summaryThroughSeq: bigint("summary_through_seq", { mode: "number" }).notNull().default(0),
+  /** Monotonic per-baby generation incremented on every committed plan/chat mutation and Undo cancel/tip-snap. */
+  turnGeneration: bigint("turn_generation", { mode: "number" }).notNull().default(0),
+  /** Sole trigger event id of the currently leased single-event turn (null otherwise). */
+  activeTriggerEventId: uuid("active_trigger_event_id"),
+  /** Trigger mode ("created" | "updated") of the currently leased single-event turn (null otherwise). */
+  activeTriggerMode: text("active_trigger_mode").$type<"created" | "updated">(),
+  /** Canonical JSON fingerprint of (type, startAt, endAt, payload) before an "updated" write (null for "created"). */
+  activePreEventFingerprint: text("active_pre_event_fingerprint"),
+  /** Pre-turn snapshot for zero-token tip-snap Undo when the latest committed turn is a single eligible event. */
+  undoCheckpoint: jsonb("undo_checkpoint").$type<UndoCheckpoint | null>(),
 });
 
 /**

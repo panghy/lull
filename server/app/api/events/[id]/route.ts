@@ -1,11 +1,8 @@
-import { and, eq } from "drizzle-orm";
-
 import { resolveBaby } from "@/lib/account";
 import { authedRoute, type WidgetAction } from "@/lib/auth/session";
 import type { Db } from "@/lib/db/client";
-import { event } from "@/lib/db/schema";
 import { emitEventsWritten } from "@/lib/events/hooks";
-import { deleteEvent, patchEvent, reloadEvents } from "@/lib/events/store";
+import { deleteEventWithBefore, patchEventWithBefore, reloadEvents } from "@/lib/events/store";
 import { parseEventId, parseEventPatch, parseInstant } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
 import { planAfterEventChange } from "@/lib/planner";
@@ -36,12 +33,13 @@ async function answer(
     widgetAction?: WidgetAction;
   },
   babyId: string,
-  beforeRev: number | null,
+  before: EventRow,
   row: EventRow,
   change: "updated" | "deleted",
 ) {
+  const beforeRev = before.rev;
   // An edit or delete that changed nothing did not bump `rev`, and needs no new plan or push.
-  const changed = beforeRev === null || row.rev !== beforeRev;
+  const changed = row.rev !== beforeRev;
   // The nudges hear about the write first, so a decision cancels its prompts before the
   // re-plan saves a plan.
   if (changed) {
@@ -58,7 +56,7 @@ async function answer(
     babyId,
     session.deviceId,
     session.memberId,
-    changed ? [{ event: row, change }] : [],
+    changed ? [{ event: row, change, beforeEvent: before }] : [],
     { sourceDevice: session.deviceHeader, beforeRev, afterRev: row.rev },
   );
   // Merge only plannedRow from the post-plan reload so the response keeps this write's own rev
@@ -75,16 +73,6 @@ async function answer(
   });
 }
 
-/** The stored event's revision before the change, or null when there is no such event. */
-async function currentRev(db: Db, babyId: string, id: string): Promise<number | null> {
-  const [row] = await db
-    .select({ rev: event.rev })
-    .from(event)
-    .where(and(eq(event.id, id), eq(event.babyId, babyId)))
-    .limit(1);
-  return row?.rev ?? null;
-}
-
 /** Edits an event: any of type, startAt, endAt, payload. */
 export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
   const id = eventId(params);
@@ -94,15 +82,14 @@ export const PATCH = authedRoute<Params>(async (request, { db, session, now }, p
     babyHeader: session.babyHeader,
     write: true,
   });
-  const before = await currentRev(db, babyRow.id, id);
-  return answer(
+  const { event: updated, before } = await patchEventWithBefore(
     db,
-    session,
-    babyRow.id,
-    before,
-    await patchEvent(db, { ...session, babyId: babyRow.id }, id, patch.value, now),
-    "updated",
+    { ...session, babyId: babyRow.id },
+    id,
+    patch.value,
+    now,
   );
+  return answer(db, session, babyRow.id, before, updated, "updated");
 });
 
 /**
@@ -121,13 +108,12 @@ export const DELETE = authedRoute<Params>(async (request, { db, session, now }, 
     babyHeader: session.babyHeader,
     write: true,
   });
-  const before = await currentRev(db, babyRow.id, id);
-  return answer(
+  const { event: deleted, before } = await deleteEventWithBefore(
     db,
-    session,
-    babyRow.id,
-    before,
-    await deleteEvent(db, { ...session, babyId: babyRow.id }, id, clientTime, now),
-    "deleted",
+    { ...session, babyId: babyRow.id },
+    id,
+    clientTime,
+    now,
   );
+  return answer(db, session, babyRow.id, before, deleted, "deleted");
 });

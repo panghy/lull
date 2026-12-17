@@ -22,6 +22,7 @@ import {
   scheduleLiveActivitySync,
   type DeletedBabyTokenSnapshot,
 } from "./live-activities/sync";
+import { invalidateUndoCheckpoint } from "./planner/state";
 import { PRONOUNS } from "./pronoun";
 import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
@@ -609,6 +610,7 @@ export async function updateBabyById(
       .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
       .returning();
     if (!row) throw babyNotFound();
+    await invalidateUndoCheckpoint(tx, id);
     return { baby: row, previousDreamFeed: before.dreamFeed };
   });
   if (patch.name !== undefined || patch.dreamFeed !== undefined) {

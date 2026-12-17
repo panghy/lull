@@ -244,7 +244,7 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     expect(delPending.body.update.replanAt).toBeUndefined();
 
     // Case B: Undo while in-flight turn is still calling the model (aborted before saving) ->
-    // previous plan (logRev 1) stands and replanPending is false.
+    // previous plan stands with logRev advanced to delete rev and replanPending is false.
     ctx.setNow(utc("11:10"));
     const accidentalInFlight = event("sleep", at("11:10"), {});
     let inFlightDelBody: any;
@@ -259,7 +259,7 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     });
     await push(token, [accidentalInFlight]);
     expect(inFlightDelBody.event.rev).toBe(5);
-    expect(inFlightDelBody.update.plan.logRev).toBe(1);
+    expect(inFlightDelBody.update.plan.logRev).toBe(5);
     expect(inFlightDelBody.replanPending).toBe(false);
     expect(inFlightDelBody.update.replanAt).toBeUndefined();
 
@@ -280,16 +280,16 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
     });
     await push(token, [batchUndone, batchKept]);
     expect(batchDelBody.replanPending).toBe(true);
-    expect(batchDelBody.update.plan.logRev).toBe(1);
+    expect(batchDelBody.update.plan.logRev).toBe(5);
     ctx.openrouter.script(calls(plan(DAY("Planned surviving cue.")), reply("Planned.")));
     await ctx.advance(25_000);
     const afterBatchCancel = await request("GET", "/api/plan", { token });
     expect(afterBatchCancel.body.plan.logRev).toBeGreaterThanOrEqual(batchDelBody.event.rev);
     expect(afterBatchCancel.body.plan.rows[0].why).toBe("Planned surviving cue.");
 
-    // Case C: Late undo (#50 Race A: turn already committed a plan seeing the undone event
-    // right before DELETE arrived) -> replanPending is true, then follow-up re-plan runs with
-    // logRev >= delete.rev.
+    // Case C: Late undo (#50 Race A: non-checkpointable turn — e.g. called set_profile_fact —
+    // already committed a plan seeing the undone event right before DELETE arrived) ->
+    // replanPending is true, then follow-up re-plan runs with logRev >= delete.rev.
     ctx.setNow(utc("11:20"));
     const lateAccidental = event("sleep", at("11:20"), {});
     let lateDelBody: any;
@@ -301,7 +301,13 @@ describe("plan logRev, event rev on writes, and DELETE replanPending", () => {
       lateDelBody = del.body;
     });
     try {
-      ctx.openrouter.script(calls(plan(DAY("Saw lateAccidental.")), reply("Asleep.")));
+      ctx.openrouter.script(
+        calls(
+          tool("set_profile_fact", { key: "crib_note", value: "blackout" }),
+          plan(DAY("Saw lateAccidental.")),
+          reply("Asleep."),
+        ),
+      );
       await push(token, [lateAccidental]);
     } finally {
       unsub();
