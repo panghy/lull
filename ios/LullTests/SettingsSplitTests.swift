@@ -36,6 +36,15 @@ import XCTest
         XCTAssertLessThan(SettingsPart.splitLeadingInset, LayoutMode.railWidth)
     }
 
+    /// LUL-17: on the Duo (iPhone idiom) the two columns touched; each side of the hairline keeps its own explicit inset.
+    func testTheSplitsColumnsKeepAClearGutterAcrossTheHairline() {
+        XCTAssertGreaterThanOrEqual(SettingsPart.splitDividerGutter, 12, "each side of the hairline")
+        XCTAssertGreaterThanOrEqual(2 * SettingsPart.splitDividerGutter, 24, "card to card across the hairline")
+        XCTAssertEqual(SettingsPart.splitLeadingInset, 1)
+        XCTAssertEqual(SettingsPart.sidebarWidth, 340)
+        XCTAssertEqual(SettingsPart.splitScrollTopMargin, 12)
+    }
+
     func testTheSplitStartsOnBabies() {
         XCTAssertEqual(SettingsPart.initial, .babies)
     }

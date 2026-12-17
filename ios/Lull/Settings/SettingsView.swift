@@ -492,8 +492,10 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
             }
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+        .padding(.trailing, SettingsPart.splitDividerGutter)   // clear of the hairline, whatever margins the system keeps (LUL-17)
     }
 
     /// The split's sections list under its heading, on the detail heading's line.
@@ -503,6 +505,15 @@ struct SettingsView: View {
             sidebar
         }
         .frame(width: CGFloat(SettingsPart.sidebarWidth))
+    }
+
+    /// The detail's heading and form, clear of the hairline on their side too.
+    private func splitDetail(_ blocks: [SettingsPart.Block]) -> some View {
+        VStack(spacing: 0) {
+            SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
+            form(blocks).contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+        }
+        .padding(.leading, SettingsPart.splitDividerGutter)
     }
 
     /// The title and the Done button belong to the stack the list is in.
@@ -522,10 +533,7 @@ struct SettingsView: View {
                         Rectangle().fill(Theme.line).frame(width: 1)
                         // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
                         NavigationStack {
-                            titled(VStack(spacing: 0) {
-                                SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
-                                form(part.blocks).contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
-                            }.frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                            titled(splitDetail(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
                             // in the tab no empty bar pushes the heading down; a page pushed from here keeps its back bar
                             .toolbar(inTab ? .hidden : .automatic, for: .navigationBar)
                         }
