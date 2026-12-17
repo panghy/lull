@@ -1189,8 +1189,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     }
     if (!superseded) {
       if (
+        input.undoCandidate != null &&
         input.claimedGeneration !== undefined &&
-        currentGeneration !== input.claimedGeneration
+        currentGeneration !== input.claimedGeneration &&
+        lockedState?.activeTriggerEventId !== input.undoCandidate.triggerEventId
       ) {
         return {
           planRow: undefined,
@@ -1333,6 +1335,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       input.reason.kind === "event" &&
       input.reason.eventIds.length === 1 &&
       input.undoCandidate != null &&
+      input.claimedGeneration !== undefined &&
+      currentGeneration === input.claimedGeneration &&
       context.plan != null &&
       !superseded &&
       (planRow != null || latest?.id === context.plan.id) &&

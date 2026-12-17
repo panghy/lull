@@ -19,6 +19,7 @@ import {
   plannerState,
 } from "@/lib/db/schema";
 import { clearActiveEventTurnsForTests, onPlanSaved, replan } from "@/lib/planner";
+import { markPending } from "@/lib/planner/state";
 
 import { request, setupApi } from "../harness";
 import { setupNudges } from "../nudges-harness";
@@ -1022,5 +1023,178 @@ describe("zero-token tip-snap undo", () => {
 
     await ctx.advance(30_000);
     expect(ctx.openrouter.chats).toHaveLength(callsBeforePush + 1);
+  });
+
+  it("17. concurrent non-Undo mutations (PATCH /api/baby) do not drop leased chat, forcedReplan, or non-undone event turns (clears checkpoint only)", async () => {
+    // 17a: Concurrent PATCH /api/baby during a leased POST /api/chat (with log_event receipt).
+    {
+      const { token, babyId } = await seedInitialPlan("sub-17a");
+      ctx.setNow(utc("11:10"));
+      ctx.openrouter.script(
+        {
+          ...calls(
+            tool("log_event", {
+              type: "diaper",
+              startAt: at("11:09"),
+              payload: { kind: "wet" },
+            }),
+          ),
+          during: async () => {
+            const patchRes = await request("PATCH", "/api/baby", {
+              token,
+              body: { name: "Miles" },
+            });
+            expect(patchRes.status).toBe(200);
+          },
+        },
+        say("Logged the wet diaper for Miles!"),
+      );
+      const chatRes = await request("POST", "/api/chat", {
+        token,
+        body: { text: "He just had a wet diaper." },
+      });
+      expect(chatRes.status).toBe(200);
+      // Chat reply, receipt, and chat rows MUST be persisted (not dropped as cancelled).
+      expect(chatRes.body.messages.some((m: { kind: string }) => m.kind === "receipt")).toBe(true);
+      expect(
+        chatRes.body.messages.some(
+          (m: { kind: string; text: string }) =>
+            m.kind === "model" && m.text.includes("Logged the wet diaper"),
+        ),
+      ).toBe(true);
+      const storedChat = await ctx.db
+        .select()
+        .from(chatMessage)
+        .where(eq(chatMessage.babyId, babyId));
+      expect(storedChat.some((r) => r.kind === "parent")).toBe(true);
+      expect(storedChat.some((r) => r.kind === "receipt")).toBe(true);
+    }
+
+    // 17b: Concurrent PATCH /api/baby during a leased manual forcedReplan (POST /api/plan).
+    {
+      const { token, babyId } = await seedInitialPlan("sub-17b");
+      ctx.setNow(utc("11:10"));
+      ctx.openrouter.script({
+        ...calls(plan(P2_ROWS("Manual plan kept."), "Manual status kept."), reply("Fresh plan.")),
+        during: async () => {
+          const patchRes = await request("PATCH", "/api/baby", {
+            token,
+            body: { name: "Miles" },
+          });
+          expect(patchRes.status).toBe(200);
+        },
+      });
+      const manualRes = await request("POST", "/api/plan", {
+        token,
+        body: { reason: "manual" },
+      });
+      expect(manualRes.status).toBe(200);
+      expect(manualRes.body.statusLine).toBe("Manual status kept.");
+      const [latest] = await ctx.db
+        .select()
+        .from(planTable)
+        .where(eq(planTable.babyId, babyId))
+        .orderBy(desc(planTable.seq))
+        .limit(1);
+      expect(latest!.trigger).toBe("manual");
+    }
+
+    // 17c: Concurrent PATCH /api/baby during an in-flight single-event turn: event turn commits
+    // normally (not cancelled) AND clears undo_checkpoint so a later Undo falls back to replan.
+    {
+      const { token, babyId } = await seedInitialPlan("sub-17c");
+      ctx.setNow(utc("11:10"));
+      const cue = event("cue", at("11:10"), { kind: "yawning" });
+      ctx.openrouter.script({
+        ...calls(plan(P2_ROWS("Event plan committed."), "Event status committed."), reply("Done.")),
+        during: async () => {
+          const patchRes = await request("PATCH", "/api/baby", {
+            token,
+            body: { name: "Miles" },
+          });
+          expect(patchRes.status).toBe(200);
+        },
+      });
+      const pushRes = await push(token, [cue]);
+      expect(pushRes.status).toBe(200);
+      expect(pushRes.body.update.statusLine).toBe("Event status committed.");
+      const [state] = await ctx.db
+        .select()
+        .from(plannerState)
+        .where(eq(plannerState.babyId, babyId));
+      expect(state!.undoCheckpoint).toBeNull();
+      expect(state!.pendingSince).toBeNull();
+
+      // Deleting the event afterwards must run a normal LLM replan (no tip-snap across baby edit).
+      const callsBeforeDelete = ctx.openrouter.chats.length;
+      ctx.setNow(utc("11:12"));
+      ctx.openrouter.script(calls(plan(P1_ROWS("Replanned after baby edit."), "Replanned."), reply("Ok.")));
+      const delRes = await request("DELETE", `/api/events/${cue.id}`, { token });
+      expect(delRes.status).toBe(200);
+      expect(ctx.openrouter.chats).toHaveLength(callsBeforeDelete + 1);
+    }
+  });
+
+  it("18. preserves empty-IDs pendingSince on in-flight Undo cancel and rejects tip-snap when empty-IDs pendingSince exists", async () => {
+    // 18a: In-flight Undo cancel with an empty-IDs pendingSince mark (e.g., concurrent chat saved
+    // a profile fact without updating the plan -> markPending(db, babyId, [], at)).
+    {
+      const { token, babyId } = await seedInitialPlan("sub-18a");
+      ctx.setNow(utc("11:10"));
+      const accidental = event("sleep", at("11:10"), { location: "crib" });
+      const pendingAt = new Date(Date.parse(utc("11:10")) + 1_000);
+      let undoBody: any;
+
+      ctx.openrouter.script({
+        ...calls(plan(P2_ROWS("Should cancel."), "Should cancel."), reply("Cancelled.")),
+        during: async () => {
+          await markPending(ctx.db, babyId, [], pendingAt);
+          ctx.setNow(new Date(Date.parse(utc("11:10")) + 2_000).toISOString());
+          const del = await request("DELETE", `/api/events/${accidental.id}`, { token });
+          expect(del.status).toBe(200);
+          undoBody = del.body;
+        },
+      });
+      await push(token, [accidental]);
+
+      expect(undoBody.replanPending).toBe(true);
+      const [state] = await ctx.db
+        .select()
+        .from(plannerState)
+        .where(eq(plannerState.babyId, babyId));
+      expect(state!.pendingSince?.getTime()).toBe(pendingAt.getTime());
+      expect(state!.pendingEventIds).toEqual([]);
+
+      // Advancing past debounce runs the preserved empty-IDs pending replan.
+      const callsBeforeAdvance = ctx.openrouter.chats.length;
+      ctx.openrouter.script(calls(plan(P1_ROWS("Preserved pending ran."), "Preserved."), reply("Ok.")));
+      await ctx.advance(25_000);
+      expect(ctx.openrouter.chats).toHaveLength(callsBeforeAdvance + 1);
+      expect((await ctx.db.select().from(plannerState).where(eq(plannerState.babyId, babyId)))[0]!.statusLine).toBe(
+        "Preserved.",
+      );
+    }
+
+    // 18b: Committed tip-snap Predicate 3 rejects tip-snap when empty-IDs pendingSince is set.
+    {
+      const { token, babyId } = await seedInitialPlan("sub-18b");
+      ctx.setNow(utc("11:10"));
+      const accidental = event("cue", at("11:10"), { kind: "yawning" });
+      ctx.openrouter.script(calls(plan(P2_ROWS("After cue."), "After cue."), reply("Noted.")));
+      await push(token, [accidental]);
+
+      // Mark an empty-IDs pending replan (with no pendingReason and empty pendingEventIds).
+      await markPending(ctx.db, babyId, [], new Date(Date.parse(utc("11:10")) + 3_000));
+
+      const callsBeforeDelete = ctx.openrouter.chats.length;
+      ctx.setNow(utc("11:12")); // outside debounce so normal replan runs synchronously
+      ctx.openrouter.script(
+        calls(plan(P1_ROWS("Replanned with empty pending."), "Replanned."), reply("Done.")),
+      );
+      const del = await request("DELETE", `/api/events/${accidental.id}`, { token });
+      expect(del.status).toBe(200);
+      expect(ctx.openrouter.chats).toHaveLength(callsBeforeDelete + 1);
+      expect(del.body.update.statusLine).toBe("Replanned.");
+    }
   });
 });

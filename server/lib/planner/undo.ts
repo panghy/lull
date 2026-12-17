@@ -140,8 +140,9 @@ export async function attemptUndoTipSnapOrInFlightCancel(
     const leaseActive = state.leaseUntil != null && state.leaseUntil.getTime() > now.getTime();
     if (leaseActive && matchesActiveTrigger(state, change)) {
       const survivingPendingIds = state.pendingEventIds.filter((id) => id !== change.event.id);
+      const hasEmptyIdsPending = state.pendingSince !== null && state.pendingEventIds.length === 0;
       const hasSurvivingPending =
-        state.pendingReason !== null || survivingPendingIds.length > 0;
+        state.pendingReason !== null || survivingPendingIds.length > 0 || hasEmptyIdsPending;
 
       await tx
         .update(plannerState)
@@ -195,10 +196,12 @@ export async function attemptUndoTipSnapOrInFlightCancel(
       return clearCheckpointAndFallback();
     }
 
-    // Predicate 3: No other pending work.
+    // Predicate 3: No other pending work (including empty-IDs pending marks such as a
+    // concurrent chat turn that saved a profile fact without updating the plan).
     if (
       state.pendingReason !== null ||
-      state.pendingEventIds.some((id) => id !== cp.triggerEventId)
+      state.pendingEventIds.some((id) => id !== cp.triggerEventId) ||
+      (state.pendingSince !== null && state.pendingEventIds.length === 0)
     ) {
       return clearCheckpointAndFallback();
     }

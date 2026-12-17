@@ -371,7 +371,6 @@ async function forcedReplan(
       memberId: options.memberId ?? null,
       shiftBy: options.shiftBy ?? null,
       fallback: true,
-      claimedGeneration: claim.claimed ? claim.claimedGeneration : undefined,
       sourceDevice: options.sourceDevice,
       sourceDeviceId: deviceId,
     });
@@ -1171,7 +1170,7 @@ export async function planAfterEvents(
       return eventTurn(prepared, effective, memberId, {
         signal,
         cancelIfDeleted: liveTriggerIds,
-        claimedGeneration: claim.claimedGeneration,
+        claimedGeneration: undoCandidate ? claim.claimedGeneration : undefined,
         undoCandidate,
         sourceDevice,
         sourceDeviceId: deviceId,
@@ -1340,7 +1339,6 @@ export async function runPendingReplan(
           return eventTurn(prepared, changes, null, {
             signal,
             cancelIfDeleted: liveTriggerIds,
-            claimedGeneration: claim.claimedGeneration,
             budgetMs,
             ...(pendingReason ? { extraTriggerText: profileTriggerText(pendingReason) } : {}),
           });
@@ -1360,7 +1358,6 @@ export async function runPendingReplan(
       },
       memberId: null,
       fallback: true,
-      claimedGeneration: claim.claimedGeneration,
       budgetMs,
     });
   });
@@ -1674,7 +1671,7 @@ async function parentTurn(
   if (!ready.entitlement.isActive) throw needs.subscription();
   if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
-  const { claimed, claimedGeneration } = await claimCall(db, babyRow.id, now(), true, {
+  const { claimed } = await claimCall(db, babyRow.id, now(), true, {
     keepPending: true,
   });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
@@ -1690,7 +1687,6 @@ async function parentTurn(
       sourceDevice: input.sourceDevice,
       sourceDeviceId: deviceId,
       fallback: false,
-      claimedGeneration: claimed ? claimedGeneration : undefined,
       onStreamEvent: input.onStreamEvent,
     });
     return { turn, canPlan: blocker(prepared, "update_plan") === undefined };
