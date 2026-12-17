@@ -209,6 +209,48 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThan(boundary.frame.height, 44, "\"Midnight to midnight\" on one line (\(boundary.frame))")
     }
 
+    /// LUL-17: the sections list's cards and the detail's cards do not touch across the hairline (rail stand-in and the vertical-bar Duo).
+    @MainActor func testLandscapeSettingsSplitHasClearGutterBetweenColumns() throws { try assertSettingsGutter(extra: [:]) }
+    @MainActor func testLandscapeSettingsSplitHasClearGutterWithTheVerticalBar() throws {
+        try assertSettingsGutter(extra: ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"])
+    }
+    /// Screenshots of the Settings split for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
+    @MainActor func testSettingsSplitShots() throws {
+        let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(dir == nil, "LULL_SHOT_DIR not set")
+        let cases: [(String, String, [String: String])] = [("duo-rail-951x669", "951x669", [:]),
+            ("duo-bar-951x669", "951x669", ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"]), ("ipad11-1194x834", "1194x834", [:])]
+        for (name, window, extra) in cases {
+            let app = try launch(window, landscape: true, extra: extra)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 20))
+            let bar = app.buttons.matching(NSPredicate(format: "label == 'Settings' AND NOT (identifier BEGINSWITH 'shortcut.')")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+            (extra.isEmpty ? app.buttons["tab.settings"] : bar[0]).tap()
+            XCTAssertTrue(el(app, "settingsPart.babies").waitForExistence(timeout: 8)); sleep(2)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir!)/settings-\(name).png"))
+            app.terminate()
+        }
+    }
+    @MainActor func assertSettingsGutter(extra: [String: String]) throws {
+        do {
+            let app = try launch("951x669", landscape: true, extra: extra)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 20))
+            let bar = app.buttons.matching(NSPredicate(format: "label == 'Settings' AND NOT (identifier BEGINSWITH 'shortcut.')")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+            (extra.isEmpty ? app.buttons["tab.settings"] : bar[0]).tap()
+            let babies = el(app, "settingsPart.babies"), heading = el(app, "settingsHeading"), detail = el(app, "settingsDetailHeading")
+            let form = el(app, "settingsForm")
+            XCTAssertTrue(babies.waitForExistence(timeout: 8)); XCTAssertTrue(detail.waitForExistence(timeout: 5)); XCTAssertTrue(form.waitForExistence(timeout: 5))
+            sleep(1)
+            let card = form.cells.firstMatch
+            let rightEdge = card.exists ? card.frame.minX : detail.frame.minX
+            print("DUO gutter \(extra): sidebar row \(babies.frame) detail card/heading \(rightEdge)")
+            XCTAssertGreaterThanOrEqual(rightEdge - babies.frame.maxX, 20, "a clear gutter across the divider")
+            XCTAssertLessThanOrEqual(abs(heading.frame.minY - detail.frame.minY), 1, "headings on one line")
+            let boundary = el(app, "stats.boundary")
+            for _ in 0..<4 where !boundary.isHittable { form.swipeUp() }
+            XCTAssertLessThan(boundary.frame.height, 44, "\"Midnight to midnight\" on one line")
+        }
+    }
+
     /// Home and Stats beside the rail: the baby's chip is at exactly the same place on both, in landscape and in portrait.
     /// The chip on screen (a tab kept alive behind the one shown has its own, not hittable).
     @MainActor func shownChip(_ app: XCUIApplication) -> XCUIElement? {
