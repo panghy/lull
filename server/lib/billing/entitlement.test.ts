@@ -197,7 +197,7 @@ describe("entitlement resolution priority", () => {
 
     const payerStatus = await billingStatusJson(
       testDb.db,
-      { deviceId: "d1", memberId: members[0]!.id, familyId: fam.id, role: "owner" },
+      { deviceId: "d1", memberId: members[0]!.id, familyId: fam.id, role: "owner", platform: "iphone" },
       now,
     );
     expect(payerStatus.tier).toBe("standard");
@@ -209,7 +209,7 @@ describe("entitlement resolution priority", () => {
 
     const partnerStatus = await billingStatusJson(
       testDb.db,
-      { deviceId: "d2", memberId: members[1]!.id, familyId: fam.id, role: "caregiver" },
+      { deviceId: "d2", memberId: members[1]!.id, familyId: fam.id, role: "caregiver", platform: "iphone" },
       now,
     );
     expect(partnerStatus.tier).toBe("standard");

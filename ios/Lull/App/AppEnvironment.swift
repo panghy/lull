@@ -27,6 +27,8 @@ final class AppEnvironment {
     let billing: BillingManager
     /// The Lock Screen, Dynamic Island and Watch cards (one per baby), their tokens and their buttons.
     let liveActivities: LiveActivityManager
+    /// The paired Apple Watch: its one-time token handoff, quiet hints and sign-out (LUL-6).
+    let watchBridge: PhoneWatchBridge
     /// The calm App Store rating prompt (LUL-8).
     let ratingPrompt: RatingPromptCoordinator
     /// StoreKit's review prompt may be asked: never against the mock server or in a test run.
@@ -196,6 +198,15 @@ final class AppEnvironment {
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
         billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
+        // The mock server and the unit tests have no Watch: nothing talks to WatchConnectivity there.
+        let watchSession = session
+        watchBridge = PhoneWatchBridge(transport: (isMock || underTest) ? NullWatchTransport() : SystemWatchTransport(), api: api,
+                                       defaults: (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.watch.\(UUID().uuidString)") ?? .standard) : .standard,
+                                       appBuild: DeviceRegistrar.bundleBuild(), isSignedIn: { watchSession.token != nil },
+                                       hints: { [store] in
+                                           PhoneWatchBridge.Hints(activeBabyId: store.currentBabyID, lastMl: store.prefs.lastMl, lastMilk: store.prefs.lastMilk,
+                                                                  lastLocation: store.prefs.lastLocation)
+                                       })
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
         family.isPayer = { [billing] in billing.isPayer }
         family.payerName = { [billing] in billing.payerName }
@@ -264,6 +275,7 @@ final class AppEnvironment {
         }
         // Another baby on screen: the buttons and the backup alerts follow it.
         store.onBabyChanged = { [weak self] in
+            self?.watchBridge.publishHints()
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
@@ -274,12 +286,16 @@ final class AppEnvironment {
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
-        store.onSyncOK = { [weak self] in n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby() }
+        store.onSyncOK = { [weak self] in
+            n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby()
+            self?.watchBridge.publishHints()
+            Task { await self?.watchBridge.provisionIfNeeded() }
+        }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
         LegacyDefaults.removeNightMode()
-        if !underTest { liveActivities.start() }
+        if !underTest { liveActivities.start(); watchBridge.start() }
     }
 
     /// `lull://baby/<id>` (a tap on a Live Activity): that baby's Home, as an alert's tap does; `.../feed/<row>` also opens the Feeding
@@ -307,6 +323,7 @@ final class AppEnvironment {
         Telemetry.shared.track(.signInCompleted(source: joining ? .joinInvite : .signIn, isNewFamily: s.created == true))
         billing.startListening()
         await billing.refreshStatus()
+        await watchBridge.provisionIfNeeded()
     }
 
     func registerPush(token: Data) {
@@ -370,6 +387,7 @@ final class AppEnvironment {
     }
 
     private func afterSignOut() {
+        watchBridge.signedOut()
         billing.reset()
         family.reset()
         nudges.clear()

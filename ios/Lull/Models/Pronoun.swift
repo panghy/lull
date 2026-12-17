@@ -1,13 +1,5 @@
 import SwiftUI
 
-/// He, she or they. The server stores it on the baby (`baby.pronoun`, null until chosen); no pronoun reads as "they".
-enum Pronoun: String, CaseIterable, Identifiable, Codable {
-    case he, she, they
-    var id: String { rawValue }
-    init?(raw: String?) { guard let raw, let p = Pronoun(rawValue: raw) else { return nil }; self = p }
-    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-}
-
 /// The one helper for every string about the baby: subject, object and possessive forms, the verb that goes with them, and the
 /// baby's name where it reads better.
 struct BabyRef: Equatable {

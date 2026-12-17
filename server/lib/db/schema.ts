@@ -13,6 +13,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -128,6 +129,13 @@ export const device = pgTable(
       .notNull()
       .default(0),
     platform: text("platform").$type<DevicePlatform>().notNull().default("iphone"),
+    /**
+     * For a Watch device: the iPhone device that minted it. Deleting the iPhone row (sign-out)
+     * deletes its Watch row too, so the Watch token dies with the phone that paired it.
+     */
+    parentDeviceId: uuid("parent_device_id").references((): AnyPgColumn => device.id, {
+      onDelete: "cascade",
+    }),
     appBuild: text("app_build"),
     /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
     toolManifest: jsonb("tool_manifest").$type<string[]>().notNull().default([]),
@@ -139,6 +147,7 @@ export const device = pgTable(
     uniqueIndex("device_apns_token_key").on(t.apnsToken),
     uniqueIndex("device_live_activity_start_token_key").on(t.liveActivityStartToken),
     index("device_member_idx").on(t.memberId),
+    index("device_parent_idx").on(t.parentDeviceId),
   ],
 );
 

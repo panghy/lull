@@ -1,0 +1,48 @@
+import SwiftUI
+
+/// Screen 3: every baby of the family, with how each one is doing. Only with two babies or more.
+struct BabySwitcherSheet: View {
+    let store: WatchStore
+    let close: () -> Void
+
+    var body: some View {
+        List {
+            ForEach(store.babies, id: \.id) { baby in
+                Button {
+                    store.selectBaby(baby.id)
+                    close()
+                } label: {
+                    HStack(spacing: 8) {
+                        LullBabyDot(index: baby.colorIndex ?? 0, size: 10)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(baby.name ?? "Baby").font(LullActivityFont.ui(16, .semibold)).lineLimit(1)
+                            Text(summary(baby)).font(LullActivityFont.ui(12, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if baby.id == store.activeBabyId { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(LullPalette.mint) }
+                    }
+                    .privacySensitive()
+                }
+            }
+        }
+        .navigationTitle("Babies")
+    }
+
+    /// "Asleep 34m", "Nap in 20m", "Awake".
+    private func summary(_ baby: BabyDTO) -> String {
+        let now = store.clock()
+        return WatchBabySummary.text(store.nowState(for: baby.id, at: now), now: now)
+    }
+}
+
+nonisolated enum WatchBabySummary {
+    static func text(_ s: WatchNowState, now: Date) -> String {
+        switch (s.mode, s.clock) {
+        case (.asleep, .countUp(let from)): return "Asleep \(WatchFmt.duration(now.timeIntervalSince(from)))"
+        case (.nursing, .countUp(let from)): return "Feeding \(WatchFmt.duration(now.timeIntervalSince(from)))"
+        case (.awake, .countDown(let to)): return "\(s.phaseLabel.contains("soon") || s.phaseLabel.contains("now") ? "Nap" : "Nap") in \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.awake, .countUp(let from)) where s.isOverdue: return "Overdue \(WatchFmt.duration(now.timeIntervalSince(from)))"
+        default: return s.phaseLabel
+        }
+    }
+}

@@ -1,5 +1,12 @@
-import ActivityKit
 import Foundation
+#if canImport(ActivityKit)
+import ActivityKit
+#else
+/// watchOS has no ActivityKit: the Watch app reads the same content state (and the deep links below) through this stand-in.
+protocol ActivityAttributes: Codable, Hashable {
+    associatedtype ContentState: Codable, Hashable
+}
+#endif
 
 /// One Live Activity per baby. The attributes never change once the activity starts (ActivityKit forbids it), so they hold only the
 /// baby's id; everything that can change (the name, the colour, the phase) is in the content state.

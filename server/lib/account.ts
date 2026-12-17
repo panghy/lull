@@ -461,7 +461,6 @@ export async function updateDevice(
     const [row] = await tx
       .update(device)
       .set({
-        ...(fields.platform !== undefined && { platform: fields.platform }),
         ...(fields.appBuild !== undefined && { appBuild: fields.appBuild }),
         ...(fields.toolManifest !== undefined && { toolManifest: fields.toolManifest }),
         ...(fields.apnsToken !== undefined && { apnsToken: fields.apnsToken }),

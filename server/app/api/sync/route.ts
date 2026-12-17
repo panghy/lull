@@ -33,38 +33,45 @@ function wholeNumber(
  * Without `since` it returns everything from the start. Pass the returned `cursor` as `since`
  * next time; while `hasMore` is true, pull again at once.
  */
-export const GET = authedRoute(async (request, { db, session, now }) => {
-  const query = new URL(request.url).searchParams;
-  const since = wholeNumber(query.get("since"), "since", 0, Number.MAX_SAFE_INTEGER) ?? 0;
-  const limit = wholeNumber(query.get("limit"), "limit", 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
+export const GET = authedRoute(
+  async (request, { db, session, now }) => {
+    const query = new URL(request.url).searchParams;
+    const since = wholeNumber(query.get("since"), "since", 0, Number.MAX_SAFE_INTEGER) ?? 0;
+    const limit = wholeNumber(query.get("limit"), "limit", 1, MAX_LIMIT) ?? DEFAULT_LIMIT;
 
-  const [familyRow, babyRow, entitlement] = await Promise.all([
-    findFamily(db, session.familyId),
-    resolveBaby(db, session.familyId, { babyHeader: session.babyHeader }),
-    resolveEntitlement(db, session.familyId, now),
-  ]);
-  const page = await listChanges(db, babyRow.id, since, limit);
+    const [familyRow, babyRow, entitlement] = await Promise.all([
+      findFamily(db, session.familyId),
+      resolveBaby(db, session.familyId, { babyHeader: session.babyHeader }),
+      resolveEntitlement(db, session.familyId, now),
+    ]);
+    const page = await listChanges(db, babyRow.id, since, limit);
 
-  return json({
-    family: familyJson(familyRow, {
-      managed: isManagedTier(entitlement.tier) && !familyRow.preferByok,
-    }),
-    baby: babyJson(babyRow),
-    events: page.events.map(eventJson),
-    // Text, so the app treats it as opaque and no client loses digits.
-    cursor: String(page.cursor),
-    hasMore: page.hasMore,
-    // The plan belongs to the whole log, so it comes with the last page only.
-    ...(page.hasMore
-      ? {}
-      : {
-          update: await currentUpdate(
-            session.familyId,
-            babyRow.id,
-            session.deviceId,
-            session.deviceHeader,
-          ),
-        }),
-    serverTime: now.toISOString(),
-  });
-});
+    return json({
+      // A Watch gets an explicit allowlist, never the full family projection.
+      family:
+        session.platform === "watch"
+          ? { id: familyRow.id, timeZone: familyRow.timeZone }
+          : familyJson(familyRow, {
+              managed: isManagedTier(entitlement.tier) && !familyRow.preferByok,
+            }),
+      baby: babyJson(babyRow),
+      events: page.events.map(eventJson),
+      // Text, so the app treats it as opaque and no client loses digits.
+      cursor: String(page.cursor),
+      hasMore: page.hasMore,
+      // The plan belongs to the whole log, so it comes with the last page only.
+      ...(page.hasMore
+        ? {}
+        : {
+            update: await currentUpdate(
+              session.familyId,
+              babyRow.id,
+              session.deviceId,
+              session.deviceHeader,
+            ),
+          }),
+      serverTime: now.toISOString(),
+    });
+  },
+  { allowWatch: true },
+);

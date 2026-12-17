@@ -131,10 +131,25 @@ Only `identityToken` is required.
 
 ### Device
 
-`PATCH /api/device` takes any of `platform` (`iphone`, `watch`), `appBuild`, `toolManifest`,
-`apnsToken`, `apnsEnvironment` (`production`, `sandbox`) and `liveActivityStartToken`, and
-returns `{ "device": … }`. `null` clears a token. An APNs token belongs to one device: the
-device that registers it last keeps it.
+`PATCH /api/device` takes any of `appBuild`, `toolManifest`, `apnsToken`, `apnsEnvironment`
+(`production`, `sandbox`) and `liveActivityStartToken`, and returns `{ "device": … }`. `null`
+clears a token. An APNs token belongs to one device: the device that registers it last keeps it.
+`platform` is fixed when the device is minted: sending the device's own value is accepted (the
+shipped app does), any other answers `403 platform_immutable`.
+
+#### Apple Watch tokens
+
+`POST /api/device/watch` (iPhone only, `{ appBuild? }`, 10 an hour per device, then
+`429 rate_limited`) mints the device token of the caller's paired Apple Watch and returns
+`201 { token, device }`. The Watch row is a child of the iPhone row (`device.parent_device_id`,
+`ON DELETE CASCADE`): signing the iPhone out, deleting the account or leaving the family ends the
+Watch session too, an iPad's sign-out does not, and minting again replaces the earlier Watch
+token. `DELETE /api/device/watch` ends the Watch session alone (`204`).
+
+A Watch token is **fail-closed**: `authedRoute` answers `403 watch_scope_forbidden` unless the
+route says `{ allowWatch: true }`. Only these may be called with it: `GET /api/sync` (with
+`family` cut to `{ id, timeZone }`), `GET /api/babies`, `POST /api/events`,
+`PATCH /api/events/:id`, `DELETE /api/events/:id`, and `PATCH /api/device` with `appBuild` alone.
 
 ### Babies
 

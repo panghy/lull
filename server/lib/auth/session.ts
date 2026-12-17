@@ -3,9 +3,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, lt } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
-import { device, member, type MemberRole } from "../db/schema";
+import { device, member, type DevicePlatform, type MemberRole } from "../db/schema";
 import { getDeps } from "../deps";
-import { ownerRequired, route, unauthorized } from "../http";
+import { HttpError, ownerRequired, route, unauthorized } from "../http";
 
 /**
  * Device tokens are opaque: a prefix and 32 random bytes. The server stores only the
@@ -28,6 +28,8 @@ export interface Session {
   memberId: string;
   familyId: string;
   role: MemberRole;
+  /** "watch" for a token minted by an iPhone for its paired Apple Watch (least-privilege scope). */
+  platform: DevicePlatform;
   /** Value of `X-Lull-Device`, when present (registered device id or APNs push token). */
   deviceHeader?: string;
   /** Value of `X-Lull-Baby`, when present (target baby UUID). */
@@ -58,6 +60,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
       memberId: member.id,
       familyId: member.familyId,
       role: member.role,
+      platform: device.platform,
       lastSeenAt: device.lastSeenAt,
     })
     .from(device)
@@ -87,6 +90,7 @@ export async function authenticate(db: Db, request: Request, now: Date): Promise
     memberId: row.memberId,
     familyId: row.familyId,
     role: row.role,
+    platform: row.platform,
     ...(deviceHeader ? { deviceHeader } : {}),
     ...(babyHeader ? { babyHeader } : {}),
     ...(widgetAction ? { widgetAction } : {}),
@@ -111,15 +115,34 @@ export interface AuthedContext {
   now: Date;
 }
 
+export function watchScopeForbidden(): HttpError {
+  return new HttpError(
+    403,
+    "watch_scope_forbidden",
+    "This action must be performed on iPhone or iPad.",
+  );
+}
+
+export interface AuthedRouteOptions {
+  /**
+   * Whether a paired Apple Watch token may call this route. Fail-closed: the default is
+   * `false`, so every route a Watch should not reach (chat, settings, billing, account,
+   * invites, export, debug) refuses it unless it opts in here.
+   */
+  allowWatch?: boolean;
+}
+
 /** A route that needs a signed-in device. */
 export function authedRoute<P = Record<string, never>>(
   handler: (request: Request, context: AuthedContext, params: P) => Promise<Response>,
+  options: AuthedRouteOptions = {},
 ) {
   return route<P>(async (request, params) => {
     const deps = getDeps();
     const now = deps.now();
     const db = deps.db;
     const session = await authenticate(db, request, now);
+    if (session.platform === "watch" && options.allowWatch !== true) throw watchScopeForbidden();
     return handler(request, { db, session, now }, params);
   });
 }

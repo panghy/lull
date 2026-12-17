@@ -70,8 +70,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Device &amp; Push Identifiers:</strong> Apple Push Notification service (APNs)
-            device tokens, app build version, and supported feature manifest used to deliver family
-            sync and reminders you opt into.
+            device tokens, paired Apple Watch device identifiers, app build version, and supported
+            feature manifest used to deliver family sync and reminders you opt into.
           </li>
           <li>
             <strong>BYOK Credentials (BYOK Tier &amp; Optional on Standard or Pro):</strong> If
