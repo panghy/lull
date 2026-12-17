@@ -58,9 +58,11 @@ import XCTest
         XCTAssertEqual(BillingCopy.preferByokConsent,
                        "When enabled, AI calls use your OpenRouter account and follow your OpenRouter privacy settings instead of Lull's managed zero-data-retention routing.")
         XCTAssertEqual(BillingCopy.switchBackToIncludedAI, "Switch back to Lull's included AI")
-        XCTAssertEqual(BillingCopy.switchBackConfirmation,
-                       "Switch back to Lull's included AI? Your saved OpenRouter key will be permanently deleted from Lull's server.")
-        for text in [BillingCopy.preferByokConsent, BillingCopy.switchBackConfirmation, BillingCopy.optionalByokKeyNeeded] {
+        // native alert hierarchy: a question title, the consequence as the message, an explicit destructive button
+        XCTAssertEqual(BillingCopy.switchBackAlertTitle, "Switch back to Lull's included AI?")
+        XCTAssertEqual(BillingCopy.switchBackAlertMessage, "Your saved OpenRouter key will be permanently deleted from Lull's server.")
+        XCTAssertEqual(BillingCopy.deleteKeyAndSwitchBack, "Delete Key & Switch Back")
+        for text in [BillingCopy.preferByokConsent, BillingCopy.switchBackAlertTitle, BillingCopy.switchBackAlertMessage, BillingCopy.optionalByokKeyNeeded] {
             XCTAssertFalse(text.lowercased().contains("buy"))
             XCTAssertFalse(text.lowercased().contains("http"))
         }
@@ -87,6 +89,21 @@ import XCTest
         XCTAssertTrue(byok.showsByokKeyNeededPrompt)
         XCTAssertFalse(byok.showsSwitchBackToIncludedAI)
         XCTAssertNotEqual(byok.byokKeyNeededText, BillingCopy.optionalByokKeyNeeded)
+    }
+
+    func testModelKeySwitchBackShowsOnceOnTheListAndAlwaysInTheSplit() {
+        let needsKey = status(.standard, preferByok: true, byokKeyNeeded: true)
+        // iPhone list, no key: Subscription's prompt already offers it, so Model & key does not repeat it
+        XCTAssertFalse(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: needsKey, hasSavedKey: false, usesSplit: false))
+        // a saved key (credit or key errors): Model & key offers it
+        XCTAssertTrue(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: status(.standard, preferByok: true), hasSavedKey: true, usesSplit: false))
+        // iPad split shows one part at a time: always there
+        XCTAssertTrue(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: needsKey, hasSavedKey: false, usesSplit: true))
+        // never for caregivers, Lull's included AI, or pure BYOK
+        XCTAssertFalse(SettingsPart.showsModelKeySwitchBack(isOwner: false, billing: needsKey, hasSavedKey: true, usesSplit: true))
+        XCTAssertFalse(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: status(.pro), hasSavedKey: true, usesSplit: true))
+        XCTAssertFalse(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: status(.byok), hasSavedKey: true, usesSplit: true))
+        XCTAssertFalse(SettingsPart.showsModelKeySwitchBack(isOwner: true, billing: nil, hasSavedKey: true, usesSplit: true))
     }
 
     // MARK: BillingStatusDTO decoding
@@ -140,6 +157,7 @@ import XCTest
         XCTAssertTrue(ok)
         XCTAssertEqual(mock.lastPreferByok, true)
         XCTAssertEqual(s.settings?.preferByok, true)
+        XCTAssertNil(s.settings?.creditLeftUsd, "no key saved: no credit to show")
         let billing = try await mock.billingStatus()
         XCTAssertTrue(billing.preferByok)
         XCTAssertTrue(billing.byokKeyNeeded)
@@ -151,12 +169,14 @@ import XCTest
         _ = await s.setPreferByok(true)
         await s.setKey("sk-or-v1-test-0000000000000000000000000000abcd")
         XCTAssertEqual(s.settings?.hasOpenRouterKey, true)
+        XCTAssertNotNil(s.settings?.creditLeftUsd)
 
         let ok = await s.switchBackToIncludedAI()
         XCTAssertTrue(ok)
         XCTAssertEqual(mock.deleteKeyCalls, 1)
         XCTAssertEqual(s.settings?.preferByok, false)
         XCTAssertEqual(s.settings?.hasOpenRouterKey, false)
+        XCTAssertNil(s.settings?.creditLeftUsd, "the deleted key's credit is not shown")
         let billing = try await mock.billingStatus()
         XCTAssertFalse(billing.preferByok)
         XCTAssertFalse(billing.byokKeyNeeded)

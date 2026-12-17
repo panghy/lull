@@ -920,7 +920,8 @@ final class MockAPIClient: APIClient {
             return SettingsDTO(keyMasked: nil, hasOpenRouterKey: key != nil, creditLeftUsd: nil, model: nil, reasoning: nil,
                                todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil, preferByok: false)
         }
-        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
+        // no key, no credit to show (the real server leaves creditLeftUsd out)
+        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: key == nil ? nil : 4.37, model: model, reasoning: reasoning,
                            todayCostUsd: 0.083, toolSupport: !model.contains("no-tools"),
                            shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
                                        ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),

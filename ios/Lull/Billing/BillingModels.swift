@@ -278,7 +278,10 @@ enum BillingCopy {
     static let preferByokToggle = "Use my own OpenRouter key"
     static let preferByokConsent = "When enabled, AI calls use your OpenRouter account and follow your OpenRouter privacy settings instead of Lull's managed zero-data-retention routing."
     static let switchBackToIncludedAI = "Switch back to Lull's included AI"
-    static let switchBackConfirmation = "Switch back to Lull's included AI? Your saved OpenRouter key will be permanently deleted from Lull's server."
+    /// The confirmation before turning optional BYOK off with a key saved: a native title, message and destructive button.
+    static let switchBackAlertTitle = "Switch back to Lull's included AI?"
+    static let switchBackAlertMessage = "Your saved OpenRouter key will be permanently deleted from Lull's server."
+    static let deleteKeyAndSwitchBack = "Delete Key & Switch Back"
     static let optionalByokKeyNeeded = "AI planning is paused until you connect your OpenRouter key. You can also switch back to Lull's included AI."
     static func optionalByokCaregiverNote(ownerName: String?) -> String {
         "Ask \(ownerName ?? "the family's owner") to check the OpenRouter key or switch back to Lull's included AI."

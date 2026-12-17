@@ -404,9 +404,11 @@ struct SettingsView: View {
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                 LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
                 // LUL-7: when the owner's own key fails (no key, no credit, refused), included AI is one tap away (owner only).
-                if model.canChange && billing.status?.isManaged == true && billing.status?.preferByok == true {
+                let hasSavedKey = model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil
+                if SettingsPart.showsModelKeySwitchBack(isOwner: model.canChange, billing: billing.status, hasSavedKey: hasSavedKey,
+                                                        usesSplit: SettingsPart.usesSplit(mode, contentWidth: contentWidth)) {
                     Button(BillingCopy.switchBackToIncludedAI) {
-                        if model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil { confirmSwitchBack = true }
+                        if hasSavedKey { confirmSwitchBack = true }
                         else { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
                     }
                     .foregroundStyle(Theme.lavender).disabled(model.byokBusy)
@@ -629,11 +631,13 @@ struct SettingsView: View {
                 Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await leaveFamily() } } }
                     .accessibilityIdentifier("makeOwnerThenLeave")
             }
-            .alert(BillingCopy.switchBackConfirmation, isPresented: $confirmSwitchBack) {
-                Button(BillingCopy.switchBackToIncludedAI, role: .destructive) {
+            .alert(BillingCopy.switchBackAlertTitle, isPresented: $confirmSwitchBack) {
+                Button(BillingCopy.deleteKeyAndSwitchBack, role: .destructive) {
                     Task { if await model.switchBackToIncludedAI() { await afterByokChange() } }
                 }.accessibilityIdentifier("modelKey.confirmSwitchBack")
                 Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(BillingCopy.switchBackAlertMessage)
             }
             .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")

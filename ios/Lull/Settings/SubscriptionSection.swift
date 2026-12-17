@@ -184,7 +184,7 @@ struct SubscriptionSection: View {
             }
 
             if p.showsByokKeyNeededPrompt {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(p.byokKeyNeededText)
                         .font(Theme.ui(13)).foregroundStyle(Theme.sand)
                     Button("Connect OpenRouter", action: onConnectKey)
@@ -193,8 +193,9 @@ struct SubscriptionSection: View {
                         .accessibilityIdentifier("subscription.byokConnect")
                     if p.showsSwitchBackToIncludedAI {
                         // no key is saved here, so nothing to confirm: one tap back to included AI
+                        // the secondary escape hatch: calmer than Connect OpenRouter
                         Button(BillingCopy.switchBackToIncludedAI, action: onSwitchBack)
-                            .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                            .font(Theme.ui(14, weight: .medium)).foregroundStyle(Theme.textDim)
                             .buttonStyle(.borderless)
                             .disabled(byokBusy)
                             .accessibilityIdentifier("subscription.switchBackToIncludedAI")
@@ -266,7 +267,7 @@ struct SubscriptionSection: View {
                     )) {
                         Text(BillingCopy.preferByokToggle).foregroundStyle(Theme.text)
                     }
-                    .tint(Theme.lavender)
+                    .tint(Theme.accent)
                     .disabled(byokBusy)
                     .accessibilityIdentifier("subscription.preferByokToggle")
                     Text(BillingCopy.preferByokConsent)
@@ -286,10 +287,12 @@ struct SubscriptionSection: View {
         }
         .settingsCard()
         .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
-        .alert(BillingCopy.switchBackConfirmation, isPresented: $confirmSwitchBack) {
-            Button(BillingCopy.switchBackToIncludedAI, role: .destructive, action: onSwitchBack)
+        .alert(BillingCopy.switchBackAlertTitle, isPresented: $confirmSwitchBack) {
+            Button(BillingCopy.deleteKeyAndSwitchBack, role: .destructive, action: onSwitchBack)
                 .accessibilityIdentifier("subscription.confirmSwitchBack")
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(BillingCopy.switchBackAlertMessage)
         }
     }
 }
