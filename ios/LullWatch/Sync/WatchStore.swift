@@ -174,6 +174,11 @@ final class WatchStore {
 
     /// `lull://baby/<id>`: that baby's Now; an unknown id falls back to the first baby.
     func open(_ url: URL) {
+        // the complication's tap (`lull://watch/now`): Now, on the baby already chosen
+        if url.scheme?.lowercased() == LullDeepLink.scheme, url.host?.lowercased() == "watch" {
+            page = .now
+            return
+        }
         guard let link = LullDeepLink(url: url) else { return }
         if snapshot.babies.contains(where: { $0.id == link.babyId }) { snapshot.activeBabyId = link.babyId }
         else if let first = snapshot.babies.first { snapshot.activeBabyId = first.id }

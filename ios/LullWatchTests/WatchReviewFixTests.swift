@@ -60,4 +60,30 @@ final class WatchReviewFixTests: XCTestCase {
         XCTAssertEqual(WatchBabySummary.text(state(PlanKind.bedtime), now: now), "Bedtime in 20m")
         XCTAssertEqual(WatchBabySummary.text(state(PlanKind.nap), now: now), "Nap in 20m")
     }
+
+    // MARK: Live Activity and complication taps open the Watch app
+
+    func testWatchAppOptsInToLaunchForTheLiveActivity() {
+        let types = Bundle.main.infoDictionary?["WKSupportsLiveActivityLaunchAttributeTypes"] as? [String]
+        XCTAssertEqual(types, ["LullActivityAttributes"], "without it watchOS shows Open on iPhone")
+        let url = Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]]
+        XCTAssertTrue((url?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } ?? []).contains("lull"))
+    }
+
+    @MainActor func testLiveActivityLinkSelectsTheBabyAndShowsNow() {
+        let store = Fixture.store(snapshot: Fixture.snapshot(babies: [Fixture.baby(Fixture.baby1, "Arden"), Fixture.baby(Fixture.baby2, "Mia", color: 1)]))
+        store.page = .history
+        store.open(URL(string: "lull://baby/\(Fixture.baby2)")!)
+        XCTAssertEqual(store.activeBabyId, Fixture.baby2)
+        XCTAssertEqual(store.page, .now)
+    }
+
+    @MainActor func testComplicationTapShowsNowAndKeepsTheBaby() {
+        let store = Fixture.store(snapshot: Fixture.snapshot(babies: [Fixture.baby(Fixture.baby1, "Arden"), Fixture.baby(Fixture.baby2, "Mia", color: 1)]))
+        store.selectBaby(Fixture.baby2)
+        store.page = .history
+        store.open(URL(string: "lull://watch/now")!)
+        XCTAssertEqual(store.page, .now)
+        XCTAssertEqual(store.activeBabyId, Fixture.baby2)
+    }
 }

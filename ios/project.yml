@@ -179,6 +179,8 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: baby.lull.app
         UIAppFonts: [Fraunces.ttf, Inter.ttf]
+        # a tap on the iPhone's Live Activity mirrored in the Smart Stack launches this app (not "Open on iPhone"): the attribute types it may launch for
+        WKSupportsLiveActivityLaunchAttributeTypes: [LullActivityAttributes]
         # lull://baby/<id>: a tap on the mirrored Smart Stack Live Activity opens that baby's Now
         CFBundleURLTypes:
           - CFBundleURLName: baby.lull.app.watchkitapp
