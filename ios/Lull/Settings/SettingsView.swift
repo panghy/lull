@@ -451,6 +451,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("about.terms")
                 Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("about.support")
+                Link("Rate Lull on the App Store", destination: BillingCopy.writeReviewURL).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("about.rateLull")
                 if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
                         .accessibilityIdentifier("about.founderDebug")

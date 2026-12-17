@@ -320,7 +320,7 @@ extension AppStore {
         if endedFeed { finishFeed(at: start) }
         let e = log(EventKind.sleep, start: start, end: end, payload: ["location": .string(location)])
         if endedFeed { lastSaved = SavedLine(text: LogText.feedEnded(Fmt.clock(start, calendar: calendar), ref), eventIDs: [], at: now) }
-        if end == nil { sleepStateChanged() }
+        if end == nil { sleepStateChanged(); ratingPrompt?.logged(.bedtimePutDown) }
         return e
     }
 
@@ -335,6 +335,7 @@ extension AppStore {
         let e = log(EventKind.stir, start: at, payload: p)
         saved("Stirring saved", [e.id])
         sleepStateChanged()
+        ratingPrompt?.cancel()   // not a calm moment
         return e
     }
 
@@ -366,6 +367,7 @@ extension AppStore {
         // Undo takes the day start back; the sleep stays ended, as after Awake
         saved("Up for the day saved", [e.id])
         sleepStateChanged()
+        ratingPrompt?.logged(.calmMorningWake)
         return e
     }
 
@@ -390,6 +392,7 @@ extension AppStore {
             let at = max(c.start, s.start.addingTimeInterval(60))
             endOpen(s, at: at)
             completeDecision("waking_now", at: at)
+            if RatingPromptGate.isOvernight(start: s.start, end: at, calendar: calendar) { ratingPrompt?.logged(.calmMorningWake) }
             return event(id: id)
         }
     }
@@ -406,6 +409,7 @@ extension AppStore {
     func undoLastSaved() {
         guard let s = lastSaved else { return }
         lastSaved = nil
+        ratingPrompt?.undone()
         if let r = s.reopen, var e = event(id: r.eventID) {
             e.end = nil
             e.payload["activeSeconds"] = nil; e.payload["sideSeconds"] = nil

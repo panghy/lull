@@ -84,6 +84,7 @@ import SwiftData
              ["source": "chat", "tier": "pro", "billing_period": "monthly", "reason": "failed"]),
             (.firstEventLogged(type: .feedBottle, source: .widget), "first_event_logged", ["event_type": "feed_bottle", "source": "widget"]),
             (.qrInviteShared(method: .qrDisplayed), "qr_invite_shared", ["method": "qr_displayed"]),
+            (.ratingPromptShown, "rating_prompt_shown", [:]),
         ]
         let t = makeTelemetry()
         for (event, name, properties) in cases {
@@ -99,6 +100,22 @@ import SwiftData
                 if let b = v as? Bool { XCTAssertEqual(p[k] as? Bool, b, "\(name).\(k)") } else { XCTAssertEqual(p[k] as? String, v as? String, "\(name).\(k)") }
             }
         }
+    }
+
+    /// LUL-8: `rating_prompt_shown` carries no properties at all (`server/lib/telemetry.ts`: `event("rating_prompt_shown", {})`).
+    func testRatingPromptShownHasAnEmptyPropertiesObject() throws {
+        let t = makeTelemetry()
+        XCTAssertEqual(TelemetryEvent.ratingPromptShown.name, "rating_prompt_shown")
+        XCTAssertEqual(TelemetryEvent.ratingPromptShown.properties, [:])
+        let o = try json(t.payload(for: .ratingPromptShown))
+        XCTAssertEqual(o["event"] as? String, "rating_prompt_shown")
+        let p = try XCTUnwrap(o["properties"] as? [String: Any], "properties is an object, not null")
+        XCTAssertTrue(p.isEmpty)
+    }
+
+    /// LUL-8: Settings → About → "Rate Lull on the App Store" opens the write-review page.
+    func testWriteReviewURL() {
+        XCTAssertEqual(BillingCopy.writeReviewURL.absoluteString, "https://apps.apple.com/app/id6844405353?action=write-review")
     }
 
     func testVersionsThatDoNotMatchTheServerPatternAreLeftOut() throws {

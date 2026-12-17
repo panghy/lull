@@ -157,6 +157,12 @@ struct HomeView: View {
                 Task { await store.refresh(showPlanning: true) }
             }
         }
+        // a card or sheet opened from Home: not the calm moment the rating prompt waits for (LUL-8)
+        .onChange(of: homePresentationOpen) { _, open in if open { store.ratingPrompt?.cancel() } }
+    }
+
+    private var homePresentationOpen: Bool {
+        stirCard != nil || statusFull != nil || nightCard != nil || ringSheet != nil || timelineSheet != nil || showPlanPicker
     }
 
     /// `inPopover`: shown in a popover on the iPad (a ring card then has its own width and height).
