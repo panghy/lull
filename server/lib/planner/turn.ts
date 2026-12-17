@@ -10,6 +10,8 @@
  * Whatever happened is saved in one transaction at the end, so the conversation never holds
  * half a turn.
  */
+import { randomUUID } from "node:crypto";
+
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { findBabyById } from "../account";
@@ -34,10 +36,12 @@ import { defaultChatSuggestion, extractChatSuggestion } from "../chat/suggestion
 import type { Db, Tx } from "../db/client";
 import {
   baby,
+  chatMessage,
   device,
   event,
   family,
   member,
+  plannerState,
   type BillingMode,
   type ReasoningLevel,
 } from "../db/schema";
@@ -122,7 +126,14 @@ import { babyNamingPrompt, SYSTEM_PROMPT } from "./prompt";
 import { saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
-import type { PlanRow, PlanStatus, ReplanReason, SavedPlan } from "./types";
+import type {
+  DecisionRecord,
+  PlanRow,
+  PlanStatus,
+  ReplanReason,
+  SavedPlan,
+  UndoCheckpoint,
+} from "./types";
 
 /** The model may take this many steps in one turn (spec 5.3). */
 export const MAX_STEPS = 8;
@@ -269,6 +280,19 @@ export async function prepare(
   };
 }
 
+/** Metadata captured before a single-event turn so `save(tx)` can persist `undo_checkpoint`. */
+export interface UndoCheckpointCandidate {
+  triggerEventId: string;
+  triggerMode: "created" | "updated";
+  preEventFingerprint?: string;
+  /** Pre-turn `event.plannedRow` for an `"updated"` sleep event. */
+  prePlannedRow?: PlanRow | null;
+  /** Open decision captured BEFORE `DECISION_CLEARING_TYPES` cleared it (undefined if not cleared). */
+  preDecisionCleared?: DecisionRecord | null;
+  /** `planner_state.lastCallAt` strictly before `claimCall` overwrote it. */
+  preLastCallAt: Date | null;
+}
+
 export interface TurnInput {
   purpose: TurnPurpose;
   reason: ReplanReason;
@@ -292,6 +316,10 @@ export interface TurnInput {
    * result is discarded (no plan, status, decision, question, or chat rows are saved).
    */
   cancelIfDeleted?: string[];
+  /** `planner_state.turn_generation` observed at `claimCall`; mismatch at commit rejects as stale. */
+  claimedGeneration?: number;
+  /** Pre-turn snapshot candidate when this is an eligible single-event turn. */
+  undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
   onStreamEvent?: (event: ChatStreamEvent) => void;
   /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
@@ -1143,16 +1171,29 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         cancelled: true,
       };
     }
+    // Lock `planner_state` right after `baby` (canonical lock order: family -> baby -> planner_state)
+    // so Undo cancel/tip-snap and `save(tx)` serialize with zero gap window.
+    const [lockedState] = await tx
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId))
+      .for("no key update");
+    const currentGeneration = lockedState?.turnGeneration ?? 0;
     let superseded = false;
     const latest =
-      planRows || (plannerAccountedForLog && context.plan)
+      planRows || ((plannerAccountedForLog || input.undoCandidate) && context.plan)
         ? await latestPlanRow(tx, babyId)
         : undefined;
     if (planRows) {
       superseded = (latest?.id ?? null) !== (context.plan?.id ?? null);
     }
-    if (checkDeleted && !superseded) {
-      if (input.signal?.aborted) {
+    if (!superseded) {
+      if (
+        input.undoCandidate != null &&
+        input.claimedGeneration !== undefined &&
+        currentGeneration !== input.claimedGeneration &&
+        lockedState?.activeTriggerEventId !== input.undoCandidate.triggerEventId
+      ) {
         return {
           planRow: undefined,
           set: undefined,
@@ -1161,27 +1202,53 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           cancelled: true,
         };
       }
-      const deleted = await tx
-        .select({ id: event.id })
-        .from(event)
-        .where(and(inArray(event.id, input.cancelIfDeleted!), isNotNull(event.deletedAt)))
-        .limit(1);
-      if (deleted.length > 0) {
-        return {
-          planRow: undefined,
-          set: undefined,
-          rows: [],
-          superseded: false,
-          cancelled: true,
-        };
+      if (checkDeleted) {
+        if (input.signal?.aborted) {
+          return {
+            planRow: undefined,
+            set: undefined,
+            rows: [],
+            superseded: false,
+            cancelled: true,
+          };
+        }
+        const deleted = await tx
+          .select({ id: event.id })
+          .from(event)
+          .where(and(inArray(event.id, input.cancelIfDeleted!), isNotNull(event.deletedAt)))
+          .limit(1);
+        if (deleted.length > 0) {
+          return {
+            planRow: undefined,
+            set: undefined,
+            rows: [],
+            superseded: false,
+            cancelled: true,
+          };
+        }
       }
     }
+    // Capture pre-mutation tip values while holding the `baby` + `planner_state` lock.
+    const [lastChat] = await tx
+      .select({ seq: chatMessage.seq })
+      .from(chatMessage)
+      .where(eq(chatMessage.babyId, babyId))
+      .orderBy(desc(chatMessage.seq))
+      .limit(1);
+    const preChatSeq = lastChat?.seq ?? 0;
+    const preStatusLine = lockedState?.statusLine ?? null;
+    const preDecision =
+      input.undoCandidate?.preDecisionCleared !== undefined
+        ? input.undoCandidate.preDecisionCleared
+        : ((lockedState?.decision ?? null) as DecisionRecord | null);
+
     // Snapshot bumps are server-side enrichments for sync, never app writes: keep
     // plan.logRev = planLogRev so a concurrent write committed during the model call is never
     // overclaimed via a post-model family.rev bump.
-    if (planRows && !superseded) {
-      await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce);
-    }
+    const modifiedSleepIds =
+      planRows && !superseded
+        ? await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce)
+        : new Set<string>();
     const planRow =
       planRows && !superseded
         ? await insertPlan(tx, {
@@ -1261,6 +1328,97 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       });
     }
     const rows = await insertChatRows(tx, babyId, toAdd, now);
+    const postChatSeq = rows.length > 0 ? Math.max(...rows.map((r) => r.seq)) : preChatSeq;
+
+    const canCheckpoint =
+      input.purpose === "plan" &&
+      input.reason.kind === "event" &&
+      input.reason.eventIds.length === 1 &&
+      input.undoCandidate != null &&
+      input.claimedGeneration !== undefined &&
+      currentGeneration === input.claimedGeneration &&
+      context.plan != null &&
+      !superseded &&
+      (planRow != null || latest?.id === context.plan.id) &&
+      draft.factsSaved.length === 0 &&
+      draft.events.size === 0 &&
+      !set;
+
+    let nextCheckpoint: UndoCheckpoint | null = null;
+    if (canCheckpoint) {
+      const candidate = input.undoCandidate!;
+      const priorPlan = context.plan!;
+      const [latestEventRow] = await tx
+        .select({ rev: event.rev })
+        .from(event)
+        .where(eq(event.babyId, babyId))
+        .orderBy(desc(event.rev))
+        .limit(1);
+      const [triggerEventRow] = await tx
+        .select({ rev: event.rev })
+        .from(event)
+        .where(and(eq(event.id, candidate.triggerEventId), eq(event.babyId, babyId)))
+        .limit(1);
+      nextCheckpoint = {
+        turnId: randomUUID(),
+        triggerEventId: candidate.triggerEventId,
+        triggerMode: candidate.triggerMode,
+        ...(candidate.preEventFingerprint !== undefined
+          ? { preEventFingerprint: candidate.preEventFingerprint }
+          : {}),
+        ...(candidate.triggerMode === "updated" && modifiedSleepIds.has(candidate.triggerEventId)
+          ? { prePlannedRow: candidate.prePlannedRow ?? null }
+          : {}),
+        prePlan: {
+          id: priorPlan.id,
+          rows: priorPlan.rows as PlanRow[],
+          status: priorPlan.status,
+          note: priorPlan.note,
+          model: priorPlan.model,
+          reasoning: priorPlan.reasoning,
+          dayStart: priorPlan.dayStart ? priorPlan.dayStart.toISOString() : null,
+          night: priorPlan.night ?? null,
+          nightRuledOut: priorPlan.nightRuledOut ?? [],
+          logRev: priorPlan.logRev,
+        },
+        preStatusLine,
+        preDecision,
+        preLastCallAt: candidate.preLastCallAt ? candidate.preLastCallAt.toISOString() : null,
+        postPlanId: planRow?.id ?? null,
+        preChatSeq,
+        postChatSeq,
+        postEventRev: latestEventRow?.rev ?? 0,
+        postTriggerEventRev: triggerEventRow?.rev ?? 0,
+        committedAt: now.toISOString(),
+      };
+    }
+
+    const nextGeneration = currentGeneration + 1;
+    const clearActive =
+      input.claimedGeneration !== undefined
+        ? {
+            activeTriggerEventId: null,
+            activeTriggerMode: null,
+            activePreEventFingerprint: null,
+          }
+        : {};
+    await tx
+      .insert(plannerState)
+      .values({
+        babyId,
+        undoCheckpoint: nextCheckpoint,
+        turnGeneration: nextGeneration,
+        ...clearActive,
+      })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          undoCheckpoint: nextCheckpoint,
+          turnGeneration: nextGeneration,
+          ...clearActive,
+        },
+      });
+
     return { planRow, set, rows, superseded, cancelled: false };
   };
 

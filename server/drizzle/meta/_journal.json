@@ -148,6 +148,13 @@
       "when": 1797414409333,
       "tag": "0020_product_event",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797481409225,
+      "tag": "0021_planner_undo_checkpoint",
+      "breakpoints": true
     }
   ]
 }

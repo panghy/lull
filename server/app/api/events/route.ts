@@ -1,7 +1,7 @@
 import { resolveBaby } from "@/lib/account";
 import { authedRoute } from "@/lib/auth/session";
 import { emitEventsWritten } from "@/lib/events/hooks";
-import { reloadEvents, upsertEvents, type UpsertResult } from "@/lib/events/store";
+import { reloadEvents, upsertEventsWithBefore, type UpsertResult } from "@/lib/events/store";
 import { eventIdOf } from "@/lib/events/validation";
 import { badRequest, json, readJson } from "@/lib/http";
 import { changedEvents, planAfterEventChange } from "@/lib/planner";
@@ -38,7 +38,12 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     babyHeader: session.babyHeader,
     write: true,
   });
-  const results = await upsertEvents(db, { ...session, babyId: babyRow.id }, events, now);
+  const { results, beforeById } = await upsertEventsWithBefore(
+    db,
+    { ...session, babyId: babyRow.id },
+    events,
+    now,
+  );
   // The nudges hear about the write first, so a decision cancels its prompts before the
   // re-plan saves a plan.
   await emitEventsWritten({
@@ -50,13 +55,20 @@ export const POST = authedRoute(async (request, { db, session, now }) => {
     sourceDeviceId: session.deviceId,
     ...(session.widgetAction ? { widgetAction: session.widgetAction } : {}),
   });
+  const changes = changedEvents(results, beforeById);
+  const single = changes.length === 1 ? changes[0] : undefined;
   const { update, replanPending } = await planAfterEventChange(
     session.familyId,
     babyRow.id,
     session.deviceId,
     session.memberId,
-    changedEvents(results),
-    { sourceDevice: session.deviceHeader },
+    changes,
+    {
+      sourceDevice: session.deviceHeader,
+      ...(single
+        ? { beforeRev: single.beforeEvent?.rev ?? null, afterRev: single.event.rev }
+        : {}),
+    },
   );
   // If the planner turn enriched any newly logged/updated sleep with a plannedRow snapshot,
   // merge only plannedRow onto the write response while keeping the write's own rev (never the

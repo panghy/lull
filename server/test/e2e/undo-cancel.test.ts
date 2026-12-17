@@ -16,7 +16,7 @@ import { onPlanSaved } from "@/lib/planner";
 import { claimCall, markPending } from "@/lib/planner/state";
 
 import { request, setupApi } from "../harness";
-import { calls, say } from "../openrouter-mock";
+import { calls, say, tool } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
 
 describe("undo cancels pending and in-flight planner turns", () => {
@@ -202,14 +202,19 @@ describe("undo cancels pending and in-flight planner turns", () => {
     expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Removed from the log:");
     expect((await ctx.db.select().from(planTable)).length).toBe(plansBefore + 1);
 
-    // Log another event, let its plan commit, then delete it inside the debounce window ->
-    // queued and re-planned when the debounce window ends.
+    // Log an event, then a newer event so the first is genuinely older (not the tip), then delete
+    // the older event inside the debounce window -> queued and re-planned when debounce ends.
     ctx.setNow(utc("11:20"));
     const cue = event("cue", at("11:20"), { kind: "yawning" });
     ctx.openrouter.script(say("Noted yawning."));
     await push(token, [cue]);
 
-    ctx.setNow(new Date(Date.parse(utc("11:20")) + 5_000).toISOString());
+    ctx.setNow(utc("11:21"));
+    const newerDiaper = event("diaper", at("11:21"), { kind: "wet" });
+    ctx.openrouter.script(say("Noted diaper."));
+    await push(token, [newerDiaper]);
+
+    ctx.setNow(new Date(Date.parse(utc("11:21")) + 5_000).toISOString());
     const delCue = await request("DELETE", `/api/events/${cue.id}`, { token });
     expect(delCue.status).toBe(200);
     expect((await ctx.db.select().from(plannerState))[0]!.pendingEventIds).toContain(cue.id);
@@ -219,7 +224,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
     expect(String(ctx.openrouter.chats.at(-1)!.last.content)).toContain("Removed from the log:");
   });
 
-  it("re-plans when Undo arrives after commit but before the in-flight turn unwinds (Race A)", async () => {
+  it("re-plans when Undo arrives after commit but before a non-checkpointable in-flight turn unwinds (Race A)", async () => {
     const { token } = await withPlan();
     const callsBefore = ctx.openrouter.chats.length;
 
@@ -228,7 +233,8 @@ describe("undo cancels pending and in-flight planner turns", () => {
     let undoStatus = 0;
 
     // Fire DELETE right after save(tx) commits (inside emitPlanSaved), while the turn is still
-    // registered in activeEventTurns.
+    // registered in activeEventTurns. Using set_profile_fact disables tip-snap checkpointing so
+    // the late-undo fallback (`scheduleLateUndoReplan`) must queue a follow-up re-plan.
     const unsub = onPlanSaved(async () => {
       unsub();
       ctx.setNow(new Date(Date.parse(utc("11:10")) + 1_000).toISOString());
@@ -238,7 +244,11 @@ describe("undo cancels pending and in-flight planner turns", () => {
 
     try {
       ctx.openrouter.script(
-        calls(plan(DAY("Planned WITH accidental sleep."), "Asleep status."), reply("Asleep.")),
+        calls(
+          tool("set_profile_fact", { key: "crib_note", value: "sound_machine" }),
+          plan(DAY("Planned WITH accidental sleep."), "Asleep status."),
+          reply("Asleep."),
+        ),
       );
       const pushed = await push(token, [accidental]);
       expect(pushed.status).toBe(200);
@@ -363,6 +373,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
     const blocked = await claimCall(ctx.db, babyId, t2, false);
     expect(blocked).toEqual({
       claimed: false,
+      claimedGeneration: 1,
       clearedPendingIds: [],
       clearedPendingSince: null,
       clearedPendingReason: null,
@@ -376,6 +387,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
     });
     expect(kept).toEqual({
       claimed: true,
+      claimedGeneration: 1,
       clearedPendingIds: [],
       clearedPendingSince: null,
       clearedPendingReason: null,
@@ -389,6 +401,7 @@ describe("undo cancels pending and in-flight planner turns", () => {
     const won = await claimCall(ctx.db, babyId, t3, false);
     expect(won).toEqual({
       claimed: true,
+      claimedGeneration: 1,
       clearedPendingIds: [id1, id2],
       clearedPendingSince: t1,
       clearedPendingReason: null,
