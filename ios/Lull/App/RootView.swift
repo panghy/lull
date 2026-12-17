@@ -185,8 +185,9 @@ struct RootView: View {
             await AppEnvironment.shared.billing.refreshStatus()
             await requestPush()
         }
+        // initial: the first .active arms the rating prompt's crash marker (a launch never does, see `launched()`)
+        .onChange(of: scenePhase, initial: true) { _, p in AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p) }
         .onChange(of: scenePhase) { _, p in
-            AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p)
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }

@@ -143,13 +143,17 @@ enum RatingPromptGate {
         }
     }
 
+    /// `now` is inside the trigger's calm window (local time, whole minutes).
+    static func isInWindow(trigger: RatingTrigger, now: Date, calendar: Calendar) -> Bool {
+        let c = calendar.dateComponents([.hour, .minute], from: now)
+        return window(for: trigger).contains((c.hour ?? 0) * 60 + (c.minute ?? 0))
+    }
+
     static func evaluate(_ i: RatingPromptInput) -> RatingPromptDecision {
         let s = i.state, now = i.now, f = i.suppressionFlags
         if s.promptCount >= lifetimeCap { return .suppressed(.lifetimeCapReached) }
 
-        let c = i.calendar.dateComponents([.hour, .minute], from: now)
-        let minute = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        if !window(for: i.trigger).contains(minute) { return .suppressed(.outsideCalmWindow) }
+        if !isInWindow(trigger: i.trigger, now: now, calendar: i.calendar) { return .suppressed(.outsideCalmWindow) }
 
         if s.promptCount == 0 {
             if s.activeCalendarDays.union(i.eventDays).count < minActiveDays { return .suppressed(.notEnoughActiveDays) }
@@ -328,10 +332,11 @@ final class RatingPromptCoordinator {
 
     // MARK: Events from the app
 
-    /// At launch: a marker still set from the last run means it did not leave cleanly.
+    /// At launch: a marker still set means the last run died while active (a crash). The marker is armed only while the scene
+    /// is active, never here: a silent sync push launches the app in the background, and iOS evicting that process is not a crash.
     func launched() {
         if store.running { store.update { $0.lastErrorAt = clock() } }
-        store.running = true
+        store.running = false
     }
 
     /// A bedtime put-down or a morning wake was just logged on this phone.
@@ -340,6 +345,8 @@ final class RatingPromptCoordinator {
         noteActivity()
         cancel()
         guard review != nil else { return }
+        // the moment of the log must be calm too, not only the moment 11 s later (18:59:52 is not bedtime)
+        guard RatingPromptGate.isInWindow(trigger: trigger, now: clock(), calendar: calendar) else { return }
         generation += 1
         let gen = generation
         pending = Task { [weak self] in
@@ -389,7 +396,7 @@ final class RatingPromptCoordinator {
         switch phase {
         case .active:
             sceneActive = true
-            store.running = true
+            store.running = true   // armed only in the foreground
             noteActivity()
         case .background:
             sceneActive = false

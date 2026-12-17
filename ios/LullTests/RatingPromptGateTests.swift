@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import SwiftUI
 @testable import Lull
 
 /// LUL-8: the calm App Store rating prompt. A pure gate (windows, eligibility, the 2-prompt cap, every hard suppression), the
@@ -347,6 +348,27 @@ import SwiftData
         XCTAssertEqual(h.reviews, 1)
     }
 
+    /// The window is checked when the entry is logged too: 18:59:52 is before bedtime even if 11 s later is not.
+    func testALogJustBeforeTheWindowNeverPromptsWhenTheWaitEndsInsideIt() async {
+        for (trigger, logged, fired) in [(RatingTrigger.bedtimePutDown, at(18, 59, 52), at(19, 0, 3)),
+                                         (.calmMorningWake, at(6, 59, 52), at(7, 0, 3))] {
+            let h = Harness(test: self, now: logged)
+            h.coordinator.logged(trigger)
+            XCTAssertNil(h.coordinator.pending, "\(trigger): nothing is scheduled")
+            h.now = fired
+            await h.fireDelay()
+            XCTAssertEqual(h.reviews, 0, "\(trigger)")
+            XCTAssertEqual(h.store.state.promptCount, 0)
+        }
+    }
+
+    func testIsInWindow() {
+        XCTAssertFalse(RatingPromptGate.isInWindow(trigger: .bedtimePutDown, now: at(18, 59, 52), calendar: cal))
+        XCTAssertTrue(RatingPromptGate.isInWindow(trigger: .bedtimePutDown, now: at(19, 0), calendar: cal))
+        XCTAssertFalse(RatingPromptGate.isInWindow(trigger: .calmMorningWake, now: at(6, 59, 52), calendar: cal))
+        XCTAssertTrue(RatingPromptGate.isInWindow(trigger: .calmMorningWake, now: at(10, 30, 59), calendar: cal))
+    }
+
     func testTheGateIsCheckedAgainAfterTheDelay() async {
         // 22:30:55 is in the window; 11 s later it is 22:31:06 and it is not
         let h = Harness(test: self, now: at(22, 30, 55))
@@ -438,20 +460,43 @@ import SwiftData
                       "the newest days are kept")
     }
 
-    func testAnUncleanExitStampsAnErrorOnTheNextLaunch() {
+    /// Launches of one app, sharing their defaults: each `Harness` is a new process.
+    func launches(_ d: UserDefaults, at times: Date...) -> [Harness] { times.map { Harness(test: self, now: $0, defaults: d) } }
+
+    /// A silent sync push (a co-parent logged) wakes the process in the background with no active scene. When iOS later
+    /// evicts it, that is not a crash: the next launch must not stamp an error.
+    func testABackgroundLaunchThatIsEvictedIsNotACrash() {
         let d = UserDefaults(suiteName: "lull.rating.\(UUID().uuidString)")!
-        let h1 = Harness(test: self, now: at(9, 0, day: 16), defaults: d)
-        h1.coordinator.launched()
-        XCTAssertNil(h1.store.state.lastErrorAt, "a first launch is clean")
-        // the app dies while in the foreground: the marker is still set
-        let h2 = Harness(test: self, now: at(9, 5, day: 16), defaults: d)
-        h2.coordinator.launched()
-        XCTAssertEqual(h2.store.state.lastErrorAt, at(9, 5, day: 16))
-        // a clean trip to the background clears it
-        h2.coordinator.scenePhaseChanged(.background)
-        let h3 = Harness(test: self, now: at(20, 0), defaults: d)
-        h3.coordinator.launched()
-        XCTAssertEqual(h3.store.state.lastErrorAt, at(9, 5, day: 16), "no new stamp")
+        let h = launches(d, at: at(3, 0, day: 16), at(9, 0, day: 16))
+        h[0].coordinator.launched()            // background launch: the scene never becomes active
+        h[1].coordinator.launched()            // after an eviction
+        XCTAssertNil(h[1].store.state.lastErrorAt)
+    }
+
+    func testDyingWhileInTheForegroundStampsAnErrorOnTheNextLaunch() {
+        let d = UserDefaults(suiteName: "lull.rating.\(UUID().uuidString)")!
+        let h = launches(d, at: at(9, 0, day: 16), at(9, 5, day: 16), at(9, 10, day: 16))
+        h[0].coordinator.launched()
+        XCTAssertNil(h[0].store.state.lastErrorAt, "a first launch is clean")
+        h[0].coordinator.scenePhaseChanged(.active)
+        // the app dies while active: the marker is still set
+        h[1].coordinator.launched()
+        XCTAssertEqual(h[1].store.state.lastErrorAt, at(9, 5, day: 16))
+        // the stamp is taken once: a background launch after it does not stamp again
+        h[2].coordinator.launched()
+        XCTAssertEqual(h[2].store.state.lastErrorAt, at(9, 5, day: 16))
+    }
+
+    func testLeavingTheForegroundIsACleanExit() {
+        for phase in [ScenePhase.inactive, .background] {
+            let d = UserDefaults(suiteName: "lull.rating.\(UUID().uuidString)")!
+            let h = launches(d, at: at(9, 0, day: 16), at(20, 0))
+            h[0].coordinator.launched()
+            h[0].coordinator.scenePhaseChanged(.active)
+            h[0].coordinator.scenePhaseChanged(phase)
+            h[1].coordinator.launched()
+            XCTAssertNil(h[1].store.state.lastErrorAt, "\(phase)")
+        }
     }
 
     func testErrorsAreStamped() {
