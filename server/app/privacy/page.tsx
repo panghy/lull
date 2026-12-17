@@ -84,8 +84,8 @@ export default function PrivacyPage() {
             with a random identifier that the app resets when you sign out and that is not linked to
             your account, family, device, or Apple ID. These events never include names, baby
             details, log contents, chat messages, IP addresses, or advertising identifiers. On
-            lull.family, we use cookie-less web analytics that counts page views without cookies or
-            cross-site tracking.
+            lull.family, we use cookie-less web analytics and performance monitoring (page views and
+            Core Web Vitals) without cookies or cross-site tracking.
           </li>
         </ul>
       </div>
@@ -115,8 +115,9 @@ export default function PrivacyPage() {
       <p>We share data only with the infrastructure providers needed to run Lull:</p>
       <ul>
         <li>
-          <strong>Vercel</strong> (application hosting and API compute, plus Vercel Web Analytics:
-          cookie-less, aggregate page-view counts for lull.family)
+          <strong>Vercel</strong> (application hosting and API compute, plus Vercel Web Analytics
+          and Vercel Speed Insights: cookie-less, aggregate page-view counts and page performance
+          metrics for lull.family)
         </li>
         <li>
           <strong>Neon</strong> (managed PostgreSQL database storage)

@@ -77,5 +77,9 @@ describe("GET /join/[token]", () => {
     expect(html).toContain("background: #05060e");
     expect(html).toContain("background: #b5abf7");
     expect(html).toContain("min-height: 44px");
+    // Standalone static HTML route must never load Vercel Analytics or Speed Insights (no invite-token leakage).
+    expect(html).not.toContain("/_vercel/insights");
+    expect(html).not.toContain("/_vercel/speed-insights");
+    expect(html).not.toContain("speed-insights");
   });
 });

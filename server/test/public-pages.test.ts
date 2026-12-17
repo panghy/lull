@@ -308,19 +308,23 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(section(1)).toMatch(/cookie-less/i);
     expect(section(2)).toMatch(/aggregate/i);
     expect(section(3)).toContain("Vercel Web Analytics");
+    expect(section(3)).toContain("Vercel Speed Insights");
     expect(section(3)).toMatch(/cookie-less/i);
     expect(section(5)).toContain("90 days");
   });
 
-  it("renders cookie-less Vercel Web Analytics inside the root layout body", () => {
+  it("renders cookie-less Vercel Web Analytics and Speed Insights inside the root layout body", () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, "../app/layout.tsx"), "utf8");
     expect(source).toContain('import { Analytics } from "@vercel/analytics/next";');
+    expect(source).toContain('import { SpeedInsights } from "@vercel/speed-insights/next";');
     const body = source.slice(source.indexOf("<body"), source.indexOf("</body>"));
     expect(body).toContain("<Analytics />");
+    expect(body).toContain("<SpeedInsights />");
     const pkg = JSON.parse(
       fs.readFileSync(path.resolve(import.meta.dirname, "../package.json"), "utf8"),
     );
     expect(pkg.dependencies["@vercel/analytics"]).toBeTruthy();
+    expect(pkg.dependencies["@vercel/speed-insights"]).toBeTruthy();
   });
 
   it("renders /terms with non-medical disclaimer, Apple third-party terms, Texas law, and subscription terms", () => {
