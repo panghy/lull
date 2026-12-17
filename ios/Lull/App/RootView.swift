@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 @preconcurrency import UserNotifications
 
 struct RootView: View {
@@ -7,6 +8,8 @@ struct RootView: View {
     @Bindable var store: AppStore
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.scenePhase) private var scenePhase
+    /// StoreKit's review prompt (LUL-8: asked directly, never after an "Are you enjoying Lull?" question).
+    @Environment(\.requestReview) private var requestReview
     @State private var sheet: Sheet?
 
     /// The tint is set before the first frame, so launch does not flash the wrong colour.
@@ -136,7 +139,10 @@ struct RootView: View {
         .environment(\.verticalBarInUse, usesVerticalBar)
         .environment(\.contentWidth, LayoutMode.contentWidth(windowWidth: Double(windowSize.width), showsLeftRail: showsLeftRail, railWidth: railMetrics.railWidth))
         .background(Backdrop())
-        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode) }
+        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode); connectRatingPrompt() }
+        // the rating prompt waits for a calm moment on Home: another tab or a sheet cancels it
+        .onChange(of: tabs.current) { _, t in AppEnvironment.shared.ratingPrompt.setOnHome(t == .home) }
+        .onChange(of: sheet != nil || logPopover) { _, open in AppEnvironment.shared.ratingPrompt.presentationChanged(open: open) }
         // Stats is a rail destination: without the rail (a narrow window) it is Home's first page, so Home shows
         .onChange(of: layoutMode) { _, m in tabs.fit(m) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)
@@ -180,6 +186,7 @@ struct RootView: View {
             await requestPush()
         }
         .onChange(of: scenePhase) { _, p in
+            AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p)
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
         }
@@ -255,6 +262,15 @@ struct RootView: View {
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
         }
+    }
+
+    /// The rating prompt asks through SwiftUI's `requestReview`, never against the mock server or in a test run.
+    private func connectRatingPrompt() {
+        let env = AppEnvironment.shared, rp = env.ratingPrompt
+        rp.setOnHome(tabs.current == .home)
+        guard env.allowsSystemReview else { rp.review = nil; return }
+        let action = requestReview
+        rp.review = { action() }
     }
 
     private func requestPush() async {

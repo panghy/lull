@@ -12,6 +12,8 @@ final class AppStore {
     let clock: () -> Date
     let calendar: Calendar
     @ObservationIgnored var telemetry: Telemetry = .shared
+    /// The calm App Store rating prompt (LUL-8): told of put-downs, morning wakes, Undo and errors. Owned by `AppEnvironment`.
+    @ObservationIgnored weak var ratingPrompt: RatingPromptCoordinator?
 
     private(set) var events: [EventDTO] = [] { didSet { eventsRevision &+= 1; onFeedsChanged?() } }
     /// Goes up with every change to `events` (Stats caches its sums by it).
@@ -84,7 +86,7 @@ final class AppStore {
     /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
     private(set) var answerAttempt = 0
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
-    var lastError: String?
+    var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family
     /// that already has a baby profile, and an install from before onboarding existed, never have it.
@@ -280,6 +282,7 @@ final class AppStore {
         }
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
+        ratingPrompt?.noteActivity()
         context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
         withWidgetAction(widgetAction) { enqueue("put", e.id) }
         flushSoon()
@@ -807,6 +810,7 @@ final class AppStore {
     func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], source: String = "tap") -> EventDTO {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
+        ratingPrompt?.noteActivity()
         context.insert(CachedEvent(e, localOnly: true, babyId: currentKey))
         enqueue("put", e.id)
         localShift(for: e)
@@ -1315,7 +1319,7 @@ final class AppStore {
     /// A re-plan asked for by the parent (pull to refresh or Try again on a stale plan) is running: the planning light is on.
     private(set) var replanning = false
     /// Why the last re-plan did not work (the model was slow), under "Plan not refreshed"; nil once a plan arrives. Offline is `staleNote`.
-    private(set) var replanNote: String?
+    private(set) var replanNote: String? { didSet { if replanNote != nil { ratingPrompt?.errorOccurred() } } }
     /// Re-plans started (model calls asked for), for the tests.
     private(set) var replanAttempts = 0
     static let replanSlowNote = "Still couldn't refresh — the model is slow. Try again in a minute."

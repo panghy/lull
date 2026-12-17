@@ -239,5 +239,7 @@ enum BillingCopy {
     static let privacyURL = URL(string: "https://lull.family/privacy")!
     static let termsURL = URL(string: "https://lull.family/terms")!
     static let supportURL = URL(string: "https://lull.family/support")!
+    /// Settings → About → "Rate Lull on the App Store": the App Store's write-a-review page (LUL-8).
+    static let writeReviewURL = URL(string: "https://apps.apple.com/app/id6844405353?action=write-review")!
     static let manageSubscriptionsURL = URL(string: "https://apps.apple.com/account/subscriptions")!
 }

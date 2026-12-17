@@ -25,6 +25,8 @@ enum TelemetryEvent: Equatable, Sendable {
     case purchaseCancelled(source: PaywallSource, tier: BillingTier, period: BillingCadence, reason: PurchaseCancelReason)
     case firstEventLogged(type: FirstEventType, source: FirstEventSource)
     case qrInviteShared(method: InviteShareMethod)
+    /// StoreKit's review prompt was asked for (LUL-8). No properties.
+    case ratingPromptShown
 
     var name: String {
         switch self {
@@ -38,6 +40,7 @@ enum TelemetryEvent: Equatable, Sendable {
         case .purchaseCancelled: "purchase_cancelled"
         case .firstEventLogged: "first_event_logged"
         case .qrInviteShared: "qr_invite_shared"
+        case .ratingPromptShown: "rating_prompt_shown"
         }
     }
 
@@ -57,6 +60,7 @@ enum TelemetryEvent: Equatable, Sendable {
             ["source": .string(source.rawValue), "tier": .string(tier.rawValue), "billing_period": .string(period.rawValue), "reason": .string(reason.rawValue)]
         case let .firstEventLogged(type, source): ["event_type": .string(type.rawValue), "source": .string(source.rawValue)]
         case let .qrInviteShared(method): ["method": .string(method.rawValue)]
+        case .ratingPromptShown: [:]
         }
     }
 }

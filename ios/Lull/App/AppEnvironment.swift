@@ -27,6 +27,10 @@ final class AppEnvironment {
     let billing: BillingManager
     /// The Lock Screen, Dynamic Island and Watch cards (one per baby), their tokens and their buttons.
     let liveActivities: LiveActivityManager
+    /// The calm App Store rating prompt (LUL-8).
+    let ratingPrompt: RatingPromptCoordinator
+    /// StoreKit's review prompt may be asked: never against the mock server or in a test run.
+    let allowsSystemReview: Bool
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -184,6 +188,10 @@ final class AppEnvironment {
             try await telemetryAPI.sendTelemetry(p)
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        allowsSystemReview = RatingPromptCoordinator.allowsSystemReview(isMock: isMock, environment: ProcessInfo.processInfo.environment)
+        let ratingDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.rating.\(UUID().uuidString)") ?? .standard) : .standard
+        ratingPrompt = RatingPromptCoordinator(store: RatingPromptStore(defaults: ratingDefaults), clock: clock, calendar: .current,
+                                               appVersion: RatingPromptCoordinator.bundleVersion)
         // the unit tests' host app shows no Live Activities
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
@@ -205,7 +213,11 @@ final class AppEnvironment {
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
         store.isFreeMode = { [billing] in billing.isFree }
-        store.onSubscriptionRequired = { [billing] in Task { await billing.refreshStatus() } }
+        store.onSubscriptionRequired = { [billing, ratingPrompt] in ratingPrompt.errorOccurred(); Task { await billing.refreshStatus() } }
+        store.ratingPrompt = ratingPrompt
+        ratingPrompt.inputs = { [store, billing] in RatingPromptLiveInputs.from(store: store, billing: billing.status, now: store.now) }
+        ratingPrompt.isModalPresented = { RatingPromptCoordinator.windowHasPresentation() }
+        ratingPrompt.launched()
         billing.onBecameFree = { [weak self] in
             self?.store.clearPlanForFreeMode()
             self?.nudges.clear()
@@ -258,6 +270,7 @@ final class AppEnvironment {
             self?.reconcileCurrentBaby()
         }
         store.onSyncFailed = { [weak self, store] plan, events in
+            self?.ratingPrompt.errorOccurred()
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
