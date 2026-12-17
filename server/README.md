@@ -1162,7 +1162,7 @@ The Vercel project is linked to this GitHub repo with these settings:
 | Root Directory | `server` |
 | Framework Preset | Next.js |
 | Production Branch | `main` |
-| Node.js Version | 24.x (from `engines` in `package.json`) |
+| Node.js Version | Managed in Vercel Project Settings (no `engines.node` override in `package.json`) |
 | Install and build commands | Defaults (`pnpm install`, `pnpm build`) |
 
 Check a deploy after a push to `main`:

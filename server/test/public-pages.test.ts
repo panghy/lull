@@ -325,6 +325,8 @@ describe("public lull.family pages & repo hygiene", () => {
     );
     expect(pkg.dependencies["@vercel/analytics"]).toBeTruthy();
     expect(pkg.dependencies["@vercel/speed-insights"]).toBeTruthy();
+    // Do not pin engines.node in package.json so Vercel's Project Setting controls the runtime cleanly.
+    expect(pkg.engines?.node).toBeUndefined();
   });
 
   it("renders /terms with non-medical disclaimer, Apple third-party terms, Texas law, and subscription terms", () => {
