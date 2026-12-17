@@ -13,8 +13,18 @@ struct SubscriptionPresentation: Equatable {
     var steppedDownNote: String?
     var showsPendingByokKeyPrompt: Bool
     var showsByokKeyNeededPrompt: Bool
+    /// What the key-needed prompt says: the BYOK plan's words, or (optional BYOK on Standard / Pro) that included AI is one tap away.
+    var byokKeyNeededText: String
     var showsFounderDebug: Bool
     var ownerNote: String?
+    /// LUL-7: the owner-only "Use my own OpenRouter key" switch at the foot of the section (Standard / Pro, complimentary included).
+    var showsPreferByokToggle: Bool
+    /// The switch's state: Standard / Pro with optional BYOK on.
+    var preferByokOn: Bool
+    /// The owner's 1-tap "Switch back to Lull's included AI" when optional BYOK cannot run (no key).
+    var showsSwitchBackToIncludedAI: Bool
+
+    static let byokPlanKeyNeeded = "AI planning is paused until an OpenRouter key is connected for your BYOK plan. Manual logging stays active."
 
     init(status: BillingStatusDTO?, isOwner: Bool, ownerName: String?) {
         guard let s = status else {
@@ -28,8 +38,12 @@ struct SubscriptionPresentation: Equatable {
             steppedDownNote = nil
             showsPendingByokKeyPrompt = false
             showsByokKeyNeededPrompt = false
+            byokKeyNeededText = Self.byokPlanKeyNeeded
             showsFounderDebug = false
             ownerNote = nil
+            showsPreferByokToggle = false
+            preferByokOn = false
+            showsSwitchBackToIncludedAI = false
             return
         }
 
@@ -71,16 +85,26 @@ struct SubscriptionPresentation: Equatable {
             subscribeTitle = s.status == .transitionGrace ? "Subscribe" : "Resume AI planning"
         }
 
-        steppedDownNote = (s.isManaged && s.steppedDown)
+        let optionalByok = s.isManaged && s.preferByok
+        preferByokOn = optionalByok
+        showsPreferByokToggle = isOwner && s.isManaged
+        // Included-AI step-down never applies while the family's own key runs its AI.
+        steppedDownNote = (s.isManaged && s.steppedDown && !optionalByok)
             ? "High usage this month — using our faster model until your allowance refreshes."
             : nil
 
         showsPendingByokKeyPrompt = isOwner && s.pendingByokKeyNeeded
         showsByokKeyNeededPrompt = isOwner && s.byokKeyNeeded
+        byokKeyNeededText = optionalByok ? BillingCopy.optionalByokKeyNeeded : Self.byokPlanKeyNeeded
+        showsSwitchBackToIncludedAI = isOwner && optionalByok && s.byokKeyNeeded
         showsFounderDebug = s.overrideReason == "founder"
-        ownerNote = (!isOwner && (s.isFree || s.status == .transitionGrace))
-            ? OwnerOnly.note(ownerName: ownerName)
-            : nil
+        if !isOwner && optionalByok && s.byokKeyNeeded {
+            ownerNote = BillingCopy.optionalByokCaregiverNote(ownerName: ownerName)
+        } else {
+            ownerNote = (!isOwner && (s.isFree || s.status == .transitionGrace))
+                ? OwnerOnly.note(ownerName: ownerName)
+                : nil
+        }
     }
 }
 
@@ -92,9 +116,20 @@ struct SubscriptionSection: View {
     var onSubscribe: () -> Void
     var onConnectKey: () -> Void
     var onRestored: (() -> Void)? = nil
+    /// LUL-7: an OpenRouter key is saved for the family (asks before turning optional BYOK off, which deletes it).
+    var hasSavedKey: Bool = false
+    /// A switch of optional BYOK is in flight.
+    var byokBusy: Bool = false
+    /// Why the last switch did not happen, if it failed.
+    var byokError: String? = nil
+    /// Turns optional BYOK on (`PATCH /settings { preferByok: true }`).
+    var onEnableByok: () -> Void = {}
+    /// Switches back to Lull's included AI (`DELETE /settings/key`).
+    var onSwitchBack: () -> Void = {}
 
     @State private var showManageSubscriptions = false
     @State private var restoredBanner: String?
+    @State private var confirmSwitchBack = false
 
     private var presentation: SubscriptionPresentation {
         SubscriptionPresentation(status: billing.status, isOwner: isOwner, ownerName: ownerName)
@@ -150,11 +185,20 @@ struct SubscriptionSection: View {
 
             if p.showsByokKeyNeededPrompt {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("AI planning is paused until an OpenRouter key is connected for your BYOK plan. Manual logging stays active.")
+                    Text(p.byokKeyNeededText)
                         .font(Theme.ui(13)).foregroundStyle(Theme.sand)
                     Button("Connect OpenRouter", action: onConnectKey)
                         .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                        .buttonStyle(.borderless)
                         .accessibilityIdentifier("subscription.byokConnect")
+                    if p.showsSwitchBackToIncludedAI {
+                        // no key is saved here, so nothing to confirm: one tap back to included AI
+                        Button(BillingCopy.switchBackToIncludedAI, action: onSwitchBack)
+                            .font(Theme.ui(15, weight: .semibold)).foregroundStyle(Theme.lavender)
+                            .buttonStyle(.borderless)
+                            .disabled(byokBusy)
+                            .accessibilityIdentifier("subscription.switchBackToIncludedAI")
+                    }
                 }
             }
 
@@ -209,6 +253,31 @@ struct SubscriptionSection: View {
                 Text(ownerNote).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
                     .accessibilityIdentifier("subscription.ownerNote")
             }
+
+            if p.showsPreferByokToggle {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: Binding(
+                        get: { p.preferByokOn },
+                        set: { on in
+                            if on { onEnableByok() }
+                            else if hasSavedKey { confirmSwitchBack = true }
+                            else { onSwitchBack() }
+                        }
+                    )) {
+                        Text(BillingCopy.preferByokToggle).foregroundStyle(Theme.text)
+                    }
+                    .tint(Theme.lavender)
+                    .disabled(byokBusy)
+                    .accessibilityIdentifier("subscription.preferByokToggle")
+                    Text(BillingCopy.preferByokConsent)
+                        .font(Theme.ui(12)).foregroundStyle(Theme.textDim)
+                        .accessibilityIdentifier("subscription.preferByokConsent")
+                    if let byokError {
+                        Text(byokError).font(Theme.ui(13)).foregroundStyle(Theme.coral)
+                            .accessibilityIdentifier("subscription.preferByokError")
+                    }
+                }
+            }
         } header: {
             SettingsGlass.header("Subscription", id: "subscription")
         } footer: {
@@ -217,5 +286,10 @@ struct SubscriptionSection: View {
         }
         .settingsCard()
         .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
+        .alert(BillingCopy.switchBackConfirmation, isPresented: $confirmSwitchBack) {
+            Button(BillingCopy.switchBackToIncludedAI, role: .destructive, action: onSwitchBack)
+                .accessibilityIdentifier("subscription.confirmSwitchBack")
+            Button("Cancel", role: .cancel) {}
+        }
     }
 }

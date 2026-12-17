@@ -10,6 +10,7 @@ import { findFamily } from "./account";
 import { requireOwner, type Session } from "./auth/session";
 import { resolveEntitlement } from "./billing/entitlement";
 import { isManagedTier } from "./billing/products";
+import { usesByokExecution } from "./billing/routing";
 import type { Db } from "./db/client";
 import { family, type ReasoningLevel } from "./db/schema";
 import { getDeps } from "./deps";
@@ -37,10 +38,16 @@ export const settingsPatchSchema = z
   .strictObject({
     model: z.string().trim().min(1).max(200).refine(isStorableText, UNSTORABLE_TEXT).optional(),
     reasoning: z.enum(REASONING_LEVELS).optional(),
+    /** Owner opt-in (Standard / Pro) to the family's own OpenRouter key. */
+    preferByok: z.boolean().optional(),
   })
-  .refine((fields) => fields.model !== undefined || fields.reasoning !== undefined, {
-    message: "send model or reasoning",
-  });
+  .refine(
+    (fields) =>
+      fields.model !== undefined ||
+      fields.reasoning !== undefined ||
+      fields.preferByok !== undefined,
+    { message: "send model, reasoning or preferByok" },
+  );
 
 export const keyBodySchema = z.strictObject({ key: z.string() });
 
@@ -91,15 +98,17 @@ export async function settingsJson(
     findFamily(db, familyId),
     resolveEntitlement(db, familyId, now),
   ]);
-  if (isManagedTier(entitlement.tier)) {
-    // Managed tiers omit/null BYOK-only fields and never call openrouter.keyInfo() / creditsLeftUsd(),
-    // even if a preserved openrouterKeyEncrypted exists from a prior BYOK subscription.
+  if (isManagedTier(entitlement.tier) && !row.preferByok) {
+    // Managed tiers on Lull's included AI omit/null BYOK-only fields and never call
+    // openrouter.keyInfo() / creditsLeftUsd(), even if a preserved openrouterKeyEncrypted exists
+    // from a prior BYOK subscription or was pre-saved for a pending BYOK downgrade.
     return {
       model: null,
       reasoning: null,
       todayCostUsd: null,
       shortlist: [] as { id: string; name: string }[],
       hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
+      preferByok: false,
     };
   }
   const key = openFamilyKey(row);
@@ -135,6 +144,9 @@ export async function settingsJson(
       id,
       name,
     })),
+    // Optional BYOK on Standard / Pro; false on the BYOK tier, whose plan always uses the key.
+    preferByok: isManagedTier(entitlement.tier) && row.preferByok,
+    ...(isManagedTier(entitlement.tier) ? { hasOpenRouterKey: key !== undefined } : {}),
   };
 }
 
@@ -147,7 +159,26 @@ export async function patchSettings(
   await requireOwner(db, session);
   const { familyId } = session;
   const entitlement = await resolveEntitlement(db, familyId, now);
-  if (isManagedTier(entitlement.tier)) {
+  const row = await findFamily(db, familyId);
+  if (patch.preferByok !== undefined) {
+    if (!entitlement.isActive || entitlement.tier === "free") {
+      throw new HttpError(
+        403,
+        "subscription_required",
+        "Subscribe to Standard or Pro to use your own OpenRouter key.",
+      );
+    }
+    if (!isManagedTier(entitlement.tier)) {
+      throw new HttpError(
+        400,
+        "invalid_setting",
+        "Your plan already uses your own OpenRouter key.",
+      );
+    }
+  }
+  const preferByok = patch.preferByok ?? row.preferByok;
+  const changesModel = patch.model !== undefined || patch.reasoning !== undefined;
+  if (changesModel && isManagedTier(entitlement.tier) && !usesByokExecution(entitlement, preferByok)) {
     throw new HttpError(
       403,
       "managed_tier_fixed_model",
@@ -156,7 +187,7 @@ export async function patchSettings(
   }
   // The model the family already has may be sent again (onboarding sends the model and the
   // reasoning level together), also when OpenRouter has dropped it or it has no tools.
-  const chosen = (await findFamily(db, familyId)).model;
+  const chosen = row.model;
   const current = chosen ?? (await defaultModel(db));
   if (patch.model !== undefined && patch.model !== current) {
     await refreshModelsIfStale(db, getDeps().openrouter, now);
@@ -178,9 +209,15 @@ export async function patchSettings(
   // sends the model it was shown): nothing is saved, so it goes on following the default
   // when OpenRouter drops that model.
   const followsDefault = chosen === null && patch.model === current;
-  const changes = {
+  const changes: Partial<typeof family.$inferInsert> = {
     ...(patch.model === undefined || followsDefault ? {} : { model: patch.model }),
     ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
+    ...(patch.preferByok === undefined ? {} : { preferByok: patch.preferByok }),
+    // Turning optional BYOK off leaves no idle key at rest, except one pre-saved for a pending
+    // BYOK downgrade, which the family needs at renewal.
+    ...(patch.preferByok === false && !entitlement.isPendingByokDowngrade
+      ? { openrouterKeyEncrypted: null }
+      : {}),
   };
   if (Object.keys(changes).length > 0) {
     await db.transaction(async (tx) => {
@@ -202,7 +239,12 @@ export async function saveKey(db: Db, session: Session, rawKey: string, now: Dat
   await requireOwner(db, session);
   const { familyId } = session;
   const entitlement = await resolveEntitlement(db, familyId, now);
-  if (isManagedTier(entitlement.tier) && !entitlement.isPendingByokDowngrade) {
+  const { preferByok } = await findFamily(db, familyId);
+  if (
+    isManagedTier(entitlement.tier) &&
+    !entitlement.isPendingByokDowngrade &&
+    !preferByok
+  ) {
     throw new HttpError(
       403,
       "managed_tier_no_byok_key",
@@ -252,4 +294,27 @@ export async function saveKey(db: Db, session: Session, rawKey: string, now: Dat
       .where(eq(family.id, familyId));
   });
   return settingsJson(db, familyId, now, { creditLeftUsd });
+}
+
+/**
+ * Removes the family's OpenRouter key and turns optional BYOK off in one locked update (owner
+ * only), so no idle key stays at rest. A Standard / Pro family goes back to Lull's included AI.
+ */
+export async function deleteKey(db: Db, session: Session, now: Date) {
+  await requireOwner(db, session);
+  const { familyId } = session;
+  await db.transaction(async (tx) => {
+    const [fam] = await tx
+      .select({ id: family.id })
+      .from(family)
+      .where(eq(family.id, familyId))
+      .for("no key update");
+    if (!fam) throw unauthorized();
+    await requireOwner(tx, session);
+    await tx
+      .update(family)
+      .set({ openrouterKeyEncrypted: null, preferByok: false })
+      .where(eq(family.id, familyId));
+  });
+  return settingsJson(db, familyId, now);
 }

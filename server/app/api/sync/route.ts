@@ -46,7 +46,9 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
   const page = await listChanges(db, babyRow.id, since, limit);
 
   return json({
-    family: familyJson(familyRow, { managed: isManagedTier(entitlement.tier) }),
+    family: familyJson(familyRow, {
+      managed: isManagedTier(entitlement.tier) && !familyRow.preferByok,
+    }),
     baby: babyJson(babyRow),
     events: page.events.map(eventJson),
     // Text, so the app treats it as opaque and no client loses digits.

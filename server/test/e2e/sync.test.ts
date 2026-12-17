@@ -37,6 +37,7 @@ describe("GET /api/sync", () => {
         model: null,
         reasoningLevel: "medium",
         hasOpenRouterKey: false,
+        preferByok: false,
       },
       baby: {
         id: session.baby.id,

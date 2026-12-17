@@ -20,9 +20,10 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     static let splitDividerGutter: CGFloat = 12
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
-    /// Model & key is shown only once the family is confirmed on BYOK (never exposed while loading/offline or on managed/free tiers).
+    /// Model & key is shown only once the family is confirmed on BYOK, or on Standard / Pro once the owner opted in to their own
+    /// OpenRouter key (LUL-7). Never while loading/offline, on Free, or on Standard / Pro with Lull's included AI.
     static func showsModelKey(for billing: BillingStatusDTO?) -> Bool {
-        billing?.tier == .byok
+        billing?.tier == .byok || (billing?.isManaged == true && billing?.preferByok == true)
     }
 
     static func visibleCases(for billing: BillingStatusDTO?) -> [SettingsPart] {

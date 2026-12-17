@@ -75,6 +75,12 @@ export const family = pgTable("family", {
   rev: bigint("rev", { mode: "number" }).notNull().default(0),
   /** 7-day grace window granted to remaining family members after a paying member exits. */
   transitionGraceUntil: timestamptz("transition_grace_until"),
+  /**
+   * Owner opt-in (Standard / Pro only): run AI on the family's own OpenRouter key instead of
+   * Lull's included AI. Never inferred from a stored key: a key pre-saved for a pending BYOK
+   * downgrade stays unused until renewal.
+   */
+  preferByok: boolean("prefer_byok").notNull().default(false),
   createdAt: createdAt(),
 });
 

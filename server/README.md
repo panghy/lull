@@ -40,9 +40,10 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
 | `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
 | `GET /api/settings` | Key (masked), credit left, model (and whether OpenRouter still lists it), reasoning level, tool support, today's cost, shortlist. |
-| `PATCH /api/settings` | Owner only (`403 owner_required`). Changes the model or the reasoning level. |
+| `PATCH /api/settings` | Owner only (`403 owner_required`). Changes the model or the reasoning level, or `preferByok` (Standard / Pro opt-in to the family's own OpenRouter key; turning it off deletes the key unless a BYOK downgrade is pending). |
 | `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
 | `PUT /api/settings/key` | Owner only (`403 owner_required`). Checks an OpenRouter key and stores it encrypted. |
+| `DELETE /api/settings/key` | Owner only (`403 owner_required`). Deletes the key and turns `preferByok` off atomically. |
 | `GET /api/debug/calls` | The last 50 model calls. |
 | `GET /.well-known/apple-app-site-association` | Not an API route. Apple App Site Association JSON (`webcredentials` + `applinks` scoped to `/openrouter/callback` for `6947A73B2N.baby.lull.app`, overridable via `APPLE_APP_ID`), also served at `/apple-app-site-association`. Enables `ASWebAuthenticationSession.Callback.https(host: "lull.family", path: "/openrouter/callback")`. |
 | `GET /openrouter/callback` | Not an API route. Callback page for OpenRouter's OAuth PKCE `callback_url`. iOS intercepts the HTTPS URL inside `ASWebAuthenticationSession` via Associated Domains before this route is reached. If it is reached anyway, it serves a static non-cached HTML page that never redirects and never reflects query parameters. |

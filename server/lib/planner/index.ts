@@ -15,6 +15,7 @@ import {
   enforceLlmCaps,
   isManagedSteppedDown,
   subscriptionRequiredError,
+  usesByokExecution,
 } from "../billing/routing";
 import { isManagedTier } from "../billing/products";
 import { event } from "../db/schema";
@@ -112,6 +113,7 @@ function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
     {
       entitlement: prepared.entitlement,
       hasKey: prepared.key !== undefined,
+      preferByok: prepared.preferByok,
       hasBirthDate: Boolean(prepared.context.baby.birthDate),
       manifest: prepared.manifest,
     },
@@ -120,11 +122,11 @@ function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
 }
 
 function blockerOf(
-  ready: Pick<Readiness, "entitlement" | "hasKey" | "hasBirthDate" | "manifest">,
+  ready: Pick<Readiness, "entitlement" | "hasKey" | "preferByok" | "hasBirthDate" | "manifest">,
   tool: ToolName,
 ): HttpError | undefined {
   if (!ready.entitlement.isActive) return needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) return needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) return needs.key();
   if (!ready.hasBirthDate) return needs.birthDate();
   if (!supportedTools(ready.manifest).includes(tool)) return needs.tool(tool);
   return undefined;
@@ -1644,16 +1646,17 @@ export async function assertChatReady(
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
   if (!ready.entitlement.isActive) throw needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) throw needs.key();
   const at = now();
-  const managed = isManagedTier(ready.entitlement.tier);
-  const steppedDown = managed
+  // Optional BYOK on Standard / Pro runs on the family's key: no managed step-down applies.
+  const effectiveManaged = isManagedTier(ready.entitlement.tier) && !ready.preferByok;
+  const steppedDown = effectiveManaged
     ? await isManagedSteppedDown(db, familyId, ready.entitlement, at)
     : false;
   await enforceLlmCaps(db, {
     familyId,
     entitlement: ready.entitlement,
-    billingMode: managed ? "managed" : "byok",
+    billingMode: effectiveManaged ? "managed" : "byok",
     purpose: "chat",
     steppedDown,
     now: at,
@@ -1678,7 +1681,7 @@ async function parentTurn(
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
   if (!ready.entitlement.isActive) throw needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
   const { claimed } = await claimCall(db, babyRow.id, now(), true, {
     keepPending: true,
@@ -1686,7 +1689,9 @@ async function parentTurn(
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, babyRow.id, deviceId);
     if (!prepared.entitlement.isActive) throw needs.subscription();
-    if (prepared.entitlement.tier === "byok" && prepared.key === undefined) throw needs.key();
+    if (usesByokExecution(prepared.entitlement, prepared.preferByok) && prepared.key === undefined) {
+      throw needs.key();
+    }
     const turn = await runTurn(prepared, {
       purpose: input.purpose,
       reason: input.reason,
@@ -1870,7 +1875,7 @@ export async function answerQuestion(
 
   const canCallModel =
     prepared.entitlement.isActive &&
-    (prepared.entitlement.tier !== "byok" || prepared.key !== undefined);
+    (!usesByokExecution(prepared.entitlement, prepared.preferByok) || prepared.key !== undefined);
   if (!outcome.done || !outcome.anyAnswered || !canCallModel) {
     return persistAnswersWithoutModel();
   }

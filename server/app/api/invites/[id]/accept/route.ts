@@ -33,7 +33,9 @@ export const POST = authedRoute<Params>(async (request, { db, session, now }, pa
   const result = await acceptInvite(db, session, params.id, body, now, getDeps().qstash);
   const entitlement = await resolveEntitlement(db, result.family.id, now);
   return json({
-    family: familyJson(result.family, { managed: isManagedTier(entitlement.tier) }),
+    family: familyJson(result.family, {
+      managed: isManagedTier(entitlement.tier) && !result.family.preferByok,
+    }),
     member: memberJson(result.member),
     members: result.members.map(memberJson),
     babies: result.babies.map(babyJson),

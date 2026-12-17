@@ -313,6 +313,27 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(section(5)).toContain("90 days");
   });
 
+  it("discloses optional Standard/Pro BYOK key handling and inference routing on /privacy (LUL-7)", () => {
+    const html = render(PrivacyPage);
+    const section = (n: number) => {
+      const start = html.indexOf(`>${n}. `);
+      const end = html.indexOf(`>${n + 1}. `, start);
+      expect(start).toBeGreaterThan(-1);
+      return html.slice(start, end === -1 ? undefined : end);
+    };
+    const s1 = section(1).replace(/&#x27;|&apos;/g, "'");
+    expect(s1).toContain("BYOK Credentials");
+    expect(s1).toMatch(/optional/i);
+    expect(s1).toMatch(/Standard or Pro/);
+    expect(s1).toContain("AES-256-GCM");
+    expect(s1).toMatch(/never stored in plaintext on your device/);
+    expect(s1).toMatch(/permanently deleted from Lull's server when you turn off/);
+    const s3 = section(3).replace(/&#x27;|&apos;/g, "'");
+    expect(s3).toMatch(/zero-data-retention/i);
+    expect(s3).toMatch(/opts in to using their own OpenRouter key/);
+    expect(s3).toMatch(/governed by your own OpenRouter account settings/);
+  });
+
   it("renders cookie-less Vercel Web Analytics and Speed Insights inside the root layout body", () => {
     const source = fs.readFileSync(path.resolve(import.meta.dirname, "../app/layout.tsx"), "utf8");
     expect(source).toContain('import { Analytics } from "@vercel/analytics/next";');

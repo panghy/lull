@@ -157,6 +157,44 @@ final class SettingsModel {
     func setKey(_ k: String) async {
         await save(k.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
     }
+
+    // MARK: LUL-7 optional BYOK on Standard / Pro
+
+    /// A switch of optional BYOK is in flight.
+    var byokBusy = false
+    /// Why the last switch did not happen.
+    var byokError: String?
+
+    /// Turns the owner's "Use my own OpenRouter key" on or off. Off deletes the key on the server (no idle key at rest).
+    /// Returns whether the server took it; the caller then refreshes billing so Model & key shows or hides.
+    @discardableResult
+    func setPreferByok(_ on: Bool) async -> Bool {
+        on ? await byokChange { try await self.api.setPreferByok(true) } : await switchBackToIncludedAI()
+    }
+
+    /// The 1-tap "Switch back to Lull's included AI": deletes the stored key and turns optional BYOK off in one step.
+    @discardableResult
+    func switchBackToIncludedAI() async -> Bool {
+        await byokChange { try await self.api.deleteKey() }
+    }
+
+    private func byokChange(_ call: @escaping () async throws -> SettingsDTO) async -> Bool {
+        byokBusy = true; defer { byokBusy = false }
+        byokError = nil
+        let e = store.currentEpoch
+        do {
+            let s = try await call()
+            if store.currentEpoch == e { settings = s; modelError = nil; keyError = nil; pendingConnectedKey = nil }
+            return true
+        } catch {
+            if expired(error, epoch: e) { return false }
+            if OwnerOnly.isRefusal(error) { byokError = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { byokError = "Settings are not available yet." }
+            else if case .server(_, let body)? = error as? APIError, let m = OnboardingModel.serverMessage(body) { byokError = m }
+            else { byokError = "Could not change that. Try again." }
+            return false
+        }
+    }
 }
 
 extension SettingsModel: KeyCardModel {
@@ -182,6 +220,8 @@ struct SettingsView: View {
     @State private var showPlanPicker = false
     @State private var showKeyCard = false
     @State private var showModelPicker = false
+    /// LUL-7: asks before switching back to included AI from Model & key (the saved key is deleted).
+    @State private var confirmSwitchBack = false
     @AppStorage(StatsPrefs.boundaryKey) private var statsBoundary = DayBoundary.midnight.rawValue
     @State private var babyCard: BabyDTO?
     @State private var addingBaby = false
@@ -304,7 +344,12 @@ struct SettingsView: View {
                 ownerName: store.familyOwnerName,
                 onSubscribe: { showPlanPicker = true },
                 onConnectKey: { model.beginKeyCard(); showKeyCard = true },
-                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } }
+                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } },
+                hasSavedKey: model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil,
+                byokBusy: model.byokBusy,
+                byokError: model.byokError,
+                onEnableByok: { Task { if await model.setPreferByok(true) { await afterByokChange() } } },
+                onSwitchBack: { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
             )
         case .modelKey:
             Section {
@@ -358,6 +403,16 @@ struct SettingsView: View {
                 }.accessibilityIdentifier("keyRow")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                 LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
+                // LUL-7: when the owner's own key fails (no key, no credit, refused), included AI is one tap away (owner only).
+                if model.canChange && billing.status?.isManaged == true && billing.status?.preferByok == true {
+                    Button(BillingCopy.switchBackToIncludedAI) {
+                        if model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil { confirmSwitchBack = true }
+                        else { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
+                    }
+                    .foregroundStyle(Theme.lavender).disabled(model.byokBusy)
+                    .accessibilityIdentifier("modelKey.switchBackToIncludedAI")
+                    if let e = model.byokError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelKey.byokError") }
+                }
             } header: { SettingsGlass.header("Model & key", id: "modelKey") }
             footer: {
                 if let note = model.ownerNote {
@@ -574,6 +629,12 @@ struct SettingsView: View {
                 Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await leaveFamily() } } }
                     .accessibilityIdentifier("makeOwnerThenLeave")
             }
+            .alert(BillingCopy.switchBackConfirmation, isPresented: $confirmSwitchBack) {
+                Button(BillingCopy.switchBackToIncludedAI, role: .destructive) {
+                    Task { if await model.switchBackToIncludedAI() { await afterByokChange() } }
+                }.accessibilityIdentifier("modelKey.confirmSwitchBack")
+                Button("Cancel", role: .cancel) {}
+            }
             .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }
@@ -588,6 +649,11 @@ struct SettingsView: View {
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
         }
+        // optional BYOK turned on or off (here or on another phone): Model & key shows or hides
+        .onChange(of: billing.status?.preferByok) { _, _ in
+            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+            Task { await model.load() }
+        }
         .onChange(of: billing.status?.tier) { oldTier, newTier in
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             if oldTier != newTier {
@@ -601,6 +667,15 @@ struct SettingsView: View {
         .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again
         .onChange(of: tabActive) { _, active in if active { Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
+    }
+
+    /// After optional BYOK turned on or off: the billing answer decides whether Model & key shows, the iPad split leaves a hidden
+    /// part, and the plan refreshes calmly on the AI the family now uses.
+    private func afterByokChange() async {
+        await billing.refreshStatus()
+        part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+        await model.load()
+        if billing.status?.isActive == true { await store.refresh(showPlanning: true) }
     }
 
     private func loadNotificationStatus() async {
