@@ -339,6 +339,17 @@ import XCTest
 
     /// Sleep and Feeding side by side when the page is wide enough (the iPad, the unfolded Duo); one column on the phone.
     func testColumnsByWidth() {
+        // TF31 round 2: beside the rail the page keeps Home's margins and its chip row, so the baby's chip does not move between them
+        XCTAssertEqual(StatsLayout.sideMargin(.compact), 20)
+        XCTAssertEqual(StatsLayout.sideMargin(.rail), 28)
+        XCTAssertEqual(StatsLayout.sideMargin(.wide), 28)
+        XCTAssertEqual(StatsLayout.sideMargin(.rail), EdgeMargins.side(.rail), "Home's side margin")
+        XCTAssertEqual(StatsLayout.rangeSegmentMinHeight, 36)
+        XCTAssertEqual(StatsLayout.rangePickerInset, 4)
+        XCTAssertEqual(StatsLayout.rangePickerHeight, 44, "as tall as the baby's chip: they share one centre line")
+        XCTAssertEqual(StatsLayout.rangePickerHeight, StatsLayout.rangeSegmentMinHeight + 2 * StatsLayout.rangePickerInset)
+        XCTAssertTrue(StatsLayout.pinsHeader(hasChip: true), "rail and wide: the chip row is pinned above the scroll, as on Home")
+        XCTAssertFalse(StatsLayout.pinsHeader(hasChip: false), "the phone: the chip is Home's, pinned above the pages")
         XCTAssertEqual(StatsLayout.columns(width: 390), 1)
         XCTAssertEqual(StatsLayout.columns(width: 700), 1)
         XCTAssertEqual(StatsLayout.columns(width: 820), 2)

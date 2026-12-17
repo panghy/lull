@@ -1105,6 +1105,106 @@ import SwiftUI
         window.isHidden = true
     }
 
+    // MARK: The Apple Watch Smart Stack (TF31 round 2)
+
+    /// A view drawn in a window (live timers and bars render there), at `scale`.
+    func renderInWindow(_ view: some View, width: CGFloat, scale: CGFloat = 2) async throws -> UIImage {
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) })
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: AnyView(view))
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: width, height: 2000))
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        host.view.frame = window.bounds
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        let format = UIGraphicsImageRendererFormat(); format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
+    }
+
+    /// Bright pixels (any channel over 140 on the black card) in the part of the image from `from` to `to` (fractions of its width).
+    func brightPixels(_ image: UIImage, from: CGFloat, to: CGFloat) throws -> Int {
+        let cg = try XCTUnwrap(image.cgImage)
+        let w = cg.width, h = cg.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try XCTUnwrap(CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var n = 0
+        for y in 0..<h { for x in Int(CGFloat(w) * from)..<Int(CGFloat(w) * to) {
+            let i = (y * w + x) * 4
+            if max(data[i], data[i + 1], data[i + 2]) > 140 { n += 1 }
+        } }
+        return n
+    }
+
+    func watchPresentations() throws -> [(String, LullActivityPresentation)] {
+        let (babyId, states) = try fixture()
+        func p(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
+            var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
+            edit(&s)
+            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+        }
+        var noName = try p("put_down_soon"); noName.babyName = nil
+        return [("normal", try p("put_down_soon")), ("overdue", try p("put_down_overdue")),
+                ("paused", try p("feed_breast_overlap_night") { $0.localFeedPausedSec = 754; $0.asleepSinceAt = nil }),
+                ("no-name", noName)]
+    }
+
+    /// TF30 dogfood: the Smart Stack card stacked four lines down its left side with a 22 pt timer, the right half empty, and no "Paused". Now the
+    /// context is on the left (the baby, the phase, then "Paused" or the target) and a bold 26 pt timer on the right half, on 41, 45/46 and 49 mm.
+    func testTheWatchCardPutsABoldTimerOnTheRightHalfBesideItsContext() async throws {
+        XCTAssertEqual(LullWatchCard.timerSize, 26); XCTAssertEqual(LullWatchCard.timerWeight, .bold)
+        let ps = try watchPresentations()
+        XCTAssertEqual(LullWatchCard.subline(ps[2].1), "Paused", "a paused feed says so")
+        XCTAssertEqual(LullWatchCard.subline(ps[0].1), ps[0].1.targetLabel, "else the one target")
+        XCTAssertNotNil(ps[0].1.targetLabel)
+        XCTAssertEqual(ps[1].1.tint, .overdue, "overdue: the warm amber timer")
+        for width in LullWatchCard.smartStackWidths {
+            for (name, p) in ps {
+                let image = try await renderInWindow(LullWatchCard(p: p).frame(width: width).background(Color.black), width: width)
+                XCTAssertEqual(image.size.width, width, accuracy: 0.5, "\(name) \(width)")
+                XCTAssertLessThan(image.size.height, 80, "\(name) \(width): three short lines beside the timer, not four stacked (\(image.size.height))")
+                let right = try brightPixels(image, from: 0.55, to: 0.97)
+                XCTAssertGreaterThan(right, 400, "\(name) \(width): the timer fills the right half (\(right) bright pixels)")
+                // two equal halves: nothing of the timer crosses into the left half's context
+                let left = try brightPixels(image, from: 0.06, to: 0.48), all = try brightPixels(image, from: 0, to: 1)
+                XCTAssertGreaterThan(left, 0, "\(name) \(width): the context on the left")
+                XCTAssertLessThan(Double(right), Double(all), "\(name) \(width)")
+            }
+        }
+        XCTAssertEqual(LullWatchCard.smartStackWidths, [152, 170, 188])
+        // the Undo hold keeps its full-width message
+        var undo = ps[0].1
+        undo.undo = UndoBanner(token: "t", label: "Awake logged", actionKind: "awake", targetEventIds: [], expiresAt: 0)
+        let held = try await renderInWindow(LullWatchCard(p: undo).frame(width: 152).background(Color.black), width: 152)
+        XCTAssertGreaterThan(try brightPixels(held, from: 0.03, to: 0.5), 0)
+    }
+
+    /// `LULL_LA_SHOTS`: the Smart Stack card at 152, 170 and 188 pt in its normal, overdue and paused states, one sheet.
+    func testRenderTheWatchCardsForReview() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let ps = try watchPresentations().filter { $0.0 != "no-name" }
+        let sheet = HStack(alignment: .top, spacing: 14) {
+            ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
+                VStack(spacing: 10) {
+                    Text("\(Int(w)) pt").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                    ForEach(Array(ps.enumerated()), id: \.offset) { _, e in
+                        LullWatchCard(p: e.1).frame(width: w).background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(16).background(Color.black)
+        let image = try await renderInWindow(sheet, width: 152 + 170 + 188 + 2 * 14 + 32, scale: 3)
+        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("tf31-watch-smart-stack.png"))
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
     /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, and

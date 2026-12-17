@@ -221,8 +221,16 @@ struct LullLockScreenCard: View {
     }
 }
 
-/// The Apple Watch Smart Stack (`.small`): the icon, the baby, the timer and the one target, no buttons.
+/// The Apple Watch Smart Stack (`.small`): the baby, the phase and "Paused" or the one target on the left, a bold timer on the right half; no
+/// buttons.
 struct LullWatchCard: View {
+    /// The timer: Fraunces bold at 26 pt, the card's hero.
+    static let timerSize: CGFloat = 26
+    static let timerWeight: Font.Weight = .bold
+    /// The Smart Stack's widths: 41 mm, 45/46 mm and the 49 mm Ultra.
+    static let smartStackWidths: [CGFloat] = [152, 170, 188]
+    /// The left column's third line: "Paused" while a feed is paused, else the one target.
+    static func subline(_ p: LullActivityPresentation) -> String? { p.badge ?? p.targetLabel }
     let p: LullActivityPresentation
 
     var body: some View {
@@ -251,27 +259,33 @@ struct LullWatchCard: View {
     }
 
     private var running: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
-                Image(systemName: p.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(p.tint.color)
+        // two equal halves, so the greedy live timer never starves the context beside it
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
                 if let name = p.babyName {
-                    LullBabyDot(index: p.babyColorIndex, size: 6)
-                    Text(name).lineLimit(1)
-                } else {
-                    Text(p.phaseLabel).lineLimit(1)
+                    HStack(spacing: 4) {
+                        LullBabyDot(index: p.babyColorIndex, size: 6)
+                        Text(name).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
+                    }
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).accessibilityHidden(true)
+                    Text(p.phaseLabel).font(LullActivityFont.ui(13, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                }
+                .foregroundStyle(p.tint.color)
+                if let sub = Self.subline(p) {
+                    Text(sub).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
             }
-            .font(LullActivityFont.ui(12, .semibold))
-            .foregroundStyle(LullPalette.text)
-            if p.babyName != nil {
-                Text(p.phaseLabel).font(LullActivityFont.ui(12, .medium)).foregroundStyle(p.tint.color).lineLimit(1)
-            }
-            LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
-                .font(LullActivityFont.display(22, .semibold))
-                .foregroundStyle(p.clockColor)
-                .lineLimit(1).minimumScaleFactor(0.6)
-            if let t = p.targetLabel {
-                Text(t).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            if p.clock != .none {
+                LullActivityClockText(clock: p.clock, countdownFrom: p.track.lowerBound)
+                    .font(LullActivityFont.display(Self.timerSize, Self.timerWeight, relativeTo: .title2))
+                    .foregroundStyle(p.clockColor)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             }
         }
     }

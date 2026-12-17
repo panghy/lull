@@ -346,4 +346,37 @@ import SwiftUI
         XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: false), .semibold)
         XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: true), .bold)
     }
+
+    // MARK: Overdue in the dome: "Nap / overdue by / 45 min", kept inside the arc's chord (TF31 round 2)
+
+    func testAnOverdueTitleSplitsIntoItsSubjectAndOverdueBy() {
+        for (title, subject) in [("Dream feed overdue", "Dream feed"), ("Nap overdue", "Nap"), ("Bedtime overdue", "Bedtime"), ("Feed overdue", "Feed"),
+                                 ("Nap Overdue", "Nap")] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, subject, title); XCTAssertEqual(h.subtitle, "overdue by", title)
+        }
+        for title in ["Nap in", "Awake", "Feed now", "Dream feed now", "Wake in", "Overdue"] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, title); XCTAssertNil(h.subtitle, title)
+        }
+    }
+
+    func testTheEyebrowAndThePillStayInsideTheDomesChord() {
+        for side in [230.0, 362, 760] {
+            let w = CGFloat(side), l = DayRingLayout(boxWidth: w)
+            XCTAssertEqual(DayRingCenter.eyebrowMaxWidth(side: w), 0.46 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.maxWidth(side: w), 0.56 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.fontSize(side: w), 0.035 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).horizontal, 9 * l.u, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).vertical, 4.5 * l.u, accuracy: 1e-9)
+            // the pill at the bottom of the centre block (about 205 u) fits the chord inside the track there, with room on each side
+            let y = l.centerBlockPosition.y + 55 * l.u, inner = l.radius - l.trackWidth / 2
+            let chord = 2 * sqrt(max(0, inner * inner - (y - l.center.y) * (y - l.center.y)))
+            XCTAssertLessThan(DayRingChip.maxWidth(side: w) + 2 * 20 * l.u, chord, "\(side): 20 u clear of the track each side")
+            // and the eyebrow near the top of the block (about 105 u)
+            let ey = l.centerBlockPosition.y - 50 * l.u
+            let echord = 2 * sqrt(max(0, inner * inner - (ey - l.center.y) * (ey - l.center.y)))
+            XCTAssertLessThan(DayRingCenter.eyebrowMaxWidth(side: w) + 2 * 20 * l.u, echord, "\(side): the eyebrow")
+        }
+    }
 }

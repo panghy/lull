@@ -117,6 +117,55 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(el(app, "settingsPart.babies").waitForExistence(timeout: 8), "Settings: the sections list beside the detail")
     }
 
+    // MARK: TF31 round 2: Settings' split and the baby's chip beside the rail
+
+    /// Landscape Settings: the sections list starts beside the rail (no second 92 pt gutter), its heading and the detail's on one line, and
+    /// the day boundary ("Midnight to midnight") on one line.
+    @MainActor func testLandscapeSettingsSplitSitsBesideTheRailWithItsHeadingsOnOneLine() throws {
+        let app = try launch("951x669", landscape: true)
+        XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["tab.settings"].waitForExistence(timeout: 10))
+        let railRight = app.buttons["tab.home"].frame.maxX
+        app.buttons["tab.settings"].tap()
+        let babies = el(app, "settingsPart.babies"), heading = el(app, "settingsHeading"), detail = el(app, "settingsDetailHeading")
+        XCTAssertTrue(babies.waitForExistence(timeout: 8)); XCTAssertTrue(heading.waitForExistence(timeout: 5)); XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        sleep(1)
+        print("DUO settings: rail \(railRight) heading \(heading.frame) detail \(detail.frame) babies \(babies.frame)")
+        XCTAssertLessThan(babies.frame.minX - railRight, 48, "the sections list is beside the rail, not 92 pt further in")
+        XCTAssertLessThan(heading.frame.minX - railRight, 48, "and so is its heading")
+        XCTAssertEqual(heading.frame.minY, detail.frame.minY, accuracy: 1, "the two headings on one line")
+        let boundary = el(app, "stats.boundary")
+        for _ in 0..<4 where !boundary.isHittable { el(app, "settingsForm").swipeUp() }
+        XCTAssertTrue(boundary.exists)
+        XCTAssertLessThan(boundary.frame.height, 44, "\"Midnight to midnight\" on one line (\(boundary.frame))")
+    }
+
+    /// Home and Stats beside the rail: the baby's chip is at exactly the same place on both, in landscape and in portrait.
+    /// The chip on screen (a tab kept alive behind the one shown has its own, not hittable).
+    @MainActor func shownChip(_ app: XCUIApplication) -> XCUIElement? {
+        app.buttons.matching(identifier: "babyChip").allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+    }
+
+    @MainActor func testTheBabyChipDoesNotMoveBetweenHomeAndStats() throws {
+        for (window, landscape) in [("951x669", true), ("669x951", false)] {
+            let app = try launch(window, landscape: landscape)
+            let chip = app.buttons["babyChip"]
+            XCTAssertTrue(chip.waitForExistence(timeout: 10), window)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); sleep(1)
+            let home = try XCTUnwrap(shownChip(app), window).frame
+            app.buttons["tab.stats"].tap()
+            XCTAssertTrue(el(app, "statsView").waitForExistence(timeout: 8), window); sleep(1)
+            let stats = try XCTUnwrap(shownChip(app), "\(window): a chip on Stats").frame
+            print("DUO chip \(window): home \(home) stats \(stats)")
+            XCTAssertEqual(stats.minX, home.minX, accuracy: 0.5, "\(window): the same x")
+            XCTAssertEqual(stats.minY, home.minY, accuracy: 0.5, "\(window): the same y")
+            // pinned: it stays put while the page scrolls
+            el(app, "statsView").swipeUp(); sleep(1)
+            XCTAssertEqual(try XCTUnwrap(shownChip(app)).frame.minY, home.minY, accuracy: 0.5, "\(window): pinned above the scroll")
+            app.terminate()
+        }
+    }
+
     // MARK: Folded: 466
 
     @MainActor func testTheFoldedScreenIsTheIPhoneLayout() throws {
@@ -163,9 +212,16 @@ final class DuoLayoutUITests: XCTestCase {
         for (tag, window, landscape) in [("portrait", "669x951", false), ("landscape", "951x669", true), ("folded", "466x1000", false)] {
             let app = try launch(window, landscape: landscape)
             XCTAssertTrue(el(app, "btn.asleep").waitForExistence(timeout: 10))
-            func shot(_ name: String) { sleep(1); try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png")) }
+            func shot(_ name: String) {
+                sleep(1)
+                // drawn through its UIImage, so a landscape screenshot is saved upright
+                let image = XCUIScreen.main.screenshot().image
+                let upright = UIGraphicsImageRenderer(size: image.size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = image.scale; return f }())
+                    .image { _ in image.draw(at: .zero) }
+                try? upright.pngData()?.write(to: URL(fileURLWithPath: "\(dir)/\(tag)-\(name).png"))
+            }
             shot("1-home")
-            for (id, name) in [("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] {
+            for (id, name) in [("tab.stats", "1b-stats"), ("tab.chat", "2-chat"), ("tab.history", "3-history"), ("tab.settings", "4-settings")] where app.buttons[id].exists {
                 app.buttons[id].tap(); sleep(1); shot(name)
             }
             app.terminate()

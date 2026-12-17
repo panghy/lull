@@ -520,10 +520,20 @@ struct DayRingCenter: View {
         let centre = RingCentre(home: home, plan: plan, now: now, calendar: calendar, feeds: ring.predictedFeeds)
         let ic = contrast == .increased
         VStack(spacing: Self.spacing(showsElapsedWord: centre.showsElapsedWord, layout: metrics.layout)) {
-            // the label (semibold, 5.4% of the box); a countdown or "Feed now" in the accent colour, so it reads at a glance
-            Text(centre.label).font(.system(size: 0.054 * w, weight: .semibold))
-                .foregroundStyle(Self.labelColor(centre.tone, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
+            // the label (semibold, 5.4% of the box); a countdown or "Feed now" in the accent colour, so it reads at a glance. Overdue it is the
+            // subject over a smaller "overdue by" ("Nap / overdue by / 45 min"), so the number is plainly how late. Kept inside the dome's
+            // chord (46% of the box), wrapping early rather than touching the track
+            let header = Self.displayHeader(for: centre.label), tint = Self.labelColor(centre.tone, palette: palette)
+            VStack(spacing: 1.5 * metrics.layout.u) {
+                Text(header.title).font(.system(size: 0.054 * w, weight: .semibold)).foregroundStyle(tint)
+                    .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
+                if let sub = header.subtitle {
+                    Text(sub).font(.system(size: 0.036 * w, weight: .medium)).foregroundStyle(tint.opacity(ic ? 0.95 : 0.78)).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: Self.eyebrowMaxWidth(side: w))
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
             // "Nap now": the number is the awake time, so it is named ("Awake for"), never read as how late
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
                 Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).accessibilityHidden(true)
@@ -559,6 +569,15 @@ struct DayRingCenter: View {
 
     /// The ring's summary for VoiceOver: the time, what the now knob used to show ("2:40 PM"). The centre's title, timer and chip read the
     /// rest, once.
+    /// An overdue title as its subject and "overdue by" ("Dream feed overdue" → "Dream feed", "overdue by"); any other title as it is.
+    static func displayHeader(for title: String) -> (title: String, subtitle: String?) {
+        let suffix = " overdue"
+        guard title.lowercased().hasSuffix(suffix), title.count > suffix.count else { return (title, nil) }
+        return (String(title.dropLast(suffix.count)), "overdue by")
+    }
+    /// The label's widest: 46% of the box, inside the dome's chord at its height.
+    static func eyebrowMaxWidth(side w: CGFloat) -> CGFloat { 0.46 * w }
+
     /// Between the label, the readout and the pill: 5 u (4 u with the "Awake for" line), in ring units so a small ring stays compact.
     static func spacing(showsElapsedWord: Bool, layout l: DayRingLayout) -> CGFloat { (showsElapsedWord ? 4 : 5) * l.u }
     /// The readout's numerals: heavy, black with Increase Contrast.
@@ -612,8 +631,13 @@ struct DayRingChip: View {
         isOverdue ? palette.overdue : (windowIsOpen || stale ? palette.sand : palette.text)
     }
 
-    /// The pill's padding, in ring units (11 u by 4.5 u).
-    static func padding(layout l: DayRingLayout) -> (horizontal: CGFloat, vertical: CGFloat) { (11 * l.u, 4.5 * l.u) }
+    /// The pill's widest: 56% of the box, well inside the dome's chord at its height.
+    static func maxWidth(side w: CGFloat) -> CGFloat { 0.56 * w }
+    /// Its text: 3.5% of the box.
+    static func fontSize(side w: CGFloat) -> CGFloat { 0.035 * w }
+
+    /// The pill's padding, in ring units (9 u by 4.5 u).
+    static func padding(layout l: DayRingLayout) -> (horizontal: CGFloat, vertical: CGFloat) { (9 * l.u, 4.5 * l.u) }
 
     let home: HomeModel
     let ring: DayRingModel
@@ -632,7 +656,7 @@ struct DayRingChip: View {
         Group {
             if let chip {
                 // amber overdue, sand while the window is open or the plan is old; no outline
-                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(0.04 * w, weight: .medium))
+                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(Self.fontSize(side: w), weight: .medium))
                     .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, pad.horizontal).padding(.vertical, pad.vertical)
                     .background(Capsule().fill(palette.chipBg))
@@ -640,7 +664,7 @@ struct DayRingChip: View {
                     .accessibilityHidden(DayRingCenter.chipHiddenFromVoiceOver(centre))
             }
         }
-        .frame(maxWidth: w)
+        .frame(maxWidth: Self.maxWidth(side: w))
         .dynamicTypeSize(...Theme.ringTypeLimit)
     }
 }

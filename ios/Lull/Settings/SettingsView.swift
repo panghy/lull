@@ -261,7 +261,11 @@ struct SettingsView: View {
 
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
+    @Environment(\.headerTop) private var headerTop
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var part = SettingsPart.initial
+    /// Above both headings of the split, so they sit on one line.
+    private var splitTop: CGFloat { SettingsPart.splitTop(headerTop: headerTop) }
 
     /// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
     /// the switches and the segmented control are the system's Liquid Glass.
@@ -274,12 +278,15 @@ struct SettingsView: View {
             Section {
                 HStack(spacing: 12) {
                     IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                    // one line each at the usual sizes ("Midnight to midnight" wrapped to three); the accessibility sizes may wrap
                     Text("Day boundary").foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                     Spacer(minLength: 8)
                     Picker("Day boundary", selection: $statsBoundary) {
                         ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
                     .accessibilityIdentifier("stats.boundary")
                 }
             } header: { SettingsGlass.header("Stats", id: "statsSettings") }
@@ -484,7 +491,15 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .top, spacing: 0) { SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4) }
+        .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+    }
+
+    /// The split's sections list under its heading, on the detail heading's line.
+    private var sidebarColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
+            sidebar
+        }
         .frame(width: CGFloat(SettingsPart.sidebarWidth))
     }
 
@@ -501,17 +516,20 @@ struct SettingsView: View {
             Group {
                 if SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
                     HStack(spacing: 0) {
-                        sidebar.padding(.leading, LayoutMode.railWidth)   // the rail's inset is not applied inside this page
+                        sidebarColumn
                         Rectangle().fill(Theme.line).frame(width: 1)
                         // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
                         NavigationStack {
                             titled(VStack(spacing: 0) {
-                                SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, 8)
-                                form(part.blocks)
+                                SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
+                                form(part.blocks).contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
                             }.frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                            // in the tab no empty bar pushes the heading down; a page pushed from here keeps its back bar
+                            .toolbar(inTab ? .hidden : .automatic, for: .navigationBar)
                         }
                         .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
+                    .padding(.leading, SettingsPart.splitLeadingInset)   // beside the rail, as the single list
                 } else {
                     NavigationStack { titled(form(SettingsPart.visibleListBlocks(for: billing.status))) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
                 }

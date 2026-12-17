@@ -72,7 +72,7 @@ import SwiftUI
         XCTAssertEqual(DayRingCenter.spacing(showsElapsedWord: true, layout: DayRingLayout(boxWidth: 360)), 4, accuracy: 1e-9)
         XCTAssertEqual(DayRingCenter.spacing(showsElapsedWord: false, layout: DayRingLayout(boxWidth: 230)), 5 * 230 / 360, accuracy: 1e-9)
         let pad = DayRingChip.padding(layout: DayRingLayout(boxWidth: 720))
-        XCTAssertEqual(pad.horizontal, 22, accuracy: 1e-9); XCTAssertEqual(pad.vertical, 9, accuracy: 1e-9)
+        XCTAssertEqual(pad.horizontal, 18, accuracy: 1e-9, "9 u: chord-safe"); XCTAssertEqual(pad.vertical, 9, accuracy: 1e-9)
     }
 
     func testTheZenithLabelAndTheTimestampsStayInsideTheBox() {
