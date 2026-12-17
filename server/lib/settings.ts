@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { findFamily } from "./account";
 import { requireOwner, type Session } from "./auth/session";
-import { resolveEntitlement } from "./billing/entitlement";
+import { resolveEntitlement, type ResolvedEntitlement } from "./billing/entitlement";
 import { isManagedTier } from "./billing/products";
 import { usesByokExecution } from "./billing/routing";
 import type { Db } from "./db/client";
@@ -240,17 +240,7 @@ export async function saveKey(db: Db, session: Session, rawKey: string, now: Dat
   const { familyId } = session;
   const entitlement = await resolveEntitlement(db, familyId, now);
   const { preferByok } = await findFamily(db, familyId);
-  if (
-    isManagedTier(entitlement.tier) &&
-    !entitlement.isPendingByokDowngrade &&
-    !preferByok
-  ) {
-    throw new HttpError(
-      403,
-      "managed_tier_no_byok_key",
-      "Your current plan includes managed AI and does not use a personal OpenRouter key.",
-    );
-  }
+  if (!mayHoldKey(entitlement, preferByok)) throw managedTierNoKey();
   const key = rawKey.trim();
   if (key.length < 20 || key.length > 300 || /\s/.test(key) || !isStorableText(key)) {
     throw new HttpError(400, "invalid_key", "That does not look like an OpenRouter key.");
@@ -282,18 +272,38 @@ export async function saveKey(db: Db, session: Session, rawKey: string, now: Dat
 
   await db.transaction(async (tx) => {
     const [fam] = await tx
-      .select({ id: family.id })
+      .select({ id: family.id, preferByok: family.preferByok })
       .from(family)
       .where(eq(family.id, familyId))
       .for("no key update");
     if (!fam) throw unauthorized();
     await requireOwner(tx, session);
+    // Checked again under the lock: optional BYOK may have been turned off (and the key deleted)
+    // while OpenRouter was checking this key. Storing it then would leave an idle key at rest.
+    const lockedEntitlement = await resolveEntitlement(tx, familyId, now);
+    if (!mayHoldKey(lockedEntitlement, fam.preferByok)) throw managedTierNoKey();
     await tx
       .update(family)
       .set({ openrouterKeyEncrypted: secrets.encrypt(key, keyContext(familyId)) })
       .where(eq(family.id, familyId));
   });
   return settingsJson(db, familyId, now, { creditLeftUsd });
+}
+
+/**
+ * Whether the family may store an OpenRouter key: any plan that is not managed, a managed plan
+ * renewing into BYOK (the key is pre-saved for renewal), or a managed plan with optional BYOK on.
+ */
+function mayHoldKey(entitlement: ResolvedEntitlement, preferByok: boolean): boolean {
+  return !isManagedTier(entitlement.tier) || entitlement.isPendingByokDowngrade || preferByok;
+}
+
+function managedTierNoKey(): HttpError {
+  return new HttpError(
+    403,
+    "managed_tier_no_byok_key",
+    "Your current plan includes managed AI and does not use a personal OpenRouter key.",
+  );
 }
 
 /**

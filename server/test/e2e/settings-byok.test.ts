@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { family, familySubscription, llmCall } from "@/lib/db/schema";
+import { getDeps } from "@/lib/deps";
 
 import { rawRequest, request, setupApi, TEST_MANAGED_KEY } from "../harness";
 import { VALID_KEY } from "../openrouter-mock";
@@ -184,6 +185,38 @@ describe("optional BYOK on Standard & Pro", () => {
     expect(ctx.openrouter.chats.at(-1)!.key).toBe(TEST_MANAGED_KEY);
     expect(ctx.openrouter.chats.at(-1)!.body.model).toBe("managed/standard-model");
   });
+
+  for (const [label, turnOff] of [
+    ["DELETE /api/settings/key", (token: string) => deleteKey(token)],
+    ["PATCH preferByok false", (token: string) => patch(token, { preferByok: false })],
+  ] as const) {
+    it(`never stores a key when ${label} lands while OpenRouter checks it`, async () => {
+      const session = await ctx.signInReady({ tier: "standard", key: false });
+      expect((await patch(session.token, { preferByok: true })).status).toBe(200);
+
+      // The owner turns BYOK off on another phone while this phone's key check is in flight.
+      const base = getDeps().openrouter;
+      let raced = 0;
+      ctx.useDeps({
+        openrouter: {
+          ...base,
+          keyInfo: async (key: string) => {
+            raced += 1;
+            expect((await turnOff(session.token)).status).toBe(200);
+            return base.keyInfo(key);
+          },
+        },
+      });
+
+      const res = await putKey(session.token, VALID_KEY);
+      expect(raced).toBe(1);
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe("managed_tier_no_byok_key");
+      const row = await familyRow(session.family.id);
+      expect(row.openrouterKeyEncrypted).toBeNull();
+      expect(row.preferByok).toBe(false);
+    });
+  }
 
   it("debug calls show the family's own BYOK rows but keep earlier managed rows redacted", async () => {
     const session = await ctx.signInReady({ tier: "standard", key: false });
