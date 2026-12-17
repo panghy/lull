@@ -212,6 +212,17 @@ import XCTest
         XCTAssertEqual(cases, 48)
     }
 
+    /// LUL-2 review (Clement): on iPad mini portrait the nap sun's disc touched the ring track's outer edge at the upper right. Beside the
+    /// rail, the whole disc (not just its centre) now clears the track with room to spare, on every rail screen.
+    func testTheRailNapSunDiscClearsTheRingTrack() {
+        for p in Self.profiles where AmbientSkyFrame.of(p.metrics).bucket == .rail {
+            let sun = AmbientOrbPlacement.sun(AmbientState.dayNap.scene, p.metrics)
+            let dome = dome(p)
+            let gap = hypot(sun.x - dome.center.x, sun.y - dome.center.y) - AmbientOrbPlacement.sunRadius - dome.outer
+            XCTAssertGreaterThanOrEqual(gap, 8, "\(p.name): the sun's disc clears the ring track (gap \(gap) pt)")
+        }
+    }
+
     /// TF31: on the unfolded Duo in landscape the nap's sun sat low on the left, behind the + and the Stirring button.
     func testTheDuoNapSunIsNeverLowOnTheLeft() {
         for p in Self.profiles where p.w == 951 && p.h == 669 {
@@ -252,7 +263,7 @@ import XCTest
     func testTheAnchors() {
         let nap = AmbientState.dayNap.scene.sun
         XCTAssertEqual(nap.compact, AmbientOrbAnchor(fx: 0.90, fy: 0.240, maxDy: 148))
-        XCTAssertEqual(nap.rail.fx, 0.90); XCTAssertEqual(nap.rail.fy, 0.215)
+        XCTAssertEqual(nap.rail.fx, 0.90); XCTAssertEqual(nap.rail.fy, 0.18)
         XCTAssertEqual(nap.wide.fx, 0.88); XCTAssertEqual(nap.wide.fy, 0.220)
         XCTAssertEqual(AmbientState.dayAwake.scene.sun.compact, AmbientOrbAnchor(fx: 0.80, fy: 0.135, maxDy: 68))
         XCTAssertEqual(AmbientState.nightAsleep.scene.moon.rail.fx, 0.86); XCTAssertEqual(AmbientState.nightWaking.scene.moon.wide.fy, 0.120)

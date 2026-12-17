@@ -72,7 +72,7 @@ enum AmbientState: String, CaseIterable, Equatable {
                          cloudAlpha: 0.065, cloudDy: 0, cloudColor: .init(255, 236, 214), cloudTop: .init(255, 242, 226), stars: 0, warm: 0, near: 0, sway: 0.67)
         case .dayNap:
             AmbientScene(top: .init(34, 32, 95), bottom: .init(10, 11, 44),
-                         sun: .init(compact: .init(fx: 0.90, fy: 0.240, maxDy: 148), rail: .init(fx: 0.90, fy: 0.215), wide: .init(fx: 0.88, fy: 0.220)),
+                         sun: .init(compact: .init(fx: 0.90, fy: 0.240, maxDy: 148), rail: .init(fx: 0.90, fy: 0.18), wide: .init(fx: 0.88, fy: 0.220)),
                          sunAlpha: 0.3, sunGlow: 0.10,
                          sunColor: .init(232, 176, 140), sunHighlight: .init(244, 202, 170), rays: 0,
                          moon: AmbientOrbPlacement.parkedMoon, moonAlpha: 0, moonColor: .init(226, 224, 250), moonGlow: 0.14,
