@@ -70,6 +70,11 @@ final class WatchStore {
         self.pendingCount = queue.count
     }
 
+    #if DEBUG
+    /// Tests only: a snapshot for a store that was wiped and re-authorised.
+    func seedForTests(_ s: WatchSnapshot) { snapshot = s }
+    #endif
+
     // MARK: Reading
 
     var activeBabyId: String? { snapshot.activeBaby?.id }
@@ -201,7 +206,7 @@ final class WatchStore {
 
     /// Sign-out, or a 401: the token, the queue, the cache, the complication and the Watch face go, and the reconnect screen shows.
     func wipeEverything() {
-        flushTask?.cancel(); undoTask?.cancel()
+        flushTask?.cancel(); flushTask = nil; undoTask?.cancel()
         auth.wipe(); queue.wipe(); snapshotStore.wipe(); complication.wipe()
         snapshot = WatchSnapshot(); undoPill = nil; pendingCount = 0; isSignedIn = false; lastPublished = nil
         reloadComplications()
@@ -245,7 +250,8 @@ final class WatchStore {
         guard isSignedIn, flushTask == nil, queue.count > 0 else { return }
         flushTask = Task { [weak self] in
             await self?.drain()
-            self?.flushTask = nil
+            // a task that a wipe cancelled must not clear the reference of the flush a new token started
+            if !Task.isCancelled { self?.flushTask = nil }
         }
     }
 
@@ -269,7 +275,7 @@ final class WatchStore {
                     await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
                     failures += 1
                 case .server(let code, _):
-                    if code >= 500 {
+                    if code >= 500 || code == 408 || code == 429 {
                         pendingCount = queue.count
                         await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
                         failures += 1

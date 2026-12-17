@@ -8,6 +8,8 @@ import WatchConnectivity
     var isReachable: Bool { get }
     /// Set by the bridge: one message, `transferUserInfo` or live, from the Watch.
     var onMessage: (([String: Any]) -> Void)? { get set }
+    /// Set by the bridge: the Watch was paired, unpaired, or its app installed or removed.
+    var onStateChange: (() -> Void)? { get set }
     func activate()
     func sendMessage(_ message: [String: Any])
     func transferUserInfo(_ userInfo: [String: Any])
@@ -40,6 +42,9 @@ final class PhoneWatchBridge {
     private let hints: () -> Hints
     private let clock: () -> Date
     private var minting = false
+    /// The one proactive mint of this launch/sign-in was made: later syncs must not mint again (the 10 an hour cap, and a token that
+    /// replaces one whose `authAck` is still in transit would cost the Watch its queued logs). Only the Watch's `requestAuth` mints after it.
+    private var proactiveAttempted = false
 
     init(transport: WatchTransport, api: APIClient, defaults: UserDefaults = .standard, appBuild: String, isSignedIn: @escaping () -> Bool,
          hints: @escaping () -> Hints, clock: @escaping () -> Date = { Date() }) {
@@ -55,13 +60,17 @@ final class PhoneWatchBridge {
             guard let self else { return }
             Task { @MainActor in await self.handle(message) }
         }
+        transport.onStateChange = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in await self.watchStateChanged(isPaired: self.transport.isPaired, isWatchAppInstalled: self.transport.isWatchAppInstalled) }
+        }
         transport.activate()
     }
 
     /// A message from the Watch.
     func handle(_ message: [String: Any]) async {
         switch message["type"] as? String {
-        case "requestAuth": await mintAndSend()
+        case "requestAuth": await mintAndSend(proactive: false)
         case "authAck": defaults.set(true, forKey: Self.ackKey)
         default: break
         }
@@ -69,12 +78,21 @@ final class PhoneWatchBridge {
 
     /// Once per sign-in, while a Watch with the app is paired and has not confirmed a token yet.
     func provisionIfNeeded() async {
-        guard !watchProvisionedAck else { return }
-        await mintAndSend()
+        guard !watchProvisionedAck, !proactiveAttempted else { return }
+        await mintAndSend(proactive: true)
     }
 
-    private func mintAndSend() async {
+    /// The Watch was unpaired or its app removed: its token is ended on the server, and a later re-pair provisions cleanly.
+    func watchStateChanged(isPaired: Bool, isWatchAppInstalled: Bool) async {
+        guard !(isPaired && isWatchAppInstalled), watchProvisionedAck || proactiveAttempted else { return }
+        defaults.set(false, forKey: Self.ackKey)
+        proactiveAttempted = false
+        if isSignedIn() { try? await api.revokeWatchToken() }
+    }
+
+    private func mintAndSend(proactive: Bool) async {
         guard isSignedIn(), transport.isPaired, transport.isWatchAppInstalled, !minting else { return }
+        if proactive { proactiveAttempted = true }
         minting = true
         defer { minting = false }
         guard let token = try? await api.mintWatchToken(appBuild: appBuild), isSignedIn() else { return }
@@ -98,6 +116,7 @@ final class PhoneWatchBridge {
     /// Sign-out, delete account, leaving the family: the Watch wipes itself. The server ended its session already.
     func signedOut() {
         defaults.set(false, forKey: Self.ackKey)
+        proactiveAttempted = false
         guard transport.isPaired else { return }
         send(["type": "signOut"])
         transport.updateApplicationContext(["signedIn": false, "snapshotUpdatedAt": clock().timeIntervalSince1970])
@@ -117,6 +136,8 @@ final class SystemWatchTransport: NSObject, WatchTransport, WCSessionDelegate {
     var isPaired: Bool { session?.isPaired ?? false }
     var isWatchAppInstalled: Bool { session?.isWatchAppInstalled ?? false }
     var isReachable: Bool { session?.isReachable ?? false }
+
+    var onStateChange: (() -> Void)?
 
     func activate() {
         guard let session else { return }
@@ -143,7 +164,7 @@ final class SystemWatchTransport: NSObject, WatchTransport, WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
-    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {}
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) { Task { @MainActor in self.onStateChange?() } }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         let boxed = Boxed(message)
@@ -165,6 +186,7 @@ final class NullWatchTransport: WatchTransport {
     var isWatchAppInstalled: Bool { false }
     var isReachable: Bool { false }
     var onMessage: (([String: Any]) -> Void)?
+    var onStateChange: (() -> Void)?
     func activate() {}
     func sendMessage(_ message: [String: Any]) {}
     func transferUserInfo(_ userInfo: [String: Any]) {}

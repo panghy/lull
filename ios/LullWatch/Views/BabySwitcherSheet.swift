@@ -36,11 +36,16 @@ struct BabySwitcherSheet: View {
 }
 
 nonisolated enum WatchBabySummary {
+    /// "Bedtime" for the night's sleep, "Nap" for a day sleep.
+    static func nextSleepWord(_ s: WatchNowState) -> String {
+        s.isBedtime || s.phaseLabel.localizedCaseInsensitiveContains("bed") ? "Bedtime" : "Nap"
+    }
+
     static func text(_ s: WatchNowState, now: Date) -> String {
         switch (s.mode, s.clock) {
         case (.asleep, .countUp(let from)): return "Asleep \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.nursing, .countUp(let from)): return "Feeding \(WatchFmt.duration(now.timeIntervalSince(from)))"
-        case (.awake, .countDown(let to)): return "\(s.phaseLabel.contains("soon") || s.phaseLabel.contains("now") ? "Nap" : "Nap") in \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.awake, .countDown(let to)): return "\(nextSleepWord(s)) in \(WatchFmt.duration(to.timeIntervalSince(now)))"
         case (.awake, .countUp(let from)) where s.isOverdue: return "Overdue \(WatchFmt.duration(now.timeIntervalSince(from)))"
         default: return s.phaseLabel
         }

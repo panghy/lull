@@ -16,6 +16,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var isOverdue: Bool
     var openSleepId: String?
     var openFeedId: String?
+    /// The next planned sleep is the night's, so the switcher says "Bedtime" and not "Nap".
+    var isBedtime = false
 
     var isAsleep: Bool { mode == .asleep }
 
@@ -76,12 +78,12 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             if now >= ideal {
                 return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime now" : "Nap now", symbol: "moon.stars.fill", tint: .sand,
                                      clock: .countDown(to: downBy), track: lastWake.flatMap { $0 < downBy ? .progress($0...downBy) : nil } ?? .solid,
-                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil)
+                                     subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
             }
             let soon = ideal.timeIntervalSince(now) <= 3600
             return WatchNowState(mode: .awake, phaseLabel: soon ? (bed ? "Bedtime soon" : "Nap soon") : "Awake", symbol: soon ? "moon.stars.fill" : "sun.max.fill",
                                  tint: .sun, clock: .countDown(to: ideal), track: lastWake.flatMap { $0 < ideal ? .progress($0...ideal) : nil } ?? .solid,
-                                 subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil)
+                                 subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }
         return WatchNowState(mode: .awake, phaseLabel: "Awake", symbol: "sun.max.fill", tint: .sun, clock: lastWake.map { .countUp(from: $0) } ?? .none,
                              track: .solid, subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil)

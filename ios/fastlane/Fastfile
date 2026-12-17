@@ -126,9 +126,16 @@ def verify_embedded_watch_app!(app_path)
     _, lint_err, lint_status = Open3.capture3("plutil", "-lint", manifest)
     UI.user_error!("#{name}/PrivacyInfo.xcprivacy failed plutil -lint: #{lint_err}") unless lint_status.success?
 
-    forbidden = signed_entitlements(bundle).keys.select do |key|
+    entitlements = signed_entitlements(bundle)
+    forbidden = entitlements.keys.select do |key|
       key.start_with?("com.apple.developer.healthkit") || key.start_with?("com.apple.developer.icloud-") ||
-        key == "keychain-access-groups" || key.start_with?("com.apple.developer.ubiquity")
+        key.start_with?("com.apple.developer.ubiquity")
+    end
+    # Keychain: none, or only the app's own group (never one shared with the iPhone app).
+    groups = Array(entitlements["keychain-access-groups"])
+    bundle_id = plist_as_hash(File.join(bundle, "Info.plist"))["CFBundleIdentifier"]
+    unless groups.empty? || groups == ["6947A73B2N.#{bundle_id}"]
+      forbidden << "keychain-access-groups=#{groups.inspect}"
     end
     UI.user_error!("#{name} must not carry HealthKit, iCloud or Keychain-sharing entitlements (found #{forbidden.join(', ')})") unless forbidden.empty?
   end

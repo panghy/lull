@@ -66,3 +66,8 @@ enum Fixture {
         return s
     }
 }
+
+extension WatchStore {
+    /// A signed-in snapshot for a store that was wiped and given a new token in the same test.
+    func testSeed(_ s: WatchSnapshot) { seedForTests(s) }
+}

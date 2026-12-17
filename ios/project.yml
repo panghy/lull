@@ -72,10 +72,10 @@ targets:
               /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$WATCH_APPEX/Info.plist"
             fi
             if [ "$CODE_SIGNING_ALLOWED" != "NO" ] && [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ]; then
-              SIGN="/usr/bin/codesign --force --sign $EXPANDED_CODE_SIGN_IDENTITY --preserve-metadata=identifier,entitlements,flags --timestamp=none"
-              if [ -d "$WATCH_APPEX" ]; then $SIGN "$WATCH_APPEX"; fi
-              $SIGN "$WATCH_APP"
-              $SIGN "$APPEX"
+              resign() { /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --preserve-metadata=identifier,entitlements,flags --timestamp=none "$1"; }
+              if [ -d "$WATCH_APPEX" ]; then resign "$WATCH_APPEX"; fi
+              resign "$WATCH_APP"
+              resign "$APPEX"
             fi
           fi
     info:

@@ -11,6 +11,7 @@ import XCTest
     private(set) var userInfos: [[String: Any]] = []
     private(set) var contexts: [[String: Any]] = []
     var onMessage: (([String: Any]) -> Void)?
+    var onStateChange: (() -> Void)?
 
     func activate() { activated = true }
     func sendMessage(_ message: [String: Any]) { messages.append(message) }
@@ -145,6 +146,72 @@ import XCTest
         transport.deliver(["type": "requestAuth"])
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(api.watchMints, 1)
+    }
+
+    // MARK: Proactive mint once, revoke on unpair
+
+    func testProactiveProvisioningMintsOnlyOncePerLaunchWithoutAnAck() async {
+        let b = bridge()
+        await b.provisionIfNeeded()
+        await b.provisionIfNeeded()
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 1, "a sync that repeats must not burn the 10 an hour cap")
+    }
+
+    func testAnExplicitRequestAuthStillMintsAfterAProactiveAttempt() async {
+        let b = bridge()
+        await b.provisionIfNeeded()
+        await b.handle(["type": "requestAuth"])
+        XCTAssertEqual(api.watchMints, 2)
+    }
+
+    func testAnAttemptWithNoPairedWatchDoesNotUseUpTheProactiveMint() async {
+        transport.isWatchAppInstalled = false
+        let b = bridge()
+        await b.provisionIfNeeded()
+        transport.isWatchAppInstalled = true
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 1)
+    }
+
+    func testUnpairingRevokesOnceClearsFlagsAndRePairProvisionsAgain() async {
+        let b = bridge()
+        await b.provisionIfNeeded(); await b.handle(["type": "authAck"])
+        XCTAssertTrue(b.watchProvisionedAck)
+
+        await b.watchStateChanged(isPaired: false, isWatchAppInstalled: true)
+        XCTAssertEqual(api.watchRevokes, 1)
+        XCTAssertFalse(b.watchProvisionedAck)
+        await b.watchStateChanged(isPaired: false, isWatchAppInstalled: true)
+        XCTAssertEqual(api.watchRevokes, 1, "nothing left to revoke")
+
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: true)
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 2)
+    }
+
+    func testUninstallingTheWatchAppRevokesToo() async {
+        let b = bridge()
+        await b.provisionIfNeeded()   // attempted, not yet acknowledged
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: false)
+        XCTAssertEqual(api.watchRevokes, 1)
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: true)
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 2)
+    }
+
+    func testAStateChangeBeforeAnyProvisioningRevokesNothing() async {
+        await bridge().watchStateChanged(isPaired: false, isWatchAppInstalled: false)
+        XCTAssertEqual(api.watchRevokes, 0)
+    }
+
+    func testTransportStateChangesReachTheBridge() async throws {
+        let b = bridge(); b.start()
+        await b.provisionIfNeeded()
+        transport.isWatchAppInstalled = false
+        transport.onStateChange?()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(api.watchRevokes, 1)
     }
 
     // MARK: HTTP

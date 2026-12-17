@@ -64,13 +64,13 @@ struct NowView: View {
 
     private func primary(_ state: WatchNowState) -> some View {
         let action = WatchQuickLog.primary(for: state)
-        let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue.opacity(0.55) : LullPalette.sun)
+        let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue : LullPalette.sun)
         return Button { store.perform(action) } label: {
             HStack(spacing: 6) {
                 Image(systemName: WatchQuickLog.symbol(of: action)).font(.system(size: 15, weight: .semibold))
                 Text(WatchQuickLog.title(of: action, snapshot: store.snapshot)).font(LullActivityFont.ui(18, .semibold))
             }
-            .foregroundStyle(state.isOverdue && !state.isAsleep ? LullPalette.text : LullPalette.onAccent)
+            .foregroundStyle(dimmed ? LullPalette.text : LullPalette.onAccent)
             .frame(maxWidth: .infinity, minHeight: compact ? 38 : 42)
             .background(Capsule().fill(fill))
             .contentShape(Capsule())
@@ -107,7 +107,7 @@ struct NowView: View {
                 .accessibilityLabel("\(slot.title), \(slot.subtitle)")
             }
         }
-        .opacity(dimmed ? 0.18 : 1)
+        .opacity(dimmed ? 0.18 : (store.undoPill == nil ? 1 : 0.35))
     }
 
     private var queuedNote: some View {
@@ -144,7 +144,7 @@ struct WatchHero: View {
                     }
                     .foregroundStyle(state.tint.color)
                     if let sub = state.subline {
-                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7).privacySensitive()
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -160,7 +160,7 @@ struct WatchHero: View {
                 .frame(height: 5)
                 .opacity(dimmed ? 0.6 : 1)
         }
-        .padding(.horizontal, 4)
+        .padding(.leading, 4).padding(.trailing, 10)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(state.phaseLabel)\(state.subline.map { ", \($0)" } ?? "")")
     }
