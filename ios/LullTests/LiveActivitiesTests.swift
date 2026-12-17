@@ -1168,7 +1168,8 @@ import SwiftUI
             for (name, p) in ps {
                 let image = try await renderInWindow(LullWatchCard(p: p).frame(width: width).background(Color.black), width: width)
                 XCTAssertEqual(image.size.width, width, accuracy: 0.5, "\(name) \(width)")
-                XCTAssertLessThan(image.size.height, 80, "\(name) \(width): three short lines beside the timer, not four stacked (\(image.size.height))")
+                // beside the timer: at most four short lines (a two-line phase), well under the old stack of four rows (99.5 pt)
+                XCTAssertLessThan(image.size.height, 90, "\(name) \(width): beside the timer, not stacked under it (\(image.size.height))")
                 let right = try brightPixels(image, from: 0.55, to: 0.97)
                 XCTAssertGreaterThan(right, 400, "\(name) \(width): the timer fills the right half (\(right) bright pixels)")
                 // two equal halves: nothing of the timer crosses into the left half's context
@@ -1185,11 +1186,95 @@ import SwiftUI
         XCTAssertGreaterThan(try brightPixels(held, from: 0.03, to: 0.5), 0)
     }
 
+    /// Every phase the cards can show (`LullActivityPresentation.phaseLabel`).
+    static let allPhaseLabels = ["Asleep", "Stirring", "Wake soon", "Can wake", "Time to wake", "Wake now", "Nap soon", "Bedtime soon", "Nap now",
+                                 "Bedtime now", "Nap overdue", "Bedtime overdue", "Feed soon", "Dream feed soon", "Feed now", "Dream feed now",
+                                 "Feed overdue", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right"]
+
+    /// A text's natural one-line width in the Watch card's phase font.
+    func phaseWidth(_ t: String, font: Font = LullWatchCard.phaseFont) -> CGFloat {
+        UIHostingController(rootView: Text(t).font(font).fixedSize()).sizeThatFits(in: CGSize(width: 2000, height: 200)).width
+    }
+
+    /// The narrowest a text can be set: on one line, or (with two lines) at the best break between two words, as the Watch card sets it.
+    func narrowest(_ text: String, font: Font, lines: Int) -> CGFloat {
+        let words = LullWatchCard.phaseText(text).split(separator: " ").map(String.init)
+        var best = phaseWidth(text, font: font)
+        if lines >= 2 {
+            for k in 1..<max(1, words.count) {
+                best = min(best, [words[..<k].joined(separator: " "), words[k...].joined(separator: " ")].map { phaseWidth($0, font: font) }.max() ?? best)
+            }
+        }
+        return best
+    }
+
+    /// TF31 round 2 follow-up: on 41 and 45 mm "Nap ov…" and "Feeding…" were cut short. Every phase label fits its half of the card with no
+    /// ellipsis: on one line, or wrapped at a space onto the lines it may use, at no less than its smallest scale, on 41, 45/46 and 49 mm.
+    func testEveryWatchPhaseLabelFitsItsHalfWithNoEllipsis() throws {
+        XCTAssertEqual(Set(Self.allPhaseLabels).count, Self.allPhaseLabels.count)
+        for width in LullWatchCard.smartStackWidths {
+            let room = LullWatchCard.columnWidth(cardWidth: width) - (LullWatchCard.showsPhaseIcon ? LullWatchCard.phaseIconAllowance : 0)
+            for label in Self.allPhaseLabels {
+                let words = LullWatchCard.phaseText(label).split(separator: " ").map(String.init)
+                // the narrowest way to set it: one line, or (allowed two lines) the best break between two words
+                var best = phaseWidth(label)
+                if LullWatchCard.phaseLineLimit >= 2 {
+                    for k in 1..<max(1, words.count) {
+                        let lines = [words[..<k].joined(separator: " "), words[k...].joined(separator: " ")]
+                        best = min(best, lines.map { phaseWidth($0) }.max() ?? best)
+                    }
+                }
+                XCTAssertLessThanOrEqual(best * LullWatchCard.phaseMinScale, room,
+                                         "\(Int(width)) pt: \"\(label)\" needs \(best) pt at full size, \(room) pt of room")
+            }
+        }
+        // "Feeding · Left" breaks after its dot, never before it
+        XCTAssertEqual(LullWatchCard.phaseText("Feeding · Left").split(separator: " ").map(String.init), ["Feeding\u{00A0}·", "Left"])
+        XCTAssertEqual(LullWatchCard.phaseText("Nap overdue"), "Nap overdue")
+        // one line first, a step smaller at a time, before it wraps
+        let steps = LullWatchFitText.scales(down: 0.7)
+        XCTAssertEqual(steps.count, 4)
+        for (got, want) in zip(steps, [1, 0.9, 0.8, 0.7] as [CGFloat]) { XCTAssertEqual(got, want, accuracy: 1e-9) }
+        XCTAssertEqual(LullWatchFitText.scales(down: 0.6).count, 5)
+        // a feed's target drops the name the phase already says, keeping the amount and the time
+        var bottle = try watchPresentations()[0].1
+        bottle.targetLabel = "Bottle ~120 ml · was due 12:57"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "~120 ml · was due 12:57")
+        bottle.targetLabel = "Breast feed · due 12:57"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "Breast feed · due 12:57")
+        bottle.targetLabel = "Ideal 1:20"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "Ideal 1:20")
+        // and the third line of every fixture phase fits on one line too
+        let (babyId, states) = try fixture()
+        var sublines = Set(["Paused"])
+        for (_, raw) in states {
+            guard let st = try? decode(raw) else { continue }
+            var dream = st; dream.isDreamFeed = true
+            for s in [st, dream] {
+                if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, state: Self.shifted(s, to: Date()), calendar: .current)) { sublines.insert(sub) }
+            }
+        }
+        XCTAssertGreaterThan(sublines.count, 4)
+        for width in LullWatchCard.smartStackWidths {
+            for sub in sublines {
+                let w = narrowest(sub, font: LullWatchCard.sublineFont, lines: LullWatchCard.sublineLineLimit)
+                XCTAssertLessThanOrEqual(w * LullWatchCard.sublineMinScale, LullWatchCard.columnWidth(cardWidth: width), "\(Int(width)) pt: \"\(sub)\" (\(w) pt)")
+            }
+        }
+        // and the timer keeps its 26 pt bold half
+        XCTAssertEqual(LullWatchCard.timerSize, 26)
+        XCTAssertGreaterThanOrEqual(LullWatchCard.columnWidth(cardWidth: 152), 60)
+    }
+
     /// `LULL_LA_SHOTS`: the Smart Stack card at 152, 170 and 188 pt in its normal, overdue and paused states, one sheet.
     func testRenderTheWatchCardsForReview() async throws {
         guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let ps = try watchPresentations().filter { $0.0 != "no-name" }
+        var ps = try watchPresentations().filter { $0.0 != "no-name" }
+        // the longest phase: "Dream feed overdue"
+        let (babyId, states) = try fixture()
+        var dream = Self.shifted(try decode(try XCTUnwrap(states["feed_overdue"])), to: Date()); dream.isDreamFeed = true
+        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, state: dream, calendar: .current)), at: 2)
         let sheet = HStack(alignment: .top, spacing: 14) {
             ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
                 VStack(spacing: 10) {

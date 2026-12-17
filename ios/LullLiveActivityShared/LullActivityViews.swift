@@ -229,8 +229,31 @@ struct LullWatchCard: View {
     static let timerWeight: Font.Weight = .bold
     /// The Smart Stack's widths: 41 mm, 45/46 mm and the 49 mm Ultra.
     static let smartStackWidths: [CGFloat] = [152, 170, 188]
-    /// The left column's third line: "Paused" while a feed is paused, else the one target.
-    static func subline(_ p: LullActivityPresentation) -> String? { p.badge ?? p.targetLabel }
+    /// The left column's third line: "Paused" while a feed is paused, else the one target, without the feed's name when the phase already
+    /// says it ("Bottle ~120 ml · was due 2:40" → "~120 ml · was due 2:40").
+    static func subline(_ p: LullActivityPresentation) -> String? {
+        if let badge = p.badge { return badge }
+        guard let t = p.targetLabel else { return nil }
+        guard t.contains(" · "), let tilde = t.firstIndex(of: "~") else { return t }
+        return String(t[tilde...])
+    }
+    static let padding: CGFloat = 10
+    static let columnSpacing: CGFloat = 6
+    /// Each half of the card (the context and the timer).
+    static func columnWidth(cardWidth w: CGFloat) -> CGFloat { (w - 2 * padding - columnSpacing) / 2 }
+    /// The phase: 13 pt semibold, on up to two lines (broken at a space) and down to 70%, so "Dream feed overdue" fits half a 41 mm card
+    /// with no ellipsis. No icon on the Watch: the baby's dot and the tinted label carry the state.
+    static let phaseFont = LullActivityFont.ui(13, .semibold)
+    static let phaseMinScale: CGFloat = 0.7
+    static let phaseLineLimit = 2
+    static let showsPhaseIcon = false
+    static let phaseIconAllowance: CGFloat = 15
+    /// The phase as set on the Watch: a "·" stays with the word before it, so "Feeding · Left" breaks as "Feeding ·" / "Left".
+    static func phaseText(_ label: String) -> String { label.replacingOccurrences(of: " · ", with: "\u{00A0}· ") }
+    /// The third line ("Paused", "Ideal 2:30", "~120 ml · was due 2:40"): 10.5 pt on up to two lines (after its "·"), down to 60%.
+    static let sublineFont = LullActivityFont.ui(10.5, .medium)
+    static let sublineMinScale: CGFloat = 0.6
+    static let sublineLineLimit = 2
     let p: LullActivityPresentation
 
     var body: some View {
@@ -253,14 +276,14 @@ struct LullWatchCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .padding(Self.padding)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(p.accessibilityLabel)
     }
 
     private var running: some View {
         // two equal halves, so the greedy live timer never starves the context beside it
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: Self.columnSpacing) {
             VStack(alignment: .leading, spacing: 2) {
                 if let name = p.babyName {
                     HStack(spacing: 4) {
@@ -268,14 +291,11 @@ struct LullWatchCard: View {
                         Text(name).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1)
                     }
                 }
-                HStack(spacing: 4) {
-                    Image(systemName: p.symbol).font(.system(size: 11, weight: .semibold)).accessibilityHidden(true)
-                    Text(p.phaseLabel).font(LullActivityFont.ui(13, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-                }
-                .foregroundStyle(p.tint.color)
+                LullWatchFitText(text: Self.phaseText(p.phaseLabel), size: 13, weight: .semibold, minScale: Self.phaseMinScale)
+                    .foregroundStyle(p.tint.color)
                 if let sub = Self.subline(p) {
-                    Text(sub).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
-                        .lineLimit(1).minimumScaleFactor(0.75)
+                    LullWatchFitText(text: Self.phaseText(sub), size: 10.5, weight: .medium, minScale: Self.sublineMinScale)
+                        .foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -287,6 +307,28 @@ struct LullWatchCard: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             }
+        }
+    }
+}
+
+/// A Watch label that never ends in an ellipsis: one line at full size, else one line a step smaller (down to `minScale`), else two lines
+/// (broken at a space) that may shrink to `minScale`.
+struct LullWatchFitText: View {
+    let text: String
+    let size: CGFloat
+    let weight: Font.Weight
+    let minScale: CGFloat
+
+    /// 100%, 90%, 80%… then `to` itself.
+    static func scales(down to: CGFloat) -> [CGFloat] { stride(from: 1.0, to: Double(to) + 0.05, by: -0.1).map { CGFloat($0) } + [to] }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Self.scales(down: minScale), id: \.self) { k in
+                Text(text).font(LullActivityFont.ui(size * k, weight)).lineLimit(1).fixedSize()
+            }
+            Text(text).font(LullActivityFont.ui(size, weight)).lineLimit(2).minimumScaleFactor(minScale)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
