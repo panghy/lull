@@ -603,10 +603,12 @@ struct SettingsDTO: Codable, Hashable {
     var shortlist: [ModelChoice]
     /// true: OpenRouter lists the model; false: it dropped it; absent: the server does not know yet.
     var modelListed: Bool?
+    /// LUL-7: Standard / Pro owner opted in to the family's own OpenRouter key. Absent on older servers.
+    var preferByok: Bool? = nil
 
     init(keyMasked: String? = nil, hasOpenRouterKey: Bool? = nil, creditLeftUsd: Double? = nil, model: String? = nil,
          reasoning: String? = nil, todayCostUsd: Double? = nil, toolSupport: Bool? = nil,
-         shortlist: [ModelChoice] = [], modelListed: Bool? = nil) {
+         shortlist: [ModelChoice] = [], modelListed: Bool? = nil, preferByok: Bool? = nil) {
         self.keyMasked = keyMasked
         self.hasOpenRouterKey = hasOpenRouterKey
         self.creditLeftUsd = creditLeftUsd
@@ -616,6 +618,7 @@ struct SettingsDTO: Codable, Hashable {
         self.toolSupport = toolSupport
         self.shortlist = shortlist
         self.modelListed = modelListed
+        self.preferByok = preferByok
     }
 
     init(from decoder: Decoder) throws {
@@ -629,6 +632,7 @@ struct SettingsDTO: Codable, Hashable {
         toolSupport = try c.decodeIfPresent(Bool.self, forKey: .toolSupport)
         shortlist = (try? c.decodeIfPresent([ModelChoice].self, forKey: .shortlist)) ?? []
         modelListed = try c.decodeIfPresent(Bool.self, forKey: .modelListed)
+        preferByok = try c.decodeIfPresent(Bool.self, forKey: .preferByok)
     }
 
     /// What to tell the parent about the model in use, or nothing. A dropped model is not described as one that cannot call tools.

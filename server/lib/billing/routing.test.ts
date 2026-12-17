@@ -18,6 +18,7 @@ import {
   fallbackManagedCostUsd,
   isManagedSteppedDown,
   resolveExecution,
+  usesByokExecution,
   type ManagedConfig,
 } from "./routing";
 
@@ -465,6 +466,191 @@ describe("managed AI routing, soft step-down, and Postgres-backed caps", () => {
         managedConfig: TEST_MANAGED_CONFIG,
       }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("LUL-7 optional BYOK on Standard & Pro (prefer_byok)", () => {
+  let testDb: TestDb;
+  const secrets = createSecretBox(Buffer.alloc(32, 7));
+  const now = new Date("2026-12-15T12:00:00.000Z");
+  const FAMILY_KEY = "sk-or-byok-family-key-0000000000";
+
+  beforeAll(async () => {
+    testDb = await createTestDb();
+  }, 60_000);
+
+  beforeEach(async () => {
+    await testDb.reset();
+  });
+
+  afterAll(async () => {
+    await testDb.close();
+  });
+
+  async function seed(opts: {
+    tier: "standard" | "pro" | "byok";
+    preferByok: boolean;
+    withKey?: boolean;
+    autoRenewProductId?: string;
+  }) {
+    const [fam] = await testDb.db
+      .insert(family)
+      .values({ model: "byok/custom-model", reasoningLevel: "high", preferByok: opts.preferByok })
+      .returning();
+    if (opts.withKey) {
+      await testDb.db
+        .update(family)
+        .set({ openrouterKeyEncrypted: secrets.encrypt(FAMILY_KEY, keyContext(fam!.id)) })
+        .where(eqFamily(fam!.id));
+    }
+    const [m] = await testDb.db
+      .insert(member)
+      .values({ familyId: fam!.id, appleSub: `sub-${fam!.id}`, role: "owner" })
+      .returning();
+    await testDb.db.insert(familySubscription).values({
+      originalTransactionId: `orig-${fam!.id}`,
+      familyId: fam!.id,
+      subscriberMemberId: m!.id,
+      subscriberAppleSub: m!.appleSub,
+      productId: `baby.lull.sub.${opts.tier}.monthly`,
+      autoRenewProductId: opts.autoRenewProductId ?? `baby.lull.sub.${opts.tier}.monthly`,
+      tier: opts.tier,
+      status: "active",
+      environment: "production",
+      currentPeriodEnd: new Date("2027-01-15T12:00:00.000Z"),
+    });
+    const [reloaded] = await testDb.db.select().from(family).where(eqFamily(fam!.id));
+    const entitlement = await resolveEntitlement(testDb.db, fam!.id, now);
+    return { fam: reloaded!, entitlement };
+  }
+
+  async function addManagedSpend(familyId: string, usd: string) {
+    await testDb.db.insert(llmCall).values({
+      familyId,
+      purpose: "chat",
+      model: "managed/standard-model",
+      costUsd: usd,
+      billingMode: "managed",
+      createdAt: new Date("2026-12-14T12:00:00.000Z"),
+    });
+  }
+
+  it("usesByokExecution is true only for pure BYOK or a managed tier with prefer_byok", async () => {
+    const std = await seed({ tier: "standard", preferByok: false });
+    expect(usesByokExecution(std.entitlement, false)).toBe(false);
+    expect(usesByokExecution(std.entitlement, true)).toBe(true);
+    const byok = await seed({ tier: "byok", preferByok: false });
+    expect(usesByokExecution(byok.entitlement, false)).toBe(true);
+  });
+
+  it("Standard + prefer_byok + key routes byok with the family's model/reasoning and ignores managed step-down", async () => {
+    const { fam, entitlement } = await seed({ tier: "standard", preferByok: true, withKey: true });
+    await addManagedSpend(fam.id, "50.000000");
+    const exec = await resolveExecution(testDb.db, {
+      family: fam,
+      entitlement,
+      callType: "plan",
+      isMorningBatch: true,
+      now,
+      managedConfig: TEST_MANAGED_CONFIG,
+      byokKey: FAMILY_KEY,
+    });
+    expect(exec).toEqual({
+      ok: true,
+      billingMode: "byok",
+      key: FAMILY_KEY,
+      model: "byok/custom-model",
+      reasoning: "high",
+      steppedDown: false,
+      isSandbox: false,
+    });
+  });
+
+  it("Pro + prefer_byok + key routes byok and its spend never counts towards managed step-down", async () => {
+    const { fam, entitlement } = await seed({ tier: "pro", preferByok: true, withKey: true });
+    const exec = await resolveExecution(testDb.db, {
+      family: fam,
+      entitlement,
+      callType: "chat",
+      isMorningBatch: false,
+      now,
+      managedConfig: TEST_MANAGED_CONFIG,
+      byokKey: FAMILY_KEY,
+    });
+    expect(exec).toMatchObject({ ok: true, billingMode: "byok", model: "byok/custom-model" });
+    await testDb.db.insert(llmCall).values({
+      familyId: fam.id,
+      purpose: "chat",
+      model: "byok/custom-model",
+      costUsd: "40.000000",
+      billingMode: "byok",
+      createdAt: new Date("2026-12-14T12:00:00.000Z"),
+    });
+    expect(
+      await isManagedSteppedDown(testDb.db, fam.id, entitlement, now, TEST_MANAGED_CONFIG),
+    ).toBe(false);
+  });
+
+  it("Standard/Pro + prefer_byok without a key fails closed and never returns the managed key", async () => {
+    for (const tier of ["standard", "pro"] as const) {
+      const { fam, entitlement } = await seed({ tier, preferByok: true });
+      const exec = await resolveExecution(testDb.db, {
+        family: fam,
+        entitlement,
+        callType: "chat",
+        isMorningBatch: false,
+        now,
+        managedConfig: TEST_MANAGED_CONFIG,
+        byokKey: undefined,
+      });
+      expect(exec).toEqual({ ok: false, reason: "no_key" });
+      expect(JSON.stringify(exec)).not.toContain(TEST_MANAGED_CONFIG.openrouterKey!);
+    }
+  });
+
+  it("a pre-saved key during a pending BYOK downgrade (prefer_byok false) stays on managed AI", async () => {
+    const { fam, entitlement } = await seed({
+      tier: "standard",
+      preferByok: false,
+      withKey: true,
+      autoRenewProductId: "baby.lull.sub.byok.monthly",
+    });
+    expect(entitlement.isPendingByokDowngrade).toBe(true);
+    expect(fam.openrouterKeyEncrypted).not.toBeNull();
+    const exec = await resolveExecution(testDb.db, {
+      family: fam,
+      entitlement,
+      callType: "chat",
+      isMorningBatch: false,
+      now,
+      managedConfig: TEST_MANAGED_CONFIG,
+      byokKey: FAMILY_KEY,
+    });
+    expect(exec).toMatchObject({
+      ok: true,
+      billingMode: "managed",
+      key: TEST_MANAGED_CONFIG.openrouterKey,
+    });
+  });
+
+  it("compact with prefer_byok routes byok with reasoning off (or low when mandatory)", async () => {
+    const { fam, entitlement } = await seed({ tier: "standard", preferByok: true, withKey: true });
+    const exec = await resolveExecution(testDb.db, {
+      family: fam,
+      entitlement,
+      callType: "compact",
+      isMorningBatch: false,
+      now,
+      managedConfig: TEST_MANAGED_CONFIG,
+      byokKey: FAMILY_KEY,
+    });
+    expect(exec).toMatchObject({
+      ok: true,
+      billingMode: "byok",
+      model: "byok/custom-model",
+      reasoning: "off",
+      steppedDown: false,
+    });
   });
 });
 

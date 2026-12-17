@@ -20,6 +20,7 @@ import {
   type BillingCadence,
   type EntitlementTier,
 } from "./products";
+import { usesByokExecution } from "./routing";
 
 export type EntitlementSource = "override" | "subscription" | "transition_grace" | "free";
 
@@ -69,6 +70,11 @@ export interface BillingStatusResponse {
   appAccountToken: string | null;
   steppedDown: boolean;
   environment: BillingEnvironment | null;
+  /**
+   * Owner opt-in to the family's own OpenRouter key on Standard / Pro. Separate from `tier`,
+   * which stays "standard" or "pro". Always false on Free and the BYOK tier.
+   */
+  preferByok: boolean;
 }
 
 function isSubscriptionActiveAt(
@@ -235,7 +241,10 @@ export async function billingStatusJson(
   const [entitlement, [fam], familyMembers] = await Promise.all([
     resolveEntitlement(db, session.familyId, now),
     db
-      .select({ openrouterKeyEncrypted: family.openrouterKeyEncrypted })
+      .select({
+        openrouterKeyEncrypted: family.openrouterKeyEncrypted,
+        preferByok: family.preferByok,
+      })
       .from(family)
       .where(eq(family.id, session.familyId))
       .limit(1),
@@ -265,6 +274,8 @@ export async function billingStatusJson(
         sub.subscriberAppleSub === caller.appleSub));
 
   const hasOpenRouterKey = fam?.openrouterKeyEncrypted !== null && fam !== undefined;
+  const preferByok = isManagedTier(entitlement.tier) && fam?.preferByok === true;
+  const byokExecution = usesByokExecution(entitlement, preferByok);
 
   const status: BillingStatusKind =
     entitlement.source === "override"
@@ -304,9 +315,11 @@ export async function billingStatusJson(
     showBillingGraceBanner: entitlement.isGracePeriod && isPayer,
     showTransitionGraceBanner: entitlement.source === "transition_grace",
     pendingByokKeyNeeded: entitlement.isPendingByokDowngrade && !hasOpenRouterKey,
-    byokKeyNeeded: entitlement.tier === "byok" && !hasOpenRouterKey,
+    byokKeyNeeded: byokExecution && !hasOpenRouterKey,
     appAccountToken: caller?.appleSub ? appAccountTokenForAppleSub(caller.appleSub) : null,
-    steppedDown: options.steppedDown === true,
+    // Managed step-down never applies while the family's own key runs its AI.
+    steppedDown: !byokExecution && options.steppedDown === true,
     environment: entitlement.source === "subscription" ? (sub?.environment ?? null) : null,
+    preferByok,
   };
 }

@@ -32,6 +32,11 @@ final class MockAPIClient: APIClient {
     /// The last key the app sent (a real server stores it encrypted and never shows it again).
     private(set) var keyReceived: String?
     private(set) var lastSettingsUpdate: (model: String?, reasoning: String?)?
+    /// LUL-7: the last `preferByok` the app sent, and how often it deleted the key.
+    private(set) var lastPreferByok: Bool?
+    private(set) var deleteKeyCalls = 0
+    /// Tests: a family without a stored key.
+    func clearKeyForTests() { key = nil; syncByokBilling() }
     private(set) var lastAnswers: [QuestionAnswer]?
     private(set) var planReasons: [String] = []
     private(set) var apnsToken: String?
@@ -911,15 +916,42 @@ final class MockAPIClient: APIClient {
     }
 
     private func settingsDTO() -> SettingsDTO {
-        if billingStatusValue.isManaged {
+        if billingStatusValue.isManaged && !billingStatusValue.preferByok {
             return SettingsDTO(keyMasked: nil, hasOpenRouterKey: key != nil, creditLeftUsd: nil, model: nil, reasoning: nil,
-                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil)
+                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil, preferByok: false)
         }
-        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
+        // no key, no credit to show (the real server leaves creditLeftUsd out)
+        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: key == nil ? nil : 4.37, model: model, reasoning: reasoning,
                            todayCostUsd: 0.083, toolSupport: !model.contains("no-tools"),
                            shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
                                        ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
-                                       ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
+                                       ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")],
+                           preferByok: billingStatusValue.isManaged && billingStatusValue.preferByok)
+    }
+    /// Keeps the billing answer in step with the key and the opt-in, as the real server derives it.
+    private func syncByokBilling() {
+        let byokExecution = billingStatusValue.tier == .byok || (billingStatusValue.isManaged && billingStatusValue.preferByok)
+        billingStatusValue.byokKeyNeeded = byokExecution && key == nil
+        if billingStatusValue.isManaged && billingStatusValue.preferByok { billingStatusValue.steppedDown = false }
+    }
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO {
+        try check(); try gate("settings"); try missing("settings"); try ownerOnly()
+        guard billingStatusValue.isActive else { throw Self.familyError(403, "subscription_required") }
+        guard billingStatusValue.isManaged else { throw Self.familyError(400, "invalid_setting") }
+        lastPreferByok = on
+        billingStatusValue.preferByok = on
+        let pendingDowngrade = BillingProductID.tier(for: billingStatusValue.autoRenewProductId ?? "") == .byok
+        if !on && !pendingDowngrade { key = nil }
+        syncByokBilling()
+        return settingsDTO()
+    }
+    func deleteKey() async throws -> SettingsDTO {
+        try check(); try gate("key"); try missing("settings"); try ownerOnly()
+        deleteKeyCalls += 1
+        key = nil
+        billingStatusValue.preferByok = false
+        syncByokBilling()
+        return settingsDTO()
     }
     func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
     private(set) var modelRequests = 0
@@ -956,6 +988,7 @@ final class MockAPIClient: APIClient {
         // A real server checks the key with OpenRouter; the mock accepts what looks like one.
         guard key.hasPrefix("sk-or-") else { throw APIError.server(400, #"{"error":{"code":"invalid_key","message":"OpenRouter did not accept the key."}}"#) }
         keyReceived = key; self.key = key
+        syncByokBilling()
         if undecodableKeyOnce { undecodableKeyOnce = false; throw APIError.undecodable }
         return settingsDTO()
     }

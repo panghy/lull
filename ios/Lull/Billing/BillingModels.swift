@@ -138,6 +138,9 @@ struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
     var appAccountToken: String?
     var steppedDown: Bool
     var environment: String?
+    /// LUL-7: the owner opted in to the family's own OpenRouter key on Standard / Pro. Separate from `tier` (still `.standard` / `.pro`).
+    /// Older servers omit it: decoded as false, so Model & key stays hidden.
+    var preferByok: Bool = false
 
     var isActive: Bool { tier.isActive }
     var isManaged: Bool { tier.isManaged }
@@ -172,7 +175,8 @@ struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
         showTransitionGraceBanner: Bool = false,
         transitionGraceUntil: Date? = nil,
         steppedDown: Bool = false,
-        appAccountToken: String? = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+        appAccountToken: String? = "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        preferByok: Bool = false
     ) -> BillingStatusDTO {
         let resolvedStatus: BillingStatusKind = status ?? (isComplimentary ? .complimentary : (tier == .free ? .free : .active))
         let resolvedSource: BillingSource = isComplimentary ? .override : (resolvedStatus == .transitionGrace ? .transitionGrace : (tier == .free ? .free : .subscription))
@@ -197,8 +201,44 @@ struct BillingStatusDTO: Codable, Equatable, Hashable, Sendable {
             byokKeyNeeded: false,
             appAccountToken: appAccountToken,
             steppedDown: steppedDown,
-            environment: resolvedSource == .subscription ? "sandbox" : nil
+            environment: resolvedSource == .subscription ? "sandbox" : nil,
+            preferByok: preferByok
         )
+    }
+}
+
+extension BillingStatusDTO {
+    private enum CodingKeys: String, CodingKey {
+        case tier, source, status, cadence, productId, autoRenewProductId, currentPeriodEnd, graceExpiresAt, transitionGraceUntil
+        case isPayer, payerName, payerMemberId, isComplimentary, overrideReason, showBillingGraceBanner, showTransitionGraceBanner
+        case pendingByokKeyNeeded, byokKeyNeeded, appAccountToken, steppedDown, environment, preferByok
+    }
+
+    /// Decodes v1.0 payloads too: `preferByok` is absent there and reads as false.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tier = try c.decode(BillingTier.self, forKey: .tier)
+        source = try c.decode(BillingSource.self, forKey: .source)
+        status = try c.decode(BillingStatusKind.self, forKey: .status)
+        cadence = try c.decodeIfPresent(BillingCadence.self, forKey: .cadence)
+        productId = try c.decodeIfPresent(String.self, forKey: .productId)
+        autoRenewProductId = try c.decodeIfPresent(String.self, forKey: .autoRenewProductId)
+        currentPeriodEnd = try c.decodeIfPresent(Date.self, forKey: .currentPeriodEnd)
+        graceExpiresAt = try c.decodeIfPresent(Date.self, forKey: .graceExpiresAt)
+        transitionGraceUntil = try c.decodeIfPresent(Date.self, forKey: .transitionGraceUntil)
+        isPayer = try c.decode(Bool.self, forKey: .isPayer)
+        payerName = try c.decodeIfPresent(String.self, forKey: .payerName)
+        payerMemberId = try c.decodeIfPresent(String.self, forKey: .payerMemberId)
+        isComplimentary = try c.decode(Bool.self, forKey: .isComplimentary)
+        overrideReason = try c.decodeIfPresent(String.self, forKey: .overrideReason)
+        showBillingGraceBanner = try c.decode(Bool.self, forKey: .showBillingGraceBanner)
+        showTransitionGraceBanner = try c.decode(Bool.self, forKey: .showTransitionGraceBanner)
+        pendingByokKeyNeeded = try c.decode(Bool.self, forKey: .pendingByokKeyNeeded)
+        byokKeyNeeded = try c.decode(Bool.self, forKey: .byokKeyNeeded)
+        appAccountToken = try c.decodeIfPresent(String.self, forKey: .appAccountToken)
+        steppedDown = try c.decode(Bool.self, forKey: .steppedDown)
+        environment = try c.decodeIfPresent(String.self, forKey: .environment)
+        preferByok = try c.decodeIfPresent(Bool.self, forKey: .preferByok) ?? false
     }
 }
 
@@ -234,6 +274,18 @@ enum BillingCopy {
     static let removePayerWarning = "They're paying for this family's Lull plan. Removing them detaches their subscription right away — AI planning will stay active for 7 days so an owner can subscribe."
     static let duplicateSubscriptionWarning = "You still have an active personal Lull subscription. This family is already covered — cancel your personal subscription in Apple Settings to avoid duplicate billing."
     static let autoRenewalDisclosure = "Subscriptions renew automatically unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in Apple Account Settings."
+    /// LUL-7 optional BYOK on Standard / Pro (neutral copy: no payment links or credit purchase prompts, Guideline 3.1.1).
+    static let preferByokToggle = "Use my own OpenRouter key"
+    static let preferByokConsent = "When enabled, AI calls use your OpenRouter account and follow your OpenRouter privacy settings instead of Lull's managed zero-data-retention routing."
+    static let switchBackToIncludedAI = "Switch back to Lull's included AI"
+    /// The confirmation before turning optional BYOK off with a key saved: a native title, message and destructive button.
+    static let switchBackAlertTitle = "Switch back to Lull's included AI?"
+    static let switchBackAlertMessage = "Your saved OpenRouter key will be permanently deleted from Lull's server."
+    static let deleteKeyAndSwitchBack = "Delete Key & Switch Back"
+    static let optionalByokKeyNeeded = "AI planning is paused until you connect your OpenRouter key. You can also switch back to Lull's included AI."
+    static func optionalByokCaregiverNote(ownerName: String?) -> String {
+        "Ask \(ownerName ?? "the family's owner") to check the OpenRouter key or switch back to Lull's included AI."
+    }
     static let opaqueModelsNote = "One plan covers your whole family (up to 6 caregivers). Lull selects and continuously upgrades the underlying AI models."
 
     static let privacyURL = URL(string: "https://lull.family/privacy")!

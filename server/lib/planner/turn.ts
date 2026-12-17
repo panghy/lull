@@ -46,6 +46,7 @@ import {
   type ReasoningLevel,
 } from "../db/schema";
 import { resolveEntitlement, type ResolvedEntitlement } from "../billing/entitlement";
+import { isManagedTier } from "../billing/products";
 import {
   enforceLlmCaps,
   resolveExecution,
@@ -169,6 +170,7 @@ function problemToFix(
   model: string,
   billingMode: BillingMode,
   familyId: string,
+  optionalByok = false,
 ): string | undefined {
   if (!failure) return undefined;
   if (billingMode === "managed") {
@@ -186,11 +188,18 @@ function problemToFix(
     }
     return undefined;
   }
+  // A BYOK key or credit problem fails closed: never retried on Lull's managed key. On Standard /
+  // Pro with optional BYOK the parent can also switch back to Lull's included AI. Neutral copy
+  // only (App Store Guideline 3.1.1): no payment links or credit purchase prompts.
   switch (failure.kind) {
     case "no_credit":
-      return "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.";
+      return optionalByok
+        ? "Your OpenRouter key has no remaining credit. Check your key in Settings, or switch back to Lull's included AI."
+        : "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.";
     case "invalid_key":
-      return "OpenRouter no longer accepts your key. Enter a new key in Settings.";
+      return optionalByok
+        ? "OpenRouter no longer accepts your key. Enter a new key in Settings, or switch back to Lull's included AI."
+        : "OpenRouter no longer accepts your key. Enter a new key in Settings.";
     case "rejected":
       return `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`;
     default:
@@ -205,6 +214,8 @@ export interface Prepared {
   entitlement: ResolvedEntitlement;
   /** The family's personal OpenRouter key (BYOK), or undefined when none is stored. */
   key: string | undefined;
+  /** Owner opt-in (Standard / Pro) to run AI on the family's own key (`family.prefer_byok`). */
+  preferByok: boolean;
   model: string;
   reasoning: ReasoningLevel;
   /** The tool manifest of the device the turn is for. */
@@ -231,6 +242,8 @@ export interface Readiness {
   babyId: string;
   entitlement: ResolvedEntitlement;
   hasKey: boolean;
+  /** Owner opt-in (Standard / Pro) to run AI on the family's own key. */
+  preferByok: boolean;
   hasBirthDate: boolean;
   manifest: string[];
 }
@@ -256,6 +269,7 @@ export async function readiness(
     babyId: babyRow.id,
     entitlement,
     hasKey: openFamilyKey(familyRow) !== undefined,
+    preferByok: familyRow.preferByok,
     hasBirthDate: Boolean(babyRow.birthDate),
     manifest,
   };
@@ -277,6 +291,7 @@ export async function prepare(
     context,
     entitlement,
     key: openFamilyKey(context.family),
+    preferByok: context.family.preferByok,
     model: context.family.model ?? (await defaultModel(db)),
     reasoning: context.family.reasoningLevel,
     manifest,
@@ -1070,7 +1085,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   const isPlanTurn = input.purpose === "plan";
-  const toFix = problemToFix(failure, model, billingMode, familyId);
+  const toFix = problemToFix(
+    failure,
+    model,
+    billingMode,
+    familyId,
+    isManagedTier(prepared.entitlement.tier) && prepared.preferByok,
+  );
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said) statusLine = said;
   if (planStatus === "shifted") {

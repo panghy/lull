@@ -74,9 +74,12 @@ export default function PrivacyPage() {
             sync and reminders you opt into.
           </li>
           <li>
-            <strong>BYOK Credentials (BYOK Tier Only):</strong> If you subscribe to the BYOK tier
-            and connect OpenRouter, your OpenRouter API key is encrypted at rest (AES-256-GCM) on
-            Lull&apos;s server and is never stored in plaintext on your device.
+            <strong>BYOK Credentials (BYOK Tier &amp; Optional on Standard or Pro):</strong> If
+            you subscribe to the BYOK tier, or if you are a Standard or Pro family owner and turn on
+            the optional &ldquo;Use my own OpenRouter key&rdquo; setting, your OpenRouter API key
+            is encrypted at rest (AES-256-GCM) on Lull&apos;s server and is never stored in
+            plaintext on your device. Your key is permanently deleted from Lull&apos;s server when
+            you turn off the optional setting or delete your account.
           </li>
           <li>
             <strong>Product Interaction (Not Linked to You):</strong> A small set of in-app funnel
@@ -134,9 +137,11 @@ export default function PrivacyPage() {
           <strong>AI Inference (Active AI Plans Only):</strong> On Standard, Pro, and BYOK plans,
           relevant baby log context and chat messages are transmitted over encrypted HTTPS
           connections via <strong>OpenRouter</strong> to AI model providers solely to produce your
-          sleep plan and replies. On managed plans (Standard and Pro), Lull configures providers to
-          exclude prompts from model training wherever supported. On BYOK plans, inference privacy
-          and retention are governed by your own OpenRouter account settings.
+          sleep plan and replies. On Standard and Pro using Lull&apos;s included AI, Lull requests
+          zero-data-retention, non-training routing (<code>data_collection: deny</code>) wherever
+          supported. On BYOK plans, or when a Standard or Pro family owner opts in to using their
+          own OpenRouter key, inference privacy, logging, and retention are governed by your own
+          OpenRouter account settings.
         </li>
       </ul>
 

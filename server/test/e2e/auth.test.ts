@@ -30,6 +30,7 @@ describe("POST /api/auth/apple", () => {
         model: null,
         reasoningLevel: "medium",
         hasOpenRouterKey: false,
+        preferByok: false,
       },
       member: { id: expect.stringMatching(UUID), displayName: null, role: "owner" },
       device: {

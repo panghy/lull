@@ -186,6 +186,10 @@ protocol APIClient: AnyObject {
     func models(query: String?) async throws -> [ModelInfo]
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO
     func setKey(_ key: String) async throws -> SettingsDTO
+    /// LUL-7: the Standard / Pro owner's opt-in to their own OpenRouter key (`PATCH /settings { preferByok }`).
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO
+    /// Deletes the stored key and turns optional BYOK off in one step (`DELETE /settings/key`): back to Lull's included AI.
+    func deleteKey() async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
     /// `POST /api/onboarding/questions`: one set of 3 to 6 questions the model writes for this baby.
     func onboardingQuestions() async throws -> QuestionDTO
@@ -454,6 +458,8 @@ final class HTTPAPIClient: APIClient {
         return try await send("PATCH", "settings", body)
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try await send("PUT", "settings/key", ["key": key]) }
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO { try await send("PATCH", "settings", ["preferByok": on]) }
+    func deleteKey() async throws -> SettingsDTO { try await send("DELETE", "settings/key") }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
     func onboardingQuestions() async throws -> QuestionDTO {
         struct Answer: Decodable { var question: QuestionDTO }

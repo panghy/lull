@@ -13,6 +13,8 @@ export function familyJson(
     reasoningLevel: options.managed ? null : row.reasoningLevel,
     /** The key itself never leaves the server. */
     hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
+    /** Owner opt-in (Standard / Pro) to the family's own OpenRouter key. */
+    preferByok: row.preferByok,
   };
 }
 
