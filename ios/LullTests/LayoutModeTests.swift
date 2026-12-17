@@ -264,4 +264,19 @@ import SwiftUI
         XCTAssertEqual(PhoneDockMetrics.of(safeTrailing: 0, safeBottom: 21).plusPhysicalBottom, 23)
         XCTAssertEqual(PhoneDockMetrics.of(safeTrailing: 0, safeBottom: 0).plusPhysicalBottom, 22)
     }
+
+    /// PR review: the dock's + must open the Log. Beside the rail the Log is a popover from the +, so the dock hosts that popover too (it is
+    /// the only navigation shown), and a debug switch can force the dock where a phone simulator cannot show it (a rail window is 600 pt
+    /// or more and phones are portrait only).
+    func testTheDockHostsTheLogPopover() {
+        var shown = false
+        let binding = Binding(get: { shown }, set: { shown = $0 })
+        let dock = PhoneDockView(selection: .constant(.home), openLog: { shown = true }, logPopover: binding, logPanel: { AnyView(EmptyView()) })
+        dock.openLog()
+        XCTAssertTrue(dock.logPopover.wrappedValue, "the + presents the popover the dock hosts")
+        XCTAssertTrue(RingPopover.usesPopover(.rail), "beside the rail the Log is a popover")
+        XCTAssertTrue(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .pad, isLandscape: true, usesVerticalBar: false, forced: true), "the debug switch")
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .compact, idiom: .pad, isLandscape: true, usesVerticalBar: false, forced: true), "never in the phone layout")
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .pad, isLandscape: true, usesVerticalBar: true, forced: true), "never with the vertical bar")
+    }
 }

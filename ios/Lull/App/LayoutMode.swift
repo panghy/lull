@@ -31,8 +31,19 @@ enum LayoutMode: Equatable {
     }
     /// A fallback for a phone in a rail layout in landscape with no vertical bar (the Duo always has one there): the tabs and the + dock
     /// at the bottom right, where the thumb is, rather than a rail. Never on the iPad.
-    static func usesBottomRightPhoneDock(mode: LayoutMode, idiom: UIUserInterfaceIdiom, isLandscape: Bool, usesVerticalBar: Bool) -> Bool {
-        idiom == .phone && mode.usesRail && isLandscape && !usesVerticalBar
+    /// `forced`: the debug switch (LULL_FORCE_PHONE_DOCK) that shows the dock on any device, for the UI tests (a phone simulator cannot
+    /// show a rail-wide window); still never in the phone layout or with the vertical bar.
+    static func usesBottomRightPhoneDock(mode: LayoutMode, idiom: UIUserInterfaceIdiom, isLandscape: Bool, usesVerticalBar: Bool, forced: Bool = false) -> Bool {
+        if forced { return mode.usesRail && !usesVerticalBar }
+        return idiom == .phone && mode.usesRail && isLandscape && !usesVerticalBar
+    }
+    /// LULL_FORCE_PHONE_DOCK=1 (debug builds on the mock server only).
+    static var phoneDockForced: Bool {
+        #if DEBUG
+        return AppEnvironment.shared.isMock && ProcessInfo.processInfo.environment["LULL_FORCE_PHONE_DOCK"] == "1"
+        #else
+        return false
+        #endif
     }
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 340.0
@@ -146,10 +157,13 @@ struct PhoneDockMetrics: Equatable {
     var plusPhysicalBottom: CGFloat { safeBottom + bottom }
 }
 
-/// The dock: a glass pill with the five places and the tinted + beside it, floating at the bottom right.
+/// The dock: a glass pill with the five places and the tinted + beside it, floating at the bottom right. It is the only navigation shown,
+/// so it hosts the + Log popover (as the rail and the vertical bar do).
 struct PhoneDockView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
+    var logPopover: Binding<Bool> = .constant(false)
+    var logPanel: () -> AnyView = { AnyView(EmptyView()) }
     var safeInsets = EdgeInsets()
     @Namespace private var glass
     var body: some View {
@@ -175,6 +189,7 @@ struct PhoneDockView: View {
                     Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
                 }
                 .plusButtonGlass()
+                .popover(isPresented: logPopover, arrowEdge: .trailing) { logPanel() }
                 .glassEffectID("plus", in: glass)
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
             }

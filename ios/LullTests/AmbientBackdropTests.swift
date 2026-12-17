@@ -271,4 +271,30 @@ import XCTest
         let barOneColumn = AmbientSkyFrame.of(AmbientSkyMetrics(size: CGSize(width: 951, height: 669), layoutMode: .rail, contentWidth: 811, trailingInset: 100, verticalBarInUse: true))
         XCTAssertEqual(barOneColumn.bucket, .rail); XCTAssertEqual(barOneColumn.skyRight, 951 - 100)
     }
+
+    /// PR review: the parked orbs (the sun at night, the moon by day) stay off screen, past the right edge and above the top, rather than
+    /// being clamped back near the ring; a change still glides through the upper right, and every visible orb is where it was.
+    func testParkedOrbsStayOffScreen() {
+        for p in Self.profiles {
+            let frame = AmbientSkyFrame.of(p.metrics)
+            for st in [AmbientState.nightAsleep, .nightWaking] {
+                let sun = AmbientOrbPlacement.sun(st.scene, p.metrics)
+                XCTAssertGreaterThan(sun.x, frame.skyRight, "\(p.name), \(st): the parked sun is past the right edge of the sky")
+            }
+            for st in [AmbientState.dayAwake, .dayNap] {
+                let moon = AmbientOrbPlacement.moon(st.scene, p.metrics)
+                XCTAssertLessThan(moon.y, 0, "\(p.name), \(st): the parked moon is above the top edge")
+            }
+            // the clamps ease out as an anchor leaves the sky: continuous across the edge (no jump mid-change)
+            let edge = AmbientOrbAnchors(compact: .init(fx: 1.0, fy: 0.3, maxDy: 300), rail: .init(fx: 1.0, fy: 0.3), wide: .init(fx: 1.0, fy: 0.3))
+            let past = AmbientOrbAnchors(compact: .init(fx: 1.001, fy: 0.3, maxDy: 300), rail: .init(fx: 1.001, fy: 0.3), wide: .init(fx: 1.001, fy: 0.3))
+            let a = AmbientOrbPlacement.point(edge, radius: AmbientOrbPlacement.sunRadius, metrics: p.metrics)
+            let b = AmbientOrbPlacement.point(past, radius: AmbientOrbPlacement.sunRadius, metrics: p.metrics)
+            XCTAssertLessThan(abs(a.x - b.x), 2, "\(p.name): no jump at the edge")
+            let top = AmbientOrbAnchors(compact: .init(fx: 0.8, fy: 0, maxDy: 44), rail: .init(fx: 0.8, fy: 0), wide: .init(fx: 0.8, fy: 0))
+            let above = AmbientOrbAnchors(compact: .init(fx: 0.8, fy: -0.001, maxDy: 44), rail: .init(fx: 0.8, fy: -0.001), wide: .init(fx: 0.8, fy: -0.001))
+            XCTAssertLessThan(abs(AmbientOrbPlacement.point(top, radius: 24, metrics: p.metrics).y - AmbientOrbPlacement.point(above, radius: 24, metrics: p.metrics).y), 2,
+                              "\(p.name): no jump at the top")
+        }
+    }
 }

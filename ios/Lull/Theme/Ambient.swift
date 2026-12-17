@@ -232,11 +232,17 @@ enum AmbientOrbPlacement {
         let f = AmbientSkyFrame.of(m)
         let a = anchors[f.bucket]
         let margin = (m.trailingInset > 0 || f.twoPane) ? 10.0 : 6.0
-        let x = min(f.skyLeft + a.fx * f.skyWidth, f.skyRight - r - margin)
-        var y = max(m.safeTop + 44, a.fy * Double(m.size.height))
+        // in the sky the clamps hold; an anchor past the right edge (fx > 1) or above the top (fy < 0) is a parked orb, and the clamps ease
+        // out toward it (fully gone at the parked sun's and moon's anchors), so it is off screen when parked and a change has no jump
+        let rawX = f.skyLeft + a.fx * f.skyWidth, clampX = min(rawX, f.skyRight - r - margin)
+        let x = clampX + (rawX - clampX) * easeOut(a.fx - 1, over: parkedSun.rail.fx - 1)
+        let rawY = a.fy * Double(m.size.height), clampY = max(m.safeTop + 44, rawY)
+        var y = clampY + (rawY - clampY) * easeOut(-a.fy, over: -parkedMoon.rail.fy)
         if f.bucket == .compact { y = min(y, m.safeTop + a.maxDy) }
         return CGPoint(x: x, y: y)
     }
+    /// 0 inside the sky, rising to 1 at `over` past its edge.
+    private static func easeOut(_ past: Double, over: Double) -> Double { over > 0 ? min(1, max(0, past / over)) : 0 }
     static func sun(_ p: AmbientScene, _ m: AmbientSkyMetrics) -> CGPoint { point(p.sun, radius: sunRadius, metrics: m) }
     static func moon(_ p: AmbientScene, _ m: AmbientSkyMetrics) -> CGPoint { point(p.moon, radius: moonRadius, metrics: m) }
 }

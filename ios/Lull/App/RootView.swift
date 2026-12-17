@@ -67,7 +67,8 @@ struct RootView: View {
     /// A phone in a rail layout in landscape with no vertical bar: the tabs dock at the bottom right (`LayoutMode.usesBottomRightPhoneDock`).
     private var usesDock: Bool {
         LayoutMode.usesBottomRightPhoneDock(mode: layoutMode, idiom: UIDevice.current.userInterfaceIdiom,
-                                            isLandscape: windowSize.width > windowSize.height, usesVerticalBar: usesVerticalBar)
+                                            isLandscape: windowSize.width > windowSize.height, usesVerticalBar: usesVerticalBar,
+                                            forced: LayoutMode.phoneDockForced)
     }
     /// The rail shows unless the system's vertical bar or the dock carries the navigation (LUL-2).
     private var showsLeftRail: Bool { LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: usesVerticalBar, usesDock: usesDock) }
@@ -120,7 +121,7 @@ struct RootView: View {
                 if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
                     TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
                 } else if usesDock && !keyboardUp {
-                    PhoneDockView(selection: selection, openLog: openLog, safeInsets: windowSafeInsets)
+                    PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
                 }
             }
             .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }

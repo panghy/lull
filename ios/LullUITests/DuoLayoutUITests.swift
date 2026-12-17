@@ -112,6 +112,21 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ring.frame.width, 400, "a big ring (\(ring.frame.width))")
     }
 
+    /// PR review (LUL-2): the phone's bottom-right dock (a fallback for a phone landscape window with no vertical bar), forced here on the
+    /// iPad (LULL_FORCE_PHONE_DOCK, debug and mock only) since a phone simulator cannot show a rail-wide window: its + opens the Log.
+    @MainActor func testTheDockPlusOpensTheLog() throws {
+        let app = try launch("951x669", landscape: true, extra: ["LULL_FORCE_PHONE_DOCK": "1"])
+        let w = windowFrame(app, width: 951, height: 669)
+        let plus = el(app, "logButton")
+        XCTAssertTrue(plus.waitForExistence(timeout: 15)); sleep(1)
+        XCTAssertGreaterThan(plus.frame.minX, w.midX, "the + docks at the right")
+        XCTAssertGreaterThan(plus.frame.minY, w.midY, "at the bottom")
+        XCTAssertFalse(app.buttons["tab.home"].exists && app.buttons["tab.home"].frame.minX < w.minX + 60, "no rail at the left")
+        plus.tap()
+        XCTAssertTrue(el(app, "logMenu").waitForExistence(timeout: 5), "the + opens the Log")
+        XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 3), "with its tiles")
+    }
+
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
     @MainActor func contentBounds(_ app: XCUIApplication, railRight: CGFloat) -> (left: CGFloat, right: CGFloat) {
         var left = CGFloat.infinity, right = -CGFloat.infinity
