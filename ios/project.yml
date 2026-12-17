@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: baby.lull
   deploymentTarget:
     iOS: "26.0"
+    watchOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -29,6 +30,9 @@ targets:
     dependencies:
       - target: LullWidgets
         embed: true
+      # the companion Apple Watch app, embedded in Watch/ (its widget extension rides inside it)
+      - target: LullWatch
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app
@@ -47,18 +51,31 @@ targets:
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
           - $(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/PlugIns/LullWidgets.appex/Info.plist
+          - $(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/Watch/LullWatch.app/Info.plist
         script: |
           # Release builds (Archive) get the UTC time as build number (yymmddHHMM): unique and rising for every upload.
-          # Computed once and written to the app and its embedded widget extension, which must match (ITMS-90473).
-          # Runs before the app is signed, so its signature covers it; the extension, signed when it was embedded, is signed again.
+          # Computed once and written to the app, its widget extension, the embedded Apple Watch app and that app's complication
+          # extension, which must all match (ITMS-90473).
+          # Runs before the app is signed, so its signature covers it; everything nested, signed when it was embedded, is signed again,
+          # inside out: LullWatchWidgets.appex, then Watch/LullWatch.app, then PlugIns/LullWidgets.appex (the outer Lull.app is signed after).
           if [ "$CONFIGURATION" = "Release" ]; then
             BUILD_NUM=$(date -u +%y%m%d%H%M)
             APPEX="$TARGET_BUILD_DIR/$WRAPPER_NAME/PlugIns/LullWidgets.appex"
+            WATCH_APP="$TARGET_BUILD_DIR/$WRAPPER_NAME/Watch/LullWatch.app"
+            WATCH_APPEX="$WATCH_APP/PlugIns/LullWatchWidgets.appex"
             if [ ! -f "$APPEX/Info.plist" ]; then echo "error: LullWidgets.appex is not embedded in $WRAPPER_NAME"; exit 1; fi
+            if [ ! -f "$WATCH_APP/Info.plist" ]; then echo "error: LullWatch.app is not embedded in $WRAPPER_NAME/Watch"; exit 1; fi
             /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
             /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$APPEX/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$WATCH_APP/Info.plist"
+            if [ -f "$WATCH_APPEX/Info.plist" ]; then
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$WATCH_APPEX/Info.plist"
+            fi
             if [ "$CODE_SIGNING_ALLOWED" != "NO" ] && [ -n "$EXPANDED_CODE_SIGN_IDENTITY" ]; then
-              /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --preserve-metadata=identifier,entitlements,flags --timestamp=none "$APPEX"
+              resign() { /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --preserve-metadata=identifier,entitlements,flags --timestamp=none "$1"; }
+              if [ -d "$WATCH_APPEX" ]; then resign "$WATCH_APPEX"; fi
+              resign "$WATCH_APP"
+              resign "$APPEX"
             fi
           fi
     info:
@@ -122,6 +139,100 @@ targets:
       path: LullWidgets/Resources/LullWidgets.entitlements
       properties:
         com.apple.security.application-groups: [group.baby.lull.app]
+  LullWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: LullWatch
+      # the Watch-local complication snapshot, as the widget extension reads it
+      - path: LullWatchShared
+      # tokens, fonts, the zone bar and the Undo's deep link: the Live Activity's own files, so the Watch does not drift from them
+      - path: LullLiveActivityShared
+        excludes:
+          - LullActivityIntent.swift
+      # the server's event, plan and baby shapes
+      - path: Lull/Models/DTO.swift
+      - path: Lull/Models/PronounCase.swift
+      - path: Lull/Resources/Fonts
+        buildPhase: resources
+    dependencies:
+      - target: LullWatchWidgets
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp
+        PRODUCT_NAME: LullWatch
+        INFOPLIST_KEY_CFBundleDisplayName: Lull
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: LullWatch/Resources/Info.plist
+        TARGETED_DEVICE_FAMILY: "4"
+        WATCHOS_DEPLOYMENT_TARGET: "26.0"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 6947A73B2N
+        CODE_SIGN_ENTITLEMENTS: LullWatch/Resources/LullWatch.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+    info:
+      path: LullWatch/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Lull
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: baby.lull.app
+        UIAppFonts: [Fraunces.ttf, Inter.ttf]
+        # a tap on the iPhone's Live Activity mirrored in the Smart Stack launches this app (not "Open on iPhone"): the attribute types it may launch for
+        WKSupportsLiveActivityLaunchAttributeTypes: [LullActivityAttributes]
+        # lull://baby/<id>: a tap on the mirrored Smart Stack Live Activity opens that baby's Now
+        CFBundleURLTypes:
+          - CFBundleURLName: baby.lull.app.watchkitapp
+            CFBundleURLSchemes: [lull]
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    entitlements:
+      path: LullWatch/Resources/LullWatch.entitlements
+      properties:
+        # the Watch-local container the complication reads: no HealthKit, no iCloud, no Keychain sharing
+        com.apple.security.application-groups: [group.baby.lull.app.watch]
+  LullWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: LullWatchWidgets
+      - path: LullWatchShared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.widgets
+        PRODUCT_NAME: LullWatchWidgets
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: LullWatchWidgets/Resources/Info.plist
+        TARGETED_DEVICE_FAMILY: "4"
+        WATCHOS_DEPLOYMENT_TARGET: "26.0"
+        CODE_SIGN_ENTITLEMENTS: LullWatchWidgets/Resources/LullWatchWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+    info:
+      path: LullWatchWidgets/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Lull
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: LullWatchWidgets/Resources/LullWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.baby.lull.app.watch]
+  LullWatchTests:
+    type: bundle.unit-test
+    platform: watchOS
+    sources: [LullWatchTests]
+    dependencies:
+      - target: LullWatch
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.tests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
   LullTests:
     type: bundle.unit-test
     platform: iOS
@@ -153,3 +264,9 @@ schemes:
       storeKitConfiguration: Lull/Billing/Products.storekit
     test:
       targets: [LullTests, LullUITests]
+  LullWatch:
+    build:
+      targets:
+        LullWatch: all
+    test:
+      targets: [LullWatchTests]

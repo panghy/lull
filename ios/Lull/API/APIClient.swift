@@ -144,6 +144,11 @@ protocol APIClient: AnyObject {
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
+    /// `POST /api/device/watch` (iPhone only; 429 `rate_limited` after 10 an hour): the device token of this iPhone's paired Apple Watch.
+    /// Minting again replaces the earlier Watch token. Signing this iPhone out ends the Watch's session too.
+    func mintWatchToken(appBuild: String?) async throws -> String
+    /// `DELETE /api/device/watch`: ends the paired Watch's session without signing the iPhone out.
+    func revokeWatchToken() async throws
     // Family: members, invites and roles (ios/API.md).
     /// `GET /api/account`.
     func account() async throws -> AccountDTO
@@ -341,6 +346,13 @@ final class HTTPAPIClient: APIClient {
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
+    func mintWatchToken(appBuild: String?) async throws -> String {
+        struct Body: Encodable { var appBuild: String? }
+        struct Grant: Decodable { var token: String }
+        let g: Grant = try await BabyScope.$current.withValue(nil) { try await send("POST", "device/watch", Body(appBuild: appBuild)) }
+        return g.token
+    }
+    func revokeWatchToken() async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "device/watch") } }
 
     // Family routes: no `X-Lull-Baby`.
     func account() async throws -> AccountDTO { try await BabyScope.$current.withValue(nil) { try await get("account") } }

@@ -1,0 +1,335 @@
+import Foundation
+import Observation
+
+/// The values the iPhone sends along with the token, and later in `applicationContext`: never a secret.
+nonisolated struct WatchHints: Equatable, Sendable {
+    var activeBabyId: String?
+    var lastMl: Int?
+    var lastMilk: String?
+    var lastLocation: String?
+    var signedIn: Bool?
+    /// Debug builds only: a development server (`WatchAPIClient.resolveBase` ignores it in Release).
+    var apiBaseURL: String?
+
+    init(activeBabyId: String? = nil, lastMl: Int? = nil, lastMilk: String? = nil, lastLocation: String? = nil, signedIn: Bool? = nil, apiBaseURL: String? = nil) {
+        self.activeBabyId = activeBabyId; self.lastMl = lastMl; self.lastMilk = lastMilk; self.lastLocation = lastLocation
+        self.signedIn = signedIn; self.apiBaseURL = apiBaseURL
+    }
+
+    init(_ d: [String: Any]) {
+        self.init(activeBabyId: (d["activeBabyId"] as? String)?.lowercased(), lastMl: d["lastMl"] as? Int, lastMilk: d["lastMilk"] as? String,
+                  lastLocation: d["lastLocation"] as? String, signedIn: d["signedIn"] as? Bool, apiBaseURL: d["apiBaseURL"] as? String)
+    }
+}
+
+/// The Watch's brain: the cached log and plan, the Undo pill, the write queue and the direct sync with the server. Everything the screens
+/// show comes from here, so Now draws from the cache before the first network call returns.
+@MainActor @Observable
+final class WatchStore {
+    /// The waits between flush attempts while the server cannot be reached.
+    static let backoff: [TimeInterval] = [2, 5, 15, 60]
+
+    private(set) var snapshot: WatchSnapshot
+    private(set) var undoPill: WatchUndoPill?
+    private(set) var pendingCount = 0
+    private(set) var isSignedIn: Bool
+    /// The screen the Watch is on (a deep link lands on Now).
+    var page: Page = .now
+    enum Page: Hashable { case now, history }
+
+    @ObservationIgnored let auth: WatchAuthStore
+    @ObservationIgnored let queue: WatchPendingOpQueue
+    @ObservationIgnored let snapshotStore: WatchSnapshotStore
+    @ObservationIgnored let complication: ComplicationStore
+    @ObservationIgnored private(set) var api: WatchAPIClient
+    @ObservationIgnored private let makeAPI: @Sendable (URL) -> WatchAPIClient
+    @ObservationIgnored let clock: () -> Date
+    @ObservationIgnored var haptic: (WatchHaptic) -> Void = { _ in }
+    @ObservationIgnored var reloadComplications: () -> Void = {}
+    /// Asks the iPhone for a token: `["type": "requestAuth"]`.
+    @ObservationIgnored var requestAuth: () -> Void = {}
+    /// Tells the iPhone the token is stored: `["type": "authAck"]`.
+    @ObservationIgnored var acknowledgeAuth: () -> Void = {}
+    @ObservationIgnored var sleep: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var undoTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPublished: ComplicationSnapshot?
+
+    init(auth: WatchAuthStore = WatchAuthStore(), directory: URL = WatchSnapshotStore.defaultDirectory(), complication: ComplicationStore = ComplicationStore(),
+         makeAPI: (@Sendable (URL) -> WatchAPIClient)? = nil, clock: @escaping () -> Date = { Date() }) {
+        self.auth = auth
+        self.snapshotStore = WatchSnapshotStore(directory: directory)
+        self.queue = WatchPendingOpQueue(directory: directory)
+        self.complication = complication
+        self.clock = clock
+        let build: @Sendable (URL) -> WatchAPIClient = makeAPI ?? { base in WatchAPIClient(base: base, tokenProvider: { [auth] in auth.token }) }
+        self.makeAPI = build
+        self.api = build(WatchAPIClient.productionBase)
+        self.snapshot = snapshotStore.load() ?? WatchSnapshot()
+        self.isSignedIn = auth.hasToken
+        self.pendingCount = queue.count
+    }
+
+    #if DEBUG
+    /// Tests only: a snapshot for a store that was wiped and re-authorised.
+    func seedForTests(_ s: WatchSnapshot) { snapshot = s }
+    #endif
+
+    // MARK: Reading
+
+    var activeBabyId: String? { snapshot.activeBaby?.id }
+    var babies: [BabyDTO] { snapshot.babies }
+    var hasSeveralBabies: Bool { snapshot.babies.count > 1 }
+    var needsReconnect: Bool { !isSignedIn }
+
+    func nowState(for babyId: String?, at date: Date) -> WatchNowState {
+        guard let babyId else { return WatchNowState.compute(events: [], plan: nil, now: date) }
+        return WatchNowState.compute(events: snapshot.events[babyId] ?? [], plan: snapshot.plans[babyId]?.plan, now: date)
+    }
+    func nowState(at date: Date) -> WatchNowState { nowState(for: activeBabyId, at: date) }
+
+    /// The newest events of the active baby that History shows.
+    func historyEvents(limit: Int = 12) -> [EventDTO] {
+        guard let id = activeBabyId else { return [] }
+        return Array(snapshot.liveEvents(for: id).filter { WatchEventText.isShown($0) }.sorted { $0.startAt > $1.startAt }.prefix(limit))
+    }
+
+    // MARK: Writing
+
+    /// One tap: the write is queued and applied to the cache at once, then Undo is offered for 10 seconds.
+    @discardableResult
+    func perform(_ action: WatchQuickAction) -> WatchUndoPill? {
+        guard isSignedIn, let babyId = activeBabyId else { return nil }
+        let now = clock()
+        guard let planned = WatchQuickLog.plan(action, now: now, state: nowState(for: babyId, at: now), snapshot: snapshot) else { return nil }
+        for op in planned.ops {
+            queue.enqueue(op, babyId: babyId)
+            snapshot.apply(op, babyId: babyId)
+        }
+        if action == .bottle || action == .bottlePlus || action == .bottleMinus, case .upsert(let e) = planned.ops[0], let ml = e.payload["takenMl"]?.doubleValue {
+            snapshot.lastMl = Int(ml)
+        }
+        let pill = WatchUndoPill(title: planned.title, detail: planned.detail, undo: planned.undo, babyId: babyId, expiresAt: now.addingTimeInterval(WatchQuickLog.undoWindow))
+        undoPill = pill
+        scheduleUndoExpiry(pill)
+        changed()
+        haptic(.success)
+        flush()
+        return pill
+    }
+
+    /// Undo of the pill on screen: a local drop while the write never left the Watch, else the opposite write for the server.
+    func undo() {
+        guard let pill = undoPill, pill.isActive(at: clock()) else { undoPill = nil; return }
+        let now = clock()
+        switch pill.undo {
+        case .created(let id): applyUndo(queue.undoCreated(eventId: id, babyId: pill.babyId, now: now), eventId: id, babyId: pill.babyId, now: now, created: true)
+        case .ended(let id): applyUndo(queue.undoEnded(eventId: id, babyId: pill.babyId, now: now), eventId: id, babyId: pill.babyId, now: now, created: false)
+        }
+        undoTask?.cancel(); undoPill = nil
+        changed()
+        haptic(.directionDown)
+        flush()
+    }
+
+    /// Delete in History: the same rule as Undo.
+    func delete(eventId: String) {
+        guard let babyId = activeBabyId else { return }
+        let now = clock()
+        applyUndo(queue.undoCreated(eventId: eventId, babyId: babyId, now: now), eventId: eventId, babyId: babyId, now: now, created: true)
+        if case .created(let id)? = undoPill?.undo, id == eventId { undoPill = nil }
+        changed()
+        flush()
+    }
+
+    private func applyUndo(_ outcome: WatchUndoOutcome, eventId: String, babyId: String, now: Date, created: Bool) {
+        switch outcome {
+        case .removedLocally:
+            if created { snapshot.remove(eventId: eventId, babyId: babyId) } else { snapshot.apply(.reopenEnd(eventId: eventId, updatedAt: now), babyId: babyId) }
+        case .enqueued(let op): snapshot.apply(op, babyId: babyId)
+        }
+    }
+
+    /// Clears the pill when its 10 seconds are up. The view and the timer both call it.
+    func expireUndo(at date: Date) {
+        if let pill = undoPill, !pill.isActive(at: date) { undoPill = nil }
+    }
+
+    private func scheduleUndoExpiry(_ pill: WatchUndoPill) {
+        undoTask?.cancel()
+        undoTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(WatchQuickLog.undoWindow))
+            guard !Task.isCancelled else { return }
+            self?.expireUndo(at: pill.expiresAt)
+        }
+    }
+
+    // MARK: Babies and links
+
+    func selectBaby(_ id: String) {
+        guard snapshot.babies.contains(where: { $0.id == id.lowercased() }) else { return }
+        snapshot.activeBabyId = id.lowercased()
+        changed()
+    }
+
+    /// `lull://baby/<id>`: that baby's Now; an unknown id falls back to the first baby.
+    func open(_ url: URL) {
+        // the complication's tap (`lull://watch/now`): Now, on the baby already chosen
+        if url.scheme?.lowercased() == LullDeepLink.scheme, url.host?.lowercased() == "watch" {
+            page = .now
+            return
+        }
+        guard let link = LullDeepLink(url: url) else { return }
+        if snapshot.babies.contains(where: { $0.id == link.babyId }) { snapshot.activeBabyId = link.babyId }
+        else if let first = snapshot.babies.first { snapshot.activeBabyId = first.id }
+        page = .now
+        changed()
+    }
+
+    // MARK: Auth
+
+    /// The iPhone's one-time handoff: store the token, take the hints, confirm, then pull.
+    func applyAuth(token: String, hints: WatchHints) {
+        let base = WatchAPIClient.resolveBase(override: hints.apiBaseURL)
+        api = makeAPI(base)
+        auth.store(token)
+        isSignedIn = true
+        applyHints(hints)
+        acknowledgeAuth()
+        Task { await refresh() }
+    }
+
+    /// Non-secret hints (`applicationContext`): the active baby and the quick-log defaults.
+    func applyHints(_ h: WatchHints) {
+        if h.signedIn == false { wipeEverything(); return }
+        if let id = h.activeBabyId, snapshot.activeBabyId == nil || snapshot.babies.contains(where: { $0.id == id }) { snapshot.activeBabyId = id }
+        if let ml = h.lastMl, ml > 0 { snapshot.lastMl = ml }
+        if let milk = h.lastMilk, !milk.isEmpty { snapshot.lastMilk = milk }
+        if let place = h.lastLocation, !place.isEmpty { snapshot.lastLocation = place }
+        changed()
+    }
+
+    /// Sign-out, or a 401: the token, the queue, the cache, the complication and the Watch face go, and the reconnect screen shows.
+    func wipeEverything() {
+        flushTask?.cancel(); flushTask = nil; undoTask?.cancel()
+        auth.wipe(); queue.wipe(); snapshotStore.wipe(); complication.wipe()
+        snapshot = WatchSnapshot(); undoPill = nil; pendingCount = 0; isSignedIn = false; lastPublished = nil
+        reloadComplications()
+    }
+
+    // MARK: Sync
+
+    /// Pulls the babies and each baby's events (incrementally), then flushes what is waiting.
+    func refresh() async {
+        guard isSignedIn else { requestAuth(); return }
+        do {
+            let list = try await api.babies()
+            snapshot.babies = list.babies
+            if snapshot.activeBabyId == nil || !list.babies.contains(where: { $0.id == snapshot.activeBabyId }) { snapshot.activeBabyId = list.babies.first?.id }
+            for baby in list.babies { try await pull(baby.id) }
+            snapshot.updatedAt = clock()
+            changed()
+        } catch let e as WatchAPIError {
+            handle(e)
+        } catch {}
+        flush()
+    }
+
+    private func pull(_ babyId: String) async throws {
+        var since = snapshot.cursors[babyId]
+        for _ in 0..<20 {
+            let page = try await api.sync(babyId: babyId, since: since)
+            snapshot.merge(page.events, babyId: babyId)
+            since = page.cursor
+            snapshot.cursors[babyId] = page.cursor
+            if let tz = page.family?.timeZone { snapshot.timeZone = tz }
+            if !page.hasMore {
+                if let u = page.update { snapshot.plans[babyId] = u }
+                break
+            }
+        }
+    }
+
+    /// Sends the queue strictly in order. Offline (or a server error) waits and tries again after 2, 5, 15, then 60 seconds; a 401 wipes the Watch.
+    func flush() {
+        guard isSignedIn, flushTask == nil, queue.count > 0 else { return }
+        flushTask = Task { [weak self] in
+            await self?.drain()
+            // a task that a wipe cancelled must not clear the reference of the flush a new token started
+            if !Task.isCancelled { self?.flushTask = nil }
+        }
+    }
+
+    private func drain() async {
+        var failures = 0
+        while isSignedIn, let head = queue.head, !Task.isCancelled {
+            queue.markSent(head.id)
+            do {
+                try await send(head)
+                queue.complete(head.id)
+                failures = 0
+                pendingCount = queue.count
+            } catch let e as WatchAPIError {
+                switch e {
+                case .unauthorized: handle(e); return
+                case .undecodable:
+                    // the server answered 2xx: the write is stored
+                    queue.complete(head.id); pendingCount = queue.count
+                case .offline:
+                    pendingCount = queue.count
+                    await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
+                    failures += 1
+                case .server(let code, _):
+                    if code >= 500 || code == 408 || code == 429 {
+                        pendingCount = queue.count
+                        await sleep(Self.backoff[min(failures, Self.backoff.count - 1)])
+                        failures += 1
+                    } else {
+                        queue.complete(head.id)   // refused for good (stale, gone): it would block everything behind it
+                        pendingCount = queue.count
+                    }
+                }
+            } catch { return }
+        }
+        pendingCount = queue.count
+        persist()
+    }
+
+    private func send(_ p: PendingOp) async throws {
+        switch p.op {
+        case .upsert(let e):
+            let r = try await api.pushEvents([e], babyId: p.babyId)
+            if let u = r.update { snapshot.plans[p.babyId] = u }
+        case .patchEnd(let id, let end, let at): try await api.patchEnd(eventId: id, endAt: end, updatedAt: at, babyId: p.babyId)
+        case .reopenEnd(let id, let at): try await api.patchEnd(eventId: id, endAt: nil, updatedAt: at, babyId: p.babyId)
+        case .delete(let id, let at): try await api.deleteEvent(eventId: id, updatedAt: at, babyId: p.babyId)
+        }
+    }
+
+    private func handle(_ e: WatchAPIError) {
+        if e == .unauthorized { wipeEverything(); requestAuth() }
+    }
+
+    // MARK: Persistence
+
+    private func changed() {
+        pendingCount = queue.count
+        persist()
+        publishComplication()
+    }
+
+    private func persist() { if isSignedIn { snapshotStore.save(snapshot) } }
+
+    /// The Watch face gets the generic phase only: an icon, a time and a word.
+    func publishComplication() {
+        guard isSignedIn, activeBabyId != nil else { return }
+        let now = clock()
+        let c = nowState(at: now).complication(now: now)
+        guard c.phaseIcon != lastPublished?.phaseIcon || c.targetDate != lastPublished?.targetDate || c.phaseLabel != lastPublished?.phaseLabel else { return }
+        lastPublished = c
+        complication.save(c)
+        reloadComplications()
+    }
+}
+
+nonisolated enum WatchHaptic: Sendable { case success, directionDown }

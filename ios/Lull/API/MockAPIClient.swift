@@ -1007,6 +1007,18 @@ final class MockAPIClient: APIClient {
     }
     func signOut() async throws { try gate("signOut"); signedOut = true }
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
+    /// The Watch tokens this mock has minted (the last one is the live one) and how many were revoked.
+    private(set) var watchMints = 0
+    private(set) var lastWatchToken: String?
+    private(set) var watchRevokes = 0
+    func mintWatchToken(appBuild: String?) async throws -> String {
+        try gate("mintWatchToken")
+        watchMints += 1
+        let token = "lull_dt_mockwatch\(watchMints)"
+        lastWatchToken = token
+        return token
+    }
+    func revokeWatchToken() async throws { try gate("revokeWatchToken"); watchRevokes += 1; lastWatchToken = nil }
 
     // MARK: Family (members, invites, roles)
 

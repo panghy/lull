@@ -74,46 +74,54 @@ async function answer(
 }
 
 /** Edits an event: any of type, startAt, endAt, payload. */
-export const PATCH = authedRoute<Params>(async (request, { db, session, now }, params) => {
-  const id = eventId(params);
-  const patch = parseEventPatch(await readJson(request));
-  if (!patch.ok) throw badRequest(patch.message);
-  const babyRow = await resolveBaby(db, session.familyId, {
-    babyHeader: session.babyHeader,
-    write: true,
-  });
-  const { event: updated, before } = await patchEventWithBefore(
-    db,
-    { ...session, babyId: babyRow.id },
-    id,
-    patch.value,
-    now,
-  );
-  return answer(db, session, babyRow.id, before, updated, "updated");
-});
+export const PATCH = authedRoute<Params>(
+  async (request, { db, session, now }, params) => {
+    const id = eventId(params);
+    const patch = parseEventPatch(await readJson(request));
+    if (!patch.ok) throw badRequest(patch.message);
+    const babyRow = await resolveBaby(db, session.familyId, {
+      babyHeader: session.babyHeader,
+      write: true,
+    });
+    const { event: updated, before } = await patchEventWithBefore(
+      db,
+      { ...session, babyId: babyRow.id },
+      id,
+      patch.value,
+      now,
+    );
+    return answer(db, session, babyRow.id, before, updated, "updated");
+  },
+  { allowWatch: true },
+);
 
 /**
  * Deletes an event. The answer is the event with `deletedAt` set. `?updatedAt=` carries the
  * app's clock, like `updatedAt` on a push.
  */
-export const DELETE = authedRoute<Params>(async (request, { db, session, now }, params) => {
-  const id = eventId(params);
-  // In a query string an unencoded "+" is read as a space, so "+01:00" arrives as " 01:00".
-  const raw = new URL(request.url).searchParams.get("updatedAt")?.replace(/ (\d{2}:\d{2})$/, "+$1");
-  const clientTime = raw === undefined ? undefined : parseInstant(raw);
-  if (raw !== undefined && !clientTime) {
-    throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
-  }
-  const babyRow = await resolveBaby(db, session.familyId, {
-    babyHeader: session.babyHeader,
-    write: true,
-  });
-  const { event: deleted, before } = await deleteEventWithBefore(
-    db,
-    { ...session, babyId: babyRow.id },
-    id,
-    clientTime,
-    now,
-  );
-  return answer(db, session, babyRow.id, before, deleted, "deleted");
-});
+export const DELETE = authedRoute<Params>(
+  async (request, { db, session, now }, params) => {
+    const id = eventId(params);
+    // In a query string an unencoded "+" is read as a space, so "+01:00" arrives as " 01:00".
+    const raw = new URL(request.url).searchParams
+      .get("updatedAt")
+      ?.replace(/ (\d{2}:\d{2})$/, "+$1");
+    const clientTime = raw === undefined ? undefined : parseInstant(raw);
+    if (raw !== undefined && !clientTime) {
+      throw badRequest("updatedAt: must be an ISO 8601 time with a time zone");
+    }
+    const babyRow = await resolveBaby(db, session.familyId, {
+      babyHeader: session.babyHeader,
+      write: true,
+    });
+    const { event: deleted, before } = await deleteEventWithBefore(
+      db,
+      { ...session, babyId: babyRow.id },
+      id,
+      clientTime,
+      now,
+    );
+    return answer(db, session, babyRow.id, before, deleted, "deleted");
+  },
+  { allowWatch: true },
+);

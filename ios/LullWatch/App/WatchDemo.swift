@@ -1,0 +1,92 @@
+#if DEBUG
+import Foundation
+import SwiftUI
+
+/// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
+/// photographed) in the simulator. Scenarios: awake, nap, overdue, nursing, undo, history, detail, more, babies, aod, reconnect.
+enum WatchDemo {
+    static var scenario: String? { ProcessInfo.processInfo.environment["LULL_WATCH_DEMO"] }
+
+    private struct OfflineTransport: WatchTransport {
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) { throw URLError(.notConnectedToInternet) }
+    }
+
+    private final class DemoVault: WatchTokenVault, @unchecked Sendable {
+        var token: String?
+        func set(_ value: String?) -> Bool { token = value; return true }
+        func read() -> String? { token }
+    }
+
+    @MainActor static func makeStore(_ scenario: String) -> WatchStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lullwatch-demo-\(UUID().uuidString)", isDirectory: true)
+        let vault = DemoVault()
+        if scenario != "reconnect" { vault.token = "lull_dt_demo" }
+        let auth = WatchAuthStore(vault: vault)
+        let arden = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000a1", name: "Arden", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["formula"], pronoun: "he", colorIndex: 0)
+        let mia = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000a2", name: "Mia", birthDate: "2026-02-14", dueDate: nil, feedingTypes: ["breast"], pronoun: "she", colorIndex: 1)
+        let ava = BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000a3", name: "Ava", birthDate: "2026-11-17", dueDate: nil, feedingTypes: ["breast"], pronoun: "she", colorIndex: 2)
+        let multi = scenario == "babies" || scenario == "multi"
+        var snap = WatchSnapshot()
+        snap.babies = multi ? [arden, mia, ava] : [arden]
+        snap.activeBabyId = arden.id
+        snap.lastMl = 120; snap.lastMilk = "formula"
+
+        let now = Date()
+        func plan(sleepId: String? = nil, likely: TimeInterval, latest: TimeInterval, kind: String = PlanKind.nap) -> PlanUpdate {
+            var row = PlanRow(id: "r1", kind: kind, earliest: now.addingTimeInterval(likely - 900), likely: now.addingTimeInterval(likely), latest: now.addingTimeInterval(latest),
+                              hardLimit: nil, why: nil, gradient: nil, sleepEventId: sleepId, confidence: nil, volumeMl: nil)
+            row.gradient = Gradient(idealDown: now.addingTimeInterval(likely), mustDownBy: now.addingTimeInterval(latest), shouldWakeBy: now.addingTimeInterval(latest), mustWakeBy: now.addingTimeInterval(latest + 1800))
+            return PlanUpdate(plan: PlanDTO(rows: [row]))
+        }
+        func ev(_ type: String, _ minutesAgo: Double, end: Double? = nil, payload: [String: JSONValue] = [:], id: String = UUID().uuidString) -> EventDTO {
+            EventDTO(id: id, type: type, start: now.addingTimeInterval(-minutesAgo * 60), end: end.map { now.addingTimeInterval(-$0 * 60) }, payload: payload, source: "tap", updatedAt: now)
+        }
+        func history() -> [EventDTO] {
+            [ev(EventKind.sleep, 190, end: 140, payload: ["location": "crib"]),
+             ev(EventKind.bottle, 130, end: 130, payload: ["takenMl": 120, "milk": "formula"]),
+             ev(EventKind.diaper, 110, end: 110, payload: ["kind": "wet"]),
+             ev(EventKind.breast, 100, end: 88),
+             ev(EventKind.sleep, 80, end: 32, payload: ["location": "crib"]),
+             ev(EventKind.bottle, 28, end: 28, payload: ["takenMl": 150, "milk": "formula"]),
+             ev(EventKind.diaper, 25, end: 25, payload: ["kind": "dirty"]),
+             ev(EventKind.cue, 12, payload: ["kind": "yawning"]),
+             ev(EventKind.bottle, 400, end: 400, payload: ["takenMl": 120, "milk": "formula"]),
+             ev(EventKind.sleep, 520, end: 430, payload: ["location": "crib"])]
+        }
+
+        var events: [EventDTO] = []
+        switch scenario {
+        case "nap", "aod":
+            let id = UUID().uuidString.lowercased()
+            events = [ev(EventKind.sleep, 38, payload: ["location": "crib"], id: id), ev(EventKind.bottle, 70, end: 70, payload: ["takenMl": 120])]
+            snap.plans[arden.id] = plan(sleepId: id, likely: 25 * 60, latest: 52 * 60)
+        case "overdue":
+            events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: -40 * 60, latest: -8 * 60)
+        case "nursing":
+            events = [ev(EventKind.breast, 8)]
+        case "history", "detail":
+            events = history()
+            snap.plans[arden.id] = plan(likely: 25 * 60, latest: 50 * 60)
+        default:
+            events = [ev(EventKind.sleep, 120, end: 80, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: 12 * 60, latest: 30 * 60)
+        }
+        snap.events[arden.id] = events
+        if multi {
+            let sid = UUID().uuidString.lowercased()
+            snap.events[mia.id] = [ev(EventKind.sleep, 34, payload: [:], id: sid)]
+            snap.plans[mia.id] = plan(sleepId: sid, likely: 30 * 60, latest: 60 * 60)
+            snap.events[ava.id] = [ev(EventKind.sleep, 150, end: 95)]
+            snap.plans[ava.id] = plan(likely: 20 * 60, latest: 45 * 60)
+        }
+        WatchSnapshotStore(directory: dir).save(snap)
+        let store = WatchStore(auth: auth, directory: dir, complication: ComplicationStore(directory: nil),
+                               makeAPI: { WatchAPIClient(base: $0, session: OfflineTransport(), tokenProvider: { "lull_dt_demo" }) })
+        store.sleep = { _ in try? await Task.sleep(for: .seconds(3600)) }
+        if scenario == "history" || scenario == "detail" { store.page = .history }
+        if scenario == "undo" { store.perform(.bottle) }
+        return store
+    }
+}
+#endif

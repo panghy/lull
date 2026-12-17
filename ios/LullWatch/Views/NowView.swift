@@ -1,0 +1,192 @@
+import SwiftUI
+import WatchKit
+
+/// Screen 1: Now and Quick-Log. The state, one big pill (Asleep / Woke up) and the 2×2 grid, each a single tap.
+struct NowView: View {
+    let store: WatchStore
+    @Environment(\.isLuminanceReduced) private var systemDimmed
+    @State private var showMore = false
+    @State private var showBabies = false
+
+    /// Wrist down (Always-On): the grid and the pill go dark and quiet, the phase and timer stay. A Debug demo can ask for the look.
+    private var dimmed: Bool {
+        #if DEBUG
+        if WatchDemo.scenario == "aod" { return true }
+        #endif
+        return systemDimmed
+    }
+
+    private var compact: Bool { WKInterfaceDevice.current().screenBounds.height <= 225 }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let state = store.nowState(at: context.date)
+            GeometryReader { _ in
+                // the baby's pill shares the row of the system clock; the content starts right under it
+                let top = WKInterfaceDevice.current().screenBounds.height * 0.165
+                ZStack(alignment: .top) {
+                    WatchBackground(tint: state.tint, dimmed: dimmed)
+                    ScrollView {
+                        VStack(spacing: 5) {
+                            Color.clear.frame(height: max(0, top - 2))
+                            WatchHero(state: state, dimmed: dimmed)
+                            primary(state)
+                            grid(state, now: context.date)
+                            if store.pendingCount > 0 { queuedNote }
+                            Color.clear.frame(height: store.undoPill == nil ? 0 : 52)
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .scrollIndicators(.hidden)
+                    .ignoresSafeArea(edges: .top)
+                    HStack { BabyHeader(store: store) { showBabies = true }; Spacer(minLength: 0) }
+                        .padding(.leading, 10)
+                        .frame(height: top * 1.2)
+                    if let pill = store.undoPill, !dimmed {
+                        VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, 4).padding(.bottom, 2) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .ignoresSafeArea(edges: .top)
+            .animation(.easeOut(duration: 0.2), value: store.undoPill)
+        }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .onAppear {
+            #if DEBUG
+            if WatchDemo.scenario == "more" { showMore = true }
+            if WatchDemo.scenario == "babies" { showBabies = true }
+            #endif
+        }
+        .sheet(isPresented: $showMore) { MoreSheet(store: store) { showMore = false } }
+        .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
+    }
+
+    private func primary(_ state: WatchNowState) -> some View {
+        let action = WatchQuickLog.primary(for: state)
+        let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue : LullPalette.sun)
+        return Button { store.perform(action) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: WatchQuickLog.symbol(of: action)).font(.system(size: 15, weight: .semibold))
+                Text(WatchQuickLog.title(of: action, snapshot: store.snapshot)).font(LullActivityFont.ui(18, .semibold))
+            }
+            .foregroundStyle(dimmed ? LullPalette.text : LullPalette.onAccent)
+            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 42)
+            .background(Capsule().fill(fill))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(dimmed ? 0.18 : 1)
+        .accessibilityLabel(WatchQuickLog.title(of: action, snapshot: store.snapshot))
+    }
+
+    private func grid(_ state: WatchNowState, now: Date) -> some View {
+        let slots = WatchQuickLog.slots(for: state, snapshot: store.snapshot, now: now)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+                Button {
+                    switch slot.kind {
+                    case .action(let a): store.perform(a)
+                    case .more: showMore = true
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Image(systemName: slot.symbol).font(.system(size: 12, weight: .semibold))
+                            Text(slot.title).font(LullActivityFont.ui(14, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                        Text(slot.subtitle).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.55)
+                    }
+                    .foregroundStyle(LullPalette.text)
+                    .frame(maxWidth: .infinity, minHeight: compact ? 36 : 42, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.10)))
+                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(slot.title), \(slot.subtitle)")
+            }
+        }
+        .opacity(dimmed ? 0.18 : (store.undoPill == nil ? 1 : 0.35))
+    }
+
+    private var queuedNote: some View {
+        HStack(spacing: 4) {
+            Circle().fill(LullPalette.overdue).frame(width: 5, height: 5)
+            Text("Queued — syncs when online").font(LullActivityFont.ui(10, .medium)).foregroundStyle(LullPalette.dim)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The soft state tint over true black: warm while awake, twilight indigo asleep, calm orange overdue. Nothing lights the whole wrist.
+struct WatchBackground: View {
+    let tint: LullActivityPresentation.Tint
+    let dimmed: Bool
+    var body: some View {
+        LinearGradient(colors: [tint.color.opacity(dimmed ? 0 : 0.22), .black], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55))
+            .ignoresSafeArea()
+    }
+}
+
+/// The phase, its one target and the timer, with the zone bar under them.
+struct WatchHero: View {
+    let state: WatchNowState
+    let dimmed: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Image(systemName: state.symbol).font(.system(size: 12, weight: .semibold))
+                        LullWatchFitText(text: state.phaseLabel, size: 15, weight: .semibold, minScale: 0.7)
+                    }
+                    .foregroundStyle(state.tint.color)
+                    if let sub = state.subline {
+                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7).privacySensitive()
+                    }
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                if state.clock != .none {
+                    LullActivityClockText(clock: state.clock, countdownFrom: state.track.lowerBound)
+                        .font(LullActivityFont.display(30, .bold, relativeTo: .title))
+                        .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+            LullZoneBar(track: state.track, tint: state.tint.color, height: 5)
+                .frame(height: 5)
+                .opacity(dimmed ? 0.6 : 1)
+        }
+        .padding(.leading, 4).padding(.trailing, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(state.phaseLabel)\(state.subline.map { ", \($0)" } ?? "")")
+    }
+}
+
+/// The baby on screen: a tappable pill with a switcher when the family has more than one baby, a quiet label with one. Always redacted
+/// when the wrist is down.
+struct BabyHeader: View {
+    let store: WatchStore
+    let open: () -> Void
+
+    var body: some View {
+        if let baby = store.snapshot.activeBaby {
+            let name = (baby.name?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? "Baby"
+            let label = HStack(spacing: 4) {
+                LullBabyDot(index: baby.colorIndex ?? 0, size: 7)
+                Text(name).font(LullActivityFont.ui(13, .semibold)).lineLimit(1)
+                if store.hasSeveralBabies { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)) }
+            }
+            .foregroundStyle(LullPalette.text)
+            .privacySensitive()
+            if store.hasSeveralBabies {
+                Button(action: open) { label }.accessibilityLabel("Switch baby")
+            } else {
+                label
+            }
+        }
+    }
+}

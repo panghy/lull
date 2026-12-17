@@ -1,4 +1,6 @@
+#if os(iOS)
 import AppIntents
+#endif
 import SwiftUI
 
 /// The Live Activity's faces, shared so the app's tests can draw them too. Only native timers move: `Text(timerInterval:)` and
@@ -74,6 +76,7 @@ struct LullBabyDot: View {
     var body: some View { Circle().fill(LullBabyColours.colour(index)).frame(width: size, height: size).accessibilityHidden(true) }
 }
 
+#if os(iOS)
 /// One of the card's buttons: a dark secondary pill or a filled primary one, equal widths.
 struct LullActivityPillButton: View {
     let pill: LullActivityPresentation.Pill
@@ -220,6 +223,8 @@ struct LullLockScreenCard: View {
         .accessibilityHidden(true)
     }
 }
+
+#endif
 
 /// The Apple Watch Smart Stack (`.small`): the baby, the phase and "Paused" or the one target on the left, a bold timer on the right half; no
 /// buttons.

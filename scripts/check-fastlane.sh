@@ -226,6 +226,51 @@ if (errors.length > 0) {
 }
 NODE
 
+# 6b. Apple Watch privacy manifests (LUL-6): when the Watch targets exist, each must be present, untracked and collect only
+# OtherUserContent + DeviceID for app functionality.
+for watch_manifest in "$ios_dir/LullWatch/Resources/PrivacyInfo.xcprivacy" "$ios_dir/LullWatchWidgets/Resources/PrivacyInfo.xcprivacy"; do
+  if [ -d "$ios_dir/LullWatch" ] || [ -d "$ios_dir/LullWatchWidgets" ]; then
+    python3 - "$watch_manifest" <<'PY'
+import os
+import plistlib
+import sys
+
+path = sys.argv[1]
+name = os.path.relpath(path, os.path.dirname(os.path.dirname(os.path.dirname(path))))
+if not os.path.isfile(path):
+    print(f"fastlane check error: missing required file: {name}", file=sys.stderr)
+    sys.exit(1)
+try:
+    with open(path, "rb") as f:
+        plist = plistlib.load(f)
+except Exception as exc:
+    print(f"fastlane check error: {name} is not valid plist XML: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+errors = []
+if plist.get("NSPrivacyTracking") is not False:
+    errors.append(f"{name}: NSPrivacyTracking must be false")
+if plist.get("NSPrivacyTrackingDomains") != []:
+    errors.append(f"{name}: NSPrivacyTrackingDomains must be empty")
+types = {}
+for entry in plist.get("NSPrivacyCollectedDataTypes", []):
+    types[entry.get("NSPrivacyCollectedDataType")] = entry
+expected = {"NSPrivacyCollectedDataTypeOtherUserContent", "NSPrivacyCollectedDataTypeDeviceID"}
+if set(types) != expected:
+    errors.append(f"{name}: NSPrivacyCollectedDataTypes must be exactly {sorted(expected)}, got {sorted(t for t in types if t)}")
+for dtype, entry in types.items():
+    if entry.get("NSPrivacyCollectedDataTypeLinked") is not True or entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
+        errors.append(f"{name}: {dtype} must be linked and untracked")
+    if entry.get("NSPrivacyCollectedDataTypePurposes") != ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]:
+        errors.append(f"{name}: {dtype} purposes must be [NSPrivacyCollectedDataTypePurposeAppFunctionality]")
+if errors:
+    for e in errors:
+        print(f"fastlane check error: {e}", file=sys.stderr)
+    sys.exit(1)
+PY
+  fi
+done
+
 # 6. PrivacyInfo.xcprivacy validation
 python3 - "$ios_dir/Lull/Resources/PrivacyInfo.xcprivacy" <<'PY'
 import os

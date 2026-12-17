@@ -278,6 +278,7 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(html).toContain("Purchase");
     expect(html).toContain("Baby profiles");
     expect(html).toContain("APNs");
+    expect(html).toContain("paired Apple Watch device identifiers");
     expect(html).toContain("Vercel");
     expect(html).toContain("Neon");
     expect(html).toContain("Upstash QStash");
