@@ -129,6 +129,25 @@ import SwiftData
         XCTAssertEqual(target.label, "Predicted dream feed, about 120 millilitres, most likely 10:30 PM")
     }
 
+    /// TF31: a feed the plan puts just before the morning wake (~6:45 AM by the 6:50 sunrise) sits clear of the rising sun, above the water,
+    /// and its tap target is where its ghost is drawn.
+    func testANearSunriseFeedsGhostIsClampedClearOfTheRisingSun() throws {
+        var dawn = PlanRow(id: "feed-dawn", kind: PlanKind.feed, earliest: t(30, 15), likely: t(30, 45), latest: t(31, 15))
+        dawn.method = "bottle"; dawn.volumeMl = VolumeRange(min: 110, max: 130)
+        var p = plan()
+        p.rows.append(dawn)
+        let m = ring(night(), now: t(26), plan: p)
+        XCTAssertTrue(m.isNight)
+        let f = try XCTUnwrap(m.predictedFeeds.first { $0.id == "feed-dawn" })
+        let l = DayRingLayout(boxWidth: 360)
+        let hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        XCTAssertGreaterThan(m.degrees(at: f.at), hi, "its time is inside the sunrise's clearance")
+        XCTAssertEqual(m.ghostDegrees(f, layout: l), hi, accuracy: 1e-9)
+        let target = try XCTUnwrap(m.predictedTargets(layout: l, calendar: cal).first { $0.id == "predicted-feed-dawn" })
+        XCTAssertEqual(target.degrees, hi, accuracy: 1e-9)
+        XCTAssertLessThan(target.center.y + l.badgeRadius, l.horizonY, "the whole ghost is above the water")
+    }
+
     func testADreamFeedsGhostHasTheMoonAFeedsHasNot() throws {
         let df = try XCTUnwrap(list(night(), now: t(21)).first { $0.id == "df" })
         let s = GhostStyle(df, now: t(21))

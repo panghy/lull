@@ -42,10 +42,11 @@ struct DayRingLayout: Equatable {
     /// The sea line runs a little past both ends, fading out.
     var horizonLeftX: CGFloat { 10 * u }
     var horizonRightX: CGFloat { 350 * u }
-    /// The centre block sits a little below the middle between the top of the window line and the horizon (the context pill is under the dome).
+    /// The centre block (the readout with its context pill) sits just below the middle between the top of the window line and the horizon
+    /// (about 151.6 u): clear of both with the tallest state at xxxLarge.
     var centerBlockPosition: CGPoint {
         let winTop = center.y - windowRadius
-        return CGPoint(x: center.x, y: winTop + 0.54 * (horizonY - winTop))
+        return CGPoint(x: center.x, y: winTop + 0.52 * (horizonY - winTop))
     }
     /// The endpoint times hang from here, under the water.
     var timestampY: CGFloat { horizonY + 10 * u }

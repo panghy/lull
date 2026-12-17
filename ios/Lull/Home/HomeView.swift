@@ -308,13 +308,15 @@ struct HomeView: View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
                                      feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn)
         let palette: RingPalette = h.isNight ? .night : .day
-        // the dome, and the context pill 8 pt under it
-        VStack(spacing: 8) {
+        // the dome, with the context pill inside it (part of the centre)
         ZStack {
+            // the sea under the dome, behind the ring: its far crests recede behind the dome's lower edge (its own canvas: the ring never
+            // redraws per frame)
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .water)
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
                 .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
-            // the sea horizon under the dome: the wave, the dawn and moon, their shimmer (its own canvas: the ring never redraws per frame)
-            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+            // the dawn and the moon over the ring, so the arc's badges and ghosts go behind them
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .celestials)
             let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                   visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
             HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
@@ -349,8 +351,6 @@ struct HomeView: View {
             }
                 // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
-        }
-        DayRingChip(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: store.calendar, plan: store.plan)
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }

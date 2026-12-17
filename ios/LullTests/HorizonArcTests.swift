@@ -30,18 +30,49 @@ import SwiftUI
         XCTAssertEqual(l.timestampY, l.horizonY + 10, accuracy: 1e-9); XCTAssertEqual(l.quoteY, l.horizonY + 10.5, accuracy: 1e-9)
     }
 
-    func testTheReadoutHasGenerousZenithHeadroomNowThePillIsBelowTheHorizon() {
-        for w in [243.0, 300, 362, 380, 760] {
+    func testTheReadoutAndItsPillSitInTheDomeCentreClearOfTheZenithAndTheWater() {
+        for w in [230.0, 243, 300, 362, 380, 760] {
             let l = DayRingLayout(boxWidth: w)
             let winTop = l.center.y - l.windowRadius
             XCTAssertEqual(l.centerBlockPosition.x, l.center.x, accuracy: 1e-9)
-            XCTAssertEqual(l.centerBlockPosition.y, winTop + 0.54 * (l.horizonY - winTop), accuracy: 1e-9, "\(w)")
-            // the readout without its pill is 105 u tall
-            let normTop = l.centerBlockPosition.y - 52.5 * l.u
-            XCTAssertGreaterThanOrEqual(normTop - winTop, 40 * l.u, "\(w): room above the time")
-            XCTAssertLessThan(l.centerBlockPosition.y + 52.5 * l.u, l.horizonY, "\(w): clear of the water")
+            XCTAssertEqual(l.centerBlockPosition.y, winTop + 0.52 * (l.horizonY - winTop), accuracy: 1e-9, "\(w)")
+            // the readout with its pill (136.9 u), and the tallest state ("Nap now" with its elapsed line at xxxLarge, about 166 u)
+            for (h, name) in [(136.9, "normal"), (166.0, "tallest")] {
+                XCTAssertGreaterThanOrEqual(l.centerBlockPosition.y - h / 2 * l.u, winTop, "\(w) \(name): under the window line's top")
+                XCTAssertLessThan(l.centerBlockPosition.y + h / 2 * l.u, l.horizonY, "\(w) \(name): clear of the water")
+            }
         }
-        XCTAssertEqual(DayRingLayout(boxWidth: 360).centerBlockPosition.y, 155.4, accuracy: 0.05)
+        XCTAssertEqual(DayRingLayout(boxWidth: 360).centerBlockPosition.y, 151.6, accuracy: 0.05)
+    }
+
+    /// The centre with its pill, rendered at the largest ring text size, fits in the dome on the SE, the 17 Pro and the 13 inch iPad.
+    func testTheRenderedCentreWithItsPillFitsInTheDomeAtXXXLarge() throws {
+        let s1 = sleep("s1", t(8, 56), t(9, 50)), s2 = sleep("s2", t(11, 4), t(12, 38))
+        let cases: [(String, Date)] = [("nap-in", t(14, 37)), ("awake", t(13, 20)), ("overdue", t(15, 32))]
+        for side in [230.0, 362, 760] {
+            let metrics = RingMetrics(side: side), l = metrics.layout
+            let winTop = l.center.y - l.windowRadius
+            for (name, now) in cases {
+                let h = HomeModel.make(events: [s1, s2], plan: dayPlan(), now: now, calendar: cal)
+                let ring = DayRingModel.make(events: [s1, s2], plan: dayPlan(), now: now, calendar: cal, home: h, feedPaused: false, planIsStale: false)
+                let centre = RingCentre(home: h, plan: dayPlan(), now: now, calendar: cal, feeds: ring.predictedFeeds)
+                if name != "awake" { XCTAssertNotNil(centre.chip ?? h.chip(now: now, calendar: cal, approximate: false, feeds: ring.predictedFeeds), "\(name): a pill") }
+                let view = DayRingCenter(home: h, ring: ring, palette: .day, now: now, stale: false, metrics: metrics, calendar: cal, plan: dayPlan())
+                    .dynamicTypeSize(.xxxLarge)
+                let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: l.boxSize.width, height: 2000))
+                let top = l.centerBlockPosition.y - size.height / 2, bottom = l.centerBlockPosition.y + size.height / 2
+                XCTAssertGreaterThanOrEqual(top, winTop, "\(side) \(name): \(size.height) tall")
+                XCTAssertLessThan(bottom, l.horizonY, "\(side) \(name): \(size.height) tall")
+            }
+        }
+    }
+
+    func testTheCentresSpacingAndPillPaddingScaleWithTheRing() {
+        XCTAssertEqual(DayRingCenter.spacing(showsElapsedWord: false, layout: DayRingLayout(boxWidth: 360)), 5, accuracy: 1e-9)
+        XCTAssertEqual(DayRingCenter.spacing(showsElapsedWord: true, layout: DayRingLayout(boxWidth: 360)), 4, accuracy: 1e-9)
+        XCTAssertEqual(DayRingCenter.spacing(showsElapsedWord: false, layout: DayRingLayout(boxWidth: 230)), 5 * 230 / 360, accuracy: 1e-9)
+        let pad = DayRingChip.padding(layout: DayRingLayout(boxWidth: 720))
+        XCTAssertEqual(pad.horizontal, 22, accuracy: 1e-9); XCTAssertEqual(pad.vertical, 9, accuracy: 1e-9)
     }
 
     func testTheZenithLabelAndTheTimestampsStayInsideTheBox() {
@@ -58,7 +89,7 @@ import SwiftUI
         XCTAssertEqual(RingMetrics(side: 362).boxHeight, 362 * 274 / 360, accuracy: 1e-9)
         XCTAssertEqual(RingMetrics(side: 300).boxHeight, 228.3, accuracy: 0.5, "the Chat glance")
         XCTAssertEqual(RingMetrics(side: 760).boxHeight, 578.4, accuracy: 0.5, "the 13 inch iPad in landscape")
-        XCTAssertEqual(HomeFit.externalChipHeight, 34)
+        XCTAssertEqual(HomeFit.externalChipHeight, 0, "the pill is inside the dome: no row under it")
     }
 
     // MARK: Hit testing on the 210° arc
@@ -78,19 +109,19 @@ import SwiftUI
 
     // MARK: Wave motion
 
-    func testTheWaterFlowsAt15FpsOr5InLowPowerOnA10SecondLoop() {
-        XCTAssertEqual(HorizonWaveMotion.period, 10); XCTAssertEqual(HorizonPerspectiveWater.period, 10)
-        XCTAssertEqual(HorizonWaveMotion.liveFps, 15); XCTAssertEqual(HorizonWaveMotion.lowPowerFps, 5)
-        XCTAssertEqual(HorizonWaveMotion.minimumInterval(lowPower: false), 1.0 / 15, accuracy: 1e-12)
+    func testTheWaterFlowsAt24FpsOr5InLowPowerOnA6point5SecondLoop() {
+        XCTAssertEqual(HorizonWaveMotion.period, 6.5); XCTAssertEqual(HorizonPerspectiveWater.period, 6.5)
+        XCTAssertEqual(HorizonWaveMotion.liveFps, 24); XCTAssertEqual(HorizonWaveMotion.lowPowerFps, 5)
+        XCTAssertEqual(HorizonWaveMotion.minimumInterval(lowPower: false), 1.0 / 24, accuracy: 1e-12)
         XCTAssertEqual(HorizonWaveMotion.minimumInterval(lowPower: true), 1.0 / 5, accuracy: 1e-12)
         let s = Date(timeIntervalSinceReferenceDate: 1_000_000)
         XCTAssertEqual(HorizonWaveMotion.phase(at: s, since: s, still: false), 0, accuracy: 1e-9)
-        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(2.5), since: s, still: false), .pi / 2, accuracy: 1e-9)
-        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(10), since: s, still: false), 0, accuracy: 1e-9, "seamless wrap")
-        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(-2.5), since: s, still: false), 3 * .pi / 2, accuracy: 1e-9)
+        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(6.5 / 4), since: s, still: false), .pi / 2, accuracy: 1e-9)
+        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(6.5), since: s, still: false), 0, accuracy: 1e-9, "seamless wrap")
+        XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(-6.5 / 4), since: s, still: false), 3 * .pi / 2, accuracy: 1e-9)
         XCTAssertEqual(HorizonPerspectiveWater.stillProgress, 0.35)
         XCTAssertEqual(HorizonWaveMotion.phase(at: s.addingTimeInterval(7), since: s, still: true), 2 * .pi * 0.35, accuracy: 1e-9,
-                       "still: six staggered crests, the same frame every time")
+                       "still: five staggered crests, the same frame every time")
     }
 
     func testTheWaveIsStillForReduceMotionScreenshotsAndTests() {
@@ -253,7 +284,9 @@ import SwiftUI
         let tr = HorizonTransition(fromNight: false, toNight: true, since: s)
         let sunk = tr.phase(at: s.addingTimeInterval(0.52 * 1.2), reduceMotion: false)   // outgoing gone, incoming still low
         let view = Canvas { ctx, _ in
-            HorizonWaveView.draw(&ctx, layout: l, palette: .night, isNight: true, phase: HorizonWaveMotion.stillPhase, transition: (tr, sunk), increasedContrast: false, reduceTransparency: false)
+            // the bodies only: the water's far crests are drawn above the horizon too now (behind the ring)
+            HorizonWaveView.draw(&ctx, layout: l, palette: .night, isNight: true, phase: HorizonWaveMotion.stillPhase, transition: (tr, sunk), increasedContrast: false,
+                                 reduceTransparency: false, layer: .celestials)
         }.frame(width: l.boxSize.width, height: l.boxSize.height)
         let r = ImageRenderer(content: view); r.scale = 1
         let image = try XCTUnwrap(r.cgImage)
@@ -304,10 +337,12 @@ import SwiftUI
         XCTAssertGreaterThanOrEqual(b.minY, c.y - 21.5 * u - 0.01)
     }
 
-    func render(palette: RingPalette, night: Bool, ic: Bool = false, rt: Bool = false, transition: (HorizonTransition, HorizonTransition.Phase)? = nil) throws -> CGImage {
+    func render(palette: RingPalette, night: Bool, ic: Bool = false, rt: Bool = false, transition: (HorizonTransition, HorizonTransition.Phase)? = nil,
+                layer: HorizonWaveView.Layer = .all) throws -> CGImage {
         let l = DayRingLayout(boxWidth: 360)
         let view = Canvas { ctx, _ in
-            HorizonWaveView.draw(&ctx, layout: l, palette: palette, isNight: night, phase: HorizonWaveMotion.stillPhase, transition: transition, increasedContrast: ic, reduceTransparency: rt)
+            HorizonWaveView.draw(&ctx, layout: l, palette: palette, isNight: night, phase: HorizonWaveMotion.stillPhase, transition: transition, increasedContrast: ic,
+                                 reduceTransparency: rt, layer: layer)
         }.frame(width: l.boxSize.width, height: l.boxSize.height)
         let r = ImageRenderer(content: view); r.scale = 1
         return try XCTUnwrap(r.cgImage)
@@ -338,33 +373,80 @@ import SwiftUI
 
     // MARK: Perspective water
 
-    func testSixCrestsRecedeWithPerspectiveSpacingAndASoftEnvelope() {
+    func testFiveCrestsRecedeBehindTheRingAndReachDeeperTowardTheViewer() {
         let l = DayRingLayout(boxWidth: 360)
-        XCTAssertEqual(HorizonPerspectiveWater.bandCount, 6)
-        XCTAssertEqual(HorizonPerspectiveWater.waterDepth(l), 26, accuracy: 1e-9)
-        let s = HorizonPerspectiveWater.depths(progress: 0.35)
-        XCTAssertEqual(s.count, 6)
-        for (i, v) in s.enumerated() { XCTAssertEqual(v, (Double(i) + 0.35) / 6, accuracy: 1e-12) }
-        let dy = s.map { Double(HorizonPerspectiveWater.y(s: $0, layout: l) - l.horizonY) }
-        for (got, want) in zip(dy, [0.24, 2.22, 5.54, 9.94, 15.29, 21.52]) { XCTAssertEqual(got, want, accuracy: 0.02) }
+        let W = HorizonPerspectiveWater.self
+        XCTAssertEqual(W.bandCount, 5)
+        XCTAssertEqual(W.topOffset(l), -10, accuracy: 1e-9); XCTAssertEqual(W.waterDepth(l), 50, accuracy: 1e-9)
+        XCTAssertEqual(W.topOffset(DayRingLayout(boxWidth: 720)), -20, accuracy: 1e-9, "in ring units")
+        let s = W.depths(progress: 0.35)
+        XCTAssertEqual(s.count, 5)
+        for (i, v) in s.enumerated() { XCTAssertEqual(v, (Double(i) + 0.35) / 5, accuracy: 1e-12) }
+        let dy = s.map { Double(W.y(s: $0, layout: l) - l.horizonY) }
+        for (got, want) in zip(dy, [-9.074, -2.985, 6.111, 17.421, 30.574]) { XCTAssertEqual(got, want, accuracy: 0.01) }
         for i in 1..<(dy.count - 1) { XCTAssertGreaterThan(dy[i + 1] - dy[i], dy[i] - dy[i - 1], "wider toward the viewer") }
-        XCTAssertEqual(HorizonPerspectiveWater.envelope(0), 0, accuracy: 1e-12)
-        XCTAssertEqual(HorizonPerspectiveWater.envelope(1), 0, accuracy: 1e-9)
-        XCTAssertGreaterThan(HorizonPerspectiveWater.envelope(0.5), 0.9)
-        XCTAssertEqual(HorizonPerspectiveWater.lineWidth(s: 0, layout: l, increasedContrast: false), 0.65, accuracy: 1e-9)
-        XCTAssertEqual(HorizonPerspectiveWater.lineWidth(s: 1, layout: l, increasedContrast: true), 0.65 + 0.85 + 0.3, accuracy: 1e-9)
+        // less dense: every gap is more than twice the old water's (six crests in 26 u at pow 1.65: 2.0, 3.3, 4.4, 5.4, 6.2 u)
+        let old = (0..<6).map { 26 * pow((Double($0) + 0.35) / 6, 1.65) }
+        for i in 1..<dy.count { XCTAssertGreaterThan(dy[i] - dy[i - 1], 2 * (old[i] - old[i - 1]), "gap \(i)") }
+        XCTAssertGreaterThan(dy[1] - dy[0], 6, "the tightest gap is now over 6 u")
+        XCTAssertLessThan(W.y(s: 0, layout: l), l.horizonY, "the far ripples recede behind the ring's lower edge")
+        XCTAssertGreaterThan(W.y(s: 1, layout: l), l.horizonY + 35 * l.u, "and the near swell reaches toward the viewer")
+        XCTAssertEqual(W.y(s: 1, layout: l), l.horizonY + 40, accuracy: 1e-9)
+        // calmer ink, still born and dissolving at zero
+        XCTAssertEqual(W.baseOpacity(s: 0.5, night: false, increasedContrast: false), 0.25 * W.envelope(0.5), accuracy: 1e-12)
+        XCTAssertEqual(W.baseOpacity(s: 0.5, night: true, increasedContrast: false), 0.18 * W.envelope(0.5), accuracy: 1e-12)
+        XCTAssertEqual(W.baseOpacity(s: 0.5, night: false, increasedContrast: true), (0.25 + 0.14) * W.envelope(0.5), accuracy: 1e-12)
+        XCTAssertEqual(W.baseOpacity(s: 0, night: false, increasedContrast: true), 0, accuracy: 1e-12)
+        XCTAssertEqual(W.envelope(0), 0, accuracy: 1e-12)
+        XCTAssertEqual(W.envelope(1), 0, accuracy: 1e-9)
+        XCTAssertGreaterThan(W.envelope(0.5), 0.9)
+        XCTAssertEqual(W.lineWidth(s: 0, layout: l, increasedContrast: false), 0.65, accuracy: 1e-9)
+        XCTAssertEqual(W.lineWidth(s: 1, layout: l, increasedContrast: true), 0.65 + 0.85 + 0.3, accuracy: 1e-9)
         // the crests flow: a moment later each band is a little nearer
-        let later = HorizonPerspectiveWater.depths(progress: 0.40)
+        let later = W.depths(progress: 0.40)
         XCTAssertGreaterThan(later[2], s[2])
         // and wrap: progress 1 is progress 0
-        XCTAssertEqual(HorizonPerspectiveWater.depths(progress: 1).map { $0 }, HorizonPerspectiveWater.depths(progress: 0))
+        XCTAssertEqual(W.depths(progress: 1).map { $0 }, W.depths(progress: 0))
         // breadth: narrower near the horizon, wider in front
-        let near = HorizonPerspectiveWater.span(s: 0, layout: l), far = HorizonPerspectiveWater.span(s: 1, layout: l)
+        let near = W.span(s: 0, layout: l), far = W.span(s: 1, layout: l)
         XCTAssertEqual(near.lowerBound, 20, accuracy: 1e-9); XCTAssertEqual(near.upperBound, 340, accuracy: 1e-9)
         XCTAssertEqual(far.lowerBound, 6, accuracy: 1e-9); XCTAssertEqual(far.upperBound, 354, accuracy: 1e-9)
     }
 
-    /// Regression: when the 10 s loop wraps, band i (at the front of its slot) hands over to band i + 1 at the same depth; the crest's shape
+    /// The ring box stays 274 u; the water's own canvas runs past it so the fading front swell (to 40 u under the horizon) is never cut.
+    func testTheWaterCanvasRunsPastTheRingBoxSoTheFrontSwellIsNeverCut() {
+        XCTAssertEqual(DayRingLayout.designHeight, 274)
+        for w in [230.0, 360, 760] {
+            let l = DayRingLayout(boxWidth: w)
+            let W = HorizonPerspectiveWater.self
+            let deepest = W.y(s: 1, layout: l) + W.waveOffsetAmplitude(s: 1, layout: l) + W.lineWidth(s: 1, layout: l, increasedContrast: true)
+            XCTAssertGreaterThan(deepest, l.boxSize.height, "\(w): the swell's crest is below the ring box")
+            XCTAssertGreaterThanOrEqual(W.canvasHeight(l), deepest, "\(w): and inside the water's canvas")
+            XCTAssertLessThanOrEqual(W.canvasHeight(l), l.boxSize.height + 20 * l.u, "\(w): only a little past it")
+        }
+    }
+
+    /// The water goes behind the ring and the sun, moon and rim above it: each layer draws only its own part.
+    func testTheWaterAndTheCelestialsDrawAsTwoLayers() throws {
+        let l = DayRingLayout(boxWidth: 360), u = l.u
+        let sunX = l.point(.degrees(DayRingGeometry.startDegrees), radius: l.radius).x
+        let water = try render(palette: .day, night: false, layer: .water)
+        let sky = try render(palette: .day, night: false, layer: .celestials)
+        let both = try render(palette: .day, night: false)
+        let ray = CGRect(x: sunX - 1, y: l.horizonY + 1 * u - 19 * u, width: 2, height: 6 * u)
+        XCTAssertEqual(maxAlpha(water, in: ray, scale: 1), 0, "no rays in the water layer")
+        XCTAssertGreaterThan(maxAlpha(sky, in: ray, scale: 1), 40, "the rays are celestial")
+        XCTAssertGreaterThan(maxAlpha(both, in: ray, scale: 1), 40)
+        // the shimmer and the near crests are water; nothing celestial below the rim
+        let under = CGRect(x: sunX - 16, y: l.horizonY + 1.5, width: 32, height: 4)
+        XCTAssertGreaterThan(maxAlpha(water, in: under, scale: 1), 0, "the reflection is on the water")
+        XCTAssertEqual(maxAlpha(sky, in: CGRect(x: 0, y: l.horizonY + 2, width: 360, height: 274 - l.horizonY - 2), scale: 1), 0,
+                       "the bodies are cut at the horizon")
+        // the far crests recede behind the ring: drawn above the horizon line, mid-span
+        XCTAssertGreaterThan(maxAlpha(water, in: CGRect(x: 170, y: l.horizonY - 11, width: 20, height: 10), scale: 1), 0, "a far crest above the horizon")
+    }
+
+    /// Regression: when the 6.5 s loop wraps, band i (at the front of its slot) hands over to band i + 1 at the same depth; the crest's shape
     /// and its light must be the same on both sides of the wrap, or every crest snaps once a loop.
     func testTheWaterLoopsWithoutASnap() {
         let l = DayRingLayout(boxWidth: 760)
@@ -399,5 +481,47 @@ import SwiftUI
         let a = maxAlpha(image, in: CGRect(x: fading.x - 1, y: fading.y - 1, width: 2, height: 2), scale: 1)
         let full = maxAlpha(image, in: CGRect(x: mid.x - 1, y: mid.y - 1, width: 2, height: 2), scale: 1)
         XCTAssertLessThan(a, full, "fading in toward the horizon")
+    }
+
+    func ghost(_ id: String, at: Date, due: Bool = false) -> FeedPrediction {
+        FeedPrediction(id: id, method: .bottle, earliest: at.addingTimeInterval(-900), likely: at, latest: at.addingTimeInterval(900), isDueNow: due, at: at)
+    }
+
+    /// Regression (TF30): a predicted bottle at sunrise was drawn over the rising sun and under the water, into "~7:45 AM". Now every ghost and
+    /// badge is clipped at the horizon and dissolves into the endpoint glow like the arc.
+    func testGhostsAndBadgesNearAnEndStayAboveTheWaterAndDissolveIntoTheGlow() throws {
+        let l = DayRingLayout(boxWidth: 360)
+        let events = [sleep("ns1", t(19, 10), t(26, 0))]
+        let h = HomeModel.make(events: events, plan: nightPlan(), now: t(27), calendar: cal)
+        var ring = DayRingModel.make(events: events, plan: nightPlan(), now: t(27), calendar: cal, home: h, feedPaused: false, planIsStale: false)
+        XCTAssertTrue(ring.isNight)
+        func image(_ feeds: [FeedPrediction]) throws -> CGImage {
+            ring.predictedFeeds = feeds
+            let r = ImageRenderer(content: DayRing(model: ring, palette: .night, boxWidth: 360)); r.scale = 1
+            return try XCTUnwrap(r.cgImage)
+        }
+        let endX = l.point(.degrees(DayRingGeometry.startDegrees + DayRingGeometry.sweep), radius: l.radius).x
+        let nearSunrise = try image([ghost("sunrise", at: ring.end)])
+        // under the waterline, above the endpoint time: nothing of the ghost
+        let underWater = CGRect(x: endX - 20, y: l.horizonY + 0.5, width: 40, height: l.timestampY - l.horizonY - 1)
+        XCTAssertEqual(maxAlpha(nearSunrise, in: underWater, scale: 1), 0, "no ghost under the water at the rising sun")
+        // a due ghost there too
+        ring.now = ring.end.addingTimeInterval(-300)
+        let due = try image([ghost("due", at: ring.now, due: true)])
+        XCTAssertEqual(maxAlpha(due, in: underWater, scale: 1), 0, "nor a due one")
+        ring.now = t(27)
+        // the ghost's horizon-facing edge feathers into the glow: much fainter than the same edge of a ghost mid-arc
+        let hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        let midD = DayRingGeometry.startDegrees + DayRingGeometry.sweep / 2
+        func edge(_ d: Double) -> CGRect {
+            // the ghost's rim toward the ring's end, along the track
+            let c = l.point(.degrees(d + Double((l.badgeRadius - 1.5) / l.radius) * 180 / .pi), radius: l.radius)
+            return CGRect(x: c.x - 1, y: c.y - 1, width: 2, height: 2)
+        }
+        let midTime = ring.start.addingTimeInterval(ring.end.timeIntervalSince(ring.start) / 2)
+        let mid = try image([ghost("mid", at: midTime)])
+        let midAlpha = maxAlpha(mid, in: edge(midD), scale: 1), endAlpha = maxAlpha(nearSunrise, in: edge(hi), scale: 1)
+        XCTAssertGreaterThan(midAlpha, 60, "a ghost mid-arc is solid")
+        XCTAssertLessThan(Double(endAlpha), 0.5 * Double(midAlpha), "the one at the end dissolves into the glow")
     }
 }

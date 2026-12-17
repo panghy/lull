@@ -885,6 +885,13 @@ import UserNotifications
         XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 280, 590, accuracy: 0.001, "the anchors just clear the pinned section")
     }
 
+    /// TF31: the pill moved inside the dome; on the iPhone SE the ring gains the 34 pt its row used to take.
+    func testTheRingNoLongerKeepsARowForThePill() {
+        XCTAssertEqual(HomeFit.externalChipHeight, 0)
+        let f = HomeFit.fit(widthSide: 335, pageHeight: 590, zoneBarHeight: 96, restHeight: 280)
+        XCTAssertEqual(f.side, (590 - HomeFit.overhead - 280) * DayRingLayout.aspectRatio, accuracy: 0.001)
+    }
+
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {
         let tiny = HomeFit.fit(widthSide: 335, pageHeight: 400, zoneBarHeight: 96, restHeight: 300)
         XCTAssertEqual(tiny, HomeFit(side: HomeFit.minSide, zoneBarPinned: false, measured: true), "too little room: the smallest ring (230), and the page scrolls")

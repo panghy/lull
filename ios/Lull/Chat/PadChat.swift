@@ -46,10 +46,10 @@ struct TodayGlance: View {
             let palette: RingPalette = h.isNight ? .night : .day
             ScrollView {
                 VStack(spacing: 14) {
-                    VStack(spacing: 8) {
                     ZStack {
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .water)
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .celestials)
                         let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                               visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
                         HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
@@ -58,8 +58,6 @@ struct TodayGlance: View {
                             .position(metrics.layout.centerBlockPosition)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-                    DayRingChip(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: store.calendar, plan: store.plan)
-                    }
                     .accessibilityElement(children: .combine).accessibilityIdentifier("glanceRing")
                     if let line = h.headlineLine(now: now, calendar: store.calendar, baby: store.ref, plan: store.plan, feeds: store.feedPredictions)
                         ?? store.statusLine.map(HomeModel.HeadlineLine.init) {

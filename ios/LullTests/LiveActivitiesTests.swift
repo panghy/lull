@@ -1035,6 +1035,76 @@ import SwiftUI
         XCTAssertEqual(s.planRowId, "bed"); XCTAssertEqual(s.phaseKind, .nightWakeSoon)
     }
 
+    // MARK: The Lock Screen header (TF31)
+
+    /// The card's height, laid out at the Lock Screen's width.
+    func cardHeight(_ card: LullLockScreenCard, size: DynamicTypeSize = .large) -> CGFloat {
+        let host = UIHostingController(rootView: card.frame(width: 370).environment(\.dynamicTypeSize, size))
+        return host.sizeThatFits(in: CGSize(width: 370, height: 2000)).height
+    }
+
+    /// TF30 dogfood: the name and "Nap soon" sat on the 28 pt timer's baseline, pushed down under a tall phantom top margin. Centred on the
+    /// timer, the header is as tall as its tallest side, and every variant is shorter (or, with nothing to push down, the same).
+    func testTheLockScreenHeaderCentresTheNameAndPhaseOnTheTimer() throws {
+        XCTAssertEqual(LullLockScreenCard.headerAlignment, .center)
+        XCTAssertEqual(LullLockScreenCard(p: LullActivityPresentation(babyId: "b", state: base())).headerAlignment, .center, "the default")
+        let (babyId, states) = try fixture()
+        func presentation(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
+            var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
+            edit(&s)
+            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+        }
+        var paused = try presentation("feed_breast_overlap_night") { $0.localFeedPausedSec = 754; $0.asleepSinceAt = nil }
+        XCTAssertEqual(paused.badge, "Paused")
+        let shorter: [(String, LullActivityPresentation)] = [
+            ("put_down_soon", try presentation("put_down_soon")),
+            ("put_down_overdue", try presentation("put_down_overdue")),
+            ("multi-baby", try presentation("put_down_soon") { $0.showBabyName = true; $0.babyName = "Mia"; $0.babyColorIndex = 1 }),
+            ("paused", paused),
+        ]
+        for (name, p) in shorter {
+            XCTAssertNotNil(p.babyName, name)
+            let centred = cardHeight(LullLockScreenCard(p: p)), baseline = cardHeight(LullLockScreenCard(p: p, headerAlignment: .firstTextBaseline))
+            XCTAssertGreaterThan(centred, 0, name)
+            XCTAssertLessThan(centred, baseline - 4, "\(name): no phantom margin over the name (\(centred) vs \(baseline))")
+        }
+        // no name: the phase alone, centred beside the timer, never taller
+        paused.babyName = nil
+        XCTAssertLessThanOrEqual(cardHeight(LullLockScreenCard(p: paused)), cardHeight(LullLockScreenCard(p: paused, headerAlignment: .firstTextBaseline)) + 0.5)
+        // through xxxLarge the row stays side by side and centred; at the accessibility sizes it stacks (no alignment to shift)
+        let soon = try presentation("put_down_soon")
+        for size in [DynamicTypeSize.xSmall, .large, .xxxLarge] {
+            XCTAssertLessThan(cardHeight(LullLockScreenCard(p: soon), size: size),
+                              cardHeight(LullLockScreenCard(p: soon, headerAlignment: .firstTextBaseline), size: size), "\(size)")
+        }
+        for size in [DynamicTypeSize.accessibility2, .accessibility5] {
+            let h = cardHeight(LullLockScreenCard(p: soon), size: size)
+            XCTAssertGreaterThan(h, cardHeight(LullLockScreenCard(p: soon)), "\(size): stacked and taller, never cut")
+            XCTAssertEqual(h, cardHeight(LullLockScreenCard(p: soon, headerAlignment: .firstTextBaseline), size: size), accuracy: 0.5, "\(size)")
+        }
+    }
+
+    /// `LULL_LA_SHOTS`: the TF31 Lock Screen card (Nap soon and Overdue) for review, drawn in a window like the other review cards.
+    func testRenderTheLockScreenHeaderForReview() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let (babyId, states) = try fixture()
+        let ps = try ["put_down_soon", "put_down_overdue"].map { name in
+            LullActivityPresentation(babyId: babyId, state: Self.shifted(try decode(try XCTUnwrap(states[name])), to: Date()), calendar: .current)
+        }
+        let sheet = VStack(spacing: 16) {
+            ForEach(Array(ps.enumerated()), id: \.offset) { _, p in
+                LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+        }
+        .padding(16).frame(width: 402).background(Color.black)
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) })
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        try await snapshot(sheet, in: window, width: 402, to: "\(dir)/tf31-live-activity-lockscreen.png")
+        window.isHidden = true
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
     /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, and

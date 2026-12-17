@@ -103,8 +103,12 @@ struct LullActivityPillButton: View {
 
 /// The Lock Screen card (also StandBy and the expanded Island's lower half): phase and timer, the zone bar with one target, two buttons.
 struct LullLockScreenCard: View {
+    /// The baby and phase are centred on the 28 pt timer: on its baseline they were pushed down under a tall empty margin.
+    static let headerAlignment: VerticalAlignment = .center
     let p: LullActivityPresentation
     var isStale = false
+    /// The header row's alignment (`headerAlignment`; tests compare the old baseline alignment).
+    var headerAlignment: VerticalAlignment = Self.headerAlignment
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -147,7 +151,7 @@ struct LullLockScreenCard: View {
                 clock(alignment: .leading)
             }
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: headerAlignment, spacing: 8) {
                 title
                 Spacer(minLength: 8)
                 clock(alignment: .trailing)
@@ -173,7 +177,8 @@ struct LullLockScreenCard: View {
     }
 
     private func clock(alignment: Alignment) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        // the small "Paused" pill centred beside the timer
+        HStack(alignment: .center, spacing: 6) {
             if let badge = p.badge {
                 Text(badge).font(LullActivityFont.ui(11, .semibold)).foregroundStyle(LullPalette.onAccent)
                     .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(p.tint.color))

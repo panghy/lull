@@ -32,6 +32,19 @@ import XCTest
         XCTAssertEqual(HomeFit.fit(widthSide: 200, pageHeight: 300, zoneBarHeight: 96, restHeight: 200).side, 200, "never above the width")
     }
 
+    /// TF31: the context pill is inside the dome, so the page keeps no row for it under the ring; the ring gets that 34 pt back.
+    func testThePillKeepsNoRowUnderTheRingSoTheRingGetsItsRoomBack() {
+        XCTAssertEqual(HomeFit.externalChipHeight, 0)
+        // a 17 Pro with a two-line banner: the ring's box and the fixed parts fill the page exactly, no pill row
+        let f = HomeFit.fit(widthSide: 362, pageHeight: 650, zoneBarHeight: 96, restHeight: 200)
+        XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + 96 + HomeFit.pinnedSpacing + 200, 650, accuracy: 0.001)
+        // the Duo's rail column: the ring is the whole room's worth, with nothing kept for a pill
+        let visible = 760.0, status = 300.0
+        let side = RailColumnFit.side(widthSide: 540, visible: visible, statusHeight: status)
+        let room = RailColumnFit.heroMinHeight(visible: visible) - status - 3 * RailColumnFit.spacing - 2 * RailColumnFit.breathing
+        XCTAssertEqual(side, room * DayRingLayout.aspectRatio, accuracy: 0.001)
+    }
+
     func testOverflowIsDetectedAndTheChevronHidesAfterTheFirstScroll() {
         let fits = HomeScroll(content: 500, visible: 500, offset: 0)
         XCTAssertFalse(fits.overflows)
