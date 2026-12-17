@@ -16,7 +16,35 @@ enum LayoutMode: Equatable {
 
     /// The left rail (Home, Chat, Log, Settings and the + at its foot) instead of the floating bar.
     var usesRail: Bool { self == .wide || self == .rail }
-    static let railWidth = 92.0
+    /// The rail beside a window with no safe area on its left: `NavRailMetrics`' 16 pt, the 76 pt pill and 6 pt (LUL-2). In a 951 pt
+    /// window that leaves 853 pt, still a two-pane Home (`homeSecondPaneMinContent`, 844).
+    static let railWidth = 98.0
+
+    /// The left rail shows in the rail and wide layouts unless the system's vertical bar (the iPhone Duo, iOS 27.1) or the phone's
+    /// bottom-right dock carries the navigation.
+    static func showsLeftRail(_ mode: LayoutMode, usesVerticalBar: Bool, usesDock: Bool) -> Bool {
+        mode.usesRail && !usesVerticalBar && !usesDock
+    }
+    /// The page's width: the window (inside its safe area) less the rail where the rail shows.
+    static func contentWidth(windowWidth: Double, showsLeftRail: Bool, railWidth: Double) -> Double {
+        windowWidth - (showsLeftRail ? railWidth : 0)
+    }
+    /// A fallback for a phone in a rail layout in landscape with no vertical bar (the Duo always has one there): the tabs and the + dock
+    /// at the bottom right, where the thumb is, rather than a rail. Never on the iPad.
+    /// `forced`: the debug switch (LULL_FORCE_PHONE_DOCK) that shows the dock on any device, for the UI tests (a phone simulator cannot
+    /// show a rail-wide window); still never in the phone layout or with the vertical bar.
+    static func usesBottomRightPhoneDock(mode: LayoutMode, idiom: UIUserInterfaceIdiom, isLandscape: Bool, usesVerticalBar: Bool, forced: Bool = false) -> Bool {
+        if forced { return mode.usesRail && !usesVerticalBar }
+        return idiom == .phone && mode.usesRail && isLandscape && !usesVerticalBar
+    }
+    /// LULL_FORCE_PHONE_DOCK=1 (debug builds on the mock server only).
+    static var phoneDockForced: Bool {
+        #if DEBUG
+        return AppEnvironment.shared.isMock && ProcessInfo.processInfo.environment["LULL_FORCE_PHONE_DOCK"] == "1"
+        #else
+        return false
+        #endif
+    }
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 340.0
 
@@ -49,6 +77,7 @@ enum LayoutMode: Equatable {
 
 private struct LayoutModeKey: EnvironmentKey { static let defaultValue = LayoutMode.compact }
 private struct ContentWidthKey: EnvironmentKey { static let defaultValue = 0.0 }
+private struct WindowSafeInsetsKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 extension EnvironmentValues {
     var layoutMode: LayoutMode {
         get { self[LayoutModeKey.self] }
@@ -58,6 +87,11 @@ extension EnvironmentValues {
     var contentWidth: Double {
         get { self[ContentWidthKey.self] }
         set { self[ContentWidthKey.self] = newValue }
+    }
+    /// The window's safe area as the root measures it (the ambient sky places its sun and moon from it).
+    var windowSafeInsets: EdgeInsets {
+        get { self[WindowSafeInsetsKey.self] }
+        set { self[WindowSafeInsetsKey.self] = newValue }
     }
 }
 
@@ -69,16 +103,115 @@ enum NavRail {
                                 Item(tab: .history, title: "Log"), Item(tab: .settings, title: "Settings")]
 }
 
+/// Where the rail's pill and + sit (LUL-2): calibrated against the window's safe area so the pill follows the display's rounded corner
+/// (16 pt from the left edge: with its 30 pt corner a 46 pt outer radius, concentric with the unfolded Duo's) and the + (its 64 pt glass
+/// circle, centred 6 pt inside the pill) is as far from the bottom edge as from the left one, 22 pt. The pill's top is the headers' top
+/// margin (`EdgeMargins.top(safeTop:mode:)`), so the pill and the baby's chip start on one baseline.
+struct NavRailMetrics: Equatable {
+    static let pillWidth: CGFloat = 76
+    /// The + as drawn: the 56 pt label and the 4 pt of `plusButtonGlass` padding round it.
+    static let plusDiameter: CGFloat = 64
+    /// The + is centred under the pill.
+    static let plusInset: CGFloat = (pillWidth - plusDiameter) / 2
+    static let targetPillLeading: CGFloat = 16
+    static let minLeading: CGFloat = 6
+    static let trailing: CGFloat = 6
+    /// The +'s bottom edge this far from the window's bottom edge: as far as its left edge is from the left one.
+    static let targetPlusBottom: CGFloat = 22
+    static let minBottom: CGFloat = 2
+
+    /// The window's safe area this was made for.
+    var safeLeading: CGFloat, safeTop: CGFloat, safeBottom: CGFloat
+    /// The rail's padding inside the safe area.
+    var leading: CGFloat, trailing: CGFloat, top: CGFloat, bottom: CGFloat
+    /// The rail's width beside the safe area (98 pt where there is none on the left).
+    var railWidth: Double { Double(leading + Self.pillWidth + trailing) }
+
+    static func of(safeLeading: CGFloat, safeTop: CGFloat, safeBottom: CGFloat) -> NavRailMetrics {
+        let l = max(0, safeLeading), t = max(0, safeTop), b = max(0, safeBottom)
+        return NavRailMetrics(safeLeading: l, safeTop: t, safeBottom: b,
+                              leading: max(minLeading, targetPillLeading - l), trailing: trailing,
+                              top: EdgeMargins.top(safeTop: t, mode: .rail), bottom: max(minBottom, targetPlusBottom - b))
+    }
+    static func of(safeInsets e: EdgeInsets) -> NavRailMetrics { of(safeLeading: e.leading, safeTop: e.top, safeBottom: e.bottom) }
+
+    /// From the window's edges.
+    var pillPhysicalLeft: CGFloat { safeLeading + leading }
+    var pillPhysicalTop: CGFloat { safeTop + top }
+    var plusPhysicalLeft: CGFloat { pillPhysicalLeft + Self.plusInset }
+    var plusPhysicalBottom: CGFloat { safeBottom + bottom }
+    /// The rail's right edge from the window's left edge.
+    var physicalRight: Double { Double(safeLeading) + railWidth }
+}
+
+/// The phone's bottom-right dock (`LayoutMode.usesBottomRightPhoneDock`): its + 22 pt from the right and the bottom edges.
+struct PhoneDockMetrics: Equatable {
+    static let target: CGFloat = 22, minInset: CGFloat = 2
+    var safeTrailing: CGFloat, safeBottom: CGFloat
+    var trailing: CGFloat, bottom: CGFloat
+    static func of(safeTrailing: CGFloat, safeBottom: CGFloat) -> PhoneDockMetrics {
+        let t = max(0, safeTrailing), b = max(0, safeBottom)
+        return PhoneDockMetrics(safeTrailing: t, safeBottom: b, trailing: max(minInset, target - t), bottom: max(minInset, target - b))
+    }
+    var plusPhysicalRight: CGFloat { safeTrailing + trailing }
+    var plusPhysicalBottom: CGFloat { safeBottom + bottom }
+}
+
+/// The dock: a glass pill with the five places and the tinted + beside it, floating at the bottom right. It is the only navigation shown,
+/// so it hosts the + Log popover (as the rail and the vertical bar do).
+struct PhoneDockView: View {
+    @Binding var selection: RootView.Tab
+    var openLog: () -> Void
+    var logPopover: Binding<Bool> = .constant(false)
+    var logPanel: () -> AnyView = { AnyView(EmptyView()) }
+    var safeInsets = EdgeInsets()
+    @Namespace private var glass
+    var body: some View {
+        let m = PhoneDockMetrics.of(safeTrailing: safeInsets.trailing, safeBottom: safeInsets.bottom)
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 2) {
+                    ForEach(NavRail.items, id: \.tab) { item in
+                        let on = selection == item.tab
+                        Button { selection = item.tab } label: {
+                            Image(systemName: on ? TabBarView.icons(item.tab).on : TabBarView.icons(item.tab).off).font(.system(size: 20))
+                                .foregroundStyle(on ? Theme.accent : Color.secondary)
+                                .frame(width: 48, height: 48)
+                                .background(Circle().fill(on ? Theme.accent.opacity(0.16) : .clear))
+                        }
+                        .accessibilityLabel(item.title).accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("tab.\(item.tab.rawValue)")
+                    }
+                }
+                .padding(8)
+                .glassEffect(.regular.interactive(), in: .capsule).glassEffectID("items", in: glass)
+                Button { Haptics.tap(); openLog() } label: {
+                    Image(systemName: "plus").font(.system(size: 26, weight: .semibold)).frame(width: 56, height: 56)
+                }
+                .plusButtonGlass()
+                .popover(isPresented: logPopover, arrowEdge: .trailing) { logPanel() }
+                .glassEffectID("plus", in: glass)
+                .accessibilityLabel("Log").accessibilityIdentifier("logButton")
+            }
+        }
+        .padding(.trailing, m.trailing).padding(.bottom, m.bottom).padding(.top, 6)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 struct NavRailView: View {
     @Binding var selection: RootView.Tab
     var openLog: () -> Void
     /// The + Log panel as a popover from the + (the iPad), and its content.
     var logPopover: Binding<Bool> = .constant(false)
     var logPanel: () -> AnyView = { AnyView(EmptyView()) }
+    /// The window's safe area: the rail's insets follow it (`NavRailMetrics`).
+    var safeInsets = EdgeInsets()
     @Namespace private var glass
 
     /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
     var body: some View {
+        let m = NavRailMetrics.of(safeInsets: safeInsets)
         GlassEffectContainer(spacing: 14) {
             VStack(spacing: 14) {
                 VStack(spacing: 4) {
@@ -109,9 +242,11 @@ struct NavRailView: View {
                 .glassEffectID("plus", in: glass)
                 .accessibilityLabel("Log").accessibilityIdentifier("logButton")
             }
+            .frame(width: NavRailMetrics.pillWidth)
         }
-        .padding(.vertical, 16).padding(.horizontal, 10)
-        .frame(width: LayoutMode.railWidth)
+        // asymmetric: the pill hugs the display's corner, so the rail's frame must not centre it back
+        .padding(.leading, m.leading).padding(.trailing, m.trailing).padding(.top, m.top).padding(.bottom, m.bottom)
+        .frame(width: m.railWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
     }
 }
@@ -144,16 +279,22 @@ enum RingPopover {
     /// over it; nil: it opens as a card (the sheet the iPhone uses). Decided from the space, not the device, so Split View is covered too.
     ///
     /// `avoid` (the ring's centre, where the countdown is): a popover that fits under or over the target but would cover it opens beside the
-    /// target instead (on the side away from the centre first) when it fits there clear of it; with no such room, the rule above stands.
+    /// target instead (on the side away from the centre first) when it fits there clear of it; when nothing is fully clear, the placement that
+    /// covers the least of the centre.
     static func placement(ideal: CGSize, anchor: CGRect, container: CGRect, avoid: CGRect? = nil) -> Placement? {
         guard ideal.width <= container.width - 2 * margin else { return nil }
         let vertical = [Placement.below, .above].filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
         guard let avoid, !avoid.isEmpty else { return vertical.first }
         let away: [Placement] = anchor.midX >= avoid.midX ? [.trailing, .leading] : [.leading, .trailing]
-        for p in vertical + away where fits(p, ideal: ideal, anchor: anchor, container: container) {
-            if !frame(p, ideal: ideal, anchor: anchor, container: container).intersects(avoid) { return p }
+        let fitting = (vertical + away).filter { fits($0, ideal: ideal, anchor: anchor, container: container) }
+        if let clear = fitting.first(where: { !frame($0, ideal: ideal, anchor: anchor, container: container).intersects(avoid) }) { return clear }
+        // none is fully clear (a ring riding high under the chip, LUL-2): the one that covers the least of the centre, so the countdown stays
+        // readable; with no room beside the target that is the old rule (under it, or over it)
+        func covered(_ p: Placement) -> CGFloat {
+            let r = frame(p, ideal: ideal, anchor: anchor, container: container).intersection(avoid)
+            return r.isNull ? 0 : r.width * r.height
         }
-        return vertical.first
+        return fitting.min { covered($0) < covered($1) } ?? vertical.first
     }
 
     /// The room on that side of the target holds the popup (and its arrow, and the margins).
@@ -285,13 +426,23 @@ private struct FormSheetSizing: ViewModifier {
     }
 }
 
-/// The edge margins every tab shares (the margin audit): a custom header's first line (Home's chip, Chat's "Ask Lull") starts 12 pt below
-/// the safe area's top, and at least 24 pt from the screen's edge where the safe area is thin (the folded Duo keeps its status bar in the side
-/// strip); the side margin is 20 pt on the phone and 28 pt beside the rail. The system's navigation bars (History, Settings) keep their own.
+/// The edge margins every tab shares (the margin audit): on the phone a custom header's first line (Home's chip, Chat's "Ask Lull") starts
+/// 12 pt below the safe area's top, and at least 24 pt from the screen's edge where the safe area is thin (the folded Duo keeps its status bar
+/// in the side strip); beside the rail one tighter margin shared with the rail's pill (`top(safeTop:mode:)`). The side margin is 20 pt on the
+/// phone and 28 pt beside the rail. The system's navigation bars (History, Settings) keep their own.
 nonisolated enum EdgeMargins {
     static let gapBelowStatusBar: CGFloat = 12
     static let minFromEdge: CGFloat = 24
     static func top(safeTop: CGFloat) -> CGFloat { max(gapBelowStatusBar, minFromEdge - safeTop) }
+    /// LUL-2: beside the rail (the unfolded Duo in portrait, the iPad) one tight margin shared by the rail's pill and the headers, never
+    /// doubled on top of a tall safe area: 2 pt under a tall iPhone status area (44 pt or more), 8 pt under the iPad's status bar, and 16 pt
+    /// from the edge with none (the pill's left margin). The phone keeps `top(safeTop:)`.
+    static func top(safeTop: CGFloat, mode: LayoutMode) -> CGFloat {
+        if case .compact = mode { return top(safeTop: safeTop) }
+        if safeTop >= 44 { return 2 }
+        if safeTop >= 20 { return 8 }
+        return max(4, 16 - safeTop)
+    }
     static func side(_ mode: LayoutMode) -> CGFloat { if case .compact = mode { return 20 } else { return 28 } }
 }
 

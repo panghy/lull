@@ -64,6 +64,14 @@ struct RootView: View {
     /// The system vertical bar's edge for this window (the folded iPhone Duo); unspecified on every other device.
     @State private var verticalBarEdge = 0
     private var usesVerticalBar: Bool { VerticalBar.isAvailable(layout: layoutMode, edge: verticalBarEdge) }
+    /// A phone in a rail layout in landscape with no vertical bar: the tabs dock at the bottom right (`LayoutMode.usesBottomRightPhoneDock`).
+    private var usesDock: Bool {
+        LayoutMode.usesBottomRightPhoneDock(mode: layoutMode, idiom: UIDevice.current.userInterfaceIdiom,
+                                            isLandscape: windowSize.width > windowSize.height, usesVerticalBar: usesVerticalBar,
+                                            forced: LayoutMode.phoneDockForced)
+    }
+    /// The rail shows unless the system's vertical bar or the dock carries the navigation (LUL-2).
+    private var showsLeftRail: Bool { LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: usesVerticalBar, usesDock: usesDock) }
 
     private static var testTab: Tab {
         #if DEBUG
@@ -82,8 +90,10 @@ struct RootView: View {
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
     /// the first frame is shown, so a window never draws once in the wrong layout.
     @State private var windowSize: CGSize = .zero
-    /// The window's safe area at the top (the status bar, the Dynamic Island): the headers start a margin below it (EdgeMargins).
-    @State private var safeTop: CGFloat = 0
+    /// The window's safe area: the headers start a margin below its top (the status bar, the Dynamic Island; EdgeMargins), and the rail's
+    /// pill and + are placed from it (NavRailMetrics).
+    @State private var windowSafeInsets = EdgeInsets()
+    private var railMetrics: NavRailMetrics { NavRailMetrics.of(safeInsets: windowSafeInsets) }
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
     /// The bars' selection: a tap on the tab that shows still reaches here (Home tapped again goes back to the ring).
@@ -94,8 +104,9 @@ struct RootView: View {
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
         ZStack {
             if usesVerticalBar {
-                // the folded Duo: the system's tab bar in the vertical bar, each tab's page its own content
-                VerticalBarTabs(selection: selection, openLog: { sheet = .log }, sky: { sky(for: $0) }, content: { pageView($0) })
+                // the iPhone Duo folded, or unfolded in landscape: the system's tab bar in the vertical bar, each tab's page its own content
+                VerticalBarTabs(selection: selection, mode: layoutMode, openLog: openLog, logPopover: $logPopover, logPanel: logPanel,
+                                sky: { sky(for: $0) }, content: { pageView($0) })
             } else {
                 sky(for: tabs.current)
                 page
@@ -103,24 +114,27 @@ struct RootView: View {
         }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
-                if layoutMode.usesRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel) }
+                if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
                 if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
                     TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
+                } else if usesDock && !keyboardUp {
+                    PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
                 }
             }
             .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }
 
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
-        .environment(\.headerTop, EdgeMargins.top(safeTop: safeTop))
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { windowSafeInsets = $0 }
+        .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode))
+        .environment(\.windowSafeInsets, windowSafeInsets)
         .overlay { SafeAreaProbe() }
         .environment(\.layoutMode, layoutMode)
         .environment(\.verticalBarInUse, usesVerticalBar)
-        .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
+        .environment(\.contentWidth, LayoutMode.contentWidth(windowWidth: Double(windowSize.width), showsLeftRail: showsLeftRail, railWidth: railMetrics.railWidth))
         .background(Backdrop())
         .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode) }
         // Stats is a rail destination: without the rail (a narrow window) it is Home's first page, so Home shows

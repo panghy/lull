@@ -69,7 +69,8 @@ final class MarginAuditUITests: XCTestCase {
         try? log.write(toFile: "\(dir)/\(tag).txt", atomically: true, encoding: .utf8)
     }
 
-    /// Home's chip and Chat's title: 12 pt at least below the safe area's top and 24 pt from the screen's edge, at the same side margin.
+    /// Home's chip and Chat's title clear the status bar at the same side margin: on the phone 12 pt at least below the safe area's top and
+    /// 24 pt from the screen's edge; beside the rail one tight margin (`EdgeMargins.top(safeTop:mode:)`) shared with the rail's pill.
     @MainActor func testHomeAndChatStartClearOfTheStatusBarAtOneSideMargin() throws {
         let orientations: [UIDeviceOrientation] = UIDevice.current.userInterfaceIdiom == .pad ? [.portrait, .landscapeLeft] : [.portrait]
         for o in orientations {
@@ -80,8 +81,20 @@ final class MarginAuditUITests: XCTestCase {
             sleep(1)
             let safe = try XCTUnwrap(safeArea(app), "the debug probe shows the safe area")
             let home = chip.frame
-            XCTAssertGreaterThanOrEqual(home.minY - safe.minY, 11.5, "\(o.rawValue): the chip clears the status bar: \(home) vs \(safe)")
-            XCTAssertGreaterThanOrEqual(home.minY, 23.5, "and the screen's edge")
+            // the phone (compact): 12 pt under the safe area, 24 pt from the edge. Beside the rail (the iPad, LUL-2): one tight margin shared
+            // with the rail's pill, 8 pt under the iPad's status bar (2 under a tall one, 16 from the edge with none), never doubled
+            let pad = UIDevice.current.userInterfaceIdiom == .pad
+            let gap = home.minY - safe.minY
+            if pad {
+                XCTAssertGreaterThanOrEqual(gap, 1.5, "\(o.rawValue): the chip clears the status bar: \(home) vs \(safe)")
+                XCTAssertLessThanOrEqual(gap, 16.5, "\(o.rawValue): and is not pushed a second margin down: \(home) vs \(safe)")
+                XCTAssertGreaterThanOrEqual(home.minY, 15.5, "and the screen's edge")
+                let pill = app.buttons["tab.home"]
+                if pill.exists && pill.isHittable { XCTAssertEqual(pill.frame.minY - 6, home.minY, accuracy: 2, "\(o.rawValue): the rail's pill and the chip on one baseline") }
+            } else {
+                XCTAssertGreaterThanOrEqual(gap, 11.5, "\(o.rawValue): the chip clears the status bar: \(home) vs \(safe)")
+                XCTAssertGreaterThanOrEqual(home.minY, 23.5, "and the screen's edge")
+            }
             // one column (the phone, the rail column): the chip, the status card and the buttons share one left edge; the wide layout
             // puts them in their own pane
             let buttons = app.buttons["btn.asleep"].firstMatch
@@ -93,7 +106,8 @@ final class MarginAuditUITests: XCTestCase {
             let title = app.staticTexts["Ask Lull"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 5))
             sleep(1)
-            XCTAssertGreaterThanOrEqual(title.frame.minY - safe.minY, 11.5, "\(o.rawValue): Ask Lull clears the status bar: \(title.frame)")
+            XCTAssertGreaterThanOrEqual(title.frame.minY - safe.minY, pad ? 1.5 : 11.5, "\(o.rawValue): Ask Lull clears the status bar: \(title.frame)")
+            if pad { XCTAssertEqual(title.frame.minY, home.minY, accuracy: 14, "\(o.rawValue): Ask Lull's row on the chip's baseline") }
             XCTAssertEqual(title.frame.minX, home.minX, accuracy: 1, "the same side margin as Home's chip")
             app.terminate()
         }

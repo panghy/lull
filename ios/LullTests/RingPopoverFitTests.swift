@@ -92,4 +92,21 @@ import SwiftUI
         // and with nothing to avoid, the rule is unchanged
         XCTAssertEqual(RingPopover.placement(ideal: CGSize(width: 440, height: 300), anchor: target(450, 170), container: miniLandscape), .below)
     }
+
+    /// LUL-2: the iPad 13 inch in landscape with the ring riding high under the chip. A predicted feed at the dome's upper right has no room
+    /// for its card above it, and under it the card would cover the countdown; beside it the card only grazes the centre's edge. With no
+    /// placement fully clear, the one that covers the least of the centre wins, so the countdown stays readable.
+    func testWithNoPlacementClearTheCardCoversTheLeastOfTheCentre() {
+        let page = CGRect(x: 98, y: 0, width: 1278, height: 1032)
+        let ring = CGRect(x: 173, y: 104, width: 760, height: 578)
+        let avoid = RingPopover.centre(ofRing: ring)
+        let ideal = CGSize(width: 420, height: 234.5), anchor = target(692, 248)
+        XCTAssertFalse(RingPopover.fits(.above, ideal: ideal, anchor: anchor, container: page), "no room above")
+        XCTAssertTrue(RingPopover.frame(.below, ideal: ideal, anchor: anchor, container: page).intersects(avoid), "under it covers the centre")
+        let p = RingPopover.placement(ideal: ideal, anchor: anchor, container: page, avoid: avoid)
+        XCTAssertEqual(p, .trailing)
+        // the countdown itself (the readout's middle) stays clear
+        let readout = CGRect(x: 486.5, y: 325.6, width: 133, height: 49)
+        XCTAssertFalse(RingPopover.frame(p ?? .below, ideal: ideal, anchor: anchor, container: page).intersects(readout))
+    }
 }
