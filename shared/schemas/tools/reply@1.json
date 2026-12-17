@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lull.family/schemas/tools/reply@1.json",
   "title": "reply",
-  "description": "Say something to the parent in plain text. In a chat turn this is your answer.",
+  "description": "Say one short plain-text line to the parent on a re-plan or onboarding turn.",
   "type": "object",
   "properties": {
     "text": {

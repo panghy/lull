@@ -94,6 +94,8 @@ export function hasSecretKeyLeak(text: string, secretKey?: string): boolean {
 
 export interface StreamTextGateOptions {
   babyName?: string | null;
+  /** Optional baby age in days for age-gated feeding safety rules. */
+  ageDays?: number | null;
   /** The family's OpenRouter API key, so it can never be streamed even in part. */
   secretKey?: string;
   /** Maximum characters to emit (matches `turn.ts`'s 4,000-char stored reply cap). */
@@ -264,7 +266,7 @@ export function createStreamTextGate(options: StreamTextGateOptions = {}): Strea
     findInternalLeak(candidate) !== undefined ||
     hasSecretKeyLeak(candidate, options.secretKey) ||
     holdsNamePlaceholder(candidate) ||
-    unsafeAdvice(candidate, options.babyName) !== undefined;
+    unsafeAdvice(candidate, options.babyName, options.ageDays) !== undefined;
 
   const trip = (): TextGateOutput[] => {
     blocked = true;

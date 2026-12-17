@@ -126,6 +126,22 @@ describe("the invariant system prompt", () => {
     expect(SYSTEM_PROMPT).toMatch(/Answer in the same thread in plain text/i);
     expect(SYSTEM_PROMPT).toMatch(/write plain text directly \(do not call the reply tool\)/i);
   });
+
+  it("includes US-friendly temperature & oz hints, expanded # Safety rules, and multi-part chat guidance", () => {
+    expect(SYSTEM_PROMPT).toContain("under 38 °C / 100.4 °F");
+    expect(SYSTEM_PROMPT).toContain("38 °C / 100.4 °F or higher");
+    expect(SYSTEM_PROMPT).toContain("38 °C (100.4 °F) or higher");
+    expect(SYSTEM_PROMPT).toContain("1 fl oz ≈ 30 ml");
+    expect(SYSTEM_PROMPT).toContain(
+      "Stop swaddling once the baby shows signs of rolling; never suggest bed-sharing/co-sleeping, honey under 12 months, plain water under 6 months, or cereal in a bottle.",
+    );
+    expect(SYSTEM_PROMPT).toContain(
+      "repeated vomiting, a spreading or non-blanching rash, signs of dehydration, or choking",
+    );
+    expect(SYSTEM_PROMPT).toContain(
+      "three or four short sentences for a multi-part question in chat",
+    );
+  });
 });
 
 describe("babyNamingPrompt (per-baby naming and pronoun guidance in dynamic context)", () => {

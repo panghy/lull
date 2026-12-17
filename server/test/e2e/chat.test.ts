@@ -568,10 +568,21 @@ describe("model questions", () => {
     expect(res.body.update.statusLine).toBe("Two quick questions.");
   });
 
-  it("clamps the expiry to 5 to 15 minutes and defaults to 15", async () => {
-    expect((await ask([hungry], 1, "family-a")).set.expiresAt).toBe(utc("10:05"));
-    expect((await ask([hungry], 90, "family-b")).set.expiresAt).toBe(utc("10:15"));
+  it("defaults expiry to 15 minutes and rejects expiresInMin outside 5 to 15 for repair", async () => {
     expect((await ask([hungry], undefined, "family-c")).set.expiresAt).toBe(utc("10:15"));
+
+    const session = await ctx.signInReady({ sub: "family-d" });
+    ctx.setNow(utc("10:00"));
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions: [hungry], expiresInMin: 4 })),
+      calls(tool("ask_question", { questions: [hungry], expiresInMin: 5 }), reply("One question.")),
+    );
+    const res = await push(session.token, [event("cue", at("10:00"), { kind: "hungry" })]);
+    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toMatchObject({
+      error: expect.stringContaining("expiresInMin"),
+      repair: "Fix exactly this and send the call once more.",
+    });
+    expect(res.body.update.question.expiresAt).toBe(utc("10:05"));
   });
 
   it("rejects more than three questions and asks the model to cut it down", async () => {

@@ -239,6 +239,8 @@ export const TOOL_ARGS = {
     expiresInMin: z
       .number()
       .int()
+      .min(5)
+      .max(15)
       .optional()
       .describe("5 to 15: how soon the answer matters. Default 15."),
   }),
@@ -332,7 +334,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Ask the parent one to three short questions with tap options, only when the answer changes the plan.",
   set_profile_fact:
     "Save a lasting fact or preference about this baby or family, so it never depends on chat history.",
-  reply: "Say something to the parent in plain text. In a chat turn this is your answer.",
+  reply: "Say one short plain-text line to the parent on a re-plan or onboarding turn.",
   log_event:
     "Add an event to the log when the parent tells you about it. The parent sees a receipt with Undo.",
   edit_event: "Change a logged event. The parent sees a receipt with the old value and Undo.",

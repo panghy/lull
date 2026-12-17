@@ -18,7 +18,7 @@ const ALLOWED_FILES = new Set(["lib/pronoun.ts"]);
 
 const ALLOWED_LINES: { file: string; holds: string; why: string }[] = [
   // The safety filter reads what a parent or the model wrote, with any pronoun.
-  ...["him|her|them", "his|her|their", "his |her |their "].map((holds) => ({
+  ...["he|she|they", "him|her|them", "his|her|their", "his |her |their "].map((holds) => ({
     file: "lib/planner/guards.ts",
     holds,
     why: "a pattern that reads every pronoun",
