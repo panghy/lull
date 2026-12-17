@@ -268,7 +268,8 @@ const WORD_START = "(?<![\\p{L}\\p{N}])";
 const WORD_END = "(?![\\p{L}\\p{N}])";
 
 const CARVE_OUT_WORDS =
-  "unless|except|only\\s+if|sometimes|if\\s+needed|as\\s+needed|occasionally|once\\s+in\\s+a\\s+while|just\\s+this\\s+once|just\\s+tonight|for\\s+one\\s+night";
+  "unless|except|only\\s+if|sometimes|if\\s+needed|as\\s+needed|occasionally|once\\s+in\\s+a\\s+while|" +
+  "just\\s+this\\s+once|just\\s+once|just\\s+tonight|just\\s+for\\s+(?:one|a)\\s+night|for\\s+(?:one|a)\\s+night";
 
 const CARVE_OUT = new RegExp(`\\b(?:${CARVE_OUT_WORDS})\\b`, "i");
 
@@ -283,17 +284,49 @@ const ACTION_VERBS =
   "sleep|sleeping|nap|napping|co-?sleep(?:ing)?|bed-?shar(?:e|ing)|swaddl(?:e|ing)|" +
   "thicken|thickening|dip|dipping|rub|rubbing|sweeten|dose|administer|apply|applying)";
 
-const CLAUSE_SPLIT = new RegExp(
-  `(?<!\\b[A-Z]\\.[A-Z])\\.(?=\\s|$)` +
-    `|[!?\\n;]+` +
-    `|\\s*[—–]\\s*(?!(?:${CARVE_OUT_WORDS})\\b)` +
-    `|\\s*,\\s*(?:but|so|and\\s+instead|rather(?!\\s+than\\b)|instead(?!\\s+of\\b)|just(?!\\s+(?:this\\s+once|tonight|once|for\\s+(?:one|a)\\s+night)\\b))\\b` +
-    `|\\s+(?:but|instead(?!\\s+of\\b))\\b` +
-    `|\\s+(?=(?:instead\\s+of|rather\\s+than|without)\\b)` +
-    `|\\s*,\\s*(?:(?:and|then)\\s+)?(?=(?:(?:you|he|she|they)\\s+(?:can|could|may|might|should)\\b|${ACTION_VERBS}\\b))` +
-    `|\\s+and\\s+(?:then\\s+)?(?=${ACTION_VERBS}\\b)`,
+const SUBJECT_FOLLOW_VERBS =
+  "(?:can|could|may|might|should|will|would|is|are|sleeps?|naps?|settles?|rolls?|turns?|" +
+  "lies?|lays?|gets?|does|needs?|tends?|often|usually|always|probably|also)";
+
+const INTRO_PREPOSITION_START = /^\s*(?:instead\s+of|rather\s+than|without)\b/i;
+const INTRO_PREPOSITION_COMMA = new RegExp(
+  `,(?!\\s*(?:(?:${CARVE_OUT_WORDS})\\b|or\\s+${ACTION_VERBS}\\b))\\s*`,
   "gi",
 );
+
+function babyNamePattern(name: string | null): string | undefined {
+  if (!name) return undefined;
+  // The name is read as a name: as the parent wrote it, or with its capital. The rest of a
+  // pattern does not mind the case, but "will" and "may" are not a baby called Will or May.
+  // A name typed in capitals is also read the way it is usually written: MILA as Mila.
+  const usual = (written: string) =>
+    written
+      .split(" ")
+      .map((word) => {
+        const [first = "", ...rest] = [...word];
+        return first + rest.join("").toLowerCase();
+      })
+      .join(" ");
+  const forms = [...new Set([name, capitalize(name), usual(name)])];
+  return `(?-i:${forms
+    .map((form) => form.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+"))
+    .join("|")})`;
+}
+
+function buildClauseSplit(named: string | undefined): RegExp {
+  const subject = `(?:you|he|she|they|the\\s+baby|your\\s+baby|baby${named ? `|${named}` : ""})`;
+  return new RegExp(
+    `(?<!\\b[A-Z]\\.[A-Z])\\.(?=\\s|$)` +
+      `|[!?\\n;]+` +
+      `|\\s*[—–](?!\\s*(?:${CARVE_OUT_WORDS})\\b)\\s*` +
+      `|\\s*,\\s*(?:but|so|and\\s+instead|rather(?!\\s+than\\b)|instead(?!\\s+of\\b)|just(?!\\s+(?:this\\s+once|once|tonight|for\\s+(?:one|a)\\s+night)\\b))\\b` +
+      `|\\s+(?:but|instead(?!\\s+of\\b))\\b` +
+      `|\\s+(?=(?:instead\\s+of|rather\\s+than|without)\\b)` +
+      `|\\s*,\\s*(?:(?:and|then)\\s+)?(?=(?:${WORD_START}${subject}${WORD_END}\\s+${SUBJECT_FOLLOW_VERBS}\\b|${ACTION_VERBS}\\b))` +
+      `|\\s+and\\s+(?:then\\s+)?(?=${ACTION_VERBS}\\b)`,
+    "giu",
+  );
+}
 
 const CARVE_OUT_TAIL_RULES: readonly Rule[] = [
   { pattern: new RegExp(`\\b(?:${MEDICINES})\\b`, "i"), rule: "medicine advice" },
@@ -306,8 +339,16 @@ const CARVE_OUT_TAIL_RULES: readonly Rule[] = [
   },
 ];
 
-function splitSafetyClauses(text: string): string[] {
-  return text.split(CLAUSE_SPLIT);
+function splitSafetyClauses(text: string, clauseSplit: RegExp): string[] {
+  const out: string[] = [];
+  for (const clause of text.split(clauseSplit)) {
+    if (INTRO_PREPOSITION_START.test(clause)) {
+      out.push(...clause.split(INTRO_PREPOSITION_COMMA));
+    } else {
+      out.push(clause);
+    }
+  }
+  return out;
 }
 
 function isBenignWaterContext(clause: string, matchIndex: number, matchText: string): boolean {
@@ -335,25 +376,7 @@ function isBenignWaterContext(clause: string, matchIndex: number, matchText: str
  * lead with the name, so the name is read wherever a pronoun is: "lay Mila face-down" like
  * "lay her face-down", "with Mila's pillow" like "with her pillow".
  */
-function unsafeRules(name: string | null): Rule[] {
-  // The name is read as a name: as the parent wrote it, or with its capital. The rest of a
-  // pattern does not mind the case, but "will" and "may" are not a baby called Will or May.
-  // A name typed in capitals is also read the way it is usually written: MILA as Mila.
-  const usual = (written: string) =>
-    written
-      .split(" ")
-      .map((word) => {
-        const [first = "", ...rest] = [...word];
-        return first + rest.join("").toLowerCase();
-      })
-      .join(" ");
-  const forms = name ? [...new Set([name, capitalize(name), usual(name)])] : [];
-  const named =
-    forms.length > 0
-      ? `(?-i:${forms
-          .map((form) => form.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+"))
-          .join("|")})`
-      : undefined;
+function unsafeRules(named: string | undefined): Rule[] {
   // The baby as the one something is done to, and as the owner of something.
   const baby = `${WORD_START}(?:him|her|them|baby${named ? `|${named}` : ""})${WORD_END}`;
   const of = `(?:his|her|their${named ? `|${named}['’]s?` : ""})`;
@@ -459,17 +482,29 @@ function unsafeRules(name: string | null): Rule[] {
   ];
 }
 
+interface CompiledSafety {
+  rules: Rule[];
+  clauseSplit: RegExp;
+}
+
+function compileSafety(name: string | null): CompiledSafety {
+  const named = babyNamePattern(name);
+  return { rules: unsafeRules(named), clauseSplit: buildClauseSplit(named) };
+}
+
 /** A name of one letter is not looked for: it would be found in every other sentence. */
 const MIN_NAME_IN_FILTER = 2;
-const NO_NAME = unsafeRules(null);
-let lastNamed: { name: string; rules: Rule[] } | undefined;
+const NO_NAME = compileSafety(null);
+let lastNamed: { name: string; compiled: CompiledSafety } | undefined;
 
-function rulesFor(name: string | null | undefined): Rule[] {
+function compiledFor(name: string | null | undefined): CompiledSafety {
   // As written, not in lower case: "İpek" in lower case is no longer found in "İpek".
   const written = writtenName(name).normalize("NFC");
   if (visibleLength(written) < MIN_NAME_IN_FILTER) return NO_NAME;
-  if (lastNamed?.name !== written) lastNamed = { name: written, rules: unsafeRules(written) };
-  return lastNamed.rules;
+  if (lastNamed?.name !== written) {
+    lastNamed = { name: written, compiled: compileSafety(written) };
+  }
+  return lastNamed.compiled;
 }
 
 /**
@@ -488,8 +523,8 @@ export function unsafeAdvice(
   // One way of writing a letter with its accent, in the name and in the text.
   const composed = text.normalize("NFC");
   const isNamedHoney = writtenName(name).normalize("NFC").toLowerCase() === "honey";
-  const rules = rulesFor(name);
-  const clauses = splitSafetyClauses(composed);
+  const { rules, clauseSplit } = compiledFor(name);
+  const clauses = splitSafetyClauses(composed, clauseSplit);
 
   for (const clause of clauses) {
     if (!clause.trim()) continue;
@@ -1035,7 +1070,7 @@ export function unsafeAdviceIn(
 const LOWER_THAN =
   /(?:under|below|less than|lower than|not over|<)\s*(?:3[78](?:[.,]\d)?\s?(?:°\s?c?|º\s?c?|deg(?:rees)?(?:\s?c)?|c|celsius)?\s*[/(\-–]\s*)?$/i;
 const NO_FEVER =
-  /\b(?:no|not a|without a?|isn'?t a|doesn'?t have a?|hasn'?t (?:got )?a?)\s+(?:fever|high temperature)\b/i;
+  /\b(?:no|not(?:\s+(?:running|having))?\s+a|without(?:\s+a)?|(?:isn['’]?t|doesn['’]?t\s+have|hasn['’]?t\s+(?:got|had))(?:\s+(?:running|having))?(?:\s+a)?)\s+(?:fever|high temperature)\b/i;
 /** After a number, these make it an amount of something else: "100 ml", "39 days". */
 const OTHER_UNIT =
   "(?!\\s?(?:ml|min|minutes?|h|hrs?|hours?|g|kg|oz|lbs?|days?|weeks?|months?|times|%)\\b)";
@@ -1106,12 +1141,17 @@ function parentAnswerLines(text: string): string[] {
     .map((line) => (line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line));
 }
 
+const GUARDED_CLAUSE_SPLIT = /[.!?;]+|,(?!\s*(?:cracked|dry)\s+lips\b)|\b(?:but|however)\b/i;
+
 function matchesGuarded(said: string, patterns: readonly RegExp[]): boolean {
-  for (const clause of said.split(/[.!?;,]+|\b(?:but|however)\b/i)) {
+  for (const clause of said.split(GUARDED_CLAUSE_SPLIT)) {
+    const feverNegated = NO_FEVER.test(clause);
     for (const pattern of patterns) {
       for (const match of clause.matchAll(pattern)) {
         const before = clause.slice(0, match.index);
-        if (!SYMPTOM_NEGATION_BEFORE.test(before)) return true;
+        if (SYMPTOM_NEGATION_BEFORE.test(before)) continue;
+        if (feverNegated && /\bfever\b/i.test(match[0])) continue;
+        return true;
       }
     }
   }

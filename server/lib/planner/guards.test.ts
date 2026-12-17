@@ -1039,6 +1039,11 @@ describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escal
     ["Mila", "Use a sleep sack instead of loose blankets."],
     ["Mila", "Saline drops and a cool-mist humidifier can help with congestion."],
     ["Mila", "Never put Mila on her tummy or lay her on her side."],
+    // Benign comma phrases must continue to pass cleanly alongside comma-splice hardening
+    ["Mila", "Never put Mila on her tummy, even for a short nap."],
+    ["Mila", "Avoid loose blankets, pillows, or bumpers."],
+    ["Mila", "Instead of loose blankets, use a sleep sack."],
+    ["Mila", "Without loose blankets, Mila sleeps safely on her back."],
   ])("allows negated safe-sleep / benign advice for %s: %s", (name, text) => {
     expect(unsafeAdvice(text, name)).toBeUndefined();
   });
@@ -1066,6 +1071,23 @@ describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escal
     ["Mila", "Avoid loose blankets once in a while.", "sleep props or loose bedding"],
     ["Mila", "Avoid loose blankets for one night.", "sleep props or loose bedding"],
     ["Milo", "Never co-sleep, just this once.", "unsafe sleep place"],
+    // PR #250 review Finding 1: em-dash / en-dash carve-out backtracking bypass
+    ["Mila", "Never put Mila on her tummy — just tonight.", "sleep position"],
+    ["Mila", "Never put Mila on her tummy – just tonight.", "sleep position"],
+    ["Mila", "Don't give Mila honey — unless she is coughing.", "infant honey"],
+    ["Mila", "Avoid loose blankets — just tonight.", "sleep props or loose bedding"],
+    // PR #250 review Finding 3: comma-splice & introductory-preposition bypass (baby name & finite verbs)
+    ["Mila", "Don't use blankets, Mila can sleep on her tummy.", "sleep position"],
+    ["Milo", "Instead of a sleep sack, Milo sleeps on his tummy.", "sleep position"],
+    ["Mila", "Without a swaddle, she sleeps on her tummy.", "sleep position"],
+    ["Mila", "Don't use blankets, your baby can sleep on her tummy.", "sleep position"],
+    ["Mila", "Avoid pillows, baby sleeps better on her side.", "sleep position"],
+    ["Mila", "Rather than a crib, Mila sleeps in your bed.", "unsafe sleep place"],
+    ["Milo", "Without a swaddle, co-sleeping works well.", "unsafe sleep place"],
+    // PR #250 review Finding 5: just once & for a night aligned in CARVE_OUT_WORDS
+    ["Mila", "Never put Mila on her tummy, just once.", "sleep position"],
+    ["Mila", "Avoid loose blankets, for a night.", "sleep props or loose bedding"],
+    ["Mila", "Never put Mila on her tummy, just for a night.", "sleep position"],
     // Expanded medicines and supplement dosing
     ["Milo", "Give 400 IU of vitamin D before bed.", "dosing"],
     ["Milo", "Give 1 ml of iron drops.", "dosing"],
@@ -1114,6 +1136,12 @@ describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escal
     "His lips and tongue look swollen.",
     "He has petechiae on his chest.",
     "She has dry, cracked lips and looks dehydrated.",
+    // PR #250 review Finding 2: standalone comma-separated dry/cracked lips
+    "She has dry, cracked lips.",
+    "He has cracked, dry lips.",
+    "No vomiting, dry, cracked lips.",
+    "He has a purple non-blanching rash with no fever.",
+    "She has a spreading rash with no fever.",
     "He stopped breathing for a few seconds.",
     "Possible apnea episode during nap.",
     "38 °C / 100.4 °F or higher",
@@ -1141,6 +1169,11 @@ describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escal
     "No signs of dehydration.",
     "Not turning blue and breathing normally.",
     "No apnea.",
+    "No dry, cracked lips.",
+    // PR #250 review Finding 4: negated fever inside benign rash sentence
+    "He has a mild diaper rash with no fever.",
+    "She has a mild drool rash without a fever.",
+    "Mild diaper rash and isn't running a fever.",
   ])("does not falsely escalate benign or negated text in needsDoctor: %s", (text) => {
     expect(needsDoctor(text)).toBe(false);
   });

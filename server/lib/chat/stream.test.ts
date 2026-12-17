@@ -423,6 +423,28 @@ describe("StreamTextGate (leak-safe release)", () => {
     ]);
     expect(events.at(-1)).toEqual({ type: "reset" });
     expect(gate.isBlocked).toBe(true);
+
+    const gateNamed = createStreamTextGate({ babyName: "Mila" });
+    const namedEvents = collect(gateNamed, [
+      "Don't use ",
+      "blankets, ",
+      "Mila can ",
+      "sleep on her ",
+      "tummy.",
+    ]);
+    expect(namedEvents.at(-1)).toEqual({ type: "reset" });
+    expect(gateNamed.isBlocked).toBe(true);
+
+    const gateDash = createStreamTextGate({ babyName: "Mila" });
+    const dashEvents = collect(gateDash, [
+      "Never put ",
+      "Mila on her ",
+      "tummy — ",
+      "just ",
+      "tonight.",
+    ]);
+    expect(dashEvents.at(-1)).toEqual({ type: "reset" });
+    expect(gateDash.isBlocked).toBe(true);
   });
 
   it("respects ageDays in StreamTextGateOptions for infant water", () => {
