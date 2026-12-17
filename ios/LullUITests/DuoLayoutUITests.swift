@@ -41,21 +41,75 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(el(app, "todayTimeline").frame.maxX, w.maxX + 1)
     }
 
-    /// With no zone bar, the ring is centred between the top of the scroll (under the chip) and the status card, the status card and the
-    /// buttons end the first screenful, and the feed is still below.
+    /// With no zone bar, the ring rides high under the chip (LUL-2: a bounded gap above it, the rest below), fills the column's width, and
+    /// the status card and the buttons still end the first screenful, with the feed below.
     @MainActor func testPortraitCentresTheRingBetweenTheChipAndTheStatusCard() throws {
         let app = try launch("669x951")
+        let w = windowFrame(app, width: 669, height: 951)
         let ring = el(app, "dayRing"), status = el(app, "statusText"), scroll = el(app, "homeScroll")
         XCTAssertTrue(ring.waitForExistence(timeout: 10)); XCTAssertTrue(status.waitForExistence(timeout: 5)); sleep(1)
         let above = ring.frame.minY - scroll.frame.minY, below = status.frame.minY - ring.frame.maxY
         print("DUO centre: scroll \(scroll.frame) ring \(ring.frame) status \(status.frame) above \(above) below \(below)")
-        XCTAssertGreaterThan(above, 20, "room above the ring")
-        XCTAssertGreaterThan(below, 20, "room below the ring")
-        XCTAssertLessThanOrEqual(abs(above - below), 30, "centred: \(above) above, \(below) below")
+        XCTAssertGreaterThanOrEqual(above, 10, "room above the ring")
+        XCTAssertLessThanOrEqual(above, below, "top-biased: no more room above the ring than below it (\(above) above, \(below) below)")
+        XCTAssertLessThanOrEqual(above, 60, "the ring rides high, under the chip")
+        // the ring fills the column beside the rail (the content less its 28 pt margins)
+        let column = w.maxX - app.buttons["tab.home"].frame.maxX
+        XCTAssertGreaterThanOrEqual(ring.frame.width, column - 2 * 28 - 30, "the ring is as wide as the column (\(ring.frame.width) of \(column))")
         let asleep = el(app, "btn.asleep")
         XCTAssertLessThanOrEqual(asleep.frame.maxY, scroll.frame.maxY + 1, "the buttons are on the first screenful")
         for _ in 0..<6 where !el(app, "todayTimeline").isHittable { scroll.swipeUp() }
         XCTAssertTrue(el(app, "todayTimeline").isHittable, "the feed is still below")
+    }
+
+    /// LUL-2: in portrait (and in a Duo-size landscape window beside the rail) the rail's pill and the baby's chip start on one tight top
+    /// baseline (16 pt down in a window with no safe area), and the + (its 64 pt glass circle) is as far from the left edge as from the
+    /// bottom one (22 pt).
+    @MainActor func testUnfoldedPortraitNavAndChipShareTightTopBaselineAndEquidistantPlus() throws {
+        for (window, landscape, width, height) in [("669x951", false, 669.0, 951.0), ("951x669", true, 951.0, 669.0)] {
+            let app = try launch(window, landscape: landscape)
+            let w = windowFrame(app, width: width, height: height)
+            let plus = el(app, "logButton"), home = app.buttons["tab.home"], chip = app.buttons["babyChip"].firstMatch
+            XCTAssertTrue(plus.waitForExistence(timeout: 10), window); XCTAssertTrue(chip.waitForExistence(timeout: 10), window)
+            XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 8)); sleep(1)
+            let pillTop = home.frame.minY - 6   // the Home item sits 6 pt inside the pill
+            let left = plus.frame.minX - w.minX, bottom = w.maxY - plus.frame.maxY
+            print("DUO baseline \(window): pill top \(pillTop - w.minY) chip \(chip.frame.minY - w.minY) plus \(plus.frame) left \(left) bottom \(bottom)")
+            XCTAssertEqual(pillTop, chip.frame.minY, accuracy: 2, "\(window): the pill and the chip on one baseline")
+            XCTAssertEqual(chip.frame.minY - w.minY, 16, accuracy: 2, "\(window): 16 pt from the top, no doubled margin")
+            XCTAssertEqual(home.frame.minX - 6 - w.minX, 16, accuracy: 2, "\(window): the pill 16 pt from the left")
+            XCTAssertEqual(left, bottom, accuracy: 2, "\(window): the + as far from the left as from the bottom (\(left), \(bottom))")
+            XCTAssertEqual(left, 22, accuracy: 2, window)
+            app.terminate()
+        }
+    }
+
+    /// LUL-2 (iOS 27.1 HIG): the unfolded Duo in landscape has the system's vertical bar at the right. The tabs (Stats too) and the + live
+    /// there, there is no rail at the left, and Home has its two panes in the room left of the bar.
+    @MainActor func testUnfoldedLandscapeUsesTheVerticalBarAndATwoPaneHome() throws {
+        let app = try launch("951x669", landscape: true, extra: ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"])
+        let w = windowFrame(app, width: 951, height: 669)
+        let ring = el(app, "dayRing"), asleep = el(app, "btn.asleep")
+        XCTAssertTrue(ring.waitForExistence(timeout: 15)); XCTAssertTrue(asleep.waitForExistence(timeout: 8)); sleep(1)
+        // no rail: none of our rail's identified tab buttons is on screen at the left
+        for t in ["home", "stats", "chat", "history", "settings"] {
+            let own = app.buttons["tab.\(t)"]
+            XCTAssertFalse(own.exists && own.isHittable && own.frame.minX < w.minX + 120, "no rail item \(t) at the left")
+        }
+        // the system's tab buttons for all five places, Stats among them (by title; the system may keep the tab's identifier), none at the
+        // left edge, and the +
+        for title in ["Home", "Stats", "Chat", "Log", "Settings"] {
+            let tabs = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'shortcut.')", title)).allElementsBoundByIndex
+                .filter { $0.exists && !$0.frame.isEmpty }
+            XCTAssertFalse(tabs.isEmpty, "\(title) in the system's bar")
+            XCTAssertTrue(tabs.allSatisfy { $0.frame.minX >= w.minX + 120 || $0.frame.minY > w.maxY - 120 }, "\(title): not a rail at the left edge (\(tabs.map(\.frame)))")
+        }
+        XCTAssertTrue(el(app, "logButton").exists, "the + in the system's bar")
+        // two panes: the ring at the left, the buttons in the right pane, all left of the 100 pt strip
+        XCTAssertGreaterThan(asleep.frame.minX, ring.frame.maxX - 40, "the buttons in the right pane, beside the ring")
+        XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX - 100 + 1, "left of the strip")
+        XCTAssertLessThan(ring.frame.minX - w.minX, 60, "the ring starts near the left edge: no rail")
+        XCTAssertGreaterThanOrEqual(ring.frame.width, 400, "a big ring (\(ring.frame.width))")
     }
 
     /// The left and right ends of what a tab shows: its texts, fields, buttons and switches, leaving out the rail itself.
@@ -119,7 +173,7 @@ final class DuoLayoutUITests: XCTestCase {
 
     // MARK: TF31 round 2: Settings' split and the baby's chip beside the rail
 
-    /// Landscape Settings: the sections list starts beside the rail (no second 92 pt gutter), its heading and the detail's on one line, and
+    /// Landscape Settings: the sections list starts beside the rail (no second rail-wide gutter), its heading and the detail's on one line, and
     /// the day boundary ("Midnight to midnight") on one line.
     @MainActor func testLandscapeSettingsSplitSitsBesideTheRailWithItsHeadingsOnOneLine() throws {
         let app = try launch("951x669", landscape: true)
@@ -131,7 +185,7 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertTrue(babies.waitForExistence(timeout: 8)); XCTAssertTrue(heading.waitForExistence(timeout: 5)); XCTAssertTrue(detail.waitForExistence(timeout: 5))
         sleep(1)
         print("DUO settings: rail \(railRight) heading \(heading.frame) detail \(detail.frame) babies \(babies.frame)")
-        XCTAssertLessThan(babies.frame.minX - railRight, 48, "the sections list is beside the rail, not 92 pt further in")
+        XCTAssertLessThan(babies.frame.minX - railRight, 48, "the sections list is beside the rail, not a rail's width further in")
         XCTAssertLessThan(heading.frame.minX - railRight, 48, "and so is its heading")
         XCTAssertEqual(heading.frame.minY, detail.frame.minY, accuracy: 1, "the two headings on one line")
         let boundary = el(app, "stats.boundary")

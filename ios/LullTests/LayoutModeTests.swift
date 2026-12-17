@@ -83,7 +83,7 @@ import SwiftUI
     func testASecondPaneNeedsAContentAreaOf720PointsOrMore() {
         XCTAssertFalse(LayoutMode.hasSecondPane(.rail, contentWidth: 719))
         XCTAssertTrue(LayoutMode.hasSecondPane(.rail, contentWidth: 720))
-        XCTAssertTrue(LayoutMode.hasSecondPane(.rail, contentWidth: 951 - LayoutMode.railWidth), "the Duo in landscape: 859 pt")
+        XCTAssertTrue(LayoutMode.hasSecondPane(.rail, contentWidth: 951 - LayoutMode.railWidth), "the Duo in landscape: 853 pt")
         XCTAssertFalse(LayoutMode.hasSecondPane(.rail, contentWidth: 669 - LayoutMode.railWidth), "the Duo in portrait: one column")
         XCTAssertTrue(LayoutMode.hasSecondPane(.wide, contentWidth: 1000), "wide always has it")
         XCTAssertFalse(LayoutMode.hasSecondPane(.compact, contentWidth: 400))
@@ -156,5 +156,112 @@ import SwiftUI
         XCTAssertEqual(tabs.statsHandoff, handoff + 1, "Home is asked to show its Stats page, not the ring")
         tabs.select(.chat); tabs.fit(.compact); XCTAssertEqual(tabs.current, .chat, "other tabs stay")
         XCTAssertEqual(tabs.statsHandoff, handoff + 1, "only leaving Stats asks for it")
+    }
+
+    // MARK: LUL-2: the rail's pill and + follow the display's rounded corners
+
+    /// 98 pt beside the window's edge (16 + the 76 pt pill + 6), and the unfolded Duo in landscape still has a two-pane Home beside it.
+    func testTheRailIs98PointsAndTheDuoLandscapeKeepsTwoPanes() {
+        XCTAssertEqual(LayoutMode.railWidth, 98.0)
+        XCTAssertEqual(NavRailMetrics.of(safeLeading: 0, safeTop: 0, safeBottom: 0).railWidth, LayoutMode.railWidth)
+        XCTAssertEqual(LayoutMode.homeRingColumn(contentWidth: 951 - LayoutMode.railWidth), 429)
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: 951 - LayoutMode.railWidth, isLandscape: true))
+        XCTAssertEqual(NavRailMetrics.pillWidth, 76)
+        XCTAssertEqual(NavRailMetrics.plusDiameter, 64, "the + glass circle: the 56 pt label and 4 pt of padding (plusButtonGlass)")
+        XCTAssertEqual(NavRailMetrics.plusInset, 6, "centred under the pill")
+        XCTAssertEqual(NavRailMetrics.targetPillLeading, 16); XCTAssertEqual(NavRailMetrics.trailing, 6); XCTAssertEqual(NavRailMetrics.targetPlusBottom, 22)
+    }
+
+    /// The unfolded Duo in portrait (a tall iPhone status area, home indicator 21): the pill 16 pt from the left and 2 pt under the safe
+    /// area, the + (its 64 pt glass circle) 22 pt from the left and 23 pt from the bottom.
+    func testOnTheDuoInPortraitThePlusIsAsFarFromTheLeftAsFromTheBottom() {
+        let m = NavRailMetrics.of(safeLeading: 0, safeTop: 54, safeBottom: 21)
+        XCTAssertEqual(m.leading, 16); XCTAssertEqual(m.trailing, 6); XCTAssertEqual(m.bottom, 2); XCTAssertEqual(m.top, 2)
+        XCTAssertEqual(m.pillPhysicalLeft, 16)
+        XCTAssertEqual(m.pillPhysicalTop, 54 + 2)
+        XCTAssertEqual(m.plusPhysicalLeft, 22)
+        XCTAssertEqual(m.plusPhysicalBottom, 23)
+        XCTAssertEqual(m.railWidth, 98)
+        XCTAssertEqual(m.top, EdgeMargins.top(safeTop: 54, mode: .rail), "on one baseline with the chip")
+        // the pill, the + and the gaps fit the Duo's height with room to spare
+        XCTAssertLessThanOrEqual(338 + NavRailMetrics.plusDiameter + m.top + m.bottom + 14, 951 - 54 - 21)
+    }
+
+    /// The iPad (status bar 24, home indicator 20): 22 x 22, the pill 32 pt from the top. A window with no safe area (the simulator's
+    /// LULL_WINDOW): 22 x 22, and the pill 16 x 16 from the top-left corner.
+    func testThePlusIsEquidistantOnTheIPadAndInASimulatorWindow() {
+        let pad = NavRailMetrics.of(safeLeading: 0, safeTop: 24, safeBottom: 20)
+        XCTAssertEqual(pad.bottom, 2)
+        XCTAssertEqual(pad.plusPhysicalLeft, 22); XCTAssertEqual(pad.plusPhysicalBottom, 22)
+        XCTAssertEqual(pad.pillPhysicalTop, 32)
+        let sim = NavRailMetrics.of(safeLeading: 0, safeTop: 0, safeBottom: 0)
+        XCTAssertEqual(sim.bottom, 22); XCTAssertEqual(sim.top, 16)
+        XCTAssertEqual(sim.plusPhysicalLeft, 22); XCTAssertEqual(sim.plusPhysicalBottom, 22)
+        XCTAssertEqual(sim.pillPhysicalLeft, 16); XCTAssertEqual(sim.pillPhysicalTop, 16, "16 x 16 from the corner")
+        XCTAssertEqual(NavRailMetrics.of(safeInsets: EdgeInsets(top: 24, leading: 0, bottom: 21, trailing: 0)), NavRailMetrics.of(safeLeading: 0, safeTop: 24, safeBottom: 21))
+    }
+
+    /// A safe area on the left (a notch in landscape): the rail does not add its 16 pt on top of it, nor clip against it.
+    func testALeftSafeAreaIsNotInsetTwice() {
+        let m = NavRailMetrics.of(safeLeading: 16, safeTop: 0, safeBottom: 21)
+        XCTAssertEqual(m.leading, 6, "at least 6 pt inside the safe area")
+        XCTAssertEqual(m.pillPhysicalLeft, 22)
+        XCTAssertEqual(m.railWidth, 6 + 76 + 6)
+        XCTAssertEqual(m.physicalRight, 16 + m.railWidth)
+        let deep = NavRailMetrics.of(safeLeading: 62, safeTop: 0, safeBottom: 0)
+        XCTAssertEqual(deep.leading, 6); XCTAssertEqual(deep.pillPhysicalLeft, 68)
+        XCTAssertEqual(NavRailMetrics.of(safeLeading: 0, safeTop: 59, safeBottom: 34).bottom, 2, "never closer than 2 pt to the home indicator's area")
+    }
+
+    // MARK: LUL-2: the iPhone Duo's vertical bar (iOS 27.1 HIG)
+
+    /// The system gives the folded Duo and the unfolded Duo in landscape a vertical bar; the app uses it whatever its layout.
+    func testTheVerticalBarIsUsedWheneverTheSystemGivesAnEdge() {
+        XCTAssertTrue(VerticalBar.isAvailable(layout: .compact, edge: 2), "the folded Duo")
+        XCTAssertTrue(VerticalBar.isAvailable(layout: .rail, edge: 2), "the unfolded Duo in landscape")
+        XCTAssertTrue(VerticalBar.isAvailable(layout: .wide, edge: 1))
+        XCTAssertFalse(VerticalBar.isAvailable(layout: .compact, edge: 0))
+        XCTAssertFalse(VerticalBar.isAvailable(layout: .rail, edge: 0), "the unfolded Duo in portrait, an iPad: the rail")
+    }
+
+    /// Folded: the floating bar's four places (Stats is Home's first page). Unfolded in landscape (no paging): Stats too, one tap away.
+    func testTheVerticalBarsTabsFollowTheLayout() {
+        XCTAssertEqual(VerticalBar.tabs(for: .compact), [.home, .chat, .history, .settings])
+        XCTAssertEqual(VerticalBar.tabs(for: .rail), [.home, .stats, .chat, .history, .settings])
+        XCTAssertEqual(VerticalBar.tabs(for: .wide), [.home, .stats, .chat, .history, .settings])
+        XCTAssertEqual(VerticalBar.shown(.stats, mode: .compact), .home, "a Stats selection shows Home's pages on the folded Duo")
+        XCTAssertEqual(VerticalBar.shown(.stats, mode: .rail), .stats)
+        XCTAssertEqual(VerticalBar.shown(.chat, mode: .compact), .chat)
+    }
+
+    /// The rail shows only where neither the vertical bar nor the phone's dock takes the navigation; the content then has the rail's room.
+    func testTheLeftRailOnlyShowsWithoutAVerticalBarOrADock() {
+        XCTAssertTrue(LayoutMode.showsLeftRail(.rail, usesVerticalBar: false, usesDock: false))
+        XCTAssertTrue(LayoutMode.showsLeftRail(.wide, usesVerticalBar: false, usesDock: false))
+        XCTAssertFalse(LayoutMode.showsLeftRail(.rail, usesVerticalBar: true, usesDock: false), "the unfolded Duo in landscape")
+        XCTAssertFalse(LayoutMode.showsLeftRail(.rail, usesVerticalBar: false, usesDock: true))
+        XCTAssertFalse(LayoutMode.showsLeftRail(.compact, usesVerticalBar: false, usesDock: false))
+        // the unfolded Duo in landscape, its 100 pt bar at the right: 851 pt of content, a two-pane Home
+        let content = LayoutMode.contentWidth(windowWidth: 951 - 100, showsLeftRail: false, railWidth: LayoutMode.railWidth)
+        XCTAssertEqual(content, 851)
+        XCTAssertGreaterThanOrEqual(content, LayoutMode.homeSecondPaneMinContent)
+        XCTAssertTrue(LayoutMode.homeHasSecondPane(.rail, contentWidth: content, isLandscape: true))
+        XCTAssertEqual(LayoutMode.contentWidth(windowWidth: 669, showsLeftRail: true, railWidth: 98), 571, "the Duo in portrait, beside the rail")
+    }
+
+    /// A phone in a rail layout in landscape with no vertical bar (a fallback: the Duo always has one there) docks its navigation at the
+    /// bottom right; never on the iPad, in portrait, folded, or with the vertical bar.
+    func testTheBottomRightDockIsAPhoneOnlyFallback() {
+        XCTAssertTrue(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .phone, isLandscape: true, usesVerticalBar: false))
+        XCTAssertTrue(LayoutMode.usesBottomRightPhoneDock(mode: .wide, idiom: .phone, isLandscape: true, usesVerticalBar: false))
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .pad, isLandscape: true, usesVerticalBar: false), "never on the iPad")
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .wide, idiom: .pad, isLandscape: true, usesVerticalBar: false))
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .phone, isLandscape: false, usesVerticalBar: false), "portrait: the rail")
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .compact, idiom: .phone, isLandscape: true, usesVerticalBar: false))
+        XCTAssertFalse(LayoutMode.usesBottomRightPhoneDock(mode: .rail, idiom: .phone, isLandscape: true, usesVerticalBar: true))
+        // the dock's + sits 22 x 22 from the bottom-right corner
+        XCTAssertEqual(PhoneDockMetrics.of(safeTrailing: 0, safeBottom: 21).plusPhysicalRight, 22)
+        XCTAssertEqual(PhoneDockMetrics.of(safeTrailing: 0, safeBottom: 21).plusPhysicalBottom, 23)
+        XCTAssertEqual(PhoneDockMetrics.of(safeTrailing: 0, safeBottom: 0).plusPhysicalBottom, 22)
     }
 }

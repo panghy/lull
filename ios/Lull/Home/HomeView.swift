@@ -530,14 +530,19 @@ struct HomeView: View {
     /// column, the status, the buttons and the cards.
     private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
-        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 210))   // room for the context pill and the zone bar
+        let zoneBar = visibleZoneBar(h, now: now, stale: stale)
+        // the context pill is inside the dome (TF31): only the chip's row, the margins and the zone bar (when it shows) are kept
+        let available = WideRingFit.availableHeight(sizeHeight: size.height, hasZoneBar: zoneBar != nil)
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: available))
+        let topGap = WideRingFit.topGap(slack: available - metrics.boxHeight)
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
                 topBar.zIndex(1)
-                Spacer(minLength: 0)
+                // the ring rides high, toward the chip: a capped gap above it, the rest below
+                Spacer(minLength: 0).frame(maxHeight: topGap)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
-                if let bar = visibleZoneBar(h, now: now, stale: stale) {
+                if let bar = zoneBar {
                     ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                 }
                 Spacer(minLength: 0)
@@ -562,7 +567,7 @@ struct HomeView: View {
         .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
     }
 
-    /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
+    /// Beside the rail in a narrow content area (the unfolded Duo in portrait, or in landscape with a safe area at its sides): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
     private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
         let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
@@ -571,14 +576,21 @@ struct HomeView: View {
         // top bar so Coming Up and the start of the day's feed show above the fold
         let centres = RailColumnFit.centresHero(visible: railVisible)
         let tall = railVisible > 0 && !centres
+        // LUL-2: the ring rides high, toward the chip. A short column (the Duo in landscape) has no spacer above it, only a 6 pt gap; a
+        // taller one (the Duo in portrait) a bounded gap. The rest of the room goes under the ring, above the status card.
+        let compactHeight = RailColumnFit.isCompactHeight(visible: railVisible)
+        let status = railStatusHeight > 0 ? railStatusHeight : RailColumnFit.statusEstimate
+        let leftover = RailColumnFit.heroMinHeight(visible: railVisible) - status - metrics.boxHeight - 3 * RailColumnFit.spacing
+        let topGap = RailColumnFit.topGap(visible: railVisible, leftover: leftover)
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
             ScrollView {
                 VStack(spacing: RailColumnFit.spacing) {
-                    // the first screenful: the ring centred between the chip and the status card, which ends it (tall: the ring near the top)
+                    // the first screenful: the ring high under the chip and the status card, which ends it (tall: the ring near the top)
                     VStack(spacing: RailColumnFit.spacing) {
-                        if centres { Spacer(minLength: 0) }
+                        if centres && !compactHeight { Color.clear.frame(height: topGap) }
                         ringBlock(h, now: now, stale: stale, metrics: metrics)
+                            .padding(.top, centres && compactHeight ? topGap : 0)
                         if let bar = visibleZoneBar(h, now: now, stale: stale) {
                             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                         }

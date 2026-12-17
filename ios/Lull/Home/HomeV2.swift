@@ -792,8 +792,34 @@ enum RailColumnFit {
     static let topPadding = 6.0, bottomMargin = 12.0
     /// Between the hero's parts (the spacer above the ring, the ring, the spacer below it, the status card).
     static let spacing = 14.0
-    /// At least this above and below the ring when it is sized to the screen.
-    static let breathing = 44.0
+    /// Breathing room kept round the ring when it is sized to the screen (LUL-2: it was a flat 44 pt, which cost the unfolded Duo's
+    /// landscape ring a third of its width): 12 pt on a short column (the Duo in landscape, ~580 pt; a short Stage Manager window), 20 pt
+    /// on a taller one (the Duo in portrait, ~860 pt).
+    static let compactHeightThreshold = 700.0
+    static let compactBreathing = 12.0
+    static let standardBreathing = 20.0
+    static func breathing(forVisible visible: Double) -> Double {
+        visible > 0 && visible < compactHeightThreshold ? compactBreathing : standardBreathing
+    }
+    /// A short column: the ring rides this close under the chip, with no spacer above it.
+    static let compactTopGap = 6.0
+    /// A taller centred column: the gap above the ring is about 28% of what is left, 12 to 32 pt; the rest goes under it.
+    static let minTopGap = 12.0, maxTopGap = 32.0, topGapShare = 0.28
+    static func isCompactHeight(visible: Double) -> Bool { visible > 0 && visible < compactHeightThreshold }
+
+    /// The gap above the ring in a centred first screenful, biased toward the chip. `leftover`: the room the ring, the status card and the
+    /// gaps leave. 0 where the hero is not centred (not measured yet, a tall iPad anchored under the top bar).
+    static func topGap(visible: Double, leftover: Double) -> Double {
+        guard centresHero(visible: visible) else { return 0 }
+        if isCompactHeight(visible: visible) { return compactTopGap }
+        return min(maxTopGap, max(minTopGap, leftover * topGapShare))
+    }
+
+    /// The hero's fixed height besides the ring and the status card: its gaps (two on a short column, no spacer above the ring; three
+    /// otherwise) and the breathing room.
+    static func verticalOverhead(visible: Double) -> Double {
+        (isCompactHeight(visible: visible) ? 2 : 3) * spacing + 2 * breathing(forVisible: visible)
+    }
     /// The status card and buttons before they are measured.
     static let statusEstimate = 300.0
 
@@ -814,13 +840,31 @@ enum RailColumnFit {
     /// ring. When the hero needs more (large text, the zone bar on a short window) it grows and the page scrolls.
     static func heroMinHeight(visible: Double) -> Double { max(0, visible - topPadding - bottomMargin) }
 
-    /// The ring's side: the column's width, unless the first screenful (with the status card and `breathing` above and below) needs it
+    /// The ring's side: the column's width, unless the first screenful (with the status card, the gaps and the breathing room) needs it
     /// smaller; never below `HomeFit.minSide` (or the width), where the page scrolls instead. `visible` 0: not measured yet, the width.
     static func side(widthSide: Double, visible: Double, statusHeight: Double) -> Double {
         guard visible > 0 else { return widthSide }
         let status = statusHeight > 0 ? statusHeight : statusEstimate
-        let room = heroMinHeight(visible: visible) - status - 3 * spacing - 2 * breathing - HomeFit.externalChipHeight
+        let room = heroMinHeight(visible: visible) - status - verticalOverhead(visible: visible) - HomeFit.externalChipHeight
         let fits = room * DayRingLayout.aspectRatio
         return min(widthSide, max(min(widthSide, HomeFit.minSide), fits))
+    }
+}
+
+/// The wide Home's ring column (the iPad in landscape, the unfolded Duo's two panes): the height the ring may take, and the gap above it.
+/// LUL-2: the context pill moved inside the dome (TF31), so the 210 pt once kept for it and the zone bar shrinks to what is there.
+enum WideRingFit {
+    /// The chip's row (40), the header's top margin (12) and the column's gaps and breathing room (60).
+    static let baseOverhead = 112.0
+    /// With the zone bar under the ring.
+    static let zoneBarOverhead = 156.0
+    static func availableHeight(sizeHeight: Double, hasZoneBar: Bool) -> Double {
+        max(0, sizeHeight - (hasZoneBar ? zoneBarOverhead : baseOverhead))
+    }
+    /// The ring rides high, toward the chip: about 28% of the spare height above it, 12 to 36 pt (never more than there is), the rest below.
+    static let minTopGap = 12.0, maxTopGap = 36.0
+    static func topGap(slack: Double) -> Double {
+        let s = max(0, slack)
+        return min(maxTopGap, max(min(minTopGap, s), s * RailColumnFit.topGapShare))
     }
 }
