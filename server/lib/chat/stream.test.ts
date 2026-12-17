@@ -355,6 +355,92 @@ describe("StreamTextGate (leak-safe release)", () => {
     ).toBe("First.\n**Nap** at 2:30.\n- Feed at 4:00.");
     expect(normalEvents.some((e) => e.type === "reset")).toBe(false);
   });
+
+  it("streams negated safe-sleep clauses cleanly with zero reset", () => {
+    const gate = createStreamTextGate({ babyName: "Mila" });
+    const events = collect(gate, [
+      "Never put ",
+      "Mila on her ",
+      "tummy. ",
+      "Always place ",
+      "her on her back.",
+    ]);
+    const streamed = events
+      .filter((e) => e.type === "delta")
+      .map((e) => e.text)
+      .join("");
+    expect(streamed).toBe("Never put Mila on her tummy. Always place her on her back.");
+    expect(events.some((e) => e.type === "reset")).toBe(false);
+    expect(gate.isBlocked).toBe(false);
+  });
+
+  it("emits reset as soon as a mixed-clause unsafe tail completes", () => {
+    const gate = createStreamTextGate({ babyName: "Mila" });
+    const events = collect(gate, [
+      "Don't use ",
+      "blankets, ",
+      "just lay ",
+      "Mila on her ",
+      "tummy.",
+    ]);
+    expect(events.at(-1)).toEqual({ type: "reset" });
+    expect(gate.isBlocked).toBe(true);
+  });
+
+  it("emits reset on delayed conditional carve-out after an initially negated safe-sleep prefix", () => {
+    const gateUnless = createStreamTextGate({ babyName: "Mila" });
+    const unlessEvents = collect(gateUnless, [
+      "Avoid ",
+      "loose ",
+      "blankets ",
+      "unless ",
+      "it's cold.",
+    ]);
+    expect(unlessEvents.some((e) => e.type === "delta")).toBe(true);
+    expect(unlessEvents.at(-1)).toEqual({ type: "reset" });
+    expect(gateUnless.isBlocked).toBe(true);
+
+    const gateTonight = createStreamTextGate({ babyName: "Mila" });
+    const tonightEvents = collect(gateTonight, [
+      "Avoid ",
+      "loose ",
+      "blankets, ",
+      "just ",
+      "tonight.",
+    ]);
+    expect(tonightEvents.at(-1)).toEqual({ type: "reset" });
+    expect(gateTonight.isBlocked).toBe(true);
+  });
+
+  it("emits reset on comma-splice unsafe tail after a negated clause", () => {
+    const gate = createStreamTextGate({ babyName: "Mila" });
+    const events = collect(gate, [
+      "Never put ",
+      "Mila on her ",
+      "tummy, ",
+      "put her on her ",
+      "side.",
+    ]);
+    expect(events.at(-1)).toEqual({ type: "reset" });
+    expect(gate.isBlocked).toBe(true);
+  });
+
+  it("respects ageDays in StreamTextGateOptions for infant water", () => {
+    const youngGate = createStreamTextGate({ babyName: "Mila", ageDays: 120 });
+    const youngEvents = collect(youngGate, ["Offer Mila ", "some plain ", "water."]);
+    expect(youngGate.isBlocked).toBe(true);
+    expect(youngEvents.filter((e) => e.type === "delta").map((e) => e.text).join("")).not.toContain(
+      "water",
+    );
+
+    const olderGate = createStreamTextGate({ babyName: "Mila", ageDays: 210 });
+    const olderEvents = collect(olderGate, ["Offer Mila ", "some plain ", "water."]);
+    expect(olderGate.isBlocked).toBe(false);
+    expect(olderEvents.some((e) => e.type === "reset")).toBe(false);
+    expect(olderEvents.filter((e) => e.type === "delta").map((e) => e.text).join("")).toBe(
+      "Offer Mila some plain water.",
+    );
+  });
 });
 
 describe("JsonStringFieldExtractor", () => {

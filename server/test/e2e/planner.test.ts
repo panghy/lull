@@ -3,11 +3,12 @@
  * step limit, the bounds check and the safety filter.
  */
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { event as eventTable, llmCall, plan as planTable } from "@/lib/db/schema";
+import { event as eventTable, llmCall, plan as planTable, productEvent } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
-import { safeReplacement } from "@/lib/planner/guards";
+import { parentSupportLine, safeReplacement } from "@/lib/planner/guards";
+import { CHAT_FAILED_TEXT, DROPPED_STATUS, SHIFTED_STATUS } from "@/lib/planner/turn";
 import { FULL_MANIFEST } from "@/lib/tools/schemas";
 
 import { grantTestSubscription, request, setupApi } from "../harness";
@@ -550,7 +551,7 @@ describe("the bounds check", () => {
     expect(ctx.openrouter.chats[1]!.last).toEqual({
       role: "user",
       content:
-        "Server check: the plan is out of bounds. The wake window before nap-2 is 4 h. That is more than " +
+        "Server check: the plan is out of bounds. The wake window before a planned nap is 4 h. That is more than " +
         "twice the top of the usual range at this age (1 h 45 min). Send update_plan again with a " +
         "corrected plan. If today truly needs this, keep it and say why.",
     });
@@ -574,9 +575,10 @@ describe("the bounds check", () => {
     expect(ctx.openrouter.chats).toHaveLength(2);
     expect(res.body.update.plan).toMatchObject({
       status: "flagged",
-      note: expect.stringContaining("The wake window before nap-2 is 4 h."),
+      note: expect.stringContaining("The wake window before a planned nap is 4 h."),
       rows: [{ likely: utc("15:00") }],
     });
+    expect(res.body.update.plan.note).not.toContain("nap-2");
   });
 
   it("flags a plan without any day sleep under 15 months", async () => {
@@ -715,5 +717,128 @@ describe("the safety filter", () => {
       safety: "doctor",
       text: "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now.",
     });
+  });
+
+  it("uses calm US-friendly fallback copy without 'the model' while preserving v1.0 iOS CHAT_FAILED_TEXT", async () => {
+    expect(CHAT_FAILED_TEXT).toBe("The AI planner is temporarily unavailable. Try again in a moment.");
+    expect(SHIFTED_STATUS).toBe(
+      "Couldn't refresh the plan just now. Showing adjusted times from your last plan.",
+    );
+    expect(DROPPED_STATUS).toBe(
+      "Couldn't refresh the plan just now. Showing adjusted times from your last plan.",
+    );
+    expect(SHIFTED_STATUS.toLowerCase()).not.toContain("the model");
+    expect(DROPPED_STATUS.toLowerCase()).not.toContain("the model");
+
+    // No-prior-plan outage statusLine must also avoid "the model".
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script({ fail: 503 });
+    const res = await push(session.token, morningSleeps());
+    expect(res.body.update.statusLine).toBe("Couldn't build the plan just now. Try again in a moment.");
+    expect(res.body.update.statusLine.toLowerCase()).not.toContain("the model");
+  });
+
+  it("emits parentSupportLine before doctorLine, suppresses suggestion chips, and records zero logs or telemetry", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("11:00"));
+    ctx.openrouter.script(say("I hear you. Please reach out for support.\nSuggest: How is today going?"));
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await request("POST", "/api/chat", {
+        token: session.token,
+        body: { text: "I want to hurt myself and he is choking right now" },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.suggestion).toBeNull();
+      expect(res.body.messages).toMatchObject([
+        { kind: "model", safety: "doctor", text: parentSupportLine() },
+        {
+          kind: "model",
+          safety: "doctor",
+          text: "If Milo is choking, turning blue, or having trouble breathing, call emergency services now.",
+        },
+        { kind: "model", text: "I hear you. Please reach out for support." },
+      ]);
+      expect(res.body.messages[2].suggestion).toBeUndefined();
+
+      // Zero telemetry and zero console logs for crisis / doctor escalations.
+      const telemetryRows = await ctx.db.select().from(productEvent);
+      expect(telemetryRows).toHaveLength(0);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(infoSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("emits parentSupportLine + doctorLine in persistAnswersWithoutModel (half-answered question set) with suppressed suggestion and zero telemetry", async () => {
+    const session = await ctx.signInReady({ birthDate: "2026-06-01" });
+    ctx.setNow(utc("10:00"));
+    const questions = [
+      { text: "How are things going?", options: ["Okay", "Rough"], allowText: true },
+      { text: "Feeding?", options: ["As usual", "Much less or refusing"] },
+    ];
+    ctx.openrouter.script(
+      calls(tool("ask_question", { questions, expiresInMin: 5 })),
+      say("Two quick questions."),
+    );
+    const asked = await request("POST", "/api/chat", {
+      token: session.token,
+      body: { text: "rough morning" },
+    });
+    const set = asked.body.update.question;
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await request("POST", `/api/questions/${set.id}/answers`, {
+        token: session.token,
+        body: {
+          answers: [
+            {
+              itemId: set.items[0].id,
+              text: "I'm scared I might hurt my baby and he has a fever",
+              skipped: false,
+            },
+          ],
+        },
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.suggestion).toBeNull();
+      expect(res.body.messages).toMatchObject([
+        { kind: "model", safety: "doctor", text: parentSupportLine() },
+        {
+          kind: "model",
+          safety: "doctor",
+          text: expect.stringContaining("call your doctor or local health line"),
+        },
+      ]);
+
+      const telemetryRows = await ctx.db.select().from(productEvent);
+      expect(telemetryRows).toHaveLength(0);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(infoSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
   });
 });

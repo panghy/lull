@@ -253,8 +253,8 @@ describe("the planner writes about the baby by name, and with the pronoun", () =
     const res = await chat(session.token, "no settling today");
 
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      `I can't advise on medicines or on how ${who} positioned or bedded for sleep. ` +
-        "Please ask your doctor or health visitor about that.",
+      `I can't advise on medicines, feeding safety, or how ${who} positioned or bedded for sleep. ` +
+        "Please ask your pediatrician about that.",
     ]);
   });
 
@@ -361,8 +361,8 @@ describe("the safety filter knows the baby's name", () => {
     const res = await chat(session.token, "no settling today");
 
     expect(res.body.messages.map((m: any) => m.text)).toEqual([
-      "I can't advise on medicines or on how Mila is positioned or bedded for sleep. " +
-        "Please ask your doctor or health visitor about that.",
+      "I can't advise on medicines, feeding safety, or how Mila is positioned or bedded for sleep. " +
+        "Please ask your pediatrician about that.",
     ]);
   });
 

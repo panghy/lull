@@ -93,6 +93,8 @@ import {
   internalLeakInTool,
   NAME_PLACEHOLDER,
   needsDoctor,
+  needsParentSupport,
+  parentSupportLine,
   safeReplacement,
   stripInternalLeaks,
   stripInternalLeaksInTool,
@@ -147,10 +149,11 @@ const PARENT_FACING: ToolName[] = [
 ];
 
 export const SHIFTED_STATUS =
-  "The plan is not refreshed: the model could not be reached. Times are shifted from the last plan.";
-export const CHAT_FAILED_TEXT = "I could not reach the model just now. Try again in a moment.";
-const DROPPED_STATUS =
-  "The plan is not refreshed: the model's plan could not be used. Times are shifted from the last plan.";
+  "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
+export const CHAT_FAILED_TEXT =
+  "The AI planner is temporarily unavailable. Try again in a moment.";
+export const DROPPED_STATUS =
+  "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
 
 /**
  * What went wrong, for the parent, when the cause is theirs to fix: a key without credit, a
@@ -502,9 +505,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let lastCallId: string | null = null;
   let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
   const startedAt = performance.now();
+  const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
   const gate = stream
-    ? createStreamTextGate({ babyName: context.baby.name, secretKey: key })
+    ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
     : undefined;
   let emittedWork = false;
   const emitGate = (events: TextGateOutput[]) => {
@@ -756,12 +760,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
+        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
             refused:
               `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
-              "medicines, no sleep positions, props or loose bedding.",
+              "medicines, no unsafe feeding, no sleep positions, props or loose bedding.",
             name,
           };
         }
@@ -910,15 +914,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
   const isParentTurn = input.opening.from === "parent";
+  const parentSupport = isParentTurn && needsParentSupport(input.opening.text);
   const rawSaid = draft.reply ?? finalText;
   const extracted = rawSaid
     ? extractChatSuggestion(rawSaid, {
         babyName: babyWords(context.baby).name,
+        ageDays: babyAgeDays,
         secretKey: key,
       })
     : { text: "", suggestion: null };
   let said: string | undefined = extracted.text || undefined;
-  let chatSuggestion: string | null = isParentTurn ? extracted.suggestion : null;
+  let chatSuggestion: string | null = isParentTurn && !parentSupport ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
   // writes the name in.
   if (said?.includes(NAME_PLACEHOLDER)) {
@@ -932,11 +938,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     said = stripInternalLeaks(said) || undefined;
   }
   if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said, context.baby.name)) {
+  if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
     said = safeReplacement(context.baby);
     chatSuggestion = null;
   }
-  if (isParentTurn && chatSuggestion === null) {
+  if (isParentTurn && !parentSupport && chatSuggestion === null) {
     const parentTurnIndex = stored.filter((row) => row.kind === "parent").length;
     chatSuggestion = defaultChatSuggestion(parentTurnIndex);
   }
@@ -981,7 +987,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (synced.length > 0) {
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
-        note = boundsReport.sleepProblems.length > 0 ? boundsReport.sleepProblems.join(" ") : null;
+        note =
+          boundsReport.sleepProblems.length > 0
+            ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null
+            : null;
       }
     }
   } else if (inForce && context.plan) {
@@ -1074,9 +1083,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   } else if (isPlanTurn && failure && !context.plan && input.fallback) {
     statusLine = toFix
       ? `${toFix} Until then there is no plan.`
-      : "The plan could not be made: the model could not be reached. Try again in a moment.";
+      : "Couldn't build the plan just now. Try again in a moment.";
   }
-  if (statusLine && unsafeAdvice(statusLine, context.baby.name)) statusLine = undefined;
+  if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {
@@ -1086,12 +1095,23 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       content: { text: input.opening.text },
       memberId: input.memberId,
     });
+    if (parentSupport) {
+      rowsToAdd.push({
+        kind: "model_text",
+        visible: true,
+        content: {
+          text: parentSupportLine(),
+          safety: "doctor",
+          byServer: true,
+        },
+      });
+    }
     if (needsDoctor(input.opening.text)) {
       rowsToAdd.push({
         kind: "model_text",
         visible: true,
         content: {
-          text: doctorLine(input.opening.text, context.age?.ageDays ?? null, context.baby),
+          text: doctorLine(input.opening.text, babyAgeDays, context.baby),
           safety: "doctor",
           byServer: true,
         },
@@ -1255,7 +1275,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             babyId,
             rows: planRows,
             status: planStatus as PlanStatus,
-            note,
+            note: note ? stripInternalLeaks(note) || null : null,
             trigger: input.reason.kind,
             model,
             reasoning,

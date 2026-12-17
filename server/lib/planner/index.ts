@@ -37,7 +37,14 @@ import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
-import { decisionPhrase, doctorLine, needsDoctor, stirSummary } from "./guards";
+import {
+  decisionPhrase,
+  doctorLine,
+  needsDoctor,
+  needsParentSupport,
+  parentSupportLine,
+  stirSummary,
+} from "./guards";
 import { publicNight } from "./night";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
@@ -1610,12 +1617,14 @@ async function chatTurnJson(
   familyId: string,
   babyId: string,
   turn: { rows: ChatRow[]; events: EventRow[] } | null,
+  options?: { suppressSuggestion?: boolean },
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
-  const suggestion =
-    [...messages].reverse().find((message) => typeof message.suggestion === "string")?.suggestion ??
-    DEFAULT_CHAT_SUGGESTION;
+  const suggestion = options?.suppressSuggestion
+    ? null
+    : ([...messages].reverse().find((message) => typeof message.suggestion === "string")
+        ?.suggestion ?? DEFAULT_CHAT_SUGGESTION);
   return {
     // The app already shows the parent's own words.
     messages: messages.filter((message) => message.kind !== "parent"),
@@ -1727,7 +1736,7 @@ export async function chatTurn(
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
   });
-  return chatTurnJson(familyId, babyId, turn);
+  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: needsParentSupport(text) });
 }
 
 /* ---- Questions ---------------------------------------------------------------------------- */
@@ -1805,6 +1814,7 @@ export async function answerQuestion(
   // Nothing new: the items of this request were answered before.
   if (outcome.lines.length === 0) return chatTurnJson(familyId, babyId, null);
   const said = outcome.lines.join("\n");
+  const parentSupport = needsParentSupport(said);
   const set: QuestionRow = outcome.set;
 
   const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
@@ -1813,6 +1823,19 @@ export async function answerQuestion(
       babyId,
       [
         { kind: "parent", visible: true, content: { text: said }, memberId },
+        ...(parentSupport
+          ? [
+              {
+                kind: "model_text" as const,
+                visible: true,
+                content: {
+                  text: parentSupportLine(),
+                  safety: "doctor",
+                  byServer: true,
+                },
+              },
+            ]
+          : []),
         ...(needsDoctor(said)
           ? [
               {
@@ -1842,7 +1865,7 @@ export async function answerQuestion(
         ...(outcome.dreamFeedUpdated !== undefined ? { babiesChanged: true } : {}),
       });
     }
-    return chatTurnJson(familyId, babyId, { rows, events: [] });
+    return chatTurnJson(familyId, babyId, { rows, events: [] }, { suppressSuggestion: parentSupport });
   };
 
   const canCallModel =
@@ -1886,5 +1909,5 @@ export async function answerQuestion(
       babiesChanged: true,
     });
   }
-  return chatTurnJson(familyId, babyId, turn);
+  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: parentSupport });
 }
