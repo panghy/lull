@@ -51,44 +51,59 @@ struct StatsView<Chip: View>: View {
     @AppStorage(StatsPrefs.boundaryKey) private var boundaryRaw = DayBoundary.midnight.rawValue
     @State private var offset = 0
     @State private var memo = StatsMemo()
+    @Environment(\.layoutMode) private var mode
+    /// Above the chip row, below the status bar: Home's (`EdgeMargins.top`).
+    @Environment(\.headerTop) private var headerTop
 
     private var range: StatsRange { StatsRange(rawValue: rangeRaw) ?? .week }
     private var boundary: DayBoundary { DayBoundary(rawValue: boundaryRaw) ?? .midnight }
 
     var body: some View {
         let columns = StatsLayout.columns(width: width)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let s = sums {
+        let pinned = StatsLayout.pinsHeader(hasChip: babyChip != nil)
+        let side = StatsLayout.sideMargin(mode)
+        let s = sums
+        VStack(spacing: 0) {
+            // beside the rail the chip row is pinned above the scroll, at Home's margins, so the baby's chip does not move between them
+            if pinned, let babyChip {
+                HStack(alignment: .center, spacing: 20) {
+                    babyChip()
                     if columns == 2 {
-                        // the rail layout, as the mock: the chip and the period on the left, the range on the right
-                        HStack(alignment: .center, spacing: 20) {
-                            if let babyChip { babyChip() }
-                            header(s).frame(maxWidth: 360)
-                            Spacer(minLength: 0)
-                            rangePicker.frame(maxWidth: 420)
-                        }
+                        // the mock's rail layout: the chip and the period on the left, the range on the right
+                        if let s { header(s).frame(maxWidth: 360) }
+                        Spacer(minLength: 0)
+                        rangePicker.frame(maxWidth: 420)
                     } else {
-                        if let babyChip { babyChip() }
-                        rangePicker
-                        header(s)
+                        Spacer(minLength: 0)
                     }
-                    Group {
-                        switch s {
-                        case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
-                        case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
-                        }
-                    }
-                    // a touched bar belongs to this baby, range, period and day boundary: a change of any clears it
-                    .id("\(store.currentBabyID ?? "")|\(rangeRaw)|\(offset)|\(boundaryRaw)")
                 }
+                .padding(.horizontal, side).padding(.top, headerTop)
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let s {
+                        if !pinned || columns == 1 {
+                            rangePicker
+                            header(s)
+                        }
+                        Group {
+                            switch s {
+                            case .day(let d): StatsDayContent(store: store, day: d, offset: offset, boundary: boundary, columns: columns)
+                            case .period(let p): StatsPeriodContent(store: store, period: p, offset: offset, columns: columns)
+                            }
+                        }
+                        // a touched bar belongs to this baby, range, period and day boundary: a change of any clears it
+                        .id("\(store.currentBabyID ?? "")|\(rangeRaw)|\(offset)|\(boundaryRaw)")
+                    }
+                }
+                .padding(.horizontal, side).padding(.vertical, 12)
+            }
+            .scrollIndicators(.hidden)
+            .refreshable { await store.pullToRefresh() }
+            .accessibilityIdentifier("statsView")
         }
-        .scrollIndicators(.hidden)
-        .refreshable { await store.pullToRefresh() }
-        .accessibilityIdentifier("statsView")
+        // the page's width less its margins: the same 800 pt rule for two columns as before
+        .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = max(0, $0 - 2 * Double(side)) }
         .onChange(of: rangeRaw) { offset = 0 }
     }
 
@@ -110,7 +125,7 @@ struct StatsView<Chip: View>: View {
                 let on = r == range
                 Button { rangeRaw = r.rawValue } label: {
                     Text(r.title).font(Theme.ui(16, weight: .semibold)).foregroundStyle(on ? Theme.text : Theme.textDim)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: StatsLayout.rangeSegmentMinHeight)
                         .modifier(StatsRangeFill(on: on))
                 }
                 .buttonStyle(.plain)
@@ -118,7 +133,7 @@ struct StatsView<Chip: View>: View {
                 .accessibilityIdentifier("stats.range.\(r.rawValue)")
             }
         }.glassGroup(4)
-        .padding(4)
+        .padding(StatsLayout.rangePickerInset)
         .background(Capsule().fill(.regularMaterial))
         .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
     }
@@ -177,6 +192,14 @@ extension StatsView where Chip == EmptyView {
 /// One column on the phone; Sleep and Feeding side by side on a page this wide (the iPad, the unfolded Duo).
 enum StatsLayout {
     static let twoColumnsFrom = 800.0
+    /// The page's side margins: Home's (20 pt on the phone, 28 pt beside the rail).
+    static func sideMargin(_ mode: LayoutMode) -> CGFloat { EdgeMargins.side(mode) }
+    /// The range control: 36 pt segments inside a 4 pt inset, 44 pt in all, the baby chip's height (one centre line, a full touch target).
+    static let rangeSegmentMinHeight: CGFloat = 36
+    static let rangePickerInset: CGFloat = 4
+    static let rangePickerHeight: CGFloat = rangeSegmentMinHeight + 2 * rangePickerInset
+    /// With the chip (beside the rail) its row is pinned above the scroll, as on Home; on the phone Home pins the chip itself.
+    static func pinsHeader(hasChip: Bool) -> Bool { hasChip }
     static func columns(width: Double) -> Int { width >= twoColumnsFrom ? 2 : 1 }
 }
 

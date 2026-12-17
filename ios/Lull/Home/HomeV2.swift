@@ -157,8 +157,8 @@ struct HomeFit: Equatable {
     static let belowFoldGap = 26.0
     /// Between the zone bar and the rest of the pinned section.
     static let pinnedSpacing = 12.0
-    /// The context pill under the dome (with its 8 pt gap): kept in every state, so the ring never changes size when it comes and goes.
-    static let externalChipHeight = 34.0
+    /// A row for the context pill under the dome: none now the pill is inside the dome (`DayRingCenter`); the ring has that room back.
+    static let externalChipHeight = 0.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
     /// The bar's height for the fit: its height while it shows (within the hour of its event), none while it is hidden. Its room is not kept:

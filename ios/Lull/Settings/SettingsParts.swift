@@ -9,6 +9,12 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     static let initial: SettingsPart = .babies
     /// The section list beside the detail in wide landscape.
     static let sidebarWidth = 340.0
+    /// Above both headings of the split ("Settings" and the section's): the header margin every tab keeps, at least 16 pt.
+    static func splitTop(headerTop: CGFloat) -> CGFloat { max(headerTop, 16) }
+    /// Between each heading and its scrolling list, on both sides.
+    static let splitScrollTopMargin: CGFloat = 12
+    /// The split beside the rail: a 1 pt hairline gap, as the single list and History (the rail's own width is already outside the page).
+    static let splitLeadingInset: CGFloat = 1
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
     /// Model & key is shown only once the family is confirmed on BYOK (never exposed while loading/offline or on managed/free tiers).

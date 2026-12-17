@@ -24,6 +24,18 @@ import XCTest
         XCTAssertEqual(SettingsPart.babies.blocks, [.babies, .stats], "Stats' day boundary sits under the babies")
     }
 
+    /// TF31 round 2: the sections list and the detail start on one line, under the header margin (at least 16 pt), with matching 12 pt scroll
+    /// margins, and the split sits beside the rail like every other tab (a 1 pt hairline gap, not the rail's 92 pt again).
+    func testTheSplitsTwoColumnsShareOneTopAndNoSecondRailInset() {
+        XCTAssertEqual(SettingsPart.splitTop(headerTop: 12), 16)
+        XCTAssertEqual(SettingsPart.splitTop(headerTop: 0), 16)
+        XCTAssertEqual(SettingsPart.splitTop(headerTop: 24), 24)
+        XCTAssertEqual(SettingsPart.splitTop(headerTop: EdgeMargins.top(safeTop: 0)), 24, "a window with no status bar: 24 from the edge")
+        XCTAssertEqual(SettingsPart.splitScrollTopMargin, 12)
+        XCTAssertEqual(SettingsPart.splitLeadingInset, 1, "beside the rail, as the single list and History")
+        XCTAssertLessThan(SettingsPart.splitLeadingInset, LayoutMode.railWidth)
+    }
+
     func testTheSplitStartsOnBabies() {
         XCTAssertEqual(SettingsPart.initial, .babies)
     }

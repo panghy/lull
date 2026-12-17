@@ -1035,6 +1035,261 @@ import SwiftUI
         XCTAssertEqual(s.planRowId, "bed"); XCTAssertEqual(s.phaseKind, .nightWakeSoon)
     }
 
+    // MARK: The Lock Screen header (TF31)
+
+    /// The card's height, laid out at the Lock Screen's width.
+    func cardHeight(_ card: LullLockScreenCard, size: DynamicTypeSize = .large) -> CGFloat {
+        let host = UIHostingController(rootView: card.frame(width: 370).environment(\.dynamicTypeSize, size))
+        return host.sizeThatFits(in: CGSize(width: 370, height: 2000)).height
+    }
+
+    /// TF30 dogfood: the name and "Nap soon" sat on the 28 pt timer's baseline, pushed down under a tall phantom top margin. Centred on the
+    /// timer, the header is as tall as its tallest side, and every variant is shorter (or, with nothing to push down, the same).
+    func testTheLockScreenHeaderCentresTheNameAndPhaseOnTheTimer() throws {
+        XCTAssertEqual(LullLockScreenCard.headerAlignment, .center)
+        XCTAssertEqual(LullLockScreenCard(p: LullActivityPresentation(babyId: "b", state: base())).headerAlignment, .center, "the default")
+        let (babyId, states) = try fixture()
+        func presentation(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
+            var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
+            edit(&s)
+            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+        }
+        var paused = try presentation("feed_breast_overlap_night") { $0.localFeedPausedSec = 754; $0.asleepSinceAt = nil }
+        XCTAssertEqual(paused.badge, "Paused")
+        let shorter: [(String, LullActivityPresentation)] = [
+            ("put_down_soon", try presentation("put_down_soon")),
+            ("put_down_overdue", try presentation("put_down_overdue")),
+            ("multi-baby", try presentation("put_down_soon") { $0.showBabyName = true; $0.babyName = "Mia"; $0.babyColorIndex = 1 }),
+            ("paused", paused),
+        ]
+        for (name, p) in shorter {
+            XCTAssertNotNil(p.babyName, name)
+            let centred = cardHeight(LullLockScreenCard(p: p)), baseline = cardHeight(LullLockScreenCard(p: p, headerAlignment: .firstTextBaseline))
+            XCTAssertGreaterThan(centred, 0, name)
+            XCTAssertLessThan(centred, baseline - 4, "\(name): no phantom margin over the name (\(centred) vs \(baseline))")
+        }
+        // no name: the phase alone, centred beside the timer, never taller
+        paused.babyName = nil
+        XCTAssertLessThanOrEqual(cardHeight(LullLockScreenCard(p: paused)), cardHeight(LullLockScreenCard(p: paused, headerAlignment: .firstTextBaseline)) + 0.5)
+        // through xxxLarge the row stays side by side and centred; at the accessibility sizes it stacks (no alignment to shift)
+        let soon = try presentation("put_down_soon")
+        for size in [DynamicTypeSize.xSmall, .large, .xxxLarge] {
+            XCTAssertLessThan(cardHeight(LullLockScreenCard(p: soon), size: size),
+                              cardHeight(LullLockScreenCard(p: soon, headerAlignment: .firstTextBaseline), size: size), "\(size)")
+        }
+        for size in [DynamicTypeSize.accessibility2, .accessibility5] {
+            let h = cardHeight(LullLockScreenCard(p: soon), size: size)
+            XCTAssertGreaterThan(h, cardHeight(LullLockScreenCard(p: soon)), "\(size): stacked and taller, never cut")
+            XCTAssertEqual(h, cardHeight(LullLockScreenCard(p: soon, headerAlignment: .firstTextBaseline), size: size), accuracy: 0.5, "\(size)")
+        }
+    }
+
+    /// `LULL_LA_SHOTS`: the TF31 Lock Screen card (Nap soon and Overdue) for review, drawn in a window like the other review cards.
+    func testRenderTheLockScreenHeaderForReview() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let (babyId, states) = try fixture()
+        let ps = try ["put_down_soon", "put_down_overdue"].map { name in
+            LullActivityPresentation(babyId: babyId, state: Self.shifted(try decode(try XCTUnwrap(states[name])), to: Date()), calendar: .current)
+        }
+        let sheet = VStack(spacing: 16) {
+            ForEach(Array(ps.enumerated()), id: \.offset) { _, p in
+                LullLockScreenCard(p: p).frame(width: 370).background(LullPalette.bg).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+        }
+        .padding(16).frame(width: 402).background(Color.black)
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) })
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        try await snapshot(sheet, in: window, width: 402, to: "\(dir)/tf31-live-activity-lockscreen.png")
+        window.isHidden = true
+    }
+
+    // MARK: The Apple Watch Smart Stack (TF31 round 2)
+
+    /// A view drawn in a window (live timers and bars render there), at `scale`.
+    func renderInWindow(_ view: some View, width: CGFloat, scale: CGFloat = 2) async throws -> UIImage {
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first.map { UIWindow(windowScene: $0) })
+        window.overrideUserInterfaceStyle = .dark
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let host = UIHostingController(rootView: AnyView(view))
+        host.view.backgroundColor = .clear
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: width, height: 2000))
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        host.view.frame = window.bounds
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        let format = UIGraphicsImageRendererFormat(); format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true) }
+    }
+
+    /// Bright pixels (any channel over 140 on the black card) in the part of the image from `from` to `to` (fractions of its width).
+    func brightPixels(_ image: UIImage, from: CGFloat, to: CGFloat) throws -> Int {
+        let cg = try XCTUnwrap(image.cgImage)
+        let w = cg.width, h = cg.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try XCTUnwrap(CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var n = 0
+        for y in 0..<h { for x in Int(CGFloat(w) * from)..<Int(CGFloat(w) * to) {
+            let i = (y * w + x) * 4
+            if max(data[i], data[i + 1], data[i + 2]) > 140 { n += 1 }
+        } }
+        return n
+    }
+
+    func watchPresentations() throws -> [(String, LullActivityPresentation)] {
+        let (babyId, states) = try fixture()
+        func p(_ name: String, _ edit: (inout State) -> Void = { _ in }) throws -> LullActivityPresentation {
+            var s = Self.shifted(try decode(try XCTUnwrap(states[name], name)), to: Date())
+            edit(&s)
+            return LullActivityPresentation(babyId: babyId, state: s, calendar: .current)
+        }
+        var noName = try p("put_down_soon"); noName.babyName = nil
+        return [("normal", try p("put_down_soon")), ("overdue", try p("put_down_overdue")),
+                ("paused", try p("feed_breast_overlap_night") { $0.localFeedPausedSec = 754; $0.asleepSinceAt = nil }),
+                ("no-name", noName)]
+    }
+
+    /// TF30 dogfood: the Smart Stack card stacked four lines down its left side with a 22 pt timer, the right half empty, and no "Paused". Now the
+    /// context is on the left (the baby, the phase, then "Paused" or the target) and a bold 26 pt timer on the right half, on 41, 45/46 and 49 mm.
+    func testTheWatchCardPutsABoldTimerOnTheRightHalfBesideItsContext() async throws {
+        XCTAssertEqual(LullWatchCard.timerSize, 26); XCTAssertEqual(LullWatchCard.timerWeight, .bold)
+        let ps = try watchPresentations()
+        XCTAssertEqual(LullWatchCard.subline(ps[2].1), "Paused", "a paused feed says so")
+        XCTAssertEqual(LullWatchCard.subline(ps[0].1), ps[0].1.targetLabel, "else the one target")
+        XCTAssertNotNil(ps[0].1.targetLabel)
+        XCTAssertEqual(ps[1].1.tint, .overdue, "overdue: the warm amber timer")
+        for width in LullWatchCard.smartStackWidths {
+            for (name, p) in ps {
+                let image = try await renderInWindow(LullWatchCard(p: p).frame(width: width).background(Color.black), width: width)
+                XCTAssertEqual(image.size.width, width, accuracy: 0.5, "\(name) \(width)")
+                // beside the timer: at most four short lines (a two-line phase), well under the old stack of four rows (99.5 pt)
+                XCTAssertLessThan(image.size.height, 90, "\(name) \(width): beside the timer, not stacked under it (\(image.size.height))")
+                let right = try brightPixels(image, from: 0.55, to: 0.97)
+                XCTAssertGreaterThan(right, 400, "\(name) \(width): the timer fills the right half (\(right) bright pixels)")
+                // two equal halves: nothing of the timer crosses into the left half's context
+                let left = try brightPixels(image, from: 0.06, to: 0.48), all = try brightPixels(image, from: 0, to: 1)
+                XCTAssertGreaterThan(left, 0, "\(name) \(width): the context on the left")
+                XCTAssertLessThan(Double(right), Double(all), "\(name) \(width)")
+            }
+        }
+        XCTAssertEqual(LullWatchCard.smartStackWidths, [152, 170, 188])
+        // the Undo hold keeps its full-width message
+        var undo = ps[0].1
+        undo.undo = UndoBanner(token: "t", label: "Awake logged", actionKind: "awake", targetEventIds: [], expiresAt: 0)
+        let held = try await renderInWindow(LullWatchCard(p: undo).frame(width: 152).background(Color.black), width: 152)
+        XCTAssertGreaterThan(try brightPixels(held, from: 0.03, to: 0.5), 0)
+    }
+
+    /// Every phase the cards can show (`LullActivityPresentation.phaseLabel`).
+    static let allPhaseLabels = ["Asleep", "Stirring", "Wake soon", "Can wake", "Time to wake", "Wake now", "Nap soon", "Bedtime soon", "Nap now",
+                                 "Bedtime now", "Nap overdue", "Bedtime overdue", "Feed soon", "Dream feed soon", "Feed now", "Dream feed now",
+                                 "Feed overdue", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right"]
+
+    /// A text's natural one-line width in the Watch card's phase font.
+    func phaseWidth(_ t: String, font: Font = LullWatchCard.phaseFont) -> CGFloat {
+        UIHostingController(rootView: Text(t).font(font).fixedSize()).sizeThatFits(in: CGSize(width: 2000, height: 200)).width
+    }
+
+    /// The narrowest a text can be set: on one line, or (with two lines) at the best break between two words, as the Watch card sets it.
+    func narrowest(_ text: String, font: Font, lines: Int) -> CGFloat {
+        let words = LullWatchCard.phaseText(text).split(separator: " ").map(String.init)
+        var best = phaseWidth(text, font: font)
+        if lines >= 2 {
+            for k in 1..<max(1, words.count) {
+                best = min(best, [words[..<k].joined(separator: " "), words[k...].joined(separator: " ")].map { phaseWidth($0, font: font) }.max() ?? best)
+            }
+        }
+        return best
+    }
+
+    /// TF31 round 2 follow-up: on 41 and 45 mm "Nap ov…" and "Feeding…" were cut short. Every phase label fits its half of the card with no
+    /// ellipsis: on one line, or wrapped at a space onto the lines it may use, at no less than its smallest scale, on 41, 45/46 and 49 mm.
+    func testEveryWatchPhaseLabelFitsItsHalfWithNoEllipsis() throws {
+        XCTAssertEqual(Set(Self.allPhaseLabels).count, Self.allPhaseLabels.count)
+        for width in LullWatchCard.smartStackWidths {
+            let room = LullWatchCard.columnWidth(cardWidth: width) - (LullWatchCard.showsPhaseIcon ? LullWatchCard.phaseIconAllowance : 0)
+            for label in Self.allPhaseLabels {
+                let words = LullWatchCard.phaseText(label).split(separator: " ").map(String.init)
+                // the narrowest way to set it: one line, or (allowed two lines) the best break between two words
+                var best = phaseWidth(label)
+                if LullWatchCard.phaseLineLimit >= 2 {
+                    for k in 1..<max(1, words.count) {
+                        let lines = [words[..<k].joined(separator: " "), words[k...].joined(separator: " ")]
+                        best = min(best, lines.map { phaseWidth($0) }.max() ?? best)
+                    }
+                }
+                XCTAssertLessThanOrEqual(best * LullWatchCard.phaseMinScale, room,
+                                         "\(Int(width)) pt: \"\(label)\" needs \(best) pt at full size, \(room) pt of room")
+            }
+        }
+        // "Feeding · Left" breaks after its dot, never before it
+        XCTAssertEqual(LullWatchCard.phaseText("Feeding · Left").split(separator: " ").map(String.init), ["Feeding\u{00A0}·", "Left"])
+        XCTAssertEqual(LullWatchCard.phaseText("Nap overdue"), "Nap overdue")
+        // one line first, a step smaller at a time, before it wraps
+        let steps = LullWatchFitText.scales(down: 0.7)
+        XCTAssertEqual(steps.count, 4)
+        for (got, want) in zip(steps, [1, 0.9, 0.8, 0.7] as [CGFloat]) { XCTAssertEqual(got, want, accuracy: 1e-9) }
+        XCTAssertEqual(LullWatchFitText.scales(down: 0.6).count, 5)
+        // a feed's target drops the name the phase already says, keeping the amount and the time
+        var bottle = try watchPresentations()[0].1
+        bottle.targetLabel = "Bottle ~120 ml · was due 12:57"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "~120 ml · was due 12:57")
+        bottle.targetLabel = "Breast feed · due 12:57"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "Breast feed · due 12:57")
+        bottle.targetLabel = "Ideal 1:20"
+        XCTAssertEqual(LullWatchCard.subline(bottle), "Ideal 1:20")
+        // and the third line of every fixture phase fits on one line too
+        let (babyId, states) = try fixture()
+        var sublines = Set(["Paused"])
+        for (_, raw) in states {
+            guard let st = try? decode(raw) else { continue }
+            var dream = st; dream.isDreamFeed = true
+            for s in [st, dream] {
+                if let sub = LullWatchCard.subline(LullActivityPresentation(babyId: babyId, state: Self.shifted(s, to: Date()), calendar: .current)) { sublines.insert(sub) }
+            }
+        }
+        XCTAssertGreaterThan(sublines.count, 4)
+        for width in LullWatchCard.smartStackWidths {
+            for sub in sublines {
+                let w = narrowest(sub, font: LullWatchCard.sublineFont, lines: LullWatchCard.sublineLineLimit)
+                XCTAssertLessThanOrEqual(w * LullWatchCard.sublineMinScale, LullWatchCard.columnWidth(cardWidth: width), "\(Int(width)) pt: \"\(sub)\" (\(w) pt)")
+            }
+        }
+        // and the timer keeps its 26 pt bold half
+        XCTAssertEqual(LullWatchCard.timerSize, 26)
+        XCTAssertGreaterThanOrEqual(LullWatchCard.columnWidth(cardWidth: 152), 60)
+    }
+
+    /// `LULL_LA_SHOTS`: the Smart Stack card at 152, 170 and 188 pt in its normal, overdue and paused states, one sheet.
+    func testRenderTheWatchCardsForReview() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["LULL_LA_SHOTS"] else { throw XCTSkip("LULL_LA_SHOTS is not set") }
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        var ps = try watchPresentations().filter { $0.0 != "no-name" }
+        // the longest phase: "Dream feed overdue"
+        let (babyId, states) = try fixture()
+        var dream = Self.shifted(try decode(try XCTUnwrap(states["feed_overdue"])), to: Date()); dream.isDreamFeed = true
+        ps.insert(("dream-overdue", LullActivityPresentation(babyId: babyId, state: dream, calendar: .current)), at: 2)
+        let sheet = HStack(alignment: .top, spacing: 14) {
+            ForEach(LullWatchCard.smartStackWidths, id: \.self) { w in
+                VStack(spacing: 10) {
+                    Text("\(Int(w)) pt").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                    ForEach(Array(ps.enumerated()), id: \.offset) { _, e in
+                        LullWatchCard(p: e.1).frame(width: w).background(Color(white: 0.12)).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(16).background(Color.black)
+        let image = try await renderInWindow(sheet, width: 152 + 170 + 188 + 2 * 14 + 32, scale: 3)
+        try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("tf31-watch-smart-stack.png"))
+    }
+
     // MARK: Screenshots (an artifact, written only when asked)
 
     /// `TEST_RUNNER_LULL_LA_SHOTS=<dir>`: the Lock Screen card for every fixture phase, at the default and an accessibility text size, and

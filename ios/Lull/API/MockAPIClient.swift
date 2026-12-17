@@ -264,6 +264,12 @@ final class MockAPIClient: APIClient {
             plan = PlanDTO(rows: [df,
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
+            // LULL_DAWN_FEED=1: a predicted bottle at 6:50, just before the night ring's 7:00 sunrise (its ghost stays clear of the rising sun)
+            if ProcessInfo.processInfo.environment["LULL_DAWN_FEED"] == "1" {
+                var dawn = PlanRow(id: "feed-dawn", kind: PlanKind.feed, earliest: at(6, 35), likely: at(6, 50), latest: at(7, 5), why: "About 3 hours since the dream feed.")
+                dawn.method = "bottle"; dawn.volumeMl = VolumeRange(min: 110, max: 130)
+                plan.rows.append(dawn)
+            }
             return
         }
         if seedsLastNight {

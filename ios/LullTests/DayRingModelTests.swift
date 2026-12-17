@@ -293,4 +293,90 @@ import SwiftUI
             XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: false, stale: false, palette: p), p.text)
         }
     }
+
+    // MARK: Ghosts stay clear of the sun and the moon (TF31)
+
+    func prediction(_ id: String, at: Date, due: Bool = false) -> FeedPrediction {
+        FeedPrediction(id: id, method: .bottle, earliest: at.addingTimeInterval(-900), likely: at, latest: at.addingTimeInterval(900), isDueNow: due, at: at)
+    }
+
+    func testAGhostAtEitherEndIsClampedClearOfTheEndpointLikeTheBadges() {
+        let l = DayRingLayout(boxWidth: 360)
+        let lo = DayRingGeometry.startDegrees + l.badgeEndClearance, hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        var m = ring(now: t(13, 20), events: events(open: false))
+        // at the ring's end (bedtime by day; ~7:45 AM sunrise by night) and at its start
+        XCTAssertEqual(m.ghostDegrees(prediction("end", at: m.end), layout: l), hi, accuracy: 1e-9)
+        XCTAssertEqual(m.ghostDegrees(prediction("past", at: m.end.addingTimeInterval(600)), layout: l), hi, accuracy: 1e-9)
+        XCTAssertEqual(m.ghostDegrees(prediction("start", at: m.start), layout: l), lo, accuracy: 1e-9)
+        // the same as a logged badge at those times
+        XCTAssertEqual(l.markers([DayRingLayout.MarkPoint(id: "x", degrees: m.degrees(at: m.end))]).first?.degrees ?? 0, hi, accuracy: 1e-9)
+        // a ghost mid-ring is where its time is
+        XCTAssertEqual(m.ghostDegrees(prediction("mid", at: t(15)), layout: l), m.degrees(at: t(15)), accuracy: 1e-9)
+        // due now just before the end: pushed past now, but no further than the clearance
+        m.now = m.end.addingTimeInterval(-120)
+        let due = prediction("due", at: m.now, due: true)
+        XCTAssertLessThanOrEqual(m.ghostDegrees(due, layout: l), hi + 1e-9)
+        XCTAssertEqual(m.ghostDegrees(due, layout: l), hi, accuracy: 1e-9)
+        // due mid-ring keeps its offset after now
+        m.now = t(13, 20)
+        XCTAssertEqual(m.ghostDegrees(prediction("due-mid", at: m.now, due: true), layout: l), m.degrees(at: m.now) + l.dueGhostOffsetDegrees, accuracy: 1e-9)
+    }
+
+    func testTheGhostsTapTargetFollowsItsClampedPlace() throws {
+        let l = DayRingLayout(boxWidth: 360)
+        var m = ring(now: t(13, 20), events: events(open: false))
+        m.predictedFeeds = [prediction("end", at: m.end), prediction("start", at: m.start)]
+        let targets = m.predictedTargets(layout: l, calendar: cal)
+        XCTAssertEqual(targets.count, 2)
+        for (target, f) in zip(targets, m.predictedFeeds) {
+            let d = m.ghostDegrees(f, layout: l)
+            XCTAssertEqual(target.degrees, d, accuracy: 1e-9)
+            let c = l.point(.degrees(d), radius: l.radius)
+            XCTAssertEqual(target.center.x, c.x, accuracy: 1e-9); XCTAssertEqual(target.center.y, c.y, accuracy: 1e-9)
+            XCTAssertLessThan(target.center.y + l.badgeRadius, l.horizonY, "\(f.id): the whole ghost is above the water")
+            XCTAssertEqual(DayRingModel.target(at: c, in: targets, layout: l)?.id, target.id, "\(f.id): tappable")
+        }
+    }
+
+    // MARK: The centre's numerals: heavy again (TF31)
+
+    func testTheCentreNumeralsAreHeavyAndTheirUnitsSemibold() {
+        XCTAssertEqual(DayRingCenter.numeralWeight(increasedContrast: false), .heavy)
+        XCTAssertEqual(DayRingCenter.numeralWeight(increasedContrast: true), .black)
+        XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: false), .semibold)
+        XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: true), .bold)
+    }
+
+    // MARK: Overdue in the dome: "Nap / overdue by / 45 min", kept inside the arc's chord (TF31 round 2)
+
+    func testAnOverdueTitleSplitsIntoItsSubjectAndOverdueBy() {
+        for (title, subject) in [("Dream feed overdue", "Dream feed"), ("Nap overdue", "Nap"), ("Bedtime overdue", "Bedtime"), ("Feed overdue", "Feed"),
+                                 ("Nap Overdue", "Nap")] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, subject, title); XCTAssertEqual(h.subtitle, "overdue by", title)
+        }
+        for title in ["Nap in", "Awake", "Feed now", "Dream feed now", "Wake in", "Overdue"] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, title); XCTAssertNil(h.subtitle, title)
+        }
+    }
+
+    func testTheEyebrowAndThePillStayInsideTheDomesChord() {
+        for side in [230.0, 362, 760] {
+            let w = CGFloat(side), l = DayRingLayout(boxWidth: w)
+            XCTAssertEqual(DayRingCenter.eyebrowMaxWidth(side: w), 0.46 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.maxWidth(side: w), 0.56 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.fontSize(side: w), 0.035 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).horizontal, 9 * l.u, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).vertical, 4.5 * l.u, accuracy: 1e-9)
+            // the pill at the bottom of the centre block (about 205 u) fits the chord inside the track there, with room on each side
+            let y = l.centerBlockPosition.y + 55 * l.u, inner = l.radius - l.trackWidth / 2
+            let chord = 2 * sqrt(max(0, inner * inner - (y - l.center.y) * (y - l.center.y)))
+            XCTAssertLessThan(DayRingChip.maxWidth(side: w) + 2 * 20 * l.u, chord, "\(side): 20 u clear of the track each side")
+            // and the eyebrow near the top of the block (about 105 u)
+            let ey = l.centerBlockPosition.y - 50 * l.u
+            let echord = 2 * sqrt(max(0, inner * inner - (ey - l.center.y) * (ey - l.center.y)))
+            XCTAssertLessThan(DayRingCenter.eyebrowMaxWidth(side: w) + 2 * 20 * l.u, echord, "\(side): the eyebrow")
+        }
+    }
 }
