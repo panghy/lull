@@ -7,7 +7,7 @@ enum SheetFit {
 }
 
 /// The + Log panel: three tiles, always Feed, Sleep, Diaper, each in the colour the ring marks it with, and a small line about the last
-/// entry ("Last 2:12 pm", "Woke 12:38" or "Asleep 3:05", "Timer · 12 min" while a feed runs). Rows from xxxLarge up.
+/// entry (feed and diaper: how long ago, "2h 15m ago"; sleep: "Woke 12:38" or "Asleep 3:05"; "Timer · 12 min" while a feed runs). Rows from xxxLarge up.
 enum LogTiles {
     static let order: [LogPrefs.Tile] = [.feed, .sleep, .diaper]
 
@@ -20,7 +20,6 @@ enum LogTiles {
 
     static func line(_ t: LogPrefs.Tile, events: [EventDTO], now: Date, feed: FeedSession?, calendar: Calendar) -> Line {
         let live = events.filter { !$0.deleted && $0.start <= now }
-        func clockAmPm(_ d: Date) -> String { Fmt.clockAmPm(d, calendar: calendar) }
         func spokenTime(_ d: Date) -> String { RingText.time(d, calendar: calendar) }
         switch t {
         case .feed:
@@ -29,7 +28,7 @@ enum LogTiles {
                 return Line(text: "Timer · \(m) min", spoken: "timer running, \(m) minute\(m == 1 ? "" : "s")", isTimer: true)
             }
             guard let last = live.filter({ $0.type == EventKind.bottle || $0.type == EventKind.breast }).max(by: { $0.start < $1.start }) else { return Line() }
-            return Line(text: "Last \(clockAmPm(last.start))", spoken: "last at \(spokenTime(last.start))")
+            return ago(since: last.start, now: now)
         case .sleep:
             let sleeps = live.filter { $0.type == EventKind.sleep }
             if let open = sleeps.filter({ $0.end == nil }).max(by: { $0.start < $1.start }) {
@@ -39,12 +38,27 @@ enum LogTiles {
             return Line(text: "Woke \(Fmt.clock(woke, calendar: calendar))", spoken: "woke at \(spokenTime(woke))")
         case .diaper:
             guard let last = live.filter({ $0.type == EventKind.diaper }).max(by: { $0.start < $1.start }) else { return Line() }
-            return Line(text: "Last \(clockAmPm(last.start))", spoken: "last at \(spokenTime(last.start))")
+            return ago(since: last.start, now: now)
         }
     }
 
+    /// How long ago, in floored whole minutes: "Just now", "24m ago", "2h 15m ago", "1d ago" (at most 11 characters).
+    static func ago(since start: Date, now: Date) -> Line {
+        let total = max(0, Int((now.timeIntervalSince(start) + 1e-6) / 60))
+        func plural(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+        if total < 1 { return Line(text: "Just now", spoken: "just now") }
+        if total < 60 { return Line(text: "\(total)m ago", spoken: "\(plural(total, "minute")) ago") }
+        if total < 24 * 60 {
+            let h = total / 60, m = total % 60
+            if m == 0 { return Line(text: "\(h)h ago", spoken: "\(plural(h, "hour")) ago") }
+            return Line(text: "\(h)h \(m)m ago", spoken: "\(plural(h, "hour")) \(plural(m, "minute")) ago")
+        }
+        let d = total / (24 * 60)
+        return Line(text: "\(d)d ago", spoken: "\(plural(d, "day")) ago")
+    }
+
     static func name(_ t: LogPrefs.Tile) -> String { switch t { case .feed: "Feed"; case .sleep: "Sleep"; case .diaper: "Diaper" } }
-    /// "Feed, last at 2:12 PM": the line is part of the button's label, not a separate element.
+    /// "Feed, 2 hours 15 minutes ago": the line is part of the button's label, not a separate element.
     static func spoken(_ t: LogPrefs.Tile, line: Line) -> String { [name(t), line.spoken].compactMap { $0 }.joined(separator: ", ") }
 
     /// The ring's colours: mint feeds, lavender sleep, peach diapers (dimmer at night).
@@ -64,7 +78,7 @@ enum LogTiles {
     /// The dark backing under the wash. A tinted glass tile on the glass sheet washed out to a pale surface on device (TestFlight: "the
     /// button text is too faint"); a dark backing keeps the light text crisp, by day, at night and in the iPad's popover.
     static func backingOpacity(night: Bool) -> Double { night ? 0.55 : 0.42 }
-    /// The last line ("Last 2:12 pm"): the text colour, a little softer than the title, never the dim colour (too faint on a tile).
+    /// The last line ("24m ago"): the text colour, a little softer than the title, never the dim colour (too faint on a tile).
     static let lineOpacity = 0.85
 
     /// From xxxLarge up the last line would wrap in a third of the width: full-width rows instead.

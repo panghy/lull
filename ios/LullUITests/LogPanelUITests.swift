@@ -34,7 +34,7 @@ final class LogPanelUITests: XCTestCase {
             XCTAssertLessThan(f[0].maxX, f[1].minX); XCTAssertLessThan(f[1].maxX, f[2].minX, "Feed, Sleep, Diaper")
             XCTAssertEqual(f[0].width, f[2].width, accuracy: 1, "the same size: the first is no bigger")
         }
-        XCTAssertTrue(app.buttons["tile.feed"].label.hasPrefix("Feed, last at "), app.buttons["tile.feed"].label)
+        XCTAssertTrue(app.buttons["tile.feed"].label.hasPrefix("Feed, "), app.buttons["tile.feed"].label)
         XCTAssertTrue(app.buttons["tile.sleep"].label.hasPrefix("Sleep, woke at "), app.buttons["tile.sleep"].label)
         let window = app.windows.firstMatch.frame
         XCTAssertEqual(f[0].minX - window.minX, window.maxX - f[2].maxX, accuracy: 2, "the same margin on both sides")
