@@ -42,9 +42,10 @@ struct NowView: View {
                         if store.pendingCount > 0 { offlineIndicator }
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 10)
+                    .padding(.leading, NowLayout.headerLeading(compact: compact))
                     .padding(.trailing, NowLayout.clockClearance(compact: compact))
-                    .frame(height: top * 1.2)
+                    .padding(.top, NowLayout.headerTop(compact: compact))
+                    .frame(height: top * 1.2, alignment: .top)
                     if let pill = store.undoPill, !dimmed {
                         VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, 4).padding(.bottom, 2) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -76,22 +77,12 @@ struct NowView: View {
         .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
     }
 
+    /// Press and hold for 2 seconds (see `HoldToConfirmButton`); the tiles below stay single-tap.
     private func primary(_ state: WatchNowState) -> some View {
         let action = WatchQuickLog.primary(for: state)
         let fill = state.isAsleep ? LullPalette.lavender : (state.isOverdue ? LullPalette.overdue : LullPalette.sun)
-        return Button { store.perform(action) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: WatchQuickLog.symbol(of: action)).font(.system(size: 15, weight: .semibold))
-                Text(WatchQuickLog.title(of: action, snapshot: store.snapshot)).font(LullActivityFont.ui(18, .semibold))
-            }
-            .foregroundStyle(dimmed ? LullPalette.text : LullPalette.onAccent)
-            .frame(maxWidth: .infinity, minHeight: NowLayout.primaryHeight(compact: compact))
-            .background(Capsule().fill(fill))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .opacity(dimmed ? 0.18 : 1)
-        .accessibilityLabel(WatchQuickLog.title(of: action, snapshot: store.snapshot))
+        return HoldToConfirmButton(title: WatchQuickLog.title(of: action, snapshot: store.snapshot), symbol: WatchQuickLog.symbol(of: action), fill: fill,
+                                   height: NowLayout.primaryHeight(compact: compact), dimmed: dimmed) { store.perform(action) }
     }
 
     /// Row 1 is always `[Bottle | Breast]`. Row 2 is a full-width Diaper while awake and `[Stir | Diaper]` asleep, the same height either way.
@@ -160,7 +151,10 @@ enum NowLayout {
     static func primaryHeight(compact: Bool) -> CGFloat { compact ? 38 : 42 }
     static func tileHeight(compact: Bool) -> CGFloat { compact ? 36 : 42 }
     /// Room kept free at the top-right for the system clock, so the baby and offline marker never run into it.
-    static func clockClearance(compact: Bool) -> CGFloat { compact ? 52 : 60 }
+    static func clockClearance(compact: Bool) -> CGFloat { compact ? 56 : 64 }
+    /// The baby marker sits clear of the curved top-left bezel: inset from the left edge and down from the top.
+    static func headerLeading(compact: Bool) -> CGFloat { compact ? 16 : 18 }
+    static func headerTop(compact: Bool) -> CGFloat { compact ? 4 : 6 }
 
     static func topSpacer(screenHeight: CGFloat) -> CGFloat { max(0, screenHeight * 0.165 - 2) }
 
@@ -191,6 +185,8 @@ struct WatchHero: View {
     static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 34 : 38 }
     static func clockSize(compact: Bool) -> CGFloat { compact ? 24 : 26 }
     static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
+    /// The timer column's constant width: tabular SF Rounded digits, wide enough for "1:00:00" at the clock size.
+    static func clockWidth(compact: Bool) -> CGFloat { compact ? 88 : 98 }
     static let barHeight: CGFloat = 3
     static let barSpacing: CGFloat = 4
 
@@ -210,12 +206,13 @@ struct WatchHero: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if state.clock != .none {
                     LullActivityClockText(clock: state.clock, countdownFrom: state.track.lowerBound)
-                        .font(LullActivityFont.display(Self.clockSize(compact: compact), .bold, relativeTo: .title))
+                        .font(.system(size: Self.clockSize(compact: compact), weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
                         .lineLimit(1).minimumScaleFactor(0.75)
-                        .frame(height: Self.clockHeight(compact: compact), alignment: .trailing)
-                        .layoutPriority(1)
+                        // a reserved column (room for "1:00:00"): the phase label beside it is laid out against a constant width, so it
+                        // never regrows or shifts on a tick, or when 59:59 becomes 1:00:00
+                        .frame(width: Self.clockWidth(compact: compact), height: Self.clockHeight(compact: compact), alignment: .trailing)
                 }
             }
             .frame(height: Self.headerRowHeight(compact: compact))

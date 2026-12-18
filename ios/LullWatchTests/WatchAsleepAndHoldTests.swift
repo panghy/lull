@@ -1,0 +1,209 @@
+import XCTest
+@testable import LullWatch
+
+/// LUL-38: the asleep state matches the iPhone's RingCentre (no put-down limit ever read as a wake time; the dream feed while asleep),
+/// the 2-second hold-to-confirm state machine, and the Now pane fit with the new corner clearance.
+final class WatchAsleepAndHoldTests: XCTestCase {
+    let now = Fixture.now
+    let sid = "0a0a0a0a-0000-4000-8000-0000000000b1"
+    func at(_ minutes: Double) -> Date { now.addingTimeInterval(minutes * 60) }
+
+    private func bedtimeRow(latest: Double = -165, hardLimit: Double = -135, gradient: Gradient? = nil) -> PlanRow {
+        PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: at(-195), likely: at(-180), latest: at(latest), hardLimit: at(hardLimit), why: nil,
+                gradient: gradient, sleepEventId: sid, confidence: nil, volumeMl: nil)
+    }
+    private func dreamRow(_ minutes: Double) -> PlanRow {
+        PlanRow(id: "dream", kind: PlanKind.dreamFeed, earliest: at(minutes - 15), likely: at(minutes), latest: at(minutes + 30), hardLimit: nil, why: nil,
+                gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+    }
+    private func asleep(rows: [PlanRow], startedMinutesAgo: Double = 120, dreamFeedOn: Bool = true) -> WatchNowState {
+        let sleep = Fixture.sleep(open: true, start: at(-startedMinutesAgo), id: sid)
+        return WatchNowState.compute(events: [sleep], plan: PlanDTO(rows: rows), now: now, dreamFeedOn: dreamFeedOn)
+    }
+    private func wakeRow(should: Double? = nil, must: Double? = nil) -> PlanRow {
+        bedtimeRow(gradient: Gradient(shouldWakeBy: should.map(at), mustWakeBy: must.map(at)))
+    }
+
+    // MARK: bedtime regression
+
+    func testBedtimeWithOnlyPutDownLimitsIsAsleepForWithNoWakeTarget() {
+        let sleep = Fixture.sleep(open: true, start: at(-120), id: sid)
+        let s = WatchNowState.compute(events: [sleep], plan: PlanDTO(rows: [bedtimeRow()]), now: now)
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertEqual(s.tint, .lavender); XCTAssertEqual(s.symbol, "moon.zzz.fill")
+        XCTAssertFalse(s.isOverdue); XCTAssertNil(s.subline); XCTAssertEqual(s.track, .solid); XCTAssertEqual(s.clock, .countUp(from: sleep.startAt))
+        let c = s.complication(now: now)
+        XCTAssertEqual(c.tint, .asleep); XCTAssertNil(c.trackEnd); XCTAssertEqual(c.phaseLabel, "Asleep"); XCTAssertEqual(c.phaseIcon, "moon.zzz.fill")
+    }
+
+    // MARK: wake transitions
+
+    func testWakeMoreThanAnHourAwayIsAsleepForWithTheWakeSubline() {
+        let s = asleep(rows: [wakeRow(should: 180)])
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertEqual(s.tint, .lavender); XCTAssertEqual(s.clock, .countUp(from: at(-120)))
+        XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(180)))
+        XCTAssertEqual(s.track, .progress(at(-120)...at(180)))
+    }
+
+    func testWakeWithinTheHourCountsDown() {
+        let s = asleep(rows: [wakeRow(should: 45)])
+        XCTAssertEqual(s.phaseLabel, "Wake in"); XCTAssertEqual(s.clock, .countDown(to: at(45))); XCTAssertEqual(s.tint, .lavender)
+        XCTAssertEqual(asleep(rows: [wakeRow(should: 60)]).phaseLabel, "Wake in", "exactly an hour is within it")
+        XCTAssertEqual(asleep(rows: [wakeRow(should: 61)]).phaseLabel, "Asleep for")
+    }
+
+    func testShouldWakeReachedIsTimeToWake() {
+        let s = asleep(rows: [wakeRow(should: -5, must: 25)])
+        XCTAssertEqual(s.phaseLabel, "Time to wake"); XCTAssertEqual(s.tint, .sand); XCTAssertFalse(s.isOverdue)
+        XCTAssertEqual(s.clock, .countUp(from: at(-120))); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(25)))
+        XCTAssertEqual(s.track, .progress(at(-120)...at(25)))
+    }
+
+    func testMustWakeReachedIsWakeNowCountingUpFromIt() {
+        let s = asleep(rows: [wakeRow(should: -20, must: -10)])
+        XCTAssertEqual(s.phaseLabel, "Wake now"); XCTAssertEqual(s.tint, .overdue); XCTAssertTrue(s.isOverdue)
+        XCTAssertEqual(s.clock, .countUp(from: at(-10))); XCTAssertEqual(s.track, .solid); XCTAssertEqual(s.symbol, "sun.horizon.fill")
+        XCTAssertEqual(s.complication(now: now).tint, .overdue)
+    }
+
+    func testAStaleWakeAtOrBeforeTheSleepStartIsIgnored() {
+        let s = asleep(rows: [wakeRow(should: -130, must: -120)])
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertNil(s.subline)
+    }
+
+    func testNightSleepFallsBackToTheBedtimeRowsMorning() {
+        var own = bedtimeRow(); own.sleepEventId = "other"
+        let morning = bedtimeRow(gradient: Gradient(shouldWakeBy: at(600)))
+        let sleep = Fixture.sleep(open: true, start: at(-30), id: "night-waking")
+        let s = WatchNowState.compute(events: [sleep], plan: PlanDTO(rows: [morning]), now: now)
+        XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(at(600)), "no row of its own: the bedtime row's morning")
+        XCTAssertEqual(s.phaseLabel, "Asleep for")
+    }
+
+    // MARK: dream feed while asleep
+
+    func testDreamFeedWithinTheHourCountsDownWhileAsleep() {
+        let s = asleep(rows: [wakeRow(should: 300), dreamRow(40)])
+        XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.phaseLabel, "Dream feed in"); XCTAssertEqual(s.clock, .countDown(to: at(40)))
+        XCTAssertEqual(s.subline, "dream feed " + WatchFmt.short(at(40))); XCTAssertEqual(s.symbol, "drop.fill"); XCTAssertEqual(s.openSleepId, sid)
+        let c = s.complication(now: now)
+        XCTAssertEqual(c.tint, .feeding); XCTAssertEqual(c.phaseIcon, "drop.fill"); XCTAssertEqual(c.phaseLabel, "Feed")
+        XCTAssertEqual(WatchQuickLog.primary(for: s), .wokeUp, "the primary stays Woke up")
+    }
+
+    func testDreamFeedMoreThanAnHourAwayKeepsAsleepForWithItsSubline() {
+        let s = asleep(rows: [dreamRow(120)])
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertEqual(s.tint, .lavender); XCTAssertEqual(s.clock, .countUp(from: at(-120)))
+        XCTAssertEqual(s.subline, "dream feed " + WatchFmt.short(at(120))); XCTAssertEqual(s.track, .progress(at(-120)...at(120)))
+        XCTAssertEqual(s.complication(now: now).tint, .asleep)
+    }
+
+    func testDreamFeedSooneThanTheWakeWinsAndATieGoesToTheWake() {
+        XCTAssertEqual(asleep(rows: [wakeRow(should: 50), dreamRow(20)]).phaseLabel, "Dream feed in")
+        XCTAssertEqual(asleep(rows: [wakeRow(should: 20), dreamRow(50)]).phaseLabel, "Wake in")
+        XCTAssertEqual(asleep(rows: [wakeRow(should: 30), dreamRow(30)]).phaseLabel, "Wake in", "a tie goes to the wake")
+    }
+
+    func testDreamFeedDueAndOverdue() {
+        let due = asleep(rows: [dreamRow(-5)])
+        XCTAssertEqual(due.mode, .asleep); XCTAssertEqual(due.phaseLabel, "Dream feed now"); XCTAssertEqual(due.tint, .sand); XCTAssertFalse(due.isOverdue)
+        XCTAssertEqual(due.complication(now: now).phaseLabel, "Feed")
+        let late = asleep(rows: [dreamRow(-20)])
+        XCTAssertEqual(late.phaseLabel, "Dream feed overdue"); XCTAssertEqual(late.tint, .overdue); XCTAssertTrue(late.isOverdue)
+        XCTAssertEqual(late.clock, .countUp(from: at(-20))); XCTAssertEqual(late.complication(now: now).tint, .overdue)
+        XCTAssertEqual(late.complication(now: now).phaseLabel, "Overdue")
+    }
+
+    func testDreamFeedOffOrLoggedIsIgnored() {
+        let off = asleep(rows: [dreamRow(30)], dreamFeedOn: false)
+        XCTAssertEqual(off.phaseLabel, "Asleep for"); XCTAssertNil(off.subline)
+        let past = asleep(rows: [dreamRow(-200)])
+        XCTAssertEqual(past.phaseLabel, "Asleep for"); XCTAssertNil(past.subline, "past its window")
+    }
+
+    func testMustWakeBeatsADueDreamFeed() {
+        XCTAssertEqual(asleep(rows: [wakeRow(should: -20, must: -10), dreamRow(-5)]).phaseLabel, "Wake now")
+        XCTAssertEqual(asleep(rows: [wakeRow(should: -2, must: 20), dreamRow(-5)]).phaseLabel, "Time to wake")
+    }
+
+    // MARK: hold to confirm
+
+    func testHoldPressStartsAndProgressAdvances() {
+        var h = HoldToConfirmState()
+        XCTAssertEqual(h.progress(at: now), 0)
+        XCTAssertEqual(h.pressDown(at: now, dimmed: false), .started); XCTAssertTrue(h.isHolding)
+        XCTAssertEqual(h.progress(at: at(0)), 0)
+        XCTAssertEqual(h.progress(at: now.addingTimeInterval(1)), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(h.progress(at: now.addingTimeInterval(5)), 1)
+        XCTAssertEqual(h.pressDown(at: now.addingTimeInterval(0.1), dimmed: false), .none, "already holding")
+    }
+
+    func testHoldCompletesOnceAfterTwoSeconds() {
+        var h = HoldToConfirmState()
+        _ = h.pressDown(at: now, dimmed: false)
+        XCTAssertEqual(h.tick(at: now.addingTimeInterval(1.99)), .none)
+        XCTAssertEqual(h.tick(at: now.addingTimeInterval(2.0)), .completed)
+        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.progress(at: now.addingTimeInterval(2)), 0)
+        XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none, "fires once")
+        XCTAssertEqual(h.release(at: now.addingTimeInterval(3)), .none)
+    }
+
+    func testReleaseAfterTheFullDurationStillCompletesOnce() {
+        var h = HoldToConfirmState()
+        _ = h.pressDown(at: now, dimmed: false)
+        XCTAssertEqual(h.release(at: now.addingTimeInterval(2.05)), .completed)
+        XCTAssertNil(h.hintUntil)
+    }
+
+    func testEarlyReleaseCancelsResetsAndShowsTheHintForTwelveTenths() {
+        var h = HoldToConfirmState()
+        _ = h.pressDown(at: now, dimmed: false)
+        let lift = now.addingTimeInterval(0.4)
+        XCTAssertEqual(h.release(at: lift), .none)
+        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.progress(at: lift), 0); XCTAssertEqual(HoldToConfirmState.hintText, "Hold 2s")
+        XCTAssertTrue(h.showsHint(at: lift.addingTimeInterval(1.19)))
+        XCTAssertFalse(h.showsHint(at: lift.addingTimeInterval(1.2)))
+        h.expireHint(at: lift.addingTimeInterval(1.3)); XCTAssertNil(h.hintUntil)
+        XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none, "no action after a cancel")
+    }
+
+    func testNextPressClearsTheHint() {
+        var h = HoldToConfirmState()
+        _ = h.pressDown(at: now, dimmed: false); _ = h.release(at: now.addingTimeInterval(0.2))
+        XCTAssertTrue(h.showsHint(at: now.addingTimeInterval(0.5)))
+        XCTAssertEqual(h.pressDown(at: now.addingTimeInterval(0.5), dimmed: false), .started)
+        XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(0.5)))
+    }
+
+    func testDragOffCancelsWithoutFiringOrHint() {
+        var h = HoldToConfirmState()
+        _ = h.pressDown(at: now, dimmed: false)
+        h.dragOff()
+        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.tick(at: now.addingTimeInterval(5)), .none)
+        XCTAssertEqual(h.release(at: now.addingTimeInterval(5)), .none); XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(5)))
+    }
+
+    func testDimmedIgnoresPressAndCancelsAHoldInFlight() {
+        var h = HoldToConfirmState()
+        XCTAssertEqual(h.pressDown(at: now, dimmed: true), .none); XCTAssertFalse(h.isHolding)
+        _ = h.pressDown(at: now, dimmed: false)
+        h.setDimmed(true)
+        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none)
+        XCTAssertEqual(HoldToConfirmState.holdDuration, 2.0)
+    }
+
+    // MARK: layout
+
+    func testNowPaneStillFitsWithoutScrollingOn42And46And49mm() {
+        for (h, compact) in [(CGFloat(223), true), (248, false), (251, false)] {
+            XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: h, compact: compact), h, "screen height \(h)")
+        }
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
+        XCTAssertEqual(NowLayout.headerLeading(compact: true), 16); XCTAssertEqual(NowLayout.headerLeading(compact: false), 18)
+        XCTAssertEqual(NowLayout.headerTop(compact: true), 4); XCTAssertEqual(NowLayout.headerTop(compact: false), 6)
+    }
+
+    func testTheTimerColumnHasAConstantReservedWidth() {
+        XCTAssertGreaterThan(WatchHero.clockWidth(compact: true), 0)
+        XCTAssertGreaterThan(WatchHero.clockWidth(compact: false), WatchHero.clockWidth(compact: true))
+    }
+}

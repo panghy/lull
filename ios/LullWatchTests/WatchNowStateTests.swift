@@ -28,8 +28,8 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertEqual(NowLayout.tileHeight(compact: true), 36)
         XCTAssertEqual(NowLayout.tileHeight(compact: false), 42)
         XCTAssertEqual(WatchHero.barSpacing, 4)
-        XCTAssertEqual(NowLayout.clockClearance(compact: true), 52)
-        XCTAssertEqual(NowLayout.clockClearance(compact: false), 60)
+        XCTAssertEqual(NowLayout.clockClearance(compact: true), 56)
+        XCTAssertEqual(NowLayout.clockClearance(compact: false), 64)
         let hero = WatchHero.headerRowHeight(compact: false) + WatchHero.barSpacing + WatchHero.barHeight
         let expected = NowLayout.topSpacer(screenHeight: 248) + hero + 42 + 84 + 5 + 15
         XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), expected, accuracy: 0.001)
@@ -84,9 +84,10 @@ final class WatchNowStateTests: XCTestCase {
 
     func testAsleepCountsUpAndSaysWhenToWake() {
         var r = row("n", likely: 600, latest: 2400); r.sleepEventId = "0a0a0a0a-0000-4000-8000-0000000000a1"
+        r.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(3 * 3600))
         let sleep = Fixture.sleep(open: true, start: now.addingTimeInterval(-38 * 60), id: "0a0a0a0a-0000-4000-8000-0000000000a1")
         let s = WatchNowState.compute(events: [sleep], plan: plan(r), now: now)
-        XCTAssertEqual(s.phaseLabel, "Asleep"); XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.tint, .lavender)
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.tint, .lavender)
         XCTAssertEqual(s.clock, .countUp(from: sleep.startAt)); XCTAssertTrue(s.subline?.hasPrefix("wake by ") == true)
         XCTAssertEqual(s.openSleepId, "0a0a0a0a-0000-4000-8000-0000000000a1")
     }

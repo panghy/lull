@@ -215,7 +215,7 @@ final class WatchReplanParityTests: XCTestCase {
         var wake = row("n", likely: -40 * 60); wake.sleepEventId = "nap-1"
         wake.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(20 * 60), mustWakeBy: now.addingTimeInterval(40 * 60))
         let s = WatchNowState.compute(events: [nap], plan: plan(wake, row("f", kind: PlanKind.feed, likely: -5 * 60)), now: now)
-        XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.phaseLabel, "Asleep"); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(now.addingTimeInterval(20 * 60)))
+        XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.phaseLabel, "Wake in"); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(now.addingTimeInterval(20 * 60)))
     }
 
     func testAnEmptyOrMinimalSuccessBodyDecodesToNoUpdate() async throws {
