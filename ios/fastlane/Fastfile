@@ -6,6 +6,7 @@ require "time"
 require "tmpdir"
 require_relative "asc_signing_helpers"
 require_relative "screenshot_helpers"
+require_relative "widget_extension_verify"
 
 default_platform(:ios)
 skip_docs
@@ -194,8 +195,27 @@ def verify_signed_ipa!(ipa_path)
     end
 
     verify_embedded_watch_app!(app_path)
+    verify_widget_extension!(app_path)
 
-    UI.success("Signed IPA verification passed (PrivacyInfo valid, Products.storekit excluded, production entitlements intact, Apple Watch app verified).")
+    UI.success("Signed IPA verification passed (PrivacyInfo valid, Products.storekit excluded, production entitlements intact, Apple Watch app and widget extension verified).")
+  end
+end
+
+# The Home Screen and Lock Screen widgets (LUL-10): PlugIns/LullWidgets.appex carries its own valid privacy manifest (no tracking, no
+# collected data), and only the one App Group: no HealthKit, no iCloud, no Keychain shared with the app.
+def verify_widget_extension!(app_path)
+  appex = File.join(app_path, "PlugIns", "LullWidgets.appex")
+  UI.user_error!("PlugIns/LullWidgets.appex is missing from the signed IPA") unless Dir.exist?(appex)
+
+  error = WidgetExtensionVerify.manifest_error(appex, "PlugIns/LullWidgets.appex")
+  UI.user_error!(error) if error
+  problems = WidgetExtensionVerify.manifest_problems(plist_as_hash(File.join(appex, "PrivacyInfo.xcprivacy")))
+  UI.user_error!("PlugIns/LullWidgets.appex/PrivacyInfo.xcprivacy: #{problems.join('; ')}") unless problems.empty?
+
+  bundle_id = plist_as_hash(File.join(appex, "Info.plist"))["CFBundleIdentifier"]
+  forbidden = WidgetExtensionVerify.forbidden_entitlements(signed_entitlements(appex), bundle_id)
+  unless forbidden.empty?
+    UI.user_error!("PlugIns/LullWidgets.appex must carry only group.baby.lull.app: no HealthKit, iCloud or Keychain sharing (found #{forbidden.join(', ')})")
   end
 end
 

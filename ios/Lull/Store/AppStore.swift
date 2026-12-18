@@ -101,6 +101,8 @@ final class AppStore {
     var onSyncOK: (() -> Void)?
     /// Called after a 401 has signed the app out and wiped the cache.
     var onSessionExpired: (() -> Void)?
+    /// A baby was removed from this phone's list (here or on another phone): the widgets' snapshot is rewritten without it at once.
+    var onBabyRemoved: (() -> Void)?
 
     /// The last plan from the server. Local shifts are always computed from it, so they do not add up.
     private var basePlan: PlanDTO?
@@ -186,6 +188,8 @@ final class AppStore {
     var babyNotice: String?
     /// Called when the baby on screen changes (a switch, a removal): alerts and buttons follow.
     var onBabyChanged: (() -> Void)?
+    /// A baby was edited or added (a new name or colour): the widgets' snapshot follows.
+    var onBabyEdited: (() -> Void)?
 
     /// The blobs that belong to one baby: kept under `key@babyId`. The others (the current baby, the list, onboarding
     /// and notification flags) belong to the phone and the account.
@@ -267,6 +271,7 @@ final class AppStore {
         if let i = babies.firstIndex(where: { $0.id == b.id }) { babies[i] = b } else { babies.append(b) }
         saveBlob("babies", babies)
         if b.id == currentBabyID { setBabyFromEdit(b) }
+        onBabyEdited?()
     }
 
     /// A baby added on this phone (`POST /babies`). It is not shown until the parent says so.
@@ -390,6 +395,7 @@ final class AppStore {
     /// writes and sync cursor go. If it was on screen, the first remaining baby shows, with a short notice.
     func forgetBaby(_ id: String, name: String?) {
         let id = id.lowercased()
+        defer { onBabyRemoved?() }
         forgetBarrier(forBaby: id)
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(c) }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }
@@ -402,7 +408,9 @@ final class AppStore {
         guard id == currentBabyID else { return }
         guard let next = babies.first else {
             // nothing left to show: the next list decides
-            currentBabyID = nil; saveBlob("currentBaby", String?.none); return
+            currentBabyID = nil; saveBlob("currentBaby", String?.none)
+            baby = nil; events = []; plan = nil   // the removed baby must not linger anywhere a widget could read it
+            return
         }
         babyNotice = AddBabyText.removedElsewhere(name: name, next: next.name)
         currentBabyID = nil

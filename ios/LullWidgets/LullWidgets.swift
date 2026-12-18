@@ -4,7 +4,11 @@ import WidgetKit
 
 @main
 struct LullWidgetsBundle: WidgetBundle {
-    var body: some Widget { LullLiveActivityWidget() }
+    var body: some Widget {
+        LullLiveActivityWidget()
+        LullHomeStatusWidget()
+        LullLockScreenWidget()
+    }
 }
 
 /// One Live Activity per baby: the Lock Screen (and StandBy) card, the Dynamic Island and the Apple Watch Smart Stack.
