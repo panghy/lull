@@ -21,6 +21,20 @@ final class WatchNowStateTests: XCTestCase {
         XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 251)
     }
 
+    func testNowLayoutSharesItsConstantsWithTheViews() {
+        XCTAssertEqual(NowLayout.spacing, 5)
+        XCTAssertEqual(NowLayout.primaryHeight(compact: true), 38)
+        XCTAssertEqual(NowLayout.primaryHeight(compact: false), 42)
+        XCTAssertEqual(NowLayout.tileHeight(compact: true), 36)
+        XCTAssertEqual(NowLayout.tileHeight(compact: false), 42)
+        XCTAssertEqual(WatchHero.barSpacing, 4)
+        XCTAssertEqual(NowLayout.clockClearance(compact: true), 52)
+        XCTAssertEqual(NowLayout.clockClearance(compact: false), 60)
+        let hero = WatchHero.headerRowHeight(compact: false) + WatchHero.barSpacing + WatchHero.barHeight
+        let expected = NowLayout.topSpacer(screenHeight: 248) + hero + 42 + 84 + 5 + 15
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), expected, accuracy: 0.001)
+    }
+
     func testAwakeInTheCueZoneSaysNapSoonAndCountsDownToTheIdealTime() {
         let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)   // earliest (cueFrom) = 3 min ago
         XCTAssertEqual(s.phaseLabel, "Nap soon"); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)

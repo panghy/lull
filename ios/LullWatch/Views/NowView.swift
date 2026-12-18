@@ -28,7 +28,7 @@ struct NowView: View {
                 let top = screenHeight * 0.165
                 ZStack(alignment: .top) {
                     WatchBackground(tint: state.tint, dimmed: dimmed)
-                    VStack(spacing: 5) {
+                    VStack(spacing: NowLayout.spacing) {
                         Color.clear.frame(height: NowLayout.topSpacer(screenHeight: screenHeight))
                         WatchHero(state: state, dimmed: dimmed, compact: compact)
                         primary(state)
@@ -42,8 +42,9 @@ struct NowView: View {
                         if store.pendingCount > 0 { offlineIndicator }
                         Spacer(minLength: 0)
                     }
-                        .padding(.leading, 10)
-                        .frame(height: top * 1.2)
+                    .padding(.leading, 10)
+                    .padding(.trailing, NowLayout.clockClearance(compact: compact))
+                    .frame(height: top * 1.2)
                     if let pill = store.undoPill, !dimmed {
                         VStack { Spacer(); UndoPillView(pill: pill) { store.undo() }.padding(.horizontal, 4).padding(.bottom, 2) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -84,7 +85,7 @@ struct NowView: View {
                 Text(WatchQuickLog.title(of: action, snapshot: store.snapshot)).font(LullActivityFont.ui(18, .semibold))
             }
             .foregroundStyle(dimmed ? LullPalette.text : LullPalette.onAccent)
-            .frame(maxWidth: .infinity, minHeight: compact ? 38 : 42)
+            .frame(maxWidth: .infinity, minHeight: NowLayout.primaryHeight(compact: compact))
             .background(Capsule().fill(fill))
             .contentShape(Capsule())
         }
@@ -97,9 +98,9 @@ struct NowView: View {
     private func tiles(_ state: WatchNowState, now: Date) -> some View {
         let slots = WatchQuickLog.slots(for: state, snapshot: store.snapshot, now: now)
         let top = Array(slots.prefix(2)), bottom = Array(slots.dropFirst(2))
-        return VStack(spacing: 5) {
-            HStack(spacing: 5) { ForEach(Array(top.enumerated()), id: \.offset) { tile($0.element) } }
-            HStack(spacing: 5) { ForEach(Array(bottom.enumerated()), id: \.offset) { tile($0.element, wide: bottom.count == 1) } }
+        return VStack(spacing: NowLayout.spacing) {
+            HStack(spacing: NowLayout.spacing) { ForEach(Array(top.enumerated()), id: \.offset) { tile($0.element) } }
+            HStack(spacing: NowLayout.spacing) { ForEach(Array(bottom.enumerated()), id: \.offset) { tile($0.element, wide: bottom.count == 1) } }
         }
         .opacity(dimmed ? 0.18 : (store.undoPill == nil ? 1 : 0.35))
     }
@@ -130,7 +131,7 @@ struct NowView: View {
                 }
             }
             .foregroundStyle(LullPalette.text)
-            .frame(maxWidth: .infinity, minHeight: compact ? 36 : 42, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: NowLayout.tileHeight(compact: compact), alignment: .leading)
             .padding(.horizontal, 8)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.10)))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -145,6 +146,7 @@ struct NowView: View {
             Circle().fill(LullPalette.overdue).frame(width: 6, height: 6)
             if !compact { Text("Offline").font(LullActivityFont.ui(10, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1) }
         }
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Offline, \(store.pendingCount) queued — syncs when online")
     }
@@ -155,14 +157,17 @@ enum NowLayout {
     static let usesScrollView = false
     static let spacing: CGFloat = 5
 
+    static func primaryHeight(compact: Bool) -> CGFloat { compact ? 38 : 42 }
+    static func tileHeight(compact: Bool) -> CGFloat { compact ? 36 : 42 }
+    /// Room kept free at the top-right for the system clock, so the baby and offline marker never run into it.
+    static func clockClearance(compact: Bool) -> CGFloat { compact ? 52 : 60 }
+
     static func topSpacer(screenHeight: CGFloat) -> CGFloat { max(0, screenHeight * 0.165 - 2) }
 
     /// Total height of the stacked content: spacer, hero (header + 4 + bar), primary pill, two tile rows, and 3 gaps between 4 children.
     static func totalHeight(screenHeight: CGFloat, compact: Bool) -> CGFloat {
-        let hero = WatchHero.headerRowHeight(compact: compact) + 4 + WatchHero.barHeight
-        let primary: CGFloat = compact ? 38 : 42
-        let tile: CGFloat = compact ? 36 : 42
-        return topSpacer(screenHeight: screenHeight) + hero + primary + tile * 2 + spacing + spacing * 3
+        let hero = WatchHero.headerRowHeight(compact: compact) + WatchHero.barSpacing + WatchHero.barHeight
+        return topSpacer(screenHeight: screenHeight) + hero + primaryHeight(compact: compact) + tileHeight(compact: compact) * 2 + spacing + spacing * 3
     }
 }
 
@@ -187,9 +192,10 @@ struct WatchHero: View {
     static func clockSize(compact: Bool) -> CGFloat { compact ? 24 : 26 }
     static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
     static let barHeight: CGFloat = 3
+    static let barSpacing: CGFloat = 4
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Self.barSpacing) {
             HStack(alignment: .center, spacing: 4) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 3) {
@@ -240,7 +246,7 @@ struct BabyHeader: View {
             .foregroundStyle(LullPalette.text)
             .privacySensitive()
             if store.hasSeveralBabies {
-                Button(action: open) { label }.accessibilityLabel("Switch baby")
+                Button(action: open) { label.contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel("Switch baby")
             } else {
                 label
             }
