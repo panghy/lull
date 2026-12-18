@@ -41,6 +41,8 @@ export interface LiveActivityContentState {
   isNight?: boolean;
   isBedtime?: boolean;
   isDreamFeed?: boolean;
+  /** `put_down_soon` only: true once `now >= cueFrom` ("Nap soon"); false/absent = pre-cue ("Next nap in"). */
+  inCueZone?: boolean;
   feedMethod?: "bottle" | "breast";
   feedAmountMl?: number;
   feedSide?: "left" | "right";

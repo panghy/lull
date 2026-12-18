@@ -72,6 +72,15 @@ export function idealDownOf(row: PlanRow): Date | undefined {
   return parseIso(row.gradient?.idealDown) ?? parseIso(row.likely);
 }
 
+/** Start of the "look for cues" zone: `gradient.cueFrom ?? earliest`, clamped to `<= ideal`. */
+export function putDownCueFromOf(row: PlanRow): Date | undefined {
+  const ideal = idealDownOf(row);
+  if (!ideal) return undefined;
+  const cue = parseIso(row.gradient?.cueFrom) ?? parseIso(row.earliest);
+  if (!cue) return undefined;
+  return cue.getTime() > ideal.getTime() ? ideal : cue;
+}
+
 export function putDownOverdueAtOf(row: PlanRow): Date | undefined {
   const ideal = idealDownOf(row);
   if (!ideal) return undefined;
@@ -860,6 +869,10 @@ export function projectLiveActivityState(
           state: {
             ...common,
             phase: "put_down_soon",
+            inCueZone: (() => {
+              const cueFrom = putDownCueFromOf(row);
+              return cueFrom !== undefined && nowMs >= cueFrom.getTime();
+            })(),
             windowStartAt: unixSec(new Date(ideal.getTime() - PUT_DOWN_LEAD_MS)),
             windowEndAt: unixSec(ideal),
             targetKind: "ideal_down",
@@ -951,6 +964,14 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     const end = putDownEndOf(row);
     if (!ideal || !end) continue;
     add("put_down_soon", row.id, new Date(ideal.getTime() - PUT_DOWN_LEAD_MS));
+    const cueFrom = putDownCueFromOf(row);
+    if (
+      cueFrom &&
+      cueFrom.getTime() > ideal.getTime() - PUT_DOWN_LEAD_MS &&
+      cueFrom.getTime() < ideal.getTime()
+    ) {
+      add("put_down_cue", row.id, cueFrom);
+    }
     add("put_down_ideal", row.id, ideal);
     const overdueAt = putDownOverdueAtOf(row);
     if (overdueAt) add("put_down_overdue", row.id, overdueAt);

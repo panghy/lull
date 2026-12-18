@@ -116,7 +116,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napWakeOpen: return "Can wake"
         case .napShouldWake: return "Time to wake"
         case .napMustWake: return "Wake now"
-        case .putDownSoon: return bed ? "Bedtime soon" : "Nap soon"
+        case .putDownSoon:
+            if s.inCueZone == true { return bed ? "Bedtime soon" : "Nap soon" }
+            return bed ? "Bedtime in" : "Next nap in"
         case .putDownIdeal: return bed ? "Bedtime now" : "Nap now"
         case .putDownOverdue: return bed ? "Bedtime overdue" : "Nap overdue"
         case .feedUpcoming: return dream ? "Dream feed soon" : "Feed soon"
@@ -246,8 +248,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         let label = phaseLabel.replacingOccurrences(of: " · ", with: ", ")
         switch clock {
         case .countDown(let to):
-            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) : label
-            parts.append("\(lead) in \(minutes(to.timeIntervalSince(now)))")
+            // "Nap soon" reads "Nap in 52 minutes"; "Next nap in" already has its "in".
+            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) + " in" : (label.hasSuffix(" in") ? label : label + " in")
+            parts.append("\(lead) \(minutes(to.timeIntervalSince(now)))")
         case .countUp(let from):
             let since = minutes(now.timeIntervalSince(from))
             parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
