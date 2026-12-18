@@ -56,7 +56,7 @@ final class ComplicationTests: XCTestCase {
     }
 
     func testReducedTimerBoundariesCountUpAndDown() {
-        let cases: [(TimeInterval, String)] = [(0, "0:\u{2014}"), (59, "0:\u{2014}"), (765, "12:\u{2014}"), (3599, "59:\u{2014}"), (3600, "1:00"), (5190, "1:26")]
+        let cases: [(TimeInterval, String)] = [(0, "0:\u{2014}"), (59, "0:\u{2014}"), (765, "12:\u{2014}"), (3599, "59:\u{2014}"), (3600, "1h00m"), (3900, "1h05m"), (5190, "1h26m"), (36900, "10h15m")]
         for (secs, text) in cases {
             XCTAssertEqual(ComplicationFormatter.reducedTimer(target: now, now: at(secs)), text, "up \(secs)")
             XCTAssertEqual(ComplicationFormatter.reducedTimer(target: at(secs), now: now), text, "down \(secs)")

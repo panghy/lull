@@ -207,14 +207,37 @@ struct LullComplicationView: View {
 
     @ViewBuilder private var timer: some View {
         if let target = snapshot?.targetDate {
-            if reduced {
-                Text(ComplicationFormatter.reducedTimer(target: target, now: entry.date)).foregroundStyle(.white).privacySensitive()
-            } else {
-                Text(target, style: .timer).foregroundStyle(.white).privacySensitive()
+            switch ComplicationFormatter.display(target: target, now: entry.date, reduced: reduced) {
+            case .liveSeconds(let t):
+                Text(t, style: .timer).foregroundStyle(.white).privacySensitive()
+            case .reducedMinutes(let m):
+                Text("\(m):\u{2014}").foregroundStyle(.white).privacySensitive()
+            case .hoursMinutes(let h, let m):
+                // one Text (not an HStack) so minimumScaleFactor / lineLimit scale digits and unit glyphs together
+                Text(Self.hoursMinutesText(hours: h, minutes: m))
+                    .foregroundStyle(.white)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .privacySensitive()
+                    .accessibilityLabel(ComplicationFormatter.spokenDuration(hours: h, minutes: m))
             }
         } else {
             Text(snapshot?.phaseLabel ?? "Lull").foregroundStyle(.white)
         }
+    }
+}
+
+extension LullComplicationView {
+    /// Full-size digits with small dimmed `h` / `m` glyphs.
+    static func hoursMinutesText(hours: Int, minutes: Int) -> AttributedString {
+        func run(_ text: String, unit: Bool) -> AttributedString {
+            var a = AttributedString(text)
+            a.font = unit ? .system(size: 9.0, weight: .semibold, design: .rounded) : .system(size: 12.5, weight: .bold, design: .rounded)
+            a.foregroundColor = unit ? Color.white.opacity(0.68) : Color.white
+            return a
+        }
+        return run("\(hours)", unit: false) + run("h", unit: true) + run(String(format: "%02d", minutes), unit: false) + run("m", unit: true)
     }
 }
 
