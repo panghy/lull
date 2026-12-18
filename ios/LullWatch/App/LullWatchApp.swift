@@ -3,8 +3,8 @@ import WatchConnectivity
 import WatchKit
 import WidgetKit
 
-/// The one store and receiver of the process, wired as soon as it starts: a background wake (the iPhone's complication push, an app
-/// refresh) reaches the store and reloads the face without the UI ever showing.
+/// The one store and receiver of the process, wired at `applicationDidFinishLaunching` (and on background wakes): a background wake
+/// (the iPhone's complication push, an app refresh) reaches the store and reloads the face without the UI ever showing.
 @MainActor
 final class WatchRuntime {
     static let shared = WatchRuntime()
@@ -30,7 +30,7 @@ final class WatchRuntime {
         #endif
     }
 
-    /// Idempotent: the app's init and the application delegate both call it.
+    /// Idempotent: called by the application delegate and the background-task handlers (never `LullWatchApp.init()`).
     func wire() {
         guard !wired else { return }
         wired = true
