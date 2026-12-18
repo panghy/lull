@@ -48,7 +48,7 @@ import SwiftData
     // MARK: 1. Zero-secret, exact keys and file protection
 
     func testSerializedSnapshotHoldsExactlyTheAllowedKeys() throws {
-        var full = awake(); full.wakeByAt = 1; full.isNight = false
+        var full = awake(); full.wakeByAt = 1; full.isNight = false; full.nextFeedAt = 1; full.nextFeedWindowEndAt = 2; full.nextFeedIsDream = true
         var snap = snapshot([full]); snap.volumeUnit = "oz"   // LUL-34
         let data = try XCTUnwrap(WidgetSnapshotStore.encode(snap))
         let top = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -58,7 +58,7 @@ import SwiftData
         XCTAssertEqual(Set(baby.keys), WidgetSnapshot.allowedBabyKeys, "a fully filled baby writes every allowed key and no other")
         XCTAssertEqual(WidgetSnapshot.allowedBabyKeys, [
             "id", "name", "colorIndex", "phase", "inCueZone", "isBedtime", "isNight", "startedAt", "cueFromAt", "idealAt", "downByAt", "wakeByAt",
-            "windowStartAt", "windowEndAt", "lastFeedLabel", "lastFeedTime", "nextFeedLabel", "daySummary"])
+            "windowStartAt", "windowEndAt", "lastFeedLabel", "lastFeedTime", "nextFeedLabel", "nextFeedAt", "nextFeedWindowEndAt", "nextFeedIsDream", "daySummary"])
     }
 
     func testNoAllowedKeyNamesASecret() {

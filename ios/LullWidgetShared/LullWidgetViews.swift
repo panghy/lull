@@ -213,6 +213,7 @@ extension WidgetDisplay {
 
 struct LullLockCircularView: View {
     let display: WidgetDisplay
+    @Environment(\.redactionReasons) private var redaction
     /// The moment the gauge is drawn for (the timeline entry's date): the arc is that far along the phase's window.
     var date: Date = .now
 
@@ -230,6 +231,7 @@ struct LullLockCircularView: View {
                             .font(.system(size: 10, weight: .semibold, design: .default)).lineLimit(1).minimumScaleFactor(0.5)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, alignment: .center)
+                            .privacySensitive()
                     }
                 }
                 .padding(.horizontal, 4)
@@ -239,7 +241,7 @@ struct LullLockCircularView: View {
             .widgetAccentable()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(display.spoken(includingName: false))
+        .accessibilityLabel(display.spoken(includingName: false, includingTarget: !redaction.contains(.privacy)))
     }
 }
 
@@ -282,6 +284,7 @@ struct LullLockRectangularView: View {
 
 struct LullLockInlineView: View {
     let display: WidgetDisplay
+    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         if display.kind == .empty || display.kind == .stale {
@@ -296,7 +299,7 @@ struct LullLockInlineView: View {
             } icon: {
                 Image(systemName: display.symbol)
             }
-            .accessibilityLabel(display.spoken(includingName: false))
+            .accessibilityLabel(display.spoken(includingName: false, includingTarget: !redaction.contains(.privacy)))
         }
     }
 }
