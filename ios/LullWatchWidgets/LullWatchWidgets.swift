@@ -1,29 +1,50 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// The Watch face complication: a phase icon and one running time, nothing that names the baby. It reads only the zero-PII
-/// `ComplicationSnapshot` from the Watch-local App Group.
+/// The Watch face complication: a phase icon and one running time, nothing that names the baby. It reads only the Watch-local payload
+/// from the App Group, and carries only the resolved baby's name-free face and id: never a name.
 struct LullComplicationEntry: TimelineEntry {
     let date: Date
     let snapshot: ComplicationSnapshot?
+    /// The id of the baby drawn (for the tap's link only); nil on the empty face.
+    let resolvedBabyId: String?
 }
 
-struct LullComplicationProvider: TimelineProvider {
+struct LullComplicationProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> LullComplicationEntry {
         LullComplicationEntry(date: .now, snapshot: ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Date().addingTimeInterval(-1500), phaseLabel: "Asleep", updatedAt: .now,
-                                                                                                  tint: .asleep, trackStart: Date().addingTimeInterval(-1500), trackEnd: Date().addingTimeInterval(1500)))
+                                                                         tint: .asleep, trackStart: Date().addingTimeInterval(-1500), trackEnd: Date().addingTimeInterval(1500)),
+                              resolvedBabyId: nil)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (LullComplicationEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : LullComplicationEntry(date: .now, snapshot: ComplicationStore().load()))
+    /// Only the configured id is used, looked up in the live payload; signed out (no payload), the remembered baby is ignored and the face says "Lull".
+    static func resolve(_ configuration: SelectWatchBabyIntent) -> ComplicationBabyEntry? {
+        ComplicationBabyResolver.resolve(payload: ComplicationStore().loadPayload(), configuredId: configuration.baby?.id)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<LullComplicationEntry>) -> Void) {
+    func snapshot(for configuration: SelectWatchBabyIntent, in context: Context) async -> LullComplicationEntry {
+        if context.isPreview { return placeholder(in: context) }
+        let baby = Self.resolve(configuration)
+        return LullComplicationEntry(date: .now, snapshot: baby?.snapshot, resolvedBabyId: baby?.id)
+    }
+
+    func timeline(for configuration: SelectWatchBabyIntent, in context: Context) async -> Timeline<LullComplicationEntry> {
         let now = Date()
-        let snapshot = ComplicationStore().load()
+        let baby = Self.resolve(configuration)
+        let snapshot = baby?.snapshot
         // One entry per minute for the next hour (the always-on compact timer), then a stretched tail to the end of the track so the arc, orb and corner gauge advance; the Watch app reloads on every change.
-        let entries = ComplicationTimeline.entryDates(now: now, snapshot: snapshot).map { LullComplicationEntry(date: $0, snapshot: snapshot) }
-        completion(Timeline(entries: entries, policy: .after(ComplicationTimeline.refreshDate(now: now, snapshot: snapshot))))
+        let entries = ComplicationTimeline.entryDates(now: now, snapshot: snapshot).map { LullComplicationEntry(date: $0, snapshot: snapshot, resolvedBabyId: baby?.id) }
+        return Timeline(entries: entries, policy: .after(ComplicationTimeline.refreshDate(now: now, snapshot: snapshot)))
+    }
+
+    /// The face editor's choices: follow the active baby, or one of the babies in the live payload (none when signed out).
+    func recommendations() -> [AppIntentRecommendation<SelectWatchBabyIntent>] {
+        let follow = AppIntentRecommendation(intent: SelectWatchBabyIntent(), description: "Active baby")
+        let pinned = WatchBabyDirectory.all(ComplicationStore().loadPayload()).map {
+            AppIntentRecommendation(intent: SelectWatchBabyIntent(baby: WatchBabyEntity($0)), description: Text($0.name))
+        }
+        return [follow] + pinned
     }
 }
 
@@ -64,10 +85,15 @@ struct LullComplicationView: View {
     private var accent: Color { full ? tint.colors[0] : .white }
 
     var body: some View {
-        switch family {
-        case .accessoryCorner: corner
-        default: circular
+        Group {
+            switch family {
+            case .accessoryCorner: corner
+            default: circular
+            }
         }
+        // the generic phase only: never a name, whatever the configuration remembers
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(ComplicationAccessibility.label(snapshot)))
     }
 
     // MARK: circular: the 230 degree horizon arc
@@ -182,9 +208,9 @@ struct LullComplicationView: View {
     @ViewBuilder private var timer: some View {
         if let target = snapshot?.targetDate {
             if reduced {
-                Text(ComplicationFormatter.reducedTimer(target: target, now: entry.date)).foregroundStyle(.white)
+                Text(ComplicationFormatter.reducedTimer(target: target, now: entry.date)).foregroundStyle(.white).privacySensitive()
             } else {
-                Text(target, style: .timer).foregroundStyle(.white)
+                Text(target, style: .timer).foregroundStyle(.white).privacySensitive()
             }
         } else {
             Text(snapshot?.phaseLabel ?? "Lull").foregroundStyle(.white)
@@ -193,13 +219,14 @@ struct LullComplicationView: View {
 }
 
 struct LullComplication: Widget {
-    static let kind = "baby.lull.app.watch.phase"
+    static let kind = ComplicationStore.complicationKind
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: Self.kind, provider: LullComplicationProvider()) { entry in
+        AppIntentConfiguration(kind: Self.kind, intent: SelectWatchBabyIntent.self, provider: LullComplicationProvider()) { entry in
             LullComplicationView(entry: entry)
                 .containerBackground(.black, for: .widget)
-                .widgetURL(URL(string: "lull://watch/now"))
+                // `lull://baby/<id>` only for a real UUID, else the Watch's Now
+                .widgetURL(ComplicationLinks.url(resolvedBabyId: entry.resolvedBabyId))
         }
         .configurationDisplayName("Lull")
         .description("Asleep or awake, and for how long. No names on the watch face.")

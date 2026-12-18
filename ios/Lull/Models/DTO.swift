@@ -310,7 +310,7 @@ struct PlanDTO: Codable, Hashable {
 }
 
 /// `plan.night`: the sleep that opened the night, when it began, and when the night ended (absent while it is open).
-struct NightDTO: Codable, Hashable {
+nonisolated struct NightDTO: Codable, Hashable {
     var sleepEventId: String
     var startedAt: Date
     var endedAt: Date?

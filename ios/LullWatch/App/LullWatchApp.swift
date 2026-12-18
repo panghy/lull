@@ -2,11 +2,17 @@ import SwiftUI
 import WatchKit
 import WidgetKit
 
-@main
-struct LullWatchApp: App {
-    @State private var store = LullWatchApp.makeStore()
-    @State private var connectivity = WatchConnectivityReceiver()
-    @Environment(\.scenePhase) private var scenePhase
+/// The one store and receiver of the process, wired as soon as it starts: a background wake (the iPhone's complication push, an app
+/// refresh) reaches the store and reloads the face without the UI ever showing.
+@MainActor
+final class WatchRuntime {
+    static let shared = WatchRuntime()
+
+    let store: WatchStore
+    let connectivity = WatchConnectivityReceiver()
+    private var wired = false
+
+    private init() { store = WatchRuntime.makeStore() }
 
     static func makeStore() -> WatchStore {
         #if DEBUG
@@ -15,7 +21,7 @@ struct LullWatchApp: App {
         return WatchStore()
     }
 
-    private static var isDemo: Bool {
+    static var isDemo: Bool {
         #if DEBUG
         WatchDemo.scenario != nil
         #else
@@ -23,25 +29,58 @@ struct LullWatchApp: App {
         #endif
     }
 
+    /// Idempotent: the app's init and the application delegate both call it.
+    func wire() {
+        guard !wired else { return }
+        wired = true
+        store.haptic = { h in WKInterfaceDevice.current().play(h == .success ? .success : .directionDown) }
+        store.reloadComplications = { WidgetCenter.shared.reloadTimelines(ofKind: ComplicationStore.complicationKind) }
+        store.invalidateRecommendations = { WidgetCenter.shared.invalidateConfigurationRecommendations() }
+        guard !Self.isDemo else { return }
+        connectivity.attach(store)
+        WatchBackgroundRefresh.scheduleIfSignedIn(store: store, isDemo: Self.isDemo, schedule: Self.scheduleRefresh)
+    }
+
+    static func scheduleRefresh(at date: Date) {
+        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: date, userInfo: WatchBackgroundRefresh.identifier as NSString) { _ in }
+    }
+
+    /// `.backgroundTask(.appRefresh)`: see `WatchBackgroundRefresh.run`.
+    func backgroundRefresh() async {
+        wire()
+        await WatchBackgroundRefresh.run(store: store, isDemo: Self.isDemo, schedule: Self.scheduleRefresh)
+    }
+}
+
+/// A launch in the background never builds the scene: the delegate wires the runtime there too.
+final class LullWatchAppDelegate: NSObject, WKApplicationDelegate {
+    func applicationDidFinishLaunching() {
+        MainActor.assumeIsolated { WatchRuntime.shared.wire() }
+    }
+}
+
+@main
+struct LullWatchApp: App {
+    @WKApplicationDelegateAdaptor(LullWatchAppDelegate.self) private var delegate
+    @State private var store = WatchRuntime.shared.store
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() { WatchRuntime.shared.wire() }
+
     var body: some Scene {
         WindowGroup {
             WatchRootView(store: store)
                 .modifier(DemoModifier())
-                .task { wire() }
+                .task { if !WatchRuntime.isDemo { await store.refresh() } }
                 .onOpenURL { store.open($0) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active, !Self.isDemo { Task { await store.refresh() } }
+                    if phase == .active, !WatchRuntime.isDemo { Task { await store.refresh() } }
                     if phase != .active { store.cancelFollowUp() }
                 }
         }
-    }
-
-    @MainActor private func wire() {
-        store.haptic = { h in WKInterfaceDevice.current().play(h == .success ? .success : .directionDown) }
-        store.reloadComplications = { WidgetCenter.shared.reloadAllTimelines() }
-        guard !Self.isDemo else { return }
-        connectivity.attach(store)
-        Task { await store.refresh() }
+        .backgroundTask(.appRefresh(WatchBackgroundRefresh.identifier)) {
+            await WatchRuntime.shared.backgroundRefresh()
+        }
     }
 }
 

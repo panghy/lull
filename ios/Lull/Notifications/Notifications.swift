@@ -259,6 +259,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // after a push-to-start (`liveActivityReconcile`), or any pull: the cards, and their new tokens to the server. A failed pull
         // only sends the tokens: a stale cache must not end a card.
         if ok { await env.liveActivities.reconcile() } else { await env.liveActivities.uploadPending() }
+        // the Watch face, rebuilt from the cache the pull just filled: the push's userInfo is never forwarded to the Watch
+        if ok, env.session.token != nil { env.watchBridge.publishComplication() }
         return ok ? .newData : .failed
     }
 

@@ -31,6 +31,11 @@ targets:
       - path: LullWidgetShared
       # atomic, protected, backup-excluded file writes: one copy for the app, the widgets and the Watch
       - path: LullProtectedStorage
+      # the Watch face payload's pure codec and model (encode/decode, allowlist, differsInContent) and the rules that compute it, so the
+      # iPhone pushes the face the Watch would draw. The app never makes a ComplicationStore() (it has no Watch App Group).
+      - path: LullWatchShared
+      - path: LullWatch/Model/WatchNowState.swift
+      - path: LullWatch/Model/ComplicationPayloadBuilder.swift
     dependencies:
       - target: LullWidgets
         embed: true

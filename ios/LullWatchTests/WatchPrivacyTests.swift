@@ -21,18 +21,50 @@ final class WatchPrivacyTests: XCTestCase {
         XCTAssertTrue(Set(json.keys).isSubset(of: ComplicationSnapshot.allowedKeys))
     }
 
-    @MainActor func testStoreWritesOnlyANamelessComplication() throws {
+    /// LUL-31: the file carries each baby's id and name for the face editor's picker only; never a birth date, an event, a note, chat or a token.
+    @MainActor func testStoreWritesOnlyTheAllowlistedComplicationPayload() throws {
         let dir = Fixture.tempDir()
         var s = Fixture.snapshot(babies: [Fixture.baby(Fixture.baby1, "Arden")])
-        s.events[Fixture.baby1] = [Fixture.sleep(open: true)]
+        let open = Fixture.sleep(open: true)
+        s.events[Fixture.baby1] = [open]
         let store = Fixture.store(snapshot: s, dir: dir)
         store.publishComplication()
         let file = try XCTUnwrap(store.complication.fileURL)
-        let text = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertFalse(text.contains("Arden")); XCTAssertFalse(text.contains(Fixture.baby1)); XCTAssertFalse(text.contains("2026-05-12"))
+        let data = try Data(contentsOf: file)
+        XCTAssertTrue(ComplicationStore.hasOnlyAllowedKeys(data))
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8)).lowercased()
+        for banned in ["2026-05-12", "birthdate", open.id.lowercased(), "crib", "location", "events", "payload", "chat", "openrouter", "lull_dt_", "token", "sk-or-", "pronoun"] {
+            XCTAssertFalse(text.contains(banned), banned)
+        }
         let c = try XCTUnwrap(store.complication.load())
         XCTAssertEqual(c.phaseLabel, "Asleep"); XCTAssertEqual(c.phaseIcon, "moon.zzz.fill"); XCTAssertNotNil(c.targetDate)
         XCTAssertTrue(ProtectedFile.isExcludedFromBackup(file))
+    }
+
+    private func widgetSource() throws -> String {
+        try String(contentsOfFile: #filePath.replacingOccurrences(of: "LullWatchTests/WatchPrivacyTests.swift", with: "LullWatchWidgets/LullWatchWidgets.swift"), encoding: .utf8)
+    }
+
+    /// Structural name isolation: the entry a complication draws has no name to draw.
+    func testComplicationEntryHasNoBabyName() throws {
+        let src = try widgetSource()
+        let start = try XCTUnwrap(src.range(of: "struct LullComplicationEntry: TimelineEntry {"))
+        let body = String(src[start.upperBound...].prefix { $0 != "}" })
+        let fields = body.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("let ") || $0.hasPrefix("var ") }
+        XCTAssertEqual(fields, ["let date: Date", "let snapshot: ComplicationSnapshot?", "let resolvedBabyId: String?"])
+        XCTAssertFalse(src.contains("babyName"))
+    }
+
+    func testComplicationViewIsNameFreeForVoiceOverAndPrivateWhenRedacted() throws {
+        let src = try widgetSource()
+        XCTAssertTrue(src.contains(".accessibilityLabel(Text(ComplicationAccessibility.label(snapshot)))"))
+        XCTAssertEqual(src.components(separatedBy: ".privacySensitive()").count - 1, 2, "both timer texts (live and always-on)")
+        XCTAssertEqual(ComplicationAccessibility.label(nil), "Lull")
+        let face = ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Fixture.now, phaseLabel: "Asleep", updatedAt: Fixture.now)
+        XCTAssertEqual(ComplicationAccessibility.label(face), "Lull, Asleep")
+        let entry = ComplicationBabyEntry(id: Fixture.baby1, name: "Arden", snapshot: face)
+        XCTAssertFalse(ComplicationAccessibility.label(entry.snapshot).contains("Arden"))
+        XCTAssertFalse(Mirror(reflecting: entry.snapshot).children.contains { $0.label == "name" || $0.label == "id" })
     }
 
     func testPrivacyManifestsAreMinimal() throws {

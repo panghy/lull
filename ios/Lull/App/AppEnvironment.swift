@@ -213,7 +213,9 @@ final class AppEnvironment {
                                        hints: { [store] in
                                            PhoneWatchBridge.Hints(activeBabyId: store.currentBabyID, lastMl: store.prefs.lastMl, lastMilk: store.prefs.lastMilk,
                                                                   lastLocation: store.prefs.lastLocation)
-                                       })
+                                       },
+                                       // built from the cache only (a Free family's plan left out), never from a push's userInfo
+                                       complication: { [store, billing] in WatchComplicationBuilder.make(store: store, isFree: billing.isFree) })
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
         family.isPayer = { [billing] in billing.isPayer }
         family.payerName = { [billing] in billing.payerName }
@@ -241,6 +243,7 @@ final class AppEnvironment {
             self?.nudges.clear()
             self?.prepare.clear()
             self?.widgets.becameFree()   // no widget keeps a plan's prediction once the plan lapsed
+            self?.watchBridge.publishComplication()   // nor the Watch face
         }
         billing.onUnauthorized = { [store] in store.expireSession() }
         // LULL_STALE_PLAN=1: two pulls, a moment after the launch's, fail: the plan on screen is stale. The back-off waits 2 minutes, so it
@@ -273,6 +276,7 @@ final class AppEnvironment {
         prepare.severalBabies = { [store] in store.babies.count > 1 }
         store.onFeedsChanged = { [weak self] in
             self?.widgets.schedule()
+            self?.watchBridge.scheduleComplication()
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
             self?.reconcileCurrentBaby()   // the card follows a write made here at once
@@ -286,6 +290,7 @@ final class AppEnvironment {
         store.onBabyChanged = { [weak self] in
             self?.widgets.schedule()
             self?.watchBridge.publishHints()
+            self?.watchBridge.publishComplication()
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
@@ -296,12 +301,14 @@ final class AppEnvironment {
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
-        store.onBabyEdited = { [weak self] in self?.widgets.schedule() }
-        store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved() }
+        store.onBabyEdited = { [weak self] in self?.widgets.schedule(); self?.watchBridge.publishComplication() }
+        // the last baby gone: an explicit empty payload wipes the Watch face
+        store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved(); self?.watchBridge.publishComplication() }
         store.onSyncOK = { [weak self] in
             self?.widgets.schedule()
             n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby()
             self?.watchBridge.publishHints()
+            self?.watchBridge.publishComplication()
             Task { await self?.watchBridge.provisionIfNeeded() }
         }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
