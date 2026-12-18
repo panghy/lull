@@ -3,9 +3,14 @@ import XCTest
 @testable import LullWatch
 
 /// A token vault in memory.
-final class MemoryVault: WatchTokenVault, @unchecked Sendable {
+final class MemoryVault: WatchTokenVault, WatchKeyVault, @unchecked Sendable {
     private let lock = NSLock()
     private var value: String?
+    private var key: String?
+    /// While true the key reads as `.locked` (before first unlock) and writes fail.
+    var locked = false
+    func setKey(_ value: String?) -> Bool { lock.withLock { if locked { return false }; key = value; return true } }
+    func readKey() -> WatchKeyRead { lock.withLock { locked ? .locked : (key.map { .found($0) } ?? .notFound) } }
     func set(_ value: String?) -> Bool { lock.withLock { self.value = value }; return true }
     func read() -> String? { lock.withLock { value } }
 }

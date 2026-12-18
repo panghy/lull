@@ -143,6 +143,11 @@ export const device = pgTable(
     parentDeviceId: uuid("parent_device_id").references((): AnyPgColumn => device.id, {
       onDelete: "cascade",
     }),
+    /**
+     * For a Watch device: a random per-Watch UUID the Watch generated and keeps in its own
+     * Keychain, so one iPhone can pair several Watches. Null for legacy Watch clients.
+     */
+    watchKey: text("watch_key"),
     appBuild: text("app_build"),
     /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
     toolManifest: jsonb("tool_manifest").$type<string[]>().notNull().default([]),
@@ -155,6 +160,9 @@ export const device = pgTable(
     uniqueIndex("device_live_activity_start_token_key").on(t.liveActivityStartToken),
     index("device_member_idx").on(t.memberId),
     index("device_parent_idx").on(t.parentDeviceId),
+    uniqueIndex("device_parent_watch_key_uidx")
+      .on(t.parentDeviceId, t.watchKey)
+      .where(sql`${t.platform} = 'watch' AND ${t.watchKey} IS NOT NULL`),
   ],
 );
 

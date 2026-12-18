@@ -92,4 +92,72 @@ final class WatchAuthStoreTests: XCTestCase {
         XCTAssertFalse(mirror.children.contains { ($0.label ?? "").lowercased().contains("token") })
         XCTAssertNil(WatchHints(["token": "lull_dt_x", "signedIn": true]).activeBabyId)
     }
+
+    // MARK: Per-Watch key (LUL-43)
+
+    func testWatchKeyIsGeneratedLowercaseOnceAndPersists() throws {
+        let vault = MemoryVault()
+        let auth = WatchAuthStore(vault: vault)
+        let key = try XCTUnwrap(auth.watchKey)
+        XCTAssertEqual(key, key.lowercased())
+        XCTAssertNotNil(UUID(uuidString: key))
+        XCTAssertEqual(auth.watchKey, key)
+        XCTAssertEqual(WatchAuthStore(vault: vault).watchKey, key, "survives a relaunch")
+    }
+
+    func testALockedKeychainYieldsNoKeyAndNeverOverwrites() throws {
+        let vault = MemoryVault()
+        let key = try XCTUnwrap(WatchAuthStore(vault: vault).watchKey)
+        vault.locked = true   // before first unlock
+        let locked = WatchAuthStore(vault: vault)
+        XCTAssertNil(locked.watchKey, "no ephemeral key is invented")
+        vault.locked = false
+        XCTAssertEqual(locked.watchKey, key, "the stored key is intact after unlock")
+        // a never-created key while locked stays nil as well
+        let fresh = MemoryVault(); fresh.locked = true
+        XCTAssertNil(WatchAuthStore(vault: fresh).watchKey)
+        fresh.locked = false
+        XCTAssertNotNil(WatchAuthStore(vault: fresh).watchKey)
+    }
+
+    func testWipeRegeneratesAFreshKey() throws {
+        let vault = MemoryVault()
+        let auth = WatchAuthStore(vault: vault)
+        let old = try XCTUnwrap(auth.watchKey)
+        auth.wipe()
+        let fresh = try XCTUnwrap(auth.watchKey)
+        XCTAssertNotEqual(old, fresh)
+    }
+
+    @MainActor func testWipeEverythingRegeneratesTheKey() throws {
+        let store = Fixture.store()
+        let old = try XCTUnwrap(store.auth.watchKey)
+        store.wipeEverything()
+        XCTAssertNotEqual(try XCTUnwrap(store.auth.watchKey), old)
+    }
+
+    func testKeychainStatusClassification() {
+        XCTAssertEqual(WatchKeychainVault.classifyKeyRead(status: errSecItemNotFound, data: nil), .notFound)
+        XCTAssertEqual(WatchKeychainVault.classifyKeyRead(status: errSecInteractionNotAllowed, data: nil), .locked)
+        XCTAssertEqual(WatchKeychainVault.classifyKeyRead(status: errSecSuccess, data: Data("abc".utf8)), .found("abc"))
+        XCTAssertEqual(WatchKeychainVault.classifyKeyRead(status: errSecSuccess, data: nil), .locked)
+        XCTAssertEqual(WatchKeychainVault.keyAccount, "watch-key")
+    }
+
+    func testTheKeyItemIsLocalAndAfterFirstUnlock() throws {
+        let vault = WatchKeychainVault(service: "baby.lull.app.watchkitapp.test-\(UUID().uuidString)")
+        defer { vault.setKey(nil) }
+        guard vault.setKey("11111111-1111-4111-8111-111111111111") else { throw XCTSkip("Keychain not available in this test host") }
+        XCTAssertEqual(vault.readKey(), .found("11111111-1111-4111-8111-111111111111"))
+        var q = vault.keyQuery
+        q[kSecReturnAttributes as String] = true
+        var out: AnyObject?
+        XCTAssertEqual(SecItemCopyMatching(q as CFDictionary, &out), errSecSuccess)
+        let stored = try XCTUnwrap(out as? [String: Any])
+        XCTAssertEqual(stored[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+        XCTAssertEqual(stored[kSecAttrSynchronizable as String] as? Bool ?? false, false)
+        XCTAssertEqual(stored[kSecAttrAccount as String] as? String, "watch-key")
+        vault.setKey(nil)
+        XCTAssertEqual(vault.readKey(), .notFound)
+    }
 }

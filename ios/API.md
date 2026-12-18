@@ -121,6 +121,19 @@ push-token registration, when Home opens, and when the app becomes active, once 
 `log_event@1`, `edit_event@1`, `delete_event@1`, `get_events@1`, `get_daily_summaries@1`, `get_profile@1`,
 `get_age_reference@1`. The app retries a failed registration after each sync and when it becomes active.
 
+### Apple Watch tokens (`/device/watch`, iPhone only)
+
+Several Watches may be paired to one iPhone (LUL-43). Each Watch generates its own random `watchKey` (a UUID, kept in its own Keychain,
+never synced) and sends it to the iPhone in `requestAuth` / `authAck`; the iPhone passes only that Watch-originated key on, never a
+`WCSession.watchDirectoryURL` id.
+
+- `POST /device/watch { appBuild?, watchKey? }` -> `201 { token, device }`. With `watchKey` it replaces only that Watch's token; without it
+  (a legacy Watch) only key-less tokens. A sixth Watch evicts the least recently seen. `400` for a `watchKey` that is not a UUID, `429
+  rate_limited` after 10 an hour.
+- `DELETE /device/watch` -> `204`: ends all of this iPhone's Watch sessions. `DELETE /device/watch?watchKey=<uuid>` -> `204`: ends one;
+  a present-but-empty or malformed `watchKey` is `400` and revokes nothing (never a blanket delete). Another iPhone's key matches nothing.
+- A Watch token calling either gets `403 watch_scope_forbidden`. Signing the iPhone out ends every Watch (`ON DELETE CASCADE`).
+
 ## Proposed: not on the server yet
 
 The planner, chat, questions, settings and cost tasks will add these. The app already calls them. **A 404 is handled

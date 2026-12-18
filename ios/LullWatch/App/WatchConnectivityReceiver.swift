@@ -30,15 +30,29 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
     /// Wired at launch (a background wake included), not only when the UI appears. `activate: false` in tests.
     func attach(_ store: WatchStore, activate: Bool = true) {
         self.store = store
-        store.requestAuth = { [weak self] in self?.send(["type": "requestAuth"]) }
-        store.acknowledgeAuth = { [weak self] in self?.send(["type": "authAck"]) }
+        // Both carry this Watch's `watchKey` when readable. With the Keychain locked (before first unlock) there is none: a `requestAuth` is
+        // then deferred (the next activation or foreground asks again) rather than sent as a key-less, legacy-looking mint.
+        store.requestAuth = { [weak self, weak store] in
+            guard let store else { return }
+            guard let key = store.auth.watchKey else { return }
+            self?.send(["type": "requestAuth", "watchKey": key])
+        }
+        store.acknowledgeAuth = { [weak self, weak store] in
+            var message: [String: Any] = ["type": "authAck"]
+            if let key = store?.auth.watchKey { message["watchKey"] = key }
+            self?.send(message)
+        }
         guard activate, !started, WCSession.isSupported() else { return }
         started = true
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
 
+    /// Tests read what the Watch would send instead of using the session.
+    var outbound: (([String: Any]) -> Void)?
+
     private func send(_ message: [String: Any]) {
+        if let outbound { outbound(message); return }
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
@@ -57,6 +71,11 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
         switch message["type"] as? String {
         case "watchAuth":
             guard let token = message["token"] as? String, token.hasPrefix("lull_dt_") else { return }
+            // minted for one Watch's key: only that Watch may take it (an in-flight transfer for Watch A must not land on Watch B, nor
+            // be written while this Watch's Keychain is locked). No key in the payload: a legacy iPhone build, accepted as before.
+            if let raw = message["watchKey"] {
+                guard let sent = raw as? String, let mine = store.auth.watchKey, sent.lowercased() == mine.lowercased() else { return }
+            }
             store.applyAuth(token: token, hints: WatchHints(message))
         case "complication":
             receiveComplication(message["payload"])

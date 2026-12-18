@@ -8,6 +8,7 @@ import XCTest
     var isReachable = true
     var isActivated = true
     var isComplicationEnabled = true
+    var watchDirectoryId: String?
     var remainingComplicationUserInfoTransfers = 50
     private(set) var activated = false
     private(set) var messages: [[String: Any]] = []
@@ -191,10 +192,8 @@ import XCTest
         XCTAssertTrue(b.watchProvisionedAck)
 
         await b.watchStateChanged(isPaired: false, isWatchAppInstalled: true)
-        XCTAssertEqual(api.watchRevokes, 1)
+        XCTAssertEqual(api.watchRevokes, 0, "never a blanket revoke: the person's other Watches stay")
         XCTAssertFalse(b.watchProvisionedAck)
-        await b.watchStateChanged(isPaired: false, isWatchAppInstalled: true)
-        XCTAssertEqual(api.watchRevokes, 1, "nothing left to revoke")
 
         await b.watchStateChanged(isPaired: true, isWatchAppInstalled: true)
         await b.provisionIfNeeded()
@@ -205,7 +204,7 @@ import XCTest
         let b = bridge()
         await b.provisionIfNeeded()   // attempted, not yet acknowledged
         await b.watchStateChanged(isPaired: true, isWatchAppInstalled: false)
-        XCTAssertEqual(api.watchRevokes, 1)
+        XCTAssertEqual(api.watchRevokes, 0, "a Watch whose own key is unknown is never revoked by a blanket DELETE")
         await b.watchStateChanged(isPaired: true, isWatchAppInstalled: true)
         await b.provisionIfNeeded()
         XCTAssertEqual(api.watchMints, 2)
@@ -218,11 +217,11 @@ import XCTest
 
     func testTransportStateChangesReachTheBridge() async throws {
         let b = bridge(); b.start()
-        await b.provisionIfNeeded()
+        await b.handle(["type": "requestAuth", "watchKey": keyA])
         transport.isWatchAppInstalled = false
         transport.onStateChange?()
         try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(api.watchRevokes, 1)
+        XCTAssertEqual(api.watchRevokeKeys, [keyA])
     }
 
     // MARK: HTTP
@@ -232,7 +231,7 @@ import XCTest
         HTTPStub.respond = { _, _ in (201, #"{"token":"lull_dt_abc","device":{"id":"d","platform":"watch"}}"#) }
         let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [HTTPStub.self]
         let c = HTTPAPIClient(session: URLSession(configuration: cfg), tokenProvider: { "lull_dt_phone" }, appBuild: "1.1 (7)")
-        let token = try await c.mintWatchToken(appBuild: "1.1 (7)")
+        let token = try await c.mintWatchToken(appBuild: "1.1 (7)", watchKey: nil)
         XCTAssertEqual(token, "lull_dt_abc")
         let r = try XCTUnwrap(HTTPStub.requests.first)
         XCTAssertEqual(r.request.httpMethod, "POST"); XCTAssertEqual(r.request.url?.path, "/api/device/watch")
@@ -240,8 +239,173 @@ import XCTest
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: r.body) as? [String: Any])
         XCTAssertEqual(body["appBuild"] as? String, "1.1 (7)")
 
-        try await c.revokeWatchToken()
+        try await c.revokeWatchToken(watchKey: nil)
         XCTAssertEqual(HTTPStub.requests.last?.request.httpMethod, "DELETE")
         XCTAssertEqual(HTTPStub.requests.last?.request.url?.path, "/api/device/watch")
+        XCTAssertNil(HTTPStub.requests.last?.request.url?.query)
+        XCTAssertNil(body["watchKey"], "a legacy mint sends no watchKey")
+    }
+
+    func testHTTPMintAndRevokeCarryTheWatchKey() async throws {
+        HTTPStub.requests = []
+        HTTPStub.respond = { _, _ in (201, #"{"token":"lull_dt_abc","device":{"id":"d","platform":"watch"}}"#) }
+        let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [HTTPStub.self]
+        let c = HTTPAPIClient(session: URLSession(configuration: cfg), tokenProvider: { "lull_dt_phone" }, appBuild: "1.1 (7)")
+        _ = try await c.mintWatchToken(appBuild: "1.1 (7)", watchKey: keyA)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(HTTPStub.requests.first).body) as? [String: Any])
+        XCTAssertEqual(body["watchKey"] as? String, keyA)
+        HTTPStub.respond = { _, _ in (204, "") }
+        try await c.revokeWatchToken(watchKey: keyA)
+        XCTAssertEqual(HTTPStub.requests.last?.request.httpMethod, "DELETE")
+        XCTAssertEqual(HTTPStub.requests.last?.request.url?.query, "watchKey=\(keyA)")
+    }
+
+    // MARK: Several Watches (LUL-43)
+
+    func samplePayload() -> ComplicationPayload {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = "9b1d2c3e-0000-4000-8000-0000000000a1"
+        let face = ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: now, phaseLabel: "Nap soon", updatedAt: now, tint: .asleep, trackStart: now, trackEnd: now.addingTimeInterval(1800))
+        return ComplicationPayload(activeBabyId: id, updatedAt: now, babies: [ComplicationBabyEntry(id: id, name: "Theo", snapshot: face)])
+    }
+
+    let keyA = "11111111-1111-4111-8111-111111111111"
+    let keyB = "22222222-2222-4222-8222-222222222222"
+
+    func testSwitchingWatchesClearsThePushedPayloadAndRePushesAndProvisionsTheNewWatch() async throws {
+        transport.watchDirectoryId = "dirA"
+        let payload = samplePayload()
+        let b = PhoneWatchBridge(transport: transport, api: api, defaults: defaults, appBuild: "1.1 (7)", isSignedIn: { [unowned self] in signedIn },
+                                 hints: { PhoneWatchBridge.Hints(activeBabyId: nil, lastMl: 130, lastMilk: "formula", lastLocation: "crib") },
+                                 complication: { payload })
+        b.start()
+        b.publishComplication()
+        XCTAssertNotNil(b.lastPushedPayload)
+        await b.handle(["type": "requestAuth", "watchKey": keyA]); await b.handle(["type": "authAck", "watchKey": keyA])
+        let contextsBefore = transport.contexts.count
+        let mintsBefore = api.watchMints
+
+        transport.watchDirectoryId = "dirB"
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: true)
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(b.activeWatchDirectoryId, "dirB")
+        XCTAssertGreaterThan(transport.contexts.count, contextsBefore, "the new Watch gets the context again")
+        XCTAssertNotNil(b.lastPushedPayload, "the payload is pushed again for the new Watch, not skipped as unchanged")
+        XCTAssertEqual(api.watchMints, mintsBefore + 1, "Watch B is provisioned although Watch A is acked")
+        XCTAssertEqual(api.watchMintKeys.last!, nil, "B has not spoken yet: a key-less mint, never the directory id")
+    }
+
+    func testTheDirectoryIdIsNeverUsedAsTheWatchKey() async throws {
+        transport.watchDirectoryId = "dirA"
+        let b = bridge(); b.start()
+        await b.provisionIfNeeded()
+        await b.handle(["type": "requestAuth"])   // a legacy Watch
+        await b.handle(["type": "authAck"])
+        XCTAssertEqual(api.watchMintKeys.count, 2)
+        XCTAssertTrue(api.watchMintKeys.allSatisfy { $0 == nil })
+        XCTAssertTrue(b.watchKeyByDirectory.isEmpty, "no key is bound to a key-less Watch")
+        for m in transport.everythingSent { XCTAssertNil(m["watchKey"], "a legacy Watch gets no watchKey echoed") }
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: false)
+        XCTAssertTrue(api.watchRevokeKeys.isEmpty)
+    }
+
+    func testRequestAuthWithAWatchKeyMintsForItAndEchoesIt() async {
+        transport.watchDirectoryId = "dirA"
+        let b = bridge()
+        await b.handle(["type": "requestAuth", "watchKey": keyA.uppercased()])
+        XCTAssertEqual(api.watchMintKeys, [keyA])
+        XCTAssertEqual(transport.messages.first?["watchKey"] as? String, keyA)
+        XCTAssertEqual(b.watchKeyByDirectory["dirA"], keyA)
+        // a later proactive mint for that Watch reuses its own key
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMintKeys, [keyA, keyA])
+    }
+
+    func testAMalformedWatchKeyIsIgnored() async {
+        let b = bridge()
+        await b.handle(["type": "requestAuth", "watchKey": "dirA"])
+        await b.handle(["type": "authAck", "watchKey": 7])
+        XCTAssertEqual(api.watchMints, 0)
+        XCTAssertTrue(b.ackedWatchIds.isEmpty)
+    }
+
+    func testEachWatchHasItsOwnAck() async {
+        transport.watchDirectoryId = "dirA"
+        let b = bridge(); b.start()
+        await b.handle(["type": "requestAuth", "watchKey": keyA]); await b.handle(["type": "authAck", "watchKey": keyA])
+        XCTAssertTrue(b.watchProvisionedAck)
+        transport.watchDirectoryId = "dirB"
+        XCTAssertFalse(b.watchProvisionedAck, "A's ack does not cover B")
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 2)
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 2, "B is attempted once")
+        transport.watchDirectoryId = "dirA"
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 2, "A stays acked")
+    }
+
+    func testAPairedWatchWithoutLullIsRevokedByItsOwnKeyOnly() async {
+        transport.watchDirectoryId = "dirA"
+        let b = bridge(); b.start()
+        await b.handle(["type": "requestAuth", "watchKey": keyA]); await b.handle(["type": "authAck", "watchKey": keyA])
+        transport.watchDirectoryId = "dirB"
+        await b.handle(["type": "requestAuth", "watchKey": keyB]); await b.handle(["type": "authAck", "watchKey": keyB])
+        // Watch B loses its Lull app: only B's key goes, A stays acked and mapped
+        transport.isWatchAppInstalled = false
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: false)
+        XCTAssertEqual(api.watchRevokeKeys, [keyB])
+        XCTAssertEqual(b.watchKeyByDirectory, ["dirA": keyA])
+        XCTAssertTrue(b.ackedWatchIds.contains("dirA"))
+        XCTAssertFalse(b.ackedWatchIds.contains("dirB"))
+    }
+
+    func testSwitchingToAWatchWithoutLullNeverBlanketRevokes() async throws {
+        transport.watchDirectoryId = "dirA"
+        let b = bridge(); b.start()
+        await b.handle(["type": "requestAuth", "watchKey": keyA]); await b.handle(["type": "authAck", "watchKey": keyA])
+        transport.watchDirectoryId = "dirB"; transport.isWatchAppInstalled = false
+        await b.watchStateChanged(isPaired: true, isWatchAppInstalled: false)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(api.watchRevokeKeys.isEmpty, "B was never provisioned and has no known key: nothing is revoked, least of all A")
+        XCTAssertTrue(b.ackedWatchIds.contains("dirA"))
+    }
+
+    func testSignedOutClearsEveryPerWatchField() async throws {
+        transport.watchDirectoryId = "dirA"
+        defaults.set(true, forKey: PhoneWatchBridge.ackKey)
+        let payload = samplePayload()
+        let b = PhoneWatchBridge(transport: transport, api: api, defaults: defaults, appBuild: "1.1 (7)", isSignedIn: { [unowned self] in signedIn },
+                                 hints: { PhoneWatchBridge.Hints(activeBabyId: nil, lastMl: 130, lastMilk: "formula", lastLocation: "crib") },
+                                 complication: { payload })
+        b.start()
+        b.publishComplication()
+        await b.handle(["type": "requestAuth", "watchKey": keyA]); await b.handle(["type": "authAck", "watchKey": keyA])
+        await b.provisionIfNeeded()
+        XCTAssertFalse(b.ackedWatchIds.isEmpty); XCTAssertFalse(b.watchKeyByDirectory.isEmpty)
+        XCTAssertNotNil(b.lastPushedPayload); XCTAssertNotNil(b.activeWatchDirectoryId)
+
+        b.signedOut()
+        XCTAssertTrue(b.ackedWatchIds.isEmpty)
+        XCTAssertTrue(b.watchKeyByDirectory.isEmpty)
+        XCTAssertFalse(defaults.bool(forKey: PhoneWatchBridge.ackKey))
+        XCTAssertNil(b.lastPushedPayload)
+        XCTAssertNil(b.activeWatchDirectoryId)
+        XCTAssertEqual(transport.messages.last?["type"] as? String, "signOut")
+        // proactive attempts are cleared too: the next sign-in provisions again
+        signedIn = true
+        let mints = api.watchMints
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, mints + 1)
+    }
+
+    func testAPreLul43AckIsAdoptedByTheFirstWatchSeen() async {
+        defaults.set(true, forKey: PhoneWatchBridge.ackKey)
+        transport.watchDirectoryId = "dirA"
+        let b = bridge(); b.start()
+        await b.provisionIfNeeded()
+        XCTAssertEqual(api.watchMints, 0)
+        XCTAssertTrue(b.ackedWatchIds.contains("dirA"))
     }
 }
