@@ -3,8 +3,8 @@ import WatchConnectivity
 import WatchKit
 import WidgetKit
 
-/// The one store and receiver of the process, wired as soon as it starts: a background wake (the iPhone's complication push, an app
-/// refresh) reaches the store and reloads the face without the UI ever showing.
+/// The one store and receiver of the process, wired at `applicationDidFinishLaunching` (and on background wakes): a background wake
+/// (the iPhone's complication push, an app refresh) reaches the store and reloads the face without the UI ever showing.
 @MainActor
 final class WatchRuntime {
     static let shared = WatchRuntime()
@@ -30,7 +30,7 @@ final class WatchRuntime {
         #endif
     }
 
-    /// Idempotent: the app's init and the application delegate both call it.
+    /// Idempotent: called by the application delegate and the background-task handlers (never `LullWatchApp.init()`).
     func wire() {
         guard !wired else { return }
         wired = true
@@ -66,7 +66,9 @@ final class WatchRuntime {
     }
 }
 
-/// A launch in the background never builds the scene: the delegate wires the runtime there too.
+/// The runtime is wired here, never in `LullWatchApp.init()`: `scheduleBackgroundRefresh` aborts the process when WatchKit has no
+/// `WKApplicationDelegate` yet (it has none while `App.init()` runs). A launch in the background never builds the scene, so this
+/// callback is also what wires it there.
 final class LullWatchAppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
         MainActor.assumeIsolated { WatchRuntime.shared.wire() }
@@ -78,8 +80,6 @@ struct LullWatchApp: App {
     @WKApplicationDelegateAdaptor(LullWatchAppDelegate.self) private var delegate
     @State private var store = WatchRuntime.shared.store
     @Environment(\.scenePhase) private var scenePhase
-
-    init() { WatchRuntime.shared.wire() }
 
     var body: some Scene {
         WindowGroup {
