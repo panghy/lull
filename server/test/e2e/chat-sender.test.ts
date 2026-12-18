@@ -10,7 +10,7 @@ import { utc } from "../planner-helpers";
 describe("chat sender (memberId on parent rows)", () => {
   const ctx = setupApi();
 
-  it("carries memberId on parent rows only, in POST (JSON) and GET, and omits it when null", async () => {
+  it("carries memberId on parent rows only in GET /api/chat (never on POST turn rows or other kinds) and omits it when null", async () => {
     const first = await ctx.signInReady({ sub: "chat-sender-1" });
     ctx.setNow(utc("15:30"));
     const [second] = await ctx.db
