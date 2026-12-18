@@ -251,6 +251,48 @@ final class DuoLayoutUITests: XCTestCase {
         }
     }
 
+    /// LUL-19: History's list cards and the selected entry's editor do not touch across the hairline (rail stand-in and the vertical-bar Duo).
+    @MainActor func testLandscapeHistorySplitHasClearGutterBetweenColumns() throws { try assertHistoryGutter(extra: [:]) }
+    @MainActor func testLandscapeHistorySplitHasClearGutterWithTheVerticalBar() throws {
+        try assertHistoryGutter(extra: ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"])
+    }
+    @MainActor func openHistoryWithEntry(_ app: XCUIApplication, bar: Bool) throws -> XCUIElement {
+        XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 20))
+        let tabs = app.buttons.matching(NSPredicate(format: "(label == 'History' OR label == 'Log') AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        (bar ? try XCTUnwrap(tabs.first) : app.buttons["tab.history"]).tap()
+        XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        let row = rows.firstMatch
+        row.tap()
+        XCTAssertTrue(el(app, "saveEvent").waitForExistence(timeout: 8), "the selected entry's editor beside the list")
+        sleep(1)
+        return row
+    }
+    @MainActor func assertHistoryGutter(extra: [String: String]) throws {
+        let app = try launch("951x669", landscape: true, extra: extra)
+        let row = try openHistoryWithEntry(app, bar: !extra.isEmpty)
+        let form = el(app, "eventForm")
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        let card = form.cells.firstMatch
+        XCTAssertTrue(card.exists, "the editor's first form card")
+        print("DUO history gutter \(extra): row \(row.frame) editor card \(card.frame)")
+        XCTAssertGreaterThanOrEqual(card.frame.minX - row.frame.maxX, 20, "a clear gutter card to card across the divider")
+    }
+    /// Screenshots of the History split for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
+    @MainActor func testHistorySplitShots() throws {
+        let dir = ProcessInfo.processInfo.environment["LULL_SHOT_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        try XCTSkipIf(dir == nil, "LULL_SHOT_DIR not set")
+        let cases: [(String, String, [String: String])] = [("duo-rail-951x669", "951x669", [:]),
+            ("duo-bar-951x669", "951x669", ["LULL_SAFE_TRAILING": "100", "LULL_VERTICAL_BAR_EDGE": "2"]), ("ipad11-1194x834", "1194x834", [:])]
+        for (name, window, extra) in cases {
+            let app = try launch(window, landscape: true, extra: extra)
+            _ = try openHistoryWithEntry(app, bar: !extra.isEmpty); sleep(1)
+            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir!)/history-\(name).png"))
+            app.terminate()
+        }
+    }
+
     /// Home and Stats beside the rail: the baby's chip is at exactly the same place on both, in landscape and in portrait.
     /// The chip on screen (a tab kept alive behind the one shown has its own, not hittable).
     @MainActor func shownChip(_ app: XCUIApplication) -> XCUIElement? {

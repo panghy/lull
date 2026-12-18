@@ -328,6 +328,9 @@ enum RingPopover {
 
 /// The Log on the iPad in wide landscape: the list and the entry's detail side by side.
 enum LogDetail {
+    /// LUL-19: the clear space each side of the split's 1 pt hairline (as `SettingsPart.splitDividerGutter`, LUL-17). On the iPhone Duo the system keeps
+    /// no margin there, so the list's cards and the editor's touched; 12 + 1 + 12 = 25 pt is the floor between the two columns' cards.
+    static let splitDividerGutter: CGFloat = 12
     enum Kind: Equatable { case editor, decision }
     static func kind(for e: EventDTO) -> Kind { e.type == EventKind.decision ? .decision : .editor }
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }

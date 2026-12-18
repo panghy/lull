@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension View {
+    /// LUL-19: in History's split the detail's stack paints its own opaque black; the backdrop goes on its root and as the navigation container's
+    /// background (as `SettingsView.titled`), so it runs seamlessly up to the hairline. A modal sheet (`inline` false) keeps the system's look.
+    @ViewBuilder func inlineDetailBackdrop(_ inline: Bool) -> some View {
+        if inline { background(Backdrop()).containerBackground(for: .navigation) { Backdrop() } } else { self }
+    }
+}
+
 struct EventEditor: View {
     @Bindable var store: AppStore
     let eventID: String
@@ -21,6 +29,7 @@ struct EventEditor: View {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
                       loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true })
+                .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
@@ -85,9 +94,9 @@ struct LogListView: View {
     var body: some View {
         if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
+                listPane.padding(.trailing, LogDetail.splitDividerGutter).frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
                 Rectangle().fill(Theme.line).frame(width: 1)
-                detailPane.frame(maxWidth: .infinity).background(Backdrop())
+                detailPane.padding(.leading, LogDetail.splitDividerGutter).frame(maxWidth: .infinity).background(Backdrop())
             }
             // A NavigationStack whose edge touches the rail's safe-area inset spreads under the rail and lays out its rows, chip and
             // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
@@ -154,6 +163,7 @@ struct LogListView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
@@ -215,11 +225,13 @@ struct DecisionDetailView: View {
                     .accessibilityElement(children: .combine).listRowBackground(Theme.card)
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .safeAreaBar(edge: .bottom) {
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
             }
+            .inlineDetailBackdrop(onClose != nil)
             .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() }.accessibilityIdentifier("closeDecision") } }
             .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
