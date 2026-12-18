@@ -196,7 +196,7 @@ struct WatchHero: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 3) {
                         Image(systemName: state.symbol).font(.system(size: 12, weight: .semibold))
-                        Text(state.phaseLabel).font(LullActivityFont.ui(compact ? 13 : 15, .semibold)).lineLimit(1).minimumScaleFactor(0.5)
+                        Text(state.phaseLabel).font(LullActivityFont.ui(compact ? 13 : 14, .semibold)).lineLimit(1).minimumScaleFactor(0.5)
                     }
                     .foregroundStyle(state.tint.color)
                     if let sub = state.subline {
@@ -209,7 +209,7 @@ struct WatchHero: View {
                         .font(.system(size: Self.clockSize(compact: compact), weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
-                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .lineLimit(1).minimumScaleFactor(0.68)
                         // a reserved column (room for "1:00:00"): the phase label beside it is laid out against a constant width, so it
                         // never regrows or shifts on a tick, or when 59:59 becomes 1:00:00
                         .frame(width: Self.clockWidth(compact: compact), height: Self.clockHeight(compact: compact), alignment: .trailing)

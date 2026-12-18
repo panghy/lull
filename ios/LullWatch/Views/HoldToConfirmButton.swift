@@ -66,7 +66,7 @@ struct HoldToConfirmButton: View {
             .contentShape(Capsule())
             // the system owns the press: it ends it (pressing == false) for a lift, a drag past 24 pt, a vertical-page swipe, a sheet, anything
             .onLongPressGesture(minimumDuration: HoldToConfirmState.holdDuration, maximumDistance: 24, perform: complete,
-                                onPressingChanged: { pressing in pressing ? press() : release() })
+                                onPressingChanged: { pressing in pressing ? press() : pressingEnded() })
         }
     }
 
@@ -78,22 +78,23 @@ struct HoldToConfirmButton: View {
     }
 
     private func press() {
-        guard machine.pressDown(at: .now, dimmed: dimmed) == .started else { return }
+        guard machine.press(at: .now, dimmed: dimmed) == .started else { return }
         hintClear?.cancel()
         WKInterfaceDevice.current().play(.start)
     }
 
-    /// The 2 seconds elapsed with the finger still down: fires once (the following `pressing == false` then finds no hold).
+    /// SwiftUI's 2-second recognizer succeeded with the finger still down (it may report the press ending first): fires once.
     private func complete() {
-        guard machine.tick(at: machine.completesAt ?? .now) == .completed else { return }
+        guard !dimmed, machine.gesturePerformed() == .completed else { return }
+        hintClear?.cancel()
         WKInterfaceDevice.current().play(.success)
         onConfirm()
     }
 
-    /// The press ended for any reason before 2 seconds: reset, fire nothing, flash "Hold 2s".
-    private func release() {
-        guard machine.isHolding else { return }
-        _ = machine.release(at: .now)
+    /// The press ended for any reason: reset; an early end flashes "Hold 2s".
+    private func pressingEnded() {
+        machine.pressingEnded(at: .now)
+        guard machine.showsHint(at: .now) else { return }
         hintClear?.cancel()
         hintClear = Task { @MainActor in
             try? await Task.sleep(for: .seconds(HoldToConfirmState.hintDuration))
@@ -104,7 +105,7 @@ struct HoldToConfirmButton: View {
 
     /// The pill goes away, the app leaves the foreground or the wrist drops: whatever is in flight is cancelled, silently.
     private func cancelHold() {
-        machine.setDimmed(true)
+        machine.cancel()
         hintClear?.cancel()
     }
 }

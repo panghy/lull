@@ -155,70 +155,66 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         XCTAssertEqual(asleep(rows: [wakeRow(should: -2, must: 20), dreamRow(-5)]).phaseLabel, "Time to wake")
     }
 
-    // MARK: hold to confirm
+    // MARK: hold to confirm (callback-order independent)
 
-    func testHoldPressStartsAndProgressAdvances() {
+    func testPressStartsAndProgressAdvances() {
         var h = HoldToConfirmState()
         XCTAssertEqual(h.progress(at: now), 0)
-        XCTAssertEqual(h.pressDown(at: now, dimmed: false), .started); XCTAssertTrue(h.isHolding)
-        XCTAssertEqual(h.progress(at: at(0)), 0)
+        XCTAssertEqual(h.press(at: now, dimmed: false), .started); XCTAssertTrue(h.isHolding)
         XCTAssertEqual(h.progress(at: now.addingTimeInterval(1)), 0.5, accuracy: 0.0001)
         XCTAssertEqual(h.progress(at: now.addingTimeInterval(5)), 1)
-        XCTAssertEqual(h.pressDown(at: now.addingTimeInterval(0.1), dimmed: false), .none, "already holding")
-    }
-
-    func testHoldCompletesOnceAfterTwoSeconds() {
-        var h = HoldToConfirmState()
-        _ = h.pressDown(at: now, dimmed: false)
-        XCTAssertEqual(h.tick(at: now.addingTimeInterval(1.99)), .none)
-        XCTAssertEqual(h.tick(at: now.addingTimeInterval(2.0)), .completed)
-        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.progress(at: now.addingTimeInterval(2)), 0)
-        XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none, "fires once")
-        XCTAssertEqual(h.release(at: now.addingTimeInterval(3)), .none)
-    }
-
-    func testReleaseAfterTheFullDurationStillCompletesOnce() {
-        var h = HoldToConfirmState()
-        _ = h.pressDown(at: now, dimmed: false)
-        XCTAssertEqual(h.release(at: now.addingTimeInterval(2.05)), .completed)
-        XCTAssertNil(h.hintUntil)
-    }
-
-    func testEarlyReleaseCancelsResetsAndShowsTheHintForTwelveTenths() {
-        var h = HoldToConfirmState()
-        _ = h.pressDown(at: now, dimmed: false)
-        let lift = now.addingTimeInterval(0.4)
-        XCTAssertEqual(h.release(at: lift), .none)
-        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.progress(at: lift), 0); XCTAssertEqual(HoldToConfirmState.hintText, "Hold 2s")
-        XCTAssertTrue(h.showsHint(at: lift.addingTimeInterval(1.19)))
-        XCTAssertFalse(h.showsHint(at: lift.addingTimeInterval(1.2)))
-        h.expireHint(at: lift.addingTimeInterval(1.3)); XCTAssertNil(h.hintUntil)
-        XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none, "no action after a cancel")
-    }
-
-    func testNextPressClearsTheHint() {
-        var h = HoldToConfirmState()
-        _ = h.pressDown(at: now, dimmed: false); _ = h.release(at: now.addingTimeInterval(0.2))
-        XCTAssertTrue(h.showsHint(at: now.addingTimeInterval(0.5)))
-        XCTAssertEqual(h.pressDown(at: now.addingTimeInterval(0.5), dimmed: false), .started)
-        XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(0.5)))
-    }
-
-    func testDragOffCancelsWithoutFiringOrHint() {
-        var h = HoldToConfirmState()
-        _ = h.pressDown(at: now, dimmed: false)
-        h.dragOff()
-        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.tick(at: now.addingTimeInterval(5)), .none)
-        XCTAssertEqual(h.release(at: now.addingTimeInterval(5)), .none); XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(5)))
-    }
-
-    func testDimmedIgnoresPressAndCancelsAHoldInFlight() {
-        var h = HoldToConfirmState()
-        XCTAssertEqual(h.pressDown(at: now, dimmed: true), .none); XCTAssertFalse(h.isHolding)
-        _ = h.pressDown(at: now, dimmed: false)
-        h.setDimmed(true)
-        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.tick(at: now.addingTimeInterval(3)), .none)
+        XCTAssertEqual(h.press(at: now.addingTimeInterval(0.1), dimmed: false), .none, "already holding")
         XCTAssertEqual(HoldToConfirmState.holdDuration, 2.0)
+    }
+
+    func testOrder1PressingEndedJustBeforePerformFiresOnceAndClearsTheHint() {
+        var h = HoldToConfirmState()
+        _ = h.press(at: now, dimmed: false)
+        h.pressingEnded(at: now.addingTimeInterval(1.99))
+        XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(1.99)), "no flicker of the cue")
+        XCTAssertEqual(h.gesturePerformed(), .completed)
+        XCTAssertEqual(h.gesturePerformed(), .none, "exactly once"); XCTAssertNil(h.hintUntil); XCTAssertFalse(h.isHolding)
+    }
+
+    func testOrder2PerformThenPressingEndedFiresOnce() {
+        var h = HoldToConfirmState()
+        _ = h.press(at: now, dimmed: false)
+        XCTAssertEqual(h.gesturePerformed(), .completed)
+        h.pressingEnded(at: now.addingTimeInterval(2.01))
+        XCTAssertEqual(h.gesturePerformed(), .none); XCTAssertNil(h.hintUntil); XCTAssertEqual(h.progress(at: now.addingTimeInterval(2.01)), 0)
+    }
+
+    func testOrder3CancelThenStrayPerformDoesNotFire() {
+        var h = HoldToConfirmState()
+        _ = h.press(at: now, dimmed: false)
+        h.cancel()
+        XCTAssertEqual(h.gesturePerformed(), .none); XCTAssertFalse(h.isHolding); XCTAssertFalse(h.isArmed)
+    }
+
+    func testOrder4EarlyEndDoesNotFireAndShowsTheHintForTwelveTenths() {
+        var h = HoldToConfirmState()
+        _ = h.press(at: now, dimmed: false)
+        let lift = now.addingTimeInterval(0.4)
+        h.pressingEnded(at: lift)
+        XCTAssertFalse(h.isHolding); XCTAssertEqual(h.progress(at: lift), 0); XCTAssertEqual(HoldToConfirmState.hintText, "Hold 2s")
+        XCTAssertTrue(h.showsHint(at: lift.addingTimeInterval(1.19))); XCTAssertFalse(h.showsHint(at: lift.addingTimeInterval(1.2)))
+        XCTAssertEqual(h.gesturePerformed(), .none, "a perform that was never earned")
+        h.expireHint(at: lift.addingTimeInterval(1.3)); XCTAssertNil(h.hintUntil)
+    }
+
+    func testNextPressClearsTheHintAndRearms() {
+        var h = HoldToConfirmState()
+        _ = h.press(at: now, dimmed: false); h.pressingEnded(at: now.addingTimeInterval(0.2))
+        XCTAssertTrue(h.showsHint(at: now.addingTimeInterval(0.5)))
+        XCTAssertEqual(h.press(at: now.addingTimeInterval(0.5), dimmed: false), .started)
+        XCTAssertFalse(h.showsHint(at: now.addingTimeInterval(0.5)))
+        XCTAssertEqual(h.gesturePerformed(), .completed, "the second press confirms once")
+    }
+
+    func testDimmedIgnoresPressAndNeverConfirms() {
+        var h = HoldToConfirmState()
+        XCTAssertEqual(h.press(at: now, dimmed: true), .none); XCTAssertFalse(h.isHolding)
+        XCTAssertEqual(h.gesturePerformed(), .none)
     }
 
     // MARK: layout

@@ -20,6 +20,13 @@ nonisolated struct HoldToConfirmState: Equatable, Sendable {
 
     private(set) var pressedAt: Date?
     private(set) var hintUntil: Date?
+    /// A press is live, or ended just short of the end and may still be answered by `gesturePerformed`; cleared by a cancel, a confirm or an early end.
+    private(set) var isArmed = false
+
+    /// How close to the full duration an end still counts as the finished hold (no cue; `perform` follows or has just run).
+    private static let endSlack: TimeInterval = 0.15
+    /// How close an end may be for `gesturePerformed` to still be honoured (SwiftUI may report the end first).
+    private static let performSlack: TimeInterval = 0.25
 
     var isHolding: Bool { pressedAt != nil }
 
@@ -31,40 +38,39 @@ nonisolated struct HoldToConfirmState: Equatable, Sendable {
 
     func showsHint(at now: Date) -> Bool { hintUntil.map { now < $0 } ?? false }
 
-    /// The moment the hold completes, for scheduling the single completion tick.
-    var completesAt: Date? { pressedAt?.addingTimeInterval(Self.holdDuration) }
-
     /// A finger lands. Ignored while dimmed (Always-On) or when a hold is already running.
-    mutating func pressDown(at now: Date, dimmed: Bool) -> Outcome {
+    mutating func press(at now: Date, dimmed: Bool) -> Outcome {
         guard !dimmed, pressedAt == nil else { return .none }
         pressedAt = now
         hintUntil = nil
+        isArmed = true
         return .started
     }
 
-    /// Time passes. Completes the hold once, when the full duration has elapsed.
-    mutating func tick(at now: Date) -> Outcome {
-        guard let pressedAt, now.timeIntervalSince(pressedAt) >= Self.holdDuration else { return .none }
+    /// The press ended (SwiftUI's `onPressingChanged(false)`), for any reason: a lift, a drag off, the system. Callback-order independent: SwiftUI
+    /// may call this just before `gesturePerformed` when the 2 seconds are up. Resets the progress; an early end shows "Hold 2s", a near-full one
+    /// does not (and stays armed for the `perform` that follows).
+    mutating func pressingEnded(at now: Date) {
+        guard let pressedAt else { return }
+        let elapsed = now.timeIntervalSince(pressedAt)
         self.pressedAt = nil
+        if elapsed < Self.holdDuration - Self.endSlack { hintUntil = now.addingTimeInterval(Self.hintDuration) }
+        if elapsed < Self.holdDuration - Self.performSlack { isArmed = false }
+    }
+
+    /// SwiftUI's own 2-second recognizer succeeded (`perform`): confirms exactly once per press, unless cancelled, dimmed or never pressed.
+    mutating func gesturePerformed() -> Outcome {
+        guard isArmed else { return .none }
+        isArmed = false
+        pressedAt = nil
+        hintUntil = nil
         return .completed
     }
 
-    /// The finger lifts. Before the full duration it cancels, resets, fires nothing and shows the "Hold 2s" cue.
-    mutating func release(at now: Date) -> Outcome {
-        guard pressedAt != nil else { return .none }
-        let outcome = tick(at: now)
-        if outcome == .completed { return .completed }
-        pressedAt = nil
-        hintUntil = now.addingTimeInterval(Self.hintDuration)
-        return .none
-    }
-
-    /// The finger dragged off the capsule: cancels at once, no action, no cue.
-    mutating func dragOff() { pressedAt = nil }
-
-    /// The wrist dropped (Always-On): any hold in flight is cancelled and reset, the cue cleared.
-    mutating func setDimmed(_ dimmed: Bool) {
-        guard dimmed else { return }
+    /// The pill disappeared, the app left the foreground or the wrist dropped: whatever is in flight is cancelled, silently, and a stray
+    /// `perform` is ignored.
+    mutating func cancel() {
+        isArmed = false
         pressedAt = nil
         hintUntil = nil
     }
