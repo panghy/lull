@@ -48,6 +48,42 @@ import XCTest
         XCTAssertEqual(counts(all), "2 naps · 1 night waking")
     }
 
+    // MARK: Review fixes
+
+    func countsPlan(_ all: [EventDTO], plan: PlanDTO?) -> String { HistoryDay.counts(dayEvents(all), day: d, allEvents: all, plan: plan, calendar: c) }
+
+    func testUpForTheDayLoggedLateDoesNotTurnTheMorningWakeIntoAWaking() {
+        let all = [ev(EventKind.sleep, at(11, 19, 30), end: at(12, 4, 50)), ev(EventKind.dayStart, at(12, 5, 30))]
+        XCTAssertEqual(counts(all), "", "Up for the day 40 min after the wake still ends that sleep")
+    }
+    func testAWakingFollowedByAnotherSleepBeforeUpForTheDayStillCounts() {
+        let all = [ev(EventKind.sleep, at(11, 19, 30), end: at(12, 4, 5)), ev(EventKind.sleep, at(12, 4, 15), end: at(12, 4, 30)), ev(EventKind.dayStart, at(12, 4, 30))]
+        XCTAssertEqual(counts(all), "1 night waking", "the 4:05 wake counts; the 4:30 wake is the morning")
+    }
+    func testASleepThatRanIntoTheNightIsNotAlsoANap() {
+        let all = [ev(EventKind.sleep, at(12, 17, 30), end: at(12, 22, 30))]
+        XCTAssertEqual(counts(all), "1 night waking")
+    }
+    func testAnEarlyPlanBedtimeMakesAnEarlyEveningSleepANight() {
+        let bed = PlanRow(id: "b", kind: "bedtime", earliest: at(12, 19, 0), likely: at(12, 19, 0), latest: at(12, 19, 15))
+        let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: at(12, 7, 0))
+        XCTAssertEqual(countsPlan([ev(EventKind.sleep, at(12, 18, 0), end: at(12, 18, 20))], plan: plan), "1 night waking", "6:00 PM is 75 min before a 7 PM bedtime")
+    }
+    func testTheMorningIsWhereThePlansCanWakeFromSaysNotAFixed5AM() {
+        var bed = PlanRow(id: "b", kind: "bedtime", earliest: at(11, 19, 0), likely: at(11, 19, 0), latest: at(11, 19, 15))
+        bed.gradient = Lull.Gradient(canWakeFrom: at(12, 6, 30))
+        let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: at(11, 7, 0))
+        let sleep = ev(EventKind.sleep, at(11, 19, 30), end: at(12, 5, 40))
+        XCTAssertEqual(countsPlan([sleep], plan: plan), "1 night waking", "5:40 is before the 6:30 can-wake-from")
+        XCTAssertEqual(counts([sleep]), "", "without a plan 5:40 is morning")
+    }
+    func testNegativeNonFiniteAndZeroBottleAmounts() {
+        XCTAssertEqual(counts([bottle(7, taken: -50), bottle(9, taken: .nan), bottle(11, taken: .infinity, offered: 80)]), "3 feeds")
+        XCTAssertEqual(counts([bottle(7, taken: 0, offered: 100), bottle(9, offered: -5)]), "2 feeds", "explicit zero taken does not fall back")
+        let backwards = ev(EventKind.breast, at(12, 9, 0), end: at(12, 8, 50))
+        XCTAssertEqual(counts([backwards]), "1 feed")
+    }
+
     // MARK: Feed totals
 
     func bottle(_ h: Int, taken: Double? = nil, offered: Double? = nil, day: Int = 12) -> EventDTO {
