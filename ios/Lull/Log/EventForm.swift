@@ -272,7 +272,7 @@ struct EventForm: View {
                 }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
         }
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground(.hidden).accessibilityIdentifier("eventForm")
     }
 
     @ViewBuilder private var fields: some View {
