@@ -874,6 +874,57 @@ import SwiftUI
         XCTAssertNil(project([nap], [sleep("s", t(13, 50), t(14, 40))], at: t(14, 50)))
     }
 
+    /// LUL-20: before `cueFrom` the card says "Next nap in" / "Bedtime in"; from `cueFrom` it says "Nap soon" / "Bedtime soon". Same phase on the wire.
+    func testPutDownSoonFlagsTheCueZoneFromCueFrom() throws {
+        let nap = napRow(ideal: t(14), must: t(14, 15), should: t(15, 30))   // cueFrom 13:45
+        let pre = try XCTUnwrap(project([nap], at: t(13, 30)))
+        XCTAssertEqual(pre.phaseKind, .putDownSoon); XCTAssertEqual(pre.inCueZone, false)
+        let atCue = try XCTUnwrap(project([nap], at: t(13, 45)))
+        XCTAssertEqual(atCue.phaseKind, .putDownSoon); XCTAssertEqual(atCue.inCueZone, true)
+        let bed = napRow("bed", ideal: t(19), must: t(19, 15), kind: PlanKind.bedtime)
+        XCTAssertEqual(try XCTUnwrap(project([bed], at: t(18, 30))).inCueZone, false)
+        XCTAssertEqual(try XCTUnwrap(project([bed], at: t(18, 50))).inCueZone, true)
+        XCTAssertNil(try XCTUnwrap(project([nap], at: t(14, 5))).inCueZone, "only put_down_soon carries the flag")
+    }
+
+    func testCueZoneFlagIsOptionalOnTheWire() throws {
+        let old = #"{"schemaVersion":1,"babyName":"Theo","babyColorIndex":2,"showBabyName":false,"phase":"put_down_soon"}"#
+        let s = try JSONDecoder().decode(State.self, from: Data(old.utf8))
+        XCTAssertNil(s.inCueZone)
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+    }
+
+    func testPutDownSoonLabelsSplitAtTheCueZone() throws {
+        var s = base(.putDownSoon)
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+        s.inCueZone = false
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Next nap in")
+        s.isBedtime = true
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Bedtime in")
+        s.inCueZone = true
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Bedtime soon")
+        s.isBedtime = nil
+        XCTAssertEqual(LullActivityPresentation.phaseLabel(.putDownSoon, s), "Nap soon")
+    }
+
+    func testVoiceOverNeverSaysInTwice() throws {
+        let ideal = t(14)
+        var s = base(.putDownSoon)
+        s.windowStartAt = sec(t(13)); s.windowEndAt = sec(ideal); s.targetKind = "ideal_down"; s.targetTimeAt = sec(ideal)
+        let pre = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        XCTAssertEqual(pre.phaseLabel, "Next nap in")
+        XCTAssertTrue(pre.accessibilityLabel.contains("Next nap in 52 minutes"), pre.accessibilityLabel)
+        XCTAssertFalse(pre.accessibilityLabel.contains("in in"), pre.accessibilityLabel)
+        s.isBedtime = true
+        let bed = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        XCTAssertTrue(bed.accessibilityLabel.contains("Bedtime in 52 minutes"), bed.accessibilityLabel)
+        XCTAssertFalse(bed.accessibilityLabel.contains("in in"), bed.accessibilityLabel)
+        s.inCueZone = true
+        let cue = LullActivityPresentation(babyId: "b", state: s, now: t(13, 8), calendar: cal)
+        XCTAssertEqual(cue.phaseLabel, "Bedtime soon")
+        XCTAssertTrue(cue.accessibilityLabel.contains("Bedtime in 52 minutes"), cue.accessibilityLabel)
+    }
+
     func testTenMoreHoldsTheCardBackForTenMinutes() throws {
         let nap = napRow(ideal: t(14), must: t(14, 15), should: t(15, 30))
         let snooze = ev(EventKind.decision, t(14, 6), ["choice": "ten_more", "promptId": "n1:must_down_by"])
@@ -1187,7 +1238,7 @@ import SwiftUI
     }
 
     /// Every phase the cards can show (`LullActivityPresentation.phaseLabel`).
-    static let allPhaseLabels = ["Asleep", "Stirring", "Wake soon", "Can wake", "Time to wake", "Wake now", "Nap soon", "Bedtime soon", "Nap now",
+    static let allPhaseLabels = ["Asleep", "Stirring", "Wake soon", "Can wake", "Time to wake", "Wake now", "Next nap in", "Bedtime in", "Nap soon", "Bedtime soon", "Nap now",
                                  "Bedtime now", "Nap overdue", "Bedtime overdue", "Feed soon", "Dream feed soon", "Feed now", "Dream feed now",
                                  "Feed overdue", "Dream feed overdue", "Feeding", "Feeding · Left", "Feeding · Right"]
 
