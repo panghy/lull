@@ -87,14 +87,17 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
                             .containerBackground(.clear, for: .navigation)
                             .toolbar(t == .history || t == .settings ? .automatic : .hidden, for: .navigationBar)
                             .toolbar {
-                                ToolbarItem(placement: .bottomBar) {
-                                    // the shared light glass look (the accent at the shared tint, a light label) on the system's prominent glass
-                                    // style: a custom glass effect is not moved into the vertical bar (the + stayed on the page)
-                                    Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
-                                        .buttonStyle(.glassProminent).tint(Theme.accent.opacity(ButtonGlass.tint)).foregroundStyle(Theme.text)
-                                        .popover(isPresented: VerticalBar.shown(selection, mode: mode) == t ? logPopover : .constant(false), arrowEdge: .trailing) { logPanel() }
-                                        // each tab has its own + in the tree; only the shown tab's is "logButton"
-                                        .accessibilityLabel("Log").accessibilityIdentifier(VerticalBar.shown(selection, mode: mode) == t ? "logButton" : "logButton.\(t.rawValue)")
+                                // LUL-30: the system's vertical bar collects every page's bottom-bar items (a hidden tab's too, and the
+                                // pages built again when the Duo folds or unfolds), so only the shown tab contributes the one +
+                                if VerticalBar.shown(selection, mode: mode) == t {
+                                    ToolbarItem(placement: .bottomBar) {
+                                        // the shared light glass look (the accent at the shared tint, a light label) on the system's prominent glass
+                                        // style: a custom glass effect is not moved into the vertical bar (the + stayed on the page)
+                                        Button { Haptics.tap(); openLog() } label: { Image(systemName: "plus") }
+                                            .buttonStyle(.glassProminent).tint(Theme.accent.opacity(ButtonGlass.tint)).foregroundStyle(Theme.text)
+                                            .popover(isPresented: logPopover, arrowEdge: .trailing) { logPanel() }
+                                            .accessibilityLabel("Log").accessibilityIdentifier("logButton")
+                                    }
                                 }
                             }
                     }

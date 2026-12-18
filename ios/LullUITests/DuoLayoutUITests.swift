@@ -105,6 +105,14 @@ final class DuoLayoutUITests: XCTestCase {
             XCTAssertTrue(tabs.allSatisfy { $0.frame.minX >= w.minX + 120 || $0.frame.minY > w.maxY - 120 }, "\(title): not a rail at the left edge (\(tabs.map(\.frame)))")
         }
         XCTAssertTrue(el(app, "logButton").exists, "the + in the system's bar")
+        // LUL-30: one + in the bar (not one per tab), after switching tabs too
+        for title in ["Settings", "Log", "Home"] {
+            let tab = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')", title)).allElementsBoundByIndex
+                .first { $0.exists && !$0.frame.isEmpty }!
+            tab.tap(); sleep(1)
+            let plus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logButton'")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+            XCTAssertEqual(plus.count, 1, "one + in the bar after \(title): \(plus.map { "\($0.identifier)@\($0.frame)" })")
+        }
         // two panes: the ring at the left, the buttons in the right pane, all left of the 100 pt strip
         XCTAssertGreaterThan(asleep.frame.minX, ring.frame.maxX - 40, "the buttons in the right pane, beside the ring")
         XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX - 100 + 1, "left of the strip")
