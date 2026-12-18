@@ -1,11 +1,12 @@
 import SwiftUI
 import WatchKit
 
-/// Screen 1: Now and Quick-Log. The state, one big pill (Asleep / Woke up) and the 2×2 grid, each a single tap.
+/// Screen 1: Now and Quick-Log. The state, one big pill (Asleep / Woke up) and the tiles: Bottle | Breast, then Diaper (awake) or Stir | Diaper
+/// (asleep). Bottle, Breast and Diaper open a quick-pick card.
 struct NowView: View {
     let store: WatchStore
     @Environment(\.isLuminanceReduced) private var systemDimmed
-    @State private var showMore = false
+    @State private var sheet: WatchSheetKind?
     @State private var showBabies = false
 
     /// Wrist down (Always-On): the grid and the pill go dark and quiet, the phase and timer stay. A Debug demo can ask for the look.
@@ -29,9 +30,9 @@ struct NowView: View {
                     ScrollView {
                         VStack(spacing: 5) {
                             Color.clear.frame(height: max(0, top - 2))
-                            WatchHero(state: state, dimmed: dimmed)
+                            WatchHero(state: state, dimmed: dimmed, compact: compact)
                             primary(state)
-                            grid(state, now: context.date)
+                            tiles(state, now: context.date)
                             if store.pendingCount > 0 { queuedNote }
                             Color.clear.frame(height: store.undoPill == nil ? 0 : 52)
                         }
@@ -54,11 +55,22 @@ struct NowView: View {
         .toolbarVisibility(.hidden, for: .navigationBar)
         .onAppear {
             #if DEBUG
-            if WatchDemo.scenario == "more" { showMore = true }
+            switch WatchDemo.scenario {
+            case "diaper": sheet = .diaper
+            case "bottle": sheet = .bottle
+            case "breast", "breastrun": sheet = .breast
+            default: break
+            }
             if WatchDemo.scenario == "babies" { showBabies = true }
             #endif
         }
-        .sheet(isPresented: $showMore) { MoreSheet(store: store) { showMore = false } }
+        .sheet(item: $sheet) { kind in
+            switch kind {
+            case .diaper: DiaperSheet(store: store) { sheet = nil }
+            case .bottle: BottleSheet(store: store) { sheet = nil }
+            case .breast: BreastSheet(store: store) { sheet = nil }
+            }
+        }
         .sheet(isPresented: $showBabies) { BabySwitcherSheet(store: store) { showBabies = false } }
     }
 
@@ -80,16 +92,33 @@ struct NowView: View {
         .accessibilityLabel(WatchQuickLog.title(of: action, snapshot: store.snapshot))
     }
 
-    private func grid(_ state: WatchNowState, now: Date) -> some View {
+    /// Row 1 is always `[Bottle | Breast]`. Row 2 is a full-width Diaper while awake and `[Stir | Diaper]` asleep, the same height either way.
+    private func tiles(_ state: WatchNowState, now: Date) -> some View {
         let slots = WatchQuickLog.slots(for: state, snapshot: store.snapshot, now: now)
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
-            ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-                Button {
-                    switch slot.kind {
-                    case .action(let a): store.perform(a)
-                    case .more: showMore = true
+        let top = Array(slots.prefix(2)), bottom = Array(slots.dropFirst(2))
+        return VStack(spacing: 5) {
+            HStack(spacing: 5) { ForEach(Array(top.enumerated()), id: \.offset) { tile($0.element) } }
+            HStack(spacing: 5) { ForEach(Array(bottom.enumerated()), id: \.offset) { tile($0.element, wide: bottom.count == 1) } }
+        }
+        .opacity(dimmed ? 0.18 : (store.undoPill == nil ? 1 : 0.35))
+    }
+
+    private func tile(_ slot: WatchGridSlot, wide: Bool = false) -> some View {
+        Button {
+            switch slot.kind {
+            case .action(let a): store.perform(a)
+            case .sheet(let k): sheet = k
+            }
+        } label: {
+            Group {
+                if wide {
+                    HStack(spacing: 6) {
+                        Image(systemName: slot.symbol).font(.system(size: 12, weight: .semibold))
+                        Text(slot.title).font(LullActivityFont.ui(14, .semibold)).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(slot.subtitle).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.6)
                     }
-                } label: {
+                } else {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Image(systemName: slot.symbol).font(.system(size: 12, weight: .semibold))
@@ -97,17 +126,16 @@ struct NowView: View {
                         }
                         Text(slot.subtitle).font(LullActivityFont.ui(10.5, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.55)
                     }
-                    .foregroundStyle(LullPalette.text)
-                    .frame(maxWidth: .infinity, minHeight: compact ? 36 : 42, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.10)))
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(slot.title), \(slot.subtitle)")
             }
+            .foregroundStyle(LullPalette.text)
+            .frame(maxWidth: .infinity, minHeight: compact ? 36 : 42, alignment: .leading)
+            .padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.10)))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .opacity(dimmed ? 0.18 : (store.undoPill == nil ? 1 : 0.35))
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(slot.title), \(slot.subtitle)")
     }
 
     private var queuedNote: some View {
@@ -129,18 +157,25 @@ struct WatchBackground: View {
     }
 }
 
-/// The phase, its one target and the timer, with the zone bar under them.
+/// The phase, its one target and the timer, with the zone bar under them. The header row has one constant height and the timer one constant
+/// frame, so a tick never moves the bar, the pill or the tiles.
 struct WatchHero: View {
     let state: WatchNowState
     let dimmed: Bool
+    var compact = false
+
+    static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 34 : 38 }
+    static func clockSize(compact: Bool) -> CGFloat { compact ? 24 : 26 }
+    static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
+    static let barHeight: CGFloat = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(alignment: .center, spacing: 4) {
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Image(systemName: state.symbol).font(.system(size: 12, weight: .semibold))
-                        LullWatchFitText(text: state.phaseLabel, size: 15, weight: .semibold, minScale: 0.7)
+                        LullWatchFitText(text: state.phaseLabel, size: 15, weight: .semibold, minScale: 0.6)
                     }
                     .foregroundStyle(state.tint.color)
                     if let sub = state.subline {
@@ -150,14 +185,17 @@ struct WatchHero: View {
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 if state.clock != .none {
                     LullActivityClockText(clock: state.clock, countdownFrom: state.track.lowerBound)
-                        .font(LullActivityFont.display(30, .bold, relativeTo: .title))
+                        .font(LullActivityFont.display(Self.clockSize(compact: compact), .bold, relativeTo: .title))
+                        .monospacedDigit()
                         .foregroundStyle(state.isOverdue ? LullPalette.overdue : LullPalette.text)
-                        .lineLimit(1).minimumScaleFactor(0.55)
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(height: Self.clockHeight(compact: compact), alignment: .trailing)
+                        .layoutPriority(1)
                 }
             }
-            LullZoneBar(track: state.track, tint: state.tint.color, height: 5)
-                .frame(height: 5)
+            .frame(height: Self.headerRowHeight(compact: compact))
+            LullZoneBar(track: state.track, tint: state.tint.color, height: Self.barHeight)
+                .frame(height: Self.barHeight)
                 .opacity(dimmed ? 0.6 : 1)
         }
         .padding(.leading, 4).padding(.trailing, 10)

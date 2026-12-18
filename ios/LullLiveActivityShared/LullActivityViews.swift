@@ -56,6 +56,26 @@ struct LullZoneBar: View {
     var height: CGFloat = 6
 
     var body: some View {
+        #if os(watchOS)
+        // watchOS draws a linear ProgressView at its own ~7 pt and ignores the height: both tracks are drawn here, at exactly `height`.
+        switch track {
+        case .progress(let range):
+            TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                let span = range.upperBound.timeIntervalSince(range.lowerBound)
+                let done = span > 0 ? min(1, max(0, ctx.date.timeIntervalSince(range.lowerBound) / span)) : 1
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(LinearGradient(colors: [tint.opacity(0.12), tint.opacity(0.38)], startPoint: .leading, endPoint: .trailing))
+                        Capsule().fill(tint).frame(width: max(height, g.size.width * done))
+                    }
+                }
+            }
+            .frame(height: height)
+            .accessibilityHidden(true)
+        case .solid:
+            Capsule().fill(tint).frame(height: height).accessibilityHidden(true)
+        }
+        #else
         switch track {
         case .progress(let range):
             ProgressView(timerInterval: range, countsDown: false) { EmptyView() } currentValueLabel: { EmptyView() }
@@ -66,6 +86,7 @@ struct LullZoneBar: View {
         case .solid:
             Capsule().fill(tint).frame(height: height).accessibilityHidden(true)
         }
+        #endif
     }
 }
 

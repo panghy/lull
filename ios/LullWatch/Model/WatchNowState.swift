@@ -21,6 +21,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
     var isAsleep: Bool { mode == .asleep }
 
+    private var isPutDownPhase: Bool { phaseLabel.contains("soon") || phaseLabel.contains("now") || phaseLabel.hasSuffix(" in") }
+
     /// The generic, name-free cue the Watch face may show.
     func complication(now: Date) -> ComplicationSnapshot {
         let target: Date? = switch clock {
@@ -31,12 +33,12 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let icon: String = switch mode {
         case .asleep: "moon.zzz.fill"
         case .nursing: "drop.fill"
-        case .awake: isOverdue || phaseLabel.contains("soon") || phaseLabel.contains("now") ? "moon.stars.fill" : "sun.max.fill"
+        case .awake: isOverdue || isPutDownPhase ? "moon.stars.fill" : "sun.max.fill"
         }
         let label: String = switch mode {
         case .asleep: "Asleep"
         case .nursing: "Feeding"
-        case .awake: isOverdue ? "Overdue" : (phaseLabel.contains("soon") || phaseLabel.contains("now") ? "Nap soon" : "Awake")
+        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? "Nap soon" : "Awake")
         }
         return ComplicationSnapshot(phaseIcon: icon, targetDate: target, phaseLabel: label, updatedAt: now)
     }
@@ -80,8 +82,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
                                      clock: .countDown(to: downBy), track: lastWake.flatMap { $0 < downBy ? .progress($0...downBy) : nil } ?? .solid,
                                      subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
             }
+            // the same boundary as the Live Activity: "Next nap in" until cueFrom, "Nap soon" from it (cueFrom ?? earliest, never after ideal)
+            let cueFrom = min(row.gradient?.cueFrom ?? row.earliest, ideal)
             let soon = ideal.timeIntervalSince(now) <= 3600
-            return WatchNowState(mode: .awake, phaseLabel: soon ? (bed ? "Bedtime soon" : "Nap soon") : "Awake", symbol: soon ? "moon.stars.fill" : "sun.max.fill",
+            let label = !soon ? "Awake" : (now >= cueFrom ? (bed ? "Bedtime soon" : "Nap soon") : (bed ? "Bedtime in" : "Next nap in"))
+            return WatchNowState(mode: .awake, phaseLabel: label, symbol: soon ? "moon.stars.fill" : "sun.max.fill",
                                  tint: .sun, clock: .countDown(to: ideal), track: lastWake.flatMap { $0 < ideal ? .progress($0...ideal) : nil } ?? .solid,
                                  subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }

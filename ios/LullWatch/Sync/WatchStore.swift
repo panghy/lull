@@ -106,10 +106,16 @@ final class WatchStore {
             queue.enqueue(op, babyId: babyId)
             snapshot.apply(op, babyId: babyId)
         }
-        if action == .bottle || action == .bottlePlus || action == .bottleMinus, case .upsert(let e) = planned.ops[0], let ml = e.payload["takenMl"]?.doubleValue {
+        if case .bottle = action, case .upsert(let e) = planned.ops[0], let ml = e.payload["takenMl"]?.doubleValue { snapshot.lastMl = Int(ml) }
+        if case .bottleCustom = action, case .upsert(let e) = planned.ops[0], let ml = e.payload["takenMl"]?.doubleValue {
             snapshot.lastMl = Int(ml)
+            if let milk = e.payload["milk"]?.stringValue { snapshot.lastMilk = milk }
         }
-        let pill = WatchUndoPill(title: planned.title, detail: planned.detail, undo: planned.undo, babyId: babyId, expiresAt: now.addingTimeInterval(WatchQuickLog.undoWindow))
+        guard let undo = planned.undo else {
+            changed(); haptic(.success); flush()
+            return nil
+        }
+        let pill = WatchUndoPill(title: planned.title, detail: planned.detail, undo: undo, babyId: babyId, expiresAt: now.addingTimeInterval(WatchQuickLog.undoWindow))
         undoPill = pill
         scheduleUndoExpiry(pill)
         changed()
