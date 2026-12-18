@@ -139,21 +139,29 @@ struct HistoryWeekRow<CalendarContent: View>: View {
 struct HistoryDayHeading: View {
     let day: Date
     let events: [EventDTO]
+    /// Every event, so a night that began the evening before is seen.
+    let allEvents: [EventDTO]
     let plan: PlanDTO?
     let calendar: Calendar
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline) { title; Spacer(minLength: 8); counts }
-            VStack(alignment: .leading, spacing: 2) { title; counts }
+            HStack(alignment: .firstTextBaseline) { title; Spacer(minLength: 8); counts(wraps: false) }
+            VStack(alignment: .leading, spacing: 2) { title; counts(wraps: true) }
         }
     }
     private var title: some View {
         Text(HistoryDay.title(day, calendar: calendar)).font(Theme.ui(17, weight: .semibold)).foregroundStyle(Theme.text)
             .accessibilityIdentifier("dayTitle")
     }
-    private var counts: some View {
-        Text(HistoryDay.counts(events, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine()
-            .accessibilityIdentifier("dayCounts")
+    /// One line beside the title when it fits; otherwise under it, wrapping to at most two lines.
+    @ViewBuilder private func counts(wraps: Bool) -> some View {
+        let text = Text(HistoryDay.counts(events, day: day, allEvents: allEvents, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        if wraps {
+            text.lineLimit(Theme.stacksRows(dynamicTypeSize) ? nil : 2).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("dayCounts")
+        } else {
+            text.oneLine().accessibilityIdentifier("dayCounts")
+        }
     }
 }
 

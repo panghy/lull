@@ -164,29 +164,43 @@ struct LullHomeMediumView: View {
         .privacySensitive()
     }
 
+    /// A round Feed button, then the primary capsule (Woke up / Asleep) across all the width left: neither label is squeezed.
     @ViewBuilder private func pills(_ ink: WidgetInk, links: WidgetLinks) -> some View {
         HStack(spacing: 8) {
-            if let feed = links.feed { pill("Feed", url: feed, prominent: false, ink: ink) }
+            if let feed = links.feed { feedButton(feed, ink: ink) }
             if display.isAsleep {
-                if let up = links.baby { pill("Woke up", url: up, prominent: true, ink: ink) }
+                if let up = links.baby { primaryPill("Woke up", url: up, label: "Open Lull: woke up", ink: ink) }
             } else if let sleep = links.sleep {
-                pill("Asleep", url: sleep, prominent: true, ink: ink)
+                primaryPill("Asleep", url: sleep, label: "Open Lull: log sleep", ink: ink)
             }
         }
     }
 
-    private func pill(_ title: String, url: URL, prominent: Bool, ink: WidgetInk) -> some View {
+    private func feedButton(_ url: URL, ink: WidgetInk) -> some View {
+        Link(destination: url) {
+            Image(systemName: "drop.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ink.primary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(ink.pill))
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("Log a feed")
+    }
+
+    private func primaryPill(_ title: String, url: URL, label: String, ink: WidgetInk) -> some View {
         Link(destination: url) {
             Text(title)
                 .font(LullActivityFont.ui(14, .semibold, relativeTo: .subheadline))
                 .lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(prominent ? ink.onAccent : ink.primary)
+                .foregroundStyle(ink.onAccent)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 34)
-                .background(Capsule().fill(prominent ? ink.accent(display) : ink.pill))
-                .widgetAccentable(prominent)
+                .background(Capsule().fill(ink.accent(display)))
+                .widgetAccentable(true)
                 .contentShape(Capsule())
         }
-        .accessibilityLabel(title == "Feed" ? "Log a feed" : (title == "Woke up" ? "Open Lull: woke up" : "Open Lull: log sleep"))
+        .accessibilityLabel(label)
     }
 }
 

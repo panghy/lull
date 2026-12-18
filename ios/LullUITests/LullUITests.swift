@@ -228,7 +228,7 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(title.label, "Tuesday 8 December")
         XCTAssertTrue(app.buttons["dayChip.2026-12-08"].isSelected, "today is picked")
         XCTAssertFalse(app.buttons["dayChip.2026-12-09"].isEnabled, "days to come cannot be picked")
-        XCTAssertEqual(app.staticTexts["dayCounts"].label, "2 naps · 1 feed")
+        XCTAssertEqual(app.staticTexts["dayCounts"].label, "2 naps · 1 feed (120 ml)")
         // newest first
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).allElementsBoundByIndex.map(\.frame.minY)
         XCTAssertEqual(rows, rows.sorted())
