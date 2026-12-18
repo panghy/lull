@@ -60,7 +60,7 @@ jobs:
       - run: pnpm build
 
   shared:
-    name: shared (schemas & fastlane)
+    name: shared (schemas, fastlane & secrets)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -69,3 +69,5 @@ jobs:
       - run: scripts/check-schemas.sh
       - run: scripts/check-fastlane.test.sh
       - run: REQUIRE_RUBY=1 scripts/check-fastlane.sh
+      - run: scripts/check-secrets.test.sh
+      - run: scripts/check-secrets.sh
