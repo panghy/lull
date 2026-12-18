@@ -44,34 +44,72 @@ final class ComplicationTests: XCTestCase {
         XCTAssertEqual(snap(nil).mouthLabel, "LULL")
     }
 
-    func testTimelineEveryTenMinutesEndingAtTrackEnd() {
-        let s = snap(start: -600, end: 3000)
-        let d = ComplicationTimeline.entryDates(now: now, snapshot: s)
-        XCTAssertEqual(d.first, now); XCTAssertEqual(d.last, now.addingTimeInterval(3000))
-        XCTAssertEqual(d.count, 6)
-        XCTAssertEqual(d[1].timeIntervalSince(d[0]), 600)
+    func at(_ s: TimeInterval) -> Date { now.addingTimeInterval(s) }
+    func timed(target: TimeInterval, end: TimeInterval?) -> ComplicationSnapshot {
+        ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: at(target), phaseLabel: "Asleep", updatedAt: now, tint: .asleep,
+                             trackStart: end == nil ? nil : at(-600), trackEnd: end.map { at($0) })
+    }
+    func assertWellFormed(_ d: [Date], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(d.first, now, file: file, line: line)
+        XCTAssertEqual(d, Array(Set(d)).sorted(), file: file, line: line)
+        XCTAssertTrue(d.dropFirst().allSatisfy { $0 > now }, file: file, line: line)
     }
 
-    func testTimelineCapsAtTwentyFourAndStillEndsAtTrackEnd() {
-        let s = snap(start: -600, end: 3 * 24 * 3600)
-        let d = ComplicationTimeline.entryDates(now: now, snapshot: s)
-        XCTAssertEqual(d.count, 24); XCTAssertEqual(d.last, now.addingTimeInterval(3 * 24 * 3600))
-        XCTAssertEqual(d, d.sorted())
-    }
-
-    func testTimelineUnboundedOrExpiredFallsBackToNowAndBackstop() {
-        for s in [snap(start: nil, end: nil), snap(start: -1200, end: -600), nil] {
-            XCTAssertEqual(ComplicationTimeline.entryDates(now: now, snapshot: s), [now])
-            XCTAssertEqual(ComplicationTimeline.refreshDate(now: now, snapshot: s), now.addingTimeInterval(1800))
+    func testReducedTimerBoundariesCountUpAndDown() {
+        let cases: [(TimeInterval, String)] = [(0, "0:\u{2014}"), (59, "0:\u{2014}"), (765, "12:\u{2014}"), (3599, "59:\u{2014}"), (3600, "1:00"), (5190, "1:26")]
+        for (secs, text) in cases {
+            XCTAssertEqual(ComplicationFormatter.reducedTimer(target: now, now: at(secs)), text, "up \(secs)")
+            XCTAssertEqual(ComplicationFormatter.reducedTimer(target: at(secs), now: now), text, "down \(secs)")
         }
     }
 
-    func testTimelineStretchesEvenlyOnAnElevenHourNight() {
-        let d = ComplicationTimeline.entryDates(now: now, snapshot: snap(start: -600, end: 11 * 3600))
-        XCTAssertLessThanOrEqual(d.count, 24); XCTAssertEqual(d.last, now.addingTimeInterval(11 * 3600))
-        let gaps = zip(d, d.dropFirst()).map { $1.timeIntervalSince($0) }
-        XCTAssertLessThanOrEqual(try XCTUnwrap(gaps.max()), 11 * 3600 / 23 + 1)
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(gaps.min()), 600)
+    func testTimelineCountUpTicksOnTargetMinuteBoundaries() {
+        // elapsed 12m25s -> next tick when elapsed hits 13:00
+        let d = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: -745, end: nil))
+        assertWellFormed(d)
+        XCTAssertEqual(d[1], at(-745 + 780)); XCTAssertEqual(d[2].timeIntervalSince(d[1]), 60)
+        XCTAssertLessThanOrEqual(try! XCTUnwrap(d.last), at(3600)); XCTAssertEqual(d.count, 61)
+    }
+
+    func testTimelineCountDownTicksOneSecondPastMarkAndCrossesTarget() {
+        let d = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: 150, end: nil))
+        assertWellFormed(d)
+        XCTAssertEqual(Array(d.prefix(5)), [now, at(31), at(91), at(150), at(210)])
+        XCTAssertEqual(ComplicationFormatter.reducedTimer(target: at(150), now: d[1]), "1:\u{2014}")
+        XCTAssertEqual(ComplicationFormatter.reducedTimer(target: at(150), now: at(149)), "0:\u{2014}")
+        // exact 12:00 remaining ticks to 11:— immediately
+        let e = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: 720, end: nil))
+        XCTAssertEqual(e[1], at(1)); XCTAssertEqual(ComplicationFormatter.reducedTimer(target: at(720), now: e[1]), "11:\u{2014}")
+    }
+
+    func testTimelineUnboundedOrOverdueTrackHasNoTail() {
+        for end in [nil, -300 as TimeInterval?] {
+            let d = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: -100, end: end))
+            assertWellFormed(d); XCTAssertLessThanOrEqual(try! XCTUnwrap(d.last), at(3600))
+        }
+    }
+
+    func testTimelineStretchedTailBeyondHorizonIsCappedAndEndsAtTrackEnd() {
+        let ends: [TimeInterval] = [2 * 3600, 11 * 3600, 3 * 24 * 3600]
+        for end in ends {
+            let d = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: -100, end: end))
+            assertWellFormed(d)
+            XCTAssertEqual(d.last, at(end)); XCTAssertLessThanOrEqual(d.count, 86)
+            let tail = d.filter { $0 > at(3600) }
+            XCTAssertLessThanOrEqual(tail.count, 24)
+            let gaps = zip(tail, tail.dropFirst()).map { $1.timeIntervalSince($0) }
+            if let g = gaps.min() { XCTAssertGreaterThanOrEqual(g, 60) }
+            XCTAssertGreaterThanOrEqual(tail[0].timeIntervalSince(at(3600)), 600)
+        }
+    }
+
+    func testTimelineWithoutTargetIsJustNowWithBackstop() {
+        for s in [snap(start: nil, end: nil), nil] {
+            let none = s.map { var c = $0; c.targetDate = nil; return c }
+            XCTAssertEqual(ComplicationTimeline.entryDates(now: now, snapshot: none), [now])
+            XCTAssertEqual(ComplicationTimeline.refreshDate(now: now, snapshot: none), at(1800))
+        }
+        XCTAssertEqual(ComplicationTimeline.refreshDate(now: now, snapshot: timed(target: -100, end: nil)), at(3600))
     }
 
     func testChangeGuardSeesTintAndTrackChanges() {

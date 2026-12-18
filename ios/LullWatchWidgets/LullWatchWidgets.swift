@@ -181,7 +181,11 @@ struct LullComplicationView: View {
 
     @ViewBuilder private var timer: some View {
         if let target = snapshot?.targetDate {
-            Text(target, style: .timer).foregroundStyle(.white)
+            if reduced {
+                Text(ComplicationFormatter.reducedTimer(target: target, now: entry.date)).foregroundStyle(.white)
+            } else {
+                Text(target, style: .timer).foregroundStyle(.white)
+            }
         } else {
             Text(snapshot?.phaseLabel ?? "Lull").foregroundStyle(.white)
         }
