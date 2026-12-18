@@ -217,7 +217,15 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+            let sender = LoggedBy.text(memberId: m.memberId, account: store.familyAccount())
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+                if let sender {
+                    Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
+                        .accessibilityIdentifier("parentSender")
+                }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(sender.map { "\(m.text). Sent by \($0)" } ?? m.text)
                 .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
                 // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
                 .contentShape(.contextMenuPreview, Self.bubble(mine: true))

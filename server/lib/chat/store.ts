@@ -89,6 +89,8 @@ export interface ChatMessageJson {
   question?: unknown;
   safety?: "doctor";
   suggestion?: string;
+  /** Who sent it; on a parent row only, and only when the row has an author. */
+  memberId?: string;
 }
 
 type QuestionRow = typeof question.$inferSelect;
@@ -99,7 +101,7 @@ function rowJson(row: ChatRow, questions: Map<string, QuestionRow>, now: Date): 
   const text = typeof content.text === "string" ? content.text : "";
   switch (row.kind) {
     case "parent":
-      return { ...base, kind: "parent", text };
+      return { ...base, kind: "parent", text, ...(row.memberId ? { memberId: row.memberId } : {}) };
     case "work":
       return { ...base, kind: "work", text: WORK_TEXT };
     case "receipt":

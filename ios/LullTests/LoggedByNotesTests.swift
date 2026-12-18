@@ -157,3 +157,21 @@ import SwiftData
         XCTAssertNotNil(DisplayName.problem(String(repeating: "👶", count: 21)), "21 emoji are 42 UTF-16 units")
     }
 }
+
+/// LUL-35: the sender on an Ask Lull message.
+@MainActor final class ChatSenderTests: XCTestCase {
+    private func decode(_ json: String) throws -> ChatMessageDTO {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        return try d.decode(ChatMessageDTO.self, from: Data(json.utf8))
+    }
+
+    func testMemberIdDecodesLowerCased() throws {
+        let m = try decode(#"{"id":"1","kind":"parent","text":"hi","createdAt":"2026-12-11T14:50:00Z","memberId":"ABC-DEF"}"#)
+        XCTAssertEqual(m.memberId, "abc-def")
+    }
+
+    func testMemberIdAbsentStaysNil() throws {
+        let m = try decode(#"{"id":"1","kind":"parent","text":"hi","createdAt":"2026-12-11T14:50:00Z"}"#)
+        XCTAssertNil(m.memberId)
+    }
+}
