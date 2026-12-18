@@ -66,7 +66,9 @@ final class WatchRuntime {
     }
 }
 
-/// A launch in the background never builds the scene: the delegate wires the runtime there too.
+/// The runtime is wired here, never in `LullWatchApp.init()`: `scheduleBackgroundRefresh` aborts the process when WatchKit has no
+/// `WKApplicationDelegate` yet (it has none while `App.init()` runs). A launch in the background never builds the scene, so this
+/// callback is also what wires it there.
 final class LullWatchAppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
         MainActor.assumeIsolated { WatchRuntime.shared.wire() }
@@ -78,8 +80,6 @@ struct LullWatchApp: App {
     @WKApplicationDelegateAdaptor(LullWatchAppDelegate.self) private var delegate
     @State private var store = WatchRuntime.shared.store
     @Environment(\.scenePhase) private var scenePhase
-
-    init() { WatchRuntime.shared.wire() }
 
     var body: some Scene {
         WindowGroup {

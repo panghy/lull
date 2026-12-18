@@ -285,7 +285,7 @@ final class ComplicationPayloadTests: XCTestCase {
         XCTAssertTrue(app.contains("connectivity.attach(store)"))
         XCTAssertTrue(app.contains("store.reloadComplications = { WidgetCenter.shared.reloadTimelines(ofKind: ComplicationStore.complicationKind) }"))
         XCTAssertTrue(app.contains("func applicationDidFinishLaunching()"), "a background launch wires too")
-        XCTAssertTrue(app.contains("init() { WatchRuntime.shared.wire() }"))
+        XCTAssertFalse(app.contains("init() { WatchRuntime.shared.wire() }"), "LUL-39: wiring in App.init() aborts the launch (no WKApplicationDelegate yet)")
         XCTAssertTrue(try src("LullWatchWidgets/LullWatchWidgets.swift").contains("static let kind = ComplicationStore.complicationKind"))
     }
 
