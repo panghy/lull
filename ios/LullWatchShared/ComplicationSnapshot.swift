@@ -11,9 +11,25 @@ nonisolated struct ComplicationSnapshot: Codable, Equatable, Sendable {
     /// A short, generic phase word ("Asleep", "Awake", "Nap soon", "Overdue", "Feeding").
     var phaseLabel: String
     var updatedAt: Date
+    /// The phase colour family (additive: a snapshot written before it decodes as nil and draws the neutral look).
+    var tint: ComplicationTint?
+    /// The bounds of the current wake window or sleep track, for the progress arc (nil when the phase has no bounded end).
+    var trackStart: Date?
+    var trackEnd: Date?
+
+    init(phaseIcon: String, targetDate: Date?, phaseLabel: String, updatedAt: Date,
+         tint: ComplicationTint? = nil, trackStart: Date? = nil, trackEnd: Date? = nil) {
+        self.phaseIcon = phaseIcon; self.targetDate = targetDate; self.phaseLabel = phaseLabel; self.updatedAt = updatedAt
+        self.tint = tint; self.trackStart = trackStart; self.trackEnd = trackEnd
+    }
 
     /// The only keys the snapshot may ever hold (a test keeps it so).
-    static let allowedKeys: Set<String> = ["phaseIcon", "targetDate", "phaseLabel", "updatedAt"]
+    static let allowedKeys: Set<String> = ["phaseIcon", "targetDate", "phaseLabel", "updatedAt", "tint", "trackStart", "trackEnd"]
+}
+
+/// The generic phase colour family; raw values are the wire format.
+nonisolated enum ComplicationTint: String, Codable, Equatable, Sendable {
+    case awake, cue, asleep, overdue, feeding
 }
 
 /// Reads and writes the snapshot in the Watch-local App Group `group.baby.lull.app.watch`, shared by the Watch app and its complication

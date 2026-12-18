@@ -13,12 +13,12 @@ final class WatchPrivacyTests: XCTestCase {
         for banned in ["chat", "openrouter", "apikey", "lull_dt_", "token", "sk-or-"] { XCTAssertFalse(text.contains(banned), banned) }
     }
 
-    func testComplicationPayloadIsExactlyTheFourFields() throws {
+    func testComplicationPayloadWithoutOptionalFieldsIsTheFourLegacyKeys() throws {
         let c = ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Fixture.now, phaseLabel: "Asleep", updatedAt: Fixture.now)
         let data = try JSONEncoder().encode(c)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(json.keys), ["phaseIcon", "targetDate", "phaseLabel", "updatedAt"])
-        XCTAssertEqual(Set(json.keys), ComplicationSnapshot.allowedKeys)
+        XCTAssertTrue(Set(json.keys).isSubset(of: ComplicationSnapshot.allowedKeys))
     }
 
     @MainActor func testStoreWritesOnlyANamelessComplication() throws {

@@ -38,9 +38,17 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let label: String = switch mode {
         case .asleep: "Asleep"
         case .nursing: "Feeding"
-        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? "Nap soon" : "Awake")
+        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? (isBedtime ? "Bedtime soon" : "Nap soon") : "Awake")
         }
-        return ComplicationSnapshot(phaseIcon: icon, targetDate: target, phaseLabel: label, updatedAt: now)
+        let tint: ComplicationTint = switch mode {
+        case .asleep: isOverdue ? .overdue : .asleep
+        case .nursing: .feeding
+        case .awake: isOverdue ? .overdue : (isPutDownPhase ? .cue : .awake)
+        }
+        var bounds: ClosedRange<Date>?
+        if case .progress(let range) = track, range.upperBound > range.lowerBound { bounds = range }
+        return ComplicationSnapshot(phaseIcon: icon, targetDate: target, phaseLabel: label, updatedAt: now,
+                                    tint: tint, trackStart: bounds?.lowerBound, trackEnd: bounds?.upperBound)
     }
 
     /// The state from the cached log and plan.
