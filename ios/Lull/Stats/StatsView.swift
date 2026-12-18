@@ -561,8 +561,8 @@ struct StatsDayContent: View {
                               detail: StatsText.sides(left: day.leftMinutes, right: day.rightMinutes, both: day.bothMinutes)),
                     offset == 0
                         ? StatsTile(label: "Feeds", value: "\(day.feeds)", detail: "\(day.bottles) bottles · \(day.breastFeeds) breast")
-                        : StatsTile(label: "Taken", value: store.volumeUnit.format(day.bottleTakenMl),
-                                    detail: day.bottles > 0 ? "of \(store.volumeUnit.format(day.bottleOfferedMl)) offered" : nil),
+                        : StatsTile(label: "Taken", value: store.volumeUnit.formatShown(day.bottleTaken(store.volumeUnit)),
+                                    detail: day.bottles > 0 ? "of \(store.volumeUnit.formatShown(day.bottleOffered(store.volumeUnit))) offered" : nil),
                     offset == 0
                         ? StatsTile(label: "Last feed", value: day.lastFeed.map { StatsText.hm(now.timeIntervalSince($0)) } ?? "–",
                                     detail: day.lastFeed.map { "ago · \(StatsBaby.clock($0, store))" })

@@ -420,6 +420,24 @@ import SwiftData
         XCTAssertEqual(StatsSelectionLegend.dayMilk(d, unit: .oz).keys.map(\.label), ["Formula 24 oz"])
     }
 
+    /// R1b: the Day view's Taken / offered tiles add per bottle too, so they agree with the milk total above them.
+    func testTheDayTilesTakenAndOfferedAddBottleByBottle() {
+        let events = (0..<6).map { i in
+            EventDTO(id: UUID().uuidString.lowercased(), type: EventKind.bottle, start: at(6 + i), end: at(6 + i),
+                     payload: ["takenMl": .number(118), "offeredMl": .number(133), "milk": .string("formula")], updatedAt: at(6 + i))
+        }
+        let w = StatsEngine.window(containing: at(14, 15), boundary: .midnight, events: events, calendar: cal)
+        let d = StatsEngine.day(w, events: events, now: at(14, 15), calendar: cal)
+        XCTAssertEqual(d.milk(.oz), 24)
+        XCTAssertEqual(VolumeUnit.oz.formatShown(d.bottleTaken(.oz)), "24 oz", "708 ml in one go would read 23.9 oz")
+        XCTAssertEqual(VolumeUnit.oz.formatShown(d.bottleOffered(.oz)), "27 oz", "6 x 4.5 oz")
+        XCTAssertEqual(VolumeUnit.ml.formatShown(d.bottleTaken(.ml)), "708 ml")
+        XCTAssertEqual(VolumeUnit.ml.formatShown(d.bottleOffered(.ml)), "798 ml")
+        var byHand = StatsDay(start: at(0), end: at(0, day: 16), complete: true)
+        byHand.bottleTakenMl = 118; byHand.bottleOfferedMl = 133
+        XCTAssertEqual(byHand.bottleTaken(.oz), 4); XCTAssertEqual(byHand.bottleOffered(.oz), 4.5)
+    }
+
     /// R4: a change too small to read in the unit is not shown ("▲ 0 oz").
     func testAnAverageBottleChangeNeverReadsAsZero() {
         XCTAssertNil(StatsCompare.bottleChange(1, unit: .oz))

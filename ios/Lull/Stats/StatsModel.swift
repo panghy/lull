@@ -44,11 +44,14 @@ struct StatsDay: Equatable, Identifiable {
     var milkMl: Double { formulaMl + breastMilkMl + unspecifiedMl }
     /// The milk as ounces, added bottle by bottle (each to 0.1 oz) as the day is built, so 6 × 118 ml reads 24 oz, not 23.9. Nil on a day built
     /// by hand: the ounces are then converted from the millilitres.
-    struct MilkOz: Equatable { var formula = 0.0, breast = 0.0, unspecified = 0.0 }
+    struct MilkOz: Equatable { var formula = 0.0, breast = 0.0, unspecified = 0.0, taken = 0.0, offered = 0.0 }
     var milkOz: MilkOz?
     private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
     /// The day's milk, in `unit`'s own terms (ml, or ounces summed per bottle).
     func milk(_ unit: VolumeUnit) -> Double { unit == .ml ? milkMl : round1(formula(.oz) + breastMilk(.oz) + unspecified(.oz)) }
+    /// The bottles taken / offered in `unit`'s own terms (ounces added bottle by bottle), so the Day view's tiles agree with its milk total.
+    func bottleTaken(_ unit: VolumeUnit) -> Double { unit == .ml ? bottleTakenMl : round1(milkOz?.taken ?? VolumeUnit.fromMl(bottleTakenMl)) }
+    func bottleOffered(_ unit: VolumeUnit) -> Double { unit == .ml ? bottleOfferedMl : round1(milkOz?.offered ?? VolumeUnit.fromMl(bottleOfferedMl)) }
     func formula(_ unit: VolumeUnit) -> Double { unit == .ml ? formulaMl : round1(milkOz?.formula ?? VolumeUnit.fromMl(formulaMl)) }
     func breastMilk(_ unit: VolumeUnit) -> Double { unit == .ml ? breastMilkMl : round1(milkOz?.breast ?? VolumeUnit.fromMl(breastMilkMl)) }
     func unspecified(_ unit: VolumeUnit) -> Double { unit == .ml ? unspecifiedMl : round1(milkOz?.unspecified ?? VolumeUnit.fromMl(unspecifiedMl)) }
@@ -268,6 +271,7 @@ enum StatsEngine {
                 case "breast_milk": d.breastMilkMl += taken; parts.breast += oz
                 default: d.unspecifiedMl += taken; parts.unspecified += oz
                 }
+                parts.taken += oz; parts.offered += VolumeUnit.fromMl(max(e.number("offeredMl") ?? taken, taken))
                 d.milkOz = parts
                 d.lastFeed = max(d.lastFeed ?? e.start, e.start)
             case EventKind.breast where e.start >= w.start && e.start < w.end:
