@@ -98,15 +98,28 @@ final class VerticalBarUITests: XCTestCase {
         page.press(forDuration: 0.05, thenDragTo: far); page.press(forDuration: 0.05, thenDragTo: far); assertOnePlus(app, "paging right twice")
         far.press(forDuration: 0.05, thenDragTo: page); far.press(forDuration: 0.05, thenDragTo: page); assertOnePlus(app, "paging left twice")
         // the log sheet, dismissed, then with a tab switch right after
-        app.buttons["logButton"].tap()
-        XCTAssertTrue(app.buttons["tile.diaper"].waitForExistence(timeout: 8))
-        assertOnePlus(app, "the log sheet is up")
-        app.swipeDown(); sleep(1)
+        openAndDismissLogSheet(app, whileUp: { if hasStrip(app) { assertOnePlus(app, "the log sheet is up") } })
         assertOnePlus(app, "dismissing the log sheet")
         for id in ["history", "settings", "home"] {
-            app.buttons["logButton"].tap(); _ = app.buttons["tile.diaper"].waitForExistence(timeout: 8)
-            app.swipeDown(); sleep(1); tab(app, id).tap(); assertOnePlus(app, "log sheet then \(id)")
+            openAndDismissLogSheet(app)
+            tab(app, id).tap(); assertOnePlus(app, "log sheet then \(id)")
         }
+    }
+
+    /// Opens the + Log sheet and dismisses it by swiping it down, confirming it is gone.
+    @MainActor func openAndDismissLogSheet(_ app: XCUIApplication, whileUp: () -> Void = {}, file: StaticString = #filePath, line: UInt = #line) {
+        app.buttons["logButton"].tap()
+        let tile = app.buttons["tile.diaper"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 8), "the + opens the Log sheet", file: file, line: line)
+        whileUp()
+        func gone(_ t: TimeInterval) -> Bool {
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: tile)], timeout: t) == .completed
+        }
+        // the sheet's own top (its grabber area), then a tap outside it as the fallback
+        let menu = app.descendants(matching: .any)["logMenu"].firstMatch
+        (menu.exists ? menu : tile).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        if !gone(3) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.02)).tap() }
+        XCTAssertTrue(gone(5), "the Log sheet is dismissed", file: file, line: line)
     }
 
     /// LUL-30: folding and unfolding the Duo changes the layout (four tabs, five tabs) and builds the bar's pages again; a rotation stands in

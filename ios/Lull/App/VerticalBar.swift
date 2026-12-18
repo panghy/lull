@@ -107,6 +107,9 @@ struct VerticalBarTabs<Content: View, Sky: View>: View {
         }
         .verticalBarAutomatic()
         .tint(Theme.accent)
+        // the + (and its popover) belong to the shown tab: a programmatic tab switch or a fold/unfold must not leave the popover binding set
+        .onChange(of: VerticalBar.shown(selection, mode: mode)) { if logPopover.wrappedValue { logPopover.wrappedValue = false } }
+        .onChange(of: mode) { if logPopover.wrappedValue { logPopover.wrappedValue = false } }
     }
 }
 
