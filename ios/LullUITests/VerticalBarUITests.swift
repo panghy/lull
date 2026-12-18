@@ -70,6 +70,73 @@ final class VerticalBarUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8), "the large Settings title")
     }
 
+    /// LUL-30: every + the system's vertical bar holds, on screen: our + buttons ("logButton", or "logButton.<tab>" for a hidden tab's),
+    /// not the History tab (it is labelled "Log" but has no identifier).
+    @MainActor func plusButtons(_ app: XCUIApplication) -> [XCUIElement] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logButton'")).allElementsBoundByIndex
+            .filter { $0.exists && !$0.frame.isEmpty && app.frame.intersects($0.frame) }
+    }
+    @MainActor func assertOnePlus(_ app: XCUIApplication, _ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        sleep(1)
+        let found = plusButtons(app)
+        XCTAssertEqual(found.count, 1, "exactly one + after \(when): \(found.map { "\($0.identifier)@\($0.frame)" })", file: file, line: line)
+    }
+
+    /// LUL-30: the vertical bar never accumulates a second +, whatever the tab switches, Home page swipes or log sheet dismissals before.
+    @MainActor func testTheVerticalBarKeepsExactlyOnePlus() throws {
+        let app = try launch()
+        assertOnePlus(app, "launch")
+        for _ in 0..<2 { for id in ["history", "settings", "chat", "home", "settings", "history", "home"] { tab(app, id).tap(); assertOnePlus(app, "switching to \(id)") } }
+        // rapid switching, no settling
+        for id in ["history", "settings", "home", "chat", "settings", "home"] { tab(app, id).tap() }
+        assertOnePlus(app, "rapid switching")
+        // Home's pages (Stats at the left)
+        let page = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.15))
+        let far = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.15))
+        page.press(forDuration: 0.05, thenDragTo: far); assertOnePlus(app, "paging right")
+        far.press(forDuration: 0.05, thenDragTo: page); assertOnePlus(app, "paging back")
+        page.press(forDuration: 0.05, thenDragTo: far); page.press(forDuration: 0.05, thenDragTo: far); assertOnePlus(app, "paging right twice")
+        far.press(forDuration: 0.05, thenDragTo: page); far.press(forDuration: 0.05, thenDragTo: page); assertOnePlus(app, "paging left twice")
+        // the log sheet, dismissed, then with a tab switch right after
+        openAndDismissLogSheet(app, whileUp: { if hasStrip(app) { assertOnePlus(app, "the log sheet is up") } })
+        assertOnePlus(app, "dismissing the log sheet")
+        for id in ["history", "settings", "home"] {
+            openAndDismissLogSheet(app)
+            tab(app, id).tap(); assertOnePlus(app, "log sheet then \(id)")
+        }
+    }
+
+    /// Opens the + Log sheet and dismisses it by swiping it down, confirming it is gone.
+    @MainActor func openAndDismissLogSheet(_ app: XCUIApplication, whileUp: () -> Void = {}, file: StaticString = #filePath, line: UInt = #line) {
+        app.buttons["logButton"].tap()
+        let tile = app.buttons["tile.diaper"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 8), "the + opens the Log sheet", file: file, line: line)
+        whileUp()
+        func gone(_ t: TimeInterval) -> Bool {
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: tile)], timeout: t) == .completed
+        }
+        // the sheet's own top (its grabber area), then a tap outside it as the fallback
+        let menu = app.descendants(matching: .any)["logMenu"].firstMatch
+        (menu.exists ? menu : tile).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        if !gone(3) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.02)).tap() }
+        XCTAssertTrue(gone(5), "the Log sheet is dismissed", file: file, line: line)
+    }
+
+    /// LUL-30: folding and unfolding the Duo changes the layout (four tabs, five tabs) and builds the bar's pages again; a rotation stands in
+    /// for it on the simulator. Whatever the layout, the bar holds one + each time.
+    @MainActor func testTheVerticalBarKeepsExactlyOnePlusWhenTheLayoutChanges() throws {
+        let app = try launch()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for round in 1...3 {
+            XCUIDevice.shared.orientation = .landscapeLeft; sleep(2)
+            assertOnePlus(app, "rotating to landscape (\(round))")
+            tab(app, round % 2 == 0 ? "settings" : "history").tap(); assertOnePlus(app, "a tab in landscape (\(round))")
+            XCUIDevice.shared.orientation = .portrait; sleep(2)
+            assertOnePlus(app, "rotating back to portrait (\(round))")
+            tab(app, "home").tap(); assertOnePlus(app, "Home again (\(round))")
+        }
+    }
+
     /// Screenshots (LULL_SHOT_DIR, LULL_SHOT_TAG); skipped otherwise.
     @MainActor func testShots() throws {
         let env = ProcessInfo.processInfo.environment
