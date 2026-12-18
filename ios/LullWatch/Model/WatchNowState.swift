@@ -22,7 +22,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var isAsleep: Bool { mode == .asleep }
 
     /// "Feed in", "Feed now", "Feed overdue", "Dream feed in", "Dream feed now".
-    var isFeedPhase: Bool { mode == .awake && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
+    var isFeedPhase: Bool { mode != .nursing && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
     /// "Nap soon" / "Bedtime soon" (from `cueFrom`), "Nap now" / "Bedtime now". "Next nap in" / "Bedtime in" is still the awake look.
     private var isPutDownPhase: Bool { !isFeedPhase && (phaseLabel.contains("soon") || phaseLabel.contains("now")) }
 
@@ -34,17 +34,17 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         case .paused, .none: nil
         }
         let icon: String = switch mode {
-        case .asleep: "moon.zzz.fill"
+        case .asleep: isFeedPhase ? "drop.fill" : "moon.zzz.fill"
         case .nursing: "drop.fill"
         case .awake: isFeedPhase ? "drop.fill" : (isOverdue || isPutDownPhase ? "moon.stars.fill" : "sun.max.fill")
         }
         let label: String = switch mode {
-        case .asleep: "Asleep"
+        case .asleep: isFeedPhase ? (isOverdue ? "Overdue" : "Feed") : "Asleep"
         case .nursing: "Feeding"
         case .awake: isOverdue ? "Overdue" : (isFeedPhase ? "Feed" : (isPutDownPhase ? (isBedtime ? "Bedtime soon" : "Nap soon") : "Awake"))
         }
         let tint: ComplicationTint = switch mode {
-        case .asleep: isOverdue ? .overdue : .asleep
+        case .asleep: isOverdue ? .overdue : (isFeedPhase ? .feeding : .asleep)
         case .nursing: .feeding
         case .awake: isOverdue ? .overdue : (isFeedPhase ? .feeding : (isPutDownPhase ? .cue : .awake))
         }
@@ -62,24 +62,16 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let openFeed = live.filter { $0.type == EventKind.breast && $0.endAt == nil && $0.startAt <= now.addingTimeInterval(120) }
             .max { $0.startAt < $1.startAt }
 
+        let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
+
         if let s = openSleep {
-            let row = plan?.rows.first { $0.sleepEventId == s.id } ?? s.plannedRow
-            let wakeBy = row?.gradient?.shouldWakeBy ?? row?.latest
-            let mustWake = row?.gradient?.mustWakeBy ?? row?.hardLimit
-            var label = "Asleep", symbol = "moon.zzz.fill", tint = LullActivityPresentation.Tint.lavender, overdue = false
-            if let mustWake, now >= mustWake { label = "Wake now"; symbol = "sun.horizon.fill"; tint = .overdue; overdue = true }
-            else if let wakeBy, now >= wakeBy { label = "Time to wake"; symbol = "sun.horizon.fill"; tint = .sand }
-            var track = LullActivityPresentation.Track.solid
-            if let wakeBy, wakeBy > s.startAt { track = .progress(s.startAt...wakeBy) }
-            return WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: .countUp(from: s.startAt), track: track,
-                                 subline: wakeBy.map { "wake by " + WatchFmt.short($0) }, isOverdue: overdue, openSleepId: s.id, openFeedId: openFeed?.id)
+            return asleepState(s, plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn, openFeedId: openFeed?.id)
         }
         if let f = openFeed {
             return WatchNowState(mode: .nursing, phaseLabel: "Nursing", symbol: "drop.fill", tint: .mint, clock: .countUp(from: f.startAt), track: .solid,
                                  subline: nil, isOverdue: false, openSleepId: nil, openFeedId: f.id)
         }
 
-        let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
         let elapsed: LullActivityPresentation.Clock = lastWake.map { .countUp(from: $0) } ?? .none
         func progress(to end: Date) -> LullActivityPresentation.Track { lastWake.flatMap { $0 < end ? .progress($0...end) : nil } ?? .solid }
         let sleepRow = nextSleepRow(plan: plan, live: live, now: now)
@@ -138,6 +130,70 @@ nonisolated struct WatchNowState: Equatable, Sendable {
                              track: ideal.map(progress(to:)) ?? .solid, subline: subline, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
     }
 
+    /// The open sleep, as `HomeV2.RingCentre` reads it while asleep: the wake only from a real `shouldWakeBy` / `mustWakeBy` after the sleep
+    /// began (never the put-down limits `latest` / `hardLimit`), and the dream feed alongside it.
+    private static func asleepState(_ s: EventDTO, plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool, openFeedId: String?) -> WatchNowState {
+        let row = plan?.rows.first { $0.sleepEventId == s.id } ?? s.plannedRow
+        func real(_ g: Gradient?) -> Gradient? { g.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil } }
+        func after(_ d: Date?) -> Date? { d.flatMap { $0 > s.startAt ? $0 : nil } }
+        var gradient = real(row?.gradient)
+        if after(gradient?.shouldWakeBy) == nil, after(gradient?.mustWakeBy) == nil, row == nil || row?.kind == PlanKind.bedtime {
+            // by night, the bedtime row's morning: only when this sleep is the night's (the night is open, or it began from the row's window on),
+            // so an unplanned daytime nap never borrows tonight's wake
+            let bedtime = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })
+            let isNight = plan?.night?.isOpen == true || bedtime.map { s.startAt >= $0.earliest } == true
+            let night = isNight ? real(bedtime?.gradient) : nil
+            if after(night?.shouldWakeBy) != nil || after(night?.mustWakeBy) != nil { gradient = night }
+        }
+        var wakeBy = after(gradient?.shouldWakeBy), mustWake = after(gradient?.mustWakeBy)
+        // past the morning overrun the wake is over (as on the iPhone): no stale "wake by <past time>"
+        if let anchor = mustWake ?? wakeBy, now >= anchor.addingTimeInterval(Self.morningOverrun) { wakeBy = nil; mustWake = nil }
+        let wakeTarget = wakeBy ?? mustWake
+        func make(_ label: String, _ symbol: String, _ tint: LullActivityPresentation.Tint, overdue: Bool = false, clock: LullActivityPresentation.Clock,
+                  track: LullActivityPresentation.Track = .solid, subline: String?) -> WatchNowState {
+            WatchNowState(mode: .asleep, phaseLabel: label, symbol: symbol, tint: tint, clock: clock, track: track, subline: subline,
+                          isOverdue: overdue, openSleepId: s.id, openFeedId: openFeedId)
+        }
+        func wakeBySubline(_ d: Date) -> String { "wake by " + WatchFmt.short(d) }
+
+        // 1. Past the must-wake time (for the morning overrun)
+        if let mustWake, now >= mustWake {
+            return make("Wake now", "sun.horizon.fill", .overdue, overdue: true, clock: .countUp(from: mustWake), subline: wakeBySubline(mustWake))
+        }
+        // 2. Past the should-wake time
+        if let wakeBy, now >= wakeBy {
+            let must = mustWake.flatMap { $0 > now ? $0 : nil }
+            return make("Time to wake", "sun.horizon.fill", .sand, clock: .countUp(from: s.startAt),
+                        track: must.map { .progress(s.startAt...$0) } ?? .solid, subline: (mustWake ?? wakeBy).map(wakeBySubline))
+        }
+        // 3. A dream feed that is due
+        let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn).filter(\.isDreamFeed)
+        if let due = dreams.last(where: \.isDueNow) {
+            if due.isOverdue {
+                return make("Dream feed overdue", "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely), subline: "due " + WatchFmt.short(due.likely))
+            }
+            return make("Dream feed now", "drop.fill", .sand, clock: .countUp(from: s.startAt), subline: "due " + WatchFmt.short(due.likely))
+        }
+        // 4. Within the hour, the soonest countdown; a tie goes to the wake
+        let nextDream = dreams.filter { !$0.isDueNow && $0.likely > now }.min { $0.likely < $1.likely }
+        let dreamSoon = nextDream.flatMap { $0.likely.timeIntervalSince(now) <= 3600 ? $0 : nil }
+        let wakeSoon = wakeTarget.flatMap { $0 > now && $0.timeIntervalSince(now) <= 3600 ? $0 : nil }
+        if let f = dreamSoon, wakeSoon.map({ f.likely < $0 }) ?? true {
+            return make("Dream feed in", "drop.fill", .mint, clock: .countDown(to: f.likely),
+                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid, subline: "dream feed " + WatchFmt.short(f.likely))
+        }
+        if let wakeTarget, let w = wakeSoon {
+            return make("Wake in", "sun.horizon.fill", .lavender, clock: .countDown(to: w), track: .progress(s.startAt...w), subline: wakeBySubline(wakeTarget))
+        }
+        // 5. Otherwise how long, and the soonest thing ahead
+        if let f = nextDream, wakeTarget.map({ f.likely < $0 }) ?? true {
+            return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
+                        track: s.startAt < f.likely ? .progress(s.startAt...f.likely) : .solid, subline: "dream feed " + WatchFmt.short(f.likely))
+        }
+        return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
+                    track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
+    }
+
     /// A feed the planner predicts, as `FeedPrediction.list` decides it on the iPhone.
     struct PredictedFeed: Equatable {
         var id: String
@@ -150,6 +206,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
     /// How long before its window an early feed still counts as that feed; how long past its likely time a due feed is overdue; how long past
     /// its latest time it stops showing (`FeedPrediction.earlyLead`, `LiveActivityProjection.overdueAfter`, `overdueWindow`).
+    /// How long past the must-wake time (or the should-wake, with no must) the wake is still shown (`LiveActivityProjection.morningOverrun`).
+    static let morningOverrun: TimeInterval = 2 * 3600
     static let feedEarlyLead: TimeInterval = 3600, feedOverdueAfter: TimeInterval = 15 * 60, feedWindowEnd: TimeInterval = 2 * 3600
 
     /// The plan's feed and dream feed rows that no logged feed accounts for, past-window ones left out. At most one is due: the latest.
