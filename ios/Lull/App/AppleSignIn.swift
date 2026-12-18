@@ -46,3 +46,9 @@ enum AppleSignIn {
         data.flatMap { String(data: $0, encoding: .utf8) }
     }
 }
+
+nonisolated extension VolumeUnit {
+    /// LUL-34: what a brand-new family starts with: ounces for a US locale, millilitres elsewhere. Sent at sign-in; the server ignores it for an existing family.
+    static func forLocale(_ locale: Locale) -> VolumeUnit { locale.measurementSystem == .us ? .oz : .ml }
+    static var localeDefault: VolumeUnit { forLocale(.current) }
+}

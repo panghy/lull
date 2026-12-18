@@ -69,16 +69,36 @@ nonisolated enum WatchQuickLog {
     /// The same step and floor as the iPhone's `BottleAmount.step`; 500 ml is the Watch card's ceiling.
     static let bottleStepMl = 5
     static let bottleRange = 5...500
+    /// The top of the Bottle card in ounces: 17 oz would be 503 ml, over the 500 ml ceiling, so the card stops at 16.5 oz (488 ml).
+    static let bottleMaxOz = 16.5
 
     /// The primary pill above the tiles: Asleep while awake, Woke up while asleep.
     static func primary(for state: WatchNowState) -> WatchQuickAction { state.isAsleep ? .wokeUp : .asleep }
 
     static func steppedBottle(_ ml: Int, by steps: Int) -> Int { min(bottleRange.upperBound, max(bottleRange.lowerBound, ml + steps * bottleStepMl)) }
 
-    /// The Bottle card opens on the last amount, on the 5 ml grid.
+    /// LUL-34: the Bottle card's range in `unit`: 5...500 ml, or 0.5...17 oz (0.5 oz is 15 ml; 17 oz would be 503 ml, so the top stops at 16.5 oz).
+    static func bottleRange(_ unit: VolumeUnit) -> ClosedRange<Int> { unit == .ml ? bottleRange : VolumeUnit.oz.stepMl...VolumeUnit.toMl(oz: bottleMaxOz) }
+
+    /// One step in `unit` (`direction` ±1): 5 ml, or 0.5 oz, on the unit's own grid and inside its range.
+    static func steppedBottle(_ ml: Int, direction: Int, unit: VolumeUnit) -> Int {
+        let r = bottleRange(unit)
+        let next = unit.stepped(ml, by: unit == .ml ? Double(direction * 5) : Double(direction) * 0.5, maxMl: r.upperBound)
+        return min(r.upperBound, max(r.lowerBound, next))
+    }
+
+    /// The Bottle card opens on the last amount, on the unit's grid (5 ml, or the nearest 0.5 oz).
     static func initialBottleMl(_ snapshot: WatchSnapshot) -> Int {
+        let unit = snapshot.unit
+        let r = bottleRange(unit)
+        if unit == .oz { return min(r.upperBound, max(r.lowerBound, unit.snapped(snapshot.lastMl, maxMl: r.upperBound))) }
         let snapped = Int((Double(snapshot.lastMl) / Double(bottleStepMl)).rounded()) * bottleStepMl
-        return min(bottleRange.upperBound, max(bottleRange.lowerBound, snapped))
+        return min(r.upperBound, max(r.lowerBound, snapped))
+    }
+
+    /// What a one-tap Bottle logs: the last amount as it was (ml), or on the 0.5 oz grid (oz), so the tile, the pill and History read the same.
+    static func quickBottleMl(_ snapshot: WatchSnapshot) -> Int {
+        snapshot.unit == .ml ? snapshot.lastMl : initialBottleMl(snapshot)
     }
 
     /// The side a feed ended on (or is on now): its last entry in `sides`.
@@ -97,7 +117,7 @@ nonisolated enum WatchQuickLog {
 
     /// The tiles under the primary pill. Bottle and Breast never move: awake the bottom row is a full-width Diaper, asleep it is Stir | Diaper.
     static func slots(for state: WatchNowState, snapshot: WatchSnapshot, now: Date) -> [WatchGridSlot] {
-        let bottle = WatchGridSlot(kind: .sheet(.bottle), title: "Bottle", subtitle: "\(snapshot.lastMl) ml", symbol: "waterbottle.fill")
+        let bottle = WatchGridSlot(kind: .sheet(.bottle), title: "Bottle", subtitle: snapshot.unit.format(quickBottleMl(snapshot)), symbol: "waterbottle.fill")
         let breast: WatchGridSlot
         if state.mode == .nursing, case .countUp(let from) = state.clock {
             breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Feeding · \(WatchFmt.duration(now.timeIntervalSince(from)))", symbol: "heart.fill")
@@ -145,7 +165,7 @@ nonisolated enum WatchQuickLog {
         func bottle(_ ml: Int, milk: String) -> WatchPlannedLog {
             let wire = WatchMilk(stored: milk).wire
             let e = event(EventKind.bottle, end: now, payload: ["milk": .string(wire), "takenMl": .number(Double(ml)), "offeredMl": .number(Double(ml))])
-            return created(e, "Bottle saved", "\(ml) ml")
+            return created(e, "Bottle saved", snapshot.unit.format(ml))
         }
         func diaper(_ kind: WatchDiaperKind) -> WatchPlannedLog {
             created(event(EventKind.diaper, end: now, payload: ["kind": .string(kind.rawValue)]), "Diaper saved", kind.title)
@@ -160,8 +180,8 @@ nonisolated enum WatchQuickLog {
         case .wokeUp:
             guard let id = state.openSleepId else { return nil }
             return WatchPlannedLog(ops: [.patchEnd(eventId: id, endAt: now, updatedAt: now)], undo: .ended(eventId: id), title: "Woke up", detail: nil)
-        case .bottle: return bottle(snapshot.lastMl, milk: snapshot.lastMilk)
-        case .bottleCustom(let ml, let milk): return bottle(min(bottleRange.upperBound, max(bottleRange.lowerBound, ml)), milk: milk)
+        case .bottle: return bottle(quickBottleMl(snapshot), milk: snapshot.lastMilk)
+        case .bottleCustom(let ml, let milk): return bottle(min(bottleRange.upperBound, max(bottleRange(snapshot.unit).lowerBound, ml)), milk: milk)
         case .breastStart(let side):
             return created(event(EventKind.breast, payload: ["sides": .array([.string(side)])]), "Feeding", side.capitalized)
         case .breastSwitch(let side):

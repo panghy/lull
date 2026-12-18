@@ -105,7 +105,7 @@ struct PadEntryGroup: Equatable {
     var subtitle: String
     var rows: [Row]
 
-    init(entries: [EventDTO], events: [EventDTO], isNight: Bool, calendar: Calendar, plan: PlanDTO? = nil, account: AccountDTO? = nil) {
+    init(entries: [EventDTO], events: [EventDTO], isNight: Bool, calendar: Calendar, plan: PlanDTO? = nil, account: AccountDTO? = nil, unit: VolumeUnit = .ml) {
         let es = entries.sorted { $0.start < $1.start }
         title = es.count == 1 ? "1 entry" : "\(es.count) entries"
         let first = es.first?.start ?? Date(), last = es.last?.start ?? first
@@ -120,7 +120,7 @@ struct PadEntryGroup: Equatable {
         rows = es.compactMap { e in
             guard let entry = DayRingModel.Entry(event: e, events: events) else { return nil }
             return Row(id: e.id, heading: PadEntryGroup.heading(entry), time: RingText.time(e.start, calendar: calendar),
-                       detail: PadEntryGroup.detail(entry, event: e), kind: entry.kind,
+                       detail: PadEntryGroup.detail(entry, event: e, unit: unit), kind: entry.kind,
                        note: EventText.note(e), loggedBy: LoggedBy.text(memberId: e.memberId, account: account))
         }
     }
@@ -131,14 +131,14 @@ struct PadEntryGroup: Equatable {
     }
 
     /// "60 ml formula. Offered 90 ml, took 60 ml.", "Left, 14 min.": whole sentences, nothing made up (a diaper's kind is in its heading).
-    static func detail(_ e: DayRingModel.Entry, event: EventDTO) -> String {
+    static func detail(_ e: DayRingModel.Entry, event: EventDTO, unit: VolumeUnit = .ml) -> String {
         var sentences: [String] = []
         switch e.kind {
         case .bottle(let ml, let milk):
-            let first = [ml.map { "\(Int($0.rounded())) ml" }, milk.map { $0.replacingOccurrences(of: "_", with: " ") }].compactMap { $0 }.joined(separator: " ")
+            let first = [ml.map { unit.format($0) }, milk.map { $0.replacingOccurrences(of: "_", with: " ") }].compactMap { $0 }.joined(separator: " ")
             if !first.isEmpty { sentences.append(first) }
             if let o = event.payload["offeredMl"]?.doubleValue, let t = event.payload["takenMl"]?.doubleValue, o > t {
-                sentences.append("Offered \(Int(o.rounded())) ml, took \(Int(t.rounded())) ml")
+                sentences.append("Offered \(unit.format(o)), took \(unit.format(t))")
             }
         case .breast(let sides, let minutes):
             let s = [sides.isEmpty ? nil : sides.joined(separator: " and ").capitalized, minutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: ", ")
@@ -288,7 +288,7 @@ struct TimelineEntriesSheet: View {
         Group {
             if padDetail {
                 PadEntryGroupPopover(group: PadEntryGroup(entries: store.events.filter { ids.contains($0.id) && !$0.deleted }, events: store.events,
-                                                          isNight: store.home.isNight, calendar: store.calendar, plan: store.plan, account: store.familyAccount()),
+                                                          isNight: store.home.isNight, calendar: store.calendar, plan: store.plan, account: store.familyAccount(), unit: store.volumeUnit),
                                      palette: store.home.isNight ? .night : .day,
                                      onEdit: { id in editing = store.events.first { $0.id == id } }, onClose: { dismiss() })
             } else {

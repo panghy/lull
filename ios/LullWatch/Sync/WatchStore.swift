@@ -8,17 +8,20 @@ nonisolated struct WatchHints: Equatable, Sendable {
     var lastMilk: String?
     var lastLocation: String?
     var signedIn: Bool?
+    /// LUL-34: the family's unit, parsed strictly (an unknown value is nil: nothing changes).
+    var volumeUnit: VolumeUnit?
     /// Debug builds only: a development server (`WatchAPIClient.resolveBase` ignores it in Release).
     var apiBaseURL: String?
 
-    init(activeBabyId: String? = nil, lastMl: Int? = nil, lastMilk: String? = nil, lastLocation: String? = nil, signedIn: Bool? = nil, apiBaseURL: String? = nil) {
+    init(activeBabyId: String? = nil, lastMl: Int? = nil, lastMilk: String? = nil, lastLocation: String? = nil, signedIn: Bool? = nil, apiBaseURL: String? = nil, volumeUnit: VolumeUnit? = nil) {
         self.activeBabyId = activeBabyId; self.lastMl = lastMl; self.lastMilk = lastMilk; self.lastLocation = lastLocation
-        self.signedIn = signedIn; self.apiBaseURL = apiBaseURL
+        self.signedIn = signedIn; self.apiBaseURL = apiBaseURL; self.volumeUnit = volumeUnit
     }
 
     init(_ d: [String: Any]) {
         self.init(activeBabyId: (d["activeBabyId"] as? String)?.lowercased(), lastMl: d["lastMl"] as? Int, lastMilk: d["lastMilk"] as? String,
-                  lastLocation: d["lastLocation"] as? String, signedIn: d["signedIn"] as? Bool, apiBaseURL: d["apiBaseURL"] as? String)
+                  lastLocation: d["lastLocation"] as? String, signedIn: d["signedIn"] as? Bool, apiBaseURL: d["apiBaseURL"] as? String,
+                  volumeUnit: VolumeUnit.parse(d["volumeUnit"] as? String))
     }
 }
 
@@ -223,6 +226,7 @@ final class WatchStore {
         if let ml = h.lastMl, ml > 0 { snapshot.lastMl = ml }
         if let milk = h.lastMilk, !milk.isEmpty { snapshot.lastMilk = milk }
         if let place = h.lastLocation, !place.isEmpty { snapshot.lastLocation = place }
+        if let unit = h.volumeUnit { snapshot.volumeUnit = unit }
         pendingCount = queue.count
         persist()
     }
@@ -231,7 +235,8 @@ final class WatchStore {
     func wipeEverything() {
         flushTask?.cancel(); flushTask = nil; undoTask?.cancel(); cancelFollowUp()
         auth.wipe(); queue.wipe(); snapshotStore.wipe(); complication.wipe()
-        snapshot = WatchSnapshot(); undoPill = nil; pendingCount = 0; isSignedIn = false; lastPublished = nil
+        snapshot = WatchSnapshot()   // the unit goes back to ml with it
+        undoPill = nil; pendingCount = 0; isSignedIn = false; lastPublished = nil
         reloadComplications()
         invalidateRecommendations()
     }
@@ -272,6 +277,7 @@ final class WatchStore {
             since = page.cursor
             snapshot.cursors[babyId] = page.cursor
             if let tz = page.family?.timeZone { snapshot.timeZone = tz }
+            if let unit = VolumeUnit.parse(page.family?.volumeUnit) { snapshot.volumeUnit = unit }
             if !page.hasMore {
                 if let u = page.update { snapshot.plans[babyId] = u }
                 break

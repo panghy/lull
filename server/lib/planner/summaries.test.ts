@@ -78,6 +78,18 @@ describe("the daily summary", () => {
     expect(summary.bottleVolume).toBe("8.5 oz");
   });
 
+  it("sums an ounce family's bottles one by one: 6 x 118 ml is 24 oz, not 23.9 (LUL-34 R1)", () => {
+    const six = Array.from({ length: 6 }, (_, i) =>
+      ev("feed_bottle", ny("2026-12-07", `${String(8 + i).padStart(2, "0")}:00`), null, {
+        takenMl: 118,
+      }),
+    );
+    const summary = dailySummary(six, "2026-12-07", TZ, "oz");
+    expect(summary.bottleMl).toBe(708);
+    expect(summary.bottleOz).toBe(24);
+    expect(summary.bottleVolume).toBe("24 oz");
+  });
+
   it("is empty for a day without events", () => {
     expect(dailySummary(day, "2026-12-01", TZ)).toMatchObject({
       daySleepMin: 0,

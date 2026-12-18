@@ -85,7 +85,7 @@ enum HistoryDay {
     /// that began last evening and ended after midnight on `day` is seen. A night waking is a night sleep that ENDED on `day` before the
     /// morning (as Home judges it: the plan's can-wake-from, else 5:00 AM) and is not the sleep the parent ended with Up for the day:
     /// the morning wake-up is not one, and a stir is not either. A sleep that ran into the night is a night, not a nap.
-    static func counts(_ events: [EventDTO], day: Date, allEvents: [EventDTO], plan: PlanDTO?, calendar: Calendar) -> String {
+    static func counts(_ events: [EventDTO], day: Date, allEvents: [EventDTO], plan: PlanDTO?, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
         let live = events.filter { !$0.deleted }
         let naps = live.filter { s in
             s.type == EventKind.sleep && !HomeModel.isNightSleep(s, plan: plan, calendar: calendar)
@@ -97,7 +97,7 @@ enum HistoryDay {
         func add(_ n: Int, _ one: String, _ many: String) { if n > 0 { parts.append("\(n) \(n == 1 ? one : many)") } }
         add(naps, "nap", "naps")
         add(wakings, "night waking", "night wakings")
-        parts.append(contentsOf: feedSummary(live, day: day, calendar: calendar).map { [$0] } ?? [])
+        parts.append(contentsOf: feedSummary(live, day: day, calendar: calendar, unit: unit).map { [$0] } ?? [])
         add(diapers, "diaper", "diapers")
         return parts.joined(separator: " · ")
     }
@@ -119,22 +119,23 @@ enum HistoryDay {
 
     /// "6 feeds (420 ml, 35 min)": the bottles' ml (taken, else offered when taken is not logged) and the breast minutes of the feeds that
     /// started on `day`. A negative or non-finite amount counts as nothing.
-    static func feedSummary(_ events: [EventDTO], day: Date, calendar: Calendar) -> String? {
+    static func feedSummary(_ events: [EventDTO], day: Date, calendar: Calendar, unit: VolumeUnit = .ml) -> String? {
         let start = calendar.startOfDay(for: day)
         guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
         let feeds = events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted && $0.start >= start && $0.start < next }
         guard !feeds.isEmpty else { return nil }
-        let ml = feeds.filter { $0.type == EventKind.bottle }.reduce(0.0) { sum, e in
+        let bottles = feeds.filter { $0.type == EventKind.bottle }.map { e -> Double in
             let v = e.payload["takenMl"]?.doubleValue ?? e.payload["offeredMl"]?.doubleValue ?? 0
-            return sum + (v.isFinite && v > 0 ? v : 0)
+            return v.isFinite && v > 0 ? v : 0
         }
+        let total = unit.total(bottles)
         let min = feeds.filter { $0.type == EventKind.breast }.reduce(0) { sum, e in
             guard let end = e.end, end > e.start else { return sum }
             let m = Int((end.timeIntervalSince(e.start) / 60).rounded())
             return m > 0 ? sum + m : sum
         }
         var totals: [String] = []
-        if ml.rounded() >= 1, ml < 1e9 { totals.append("\(Int(ml.rounded())) ml") }
+        if (unit == .ml ? total.rounded() >= 1 : total >= 0.1), total < 1e9 { totals.append(unit.formatShown(total)) }
         if min > 0 { totals.append("\(min) min") }
         let head = "\(feeds.count) \(feeds.count == 1 ? "feed" : "feeds")"
         return totals.isEmpty ? head : "\(head) (\(totals.joined(separator: ", ")))"
@@ -164,8 +165,8 @@ enum HistoryRowText {
     static func time(_ e: EventDTO, calendar: Calendar) -> String { Fmt.clockAmPm(e.start, calendar: calendar) }
 
     /// A sleep's span and place ("11:04 am – 12:38 pm · Crib"); the others as everywhere in the app.
-    static func detail(_ e: EventDTO, baby: BabyRef, calendar: Calendar) -> String {
-        let base = EventText.detail(e, baby: baby)
+    static func detail(_ e: EventDTO, baby: BabyRef, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
+        let base = EventText.detail(e, baby: baby, unit: unit)
         guard e.type == EventKind.sleep else { return base }
         let span = e.end.map { "\(Fmt.clockAmPm(e.start, calendar: calendar)) – \(Fmt.clockAmPm($0, calendar: calendar))" }
             ?? "since \(Fmt.clockAmPm(e.start, calendar: calendar))"

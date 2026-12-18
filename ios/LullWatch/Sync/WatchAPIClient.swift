@@ -56,7 +56,7 @@ nonisolated final class WatchAPIClient: @unchecked Sendable {
         var serverTime: Date?
         var baby: BabyDTO?
         var family: Family?
-        struct Family: Decodable { var id: String; var timeZone: String? }
+        struct Family: Decodable { var id: String; var timeZone: String?; var volumeUnit: String? }
     }
 
     func sync(babyId: String?, since: String?, limit: Int = 500) async throws -> SyncResult {

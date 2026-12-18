@@ -154,6 +154,21 @@ final class AppStore {
     var feedPauses: [String: FeedPause] = [:]
     /// What the Log sheet remembers (last kind, amount, place, tile order).
     var prefs = LogPrefs()
+    /// LUL-34: the family's volume unit, as the server last said (sign-in, sync, Settings). Only how a volume is shown and stepped:
+    /// events stay whole millilitres. `ml` until the server says otherwise.
+    private(set) var volumeUnit: VolumeUnit = .ml
+    /// The unit changed (Settings here, or the owner on another phone): widgets, Live Activities and the Watch follow.
+    var onVolumeUnitChanged: (() -> Void)?
+
+    /// Takes the family's unit from a server answer (nil: the answer had none, nothing changes). Returns true when it changed.
+    @discardableResult
+    func applyVolumeUnit(_ unit: VolumeUnit?) -> Bool {
+        guard let unit, unit != volumeUnit else { return false }
+        volumeUnit = unit
+        saveBlob("volumeUnit", unit)
+        onVolumeUnitChanged?()
+        return true
+    }
     /// "Diaper saved · Undo": the last quick entry, for a few seconds.
     var lastSaved: SavedLine?
 
@@ -164,7 +179,8 @@ final class AppStore {
     // MARK: Onboarding
 
     /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
-    func afterSignIn(baby: BabyDTO?, joining: Bool = false) {
+    func afterSignIn(baby: BabyDTO?, joining: Bool = false, volumeUnit: VolumeUnit? = nil) {
+        applyVolumeUnit(volumeUnit)
         // Someone who signed in to join a family has no baby to set up: onboarding is for the family they start.
         setOnboardingPending(!joining && baby != nil && baby?.name == nil)
         if let baby { setBaby(baby) }
@@ -343,6 +359,7 @@ final class AppStore {
                 saveBlob("cursor", page.cursor, baby: id)
                 if !isFreeMode(), let p = page.update?.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
                 if let b = page.baby, let i = babies.firstIndex(where: { $0.id == id }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
+                applyVolumeUnit(page.family?.volumeUnit)
                 if !page.hasMore || page.cursor == from { break }
             }
             return true
@@ -499,6 +516,7 @@ final class AppStore {
         babies = blob("babies", [BabyDTO].self) ?? []
         maxBabies = blob("maxBabies", Int.self)
         recentBabies = blob("recentBabies", [String].self) ?? []
+        volumeUnit = blob("volumeUnit", VolumeUnit.self) ?? .ml
         currentBabyID = blob("currentBaby", String.self)
         // A cache from before there were several babies: it is its baby's.
         if currentBabyID == nil, let legacy = blob("baby", BabyDTO.self) { adopt(legacy.id) }
@@ -1541,6 +1559,7 @@ final class AppStore {
                 cursor = page.cursor; saveBlob("cursor", page.cursor)
                 pageUpdate = page.update ?? pageUpdate
                 if let b = page.baby, babyEdits == editsAtStart { setBaby(b) }   // not a page read before a change made here
+                applyVolumeUnit(page.family?.volumeUnit)   // LUL-34: the owner's switch reaches every caregiver here
                 if !page.hasMore || page.cursor == since { break }
             }
             reloadEvents()
@@ -2016,6 +2035,7 @@ final class AppStore {
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"
+        volumeUnit = .ml
         currentBabyID = nil; babies = []; maxBabies = nil; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast

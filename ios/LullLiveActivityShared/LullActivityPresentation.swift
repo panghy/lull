@@ -171,15 +171,22 @@ nonisolated struct LullActivityPresentation: Equatable {
         }
     }
 
-    /// "Bottle ~120 ml", "Dream feed ~110 ml", "Breast feed", "Feed".
+    /// "Bottle ~120 ml" (or "Bottle ~4 oz"), "Dream feed ~110 ml", "Breast feed", "Feed".
     static func feedName(_ s: LullActivityAttributes.ContentState) -> String {
-        let amount = s.feedAmountMl.map { " ~\($0) ml" } ?? ""
+        let amount = s.feedAmountMl.map { " ~\(s.unit.format($0))" } ?? ""
         if s.isDreamFeed == true { return "Dream feed" + (s.feedMethod == "breast" ? "" : amount) }
         switch s.feedMethod {
         case "bottle": return "Bottle" + amount
         case "breast": return "Breast feed"
         default: return "Feed" + amount
         }
+    }
+
+    /// `feedName` for VoiceOver: "Bottle about 120 millilitres", "Bottle about 4 fluid ounces".
+    static func spokenFeedName(_ s: LullActivityAttributes.ContentState) -> String {
+        let named = feedName(s)
+        guard let ml = s.feedAmountMl else { return named }
+        return named.replacingOccurrences(of: " ~\(s.unit.format(ml))", with: " about \(s.unit.spoken(ml))")
     }
 
     // MARK: Buttons
@@ -219,9 +226,9 @@ nonisolated struct LullActivityPresentation: Equatable {
                 if let ml = s.feedAmountMl {
                     if p == .feedOverdue {
                         return [secondary("Log Actual", req(.logBottle), "Log actual feed in Lull", link: feedLink),
-                                primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle now")]
+                                primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle now")]
                     }
-                    return [second, primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle")]
+                    return [second, primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle")]
                 }
                 // no amount: Log feed already opens the Feeding card, so no second link
                 return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: feedLink)]
@@ -260,7 +267,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         if let t = s.targetDate, s.target != nil {
             let at = Fmt.clockAmPm(t, calendar: calendar)
             switch s.target {
-            case .feedAt, .feedNow: parts.append("\(feedName(s).replacingOccurrences(of: "~", with: "about ").replacingOccurrences(of: " ml", with: " millilitres")) at \(at)")
+            case .feedAt, .feedNow: parts.append("\(spokenFeedName(s)) at \(at)")
             case .wakeIn: parts.append("ideal wake at \(at)")
             case .idealDown: parts.append("ideal at \(at)")
             case .downBy: parts.append("down by \(at)")

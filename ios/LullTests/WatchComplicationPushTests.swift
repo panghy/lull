@@ -122,7 +122,7 @@ import XCTest
         c = try XCTUnwrap(transport.contexts.last)
         XCTAssertEqual(c["lastMilk"] as? String, "formula", "the complication after hints keeps them")
         XCTAssertEqual(decoded(c["complication"])?.babies[1].phaseLabel, "Awake")
-        XCTAssertEqual(Set(c.keys), ["activeBabyId", "lastMl", "lastMilk", "lastLocation", "signedIn", "snapshotUpdatedAt", "complication"])
+        XCTAssertEqual(Set(c.keys), ["activeBabyId", "lastMl", "lastMilk", "lastLocation", "signedIn", "snapshotUpdatedAt", "volumeUnit", "complication"])
     }
 
     func testSignOutClearsTheLastPayloadZeroesTheContextAndTellsTheComplication() throws {

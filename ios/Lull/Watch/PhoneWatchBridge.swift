@@ -43,6 +43,8 @@ final class PhoneWatchBridge {
         var lastMl: Int
         var lastMilk: String
         var lastLocation: String
+        /// LUL-34: the family's unit. Rides in the signed-in context only (never in `signedOut()`, never in the complication payload).
+        var volumeUnit: VolumeUnit = .ml
     }
 
     static let ackKey = "watch.provisionedAck"
@@ -122,7 +124,8 @@ final class PhoneWatchBridge {
         defer { minting = false }
         guard let token = try? await api.mintWatchToken(appBuild: appBuild), isSignedIn() else { return }
         let h = hints()
-        var message: [String: Any] = ["type": "watchAuth", "token": token, "lastMl": h.lastMl, "lastMilk": h.lastMilk, "lastLocation": h.lastLocation]
+        var message: [String: Any] = ["type": "watchAuth", "token": token, "lastMl": h.lastMl, "lastMilk": h.lastMilk, "lastLocation": h.lastLocation,
+                                       "volumeUnit": h.volumeUnit.rawValue]
         if let id = h.activeBabyId { message["activeBabyId"] = id }
         send(message)
         publishHints()
@@ -133,7 +136,7 @@ final class PhoneWatchBridge {
         guard isSignedIn() else { return nil }
         let h = hints()
         var context: [String: Any] = ["lastMl": h.lastMl, "lastMilk": h.lastMilk, "lastLocation": h.lastLocation, "signedIn": true,
-                                      "snapshotUpdatedAt": clock().timeIntervalSince1970]
+                                      "volumeUnit": h.volumeUnit.rawValue, "snapshotUpdatedAt": clock().timeIntervalSince1970]
         if let id = h.activeBabyId { context["activeBabyId"] = id }
         if let payload = lastPushedPayload, let data = ComplicationStore.encodePayload(payload) { context["complication"] = data }
         return context

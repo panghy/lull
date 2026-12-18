@@ -175,7 +175,8 @@ struct FeedEntry: View {
         let begin = min(prefill?.start ?? at ?? store.now, store.now)
         _start = State(initialValue: begin); _end = State(initialValue: min(begin.addingTimeInterval(15 * 60), store.now))
         _past = State(initialValue: prefill == nil && begin < store.now.addingTimeInterval(-60))
-        let ml = prefill?.ml ?? store.prefs.lastMl
+        // LUL-34: in ounces the sheet opens on the half-ounce grid (120 ml reads 4 oz, not 4.1)
+        let ml = store.volumeUnit == .ml ? (prefill?.ml ?? store.prefs.lastMl) : store.volumeUnit.snapped(prefill?.ml ?? store.prefs.lastMl)
         _ml = State(initialValue: ml); _milk = State(initialValue: prefill?.milk ?? store.prefs.lastMilk)
         _offered = State(initialValue: ml)
     }
@@ -211,7 +212,7 @@ struct FeedEntry: View {
     /// (the running feed). The ids are the ones each had before.
     private var action: (title: String, tint: Color, id: String, enabled: Bool, run: () -> Void) {
         if kind == .bottle {
-            return ("Log bottle · \(ml) ml", Theme.mint, "bottle.save", true, {
+            return ("Log bottle · \(store.volumeUnit.format(ml))", Theme.mint, "bottle.save", true, {
                 // a prediction's bottle: offered and taken both, unless it was not finished
                 let e = store.logBottle(ml: ml, milk: milk, offered: unfinished ? max(offered, ml) : (prefill == nil ? nil : ml), at: min(start, store.now), note: note)
                 logged(e)
@@ -284,9 +285,9 @@ struct FeedEntry: View {
           GlassSection(title: unfinished ? LogText.drank(store.ref) : "Amount") {
             amountBlock(title: nil, value: $ml, idPrefix: "ml")
             HStack(spacing: 8) {
-                ForEach(BottleAmount.presets, id: \.self) { p in
+                ForEach(BottleAmount.presets(store.volumeUnit), id: \.self) { p in
                     Button { ml = p; if offered < p { offered = p } } label: {
-                        Text("\(p)").frame(maxWidth: .infinity, minHeight: 48)
+                        Text(store.volumeUnit == .ml ? "\(p)" : store.volumeUnit.format(p)).frame(maxWidth: .infinity, minHeight: 48)
                             .glassButton(ml == p ? .selected(Theme.mint) : .plain, in: Capsule())
                             .foregroundStyle(Theme.text).font(Theme.ui(17, weight: .semibold))
                     }.buttonStyle(.plain).accessibilityIdentifier("ml.\(p)")
@@ -307,35 +308,55 @@ struct FeedEntry: View {
     }
 
     private func amountBlock(title: String?, value: Binding<Int>, idPrefix: String) -> some View {
-        MlStepper(title: title, text: "\(value.wrappedValue) ml", idPrefix: idPrefix) { value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: $0) }
+        BottleStepper(title: title, text: store.volumeUnit.format(value.wrappedValue), idPrefix: idPrefix, unit: store.volumeUnit) {
+            value.wrappedValue = BottleAmount.stepped(value.wrappedValue, by: $0, unit: store.volumeUnit)
+        }
     }
 }
 
-/// The bottle's amount: a large readout between − and + buttons that step by 5 ml. The Log sheet and the editor share it.
-struct MlStepper: View {
+/// The bottle's amount: a large readout between − and + buttons. In ml they step by 5; in ounces (LUL-34) they step by half an ounce and a
+/// row of ±1 oz sits below. The Log sheet and the editor share it. `step` gets the change in the unit's own terms (±5, or ±0.5 / ±1 oz).
+struct BottleStepper: View {
     /// nil under a section heading that already says it
     let title: String?
     let text: String
     let idPrefix: String
-    var step: (Int) -> Void
+    var unit: VolumeUnit = .ml
+    var step: (Double) -> Void
+    private var fine: Double { unit == .ml ? 5 : 0.5 }
     var body: some View {
         VStack(spacing: 8) {
             if let title { Text(title).font(Theme.ui(14)).foregroundStyle(Theme.sheetDim) }
             HStack(spacing: 16) {
-                button("minus", -1)
+                button("minus", -fine, id: "minus")
                 Text(text).font(Theme.display(40, weight: .semibold)).foregroundStyle(Theme.text)
                     .frame(minWidth: 150).accessibilityIdentifier("\(idPrefix).value")
-                button("plus", 1)
+                    .minimumScaleFactor(0.7).lineLimit(1)
+                button("plus", fine, id: "plus")
+            }
+            if unit == .oz {
+                HStack(spacing: 12) {
+                    wide("−1 oz", -1, id: "minus1", label: "Less, 1 fluid ounce")
+                    wide("+1 oz", 1, id: "plus1", label: "More, 1 fluid ounce")
+                }
             }
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func button(_ icon: String, _ steps: Int) -> some View {
-        Button { step(steps) } label: {
+    private func button(_ icon: String, _ delta: Double, id: String) -> some View {
+        Button { step(delta) } label: {
             Image(systemName: icon).font(.system(size: 22, weight: .bold)).frame(width: 64, height: 64)
                 .glassButton(.plain, in: Circle()).foregroundStyle(Theme.text)
-        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)").accessibilityLabel(steps < 0 ? "Less, 5 millilitres" : "More, 5 millilitres")
+        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(icon)")
+            .accessibilityLabel("\(delta < 0 ? "Less" : "More"), \(unit == .ml ? "5 millilitres" : "half a fluid ounce")")
+    }
+
+    private func wide(_ title: String, _ delta: Double, id: String, label: String) -> some View {
+        Button { step(delta) } label: {
+            Text(title).font(Theme.ui(17, weight: .semibold)).frame(minWidth: 96, minHeight: 44)
+                .glassButton(.plain, in: Capsule()).foregroundStyle(Theme.text)
+        }.buttonStyle(.plain).accessibilityIdentifier("\(idPrefix).\(id)").accessibilityLabel(label)
     }
 }
 

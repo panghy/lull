@@ -5,6 +5,7 @@ import type { EventRow } from "../serialize";
 
 import {
   computeLiveActivityJobs,
+  feedAmountMlOf,
   feedEndOf,
   projectLiveActivityState,
   putDownEndOf,
@@ -842,5 +843,46 @@ describe("LUL-20 cue-zone copy (inCueZone + put_down_cue job)", () => {
       isBedtime: true,
       inCueZone: true,
     });
+  });
+});
+
+describe("LUL-34 volume unit on the Live Activity state", () => {
+  const plan = {
+    rows: [
+      feedRow("feed-oz", "feed", "14:40", {
+        earliestHHMM: "14:25",
+        latestHHMM: "14:55",
+        method: "bottle",
+        volumeMl: { min: 110, max: 126 },
+      }),
+    ],
+    logRev: 1,
+  };
+  const now = dt("14:20");
+
+  it("snaps an ounce family's amount to a half ounce (118 ml reads 4 oz) and says so", () => {
+    const state = project({ now, plan, volumeUnit: "oz" });
+    expect(state).toMatchObject({ phase: "feed_upcoming", feedAmountMl: 118, volumeUnit: "oz" });
+  });
+
+  it("keeps the 5 ml rounding and no unit key for a millilitre family", () => {
+    const state = project({ now, plan, volumeUnit: "ml" });
+    expect(state).toMatchObject({ feedAmountMl: 120 });
+    expect(state).not.toHaveProperty("volumeUnit");
+    expect(project({ now, plan })).not.toHaveProperty("volumeUnit");
+  });
+
+  it("feedAmountMlOf: ml mode is unchanged, oz mode is the nearest 0.5 oz in integer ml", () => {
+    const row = plan.rows[0] as PlanRow;
+    expect(feedAmountMlOf(row)).toBe(120);
+    expect(feedAmountMlOf(row, "ml")).toBe(120);
+    expect(feedAmountMlOf(row, "oz")).toBe(118);
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 125, max: 145 } }, "oz")).toBe(133);
+  });
+
+  it("feedAmountMlOf: a tiny oz plan that snaps to 0 has no amount (never '~0 oz')", () => {
+    const row = plan.rows[0] as PlanRow;
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "oz")).toBeUndefined();
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "ml")).toBe(5);
   });
 });

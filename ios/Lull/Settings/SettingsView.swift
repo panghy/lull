@@ -158,6 +158,37 @@ final class SettingsModel {
         await save(k.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
     }
 
+    // MARK: LUL-34 volume units
+
+    /// A change of unit is in flight.
+    var unitBusy = false
+    /// Why the last change did not happen ("Only Jordan can change this.").
+    var unitError: String?
+
+    /// The owner's ml / oz switch (`PATCH /settings { volumeUnit }`), on every plan. The phone shows the new unit at once; the widgets, the
+    /// Live Activities and the Watch follow through `store.onVolumeUnitChanged`. A caregiver (or a screen from before the role changed)
+    /// gets the owner note and nothing changes. Returns whether the server took it.
+    @discardableResult
+    func setVolumeUnit(_ unit: VolumeUnit) async -> Bool {
+        guard canChange else { unitError = OwnerOnly.note(ownerName: store.familyOwnerName); return false }
+        guard unit != store.volumeUnit, !unitBusy else { return true }
+        unitBusy = true; defer { unitBusy = false }
+        unitError = nil
+        let e = store.currentEpoch
+        do {
+            let s = try await api.setVolumeUnit(unit)
+            guard store.currentEpoch == e else { return false }
+            store.applyVolumeUnit(s.volumeUnit ?? unit)
+            return true
+        } catch {
+            if expired(error, epoch: e) { return false }
+            if OwnerOnly.isRefusal(error) { unitError = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { unitError = "Settings are not available yet." }
+            else { unitError = "Could not change that. Try again." }
+            return false
+        }
+    }
+
     // MARK: LUL-7 optional BYOK on Standard / Pro
 
     /// A switch of optional BYOK is in flight.
@@ -335,6 +366,29 @@ struct SettingsView: View {
                      ? "A day runs from the morning wake-up to the next one, so a night counts for the day before it."
                      : "A day runs from midnight to midnight; a night is split at midnight.")
                     .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+            }
+            .settingsCard()
+            Section {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "drop.fill", tint: Theme.mint)
+                    Text("Volume units").foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                    Spacer(minLength: 8)
+                    Picker("Volume units", selection: Binding(get: { store.volumeUnit }, set: { u in Task { await model.setVolumeUnit(u) } })) {
+                        ForEach(VolumeUnit.allCases, id: \.self) { Text($0.symbol).tag($0) }
+                    }
+                    .pickerStyle(.segmented).frame(maxWidth: 140).labelsHidden()
+                    .disabled(!model.canChange || model.unitBusy)
+                    .accessibilityIdentifier("volumeUnit.picker")
+                }
+            } header: { SettingsGlass.header("Units", id: "unitsSettings") }
+            footer: {
+                if let note = model.unitError ?? model.ownerNote {
+                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("volumeUnit.note")
+                } else {
+                    Text("Bottles are shown and logged in \(store.volumeUnit == .oz ? "fluid ounces" : "millilitres") for everyone in the family.")
+                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                }
             }
             .settingsCard()
         case .subscription:

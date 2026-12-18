@@ -411,9 +411,19 @@ final class MockAPIClient: APIClient {
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try check()
         let device = SignInDevice(appBuild: DeviceRegistrar.bundleBuild())
-        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone, device: device)
+        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone, volumeUnit: VolumeUnit.localeDefault.rawValue, device: device)
         lastDevice = DeviceInfo(appBuild: device.appBuild) // the sign-in registers the device, with its manifest
-        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby)
+        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby, family: FamilyInfoDTO(volumeUnit: volumeUnit))
+    }
+
+    /// LUL-34: the family's unit on the mock server; `PATCH /settings { volumeUnit }` changes it (owner only).
+    var volumeUnit: VolumeUnit = .ml
+    private(set) var volumeUnitPatches: [VolumeUnit] = []
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO {
+        try check(); try gate("settings"); try missing("settings"); try ownerOnly()
+        volumeUnitPatches.append(unit)
+        volumeUnit = unit
+        return settingsDTO()
     }
 
     func sync(since: String?, limit: Int) async throws -> SyncPage {
@@ -431,7 +441,7 @@ final class MockAPIClient: APIClient {
         // LULL_STATUS_LINE: the planner's line, e.g. a long one (the status box's full text)
         let line = ProcessInfo.processInfo.environment["LULL_STATUS_LINE"] ?? "Mostly on track. Nap near 3:45."
         let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : line) : nil
-        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead)
+        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead, family: FamilyInfoDTO(volumeUnit: volumeUnit))
     }
 
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
@@ -918,7 +928,7 @@ final class MockAPIClient: APIClient {
     private func settingsDTO() -> SettingsDTO {
         if billingStatusValue.isManaged && !billingStatusValue.preferByok {
             return SettingsDTO(keyMasked: nil, hasOpenRouterKey: key != nil, creditLeftUsd: nil, model: nil, reasoning: nil,
-                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil, preferByok: false)
+                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil, preferByok: false, volumeUnit: volumeUnit)
         }
         // no key, no credit to show (the real server leaves creditLeftUsd out)
         return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: key == nil ? nil : 4.37, model: model, reasoning: reasoning,
@@ -926,7 +936,7 @@ final class MockAPIClient: APIClient {
                            shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
                                        ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
                                        ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")],
-                           preferByok: billingStatusValue.isManaged && billingStatusValue.preferByok)
+                           preferByok: billingStatusValue.isManaged && billingStatusValue.preferByok, volumeUnit: volumeUnit)
     }
     /// Keeps the billing answer in step with the key and the opt-in, as the real server derives it.
     private func syncByokBilling() {

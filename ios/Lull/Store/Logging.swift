@@ -70,6 +70,10 @@ enum BottleAmount {
     static let step = 5, maxMl = 1000
     static let presets = [60, 90, 120, 150]
     static func stepped(_ ml: Int, by steps: Int) -> Int { min(maxMl, max(0, ml + steps * step)) }
+    /// LUL-34: one stepper tap of `delta` display units (±5 ml; ±0.5 / ±1 oz), snapped to the unit's grid and clamped to 0...1000 ml.
+    static func stepped(_ ml: Int, by delta: Double, unit: VolumeUnit) -> Int { unit.stepped(ml, by: delta, maxMl: maxMl) }
+    /// The quick picks, in ml: 60 / 90 / 120 / 150 ml, or 2 / 3 / 4 / 5 / 6 oz.
+    static func presets(_ unit: VolumeUnit) -> [Int] { unit.presetsMl }
 }
 
 // MARK: The breast-feed timer

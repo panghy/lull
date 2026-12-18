@@ -84,7 +84,7 @@ import XCTest
         for c in transport.contexts {
             XCTAssertFalse(c.keys.contains { $0.lowercased().contains("token") })
             XCTAssertFalse(c.values.contains { "\($0)".contains(token) || "\($0)".contains("lull_dt_") })
-            XCTAssertEqual(Set(c.keys), ["activeBabyId", "lastMl", "lastMilk", "lastLocation", "signedIn", "snapshotUpdatedAt"])
+            XCTAssertEqual(Set(c.keys), ["activeBabyId", "lastMl", "lastMilk", "lastLocation", "signedIn", "snapshotUpdatedAt", "volumeUnit"])
             XCTAssertEqual(c["signedIn"] as? Bool, true)
         }
     }

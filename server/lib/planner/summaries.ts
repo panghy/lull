@@ -7,7 +7,7 @@ import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
 
 import type { Night } from "./night";
-import { formatVolume, mlToOz } from "./volume";
+import { formatOz, sumMlAsOz } from "./volume";
 
 /** A sleep that starts from this local hour, or before `NIGHT_ENDS_HOUR`, is night sleep. */
 const NIGHT_STARTS_HOUR = 18;
@@ -181,9 +181,10 @@ export function dailySummary(
   const diapers = ofDay.filter((event) => event.type === "diaper");
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-  const bottleMl = sum(
-    feeds.map((feed) => (typeof feed.payload.takenMl === "number" ? feed.payload.takenMl : 0)),
+  const bottleMls = feeds.map((feed) =>
+    typeof feed.payload.takenMl === "number" ? feed.payload.takenMl : 0,
   );
+  const bottleMl = sum(bottleMls);
 
   return {
     date,
@@ -197,7 +198,7 @@ export function dailySummary(
     feedCount: feeds.length,
     bottleMl,
     ...(volumeUnit === "oz"
-      ? { bottleOz: mlToOz(bottleMl), bottleVolume: formatVolume(bottleMl, "oz") }
+      ? { bottleOz: sumMlAsOz(bottleMls), bottleVolume: formatOz(sumMlAsOz(bottleMls)) }
       : {}),
     diapers: {
       wet: diapers.filter((d) => d.payload.kind === "wet" || d.payload.kind === "both").length,

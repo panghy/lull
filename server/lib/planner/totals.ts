@@ -16,7 +16,7 @@ import { addDays, instantOfLocal, localDate, localParts, minutesBetween, toLocal
 import type { Night } from "./night";
 import { dayState, isNightSleep, MIN_SLEEP_MS } from "./summaries";
 import type { PlanRow } from "./types";
-import { formatVolume, formatVolumeRange, mlToOz } from "./volume";
+import { formatOz, formatOzRange, sumMlAsOz } from "./volume";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -154,6 +154,7 @@ function summarizeFeeds(
 ): FeedTotals {
   let bottleLoggedCount = 0;
   let bottleLoggedMl = 0;
+  const loggedBottleMls: number[] = [];
   let breastLoggedCount = 0;
   let breastLoggedMin = 0;
 
@@ -163,6 +164,7 @@ function summarizeFeeds(
       const taken = ev.payload.takenMl;
       if (typeof taken === "number" && Number.isFinite(taken) && taken > 0) {
         bottleLoggedMl += taken;
+        loggedBottleMls.push(taken);
       }
     } else if (ev.type === "feed_breast") {
       breastLoggedCount += 1;
@@ -176,6 +178,8 @@ function summarizeFeeds(
   let bottlePlannedCount = 0;
   let plannedMlMin = 0;
   let plannedMlMax = 0;
+  const plannedMins: number[] = [];
+  const plannedMaxs: number[] = [];
   let breastPlannedCount = 0;
 
   for (const row of plannedFeedRows) {
@@ -187,6 +191,8 @@ function summarizeFeeds(
       if (row.volumeMl) {
         plannedMlMin += row.volumeMl.min;
         plannedMlMax += row.volumeMl.max;
+        plannedMins.push(row.volumeMl.min);
+        plannedMaxs.push(row.volumeMl.max);
       }
     } else if (isBreast) {
       breastPlannedCount += 1;
@@ -215,20 +221,23 @@ function summarizeFeeds(
         max: projectedMax,
       },
       ...(volumeUnit === "oz"
-        ? {
-            loggedOz: mlToOz(roundedLoggedMl),
-            plannedOzRange: {
-              min: mlToOz(roundedPlannedMin),
-              max: mlToOz(roundedPlannedMax),
-            },
-            projectedOzRange: {
-              min: mlToOz(projectedMin),
-              max: mlToOz(projectedMax),
-            },
-            loggedVolume: formatVolume(roundedLoggedMl, "oz"),
-            plannedVolume: formatVolumeRange(roundedPlannedMin, roundedPlannedMax, "oz"),
-            projectedVolume: formatVolumeRange(projectedMin, projectedMax, "oz"),
-          }
+        ? (() => {
+            // per-bottle 0.1 oz, then summed (LUL-34 R1), so the total matches the bottles shown one by one
+            const loggedOz = sumMlAsOz(loggedBottleMls);
+            const plannedMinOz = sumMlAsOz(plannedMins);
+            const plannedMaxOz = sumMlAsOz(plannedMaxs);
+            const round1 = (n: number) => Math.round(n * 10) / 10;
+            const projectedMinOz = round1(loggedOz + plannedMinOz);
+            const projectedMaxOz = round1(loggedOz + plannedMaxOz);
+            return {
+              loggedOz,
+              plannedOzRange: { min: plannedMinOz, max: plannedMaxOz },
+              projectedOzRange: { min: projectedMinOz, max: projectedMaxOz },
+              loggedVolume: formatOz(loggedOz),
+              plannedVolume: formatOzRange(plannedMinOz, plannedMaxOz),
+              projectedVolume: formatOzRange(projectedMinOz, projectedMaxOz),
+            };
+          })()
         : {}),
     },
     breast: {
