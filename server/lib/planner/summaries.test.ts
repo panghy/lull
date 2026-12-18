@@ -71,6 +71,13 @@ describe("the daily summary", () => {
     });
   });
 
+  it("includes bottleOz and formatted bottleVolume when volumeUnit is oz", () => {
+    const summary = dailySummary(day, "2026-12-07", TZ, "oz");
+    expect(summary.bottleMl).toBe(250.5);
+    expect(summary.bottleOz).toBe(8.5);
+    expect(summary.bottleVolume).toBe("8.5 oz");
+  });
+
   it("is empty for a day without events", () => {
     expect(dailySummary(day, "2026-12-01", TZ)).toMatchObject({
       daySleepMin: 0,

@@ -18,7 +18,7 @@ import {
   usesByokExecution,
 } from "../billing/routing";
 import { isManagedTier } from "../billing/products";
-import { event } from "../db/schema";
+import { event, type VolumeUnit } from "../db/schema";
 import { getDeps } from "../deps";
 import { canonicalEventFingerprint, type UpsertResult } from "../events/store";
 import { HttpError } from "../http";
@@ -482,10 +482,13 @@ function triggerLine(
   now: Date,
   night: Night | null,
   byTheClock: Night | null = night,
+  volumeUnit: VolumeUnit = "ml",
 ): string {
   const { event: row } = change;
   const at = (time: Date) => clock(time, timeZone);
-  if (change.change === "deleted") return `Removed from the log: ${describeEvent(row, timeZone)}.`;
+  if (change.change === "deleted") {
+    return `Removed from the log: ${describeEvent(row, timeZone, volumeUnit)}.`;
+  }
   const edited = change.change === "updated" ? " (edited)" : "";
   switch (row.type) {
     case "sleep": {
@@ -504,7 +507,7 @@ function triggerLine(
       }
       // A sleep that ended a while ago was back-filled; it is not what just happened.
       if (now.getTime() - row.endAt.getTime() > RECENT_MS) {
-        return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+        return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
       }
       const length = minutesBetween(row.startAt, row.endAt);
       // A sleep of the open night: the wake-up is the morning's from the night's close time.
@@ -587,7 +590,7 @@ function triggerLine(
     case "cue":
       return `Cue at ${at(row.startAt)}: ${String(row.payload.kind).replaceAll("_", " ")}${edited}.`;
     default:
-      return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+      return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
   }
 }
 
@@ -824,7 +827,16 @@ async function eventTurn(
   const byTheClock = nightByTheClock(context)?.night ?? night;
   const morningBatch = isMorningEventBatch(changes, context);
   const lines = changes.map((change) =>
-    triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
+    triggerLine(
+      change,
+      rows,
+      sleeps,
+      context.timeZone,
+      context.now,
+      night,
+      byTheClock,
+      context.volumeUnit,
+    ),
   );
   if (options.extraTriggerText) lines.push(options.extraTriggerText);
   const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");

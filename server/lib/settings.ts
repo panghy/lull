@@ -25,6 +25,7 @@ import {
   SHORTLIST,
 } from "./llm/models";
 import { OpenRouterError } from "./llm/openrouter";
+import { VOLUME_UNITS } from "./planner/volume";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
 
 export const REASONING_LEVELS = [
@@ -40,13 +41,16 @@ export const settingsPatchSchema = z
     reasoning: z.enum(REASONING_LEVELS).optional(),
     /** Owner opt-in (Standard / Pro) to the family's own OpenRouter key. */
     preferByok: z.boolean().optional(),
+    /** Family-level bottle/feed display unit ("ml" or "oz"). */
+    volumeUnit: z.enum(VOLUME_UNITS).optional(),
   })
   .refine(
     (fields) =>
       fields.model !== undefined ||
       fields.reasoning !== undefined ||
-      fields.preferByok !== undefined,
-    { message: "send model, reasoning or preferByok" },
+      fields.preferByok !== undefined ||
+      fields.volumeUnit !== undefined,
+    { message: "send model, reasoning, preferByok or volumeUnit" },
   );
 
 export const keyBodySchema = z.strictObject({ key: z.string() });
@@ -109,6 +113,7 @@ export async function settingsJson(
       shortlist: [] as { id: string; name: string }[],
       hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
       preferByok: false,
+      volumeUnit: row.volumeUnit,
     };
   }
   const key = openFamilyKey(row);
@@ -147,6 +152,7 @@ export async function settingsJson(
     // Optional BYOK on Standard / Pro; false on the BYOK tier, whose plan always uses the key.
     preferByok: isManagedTier(entitlement.tier) && row.preferByok,
     ...(isManagedTier(entitlement.tier) ? { hasOpenRouterKey: key !== undefined } : {}),
+    volumeUnit: row.volumeUnit,
   };
 }
 
@@ -213,6 +219,7 @@ export async function patchSettings(
     ...(patch.model === undefined || followsDefault ? {} : { model: patch.model }),
     ...(patch.reasoning === undefined ? {} : { reasoningLevel: patch.reasoning }),
     ...(patch.preferByok === undefined ? {} : { preferByok: patch.preferByok }),
+    ...(patch.volumeUnit === undefined ? {} : { volumeUnit: patch.volumeUnit }),
     // Turning optional BYOK off leaves no idle key at rest, except one pre-saved for a pending
     // BYOK downgrade, which the family needs at renewal.
     ...(patch.preferByok === false && !entitlement.isPendingByokDowngrade

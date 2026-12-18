@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { OVERDUE_WINDOW_MS } from "../live-activities/project";
 import type { PlanRow } from "../planner/types";
 
-import { runTool, type TurnDraft } from "./handlers";
+import { describeEvent, runTool, type TurnDraft } from "./handlers";
 
 const NOW = new Date("2026-12-16T21:00:00.000Z");
 
@@ -424,6 +424,97 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
       loggedMin: 0,
       plannedMin: 630,
       projectedMin: 630,
+    });
+  });
+
+  it("snaps planned volumeMl to 0.5 oz in oz mode, clamps post-snap 500 ml <= 500 (CISO Edit #4), and formats totals and receipts in oz", async () => {
+    const bottle1 = makeEvent(
+      "00000000-0000-4000-8000-000000000031",
+      "feed_bottle",
+      "2026-12-08T07:00:00-05:00",
+      null,
+      { takenMl: 118 },
+    );
+    expect(describeEvent(bottle1, TZ, "ml")).toBe("bottle 118 ml at 7:00");
+    expect(describeEvent(bottle1, TZ, "oz")).toBe("bottle 4 oz at 7:00");
+
+    const dOz = {
+      ...plannerDraft([bottle1]),
+      context: {
+        ...plannerDraft([bottle1]).context,
+        volumeUnit: "oz",
+        family: { volumeUnit: "oz" },
+      },
+    } as unknown as TurnDraft;
+
+    const out = await runTool(dOz, "update_plan", {
+      rows: [
+        {
+          id: "nap-2",
+          kind: "nap",
+          earliest: "2026-12-08T14:00:00-05:00",
+          likely: "2026-12-08T14:15:00-05:00",
+          latest: "2026-12-08T14:30:00-05:00",
+          durationMin: 60,
+          why: "Afternoon nap.",
+        },
+        {
+          id: "feed-2",
+          kind: "feed",
+          earliest: "2026-12-08T15:30:00-05:00",
+          likely: "2026-12-08T15:45:00-05:00",
+          latest: "2026-12-08T16:00:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 120, max: 135 }, // snaps to 4 oz (118) - 4.5 oz (133)
+          why: "About 4 to 4.5 oz after nap.",
+        },
+        {
+          id: "feed-max",
+          kind: "feed",
+          earliest: "2026-12-08T18:30:00-05:00",
+          likely: "2026-12-08T18:45:00-05:00",
+          latest: "2026-12-08T19:00:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 500, max: 500 }, // 500 ml -> 17 oz (503 ml) -> clamped back <= 500
+          why: "Upper-bound clamp test.",
+        },
+      ],
+    });
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+
+    const feed2 = dOz.rows?.find((r) => r.id === "feed-2");
+    const feedMax = dOz.rows?.find((r) => r.id === "feed-max");
+    expect(feed2?.volumeMl).toEqual({ min: 118, max: 133 });
+    expect(feedMax?.volumeMl).toEqual({ min: 500, max: 500 });
+    expect(feedMax!.volumeMl!.min).toBeGreaterThanOrEqual(0);
+    expect(feedMax!.volumeMl!.min).toBeLessThanOrEqual(feedMax!.volumeMl!.max);
+    expect(feedMax!.volumeMl!.max).toBeLessThanOrEqual(500);
+
+    const result = out.result as any;
+    expect(result.totals.calendarDay.feeds.bottle).toMatchObject({
+      loggedMl: 118,
+      loggedOz: 4,
+      loggedVolume: "4 oz",
+      plannedMlRange: { min: 618, max: 633 },
+      plannedOzRange: { min: 20.9, max: 21.4 },
+      plannedVolume: "20.9–21.4 oz",
+      projectedMlRange: { min: 736, max: 751 },
+      projectedOzRange: { min: 24.9, max: 25.4 },
+      projectedVolume: "24.9–25.4 oz",
+    });
+
+    // set_sleep_gradient also returns oz totals when wake zone changes.
+    const grad = await runTool(dOz, "set_sleep_gradient", {
+      rowId: "nap-2",
+      canWakeFrom: "2026-12-08T15:00:00-05:00",
+      shouldWakeBy: "2026-12-08T15:30:00-05:00",
+    });
+    expect(grad.ok).toBe(true);
+    if (!grad.ok) return;
+    expect((grad.result as any).totals.dayAndNight.feeds.bottle).toMatchObject({
+      loggedOz: 4,
+      loggedVolume: "4 oz",
     });
   });
 });

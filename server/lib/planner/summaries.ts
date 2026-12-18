@@ -2,10 +2,12 @@
  * What the log says about a day: the baby's state now, and one summary row per day
  * (the `get_daily_summaries` tool and "yesterday" in the planner's context).
  */
+import type { VolumeUnit } from "../db/schema";
 import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localParts, minutesBetween } from "../time";
 
 import type { Night } from "./night";
+import { formatVolume, mlToOz } from "./volume";
 
 /** A sleep that starts from this local hour, or before `NIGHT_ENDS_HOUR`, is night sleep. */
 const NIGHT_STARTS_HOUR = 18;
@@ -125,6 +127,10 @@ export interface DailySummary {
   feedCount: number;
   /** Bottle volume taken, in ml. Breast feeds have no volume. */
   bottleMl: number;
+  /** Bottle volume taken in US fl oz (rounded to 0.1 oz); present when family uses "oz". */
+  bottleOz?: number;
+  /** Formatted bottle volume in the family's display unit; present when family uses "oz". */
+  bottleVolume?: string;
   diapers: { wet: number; dirty: number };
 }
 
@@ -133,7 +139,12 @@ export interface DailySummary {
  * 18:00. Night sleep: the night that starts that evening. Feeds and diapers: the calendar day.
  * Only finished sleeps count.
  */
-export function dailySummary(events: EventRow[], date: string, timeZone: string): DailySummary {
+export function dailySummary(
+  events: EventRow[],
+  date: string,
+  timeZone: string,
+  volumeUnit: VolumeUnit = "ml",
+): DailySummary {
   const dayOpens = instantOfLocal(date, NIGHT_ENDS_HOUR, 0, timeZone).getTime();
   const nightOpens = instantOfLocal(date, NIGHT_STARTS_HOUR, 0, timeZone).getTime();
   const nightCloses = instantOfLocal(addDays(date, 1), NIGHT_ENDS_HOUR, 0, timeZone).getTime();
@@ -170,6 +181,10 @@ export function dailySummary(events: EventRow[], date: string, timeZone: string)
   const diapers = ofDay.filter((event) => event.type === "diaper");
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
+  const bottleMl = sum(
+    feeds.map((feed) => (typeof feed.payload.takenMl === "number" ? feed.payload.takenMl : 0)),
+  );
+
   return {
     date,
     daySleepMin: sum(naps.map(length)),
@@ -180,9 +195,10 @@ export function dailySummary(events: EventRow[], date: string, timeZone: string)
     wakeWindowsMin,
     nightWakings: Math.max(0, night.length - 1),
     feedCount: feeds.length,
-    bottleMl: sum(
-      feeds.map((feed) => (typeof feed.payload.takenMl === "number" ? feed.payload.takenMl : 0)),
-    ),
+    bottleMl,
+    ...(volumeUnit === "oz"
+      ? { bottleOz: mlToOz(bottleMl), bottleVolume: formatVolume(bottleMl, "oz") }
+      : {}),
     diapers: {
       wet: diapers.filter((d) => d.payload.kind === "wet" || d.payload.kind === "both").length,
       dirty: diapers.filter((d) => d.payload.kind === "dirty" || d.payload.kind === "both").length,

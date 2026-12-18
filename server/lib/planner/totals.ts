@@ -8,6 +8,7 @@
  * - `dayAndNight`: today's awake day from `dayStart` through tonight's bedtime and expected
  *   wake tomorrow morning.
  */
+import type { VolumeUnit } from "../db/schema";
 import { coveredFeedRowIds, hasFeedFromWindowLead, type PlanRowTimes } from "../nudges/points";
 import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localDate, localParts, minutesBetween, toLocalIso } from "../time";
@@ -15,6 +16,7 @@ import { addDays, instantOfLocal, localDate, localParts, minutesBetween, toLocal
 import type { Night } from "./night";
 import { dayState, isNightSleep, MIN_SLEEP_MS } from "./summaries";
 import type { PlanRow } from "./types";
+import { formatVolume, formatVolumeRange, mlToOz } from "./volume";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -26,6 +28,7 @@ export interface PlanTotalsInput {
   rows: PlanRow[];
   now: Date;
   timeZone: string;
+  volumeUnit?: VolumeUnit;
   night?: Night | null;
   nightRuledOut?: ReadonlySet<string> | readonly string[];
   modelTies?: ReadonlyMap<string, PlanRow["kind"]>;
@@ -61,6 +64,13 @@ export interface FeedTotals {
     loggedMl: number;
     plannedMlRange: MlRange;
     projectedMlRange: MlRange;
+    /** Present when the family uses fluid ounces (`volumeUnit === "oz"`). */
+    loggedOz?: number;
+    plannedOzRange?: MlRange;
+    projectedOzRange?: MlRange;
+    loggedVolume?: string;
+    plannedVolume?: string;
+    projectedVolume?: string;
   };
   breast: {
     loggedCount: number;
@@ -139,6 +149,7 @@ function summarizeFeeds(
   loggedFeeds: EventRow[],
   plannedFeedRows: PlanRow[],
   now: Date,
+  volumeUnit: VolumeUnit,
   clipWindow?: { start: Date; end: Date },
 ): FeedTotals {
   let bottleLoggedCount = 0;
@@ -187,6 +198,8 @@ function summarizeFeeds(
   const roundedLoggedMl = cleanMl(bottleLoggedMl);
   const roundedPlannedMin = cleanMl(plannedMlMin);
   const roundedPlannedMax = cleanMl(plannedMlMax);
+  const projectedMin = cleanMl(roundedLoggedMl + roundedPlannedMin);
+  const projectedMax = cleanMl(roundedLoggedMl + roundedPlannedMax);
 
   return {
     loggedCount,
@@ -198,9 +211,25 @@ function summarizeFeeds(
       loggedMl: roundedLoggedMl,
       plannedMlRange: { min: roundedPlannedMin, max: roundedPlannedMax },
       projectedMlRange: {
-        min: cleanMl(roundedLoggedMl + roundedPlannedMin),
-        max: cleanMl(roundedLoggedMl + roundedPlannedMax),
+        min: projectedMin,
+        max: projectedMax,
       },
+      ...(volumeUnit === "oz"
+        ? {
+            loggedOz: mlToOz(roundedLoggedMl),
+            plannedOzRange: {
+              min: mlToOz(roundedPlannedMin),
+              max: mlToOz(roundedPlannedMax),
+            },
+            projectedOzRange: {
+              min: mlToOz(projectedMin),
+              max: mlToOz(projectedMax),
+            },
+            loggedVolume: formatVolume(roundedLoggedMl, "oz"),
+            plannedVolume: formatVolumeRange(roundedPlannedMin, roundedPlannedMax, "oz"),
+            projectedVolume: formatVolumeRange(projectedMin, projectedMax, "oz"),
+          }
+        : {}),
     },
     breast: {
       loggedCount: breastLoggedCount,
@@ -218,7 +247,16 @@ interface ActiveSleepRow {
 }
 
 export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
-  const { events, rows, now, timeZone, night = null, nightRuledOut, modelTies } = input;
+  const {
+    events,
+    rows,
+    now,
+    timeZone,
+    volumeUnit = "ml",
+    night = null,
+    nightRuledOut,
+    modelTies,
+  } = input;
   const ruledOutSet =
     nightRuledOut === undefined
       ? null
@@ -522,7 +560,7 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
         projected: calNightLogged + calNightPlanned,
       },
     },
-    feeds: summarizeFeeds(calLoggedFeeds, calPlannedFeeds, now, {
+    feeds: summarizeFeeds(calLoggedFeeds, calPlannedFeeds, now, volumeUnit, {
       start: todayStart,
       end: tomorrowStart,
     }),
@@ -645,7 +683,7 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
       planned: dnTotalPlanned,
       projected: dnTotalLogged + dnTotalPlanned,
     },
-    feeds: summarizeFeeds(dnLoggedFeeds, activePlannedFeeds, now),
+    feeds: summarizeFeeds(dnLoggedFeeds, activePlannedFeeds, now, volumeUnit),
   };
 
   const rowsMissingDuration = [...missingDurationIds];

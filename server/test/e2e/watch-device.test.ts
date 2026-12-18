@@ -126,10 +126,11 @@ describe("Apple Watch device tokens (LUL-6)", () => {
 
       const sync = await request("GET", "/api/sync", { token });
       expect(sync.status).toBe(200);
-      expect(Object.keys(sync.body.family).sort()).toEqual(["id", "timeZone"]);
+      expect(Object.keys(sync.body.family).sort()).toEqual(["id", "timeZone", "volumeUnit"]);
       expect(sync.body.family).toEqual({
         id: phone.family.id,
         timeZone: phone.family.timeZone,
+        volumeUnit: "ml",
       });
 
       expect((await request("GET", "/api/babies", { token })).status).toBe(200);

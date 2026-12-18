@@ -9,6 +9,7 @@ export function familyJson(
   return {
     id: row.id,
     timeZone: row.timeZone,
+    volumeUnit: row.volumeUnit,
     model: options.managed ? null : row.model,
     reasoningLevel: options.managed ? null : row.reasoningLevel,
     /** The key itself never leaves the server. */
