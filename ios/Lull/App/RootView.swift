@@ -96,7 +96,19 @@ struct RootView: View {
     /// The window's safe area: the headers start a margin below its top (the status bar, the Dynamic Island; EdgeMargins), and the rail's
     /// pill and + are placed from it (NavRailMetrics).
     @State private var windowSafeInsets = EdgeInsets()
-    private var railMetrics: NavRailMetrics { NavRailMetrics.of(safeInsets: windowSafeInsets) }
+    private var railMetrics: NavRailMetrics { NavRailMetrics.of(safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
+    /// LUL-42: the unfolded Duo in portrait: the rail and the page reclaim the top safe area the status cluster leaves empty on the left.
+    /// LULL_PHONE_IDIOM=1 (debug builds on the mock server only): an iPad window standing in for the Duo counts as a phone.
+    private static var idiom: UIUserInterfaceIdiom {
+        #if DEBUG
+        if AppEnvironment.shared.isMock, ProcessInfo.processInfo.environment["LULL_PHONE_IDIOM"] == "1" { return .phone }
+        #endif
+        return UIDevice.current.userInterfaceIdiom
+    }
+    private var cornerFlow: Bool {
+        LayoutMode.usesTopLeftCornerFlow(mode: layoutMode, idiom: Self.idiom, isPortrait: windowSize.height > windowSize.width,
+                                         usesVerticalBar: usesVerticalBar, safeTop: windowSafeInsets.top)
+    }
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
     /// The bars' selection: a tap on the tab that shows still reaches here (Home tapped again goes back to the ring).
@@ -112,12 +124,12 @@ struct RootView: View {
                                 sky: { sky(for: $0) }, content: { pageView($0) })
             } else {
                 sky(for: tabs.current)
-                page
+                page.ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
             }
         }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
-                if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets) }
+                if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
@@ -132,7 +144,8 @@ struct RootView: View {
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { windowSafeInsets = $0 }
-        .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode))
+        .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode, cornerFlow: cornerFlow))
+        .environment(\.topRightStatusClearance, LayoutMode.topRightStatusClearance(cornerFlow: cornerFlow, safeTop: windowSafeInsets.top))
         .environment(\.windowSafeInsets, windowSafeInsets)
         .overlay { SafeAreaProbe() }
         .environment(\.layoutMode, layoutMode)

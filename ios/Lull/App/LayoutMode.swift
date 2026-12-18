@@ -45,6 +45,18 @@ enum LayoutMode: Equatable {
         return false
         #endif
     }
+    /// LUL-42: the unfolded Duo in portrait (a phone, a rail layout, no vertical bar) reports a tall top safe area (~60 pt) for the status
+    /// cluster in the top-right corner only; the top-left is empty. There the rail and the headers reclaim it and start 16 pt from the edge.
+    /// Never on an ordinary iPhone (compact), the folded Duo or the Duo in landscape (the vertical bar), or any iPad.
+    static func usesTopLeftCornerFlow(mode: LayoutMode, idiom: UIUserInterfaceIdiom, isPortrait: Bool, usesVerticalBar: Bool, safeTop: CGFloat) -> Bool {
+        idiom == .phone && mode == .rail && isPortrait && !usesVerticalBar && safeTop >= 44
+    }
+    /// The top-right status cluster (time, signal, battery) of the unfolded Duo in portrait, measured from the window's top-right corner:
+    /// no trailing control may sit in it. `.zero` wherever the corner flow is off.
+    static let duoStatusClusterWidth: CGFloat = 170
+    static func topRightStatusClearance(cornerFlow: Bool, safeTop: CGFloat) -> CGSize {
+        cornerFlow ? CGSize(width: duoStatusClusterWidth, height: max(0, safeTop)) : .zero
+    }
     /// The right column of the wide Home (status, actions, timeline).
     static let sideColumnWidth = 340.0
 
@@ -119,6 +131,8 @@ struct NavRailMetrics: Equatable {
     /// The +'s bottom edge this far from the window's bottom edge: as far as its left edge is from the left one.
     static let targetPlusBottom: CGFloat = 22
     static let minBottom: CGFloat = 2
+    /// LUL-42: in the top-left corner flow the pill is this far from the physical top edge (as from the left one: 16 + 30 = 46 pt outer radius).
+    static let targetPillTop: CGFloat = EdgeMargins.cornerFlowTop
 
     /// The window's safe area this was made for.
     var safeLeading: CGFloat, safeTop: CGFloat, safeBottom: CGFloat
@@ -127,13 +141,16 @@ struct NavRailMetrics: Equatable {
     /// The rail's width beside the safe area (98 pt where there is none on the left).
     var railWidth: Double { Double(leading + Self.pillWidth + trailing) }
 
-    static func of(safeLeading: CGFloat, safeTop: CGFloat, safeBottom: CGFloat) -> NavRailMetrics {
-        let l = max(0, safeLeading), t = max(0, safeTop), b = max(0, safeBottom)
+    /// `cornerFlow` (LUL-42): the rail ignores the top safe area, so it counts as none and the pill sits `targetPillTop` from the edge.
+    static func of(safeLeading: CGFloat, safeTop: CGFloat, safeBottom: CGFloat, cornerFlow: Bool = false) -> NavRailMetrics {
+        let l = max(0, safeLeading), t = cornerFlow ? 0 : max(0, safeTop), b = max(0, safeBottom)
         return NavRailMetrics(safeLeading: l, safeTop: t, safeBottom: b,
                               leading: max(minLeading, targetPillLeading - l), trailing: trailing,
-                              top: EdgeMargins.top(safeTop: t, mode: .rail), bottom: max(minBottom, targetPlusBottom - b))
+                              top: cornerFlow ? targetPillTop : EdgeMargins.top(safeTop: t, mode: .rail), bottom: max(minBottom, targetPlusBottom - b))
     }
-    static func of(safeInsets e: EdgeInsets) -> NavRailMetrics { of(safeLeading: e.leading, safeTop: e.top, safeBottom: e.bottom) }
+    static func of(safeInsets e: EdgeInsets, cornerFlow: Bool = false) -> NavRailMetrics {
+        of(safeLeading: e.leading, safeTop: e.top, safeBottom: e.bottom, cornerFlow: cornerFlow)
+    }
 
     /// From the window's edges.
     var pillPhysicalLeft: CGFloat { safeLeading + leading }
@@ -207,11 +224,13 @@ struct NavRailView: View {
     var logPanel: () -> AnyView = { AnyView(EmptyView()) }
     /// The window's safe area: the rail's insets follow it (`NavRailMetrics`).
     var safeInsets = EdgeInsets()
+    /// LUL-42: reclaim the top safe area and sit 16 pt from the physical top edge.
+    var cornerFlow = false
     @Namespace private var glass
 
     /// A glass pill with the four places and a tinted + under it, in one container (the same glass as the bottom bar), floating at the left.
     var body: some View {
-        let m = NavRailMetrics.of(safeInsets: safeInsets)
+        let m = NavRailMetrics.of(safeInsets: safeInsets, cornerFlow: cornerFlow)
         GlassEffectContainer(spacing: 14) {
             VStack(spacing: 14) {
                 VStack(spacing: 4) {
@@ -248,6 +267,7 @@ struct NavRailView: View {
         .padding(.leading, m.leading).padding(.trailing, m.trailing).padding(.top, m.top).padding(.bottom, m.bottom)
         .frame(width: m.railWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
     }
 }
 
@@ -436,10 +456,15 @@ private struct FormSheetSizing: ViewModifier {
 nonisolated enum EdgeMargins {
     static let gapBelowStatusBar: CGFloat = 12
     static let minFromEdge: CGFloat = 24
+    static let cornerFlowTop: CGFloat = 16
     static func top(safeTop: CGFloat) -> CGFloat { max(gapBelowStatusBar, minFromEdge - safeTop) }
     /// LUL-2: beside the rail (the unfolded Duo in portrait, the iPad) one tight margin shared by the rail's pill and the headers, never
     /// doubled on top of a tall safe area: 2 pt under a tall iPhone status area (44 pt or more), 8 pt under the iPad's status bar, and 16 pt
     /// from the edge with none (the pill's left margin). The phone keeps `top(safeTop:)`.
+    /// LUL-42: in the top-left corner flow (the page ignores the top safe area) the headers start `NavRailMetrics.targetPillTop` from the edge.
+    static func top(safeTop: CGFloat, mode: LayoutMode, cornerFlow: Bool) -> CGFloat {
+        cornerFlow ? cornerFlowTop : top(safeTop: safeTop, mode: mode)
+    }
     static func top(safeTop: CGFloat, mode: LayoutMode) -> CGFloat {
         if case .compact = mode { return top(safeTop: safeTop) }
         if safeTop >= 44 { return 2 }
@@ -456,6 +481,29 @@ extension EnvironmentValues {
         get { self[HeaderTopKey.self] }
         set { self[HeaderTopKey.self] = newValue }
     }
+}
+
+private struct TopRightStatusClearanceKey: EnvironmentKey { static let defaultValue = CGSize.zero }
+extension EnvironmentValues {
+    /// The window's top-right status cluster (LUL-42): `.zero` except on the unfolded Duo in portrait. A trailing control in a header
+    /// keeps `width` clear of the trailing edge while it sits within `height` of the top.
+    var topRightStatusClearance: CGSize {
+        get { self[TopRightStatusClearanceKey.self] }
+        set { self[TopRightStatusClearanceKey.self] = newValue }
+    }
+}
+
+private struct ClearsStatusCluster: ViewModifier {
+    @Environment(\.topRightStatusClearance) private var clearance
+    var side: CGFloat
+    func body(content: Content) -> some View {
+        content.padding(.trailing, max(0, clearance.width - side))
+    }
+}
+extension View {
+    /// A header row whose trailing control must stay out of the window's top-right status cluster (LUL-42): its trailing edge keeps the
+    /// cluster's width from the window's edge. `side` is the margin the row already has. No-op wherever the clearance is `.zero`.
+    func clearsStatusCluster(side: CGFloat) -> some View { modifier(ClearsStatusCluster(side: side)) }
 }
 
 /// The safe area for the margin UI tests only (LULL_SAFE_AREA_PROBE=1, never in a demo or review build): a 1 pt element at its top-left
