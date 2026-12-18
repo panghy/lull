@@ -169,6 +169,12 @@ describe("tool arguments", () => {
 
   it("accepts a plan row (including feed rows) and refuses unknown fields, bad ids, bad kinds and times without an offset", () => {
     expect(ok("update_plan", { rows: [row] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 60 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 15 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 900 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 14 }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 901 }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 45.5 }] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T17:45:00Z" }] })).toBe(true);
     expect(
       ok("update_plan", {

@@ -142,6 +142,12 @@ describe("the invariant system prompt", () => {
       "three or four short sentences for a multi-part question in chat",
     );
   });
+
+  it("instructs the model to sanity-check totals.calendarDay and totals.dayAndNight returned by update_plan", () => {
+    expect(SYSTEM_PROMPT).toContain("totals.calendarDay");
+    expect(SYSTEM_PROMPT).toContain("totals.dayAndNight");
+    expect(SYSTEM_PROMPT).toMatch(/call update_plan again only if a total looks off/i);
+  });
 });
 
 describe("babyNamingPrompt (per-baby naming and pronoun guidance in dynamic context)", () => {

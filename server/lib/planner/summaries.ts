@@ -12,7 +12,7 @@ const NIGHT_STARTS_HOUR = 18;
 const NIGHT_ENDS_HOUR = 5;
 
 /** A finished sleep shorter than this is a failed attempt, not a sleep. */
-const MIN_SLEEP_MS = 20 * 60_000;
+export const MIN_SLEEP_MS = 20 * 60_000;
 
 export function isNightSleep(start: Date, timeZone: string): boolean {
   const { hour } = localParts(start, timeZone);
