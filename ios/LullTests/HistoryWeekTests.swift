@@ -89,9 +89,10 @@ import XCTest
         func at(_ h: Int) -> Date { day(2026, 12, 13, h, 0, c) }
         let es = [ev(EventKind.sleep, at(9)), ev(EventKind.sleep, at(13)), ev(EventKind.sleep, at(19)),
                   ev(EventKind.bottle, at(7)), ev(EventKind.breast, at(10)), ev(EventKind.diaper, at(8)), ev(EventKind.decision, at(12))]
-        XCTAssertEqual(HistoryDay.counts(es, plan: nil, calendar: c), "2 naps · 1 night · 2 feeds · 1 diaper")
-        XCTAssertEqual(HistoryDay.counts([ev(EventKind.bottle, at(7))], plan: nil, calendar: c), "1 feed")
-        XCTAssertEqual(HistoryDay.counts([], plan: nil, calendar: c), "")
+        let d = day(2026, 12, 13, 0, 0, c)
+        XCTAssertEqual(HistoryDay.counts(es, day: d, allEvents: es, plan: nil, calendar: c), "2 naps · 2 feeds · 1 diaper", "an open night sleep is no waking")
+        XCTAssertEqual(HistoryDay.counts([ev(EventKind.bottle, at(7))], day: d, allEvents: [], plan: nil, calendar: c), "1 feed")
+        XCTAssertEqual(HistoryDay.counts([], day: d, allEvents: [], plan: nil, calendar: c), "")
         XCTAssertEqual(HistoryDay.title(day(2026, 12, 12, 0, 0, c), calendar: c), "Saturday 12 December")
         XCTAssertEqual(HistoryDay.addTitle(day(2026, 12, 4, 0, 0, c), calendar: c), "Add an entry for 4 December")
     }
@@ -99,11 +100,13 @@ import XCTest
     func testANightIsWhatHomeCallsANightThePlansBedtimeDecides() {
         let c = cal(firstWeekday: 1)
         let early = ev(EventKind.sleep, day(2026, 12, 12, 18, 40, c))
-        XCTAssertEqual(HistoryDay.counts([early], plan: nil, calendar: c), "1 night", "from 6:30 PM without a plan, as on Home")
+        let d = day(2026, 12, 12, 0, 0, c)
+        XCTAssertEqual(HistoryDay.counts([early], day: d, allEvents: [early], plan: nil, calendar: c), "", "from 6:30 PM without a plan a night, as on Home: not a nap")
         let bed = PlanRow(id: "b", kind: "bedtime", earliest: day(2026, 12, 12, 20, 30, c), likely: day(2026, 12, 12, 20, 30, c), latest: day(2026, 12, 12, 20, 45, c))
         let plan = PlanDTO(rows: [bed], dayStart: nil, createdAt: day(2026, 12, 12, 7, 0, c))
-        XCTAssertEqual(HistoryDay.counts([early], plan: plan, calendar: c), "1 nap", "a late nap with bedtime at 8:30")
-        XCTAssertEqual(HistoryDay.counts([ev(EventKind.sleep, day(2026, 12, 12, 19, 20, c))], plan: plan, calendar: c), "1 night")
+        XCTAssertEqual(HistoryDay.counts([early], day: d, allEvents: [early], plan: plan, calendar: c), "1 nap", "a late nap with bedtime at 8:30")
+        let late = ev(EventKind.sleep, day(2026, 12, 12, 19, 20, c))
+        XCTAssertEqual(HistoryDay.counts([late], day: d, allEvents: [late], plan: plan, calendar: c), "")
     }
 
     func testTheLabelsAreGregorianWhateverCalendarThePhoneUses() {

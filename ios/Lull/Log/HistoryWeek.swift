@@ -80,17 +80,53 @@ enum HistoryDay {
         Set(events.filter { !DecisionText.hidesInTimeline($0) }.map { calendar.startOfDay(for: $0.start) })
     }
 
-    /// "2 naps · 1 night · 6 feeds · 3 diapers": what the day holds, the kinds without any left out. A night is what Home calls one
-    /// (from the plan's bedtime, or 6:30 PM without one).
-    static func counts(_ events: [EventDTO], plan: PlanDTO?, calendar: Calendar) -> String {
-        let sleeps = events.filter { $0.type == EventKind.sleep }
-        let nights = sleeps.filter { HomeModel.isNightSleep($0, plan: plan, calendar: calendar) }.count
-        let parts: [(Int, String, String)] = [
-            (sleeps.count - nights, "nap", "naps"), (nights, "night", "nights"),
-            (events.filter { $0.type == EventKind.breast || $0.type == EventKind.bottle }.count, "feed", "feeds"),
-            (events.filter { $0.type == EventKind.diaper }.count, "diaper", "diapers"),
-        ]
-        return parts.filter { $0.0 > 0 }.map { "\($0.0) \($0.0 == 1 ? $0.1 : $0.2)" }.joined(separator: " · ")
+    /// "2 naps · 1 night waking · 6 feeds (420 ml, 35 min) · 3 diapers": what the day holds, the kinds without any left out.
+    /// `events` are the day's own entries (naps and feeds are counted from them); `allEvents` also holds the night before, so a night sleep
+    /// that began last evening and ended after midnight on `day` is seen. A night waking is a night sleep that ENDED on `day` at night
+    /// (before 5:00 AM or from 6:30 PM) without an Up for the day beside it: the morning wake-up is not one, and a stir is not either.
+    static func counts(_ events: [EventDTO], day: Date, allEvents: [EventDTO], plan: PlanDTO?, calendar: Calendar) -> String {
+        let live = events.filter { !$0.deleted }
+        let naps = live.filter { $0.type == EventKind.sleep && !HomeModel.isNightSleep($0, plan: plan, calendar: calendar) }.count
+        let wakings = nightWakings(on: day, in: allEvents, plan: plan, calendar: calendar)
+        let diapers = live.filter { $0.type == EventKind.diaper }.count
+        var parts: [String] = []
+        func add(_ n: Int, _ one: String, _ many: String) { if n > 0 { parts.append("\(n) \(n == 1 ? one : many)") } }
+        add(naps, "nap", "naps")
+        add(wakings, "night waking", "night wakings")
+        parts.append(contentsOf: feedSummary(live, day: day, calendar: calendar).map { [$0] } ?? [])
+        add(diapers, "diaper", "diapers")
+        return parts.joined(separator: " · ")
+    }
+
+    /// Full night wakings on `day`: finished night sleeps ending on it at night, not the morning wake-up.
+    static func nightWakings(on day: Date, in events: [EventDTO], plan: PlanDTO?, calendar: Calendar) -> Int {
+        let ups = events.filter { $0.type == EventKind.dayStart && !$0.deleted }.map(\.start)
+        return events.filter { s in
+            guard s.type == EventKind.sleep, !s.deleted, let end = s.end, end > s.start, calendar.isDate(end, inSameDayAs: day) else { return false }
+            guard HomeModel.isNightSleep(s, plan: plan, calendar: calendar) || HomeModel.runsIntoTheNight(s, plan: plan, now: end, calendar: calendar) else { return false }
+            let minutes = calendar.component(.hour, from: end) * 60 + calendar.component(.minute, from: end)
+            guard minutes < 5 * 60 || minutes >= 18 * 60 + 30 else { return false }
+            return !ups.contains { abs($0.timeIntervalSince(end)) <= 30 * 60 }
+        }.count
+    }
+
+    /// "6 feeds (420 ml, 35 min)": the bottles' ml (taken, else offered) and the breast minutes of the feeds that started on `day`.
+    static func feedSummary(_ events: [EventDTO], day: Date, calendar: Calendar) -> String? {
+        let start = calendar.startOfDay(for: day)
+        guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
+        let feeds = events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted && $0.start >= start && $0.start < next }
+        guard !feeds.isEmpty else { return nil }
+        let ml = feeds.filter { $0.type == EventKind.bottle }.reduce(0.0) { $0 + ($1.payload["takenMl"]?.doubleValue ?? $1.payload["offeredMl"]?.doubleValue ?? 0) }
+        let min = feeds.filter { $0.type == EventKind.breast }.reduce(0) { sum, e in
+            guard let end = e.end else { return sum }
+            let m = Int((end.timeIntervalSince(e.start) / 60).rounded())
+            return m > 0 ? sum + m : sum
+        }
+        var totals: [String] = []
+        if Int(ml.rounded()) > 0 { totals.append("\(Int(ml.rounded())) ml") }
+        if min > 0 { totals.append("\(min) min") }
+        let head = "\(feeds.count) \(feeds.count == 1 ? "feed" : "feeds")"
+        return totals.isEmpty ? head : "\(head) (\(totals.joined(separator: ", ")))"
     }
 
     static func title(_ day: Date, calendar: Calendar) -> String { HistoryWeek.format("EEEE d MMMM", day, calendar) }

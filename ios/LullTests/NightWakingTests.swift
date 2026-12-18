@@ -32,7 +32,7 @@ import SwiftData
         XCTAssertEqual(EventText.icon(settled), "moon.zzz")
         XCTAssertEqual(EventText.detail(settled), "")
         XCTAssertEqual(EventText.detail(up), "")
-        XCTAssertEqual(HistoryDay.counts([settled, up], plan: nil, calendar: cal), "", "not in the day's counts")
+        XCTAssertEqual(HistoryDay.counts([settled, up], day: t(5, 0), allEvents: [settled, up], plan: nil, calendar: cal), "", "not in the day's counts")
     }
 
     // MARK: A stir is a moment
