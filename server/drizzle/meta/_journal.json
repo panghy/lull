@@ -169,6 +169,13 @@
       "when": 1797518905855,
       "tag": "0023_device_parent_id",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797581646179,
+      "tag": "0024_apple_notification_log_attribution",
+      "breakpoints": true
     }
   ]
 }
