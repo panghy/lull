@@ -90,9 +90,10 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
     func drain(timeout: TimeInterval, isActivated: @escaping () -> Bool, hasContentPending: @escaping () -> Bool,
                poll: TimeInterval = 0.05) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        // a cancelled task (watchOS ended the background task) stops at once rather than spinning on the main actor until the deadline
+        while !Task.isCancelled, Date() < deadline {
             if isActivated(), !hasContentPending(), deliveries.inFlight == 0 { return true }
-            try? await Task.sleep(for: .seconds(poll))
+            do { try await Task.sleep(for: .seconds(poll)) } catch { break }
         }
         return isActivated() && !hasContentPending() && deliveries.inFlight == 0
     }

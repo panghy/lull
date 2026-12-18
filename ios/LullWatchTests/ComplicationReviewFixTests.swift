@@ -76,6 +76,26 @@ final class ComplicationReviewFixTests: XCTestCase {
         XCTAssertTrue(done)
     }
 
+    @MainActor func testACancelledDrainReturnsPromptly() async {
+        let r = receiver(Fixture.store())
+        r.deliveries.begin()   // never ends: only the cancellation can stop the wait
+        let start = Date()
+        let task = Task { @MainActor in await r.drain(timeout: 5, isActivated: { true }, hasContentPending: { false }, poll: 0.02) }
+        try? await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        let drained = await task.value
+        XCTAssertFalse(drained)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1, "no spin until the 5 s deadline")
+        let cancelledFirst = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await r.drain(timeout: 5, isActivated: { true }, hasContentPending: { false }, poll: 0.02)
+        }
+        let t0 = Date()
+        let second = await cancelledFirst.value
+        XCTAssertFalse(second); XCTAssertLessThan(Date().timeIntervalSince(t0), 1)
+        r.deliveries.end()
+    }
+
     func testTheWatchConnectivityBackgroundTaskIsWired() throws {
         let app = try src("LullWatch/App/LullWatchApp.swift")
         XCTAssertTrue(app.contains(".backgroundTask(.watchConnectivity) {"))
