@@ -7,7 +7,11 @@ import Foundation
 
 let args = CommandLine.arguments
 guard args.count >= 2 else { FileHandle.standardError.write(Data("usage: make-icon.swift <out.png> [size]\n".utf8)); exit(2) }
-let size = args.count > 2 ? (Int(args[2]) ?? 1024) : 1024
+var size = 1024
+if args.count > 2 {
+    guard let parsed = Int(args[2]), parsed > 0 else { FileHandle.standardError.write(Data("size must be a positive integer\nusage: make-icon.swift <out.png> [size]\n".utf8)); exit(2) }
+    size = parsed
+}
 let cs = CGColorSpaceCreateDeviceRGB()
 let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -60,9 +64,11 @@ for (cx, cy, R, pinch, alpha) in [(706.0, 730.0, 88.0, 0.25, 0.98), (784.0, 556.
 ctx.setFillColor(cream(0.92))
 ctx.fillEllipse(in: CGRect(x: 602 - 21, y: 814 - 21, width: 42, height: 42))
 
-// Re-draw into a premultiplied-free RGB bitmap so ImageIO writes color_type 2 (no alpha channel, no tRNS).
+// The context is noneSkipLast (no alpha), so ImageIO writes an opaque 8-bit RGB PNG (color_type 2, no tRNS).
 let img = ctx.makeImage()!
 let out = URL(fileURLWithPath: args[1])
-let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.png.identifier as CFString, 1, nil)!
+guard let dest = CGImageDestinationCreateWithURL(out as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+    FileHandle.standardError.write(Data("cannot create \(out.path)\n".utf8)); exit(1)
+}
 CGImageDestinationAddImage(dest, img, nil)
-guard CGImageDestinationFinalize(dest) else { exit(1) }
+guard CGImageDestinationFinalize(dest) else { FileHandle.standardError.write(Data("failed to write \(out.path)\n".utf8)); exit(1) }
