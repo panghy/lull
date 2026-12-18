@@ -320,4 +320,110 @@ describe("Scenario 7: update_plan and set_sleep_gradient totals integration", ()
     });
     expect(result.totals.estimated).toBe(false);
   });
+
+  it("returns refreshed totals from set_sleep_gradient when sleepEventId is updated and propagates nightRuledOut across turns", async () => {
+    const openNap = makeEvent(
+      "00000000-0000-4000-8000-000000000020",
+      "sleep",
+      "2026-12-08T13:00:00-05:00",
+      null,
+    );
+    const d = plannerDraft(
+      [openNap],
+      [
+        {
+          id: "nap-2",
+          kind: "nap",
+          earliest: "2026-12-08T12:45:00-05:00",
+          likely: "2026-12-08T13:00:00-05:00",
+          latest: "2026-12-08T13:15:00-05:00",
+          durationMin: 75,
+        },
+      ],
+    );
+
+    const linkUpdate = await runTool(d, "set_sleep_gradient", {
+      rowId: "nap-2",
+      sleepEventId: openNap.id,
+    });
+    expect(linkUpdate.ok).toBe(true);
+    if (!linkUpdate.ok) return;
+    const linkResult = linkUpdate.result as any;
+    expect(linkResult.saved).toBe(true);
+    expect(linkResult.totals.dayAndNight.naps).toEqual({
+      loggedCount: 1,
+      plannedCount: 0,
+      projectedCount: 1,
+      loggedMin: 30,
+      plannedMin: 45,
+      projectedMin: 75,
+    });
+
+    // Cross-turn ruled-out evening catnap stays classified as a nap in update_plan totals.
+    const eveningNow = new Date("2026-12-08T19:10:00-05:00");
+    const lastNight = makeEvent(
+      "00000000-0000-4000-8000-000000000021",
+      "sleep",
+      "2026-12-07T19:30:00-05:00",
+      "2026-12-08T06:30:00-05:00",
+    );
+    const catnap = makeEvent(
+      "00000000-0000-4000-8000-000000000022",
+      "sleep",
+      "2026-12-08T18:10:00-05:00",
+      "2026-12-08T18:40:00-05:00",
+    );
+    const dEvening = {
+      ...plannerDraft([lastNight, catnap]),
+      context: {
+        now: eveningNow,
+        timeZone: TZ,
+        baby: { id: "baby-1", pronoun: "she" },
+        events: [lastNight, catnap],
+        day: {
+          openSleep: null,
+          lastWakeAt: catnap.endAt,
+          dayStart: new Date("2026-12-08T06:30:00-05:00"),
+          napsToday: [],
+        },
+        plan: {
+          rows: [],
+          night: null,
+          nightRuledOut: [catnap.id],
+        },
+      },
+    } as unknown as TurnDraft;
+
+    const eveningPlan = await runTool(dEvening, "update_plan", {
+      rows: [
+        {
+          id: "bedtime",
+          kind: "bedtime",
+          earliest: "2026-12-08T20:15:00-05:00",
+          likely: "2026-12-08T20:30:00-05:00",
+          latest: "2026-12-08T20:45:00-05:00",
+          durationMin: 630,
+          why: "Bedtime after late catnap.",
+        },
+      ],
+    });
+    expect(eveningPlan.ok).toBe(true);
+    if (!eveningPlan.ok) return;
+    const eveningResult = eveningPlan.result as any;
+    expect(eveningResult.totals.dayAndNight.naps).toEqual({
+      loggedCount: 1,
+      plannedCount: 0,
+      projectedCount: 1,
+      loggedMin: 30,
+      plannedMin: 0,
+      projectedMin: 30,
+    });
+    expect(eveningResult.totals.dayAndNight.nightSleep).toEqual({
+      bedtimeAt: "2026-12-08T20:30:00-05:00",
+      expectedWakeAt: "2026-12-09T07:00:00-05:00",
+      loggedMin: 0,
+      plannedMin: 630,
+      projectedMin: 630,
+    });
+  });
 });

@@ -577,4 +577,303 @@ describe("computePlanTotals", () => {
       expect(totals.rowsMissingDuration).toEqual([]);
     });
   });
+
+  describe("PR #264 regression tests", () => {
+    it("1. deduplicates planned feed, dueNow feed, and dream_feed rows already covered by a logged milk feed", () => {
+      const now = new Date("2026-12-08T22:25:00-05:00");
+      const lastNight = ev("sleep", "2026-12-07T19:30:00-05:00", "2026-12-08T06:30:00-05:00");
+      // Logged bottle at 14:10 covers feed-2 (14:00..14:30) and overdue feed-due (13:45..14:15, dueNow).
+      const afternoonBottle = ev("feed_bottle", "2026-12-08T14:10:00-05:00", null, { takenMl: 130 });
+      // Logged bottle at 22:20 covers dream-feed (22:15..22:45).
+      const dreamBottle = ev("feed_bottle", "2026-12-08T22:20:00-05:00", null, { takenMl: 110 });
+
+      const rows: PlanRow[] = [
+        planRow("feed-due", "feed", "2026-12-08T14:00:00-05:00", {
+          earliest: "2026-12-08T13:45:00-05:00",
+          latest: "2026-12-08T14:15:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 100, max: 130 },
+          dueNow: true,
+        }),
+        planRow("feed-2", "feed", "2026-12-08T14:15:00-05:00", {
+          earliest: "2026-12-08T14:00:00-05:00",
+          latest: "2026-12-08T14:30:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 110, max: 140 },
+        }),
+        planRow("dream-feed", "dream_feed", "2026-12-08T22:30:00-05:00", {
+          earliest: "2026-12-08T22:15:00-05:00",
+          latest: "2026-12-08T22:45:00-05:00",
+          volumeMl: { min: 90, max: 120 },
+        }),
+        // Future night feed at 03:00 tomorrow is NOT covered and must remain planned.
+        planRow("feed-n1", "feed", "2026-12-09T03:00:00-05:00", {
+          earliest: "2026-12-09T02:30:00-05:00",
+          latest: "2026-12-09T03:30:00-05:00",
+          method: "bottle",
+          volumeMl: { min: 90, max: 120 },
+        }),
+      ];
+
+      const totals = computePlanTotals({
+        events: [lastNight, afternoonBottle, dreamBottle],
+        rows,
+        now,
+        timeZone: NY,
+      });
+
+      // calendarDay: 2 logged bottles (240 ml), 0 planned today (all 3 today rows covered!).
+      expect(totals.calendarDay.feeds).toEqual({
+        loggedCount: 2,
+        plannedCount: 0,
+        projectedCount: 2,
+        bottle: {
+          loggedCount: 2,
+          plannedCount: 0,
+          loggedMl: 240,
+          plannedMlRange: { min: 0, max: 0 },
+          projectedMlRange: { min: 240, max: 240 },
+        },
+        breast: {
+          loggedCount: 0,
+          plannedCount: 0,
+          loggedMin: 0,
+        },
+      });
+
+      // dayAndNight: 2 logged bottles (240 ml) + only feed-n1 (90-120 ml) planned.
+      expect(totals.dayAndNight.feeds).toEqual({
+        loggedCount: 2,
+        plannedCount: 1,
+        projectedCount: 3,
+        bottle: {
+          loggedCount: 2,
+          plannedCount: 1,
+          loggedMl: 240,
+          plannedMlRange: { min: 90, max: 120 },
+          projectedMlRange: { min: 330, max: 360 },
+        },
+        breast: {
+          loggedCount: 0,
+          plannedCount: 0,
+          loggedMin: 0,
+        },
+      });
+    });
+
+    it("2. preserves remaining nightSleep.plannedMin and expectedWakeAt across multi-segment open nights (awake waking & resumed segment)", () => {
+      const sBed1 = ev("sleep", "2026-12-08T20:00:00-05:00", "2026-12-09T01:00:00-05:00"); // 300m
+      const openNight: Night = {
+        sleepEventId: sBed1.id,
+        startedAt: sBed1.startAt.toISOString(),
+      };
+
+      // Case A: Awake at 01:15 after s-bed-1 finished; bedtime row still linked to s-bed-1.
+      const bedtimeLinkedToFirst = planRow("bedtime", "bedtime", "2026-12-08T20:00:00-05:00", {
+        sleepEventId: sBed1.id,
+        gradient: {
+          shouldWakeBy: new Date("2026-12-09T06:30:00-05:00").toISOString(),
+          ladder: [],
+        },
+      });
+      const awakeTotals = computePlanTotals({
+        events: [sBed1],
+        rows: [bedtimeLinkedToFirst],
+        now: new Date("2026-12-09T01:15:00-05:00"),
+        timeZone: NY,
+        night: openNight,
+      });
+      expect(awakeTotals.dayAndNight.nightSleep).toEqual({
+        bedtimeAt: "2026-12-08T20:00:00-05:00",
+        expectedWakeAt: "2026-12-09T06:30:00-05:00",
+        loggedMin: 300,
+        plannedMin: 315, // 01:15 -> 06:30
+        projectedMin: 615,
+      });
+      expect(awakeTotals.calendarDay.sleep.nightMin).toEqual({
+        logged: 60, // 00:00 -> 01:00 on Dec 9
+        planned: 315, // 01:15 -> 06:30 on Dec 9
+        projected: 375,
+      });
+
+      // Case B: Unlinked bedtime row during waking (latest 20:15 < now 01:15).
+      const bedtimeUnlinked = planRow("bedtime", "bedtime", "2026-12-08T20:00:00-05:00", {
+        durationMin: 630, // 20:00 + 10h30m = 06:30
+      });
+      const unlinkedTotals = computePlanTotals({
+        events: [sBed1],
+        rows: [bedtimeUnlinked],
+        now: new Date("2026-12-09T01:15:00-05:00"),
+        timeZone: NY,
+        night: openNight,
+      });
+      expect(unlinkedTotals.dayAndNight.nightSleep).toEqual({
+        bedtimeAt: "2026-12-08T20:00:00-05:00",
+        expectedWakeAt: "2026-12-09T06:30:00-05:00",
+        loggedMin: 300,
+        plannedMin: 315,
+        projectedMin: 615,
+      });
+
+      // Case C: Resumed night sleep s-bed-2 (01:25 -> open at 01:55), bedtime linked to s-bed-2
+      // with durationMin: 630 -> must anchor at night.startedAt (20:00 -> 06:30), NOT 01:25 + 630m!
+      const sBed2 = ev("sleep", "2026-12-09T01:25:00-05:00", null); // 30m elapsed at 01:55
+      const bedtimeLinkedToSecond = planRow("bedtime", "bedtime", "2026-12-08T20:00:00-05:00", {
+        sleepEventId: sBed2.id,
+        durationMin: 630,
+      });
+      const resumedTotals = computePlanTotals({
+        events: [sBed1, sBed2],
+        rows: [bedtimeLinkedToSecond],
+        now: new Date("2026-12-09T01:55:00-05:00"),
+        timeZone: NY,
+        night: openNight,
+      });
+      expect(resumedTotals.dayAndNight.nightSleep).toEqual({
+        bedtimeAt: "2026-12-08T20:00:00-05:00",
+        expectedWakeAt: "2026-12-09T06:30:00-05:00",
+        loggedMin: 330, // 300 + 30
+        plannedMin: 275, // 01:55 -> 06:30
+        projectedMin: 605,
+      });
+    });
+
+    it("3. retains prior daytime naps, daytime feeds, and evening dream feed in dayAndNight after midnight (>18h past morning wake)", () => {
+      // Woke Dec 8 06:30 -> now is Dec 9 01:30 (19h later, so dayState(now).dayStart === null!).
+      const now = new Date("2026-12-09T01:30:00-05:00");
+      const prevNight = ev("sleep", "2026-12-07T19:30:00-05:00", "2026-12-08T06:30:00-05:00");
+      const nap1 = ev("sleep", "2026-12-08T09:00:00-05:00", "2026-12-08T10:15:00-05:00"); // 75m
+      const nap2 = ev("sleep", "2026-12-08T13:00:00-05:00", "2026-12-08T14:30:00-05:00"); // 90m
+      const dayBottle = ev("feed_bottle", "2026-12-08T11:00:00-05:00", null, { takenMl: 140 });
+      const tonightSleep = ev("sleep", "2026-12-08T19:30:00-05:00", null); // 360m elapsed at 01:30
+      const dreamFeed = ev("feed_bottle", "2026-12-08T22:30:00-05:00", null, { takenMl: 120 });
+
+      const openNight: Night = {
+        sleepEventId: tonightSleep.id,
+        startedAt: tonightSleep.startAt.toISOString(),
+      };
+      const bedtime = planRow("bedtime", "bedtime", "2026-12-08T19:30:00-05:00", {
+        sleepEventId: tonightSleep.id,
+        durationMin: 660, // 19:30 -> 06:30
+      });
+
+      const totals = computePlanTotals({
+        events: [prevNight, nap1, nap2, dayBottle, tonightSleep, dreamFeed],
+        rows: [bedtime],
+        now,
+        timeZone: NY,
+        night: openNight,
+      });
+
+      expect(totals.dayAndNight.naps).toEqual({
+        loggedCount: 2,
+        plannedCount: 0,
+        projectedCount: 2,
+        loggedMin: 165,
+        plannedMin: 0,
+        projectedMin: 165,
+      });
+      expect(totals.dayAndNight.nightSleep).toEqual({
+        bedtimeAt: "2026-12-08T19:30:00-05:00",
+        expectedWakeAt: "2026-12-09T06:30:00-05:00",
+        loggedMin: 360,
+        plannedMin: 300, // 01:30 -> 06:30
+        projectedMin: 660,
+      });
+      expect(totals.dayAndNight.feeds.bottle).toEqual({
+        loggedCount: 2,
+        plannedCount: 0,
+        loggedMl: 260, // dayBottle(140) + dreamFeed(120)
+        plannedMlRange: { min: 0, max: 0 },
+        projectedMlRange: { min: 260, max: 260 },
+      });
+    });
+
+    it("4. deduplicates an early unlinked openSleep started before row.earliest (now < earliest)", () => {
+      const now = new Date("2026-12-08T13:20:00-05:00");
+      const openNap = ev("sleep", "2026-12-08T13:10:00-05:00", null); // 10m elapsed, started before 13:30 earliest
+      const nap2 = planRow("nap-2", "nap", "2026-12-08T13:45:00-05:00", {
+        earliest: "2026-12-08T13:30:00-05:00",
+        latest: "2026-12-08T14:00:00-05:00",
+        durationMin: 60, // anchored at openNap.startAt 13:10 -> 14:10 (50m remaining)
+      });
+
+      const totals = computePlanTotals({
+        events: [openNap],
+        rows: [nap2],
+        now,
+        timeZone: NY,
+      });
+
+      expect(totals.dayAndNight.naps).toEqual({
+        loggedCount: 1,
+        plannedCount: 0,
+        projectedCount: 1,
+        loggedMin: 10,
+        plannedMin: 50,
+        projectedMin: 60,
+      });
+      expect(totals.calendarDay.sleep.naps).toEqual({
+        loggedCount: 1,
+        plannedCount: 0,
+        projectedCount: 1,
+        loggedMin: 10,
+        plannedMin: 50,
+        projectedMin: 60,
+      });
+    });
+
+    it("5. classifies a finished evening catnap (>= 18:00) as a nap on later turns via nightRuledOut or plannedRow.kind", () => {
+      const now = new Date("2026-12-08T19:10:00-05:00");
+      const lastNight = ev("sleep", "2026-12-07T19:30:00-05:00", "2026-12-08T06:30:00-05:00");
+      const eveningCatnap = ev(
+        "sleep",
+        "2026-12-08T18:10:00-05:00",
+        "2026-12-08T18:40:00-05:00",
+        {},
+        {
+          plannedRow: planRow("nap-4", "nap", "2026-12-08T18:05:00-05:00"),
+        },
+      );
+      const bedtime = planRow("bedtime", "bedtime", "2026-12-08T20:30:00-05:00", {
+        durationMin: 630,
+      });
+
+      // Case A: via nightRuledOut (even without plannedRow).
+      const viaRuledOut = computePlanTotals({
+        events: [lastNight, { ...eveningCatnap, plannedRow: null }],
+        rows: [bedtime],
+        now,
+        timeZone: NY,
+        nightRuledOut: [eveningCatnap.id],
+      });
+      expect(viaRuledOut.dayAndNight.naps).toEqual({
+        loggedCount: 1,
+        plannedCount: 0,
+        projectedCount: 1,
+        loggedMin: 30,
+        plannedMin: 0,
+        projectedMin: 30,
+      });
+      expect(viaRuledOut.dayAndNight.nightSleep).toEqual({
+        bedtimeAt: "2026-12-08T20:30:00-05:00",
+        expectedWakeAt: "2026-12-09T07:00:00-05:00",
+        loggedMin: 0,
+        plannedMin: 630,
+        projectedMin: 630,
+      });
+
+      // Case B: via persisted sleep.plannedRow.kind === "nap" (even without nightRuledOut).
+      const viaPlannedRow = computePlanTotals({
+        events: [lastNight, eveningCatnap],
+        rows: [bedtime],
+        now,
+        timeZone: NY,
+      });
+      expect(viaPlannedRow.dayAndNight.naps.loggedCount).toBe(1);
+      expect(viaPlannedRow.dayAndNight.naps.loggedMin).toBe(30);
+      expect(viaPlannedRow.dayAndNight.nightSleep.loggedMin).toBe(0);
+      expect(viaPlannedRow.dayAndNight.nightSleep.bedtimeAt).toBe("2026-12-08T20:30:00-05:00");
+    });
+  });
 });

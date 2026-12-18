@@ -8,6 +8,7 @@
  * - `dayAndNight`: today's awake day from `dayStart` through tonight's bedtime and expected
  *   wake tomorrow morning.
  */
+import { coveredFeedRowIds, hasFeedFromWindowLead, type PlanRowTimes } from "../nudges/points";
 import type { EventRow } from "../serialize";
 import { addDays, instantOfLocal, localDate, localParts, minutesBetween, toLocalIso } from "../time";
 
@@ -18,6 +19,7 @@ import type { PlanRow } from "./types";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const OPEN_SLEEP_MATCH_SLACK_MS = 90 * MINUTE;
+const OPEN_NIGHT_BEDTIME_SLACK_MS = 6 * HOUR;
 
 export interface PlanTotalsInput {
   events: EventRow[];
@@ -25,6 +27,7 @@ export interface PlanTotalsInput {
   now: Date;
   timeZone: string;
   night?: Night | null;
+  nightRuledOut?: ReadonlySet<string> | readonly string[];
   modelTies?: ReadonlyMap<string, PlanRow["kind"]>;
 }
 
@@ -215,7 +218,13 @@ interface ActiveSleepRow {
 }
 
 export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
-  const { events, rows, now, timeZone, night = null, modelTies } = input;
+  const { events, rows, now, timeZone, night = null, nightRuledOut, modelTies } = input;
+  const ruledOutSet =
+    nightRuledOut === undefined
+      ? null
+      : nightRuledOut instanceof Set
+        ? nightRuledOut
+        : new Set(nightRuledOut);
   const nowMs = now.getTime();
   const todayDate = localDate(now, timeZone);
   const tomorrowDate = addDays(todayDate, 1);
@@ -249,7 +258,7 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
   const sleepRows = rows.filter((row) => row.kind === "nap" || row.kind === "bedtime");
 
   // Match openSleep to its plan row: explicit sleepEventId first, else nearest unlinked row
-  // whose window has already opened (`earliest <= now`) within 90 minutes of startAt.
+  // within 90 minutes of startAt (matching plans.ts `linkOpenSleep`).
   let openSleepRowId: string | null = null;
   if (openSleep) {
     const explicit = sleepRows.find((row) => row.sleepEventId === openSleep.id);
@@ -259,7 +268,6 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
       const candidate = sleepRows
         .filter((row) => {
           if (row.sleepEventId) return false;
-          if (Date.parse(row.earliest) > nowMs) return false;
           const anchor = Date.parse(row.gradient?.idealDown ?? row.likely);
           return Math.abs(anchor - openSleep.startAt.getTime()) <= OPEN_SLEEP_MATCH_SLACK_MS;
         })
@@ -304,6 +312,10 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
       }
     }
 
+    if (ruledOutSet?.has(sleep.id)) return false;
+    if (sleep.plannedRow?.kind === "nap") return false;
+    if (sleep.plannedRow?.kind === "bedtime") return true;
+
     if (
       explicitDayStart &&
       sleep.startAt.getTime() >= explicitDayStart.startAt.getTime() &&
@@ -316,10 +328,32 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
   };
 
   // Resolve active (in-progress or upcoming) sleep rows, strictly deduplicating finished sleeps
-  // and excluding stale past unstarted rows (`latest < now`).
+  // and excluding stale past unstarted rows (`latest < now`). During an open night (including
+  // mid-night wakings or resumed segments), keep tonight's bedtime row in-progress anchored at
+  // `night.startedAt` so remaining `[now, expectedEnd]` is always projected accurately.
+  const isOpenNight = night !== null && night.endedAt === undefined && nightStartedMs !== null;
   const activeSleepRows: ActiveSleepRow[] = [];
   for (const row of sleepRows) {
     const linked = row.sleepEventId ? sleepById.get(row.sleepEventId) : undefined;
+    const belongsToOpenNight =
+      isOpenNight &&
+      row.kind === "bedtime" &&
+      (row.sleepEventId === night.sleepEventId ||
+        (linked !== undefined && linked.startAt.getTime() >= nightStartedMs) ||
+        (row.sleepEventId === undefined &&
+          Math.abs(Date.parse(row.likely) - nightStartedMs) <= OPEN_NIGHT_BEDTIME_SLACK_MS));
+
+    if (belongsToOpenNight) {
+      const start = new Date(nightStartedMs);
+      activeSleepRows.push({
+        row,
+        status: "in_progress",
+        start,
+        expectedEnd: resolvePlannedSleepEnd(row, start),
+      });
+      continue;
+    }
+
     if (linked) {
       if (linked.endAt !== null) {
         // Finished sleep already accounted for in logged totals — never double-count.
@@ -435,11 +469,28 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
   const liveFeeds = liveEvents.filter(
     (ev) => ev.type === "feed_bottle" || ev.type === "feed_breast",
   );
-  const activePlannedFeeds = rows.filter(
-    (row) =>
-      (row.kind === "feed" || row.kind === "dream_feed") &&
-      (Date.parse(row.latest) >= nowMs || row.dueNow === true),
-  );
+  const allFeedRows = rows.filter((row) => row.kind === "feed" || row.kind === "dream_feed");
+  const feedRowTimesById = new Map<string, PlanRowTimes>();
+  const feedRowTimes: PlanRowTimes[] = allFeedRows.map((row) => {
+    const times: PlanRowTimes = {
+      id: row.id,
+      kind: row.kind,
+      earliest: new Date(row.earliest),
+      likely: new Date(row.likely),
+      latest: new Date(row.latest),
+    };
+    feedRowTimesById.set(row.id, times);
+    return times;
+  });
+  const coveredFeeds = coveredFeedRowIds(feedRowTimes, liveFeeds, true);
+  const activePlannedFeeds = allFeedRows.filter((row) => {
+    if (coveredFeeds.has(row.id)) return false;
+    const isOverdue = row.dueNow === true || Date.parse(row.likely) <= nowMs;
+    if (isOverdue && hasFeedFromWindowLead(feedRowTimesById.get(row.id)!, liveFeeds)) {
+      return false;
+    }
+    return Date.parse(row.latest) >= nowMs || row.dueNow === true;
+  });
 
   const calLoggedFeeds = liveFeeds.filter(
     (ev) => ev.startAt.getTime() >= todayStartMs && ev.startAt.getTime() < tomorrowStartMs,
@@ -478,17 +529,30 @@ export function computePlanTotals(input: PlanTotalsInput): PlanTotals {
   };
 
   /* -------------------- View B: dayAndNight (dayStart -> tomorrow morning) -------------------- */
-  const horizonStart = day.dayStart ?? todayStart;
-  const horizonStartMs = horizonStart.getTime();
+  const isOvernightCycle = isOpenNight || localParts(now, timeZone).hour < 5;
+  const tonightFloorMs = isOpenNight
+    ? nightStartedMs
+    : day.dayStart !== null
+      ? day.dayStart.getTime()
+      : localParts(now, timeZone).hour < 5
+        ? instantOfLocal(addDays(todayDate, -1), 16, 0, timeZone).getTime()
+        : instantOfLocal(todayDate, 12, 0, timeZone).getTime();
 
-  const tonightFloorMs =
-    night && !night.endedAt && nightStartedMs !== null
-      ? nightStartedMs
-      : day.dayStart !== null
-        ? day.dayStart.getTime()
-        : localParts(now, timeZone).hour < 5
-          ? instantOfLocal(addDays(todayDate, -1), 16, 0, timeZone).getTime()
-          : instantOfLocal(todayDate, 12, 0, timeZone).getTime();
+  let horizonStart: Date;
+  if (day.dayStart !== null && day.dayStart.getTime() <= tonightFloorMs) {
+    horizonStart = day.dayStart;
+  } else if (isOvernightCycle) {
+    const atNightStart = new Date(tonightFloorMs);
+    const priorDay = dayState(events, atNightStart, timeZone);
+    if (priorDay.dayStart !== null && priorDay.dayStart.getTime() <= tonightFloorMs) {
+      horizonStart = priorDay.dayStart;
+    } else {
+      horizonStart = instantOfLocal(localDate(atNightStart, timeZone), 0, 0, timeZone);
+    }
+  } else {
+    horizonStart = todayStart;
+  }
+  const horizonStartMs = horizonStart.getTime();
 
   let dnNapLoggedCount = 0;
   let dnNapLoggedMin = 0;

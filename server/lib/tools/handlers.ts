@@ -157,7 +157,7 @@ function planTotalsFor(draft: TurnDraft): PlanTotals {
   const events = eventsOf(draft);
   const rows = draft.rows ?? [];
   const { now, timeZone, plan } = draft.context;
-  const effectiveNight = decideNight({
+  const decidedNight = decideNight({
     before: storedNightState(plan?.night, plan?.nightRuledOut),
     sleeps: events.filter((ev) => ev.type === "sleep"),
     dayStarts: events.filter((ev) => ev.type === "day_start"),
@@ -167,13 +167,14 @@ function planTotalsFor(draft: TurnDraft): PlanTotals {
     modelCanWake: draft.modelCanWake,
     now,
     timeZone,
-  }).night;
+  });
   return computePlanTotals({
     events,
     rows,
     now,
     timeZone,
-    night: effectiveNight,
+    night: decidedNight.night,
+    nightRuledOut: decidedNight.ruledOut,
     modelTies: draft.modelTies,
   });
 }
