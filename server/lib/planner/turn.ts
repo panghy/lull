@@ -222,19 +222,34 @@ export interface Prepared {
   manifest: string[];
 }
 
-/** The manifest of a device, or of the family's most recently seen device. */
-async function manifestOf(
+/**
+ * The tool manifest a turn works with. A Watch registers none (its token may only change
+ * `appBuild`), so the first non-empty manifest wins, in this order: the requested device, its
+ * paired iPhone (`parentDeviceId`), the family's most recently seen device that has one. `[]`
+ * only when nobody in the family has listed a tool.
+ */
+export async function manifestOf(
   db: Db,
   familyId: string,
   deviceId: string | undefined,
 ): Promise<string[]> {
   const rows = await db
-    .select({ id: device.id, manifest: device.toolManifest })
+    .select({
+      id: device.id,
+      parentDeviceId: device.parentDeviceId,
+      manifest: device.toolManifest,
+    })
     .from(device)
     .innerJoin(member, eq(member.id, device.memberId))
     .where(eq(member.familyId, familyId))
     .orderBy(desc(device.lastSeenAt), desc(device.createdAt));
-  return (rows.find((row) => row.id === deviceId) ?? rows[0])?.manifest ?? [];
+  const requested = rows.find((row) => row.id === deviceId);
+  if (requested && requested.manifest.length > 0) return requested.manifest;
+  const parent = requested?.parentDeviceId
+    ? rows.find((row) => row.id === requested.parentDeviceId)
+    : undefined;
+  if (parent && parent.manifest.length > 0) return parent.manifest;
+  return rows.find((row) => row.manifest.length > 0)?.manifest ?? [];
 }
 
 /** What decides whether the planner can run at all. None of it depends on the log. */

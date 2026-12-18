@@ -31,6 +31,7 @@ struct LullWatchApp: App {
                 .onOpenURL { store.open($0) }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active, !Self.isDemo { Task { await store.refresh() } }
+                    if phase != .active { store.cancelFollowUp() }
                 }
         }
     }
