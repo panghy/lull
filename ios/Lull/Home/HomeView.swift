@@ -634,6 +634,7 @@ struct HomeView: View {
             }
         }
         .frame(minHeight: 40)
+        .clearsStatusCluster(side: EdgeMargins.side(mode))
         // retire the timer when the last message runs out
         .task(id: capsuleDeadline) {
             capsuleRetired = false

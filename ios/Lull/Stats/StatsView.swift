@@ -78,6 +78,7 @@ struct StatsView<Chip: View>: View {
                     }
                 }
                 .padding(.horizontal, side).padding(.top, headerTop)
+                .clearsStatusCluster(side: side)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
