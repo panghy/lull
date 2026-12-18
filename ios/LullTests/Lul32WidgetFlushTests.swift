@@ -45,11 +45,12 @@ import XCTest
     func testPushAndActionHandlersFlushRightAfterTheirWork() throws {
         let n = try src("Lull/Notifications/Notifications.swift")
         let push = try body(n, from: "func application(_ application: UIApplication, didReceiveRemoteNotification", to: "func userNotificationCenter")
-        let r = try XCTUnwrap(push.range(of: "liveActivities.reconcile()")), f = try XCTUnwrap(push.range(of: "env.widgets.publishNow()")), w = try XCTUnwrap(push.range(of: "watchBridge.publishComplication()")), ret = try XCTUnwrap(push.range(of: "return ok ?"))
+        let r = try XCTUnwrap(push.range(of: "liveActivities.reconcile()")), f = try XCTUnwrap(push.range(of: "if ok { env.widgets.publishNow() }")), w = try XCTUnwrap(push.range(of: "watchBridge.publishComplication()")), ret = try XCTUnwrap(push.range(of: "return ok ?"))
         XCTAssertTrue(r.lowerBound < f.lowerBound && f.lowerBound < ret.lowerBound)
         XCTAssertTrue(w.lowerBound < ret.lowerBound, "LUL-31's Watch push is kept")
         let act = try body(n, from: "func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive", to: "willPresent")
         XCTAssertEqual(act.components(separatedBy: "env.widgets.publishNow()").count - 1, 2)
+        XCTAssertFalse(act.contains("MainActor.run { env.widgets"))
         let prep = try XCTUnwrap(act.range(of: "handlePrepareAction")), p1 = try XCTUnwrap(act.range(of: "publishNow()")), fl = try XCTUnwrap(act.range(of: "store.flush()")), p2 = try XCTUnwrap(act.range(of: "publishNow()", range: fl.upperBound..<act.endIndex))
         XCTAssertTrue(prep.lowerBound < p1.lowerBound && p1.lowerBound < fl.lowerBound && fl.upperBound < p2.lowerBound)
     }
@@ -58,7 +59,7 @@ import XCTest
 
     func pub(_ spy: WidgetSnapshotTests.Spy) -> WidgetSnapshotPublisher {
         let s = WidgetSnapshotStore.isolated(); if let d = s.directory { dirs.append(d) }
-        return WidgetSnapshotPublisher(store: s, build: { spy.current }, reload: { spy.reloads.append($0) }, wait: { _ in try? await Task.sleep(for: .seconds(30)) })
+        return WidgetSnapshotPublisher(store: s, build: { spy.builds += 1; return spy.current }, reload: { spy.reloads.append($0) }, wait: { _ in try? await Task.sleep(for: .seconds(30)) })
     }
 
     func testPublishNowWritesImmediatelyAndCancelsPendingDebounce() async {
@@ -68,8 +69,12 @@ import XCTest
         p.publishNow()
         XCTAssertNotNil(p.store.load())
         XCTAssertEqual(spy.reloads, [.widgets])
+        XCTAssertEqual(spy.builds, 1)
+        spy.current = base.snapshot([base.awake(), base.asleep()])
         await p.settle()
-        XCTAssertEqual(spy.reloads, [.widgets], "the cancelled debounce never publishes again")
+        XCTAssertEqual(spy.builds, 1, "the cancelled debounce never built again")
+        XCTAssertEqual(spy.reloads, [.widgets])
+        XCTAssertEqual(p.store.load()?.babies.count, 1)
     }
 
     func testPendingDebounceIsCancelledEvenWhenSignedOutOrEmpty() async {
@@ -77,10 +82,18 @@ import XCTest
         let p = pub(spy)
         p.schedule()
         p.publishNow()
+        XCTAssertEqual(spy.builds, 1)
+        spy.current = base.snapshot([base.awake()])
         await p.settle()
+        XCTAssertEqual(spy.builds, 1, "signed out: the pending debounce was cancelled, so it never ran")
+        XCTAssertNil(p.store.load())
         XCTAssertTrue(spy.reloads.isEmpty, "nothing to wipe, nothing to reload")
         spy.current = base.snapshot([])
-        p.schedule(); p.publishNow(); await p.settle()
+        p.schedule(); p.publishNow()
+        spy.current = base.snapshot([base.awake()])
+        await p.settle()
+        XCTAssertEqual(spy.builds, 2)
+        XCTAssertNil(p.store.load())
         XCTAssertTrue(spy.reloads.isEmpty)
     }
 
