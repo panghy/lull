@@ -85,9 +85,9 @@ struct LogListView: View {
     var body: some View {
         if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
+                listPane.padding(.trailing, LogDetail.splitDividerGutter).frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
                 Rectangle().fill(Theme.line).frame(width: 1)
-                detailPane.frame(maxWidth: .infinity).background(Backdrop())
+                detailPane.padding(.leading, LogDetail.splitDividerGutter).frame(maxWidth: .infinity).background(Backdrop())
             }
             // A NavigationStack whose edge touches the rail's safe-area inset spreads under the rail and lays out its rows, chip and
             // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
@@ -154,6 +154,7 @@ struct LogListView: View {
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
@@ -215,6 +216,7 @@ struct DecisionDetailView: View {
                     .accessibilityElement(children: .combine).listRowBackground(Theme.card)
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .safeAreaBar(edge: .bottom) {
                 Button("Delete", role: .destructive) { confirmDelete = true }
