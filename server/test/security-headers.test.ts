@@ -1,3 +1,4 @@
+import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match";
 import { describe, expect, it } from "vitest";
 
 import nextConfig from "../next.config";
@@ -10,18 +11,8 @@ async function loadHeaderRules(): Promise<HeaderRule[]> {
   return (await nextConfig.headers!()) as HeaderRule[];
 }
 
-/**
- * Matches a Next.js `headers()` `source` pattern against a pathname.
- * Supports the exact pattern subset used in `next.config.ts`:
- * - `/(.*)`
- * - `/((?!...).*)`
- * - `/api/:path*`
- */
 function matchesSource(source: string, pathname: string): boolean {
-  const regexSrc = source
-    .replace(/:path\*/g, ".*")
-    .replace(/:([A-Za-z0-9_]+)/g, "[^/]+");
-  return new RegExp(`^${regexSrc}$`).test(pathname);
+  return Boolean(getPathMatch(source)(pathname));
 }
 
 function headersForPath(rules: HeaderRule[], pathname: string): Map<string, string[]> {
@@ -64,9 +55,7 @@ describe("next.config.ts global security & CSP headers (LUL-4)", () => {
       expect(h.get("x-content-type-options"), pathname).toEqual(["nosniff"]);
       expect(h.get("x-frame-options"), pathname).toEqual(["DENY"]);
       const permissions = h.get("permissions-policy")?.[0] ?? "";
-      expect(permissions, pathname).toContain("camera=()");
-      expect(permissions, pathname).toContain("microphone=()");
-      expect(permissions, pathname).toContain("geolocation=()");
+      expect(permissions, pathname).toBe("camera=(), microphone=(), geolocation=()");
     }
   });
 
@@ -116,7 +105,7 @@ describe("next.config.ts global security & CSP headers (LUL-4)", () => {
   it("emits strict default-src 'none' CSP and no-referrer on /api/* routes", async () => {
     const rules = await loadHeaderRules();
 
-    for (const pathname of ["/api/health", "/api/sync", "/api/events/123"]) {
+    for (const pathname of ["/api", "/api/health", "/api/sync", "/api/events/123"]) {
       const h = headersForPath(rules, pathname);
       expect(h.get("referrer-policy"), pathname).toEqual(["no-referrer"]);
       expect(h.get("content-security-policy"), pathname).toEqual([

@@ -143,16 +143,20 @@ for (const rel of files) {
       report(rel, lineNum, "openrouter-key");
     }
 
-    // 3. Anthropic API keys
-    if (/\bsk-ant-[A-Za-z0-9_-]{20,}\b/.test(line)) {
-      if (!isTest || !/test|fake|dummy|example/i.test(line)) {
+    // 3. Anthropic API keys (checked per matched token)
+    for (const m of line.matchAll(/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g)) {
+      if (!isTest || !/test|fake|dummy|example/i.test(m[0])) {
         report(rel, lineNum, "anthropic-key");
       }
     }
 
-    // 4. OpenAI API keys (non-test files)
-    if (!isTest && /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}\b/.test(line) && !/\bsk-or-/.test(line)) {
-      report(rel, lineNum, "openai-key");
+    // 4. OpenAI API keys (non-test files, checked per matched token so sk-or- on same line never masks it)
+    if (!isTest) {
+      for (const m of line.matchAll(/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}\b/g)) {
+        if (!/^sk-or-/i.test(m[0]) && !/^sk-ant-/i.test(m[0])) {
+          report(rel, lineNum, "openai-key");
+        }
+      }
     }
 
     // 5. AWS Access Key IDs
@@ -168,6 +172,14 @@ for (const rel of files) {
     // 7. Slack tokens
     if (/\bxox[baprs]-[0-9A-Za-z-]{10,}\b/.test(line)) {
       report(rel, lineNum, "slack-token");
+    }
+
+    // 7b. Live Lull device tokens & QStash signing keys (non-test files)
+    if (!isTest && /\blull_dt_[A-Za-z0-9_-]{32,}\b/.test(line)) {
+      report(rel, lineNum, "lull-device-token");
+    }
+    if (!isTest && /\bsig_[A-Za-z0-9_-]{24,}\b/.test(line)) {
+      report(rel, lineNum, "qstash-signing-key");
     }
 
     // 8. Database URLs with non-local credentials

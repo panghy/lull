@@ -91,9 +91,20 @@ assert_fail "PEM private key" "$tmp/pem" "private-key-pem" "DummyKeyMaterial"
 
 # 6. Non-local Postgres URL with password blocked
 mkdir -p "$tmp/db/server"
-neon_url="postgresql://neondb_owner:supersecretpw@ep-calm-moon-12345.us-east-2.aws.neon.tech/neondb"
+neon_url="$(printf '%s://%s:%s@%s/neondb' "postgresql" "neondb_owner" "supersecretpw" "ep-calm-moon-12345.us-east-2.aws.neon.tech")"
 printf 'DATABASE_URL=%s\n' "$neon_url" >"$tmp/db/server/notes.txt"
 assert_fail "non-local postgres URL" "$tmp/db" "postgres-url-with-password" "supersecretpw"
+
+# 6b. Live Lull device token & QStash signing key blocked in non-test files
+mkdir -p "$tmp/lulltok/server/lib"
+lull_tok="lull_dt_""ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd"
+printf 'const t = "%s";\n' "$lull_tok" >"$tmp/lulltok/server/lib/tok.ts"
+assert_fail "live Lull device token" "$tmp/lulltok" "lull-device-token" "$lull_tok"
+
+mkdir -p "$tmp/qstash/server/lib"
+qstash_sig="sig_""ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+printf 'const s = "%s";\n' "$qstash_sig" >"$tmp/qstash/server/lib/q.ts"
+assert_fail "QStash signing key" "$tmp/qstash" "qstash-signing-key" "$qstash_sig"
 
 # 7. Hardcoded LULL_MANAGED_MODEL_* value blocked
 mkdir -p "$tmp/model/server"
@@ -119,4 +130,7 @@ mkdir -p "$tmp/phonefile/ios/fastlane/metadata/review_information"
 printf '+1 415 000 1111\n' >"$tmp/phonefile/ios/fastlane/metadata/review_information/phone_number.txt"
 assert_fail "forbidden phone_number.txt file" "$tmp/phonefile" "forbidden-secret-file"
 
-echo "check-secrets: 13 tests passed"
+# 10. Regression guard: the real repository checkout (including this test file) must pass cleanly
+assert_pass "real repository checkout" "$(cd "$here/.." && pwd)"
+
+echo "check-secrets: 16 tests passed"
