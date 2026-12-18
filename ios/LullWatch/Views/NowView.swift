@@ -24,23 +24,24 @@ struct NowView: View {
             let state = store.nowState(at: context.date)
             GeometryReader { _ in
                 // the baby's pill shares the row of the system clock; the content starts right under it
-                let top = WKInterfaceDevice.current().screenBounds.height * 0.165
+                let screenHeight = WKInterfaceDevice.current().screenBounds.height
+                let top = screenHeight * 0.165
                 ZStack(alignment: .top) {
                     WatchBackground(tint: state.tint, dimmed: dimmed)
-                    ScrollView {
-                        VStack(spacing: 5) {
-                            Color.clear.frame(height: max(0, top - 2))
-                            WatchHero(state: state, dimmed: dimmed, compact: compact)
-                            primary(state)
-                            tiles(state, now: context.date)
-                            if store.pendingCount > 0 { queuedNote }
-                            Color.clear.frame(height: store.undoPill == nil ? 0 : 52)
-                        }
-                        .padding(.horizontal, 4)
+                    VStack(spacing: 5) {
+                        Color.clear.frame(height: NowLayout.topSpacer(screenHeight: screenHeight))
+                        WatchHero(state: state, dimmed: dimmed, compact: compact)
+                        primary(state)
+                        tiles(state, now: context.date)
                     }
-                    .scrollIndicators(.hidden)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .ignoresSafeArea(edges: .top)
-                    HStack { BabyHeader(store: store) { showBabies = true }; Spacer(minLength: 0) }
+                    HStack(spacing: 5) {
+                        BabyHeader(store: store) { showBabies = true }
+                        if store.pendingCount > 0 { offlineIndicator }
+                        Spacer(minLength: 0)
+                    }
                         .padding(.leading, 10)
                         .frame(height: top * 1.2)
                     if let pill = store.undoPill, !dimmed {
@@ -138,12 +139,30 @@ struct NowView: View {
         .accessibilityLabel("\(slot.title), \(slot.subtitle)")
     }
 
-    private var queuedNote: some View {
-        HStack(spacing: 4) {
-            Circle().fill(LullPalette.overdue).frame(width: 5, height: 5)
-            Text("Queued — syncs when online").font(LullActivityFont.ui(10, .medium)).foregroundStyle(LullPalette.dim)
+    /// Offline queue marker in the top row beside the baby: no vertical cost, never clipped, visible under the undo pill.
+    private var offlineIndicator: some View {
+        HStack(spacing: 3) {
+            Circle().fill(LullPalette.overdue).frame(width: 6, height: 6)
+            if !compact { Text("Offline").font(LullActivityFont.ui(10, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1) }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Offline, \(store.pendingCount) queued — syncs when online")
+    }
+}
+
+/// Pure vertical-fit math for the Now pane. It never scrolls, so the Digital Crown pages straight to History.
+enum NowLayout {
+    static let usesScrollView = false
+    static let spacing: CGFloat = 5
+
+    static func topSpacer(screenHeight: CGFloat) -> CGFloat { max(0, screenHeight * 0.165 - 2) }
+
+    /// Total height of the stacked content: spacer, hero (header + 4 + bar), primary pill, two tile rows, and 3 gaps between 4 children.
+    static func totalHeight(screenHeight: CGFloat, compact: Bool) -> CGFloat {
+        let hero = WatchHero.headerRowHeight(compact: compact) + 4 + WatchHero.barHeight
+        let primary: CGFloat = compact ? 38 : 42
+        let tile: CGFloat = compact ? 36 : 42
+        return topSpacer(screenHeight: screenHeight) + hero + primary + tile * 2 + spacing + spacing * 3
     }
 }
 

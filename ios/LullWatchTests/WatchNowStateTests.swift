@@ -11,6 +11,16 @@ final class WatchNowStateTests: XCTestCase {
     }
     private func plan(_ rows: PlanRow...) -> PlanDTO { PlanDTO(rows: rows) }
 
+    func testNowPaneFitsEveryWatchSizeWithoutScrolling() {
+        XCTAssertFalse(NowLayout.usesScrollView)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 204.475, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 229.92, accuracy: 0.01)
+        XCTAssertEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 230.415, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 215, compact: true), 215)
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 248, compact: false), 248)
+        XCTAssertLessThanOrEqual(NowLayout.totalHeight(screenHeight: 251, compact: false), 251)
+    }
+
     func testAwakeInTheCueZoneSaysNapSoonAndCountsDownToTheIdealTime() {
         let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)   // earliest (cueFrom) = 3 min ago
         XCTAssertEqual(s.phaseLabel, "Nap soon"); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)
