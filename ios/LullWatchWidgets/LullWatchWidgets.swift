@@ -21,7 +21,7 @@ struct LullComplicationProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<LullComplicationEntry>) -> Void) {
         let now = Date()
         let snapshot = ComplicationStore().load()
-        // One entry per ten minutes to the end of the track so the arc, orb and corner gauge advance; the Watch app reloads on every change.
+        // One entry per minute for the next hour (the always-on compact timer), then a stretched tail to the end of the track so the arc, orb and corner gauge advance; the Watch app reloads on every change.
         let entries = ComplicationTimeline.entryDates(now: now, snapshot: snapshot).map { LullComplicationEntry(date: $0, snapshot: snapshot) }
         completion(Timeline(entries: entries, policy: .after(ComplicationTimeline.refreshDate(now: now, snapshot: snapshot))))
     }
@@ -181,7 +181,11 @@ struct LullComplicationView: View {
 
     @ViewBuilder private var timer: some View {
         if let target = snapshot?.targetDate {
-            Text(target, style: .timer).foregroundStyle(.white)
+            if reduced {
+                Text(ComplicationFormatter.reducedTimer(target: target, now: entry.date)).foregroundStyle(.white)
+            } else {
+                Text(target, style: .timer).foregroundStyle(.white)
+            }
         } else {
             Text(snapshot?.phaseLabel ?? "Lull").foregroundStyle(.white)
         }

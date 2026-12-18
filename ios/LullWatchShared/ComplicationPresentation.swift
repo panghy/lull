@@ -30,27 +30,57 @@ extension ComplicationSnapshot {
     }
 }
 
-nonisolated enum ComplicationTimeline {
-    static let step: TimeInterval = 10 * 60
-    static let maxEntries = 24
-    static let unboundedRefresh: TimeInterval = 30 * 60
+/// Compact timer text for the reduced-luminance (always-on) face, where the live `.timer` text cannot tick every second.
+nonisolated enum ComplicationFormatter {
+    /// Whole minutes floored for both count-up and count-down: `12:—` under an hour, `1:26` from an hour.
+    static func reducedTimer(target: Date, now: Date) -> String {
+        let totalMinutes = Int((abs(now.timeIntervalSince(target)) + 1e-6) / 60)  // 1e-6: a 1-ULP shortfall at a whole minute must not floor down
+        if totalMinutes < 60 { return "\(totalMinutes):\u{2014}" }
+        return "\(totalMinutes / 60):" + String(format: "%02d", totalMinutes % 60)
+    }
+}
 
-    /// Entry dates from `now`: every ten minutes up to `trackEnd`, then `trackEnd` itself; at most 24. Just `now` when unbounded.
+nonisolated enum ComplicationTimeline {
+    static let minute: TimeInterval = 60
+    static let horizon: TimeInterval = 60 * 60
+    static let tailStep: TimeInterval = 10 * 60
+    static let maxTailEntries = 24
+    static let unboundedRefresh: TimeInterval = 30 * 60
+    static let timedRefresh: TimeInterval = 60 * 60
+
+    /// Entry dates from `now`. Without a timer target just `now`. With one: a one-minute entry on each of the target's minute boundaries for the
+    /// next hour (so the always-on `12:—` text never lags), then a stretched tail (>= 10 min, <= 24 entries) to `trackEnd` so the arc keeps moving.
     static func entryDates(now: Date, snapshot: ComplicationSnapshot?) -> [Date] {
-        guard let s = snapshot, let start = s.trackStart, let end = s.trackEnd, end > start, end > now else { return [now] }
-        // ten-minute steps, stretched evenly on a long track (a night's sleep) so the arc keeps moving to the end within the cap
-        let stride = max(step, end.timeIntervalSince(now) / Double(maxEntries - 1))
+        guard let target = snapshot?.targetDate else { return [now] }
+        let limit = now.addingTimeInterval(horizon)
+        var candidates: [Date] = [target]
+        // only the indices whose ticks can land in (now, limit], so a dormant or far-future target costs O(1), not O(distance)
+        if now < target {
+            // 1 s past each whole-minute mark of the remaining time, so 12:00 -> 11:59 ticks straight to 11:—
+            let first = max(1, Int(floor((target.timeIntervalSince(limit) + 1) / minute)) - 1)
+            let last = Int(floor((target.timeIntervalSince(now) + 1) / minute)) + 1
+            if first <= last { for m in first...last { candidates.append(target.addingTimeInterval(-Double(m) * minute + 1)) } }
+        }
+        if limit > target {
+            let first = max(1, Int(floor(now.timeIntervalSince(target) / minute)))
+            let last = Int(floor(limit.timeIntervalSince(target) / minute)) + 1
+            if first <= last { for k in first...last { candidates.append(target.addingTimeInterval(Double(k) * minute)) } }
+        }
         var dates = [now]
-        var next = now.addingTimeInterval(stride)
-        while next < end, dates.count < maxEntries - 1 { dates.append(next); next = next.addingTimeInterval(stride) }
-        dates.append(end)
+        for d in candidates.sorted() where d > now && d <= limit && d > dates[dates.count - 1] { dates.append(d) }
+        if let end = snapshot?.trackEnd, end > limit {
+            let stride = max(tailStep, end.timeIntervalSince(limit) / Double(maxTailEntries))
+            var next = limit.addingTimeInterval(stride)
+            var tail = 0
+            while next < end, tail < maxTailEntries - 1 { dates.append(next); tail += 1; next = next.addingTimeInterval(stride) }
+            dates.append(end)
+        }
         return dates
     }
 
-    /// When WidgetKit should ask again: after the last entry for a bounded track (the app reloads on any change), else a 30 minute backstop.
+    /// When WidgetKit should ask again: hourly while a timer shows (the app reloads on any change), else a 30 minute backstop.
     static func refreshDate(now: Date, snapshot: ComplicationSnapshot?) -> Date {
-        let dates = entryDates(now: now, snapshot: snapshot)
-        return dates.count > 1 ? dates[dates.count - 1].addingTimeInterval(unboundedRefresh) : now.addingTimeInterval(unboundedRefresh)
+        now.addingTimeInterval(snapshot?.targetDate == nil ? unboundedRefresh : timedRefresh)
     }
 }
 
