@@ -22,7 +22,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     var isAsleep: Bool { mode == .asleep }
 
     /// "Feed in", "Feed now", "Feed overdue", "Dream feed in", "Dream feed now".
-    private var isFeedPhase: Bool { mode == .awake && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
+    var isFeedPhase: Bool { mode == .awake && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
     /// "Nap soon" / "Bedtime soon" (from `cueFrom`), "Nap now" / "Bedtime now". "Next nap in" / "Bedtime in" is still the awake look.
     private var isPutDownPhase: Bool { !isFeedPhase && (phaseLabel.contains("soon") || phaseLabel.contains("now")) }
 

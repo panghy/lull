@@ -2,6 +2,8 @@
  * LUL-27: a Watch never lists tools (its token may only change `appBuild`), so the planner must
  * borrow the manifest of its paired iPhone, or of the family's newest device that has one.
  */
+import { randomUUID } from "node:crypto";
+
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
@@ -29,6 +31,28 @@ describe("the tool manifest of a Watch turn (LUL-27)", () => {
   it("falls back from a Watch with no manifest to its paired iPhone", async () => {
     const { phone, watch } = await pairedWatch();
     expect(await manifestOf(ctx.db, familyOf(phone), watch.device.id)).toEqual(FULL_MANIFEST);
+  });
+
+  it("prefers the paired iPhone over a newer sibling device with another manifest", async () => {
+    const { phone, watch } = await pairedWatch();
+    await ctx.db.insert(device).values({
+      memberId: phone.member.id,
+      tokenHash: `sibling-${randomUUID()}`,
+      platform: "iphone",
+      toolManifest: ["reply@1"],
+      lastSeenAt: new Date(ctx.now().getTime() + 3_600_000),
+    });
+    expect(await manifestOf(ctx.db, familyOf(phone), watch.device.id)).toEqual(FULL_MANIFEST);
+    // with no device named, the newest one that lists tools wins
+    expect(await manifestOf(ctx.db, familyOf(phone), undefined)).toEqual(["reply@1"]);
+  });
+
+  it("never borrows a manifest from another family", async () => {
+    const { phone, watch } = await pairedWatch();
+    await ctx.signInReady({ sub: "other-family", toolManifest: ["reply@1"] });
+    expect(await manifestOf(ctx.db, familyOf(phone), watch.device.id)).toEqual(FULL_MANIFEST);
+    const lone = await ctx.signInReady({ sub: "lone-family", toolManifest: [] });
+    expect(await manifestOf(ctx.db, familyOf(lone), undefined)).toEqual([]);
   });
 
   it("uses the requested device's own manifest when it has one", async () => {

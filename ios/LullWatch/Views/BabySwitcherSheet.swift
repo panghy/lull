@@ -43,6 +43,9 @@ nonisolated enum WatchBabySummary {
 
     static func text(_ s: WatchNowState, now: Date) -> String {
         switch (s.mode, s.clock) {
+        // a feed ("Feed in 35m", "Dream feed in 20m", "Feed overdue 20m") is not a sleep
+        case (.awake, .countDown(let to)) where s.isFeedPhase: return "\(s.phaseLabel) \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.awake, .countUp(let from)) where s.isFeedPhase && s.isOverdue: return "\(s.phaseLabel) \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.asleep, .countUp(let from)): return "Asleep \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.nursing, .countUp(let from)): return "Feeding \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.awake, .countDown(let to)): return "\(nextSleepWord(s)) in \(WatchFmt.duration(to.timeIntervalSince(now)))"

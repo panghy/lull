@@ -28,8 +28,8 @@ nonisolated struct WatchHints: Equatable, Sendable {
 final class WatchStore {
     /// The waits between flush attempts while the server cannot be reached.
     static let backoff: [TimeInterval] = [2, 5, 15, 60]
-    /// The waits before the pulls that follow a write the server is still re-planning for (one pull after each, until the plan is new).
-    static let followUpDelays: [TimeInterval] = [4, 10]
+    /// The waits before the pulls that follow a write the server is still re-planning for (one pull after each, until the plan is new; 26 s in all, past the server's 20 s debounce).
+    static let followUpDelays: [TimeInterval] = [4, 10, 12]
 
     private(set) var snapshot: WatchSnapshot
     private(set) var undoPill: WatchUndoPill?
@@ -55,7 +55,7 @@ final class WatchStore {
     @ObservationIgnored var sleep: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     @ObservationIgnored private var flushTask: Task<Void, Never>?
     @ObservationIgnored private var undoTask: Task<Void, Never>?
-    @ObservationIgnored private var followUpTask: Task<Void, Never>?
+    @ObservationIgnored private var followUpTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastPublished: ComplicationSnapshot?
 
     init(auth: WatchAuthStore = WatchAuthStore(), directory: URL = WatchSnapshotStore.defaultDirectory(), complication: ComplicationStore = ComplicationStore(),
@@ -221,7 +221,7 @@ final class WatchStore {
 
     /// Sign-out, or a 401: the token, the queue, the cache, the complication and the Watch face go, and the reconnect screen shows.
     func wipeEverything() {
-        flushTask?.cancel(); flushTask = nil; undoTask?.cancel(); followUpTask?.cancel(); followUpTask = nil
+        flushTask?.cancel(); flushTask = nil; undoTask?.cancel(); cancelFollowUp()
         auth.wipe(); queue.wipe(); snapshotStore.wipe(); complication.wipe()
         snapshot = WatchSnapshot(); undoPill = nil; pendingCount = 0; isSignedIn = false; lastPublished = nil
         reloadComplications()
@@ -249,6 +249,8 @@ final class WatchStore {
         var since = snapshot.cursors[babyId]
         for _ in 0..<20 {
             let page = try await api.sync(babyId: babyId, since: since)
+            // a wipe or another family's sign-in while the request was out: its answer is not this Watch's
+            guard !Task.isCancelled, owns(babyId) else { throw CancellationError() }
             snapshot.merge(page.events, babyId: babyId)
             since = page.cursor
             snapshot.cursors[babyId] = page.cursor
@@ -325,6 +327,7 @@ final class WatchStore {
     /// The server's answer to a write: the plan it made (Now and the complication draw it at once), and a follow-up pull when a re-plan is
     /// still on its way.
     private func applyMutation(update: PlanUpdate?, replanPending: Bool?, babyId: String) {
+        guard !Task.isCancelled, owns(babyId) else { return }
         if let u = update, u.plan != nil {
             snapshot.plans[babyId] = u
             persist()
@@ -336,23 +339,27 @@ final class WatchStore {
     /// One bounded follow-up per Watch (writes in a row share it): pull after 4 s, then after 10 s, stopping as soon as the plan is a new one,
     /// when the Watch is signed out, or on `cancelFollowUp()` (the app went to the background).
     func scheduleFollowUpPull(_ babyId: String) {
-        guard isSignedIn, followUpTask == nil else { return }
+        guard isSignedIn, followUpTasks[babyId] == nil else { return }
         let baseline = snapshot.plans[babyId]?.plan?.createdAt
-        followUpTask = Task { [weak self] in
+        followUpTasks[babyId] = Task { [weak self] in
             for delay in Self.followUpDelays {
                 guard let self else { return }
                 await self.sleep(delay)
                 guard !Task.isCancelled, self.isSignedIn else { break }
                 do { try await self.pull(babyId) } catch let e as WatchAPIError { self.handle(e); break } catch { break }
+                guard !Task.isCancelled, self.isSignedIn else { break }
                 self.changed()
                 if self.snapshot.plans[babyId]?.plan?.createdAt != baseline { break }
             }
-            if !Task.isCancelled { self?.followUpTask = nil }
+            if !Task.isCancelled { self?.followUpTasks[babyId] = nil }
         }
     }
 
     /// The app left the foreground: no more follow-up pulls (the next refresh gets the plan).
-    func cancelFollowUp() { followUpTask?.cancel(); followUpTask = nil }
+    func cancelFollowUp() { followUpTasks.values.forEach { $0.cancel() }; followUpTasks = [:] }
+
+    /// The baby belongs to the signed-in Watch (before the first babies pull there is nothing to compare with).
+    private func owns(_ babyId: String) -> Bool { isSignedIn && (snapshot.babies.isEmpty || snapshot.babies.contains { $0.id == babyId }) }
 
     private func handle(_ e: WatchAPIError) {
         if e == .unauthorized { wipeEverything(); requestAuth() }

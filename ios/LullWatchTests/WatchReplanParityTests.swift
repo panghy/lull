@@ -171,6 +171,7 @@ final class WatchReplanParityTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(syncCalls(), 2, "one pull while the plan was still old, one that got the new plan, then it stops")
         XCTAssertEqual(waits, [4, 10])
+        XCTAssertEqual(WatchStore.followUpDelays.reduce(0, +), 26, "past the server's 20 s debounce")
     }
 
     @MainActor func testFollowUpIsBoundedAndCoalescedAndStopsInTheBackground() async {
@@ -185,9 +186,9 @@ final class WatchReplanParityTests: XCTestCase {
         store.sleep = { _ in }
         store.scheduleFollowUpPull(Fixture.baby1)
         store.scheduleFollowUpPull(Fixture.baby1)   // coalesced
-        await wait { self.syncCalls() >= 2 }
+        await wait { self.syncCalls() >= 3 }
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(syncCalls(), 2, "two attempts at most, however many writes asked")
+        XCTAssertEqual(syncCalls(), 3, "three attempts at most, however many writes asked")
 
         StubTransport.reset(); StubTransport.handler = { _ in (200, self.syncBody(old)) }
         let gate = Fixture.store(snapshot: snap)
@@ -196,5 +197,94 @@ final class WatchReplanParityTests: XCTestCase {
         gate.cancelFollowUp()
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(syncCalls(), 0)
+    }
+
+    // MARK: Review fixes
+
+    func testTheBabySwitcherSaysFeedForAFeedAndNeverNap() {
+        let p = plan(row("n", likely: 55 * 60), row("f", kind: PlanKind.feed, likely: 35 * 60))
+        XCTAssertEqual(WatchBabySummary.text(state(p), now: now), "Feed in 35m")
+        XCTAssertEqual(WatchBabySummary.text(state(plan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60))), now: now), "Dream feed in 20m")
+        XCTAssertEqual(WatchBabySummary.text(state(plan(row("f", kind: PlanKind.feed, likely: -5 * 60))), now: now), "Feed now")
+        XCTAssertEqual(WatchBabySummary.text(state(plan(row("f", kind: PlanKind.feed, likely: -20 * 60))), now: now), "Feed overdue 20m")
+        XCTAssertEqual(WatchBabySummary.text(state(plan(row("n", likely: 30 * 60))), now: now), "Nap in 30m", "a nap still says nap")
+    }
+
+    func testAnOpenDaytimeNapWhoseWakeIsWithinTheHourKeepsTheWakeAheadOfADueFeed() {
+        let nap = Fixture.sleep(open: true, start: now.addingTimeInterval(-40 * 60), id: "nap-1")
+        var wake = row("n", likely: -40 * 60); wake.sleepEventId = "nap-1"
+        wake.gradient = Gradient(shouldWakeBy: now.addingTimeInterval(20 * 60), mustWakeBy: now.addingTimeInterval(40 * 60))
+        let s = WatchNowState.compute(events: [nap], plan: plan(wake, row("f", kind: PlanKind.feed, likely: -5 * 60)), now: now)
+        XCTAssertEqual(s.mode, .asleep); XCTAssertEqual(s.phaseLabel, "Asleep"); XCTAssertEqual(s.subline, "wake by " + WatchFmt.short(now.addingTimeInterval(20 * 60)))
+    }
+
+    func testAnEmptyOrMinimalSuccessBodyDecodesToNoUpdate() async throws {
+        for body in ["", "{}", #"{"event":{"id":"x"}}"#] {
+            StubTransport.reset()
+            StubTransport.handler = { _ in (200, Data(body.utf8)) }
+            let c = WatchAPIClient(base: WatchAPIClient.productionBase, session: StubTransport.session(), tokenProvider: { "t" })
+            let patched = try await c.patchEnd(eventId: "e", endAt: now, updatedAt: now, babyId: Fixture.baby1)
+            let deleted = try await c.deleteEvent(eventId: "e", updatedAt: now, babyId: Fixture.baby1)
+            XCTAssertEqual(patched, WatchAPIClient.EventMutation()); XCTAssertEqual(deleted, WatchAPIClient.EventMutation())
+        }
+    }
+
+    @MainActor func testTwoBabiesEachGetTheirOwnFollowUpPull() async {
+        StubTransport.reset()
+        let old = planUpdate(now.addingTimeInterval(-60), line: "old")
+        StubTransport.handler = { _ in (200, self.syncBody(old)) }
+        var snap = Fixture.snapshot(babies: [Fixture.baby(Fixture.baby1, "A"), Fixture.baby(Fixture.baby2, "B")])
+        snap.plans[Fixture.baby1] = old; snap.plans[Fixture.baby2] = old
+        let store = Fixture.store(snapshot: snap)
+        store.sleep = { _ in }
+        store.scheduleFollowUpPull(Fixture.baby1)
+        store.scheduleFollowUpPull(Fixture.baby2)
+        await wait { self.syncCalls() >= 6 }
+        let babies = Set(StubTransport.seen.compactMap { $0.value(forHTTPHeaderField: "X-Lull-Baby") })
+        XCTAssertEqual(babies, [Fixture.baby1, Fixture.baby2])
+        XCTAssertEqual(syncCalls(), 6, "three bounded attempts for each baby")
+    }
+
+    /// A transport whose answer waits for `release()`: a write still on the wire.
+    final class GateTransport: WatchTransport, @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var open = false
+        let body: Data
+        init(body: Data) { self.body = body }
+        func release() { lock.withLock { open = true; let w = waiters; waiters = []; return w }.forEach { $0.resume() } }
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                if lock.withLock({ open }) { c.resume() } else { lock.withLock { waiters.append(c) } }
+            }
+            return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    @MainActor func testAWriteAnsweringAfterAWipeCannotWriteIntoTheCache() async {
+        let fresh = planUpdate(now, line: "stale")
+        let gate = GateTransport(body: mutationBody(update: fresh, pending: true))
+        let store = Fixture.store(snapshot: Fixture.snapshot(events: [Fixture.baby1: [Fixture.sleep(open: true)]]), session: gate)
+        store.sleep = { _ in }
+        store.perform(.wokeUp)
+        try? await Task.sleep(for: .milliseconds(100))   // the PATCH is on the wire
+        store.wipeEverything()
+        gate.release()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(store.snapshot.plans.isEmpty, "the old session's plan never lands")
+        XCTAssertFalse(store.isSignedIn)
+    }
+
+    @MainActor func testAFollowUpPullAnsweringAfterAWipeCannotWriteIntoTheCache() async {
+        let gate = GateTransport(body: syncBody(planUpdate(now, line: "stale")))
+        var snap = Fixture.snapshot(); snap.plans[Fixture.baby1] = planUpdate(now.addingTimeInterval(-60), line: "old")
+        let store = Fixture.store(snapshot: snap, session: gate)
+        store.sleep = { _ in }
+        store.scheduleFollowUpPull(Fixture.baby1)
+        try? await Task.sleep(for: .milliseconds(100))
+        store.wipeEverything()
+        gate.release()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(store.snapshot.plans.isEmpty); XCTAssertTrue(store.snapshot.events.isEmpty)
     }
 }
