@@ -30,13 +30,42 @@ nonisolated extension ComplicationSnapshot {
     }
 }
 
+/// What the timer slot draws: live ticking seconds only while the wrist is up and under an hour; whole minutes under an hour on the always-on face;
+/// `1h26m` from an hour up on both faces (identical wrist-up and wrist-down, so raising the wrist never changes the size or the text).
+nonisolated enum ComplicationTimerDisplay: Equatable, Sendable {
+    case liveSeconds(Date)
+    case reducedMinutes(Int)
+    case hoursMinutes(hours: Int, minutes: Int)
+}
+
 /// Compact timer text for the reduced-luminance (always-on) face, where the live `.timer` text cannot tick every second.
 nonisolated enum ComplicationFormatter {
-    /// Whole minutes floored for both count-up and count-down: `12:—` under an hour, `1:26` from an hour.
+    /// Whole minutes floored for both count-up and count-down.
+    static func totalMinutes(target: Date, now: Date) -> Int {
+        Int((abs(now.timeIntervalSince(target)) + 1e-6) / 60)  // 1e-6: a 1-ULP shortfall at a whole minute must not floor down
+    }
+
+    static func display(target: Date, now: Date, reduced: Bool) -> ComplicationTimerDisplay {
+        let total = totalMinutes(target: target, now: now)
+        if total >= 60 { return .hoursMinutes(hours: total / 60, minutes: total % 60) }
+        return reduced ? .reducedMinutes(total) : .liveSeconds(target)
+    }
+
+    /// `12:—` under an hour, `1h00m` / `1h26m` / `10h15m` from an hour.
     static func reducedTimer(target: Date, now: Date) -> String {
-        let totalMinutes = Int((abs(now.timeIntervalSince(target)) + 1e-6) / 60)  // 1e-6: a 1-ULP shortfall at a whole minute must not floor down
-        if totalMinutes < 60 { return "\(totalMinutes):\u{2014}" }
-        return "\(totalMinutes / 60):" + String(format: "%02d", totalMinutes % 60)
+        switch display(target: target, now: now, reduced: true) {
+        case .reducedMinutes(let m): return "\(m):\u{2014}"
+        case .hoursMinutes(let h, let m): return "\(h)h" + String(format: "%02d", m) + "m"
+        case .liveSeconds: return ""  // unreachable: reduced never yields live seconds
+        }
+    }
+
+    /// `1 hour`, `1 hour 1 minute`, `10 hours 15 minutes`, so VoiceOver never reads `1h26m` literally.
+    static func spokenDuration(hours: Int, minutes: Int) -> String {
+        var parts: [String] = []
+        if hours > 0 || minutes == 0 { parts.append("\(hours) \(hours == 1 ? "hour" : "hours")") }
+        if minutes > 0 { parts.append("\(minutes) \(minutes == 1 ? "minute" : "minutes")") }
+        return parts.joined(separator: " ")
     }
 }
 
