@@ -11,6 +11,7 @@
  * sentence: a name that is not made of the signs of a name is not written at all, and the
  * model then uses the pronoun.
  */
+import type { VolumeUnit } from "../db/schema";
 import { NAME_PLACEHOLDER } from "./guards";
 import {
   pronounForms,
@@ -76,6 +77,25 @@ export function babyNamingPrompt(who: BabyNaming): string {
   const p = pronounForms(who.pronoun);
   const name = nameForPrompt(who.name);
   return howToRefer(p, who, name);
+}
+
+const VOLUME_UNIT_DIRECTIVE_ML =
+  "Volume units: write bottle and feed amounts in ml in Ask Lull replies, plan why notes, and push nudges (always pass integer ml in structured tool arguments).";
+const VOLUME_UNIT_DIRECTIVE_OZ =
+  "Volume units: write bottle and feed amounts in fl oz (oz) in Ask Lull replies, plan why notes, and push nudges, while continuing to pass integer ml in structured tool arguments.";
+
+/**
+ * Static 1-line unit directive mapped through a closed switch (zero raw string interpolation).
+ * Placed in the per-baby/family second system message (`messages[1]`).
+ */
+export function volumeUnitPrompt(unit: VolumeUnit): string {
+  switch (unit) {
+    case "oz":
+      return VOLUME_UNIT_DIRECTIVE_OZ;
+    case "ml":
+    default:
+      return VOLUME_UNIT_DIRECTIVE_ML;
+  }
 }
 
 /**

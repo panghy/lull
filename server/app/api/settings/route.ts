@@ -7,7 +7,7 @@ export const GET = authedRoute(async (_request, { db, session, now }) => {
   return json(await settingsJson(db, session.familyId, now));
 });
 
-/** Changes the model or the reasoning level (owner only). Any OpenRouter model id is allowed. */
+/** Changes the model, reasoning level, optional BYOK or volume unit (owner only). Any OpenRouter model id is allowed. */
 export const PATCH = authedRoute(async (request, { db, session, now }) => {
   const patch = parse(settingsPatchSchema, await readJson(request));
   return json(await patchSettings(db, session, patch, now));

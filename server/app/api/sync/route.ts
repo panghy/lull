@@ -50,7 +50,7 @@ export const GET = authedRoute(
       // A Watch gets an explicit allowlist, never the full family projection.
       family:
         session.platform === "watch"
-          ? { id: familyRow.id, timeZone: familyRow.timeZone }
+          ? { id: familyRow.id, timeZone: familyRow.timeZone, volumeUnit: familyRow.volumeUnit }
           : familyJson(familyRow, {
               managed: isManagedTier(entitlement.tier) && !familyRow.preferByok,
             }),

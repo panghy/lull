@@ -23,6 +23,7 @@ import {
   type DeletedBabyTokenSnapshot,
 } from "./live-activities/sync";
 import { invalidateUndoCheckpoint } from "./planner/state";
+import { VOLUME_UNITS } from "./planner/volume";
 import { PRONOUNS } from "./pronoun";
 import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
@@ -101,6 +102,8 @@ export const signInSchema = z.object({
   authorizationCode: z.string().min(1).max(4096).optional(),
   /** Used when the family is created. A later sign-in does not change it. */
   timeZone: timeZone.optional(),
+  /** Used when the family is created. A later sign-in does not change it. */
+  volumeUnit: z.enum(VOLUME_UNITS).optional(),
   displayName: storable(z.string().trim().min(1).max(100)).optional(),
   device: deviceFieldsSchema.optional(),
 });
@@ -232,7 +235,11 @@ async function signInOnce(
   if (!memberRow) {
     const [familyRow] = await tx
       .insert(family)
-      .values({ timeZone: input.timeZone ?? "UTC", createdAt: now })
+      .values({
+        timeZone: input.timeZone ?? "UTC",
+        volumeUnit: input.volumeUnit ?? "ml",
+        createdAt: now,
+      })
       .returning();
     [memberRow] = await tx
       .insert(member)

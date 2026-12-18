@@ -35,6 +35,7 @@ import type { Pronoun } from "../pronoun";
 
 export type MemberRole = "owner" | "caregiver";
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
+export type VolumeUnit = "ml" | "oz";
 export type DevicePlatform = "iphone" | "watch";
 export type ApnsEnvironment = "production" | "sandbox";
 export type BillingMode = "managed" | "byok";
@@ -61,29 +62,35 @@ export type EventSource = "tap" | "chat" | "watch" | "siri" | "widget" | "import
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const createdAt = () => timestamptz("created_at").notNull().defaultNow();
 
-export const family = pgTable("family", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  /** AES-256-GCM ciphertext of the family's OpenRouter key. Never sent to the app. */
-  openrouterKeyEncrypted: text("openrouter_key_encrypted"),
-  model: text("model"),
-  reasoningLevel: text("reasoning_level").$type<ReasoningLevel>().notNull().default("medium"),
-  /** IANA name, for example "Europe/Amsterdam". */
-  timeZone: text("time_zone").notNull().default("UTC"),
-  /**
-   * Counts event writes in this family. Each event write takes the next value under a lock on
-   * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
-   */
-  rev: bigint("rev", { mode: "number" }).notNull().default(0),
-  /** 7-day grace window granted to remaining family members after a paying member exits. */
-  transitionGraceUntil: timestamptz("transition_grace_until"),
-  /**
-   * Owner opt-in (Standard / Pro only): run AI on the family's own OpenRouter key instead of
-   * Lull's included AI. Never inferred from a stored key: a key pre-saved for a pending BYOK
-   * downgrade stays unused until renewal.
-   */
-  preferByok: boolean("prefer_byok").notNull().default(false),
-  createdAt: createdAt(),
-});
+export const family = pgTable(
+  "family",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** AES-256-GCM ciphertext of the family's OpenRouter key. Never sent to the app. */
+    openrouterKeyEncrypted: text("openrouter_key_encrypted"),
+    model: text("model"),
+    reasoningLevel: text("reasoning_level").$type<ReasoningLevel>().notNull().default("medium"),
+    /** IANA name, for example "Europe/Amsterdam". */
+    timeZone: text("time_zone").notNull().default("UTC"),
+    /** Family-level bottle/feed display unit ("ml" or "oz"). Canonical storage stays integer ml. */
+    volumeUnit: text("volume_unit").$type<VolumeUnit>().notNull().default("ml"),
+    /**
+     * Counts event writes in this family. Each event write takes the next value under a lock on
+     * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
+     */
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    /** 7-day grace window granted to remaining family members after a paying member exits. */
+    transitionGraceUntil: timestamptz("transition_grace_until"),
+    /**
+     * Owner opt-in (Standard / Pro only): run AI on the family's own OpenRouter key instead of
+     * Lull's included AI. Never inferred from a stored key: a key pre-saved for a pending BYOK
+     * downgrade stays unused until renewal.
+     */
+    preferByok: boolean("prefer_byok").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [check("family_volume_unit_check", sql`${t.volumeUnit} IN ('ml', 'oz')`)],
+);
 
 export const member = pgTable(
   "member",

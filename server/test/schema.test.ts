@@ -204,4 +204,55 @@ describe("database schema", () => {
     );
     expect(rows).toEqual([{ billing_mode: "byok" }]);
   });
+
+  it("migration 0025 defaults family.volume_unit to ml, enforces CHECK ('ml','oz'), and guards lull_ro column-level SELECT grant", async () => {
+    const famDefault = "00000000-0000-4000-8000-000000000030";
+    const famOz = "00000000-0000-4000-8000-000000000031";
+    const famBad = "00000000-0000-4000-8000-000000000032";
+
+    await testDb.db.execute(sql`INSERT INTO family (id) VALUES (${famDefault})`);
+    await testDb.db.execute(sql`INSERT INTO family (id, volume_unit) VALUES (${famOz}, 'oz')`);
+
+    const rows = rowsOf<{ id: string; volume_unit: string }>(
+      await testDb.db.execute(
+        sql`SELECT id, volume_unit FROM family WHERE id IN (${famDefault}, ${famOz}) ORDER BY id`,
+      ),
+    );
+    expect(rows).toEqual([
+      { id: famDefault, volume_unit: "ml" },
+      { id: famOz, volume_unit: "oz" },
+    ]);
+
+    await expect(
+      testDb.db.execute(sql`INSERT INTO family (id, volume_unit) VALUES (${famBad}, 'cups')`),
+    ).rejects.toThrow();
+    await expect(
+      testDb.db.execute(sql`UPDATE family SET volume_unit = 'fl_oz' WHERE id = ${famDefault}`),
+    ).rejects.toThrow();
+
+    // Verify 0025_family_volume_unit.sql applies safely both when `lull_ro` does NOT exist
+    // (the main testDb above) and when `lull_ro` DOES exist, granting ONLY `volume_unit`
+    // and never `openrouter_key_encrypted`.
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const roClient = new PGlite();
+    try {
+      const roDb = drizzle(roClient, { schema });
+      await roDb.execute(sql`CREATE ROLE lull_ro`);
+      await migrate(roDb, { migrationsFolder: MIGRATIONS_FOLDER });
+
+      const privs = rowsOf<{ can_volume_unit: boolean; can_key: boolean }>(
+        await roDb.execute(sql`
+          SELECT
+            has_column_privilege('lull_ro', 'public.family', 'volume_unit', 'SELECT') AS can_volume_unit,
+            has_column_privilege('lull_ro', 'public.family', 'openrouter_key_encrypted', 'SELECT') AS can_key
+        `),
+      );
+      expect(privs).toEqual([{ can_volume_unit: true, can_key: false }]);
+    } finally {
+      await roClient.close();
+    }
+  });
 });

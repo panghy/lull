@@ -27,6 +27,7 @@ describe("POST /api/auth/apple", () => {
       family: {
         id: expect.stringMatching(UUID),
         timeZone: "UTC",
+        volumeUnit: "ml",
         model: null,
         reasoningLevel: "medium",
         hasOpenRouterKey: false,

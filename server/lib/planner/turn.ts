@@ -125,7 +125,7 @@ import {
   syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
-import { babyNamingPrompt, SYSTEM_PROMPT } from "./prompt";
+import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "./prompt";
 import { saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
@@ -487,7 +487,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const messages: ChatMessage[] = applyCacheBreakpoints(
     [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "system", content: babyNamingPrompt(context.baby) },
+      {
+        role: "system",
+        content: `${babyNamingPrompt(context.baby)}\n${volumeUnitPrompt(context.volumeUnit)}`,
+      },
       ...(context.state?.summary
         ? [
             {
