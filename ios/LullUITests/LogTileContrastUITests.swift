@@ -1,6 +1,6 @@
 import XCTest
 
-/// The + panel's tiles, measured on the screen: each tile's title (Feed, Sleep, Diaper) and its last line ("Last 2:12 pm", "Woke 12:38")
+/// The + panel's tiles, measured on the screen: each tile's title (Feed, Sleep, Diaper) and its last line ("2h 15m ago", "Woke 12:38")
 /// against the tile behind them. TestFlight feedback found them too faint (pale text on pale glass on glass). The lines are found in the
 /// pixels: inside a tile, the bands of rows that hold text, top to bottom icon, title, last line. In each band the text (its strongest
 /// 2% of pixels) is measured against the band's median (the tile). Title 7:1 by day, 5.5:1 at night; the last line 4.5:1 (WCAG AA).
@@ -72,7 +72,7 @@ final class LogTileContrastUITests: XCTestCase {
         for id in ["tile.feed", "tile.sleep", "tile.diaper"] {
             let button = app.buttons[id]
             let b = bands(shot, button.frame)
-            // "Feed, last at 2:12 PM": a tile with nothing logged yet has no last line
+            // "Feed, 2 hours ago": a tile with nothing logged yet has no last line
             let hasLine = button.label.contains(", ")
             print("TILE \(what) \(id) line=\(hasLine) bands \(b.map { "\($0.rows.count)px \(String(format: "%.2f", $0.contrast))" })")
             XCTAssertEqual(b.count, hasLine ? 3 : 2, "\(what) \(id): the icon, the title\(hasLine ? " and the last line" : "")")

@@ -26,12 +26,30 @@ import SwiftUI
 
     func testEachTileSaysWhenItsLastEntryWas() {
         let l = lines(day, now: t(14, 30))
-        XCTAssertEqual(l[.feed]?.text, "Last 2:12 pm", "the newest bottle or breast feed, by its start")
+        XCTAssertEqual(l[.feed]?.text, "18m ago", "the newest bottle or breast feed, by its start")
         XCTAssertEqual(l[.sleep]?.text, "Woke 12:38", "awake: when the last sleep ended")
-        XCTAssertEqual(l[.diaper]?.text, "Last 1:50 pm")
-        XCTAssertEqual(l[.feed]?.spoken, "last at 2:12 PM")
+        XCTAssertEqual(l[.diaper]?.text, "40m ago")
+        XCTAssertEqual(l[.feed]?.spoken, "18 minutes ago")
         XCTAssertEqual(l[.sleep]?.spoken, "woke at 12:38 PM")
         XCTAssertFalse(l[.feed]!.isTimer)
+    }
+
+    func testRelativeTimeBands() {
+        func diaper(_ ago: TimeInterval) -> LogTiles.Line { LogTiles.line(.diaper, events: [ev("d", EventKind.diaper, t(10))], now: t(10).addingTimeInterval(ago), feed: nil, calendar: cal) }
+        let cases: [(TimeInterval, String, String)] = [
+            (0, "Just now", "just now"), (59, "Just now", "just now"),
+            (60, "1m ago", "1 minute ago"), (24 * 60, "24m ago", "24 minutes ago"), (59 * 60 + 59, "59m ago", "59 minutes ago"),
+            (3600, "1h ago", "1 hour ago"), (2 * 3600, "2h ago", "2 hours ago"),
+            (3600 + 60, "1h 1m ago", "1 hour 1 minute ago"), (2 * 3600 + 15 * 60, "2h 15m ago", "2 hours 15 minutes ago"),
+            (23 * 3600 + 59 * 60, "23h 59m ago", "23 hours 59 minutes ago"),
+            (24 * 3600, "1d ago", "1 day ago"), (48 * 3600, "2d ago", "2 days ago")]
+        for (s, text, spoken) in cases {
+            XCTAssertEqual(diaper(s).text, text, "\(s)s"); XCTAssertEqual(diaper(s).spoken, spoken, "\(s)s")
+            XCTAssertLessThanOrEqual(diaper(s).text!.count, 11)
+        }
+        XCTAssertEqual(LogTiles.spoken(.feed, line: LogTiles.line(.feed, events: [ev("b", EventKind.bottle, t(10))], now: t(10), feed: nil, calendar: cal)), "Feed, just now")
+        XCTAssertEqual(LogTiles.spoken(.diaper, line: diaper(0)), "Diaper, just now")
+        XCTAssertEqual(LogTiles.line(.feed, events: [ev("b", EventKind.bottle, t(10))], now: t(12, 15), feed: nil, calendar: cal).text, "2h 15m ago")
     }
 
     func testAsleepTheSleepTileSaysSince() {
@@ -57,7 +75,7 @@ import SwiftUI
 
     func testTheSpokenLabelIsOneSentence() {
         let l = lines(day, now: t(14, 30))
-        XCTAssertEqual(LogTiles.spoken(.feed, line: l[.feed]!), "Feed, last at 2:12 PM")
+        XCTAssertEqual(LogTiles.spoken(.feed, line: l[.feed]!), "Feed, 18 minutes ago")
         XCTAssertEqual(LogTiles.spoken(.diaper, line: LogTiles.Line(text: nil, spoken: nil)), "Diaper")
     }
 
