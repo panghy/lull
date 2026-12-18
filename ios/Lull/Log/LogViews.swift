@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension View {
+    /// LUL-19: in History's split the detail's stack paints its own opaque black; the backdrop goes on its root and as the navigation container's
+    /// background (as `SettingsView.titled`), so it runs seamlessly up to the hairline. A modal sheet (`inline` false) keeps the system's look.
+    @ViewBuilder func inlineDetailBackdrop(_ inline: Bool) -> some View {
+        if inline { background(Backdrop()).containerBackground(for: .navigation) { Backdrop() } } else { self }
+    }
+}
+
 struct EventEditor: View {
     @Bindable var store: AppStore
     let eventID: String
@@ -21,6 +29,7 @@ struct EventEditor: View {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
                       loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true })
+                .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
@@ -222,6 +231,7 @@ struct DecisionDetailView: View {
                 Button("Delete", role: .destructive) { confirmDelete = true }
                     .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
             }
+            .inlineDetailBackdrop(onClose != nil)
             .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() }.accessibilityIdentifier("closeDecision") } }
             .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {

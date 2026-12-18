@@ -259,7 +259,7 @@ final class DuoLayoutUITests: XCTestCase {
     @MainActor func openHistoryWithEntry(_ app: XCUIApplication, bar: Bool) throws -> XCUIElement {
         XCTAssertTrue(el(app, "dayRing").waitForExistence(timeout: 20))
         let tabs = app.buttons.matching(NSPredicate(format: "(label == 'History' OR label == 'Log') AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-        (bar ? tabs[0] : app.buttons["tab.history"]).tap()
+        (bar ? try XCTUnwrap(tabs.first) : app.buttons["tab.history"]).tap()
         XCTAssertTrue(el(app, "logList").waitForExistence(timeout: 8))
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
@@ -272,9 +272,12 @@ final class DuoLayoutUITests: XCTestCase {
     @MainActor func assertHistoryGutter(extra: [String: String]) throws {
         let app = try launch("951x669", landscape: true, extra: extra)
         let row = try openHistoryWithEntry(app, bar: !extra.isEmpty)
-        let list = el(app, "logList"), save = el(app, "saveEvent")
-        print("DUO history gutter \(extra): row \(row.frame) list \(list.frame) save \(save.frame)")
-        XCTAssertGreaterThanOrEqual(save.frame.minX - row.frame.maxX, 20, "a clear gutter across the divider")
+        let form = el(app, "eventForm")
+        XCTAssertTrue(form.waitForExistence(timeout: 5))
+        let card = form.cells.firstMatch
+        XCTAssertTrue(card.exists, "the editor's first form card")
+        print("DUO history gutter \(extra): row \(row.frame) editor card \(card.frame)")
+        XCTAssertGreaterThanOrEqual(card.frame.minX - row.frame.maxX, 20, "a clear gutter card to card across the divider")
     }
     /// Screenshots of the History split for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.
     @MainActor func testHistorySplitShots() throws {
