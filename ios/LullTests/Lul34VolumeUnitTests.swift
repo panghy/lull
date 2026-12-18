@@ -218,7 +218,7 @@ import SwiftData
         let feeds = (0..<5).map { bottle(100, at: at(7 + $0)) } + [bottle(86, at: at(13))]
         let live = HistoryDay.events(on: day, in: feeds, calendar: cal)
         XCTAssertEqual(HistoryDay.counts(live, day: day, allEvents: feeds, plan: nil, calendar: cal), "6 feeds (586 ml)")
-        XCTAssertEqual(HistoryDay.counts(live, day: day, allEvents: feeds, plan: nil, calendar: cal, unit: .oz), "6 feeds (19.8 oz)")
+        XCTAssertEqual(HistoryDay.counts(live, day: day, allEvents: feeds, plan: nil, calendar: cal, unit: .oz), "6 feeds (19.9 oz)")
         XCTAssertEqual(HistoryRowText.detail(feeds[0], baby: .they, calendar: cal, unit: .oz), "3.4 oz · formula")
     }
 
@@ -385,5 +385,77 @@ import SwiftData
         let b = bridge(t, unit: .oz)
         await b.handle(["type": "requestAuth"])
         XCTAssertEqual(t.messages.first?["volumeUnit"] as? String, "oz")
+    }
+
+    // MARK: PR #275 review fixes
+
+    /// R1: a total adds the bottles one by one at 0.1 oz, so it matches the bottles shown singly.
+    func testOunceTotalsAddBottleByBottle() {
+        XCTAssertEqual(VolumeUnit.sumOz(Array(repeating: 118, count: 6)), 24)
+        XCTAssertEqual(VolumeUnit.sumOz(Array(repeating: 89, count: 8)), 24)
+        XCTAssertEqual(VolumeUnit.sumOz(Array(repeating: 177, count: 5)), 30)
+        XCTAssertEqual(VolumeUnit.oz.formatTotal(Array(repeating: 118, count: 6)), "24 oz")
+        XCTAssertEqual(VolumeUnit.ml.formatTotal(Array(repeating: 118, count: 6)), "708 ml", "millilitres still add raw")
+        XCTAssertEqual(VolumeUnit.oz.formatTotal([120, 120]), "8.2 oz")
+    }
+
+    func testHistoryHeaderAndTimelineSumPerBottle() {
+        let day = at(0, 0)
+        for (ml, n, text) in [(118.0, 6, "24 oz"), (89, 8, "24 oz"), (177, 5, "30 oz")] {
+            let feeds = (0..<n).map { bottle(ml, at: at(6 + $0)) }
+            let live = HistoryDay.events(on: day, in: feeds, calendar: cal)
+            XCTAssertEqual(HistoryDay.counts(live, day: day, allEvents: feeds, plan: nil, calendar: cal, unit: .oz), "\(n) feeds (\(text))")
+            XCTAssertEqual(TodayTimeline.summary(TodayTimeline.Totals(feeds), unit: .oz), "\(text) taken")
+        }
+    }
+
+    func testStatsDaysAddBottleByBottle() {
+        let events = (0..<6).map { bottle(118, at: at(6 + $0)) }
+        let w = StatsEngine.window(containing: at(14, 15), boundary: .midnight, events: events, calendar: cal)
+        let d = StatsEngine.day(w, events: events, now: at(14, 15), calendar: cal)
+        XCTAssertEqual(d.milkMl, 708)
+        XCTAssertEqual(d.milk(.oz), 24)
+        XCTAssertEqual(d.milk(.ml), 708)
+        XCTAssertEqual(StatsSelectionLegend.dayMilk(d, unit: .oz).title, "Total 24 oz")
+        XCTAssertEqual(StatsSelectionLegend.dayMilk(d, unit: .oz).keys.map(\.label), ["Formula 24 oz"])
+    }
+
+    /// R4: a change too small to read in the unit is not shown ("▲ 0 oz").
+    func testAnAverageBottleChangeNeverReadsAsZero() {
+        XCTAssertNil(StatsCompare.bottleChange(1, unit: .oz))
+        XCTAssertNil(StatsCompare.bottleChange(-1, unit: .oz))
+        XCTAssertEqual(StatsCompare.bottleChange(15, unit: .oz), "0.5 oz")
+        XCTAssertNil(StatsCompare.bottleChange(0.4, unit: .ml))
+        XCTAssertEqual(StatsCompare.bottleChange(-12, unit: .ml), "12 ml")
+    }
+
+    /// R3: switching the unit rebuilds the prepare alerts that are already scheduled.
+    func testAUnitChangeReschedulesThePrepareReminders() {
+        let env = AppEnvironment.shared
+        let before = env.prepareRescheduleCount
+        env.volumeUnitChanged()
+        XCTAssertEqual(env.prepareRescheduleCount, before + 1)
+    }
+
+    /// S2: "Log a 120 millilitre bottle", not "millilitres bottle".
+    func testTheLogButtonLabelUsesTheSingularAdjective() {
+        XCTAssertEqual(VolumeUnit.ml.spokenAdjective(120), "120 millilitre")
+        XCTAssertEqual(VolumeUnit.oz.spokenAdjective(118), "4 fluid ounce")
+        XCTAssertEqual(VolumeUnit.oz.spokenAdjective(133), "4.5 fluid ounce")
+    }
+
+    /// S3: stepping up an off-grid value near the top never lowers it.
+    func testSteppingUpNearTheCapKeepsTheValue() {
+        XCTAssertEqual(VolumeUnit.oz.stepped(996, by: 0.5), 996)
+        XCTAssertEqual(VolumeUnit.oz.stepped(1000, by: 1), 1000)
+        XCTAssertEqual(VolumeUnit.oz.stepped(495, by: 0.5, maxMl: 500), 495)
+        XCTAssertEqual(VolumeUnit.oz.stepped(996, by: -0.5), 976, "stepping down still works")
+    }
+
+    /// S4: a plan that snaps to nothing has no amount.
+    func testATinyOuncePlanHasNoAmount() {
+        XCTAssertNil(VolumeUnit.oz.plannedAmountMl(min: 4, max: 6))
+        XCTAssertEqual(VolumeUnit.oz.plannedAmountMl(min: 10, max: 12), 15)
+        XCTAssertEqual(VolumeUnit.ml.plannedAmountMl(min: 4, max: 6), 5)
     }
 }

@@ -124,17 +124,18 @@ enum HistoryDay {
         guard let next = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
         let feeds = events.filter { ($0.type == EventKind.breast || $0.type == EventKind.bottle) && !$0.deleted && $0.start >= start && $0.start < next }
         guard !feeds.isEmpty else { return nil }
-        let ml = feeds.filter { $0.type == EventKind.bottle }.reduce(0.0) { sum, e in
+        let bottles = feeds.filter { $0.type == EventKind.bottle }.map { e -> Double in
             let v = e.payload["takenMl"]?.doubleValue ?? e.payload["offeredMl"]?.doubleValue ?? 0
-            return sum + (v.isFinite && v > 0 ? v : 0)
+            return v.isFinite && v > 0 ? v : 0
         }
+        let total = unit.total(bottles)
         let min = feeds.filter { $0.type == EventKind.breast }.reduce(0) { sum, e in
             guard let end = e.end, end > e.start else { return sum }
             let m = Int((end.timeIntervalSince(e.start) / 60).rounded())
             return m > 0 ? sum + m : sum
         }
         var totals: [String] = []
-        if ml.rounded() >= 1, ml < 1e9 { totals.append(unit.format(ml)) }
+        if (unit == .ml ? total.rounded() >= 1 : total >= 0.1), total < 1e9 { totals.append(unit.formatShown(total)) }
         if min > 0 { totals.append("\(min) min") }
         let head = "\(feeds.count) \(feeds.count == 1 ? "feed" : "feeds")"
         return totals.isEmpty ? head : "\(head) (\(totals.joined(separator: ", ")))"
@@ -180,7 +181,7 @@ enum HistoryRowText {
 
     static func ongoingTitle(_ e: EventDTO, calendar: Calendar) -> String { "Asleep since \(Fmt.clockAmPm(e.start, calendar: calendar))" }
     /// Under it: the day it began and the place ("Started yesterday · Crib").
-    static func ongoingDetail(_ e: EventDTO, baby: BabyRef, now: Date, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
+    static func ongoingDetail(_ e: EventDTO, baby: BabyRef, now: Date, calendar: Calendar) -> String {
         let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)).map { calendar.isDate(e.start, inSameDayAs: $0) } ?? false
         let began = yesterday ? "Started yesterday" : "Started \(HistoryDay.title(e.start, calendar: calendar))"
         let place = EventText.detail(e, baby: baby)

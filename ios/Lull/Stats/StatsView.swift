@@ -230,9 +230,19 @@ enum StatsCompare {
             return Row(label: label, value: now.map { fmt($0) + (unit.isEmpty ? " a day" : "\(unit) a day") } ?? "–", change: change, better: up)
         }
         return [time("Total sleep") { $0.averageTotal }, time("Night") { $0.averageNight }, time("Naps") { $0.averageNaps },
-                unit == .ml ? amount("Milk", " ml", digits: 0) { $0.averageMilk }
-                    : amount("Milk", " oz", digits: 1, trim: true) { $0.averageMilk.map { $0 / VolumeUnit.mlPerOz } }, amount("Feeds", "", digits: 1) { $0.averageFeeds },
+                unit == .ml ? amount("Milk", " ml", digits: 0) { $0.averageMilk(.ml) }
+                    : amount("Milk", " oz", digits: 1, trim: true) { $0.averageMilk(.oz) }, amount("Feeds", "", digits: 1) { $0.averageFeeds },
                 amount("Diapers", "", digits: 1) { $0.averageDiapers }]
+    }
+}
+
+extension StatsCompare {
+    /// "12 ml" / "0.5 oz": the size of a change in the average bottle, nil when it would read as nothing in `unit` (a 1 ml change is "0 oz").
+    static func bottleChange(_ diffMl: Double, unit: VolumeUnit) -> String? {
+        switch unit {
+        case .ml: return Int(diffMl.rounded()) != 0 ? unit.format(abs(diffMl)) : nil
+        case .oz: let oz = VolumeUnit.fromMl(abs(diffMl)); return oz >= 0.1 ? unit.formatShown(oz) : nil
+        }
     }
 }
 
@@ -541,7 +551,7 @@ struct StatsDayContent: View {
         let feeding = VStack(alignment: .leading, spacing: 10) {
             StatsHeading(title: "Feeding", note: offset == 0 ? (boundary == .midnight ? "since midnight" : "since the morning wake-up") : nil)
             StatsCard {
-                StatsBigNumber(value: store.volumeUnit.number(day.milkMl), unit: store.volumeUnit.symbol, line1: "milk", line2: "\(day.feeds) \(day.feeds == 1 ? "feed" : "feeds")")
+                StatsBigNumber(value: store.volumeUnit.numberShown(day.milk(store.volumeUnit)), unit: store.volumeUnit.symbol, line1: "milk", line2: "\(day.feeds) \(day.feeds == 1 ? "feed" : "feeds")")
                     .accessibilityIdentifier("stats.milk.total")
                 StatsMilkBar(day: day, unit: store.volumeUnit).padding(.horizontal, 18).padding(.bottom, 14)
                 StatsTiles(tiles: [
@@ -700,8 +710,8 @@ struct StatsMilkBar: View {
     /// A tap shows the day's total beside the parts; another tap hides it.
     @State private var selected = false
     var body: some View {
-        let parts: [(String, Double, Color)] = [("Formula", day.formulaMl, StatsColors.formula), ("Breast milk", day.breastMilkMl, StatsColors.breastMilk),
-                                                ("Not specified", day.unspecifiedMl, StatsColors.unspecified)].filter { $0.1 > 0 }
+        let parts: [(String, Double, Color)] = [("Formula", day.formula(unit), StatsColors.formula), ("Breast milk", day.breastMilk(unit), StatsColors.breastMilk),
+                                                ("Not specified", day.unspecified(unit), StatsColors.unspecified)].filter { $0.1 > 0 }
         VStack(alignment: .leading, spacing: 8) {
             if parts.isEmpty {
                 Capsule().fill(Theme.line).frame(height: 14)
@@ -726,7 +736,7 @@ struct StatsMilkBar: View {
                 StatsSelectionLegendView(legend: .dayMilk(day, unit: unit), id: "stats.milkBar.selection")
             } else {
                 StatsLegend {
-                    ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(unit.format(p.1))") }
+                    ForEach(parts, id: \.0) { p in StatsKey(color: p.2, label: "\(p.0) \(unit.formatShown(p.1))") }
                 }
             }
         }
@@ -777,7 +787,7 @@ struct StatsPeriodContent: View {
             }
         }
         let feeding = VStack(alignment: .leading, spacing: 10) {
-            StatsHeading(title: "Feeding", note: period.averageMilk.map { "avg \(store.volumeUnit.format($0)) a day" }
+            StatsHeading(title: "Feeding", note: period.averageMilk(store.volumeUnit).map { "avg \(store.volumeUnit.formatShown($0)) a day" }
                          ?? "\(period.loggedFeedDays) of \(period.days.count) days logged")
             StatsCard {
                 StatsMilkChart(period: period, store: store).padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
@@ -839,9 +849,9 @@ struct StatsPeriodContent: View {
     private var bottleDetail: String? {
         guard let b = period.averageBottle else { return nil }
         if period.range == .month, let before = period.previousPeriod.averageBottle {
+            let unit = store.volumeUnit
             let diff = b.taken - before.taken
-            let amount = store.volumeUnit.format(abs(diff))
-            if Int(diff.rounded()) != 0 { return "\(diff > 0 ? "▲" : "▼") \(amount) vs previous 30 days" }
+            if let change = StatsCompare.bottleChange(diff, unit: unit) { return "\(diff > 0 ? "▲" : "▼") \(change) vs previous 30 days" }
         }
         return "taken, of \(store.volumeUnit.format(b.offered)) offered"
     }
@@ -945,8 +955,6 @@ struct StatsMilkChart: View {
     /// The touched day (its start): its bar stays bright and the legend shows its total and parts.
     @State private var selected: Date?
     private var unit: VolumeUnit { store.volumeUnit }
-    /// A volume in ml as the chart plots it: ml, or ounces.
-    private func shown(_ ml: Double) -> Double { unit == .ml ? ml : ml / VolumeUnit.mlPerOz }
     var body: some View {
         let week = period.range == .week
         VStack(alignment: .leading, spacing: 10) {
@@ -958,26 +966,26 @@ struct StatsMilkChart: View {
                 ForEach(period.days) { d in
                     let label = StatsBaby.axisLabel(d, period: period, store: store)
                     let dim = selected != nil && selected != d.start
-                    let parts: [(String, Double, Color)] = [("Formula", d.formulaMl, StatsColors.formula), ("Breast milk", d.breastMilkMl, StatsColors.breastMilk),
-                                                            ("Not specified", d.unspecifiedMl, StatsColors.unspecified)]
+                    let parts: [(String, Double, Color)] = [("Formula", d.formula(unit), StatsColors.formula), ("Breast milk", d.breastMilk(unit), StatsColors.breastMilk),
+                                                            ("Not specified", d.unspecified(unit), StatsColors.unspecified)]
                     if d.feedLogged {
                         ForEach(parts, id: \.0) { p in
-                            BarMark(x: .value("Day", label), y: .value(unit.symbol, shown(p.1)), width: .ratio(week ? 0.62 : 0.55))
+                            BarMark(x: .value("Day", label), y: .value(unit.symbol, p.1), width: .ratio(week ? 0.62 : 0.55))
                                 .tube(p.2, glow: week).cornerRadius(week ? 7 : 2).opacity(dim ? StatsColors.dimmed : 1)
                                 .accessibilityLabel(StatsBaby.longDay(d.start, store))
-                                .accessibilityValue("\(p.0) \(unit.format(p.1))")
+                                .accessibilityValue("\(p.0) \(unit.formatShown(p.1))")
                         }
                     } else {
-                        BarMark(x: .value("Day", label), y: .value(unit.symbol, shown(12)), width: .ratio(0.55)).foregroundStyle(Theme.line).opacity(dim ? StatsColors.dimmed : 1)
+                        BarMark(x: .value("Day", label), y: .value(unit.symbol, unit == .ml ? 12 : 0.4), width: .ratio(0.55)).foregroundStyle(Theme.line).opacity(dim ? StatsColors.dimmed : 1)
                             .accessibilityLabel(StatsBaby.longDay(d.start, store)).accessibilityValue("nothing logged")
                     }
                 }
-                if let avg = period.averageMilk {
-                    RuleMark(y: .value("Average", shown(avg))).foregroundStyle(.white.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                        .annotation(position: .top, alignment: .trailing) { Text("avg \(unit.number(avg))").font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.text) }
+                if let avg = period.averageMilk(unit) {
+                    RuleMark(y: .value("Average", avg)).foregroundStyle(.white.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .trailing) { Text("avg \(unit.numberShown(avg))").font(Theme.ui(13, weight: .semibold)).foregroundStyle(Theme.text) }
                 }
             }
-            .chartYScale(domain: 0...max(shown(800), shown(period.days.map(\.milkMl).max() ?? 0) * 1.1))
+            .chartYScale(domain: 0...max(unit == .ml ? 800 : 27, (period.days.map { $0.milk(unit) }.max() ?? 0) * 1.1))
             .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { v in
                 AxisGridLine().foregroundStyle(Theme.line)
                 AxisValueLabel { Text(v.as(Double.self).map(VolumeUnit.trimmed) ?? "0").foregroundStyle(Theme.textDim) }

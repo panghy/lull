@@ -69,6 +69,8 @@ nonisolated enum WatchQuickLog {
     /// The same step and floor as the iPhone's `BottleAmount.step`; 500 ml is the Watch card's ceiling.
     static let bottleStepMl = 5
     static let bottleRange = 5...500
+    /// The top of the Bottle card in ounces: 17 oz would be 503 ml, over the 500 ml ceiling, so the card stops at 16.5 oz (488 ml).
+    static let bottleMaxOz = 16.5
 
     /// The primary pill above the tiles: Asleep while awake, Woke up while asleep.
     static func primary(for state: WatchNowState) -> WatchQuickAction { state.isAsleep ? .wokeUp : .asleep }
@@ -76,7 +78,7 @@ nonisolated enum WatchQuickLog {
     static func steppedBottle(_ ml: Int, by steps: Int) -> Int { min(bottleRange.upperBound, max(bottleRange.lowerBound, ml + steps * bottleStepMl)) }
 
     /// LUL-34: the Bottle card's range in `unit`: 5...500 ml, or 0.5...17 oz (0.5 oz is 15 ml; 17 oz would be 503 ml, so the top stops at 16.5 oz).
-    static func bottleRange(_ unit: VolumeUnit) -> ClosedRange<Int> { unit == .ml ? bottleRange : VolumeUnit.oz.stepMl...bottleRange.upperBound }
+    static func bottleRange(_ unit: VolumeUnit) -> ClosedRange<Int> { unit == .ml ? bottleRange : VolumeUnit.oz.stepMl...VolumeUnit.toMl(oz: bottleMaxOz) }
 
     /// One step in `unit` (`direction` ±1): 5 ml, or 0.5 oz, on the unit's own grid and inside its range.
     static func steppedBottle(_ ml: Int, direction: Int, unit: VolumeUnit) -> Int {

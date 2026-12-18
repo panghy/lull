@@ -12,9 +12,10 @@ import { resolveEntitlement, type ResolvedEntitlement } from "./billing/entitlem
 import { isManagedTier } from "./billing/products";
 import { usesByokExecution } from "./billing/routing";
 import type { Db } from "./db/client";
-import { family, type ReasoningLevel } from "./db/schema";
+import { baby, family, type ReasoningLevel } from "./db/schema";
 import { getDeps } from "./deps";
 import { HttpError, unauthorized } from "./http";
+import { scheduleLiveActivitySync } from "./live-activities/sync";
 import { todayCostUsd } from "./llm/calls";
 import {
   defaultModel,
@@ -237,6 +238,17 @@ export async function patchSettings(
       await requireOwner(tx, session);
       await tx.update(family).set(changes).where(eq(family.id, familyId));
     });
+    if (changes.volumeUnit !== undefined) {
+      // every caregiver's Lock Screen shows the new unit now, not at the next event (best effort)
+      try {
+        const babies = await db.select({ id: baby.id }).from(baby).where(eq(baby.familyId, familyId));
+        for (const row of babies) {
+          scheduleLiveActivitySync(row.id, { priority: 5, syncJobs: false, allowStart: false });
+        }
+      } catch {
+        // the unit is saved; the activities catch up on the next event
+      }
+    }
   }
   return settingsJson(db, familyId, now);
 }

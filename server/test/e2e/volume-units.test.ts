@@ -5,7 +5,7 @@
  * (CISO Edit #4), and historical chat_message immutability.
  */
 import { asc, eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { chatMessage, family } from "@/lib/db/schema";
 import { messageText } from "@/lib/llm/cache";
@@ -14,6 +14,12 @@ import { volumeUnitPrompt } from "@/lib/planner/prompt";
 import { request, setupApi } from "../harness";
 import { calls, say, tool } from "../openrouter-mock";
 import { at, event, plan, push, reply, row, utc } from "../planner-helpers";
+
+const liveActivitySync = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/live-activities/sync", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/live-activities/sync")>()),
+  scheduleLiveActivitySync: liveActivitySync,
+}));
 
 describe("LUL-34 volume units (server)", () => {
   const ctx = setupApi();
@@ -147,6 +153,16 @@ describe("LUL-34 volume units (server)", () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ preferByok: true, volumeUnit: "oz" });
       expect(res.body.model).not.toBeNull();
+    });
+
+    it("refreshes every baby's Live Activity when the unit changes, and only then (S1)", async () => {
+      const owner = await ctx.signInReady({ sub: "owner-la-sync", tier: "standard", key: false });
+      liveActivitySync.mockClear();
+      expect((await patchSettings(owner.token, { preferByok: false })).status).toBe(200);
+      expect(liveActivitySync).not.toHaveBeenCalled();
+      expect((await patchSettings(owner.token, { volumeUnit: "oz" })).status).toBe(200);
+      expect(liveActivitySync).toHaveBeenCalledTimes(1);
+      expect(liveActivitySync.mock.calls[0]?.[0]).toBe(owner.baby.id);
     });
 
     it("converges across caregiver GET /api/sync, invite acceptance, and Watch allowlist", async () => {

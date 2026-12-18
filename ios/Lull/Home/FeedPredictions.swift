@@ -61,7 +61,7 @@ struct FeedPrediction: Equatable, Identifiable {
     }
 
     /// The amount to offer: the middle of the range, to 5 ml (or the nearest half ounce).
-    var amountMl: Int? { volume.map { unit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) } }
+    var amountMl: Int? { volume.flatMap { unit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) } }
 
     /// The predictions to show: feed and dream feed rows no logged feed accounts for.
     /// - Each logged feed the plan did not see (`knowledge`) goes to one row: of the rows it can be (from an hour before their window), the one whose

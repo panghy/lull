@@ -196,6 +196,8 @@ enum TodayTimeline {
     struct Totals: Equatable {
         /// Every bottle: formula, breast milk, or of no known kind.
         var takenMl: Double = 0
+        /// Each bottle's amount, so an ounce total adds the bottles one by one (6 × 4 oz reads 24 oz).
+        var bottleMls: [Double] = []
         /// The breast feeds' time: each side's seconds when logged, else the feed's length (a feed still running is not counted).
         var breastSeconds: Double = 0
         var diapers = 0
@@ -204,7 +206,9 @@ enum TodayTimeline {
             for e in events where !e.deleted {
                 switch e.type {
                 case EventKind.bottle:
-                    takenMl += (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
+                    let ml = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
+                    takenMl += ml
+                    bottleMls.append(ml)
                 case EventKind.breast:
                     if let per = e.payload["sideSeconds"]?.objectValue, !per.isEmpty {
                         breastSeconds += per.values.compactMap(\.doubleValue).reduce(0, +)
@@ -222,7 +226,8 @@ enum TodayTimeline {
     /// is zero is left out; nil when nothing is left.
     static func summary(_ t: Totals, unit: VolumeUnit = .ml) -> String? {
         var parts: [String] = []
-        if t.takenMl.rounded() > 0 { parts.append("\(unit.format(t.takenMl)) taken") }
+        let taken = unit.total(t.bottleMls)
+        if (unit == .ml ? taken.rounded() > 0 : taken >= 0.1) { parts.append("\(unit.formatShown(taken)) taken") }
         let minutes = Int((t.breastSeconds / 60).rounded())
         if minutes > 0 { parts.append("breast " + HomeModel.durationText(TimeInterval(minutes * 60))) }
         if t.diapers > 0 { parts.append("\(t.diapers) diaper\(t.diapers == 1 ? "" : "s")") }

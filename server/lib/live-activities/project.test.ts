@@ -879,4 +879,10 @@ describe("LUL-34 volume unit on the Live Activity state", () => {
     expect(feedAmountMlOf(row, "oz")).toBe(118);
     expect(feedAmountMlOf({ ...row, volumeMl: { min: 125, max: 145 } }, "oz")).toBe(133);
   });
+
+  it("feedAmountMlOf: a tiny oz plan that snaps to 0 has no amount (never '~0 oz')", () => {
+    const row = plan.rows[0] as PlanRow;
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "oz")).toBeUndefined();
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "ml")).toBe(5);
+  });
 });

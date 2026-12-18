@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatOz,
   formatOzNumber,
+  formatOzRange,
   formatVolume,
   formatVolumeRange,
   MAX_PLANNED_VOLUME_ML,
@@ -10,6 +12,7 @@ import {
   normalizePlannedVolumeMl,
   ozToMl,
   snapMlToHalfOz,
+  sumMlAsOz,
 } from "./volume";
 
 describe("volume conversion & formatting (LUL-34)", () => {
@@ -71,5 +74,20 @@ describe("volume conversion & formatting (LUL-34)", () => {
     expect(normalizePlannedVolumeMl({ min: 480, max: 500 }, "oz")).toEqual({ min: 473, max: 500 });
     expect(normalizePlannedVolumeMl({ min: 500, max: 500 }, "oz")).toEqual({ min: 500, max: 500 });
     expect(normalizePlannedVolumeMl({ min: 0, max: 0 }, "oz")).toEqual({ min: 0, max: 0 });
+  });
+
+  it("sums bottles per bottle at 0.1 oz, so totals match the bottles shown one by one (LUL-34 R1)", () => {
+    expect(sumMlAsOz(Array(6).fill(118))).toBe(24); // 708 ml in one go would read 23.9
+    expect(sumMlAsOz(Array(8).fill(89))).toBe(24);
+    expect(sumMlAsOz(Array(5).fill(177))).toBe(30);
+    expect(sumMlAsOz([120, 120])).toBe(8.2);
+    expect(sumMlAsOz([])).toBe(0);
+  });
+
+  it("formats ounce totals and ranges", () => {
+    expect(formatOz(24)).toBe("24 oz");
+    expect(formatOz(4.5)).toBe("4.5 oz");
+    expect(formatOzRange(4, 4)).toBe("4 oz");
+    expect(formatOzRange(4, 4.5)).toBe("4–4.5 oz");
   });
 });

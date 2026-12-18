@@ -877,3 +877,32 @@ describe("computePlanTotals", () => {
     });
   });
 });
+
+describe("LUL-34 R1: ounce totals are summed per bottle", () => {
+  it("6 x 118 ml logged reads 24 oz, and planned/projected follow the same rule", () => {
+    const now = new Date("2026-12-08T15:00:00-05:00");
+    const bottles = Array.from({ length: 6 }, (_, i) =>
+      ev("feed_bottle", `2026-12-08T${String(i + 7).padStart(2, "0")}:00:00-05:00`, null, {
+        takenMl: 118,
+      }),
+    );
+    const feed = planRow("f1", "feed", "2026-12-08T17:00:00-05:00", {
+      method: "bottle",
+      volumeMl: { min: 118, max: 148 },
+    });
+    const totals = computePlanTotals({
+      events: bottles,
+      rows: [feed],
+      now,
+      timeZone: NY,
+      volumeUnit: "oz",
+    });
+    const bottle = totals.calendarDay.feeds.bottle;
+    expect(bottle.loggedMl).toBe(708);
+    expect(bottle.loggedOz).toBe(24);
+    expect(bottle.loggedVolume).toBe("24 oz");
+    expect(bottle.plannedOzRange).toEqual({ min: 4, max: 5 });
+    expect(bottle.projectedOzRange).toEqual({ min: 28, max: 29 });
+    expect(bottle.projectedVolume).toBe("28–29 oz");
+  });
+});

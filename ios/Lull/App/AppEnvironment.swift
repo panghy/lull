@@ -342,6 +342,7 @@ final class AppEnvironment {
         widgets.publishNow()               // the Home / Lock Screen widgets' labels
         liveActivities.scheduleReconcile() // the Lock Screen / Dynamic Island cards
         watchBridge.publishHints()         // the Apple Watch
+        reschedulePrepareReminders()       // "Prepare about 4 oz" alerts already scheduled carry the old unit
     }
 
     /// Sign in with Apple's identity token to the server. `joining`: the account is for a family that is being joined, so no onboarding.
@@ -388,9 +389,13 @@ final class AppEnvironment {
         nudges.schedule(plan: plan, events: store.events, dreamFeeds: store.dreamFeedIDs)
     }
 
+    /// How many times the prepare alerts were rebuilt (a seam for tests).
+    private(set) var prepareRescheduleCount = 0
+
     /// The prepare-bottle alerts for the plan on screen, or none when the setting is off. Called on every plan and log change, a baby switch,
     /// the setting's change and coming back to the app.
     func reschedulePrepareReminders() {
+        prepareRescheduleCount += 1
         let s = store
         guard s.signedIn, !billing.isFree else { prepare.clear(); return }
         prepare.schedule(feeds: s.feedPredictions, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: s.prefs.skippedPrepares)

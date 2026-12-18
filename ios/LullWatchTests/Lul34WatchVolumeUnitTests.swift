@@ -62,7 +62,7 @@ import XCTest
 
     func testOunceRangeAndStepsAreHalfOunces() {
         XCTAssertEqual(WatchQuickLog.bottleRange(.ml), 5...500)
-        XCTAssertEqual(WatchQuickLog.bottleRange(.oz), 15...500, "0.5 oz to the Watch's 500 ml")
+        XCTAssertEqual(WatchQuickLog.bottleRange(.oz), 15...488, "0.5 oz to 16.5 oz: 17 oz would pass the 500 ml ceiling")
         XCTAssertEqual(WatchQuickLog.steppedBottle(118, direction: 1, unit: .oz), 133)
         XCTAssertEqual(WatchQuickLog.steppedBottle(118, direction: -1, unit: .oz), 104)
         XCTAssertEqual(WatchQuickLog.steppedBottle(15, direction: -1, unit: .oz), 15, "the floor is 0.5 oz")
@@ -104,5 +104,14 @@ import XCTest
         let p = try XCTUnwrap(WatchQuickLog.plan(.bottle, now: now, state: awake(), snapshot: snap(ml: 150, unit: nil), newId: ids()))
         guard case .upsert(let e) = p.ops[0] else { return XCTFail() }
         XCTAssertEqual(e.payload["takenMl"], 150); XCTAssertEqual(p.detail, "150 ml")
+    }
+
+    /// R2: the crown stops on 16.5 oz (488 ml), never 16.9.
+    func testTheOunceCrownStopsAtSixteenAndAHalf() {
+        XCTAssertEqual(WatchQuickLog.bottleMaxOz, 16.5)
+        XCTAssertEqual(WatchQuickLog.bottleRange(.oz).upperBound, 488)
+        XCTAssertEqual(WatchQuickLog.bottleRange(.ml).upperBound, 500)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(488, direction: 1, unit: .oz), 488)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(473, direction: 1, unit: .oz), 488)
     }
 }

@@ -132,7 +132,10 @@ export function feedAmountMlOf(row: PlanRow, volumeUnit: VolumeUnit = "ml"): num
   const mid = (row.volumeMl.min + row.volumeMl.max) / 2;
   if (!Number.isFinite(mid) || mid <= 0) return undefined;
   // an ounce family: the nearest 0.5 oz in whole ml (118 ml reads "4 oz", never 120 ml = "4.1 oz")
-  if (volumeUnit === "oz") return snapMlToHalfOz(mid);
+  if (volumeUnit === "oz") {
+    const snapped = snapMlToHalfOz(mid);
+    return snapped > 0 ? snapped : undefined; // a plan under ~7 ml would read "~0 oz"
+  }
   return Math.round(mid / 5) * 5;
 }
 

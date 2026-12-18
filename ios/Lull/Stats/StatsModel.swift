@@ -42,6 +42,16 @@ struct StatsDay: Equatable, Identifiable {
     /// Bottles logged without a milk type.
     var unspecifiedMl: Double = 0
     var milkMl: Double { formulaMl + breastMilkMl + unspecifiedMl }
+    /// The milk as ounces, added bottle by bottle (each to 0.1 oz) as the day is built, so 6 × 118 ml reads 24 oz, not 23.9. Nil on a day built
+    /// by hand: the ounces are then converted from the millilitres.
+    struct MilkOz: Equatable { var formula = 0.0, breast = 0.0, unspecified = 0.0 }
+    var milkOz: MilkOz?
+    private func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    /// The day's milk, in `unit`'s own terms (ml, or ounces summed per bottle).
+    func milk(_ unit: VolumeUnit) -> Double { unit == .ml ? milkMl : round1(formula(.oz) + breastMilk(.oz) + unspecified(.oz)) }
+    func formula(_ unit: VolumeUnit) -> Double { unit == .ml ? formulaMl : round1(milkOz?.formula ?? VolumeUnit.fromMl(formulaMl)) }
+    func breastMilk(_ unit: VolumeUnit) -> Double { unit == .ml ? breastMilkMl : round1(milkOz?.breast ?? VolumeUnit.fromMl(breastMilkMl)) }
+    func unspecified(_ unit: VolumeUnit) -> Double { unit == .ml ? unspecifiedMl : round1(milkOz?.unspecified ?? VolumeUnit.fromMl(unspecifiedMl)) }
     var bottles = 0
     var bottleTakenMl: Double = 0
     var bottleOfferedMl: Double = 0
@@ -105,6 +115,8 @@ struct StatsPeriod: Equatable {
     var averageNaps: Double? { average(sleepDays) { $0.naps } }
     var averageNapCount: Double? { average(sleepDays) { Double($0.napCount) } }
     var averageMilk: Double? { average(feedDays) { $0.milkMl } }
+    /// The average day's milk in `unit`'s own terms: ounces are the per-bottle daily totals averaged.
+    func averageMilk(_ unit: VolumeUnit) -> Double? { average(feedDays) { $0.milk(unit) } }
     var averageFeeds: Double? { average(feedDays) { Double($0.feeds) } }
     var averageBreastMinutes: Double? { average(feedDays) { $0.breastMinutes } }
     var averageBottles: Double? { average(feedDays) { Double($0.bottles) } }
@@ -249,11 +261,14 @@ enum StatsEngine {
             case EventKind.bottle where e.start >= w.start && e.start < w.end:
                 let taken = e.number("takenMl") ?? 0
                 d.bottles += 1; d.bottleTakenMl += taken; d.bottleOfferedMl += max(e.number("offeredMl") ?? taken, taken)
+                let oz = VolumeUnit.fromMl(taken)
+                var parts = d.milkOz ?? .init()
                 switch e.text("milk") {
-                case "formula": d.formulaMl += taken
-                case "breast_milk": d.breastMilkMl += taken
-                default: d.unspecifiedMl += taken
+                case "formula": d.formulaMl += taken; parts.formula += oz
+                case "breast_milk": d.breastMilkMl += taken; parts.breast += oz
+                default: d.unspecifiedMl += taken; parts.unspecified += oz
                 }
+                d.milkOz = parts
                 d.lastFeed = max(d.lastFeed ?? e.start, e.start)
             case EventKind.breast where e.start >= w.start && e.start < w.end:
                 d.breastFeeds += 1
@@ -475,15 +490,15 @@ struct StatsSelectionLegend: Equatable {
     }
 
     private static func milkKeys(_ d: StatsDay, unit: VolumeUnit) -> [Key] {
-        [(StatsPart.formula, "Formula", d.formulaMl), (.breastMilk, "Breast milk", d.breastMilkMl), (.unspecified, "Not specified", d.unspecifiedMl)]
-            .filter { $0.2 > 0 }.map { Key(part: $0.0, label: "\($0.1) \(unit.format($0.2))") }
+        [(StatsPart.formula, "Formula", d.formula(unit)), (.breastMilk, "Breast milk", d.breastMilk(unit)), (.unspecified, "Not specified", d.unspecified(unit))]
+            .filter { $0.2 > 0 }.map { Key(part: $0.0, label: "\($0.1) \(unit.formatShown($0.2))") }
     }
 
     /// "780 ml", "390 ml · 45 min breast", "45 min breast", "2 breastfeeds"; nil when nothing was logged.
     private static func milkTotal(_ d: StatsDay, unit: VolumeUnit) -> String? {
         let minutes = Int(d.breastMinutes.rounded())
         let breast = minutes > 0 ? "\(minutes) min breast" : nil
-        if d.milkMl > 0 { return [unit.format(d.milkMl), breast].compactMap { $0 }.joined(separator: " · ") }
+        if d.milk(unit) > 0 { return [unit.formatShown(d.milk(unit)), breast].compactMap { $0 }.joined(separator: " · ") }
         if let breast { return breast }
         if d.breastFeeds > 0 { return d.breastFeeds == 1 ? "1 breastfeed" : "\(d.breastFeeds) breastfeeds" }
         return nil

@@ -226,9 +226,9 @@ nonisolated struct LullActivityPresentation: Equatable {
                 if let ml = s.feedAmountMl {
                     if p == .feedOverdue {
                         return [secondary("Log Actual", req(.logBottle), "Log actual feed in Lull", link: feedLink),
-                                primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spoken(ml)) bottle now")]
+                                primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle now")]
                     }
-                    return [second, primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spoken(ml)) bottle")]
+                    return [second, primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle")]
                 }
                 // no amount: Log feed already opens the Feeding card, so no second link
                 return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: feedLink)]

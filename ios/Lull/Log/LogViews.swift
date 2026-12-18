@@ -139,7 +139,7 @@ struct LogListView: View {
                         Button { open(o) } label: {
                             HistoryRow(event: o, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
                                        title: HistoryRowText.ongoingTitle(o, calendar: store.calendar),
-                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar, unit: store.volumeUnit),
+                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar),
                                        unit: store.volumeUnit)
                         }
                         .foregroundStyle(Theme.text).accessibilityIdentifier("logRow.ongoing").listRowBackground(Theme.card)

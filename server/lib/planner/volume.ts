@@ -26,6 +26,25 @@ export function ozToMl(oz: number): number {
   return Object.is(ml, -0) ? 0 : ml;
 }
 
+/**
+ * Sums bottles in ounces: each bottle is converted (and rounded to 0.1 oz) on its own, then the per-bottle values are added, so
+ * the total always equals what the family sees bottle by bottle (6 x 118 ml = 24 oz, not 708 ml = 23.9 oz). LUL-34 R1.
+ */
+export function sumMlAsOz(mls: number[]): number {
+  const total = Math.round(mls.reduce((sum, ml) => sum + mlToOz(ml), 0) * 10) / 10;
+  return Object.is(total, -0) ? 0 : total;
+}
+
+/** Formats an ounce total ("24 oz", "4.5 oz"). */
+export function formatOz(oz: number): string {
+  return `${formatOzNumber(oz)} oz`;
+}
+
+/** Formats an ounce range ("4 oz", "4–4.5 oz"). */
+export function formatOzRange(minOz: number, maxOz: number): string {
+  return minOz === maxOz ? formatOz(minOz) : `${formatOzNumber(minOz)}–${formatOzNumber(maxOz)} oz`;
+}
+
 /** Formats an already-rounded ounce value, dropping a trailing ".0" (e.g. 4 -> "4", 4.5 -> "4.5"). */
 export function formatOzNumber(oz: number): string {
   const normalized = Object.is(oz, -0) ? 0 : oz;

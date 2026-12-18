@@ -131,7 +131,7 @@ extension AppStore {
             return withWidgetAction(widgetAction) { logPredicted(p, source: source) }
         }
         let row = plan(ofBaby: baby)?.rows.first { $0.id == rowId }
-        guard let ml = amountMl ?? row?.volumeMl.map({ volumeUnit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) }) else { return nil }
+        guard let ml = amountMl ?? row?.volumeMl.flatMap({ volumeUnit.plannedAmountMl(min: Double($0.min), max: Double($0.max)) }) else { return nil }
         let at = row.map { $0.likely <= now ? $0.likely : now } ?? now
         prefs.feedKind = .bottle; prefs.lastMl = ml
         let e = log(EventKind.bottle, start: at, end: at, payload: Self.bottlePayload(ml: ml, milk: prefs.lastMilk, offered: ml), source: source,

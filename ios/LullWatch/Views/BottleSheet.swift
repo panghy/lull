@@ -26,7 +26,7 @@ struct BottleSheet: View {
         return min(range.upperBound, max(range.lowerBound, raw))
     }
     private var crownRange: ClosedRange<Double> {
-        unit == .ml ? Double(range.lowerBound)...Double(range.upperBound) : 0.5...(Double(range.upperBound) / VolumeUnit.mlPerOz)
+        unit == .ml ? Double(range.lowerBound)...Double(range.upperBound) : 0.5...WatchQuickLog.bottleMaxOz
     }
     private var crownStep: Double { unit == .ml ? Double(WatchQuickLog.bottleStepMl) : 0.5 }
 
