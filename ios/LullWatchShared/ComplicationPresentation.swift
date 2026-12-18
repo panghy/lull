@@ -2,7 +2,7 @@ import Foundation
 
 /// Pure helpers behind the Watch complications: progress along the phase track, the one-word micro label, the timeline schedule and the
 /// layout constants the circular and corner views share. Kept out of the widget extension so the Watch tests can reach them.
-extension ComplicationSnapshot {
+nonisolated extension ComplicationSnapshot {
     /// 0...1 along `trackStart...trackEnd` at `date`; nil when the bounds are missing or inverted; 1 when overdue or past the end.
     func progress(at date: Date) -> Double? {
         guard let start = trackStart, let end = trackEnd, end > start else { return nil }

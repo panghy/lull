@@ -1,65 +1,131 @@
 import Foundation
 import WatchConnectivity
+import WatchKit
+
+/// The deliveries the session has handed over but the main actor has not finished (counted from the delegate's own queue, so a
+/// `.watchConnectivity` background task can wait for them before watchOS suspends the app).
+nonisolated final class DeliveryCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var inFlight: Int { lock.withLock { count } }
+    func begin() { lock.withLock { count += 1 } }
+    func end() { lock.withLock { count = max(0, count - 1) } }
+}
 
 /// The Watch's end of WatchConnectivity. The iPhone hands the token over once (`watchAuth`, never in `applicationContext`); the context
-/// carries only non-secret hints. `signOut` wipes the Watch.
+/// carries only non-secret hints and the complication payload. `signOut` wipes the Watch.
+///
+/// Order matters: a sign-out (`signOut`, or `signedIn == false` in the context) is always handled before any complication payload, and a
+/// payload is dropped whenever the Watch is signed out, so a face can never come back after a wipe.
 @MainActor
 final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
     private weak var store: WatchStore?
     private var started = false
+    /// Deliveries still being written (see `drain`).
+    nonisolated let deliveries = DeliveryCounter()
+    /// The app is on screen: only then may a sign-in-less activation ask the iPhone for a token (a background or before-first-unlock wake
+    /// must not). Injected in tests.
+    var isForeground: () -> Bool = { WKApplication.shared().applicationState == .active }
 
-    func attach(_ store: WatchStore) {
+    /// Wired at launch (a background wake included), not only when the UI appears. `activate: false` in tests.
+    func attach(_ store: WatchStore, activate: Bool = true) {
         self.store = store
         store.requestAuth = { [weak self] in self?.send(["type": "requestAuth"]) }
         store.acknowledgeAuth = { [weak self] in self?.send(["type": "authAck"]) }
-        guard !started, WCSession.isSupported() else { return }
+        guard activate, !started, WCSession.isSupported() else { return }
         started = true
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
 
     private func send(_ message: [String: Any]) {
+        guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated else { return }
         if session.isReachable { session.sendMessage(message, replyHandler: nil, errorHandler: { _ in session.transferUserInfo(message) }) }
         else { session.transferUserInfo(message) }
     }
 
-    /// One message from the iPhone. Tokens are never logged.
+    /// One message or user-info transfer from the iPhone (`transferCurrentComplicationUserInfo` arrives here too). Tokens are never logged.
     func handle(_ message: [String: Any]) {
         guard let store else { return }
+        // a sign-out first, whatever else the message carries
+        if message["type"] as? String == "signOut" || message["signedIn"] as? Bool == false {
+            store.wipeEverything()
+            return
+        }
         switch message["type"] as? String {
         case "watchAuth":
             guard let token = message["token"] as? String, token.hasPrefix("lull_dt_") else { return }
             store.applyAuth(token: token, hints: WatchHints(message))
-        case "signOut":
-            store.wipeEverything()
+        case "complication":
+            receiveComplication(message["payload"])
         default: break
         }
     }
 
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        let hints = WatchHints(session.receivedApplicationContext)
-        let hasContext = !session.receivedApplicationContext.isEmpty
+    /// The iPhone's `applicationContext`: hints (a `signedIn: false` wipes) first, then the complication fallback.
+    func handleContext(_ context: [String: Any]) {
+        guard let store, !context.isEmpty else { return }
+        store.applyHints(WatchHints(context))
+        receiveComplication(context["complication"])
+    }
+
+    /// Validated through `ComplicationStore.decodePayload` (allowlisted keys, version 2, UUID ids) and dropped when signed out.
+    private func receiveComplication(_ raw: Any?) {
+        guard let store, store.isSignedIn, let data = raw as? Data, let payload = ComplicationStore.decodePayload(data) else { return }
+        store.receiveComplication(payload)
+    }
+
+    /// Activation finished: the Keychain is read again first (a launch before first unlock), the context applied, and a token asked for
+    /// only when still signed out and the app is on screen. A background wake never sends `requestAuth`.
+    func activationCompleted(context: [String: Any]) {
+        store?.reloadAuthIfNeeded()
+        handleContext(context)
+        if store?.isSignedIn == false, isForeground() { store?.requestAuth() }
+    }
+
+    /// Waits (up to `timeout`) until the session is activated, has no content pending and every delivery it handed over is written: the
+    /// `.watchConnectivity` background task must not complete before. True when drained.
+    func drain(timeout: TimeInterval, isActivated: @escaping () -> Bool, hasContentPending: @escaping () -> Bool,
+               poll: TimeInterval = 0.05) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        // a cancelled task (watchOS ended the background task) stops at once rather than spinning on the main actor until the deadline
+        while !Task.isCancelled, Date() < deadline {
+            if isActivated(), !hasContentPending(), deliveries.inFlight == 0 { return true }
+            do { try await Task.sleep(for: .seconds(poll)) } catch { break }
+        }
+        return isActivated() && !hasContentPending() && deliveries.inFlight == 0
+    }
+
+    /// Hands one delivery to the main actor, counted until it is done.
+    nonisolated private func deliver(_ work: @escaping @MainActor () -> Void) {
+        deliveries.begin()
+        let counter = deliveries
         Task { @MainActor in
-            if hasContext { self.store?.applyHints(hints) }
-            if self.store?.isSignedIn == false { self.store?.requestAuth() }
+            work()
+            counter.end()
         }
     }
 
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        let context = UncheckedBox(session.receivedApplicationContext)
+        deliver { self.activationCompleted(context: context.value) }
+    }
+
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let hints = WatchHints(applicationContext)
-        Task { @MainActor in self.store?.applyHints(hints) }
+        let boxed = UncheckedBox(applicationContext)
+        deliver { self.handleContext(boxed.value) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         let boxed = UncheckedBox(message)
-        Task { @MainActor in self.handle(boxed.value) }
+        deliver { self.handle(boxed.value) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         let boxed = UncheckedBox(userInfo)
-        Task { @MainActor in self.handle(boxed.value) }
+        deliver { self.handle(boxed.value) }
     }
 }
 

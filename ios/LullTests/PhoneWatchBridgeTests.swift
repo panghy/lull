@@ -6,19 +6,30 @@ import XCTest
     var isPaired = true
     var isWatchAppInstalled = true
     var isReachable = true
+    var isActivated = true
+    var isComplicationEnabled = true
+    var remainingComplicationUserInfoTransfers = 50
     private(set) var activated = false
     private(set) var messages: [[String: Any]] = []
     private(set) var userInfos: [[String: Any]] = []
     private(set) var contexts: [[String: Any]] = []
+    private(set) var complicationTransfers: [[String: Any]] = []
     var onMessage: (([String: Any]) -> Void)?
     var onStateChange: (() -> Void)?
+    var onActivated: (() -> Void)?
 
     func activate() { activated = true }
+    func transferCurrentComplicationUserInfo(_ userInfo: [String: Any]) {
+        complicationTransfers.append(userInfo)
+        remainingComplicationUserInfoTransfers -= 1
+    }
+    /// The session finishes activating (`activationDidCompleteWith`).
+    func completeActivation() { isActivated = true; onActivated?() }
     func sendMessage(_ message: [String: Any]) { messages.append(message) }
     func transferUserInfo(_ userInfo: [String: Any]) { userInfos.append(userInfo) }
     func updateApplicationContext(_ context: [String: Any]) { contexts.append(context) }
 
-    var everythingSent: [[String: Any]] { messages + userInfos }
+    var everythingSent: [[String: Any]] { messages + userInfos + complicationTransfers }
     func deliver(_ message: [String: Any]) { onMessage?(message) }
 }
 
