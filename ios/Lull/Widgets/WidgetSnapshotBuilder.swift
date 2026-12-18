@@ -5,7 +5,8 @@ import Foundation
 /// feed and day lines are formatted here from event kinds, amounts and timestamps, and never from an event's note or the member who logged it.
 enum WidgetSnapshotBuilder {
     /// One baby's widget state at `now`. A family on the free plan gets no plan-derived dates or words (`isFree`).
-    static func baby(info: BabyDTO, colorIndex: Int, events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, isFree: Bool = false, unit: VolumeUnit = .ml) -> WidgetBabySnapshot {
+    static func baby(info: BabyDTO, colorIndex: Int, events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, isFree: Bool = false, unit: VolumeUnit = .ml,
+                     knowledge: FeedKnowledge = FeedKnowledge(), logged: [String: String] = [:]) -> WidgetBabySnapshot {
         let plan = isFree ? nil : plan
         let live = events.filter { !$0.deleted && $0.start <= now }
         let home = HomeModel.make(events: events, plan: plan, now: now, calendar: calendar)
@@ -18,9 +19,9 @@ enum WidgetSnapshotBuilder {
         } else if let sleep = home.openSleep {
             b.phase = WidgetBabySnapshot.Phase.asleep.rawValue
             b.startedAt = sec(sleep.start)
-            if let g = home.sleepRow?.gradient {
+            if let g = RingCentre.wakeGradient(home: home, plan: plan) {
                 b.idealAt = LiveActivityProjection.idealWake(g).map(sec)
-                b.wakeByAt = (g.mustWakeBy ?? g.shouldWakeBy).map(sec)
+                b.wakeByAt = (g.shouldWakeBy ?? g.mustWakeBy).map(sec)
                 if let end = b.idealAt, end > sec(sleep.start) { b.windowStartAt = sec(sleep.start); b.windowEndAt = b.wakeByAt ?? end }
             }
         } else {
@@ -44,8 +45,13 @@ enum WidgetSnapshotBuilder {
             b.lastFeedLabel = feedLabel(f, unit: unit)
             b.lastFeedTime = WidgetClock.short(f.type == EventKind.breast ? (f.end ?? f.start) : f.start, calendar: calendar)
         }
-        if let next = plan?.rows.filter({ $0.kind == PlanKind.feed && $0.likely > now }).min(by: { $0.likely < $1.likely }) {
-            b.nextFeedLabel = "Next ~\(WidgetClock.short(next.likely, calendar: calendar))"
+        let feeds = FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: logged, knowledge: knowledge,
+                                        dreamFeedOn: info.dreamFeed == .open, unit: unit).filter { !$0.isPastWindow }
+        if let next = feeds.last(where: \.isDueNow) ?? feeds.min(by: { $0.likely < $1.likely }) {
+            b.nextFeedAt = sec(next.likely)
+            b.nextFeedWindowEndAt = sec(max(next.latest, next.likely).addingTimeInterval(WidgetDisplay.overdueWindow))
+            b.nextFeedIsDream = next.isDreamFeed ? true : nil
+            b.nextFeedLabel = (next.isDreamFeed ? "Dream feed ~" : "Next ~") + WidgetClock.short(next.likely, calendar: calendar)
         }
         b.daySummary = daySummary(events: live, plan: plan, now: now, calendar: calendar)
         return b
@@ -88,7 +94,8 @@ enum WidgetSnapshotBuilder {
         let babies = infos.map { info -> WidgetBabySnapshot in
             let id = info.id.lowercased()
             return baby(info: info, colorIndex: BabyLook.colourIndex(of: id, in: store.babies.isEmpty ? infos : store.babies),
-                        events: store.events(ofBaby: id), plan: store.plan(ofBaby: id), now: now, calendar: store.calendar, isFree: isFree, unit: store.volumeUnit)
+                        events: store.events(ofBaby: id), plan: store.plan(ofBaby: id), now: now, calendar: store.calendar, isFree: isFree, unit: store.volumeUnit,
+                        knowledge: store.feedKnowledge, logged: store.loggedPredictions)
         }
         return WidgetSnapshot(updatedAt: sec(now), activeBabyId: store.currentBabyID?.lowercased() ?? babies.first?.id, babies: babies, volumeUnit: store.volumeUnit.rawValue)
     }

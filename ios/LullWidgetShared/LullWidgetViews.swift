@@ -5,8 +5,9 @@ import WidgetKit
 /// only adds the timelines and the container backgrounds. Running numbers are native timers (`Text(timerInterval:)`,
 /// `ProgressView(timerInterval:)`): nothing reloads each minute.
 ///
-/// Privacy: the baby's name, the target clock times and the feed and day lines are `.privacySensitive()`, so a locked phone and the
-/// Always-On display redact them; the phase word and the running timer stay. The circular and inline Lock Screen faces never carry a name.
+/// Privacy: the baby's name, the target clock times, the feed and day lines and the Lock Screen circular timer are `.privacySensitive()`,
+/// so a locked phone and the Always-On display redact them; the phase word stays. The circular and inline Lock Screen faces never carry
+/// a name, and read `redactionReasons` so VoiceOver drops the target time too.
 
 /// The colours for the rendering mode: the app's night-calm palette in full colour, the system's tint when the Home Screen is tinted or
 /// the Lock Screen is vibrant.
@@ -155,7 +156,7 @@ struct LullHomeMediumView: View {
                 Image(systemName: "drop.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(ink.accented ? ink.primary : LullPalette.mint)
                 Text(display.feedLine ?? "No feed logged yet").font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.primary).lineLimit(1).minimumScaleFactor(0.8)
             }
-            if let next = display.nextFeed { Text(next).font(LullActivityFont.ui(12)).foregroundStyle(ink.secondary).lineLimit(1) }
+            if let next = display.nextFeed { Text(next).font(LullActivityFont.ui(12)).foregroundStyle(ink.secondary).lineLimit(1).minimumScaleFactor(0.78) }
             Text(display.daySummary ?? "No naps yet today").font(LullActivityFont.ui(12)).foregroundStyle(ink.secondary).lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -213,6 +214,7 @@ extension WidgetDisplay {
 
 struct LullLockCircularView: View {
     let display: WidgetDisplay
+    @Environment(\.redactionReasons) private var redaction
     /// The moment the gauge is drawn for (the timeline entry's date): the arc is that far along the phase's window.
     var date: Date = .now
 
@@ -230,6 +232,7 @@ struct LullLockCircularView: View {
                             .font(.system(size: 10, weight: .semibold, design: .default)).lineLimit(1).minimumScaleFactor(0.5)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, alignment: .center)
+                            .privacySensitive()
                     }
                 }
                 .padding(.horizontal, 4)
@@ -239,7 +242,7 @@ struct LullLockCircularView: View {
             .widgetAccentable()
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(display.spoken(includingName: false))
+        .accessibilityLabel(display.spoken(includingName: false, includingTarget: !redaction.contains(.privacy)))
     }
 }
 
@@ -282,6 +285,7 @@ struct LullLockRectangularView: View {
 
 struct LullLockInlineView: View {
     let display: WidgetDisplay
+    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         if display.kind == .empty || display.kind == .stale {
@@ -296,7 +300,7 @@ struct LullLockInlineView: View {
             } icon: {
                 Image(systemName: display.symbol)
             }
-            .accessibilityLabel(display.spoken(includingName: false))
+            .accessibilityLabel(display.spoken(includingName: false, includingTarget: !redaction.contains(.privacy)))
         }
     }
 }

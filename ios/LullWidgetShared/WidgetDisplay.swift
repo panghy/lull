@@ -92,7 +92,8 @@ nonisolated struct WidgetDisplay: Equatable {
     var feedLine: String?
     var nextFeedLine: String?
     var daySummary: String?
-    var isAsleep: Bool { kind == .asleep }
+    /// From the baby's phase alone: stays true through a dream feed countdown or due state, so Home Medium keeps saying "Woke up".
+    var isAsleep = false
     /// The moment this was worked out for (the timeline entry's date).
     var asOf = Date(timeIntervalSince1970: 0)
 
@@ -156,6 +157,15 @@ nonisolated struct WidgetDisplay: Equatable {
         if b.phaseKind == .awake, !b.isNight {
             times += [b.cueFrom, b.ideal, overdueDate(b)].compactMap { $0 }
         }
+        if let f = b.nextFeed {
+            let end = b.nextFeedWindowEnd ?? f.addingTimeInterval(overdueWindow)
+            // feeding: only the expiry matters (it clears an expired "Next ~" line)
+            times += b.phaseKind == .feeding ? [end] : [f.addingTimeInterval(-3600), f, f.addingTimeInterval(overdueAfter), end]
+        }
+        // every asleep baby: "Asleep" > "Wake in" > "Wake now" > "Asleep" (the overrun lasts `overdueWindow`)
+        if b.phaseKind == .asleep, let wake = b.wakeBy ?? b.ideal {
+            times += [wake.addingTimeInterval(-3600), wake, wake.addingTimeInterval(overdueWindow)]
+        }
         let stale = staleDate(b, updatedAt: updatedAt)
         // a change after the stale date would draw the same "Open Lull" again
         var ahead = Array(Set(times.filter { $0 > now && $0 < stale })).sorted()
@@ -181,6 +191,11 @@ nonisolated struct WidgetDisplay: Equatable {
             LullActivityAttributes.ContentState(babyName: "", babyColorIndex: 0, showBabyName: false, phase: phase, isBedtime: b.isBedtime, inCueZone: cue)
         }
         func clock(_ d: Date) -> String { WidgetClock.short(d, calendar: calendar) }
+        isAsleep = b.phaseKind == .asleep
+        let feed = Self.activeFeed(b, now: now)
+        // an expired "Dream feed ~10:30p" never lingers offline
+        if b.nextFeed != nil, feed == nil { nextFeedLine = nil }
+        func within(_ d: Date?) -> Bool { d.map { $0 > now && $0.timeIntervalSince(now) <= 3600 } ?? false }
 
         if now >= Self.staleDate(b, updatedAt: updatedAt) {
             kind = .stale; phaseLabel = "Open Lull"; symbol = "moon.stars.fill"; tint = .lavender; self.clock = .none
@@ -196,10 +211,40 @@ nonisolated struct WidgetDisplay: Equatable {
         case .asleep:
             kind = .asleep; phaseLabel = "Asleep"; symbol = "moon.zzz.fill"; tint = .lavender
             self.clock = b.started.map { .countUp(from: $0) } ?? .none
+            let wake = b.wakeBy ?? b.ideal
+            if let wake, now >= wake, now < wake.addingTimeInterval(Self.overdueWindow) {
+                phaseLabel = b.wakeBy != nil ? "Wake now" : "Time to wake"; tint = .sand
+                self.clock = .countUp(from: wake); targetLabel = "Wake by \(clock(wake))"; track = .solid
+                return
+            }
+            // a daytime nap whose wake is within the hour: a regular daytime feed waits (as Home's ring centre)
+            let suppressed = !b.isNight && within(wake)
+            if let f = feed, !(suppressed && !f.isDream) {
+                if f.isDueNow {
+                    let h = Self.feedHero(f, countdown: false, started: b.started, asleep: true, clock: clock)
+                    phaseLabel = h.label; symbol = "drop.fill"; tint = h.tint; self.clock = h.clock; targetLabel = h.target; track = h.track
+                    return
+                }
+                if f.isWithinHour, !(within(wake) && wake! <= f.at) {
+                    let h = Self.feedHero(f, countdown: true, started: b.started, asleep: true, clock: clock)
+                    phaseLabel = h.label; symbol = "drop.fill"; tint = h.tint; self.clock = h.clock; targetLabel = h.target; track = h.track
+                    return
+                }
+            }
+            if within(wake), let wake {
+                phaseLabel = "Wake in"; self.clock = .countDown(to: wake); targetLabel = "Wake by \(clock(wake))"
+                let s = b.windowStart ?? b.started ?? wake.addingTimeInterval(-3600)
+                track = wake > s ? .progress(s...wake) : .solid
+                return
+            }
             if let by = b.wakeBy { targetLabel = "Wake by \(clock(by))" } else if let ideal = b.ideal { targetLabel = "Ideal wake \(clock(ideal))" } else { targetLabel = nil }
             if let s = b.windowStart ?? b.started, let e = b.windowEnd ?? b.ideal, e > s { track = .progress(s...e) } else { track = .solid }
         case .awake:
             guard !b.isNight, let ideal = b.ideal else {
+                if let h = Self.feedOverride(feed, rival: nil, started: b.started, clock: clock) {
+                    kind = .awake; phaseLabel = h.label; symbol = "drop.fill"; tint = h.tint; self.clock = h.clock; targetLabel = h.target; track = h.track
+                    return
+                }
                 kind = .awake; phaseLabel = b.isNight ? "Night" : "Awake"; symbol = b.isNight ? "moon.stars.fill" : "sun.max.fill"; tint = b.isNight ? .lavender : .sun
                 self.clock = b.isNight ? .none : (b.started.map { .countUp(from: $0) } ?? .none)
                 targetLabel = nil; track = .solid
@@ -217,6 +262,8 @@ nonisolated struct WidgetDisplay: Equatable {
                 } else {
                     self.clock = .countUp(from: ideal); targetLabel = "Ideal \(clock(ideal))"; track = .solid
                 }
+            } else if let h = Self.feedOverride(feed, rival: ideal.timeIntervalSince(now) <= 3600 ? ideal : nil, started: b.started, clock: clock) {
+                kind = .awake; phaseLabel = h.label; symbol = "drop.fill"; tint = h.tint; self.clock = h.clock; targetLabel = h.target; track = h.track
             } else {
                 let cue = b.cueFrom.map { now >= min($0, ideal) } ?? false
                 phaseLabel = LullActivityPresentation.phaseLabel(.putDownSoon, state(.putDownSoon, cue: cue)); tint = cue ? .sand : .sun
@@ -225,6 +272,45 @@ nonisolated struct WidgetDisplay: Equatable {
                 track = ideal > start ? .progress(start...ideal) : .solid
             }
         }
+    }
+
+    /// The predicted feed or dream feed a widget may still show at `now`: not past its window.
+    struct ActiveFeed: Equatable {
+        var at: Date
+        var windowEnd: Date
+        var isDream: Bool
+        var isDueNow: Bool
+        var isOverdue: Bool
+        var isWithinHour: Bool
+    }
+
+    static func activeFeed(_ b: WidgetBabySnapshot, now: Date) -> ActiveFeed? {
+        guard let at = b.nextFeed else { return nil }
+        let end = b.nextFeedWindowEnd ?? at.addingTimeInterval(overdueWindow)
+        guard now < end else { return nil }
+        return ActiveFeed(at: at, windowEnd: end, isDream: b.nextFeedIsDream == true, isDueNow: now >= at,
+                          isOverdue: now >= at.addingTimeInterval(overdueAfter), isWithinHour: at > now && at.timeIntervalSince(now) <= 3600)
+    }
+
+    typealias Hero = (label: String, tint: LullActivityPresentation.Tint, clock: LullActivityPresentation.Clock, target: String, track: LullActivityPresentation.Track)
+
+    /// The due ("Feed now"), overdue or countdown ("Feed in") hero of a feed, as Home's ring centre words them.
+    static func feedHero(_ f: ActiveFeed, countdown: Bool, started: Date?, asleep: Bool, clock: (Date) -> String) -> Hero {
+        let name = f.isDream ? "Dream feed" : "Feed"
+        if countdown {
+            let lower = started.flatMap { asleep && $0 < f.at ? $0 : nil } ?? f.at.addingTimeInterval(-3600)
+            return ("\(name) in", .mint, .countDown(to: f.at), "\(name) \(clock(f.at))", .progress(lower...f.at))
+        }
+        if f.isOverdue { return ("\(name) overdue", .overdue, .countUp(from: f.at), "Was due \(clock(f.at))", .solid) }
+        return ("\(name) now", .sand, started.map { .countUp(from: $0) } ?? .none, "Due \(clock(f.at))", .solid)
+    }
+
+    /// The feed's hero when it beats the sleep: due, or within the hour and sooner than `rival` (a tie goes to the sleep).
+    static func feedOverride(_ f: ActiveFeed?, rival: Date?, started: Date?, clock: (Date) -> String) -> Hero? {
+        guard let f else { return nil }
+        if f.isDueNow { return feedHero(f, countdown: false, started: started, asleep: false, clock: clock) }
+        if f.isWithinHour, rival.map({ f.at < $0 }) ?? true { return feedHero(f, countdown: true, started: started, asleep: false, clock: clock) }
+        return nil
     }
 
     /// "Bottle 120 ml · 2:10p", or just the label.
