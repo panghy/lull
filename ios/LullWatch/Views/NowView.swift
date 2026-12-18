@@ -154,7 +154,7 @@ enum NowLayout {
     static func clockClearance(compact: Bool) -> CGFloat { compact ? 56 : 64 }
     /// The baby marker sits clear of the curved top-left bezel: inset from the left edge and down from the top.
     static func headerLeading(compact: Bool) -> CGFloat { compact ? 16 : 18 }
-    static func headerTop(compact: Bool) -> CGFloat { compact ? 4 : 6 }
+    static func headerTop(compact: Bool) -> CGFloat { compact ? 8 : 10 }
 
     static func topSpacer(screenHeight: CGFloat) -> CGFloat { max(0, screenHeight * 0.165 - 2) }
 
@@ -183,10 +183,10 @@ struct WatchHero: View {
     var compact = false
 
     static func headerRowHeight(compact: Bool) -> CGFloat { compact ? 34 : 38 }
-    static func clockSize(compact: Bool) -> CGFloat { compact ? 24 : 26 }
+    static func clockSize(compact: Bool) -> CGFloat { compact ? 22 : 26 }
     static func clockHeight(compact: Bool) -> CGFloat { compact ? 30 : 34 }
     /// The timer column's constant width: tabular SF Rounded digits, wide enough for "1:00:00" at the clock size.
-    static func clockWidth(compact: Bool) -> CGFloat { compact ? 88 : 98 }
+    static func clockWidth(compact: Bool) -> CGFloat { compact ? 76 : 98 }
     static let barHeight: CGFloat = 3
     static let barSpacing: CGFloat = 4
 
@@ -196,11 +196,11 @@ struct WatchHero: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 3) {
                         Image(systemName: state.symbol).font(.system(size: 12, weight: .semibold))
-                        LullWatchFitText(text: state.phaseLabel, size: 15, weight: .semibold, minScale: 0.6)
+                        Text(state.phaseLabel).font(LullActivityFont.ui(compact ? 13 : 15, .semibold)).lineLimit(1).minimumScaleFactor(0.5)
                     }
                     .foregroundStyle(state.tint.color)
                     if let sub = state.subline {
-                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.7).privacySensitive()
+                        Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62).privacySensitive()
                     }
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)

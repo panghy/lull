@@ -12,9 +12,8 @@ struct HoldToConfirmButton: View {
     let dimmed: Bool
     let onConfirm: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var machine = HoldToConfirmState()
-    @State private var touching = false
-    @State private var completion: Task<Void, Never>?
     @State private var hintClear: Task<Void, Never>?
 
     #if DEBUG
@@ -34,10 +33,9 @@ struct HoldToConfirmButton: View {
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .opacity(dimmed ? 0.18 : 1)
-        .onChange(of: dimmed) { _, now in
-            machine.setDimmed(now)
-            if now { completion?.cancel(); hintClear?.cancel() }
-        }
+        .onChange(of: dimmed) { _, now in if now { cancelHold() } }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { cancelHold() } }
+        .onDisappear { cancelHold() }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(title)
@@ -66,17 +64,9 @@ struct HoldToConfirmButton: View {
             }
             .clipShape(Capsule())
             .contentShape(Capsule())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    let inside = CGRect(origin: .zero, size: geo.size).contains(value.location)
-                    if !touching {
-                        touching = true
-                        if inside { press() }
-                    } else if !inside, machine.isHolding {
-                        machine.dragOff(); completion?.cancel()
-                    }
-                }
-                .onEnded { _ in touching = false; release() })
+            // the system owns the press: it ends it (pressing == false) for a lift, a drag past 24 pt, a vertical-page swipe, a sheet, anything
+            .onLongPressGesture(minimumDuration: HoldToConfirmState.holdDuration, maximumDistance: 24, perform: complete,
+                                onPressingChanged: { pressing in pressing ? press() : release() })
         }
     }
 
@@ -91,24 +81,30 @@ struct HoldToConfirmButton: View {
         guard machine.pressDown(at: .now, dimmed: dimmed) == .started else { return }
         hintClear?.cancel()
         WKInterfaceDevice.current().play(.start)
-        completion = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(HoldToConfirmState.holdDuration))
-            guard !Task.isCancelled else { return }
-            if machine.tick(at: .now) == .completed { WKInterfaceDevice.current().play(.success); onConfirm() }
-        }
     }
 
+    /// The 2 seconds elapsed with the finger still down: fires once (the following `pressing == false` then finds no hold).
+    private func complete() {
+        guard machine.tick(at: machine.completesAt ?? .now) == .completed else { return }
+        WKInterfaceDevice.current().play(.success)
+        onConfirm()
+    }
+
+    /// The press ended for any reason before 2 seconds: reset, fire nothing, flash "Hold 2s".
     private func release() {
-        completion?.cancel()
-        let wasHolding = machine.isHolding
-        let outcome = machine.release(at: .now)
-        if outcome == .completed { WKInterfaceDevice.current().play(.success); onConfirm(); return }
-        guard wasHolding else { return }
+        guard machine.isHolding else { return }
+        _ = machine.release(at: .now)
         hintClear?.cancel()
         hintClear = Task { @MainActor in
             try? await Task.sleep(for: .seconds(HoldToConfirmState.hintDuration))
             guard !Task.isCancelled else { return }
             machine.expireHint(at: .now)
         }
+    }
+
+    /// The pill goes away, the app leaves the foreground or the wrist drops: whatever is in flight is cancelled, silently.
+    private func cancelHold() {
+        machine.setDimmed(true)
+        hintClear?.cancel()
     }
 }

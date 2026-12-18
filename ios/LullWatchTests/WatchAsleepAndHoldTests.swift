@@ -79,6 +79,36 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         XCTAssertEqual(s.phaseLabel, "Asleep for")
     }
 
+    func testAnOfflineDaytimeNapNeverBorrowsTonightsBedtimeWake() {
+        // no row of its own (row == nil); tonight's bedtime row starts hours ahead, the night is not open
+        let tonight = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: at(300), likely: at(330), latest: at(360), hardLimit: nil, why: nil,
+                              gradient: Gradient(shouldWakeBy: at(900)), sleepEventId: nil, confidence: nil, volumeMl: nil)
+        let nap = Fixture.sleep(open: true, start: at(-40), id: "offline-nap")
+        let s = WatchNowState.compute(events: [nap], plan: PlanDTO(rows: [tonight]), now: now)
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertNil(s.subline); XCTAssertEqual(s.track, .solid)
+    }
+
+    func testTheMorningOverrunEndsTheWake() {
+        let row = wakeRow(should: -200, must: -121)   // 2h01m past the must-wake
+        let s = asleep(rows: [row], startedMinutesAgo: 600)
+        XCTAssertEqual(s.phaseLabel, "Asleep for"); XCTAssertNil(s.subline); XCTAssertFalse(s.isOverdue)
+        XCTAssertEqual(asleep(rows: [wakeRow(should: -200, must: -119)], startedMinutesAgo: 600).phaseLabel, "Wake now", "still inside the overrun")
+        XCTAssertEqual(asleep(rows: [wakeRow(should: -121)], startedMinutesAgo: 600).phaseLabel, "Asleep for", "no must: the should-wake expires too")
+    }
+
+    // MARK: switcher summary while asleep
+
+    func testTheSwitcherSummaryForEveryAsleepState() {
+        func text(_ rows: [PlanRow], _ ago: Double = 135) -> String { WatchBabySummary.text(asleep(rows: rows, startedMinutesAgo: ago), now: now) }
+        XCTAssertEqual(text([wakeRow(should: 240)]), "Asleep 2h 15m")
+        XCTAssertEqual(text([wakeRow(should: 25)]), "Wake in 25m")
+        XCTAssertEqual(text([dreamRow(18)]), "Dream feed in 18m")
+        XCTAssertEqual(text([wakeRow(should: -5, must: 25)]), "Asleep 2h 15m", "Time to wake: how long it has slept")
+        XCTAssertEqual(text([wakeRow(should: -20, must: -10)]), "Wake now 10m", "minutes since the must-wake, not the sleep length")
+        XCTAssertEqual(text([dreamRow(-20)]), "Dream feed overdue 20m")
+        XCTAssertEqual(text([dreamRow(-5)]), "Asleep 2h 15m", "Dream feed now")
+    }
+
     // MARK: dream feed while asleep
 
     func testDreamFeedWithinTheHourCountsDownWhileAsleep() {
@@ -199,7 +229,9 @@ final class WatchAsleepAndHoldTests: XCTestCase {
         }
         XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
         XCTAssertEqual(NowLayout.headerLeading(compact: true), 16); XCTAssertEqual(NowLayout.headerLeading(compact: false), 18)
-        XCTAssertEqual(NowLayout.headerTop(compact: true), 4); XCTAssertEqual(NowLayout.headerTop(compact: false), 6)
+        XCTAssertEqual(NowLayout.headerTop(compact: true), 8); XCTAssertEqual(NowLayout.headerTop(compact: false), 10)
+        XCTAssertEqual(WatchHero.clockSize(compact: true), 22); XCTAssertEqual(WatchHero.clockWidth(compact: true), 76)
+        XCTAssertEqual(WatchHero.clockSize(compact: false), 26); XCTAssertEqual(WatchHero.clockWidth(compact: false), 98)
     }
 
     func testTheTimerColumnHasAConstantReservedWidth() {

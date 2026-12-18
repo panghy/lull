@@ -64,7 +64,7 @@ final class WatchNowStateTests: XCTestCase {
     func testTheHeroHasOneConstantHeaderRowAndAThreePointBar() {
         XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
         XCTAssertEqual(WatchHero.clockHeight(compact: true), 30); XCTAssertEqual(WatchHero.clockHeight(compact: false), 34)
-        XCTAssertEqual(WatchHero.clockSize(compact: true), 24); XCTAssertEqual(WatchHero.clockSize(compact: false), 26)
+        XCTAssertEqual(WatchHero.clockSize(compact: true), 22); XCTAssertEqual(WatchHero.clockSize(compact: false), 26)
         XCTAssertEqual(WatchHero.barHeight, 3)
     }
 

@@ -138,11 +138,16 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         func after(_ d: Date?) -> Date? { d.flatMap { $0 > s.startAt ? $0 : nil } }
         var gradient = real(row?.gradient)
         if after(gradient?.shouldWakeBy) == nil, after(gradient?.mustWakeBy) == nil, row == nil || row?.kind == PlanKind.bedtime {
-            // by night, the bedtime row's morning
-            let night = real(plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient)
+            // by night, the bedtime row's morning: only when this sleep is the night's (the night is open, or it began from the row's window on),
+            // so an unplanned daytime nap never borrows tonight's wake
+            let bedtime = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })
+            let isNight = plan?.night?.isOpen == true || bedtime.map { s.startAt >= $0.earliest } == true
+            let night = isNight ? real(bedtime?.gradient) : nil
             if after(night?.shouldWakeBy) != nil || after(night?.mustWakeBy) != nil { gradient = night }
         }
-        let wakeBy = after(gradient?.shouldWakeBy), mustWake = after(gradient?.mustWakeBy)
+        var wakeBy = after(gradient?.shouldWakeBy), mustWake = after(gradient?.mustWakeBy)
+        // past the morning overrun the wake is over (as on the iPhone): no stale "wake by <past time>"
+        if let anchor = mustWake ?? wakeBy, now >= anchor.addingTimeInterval(Self.morningOverrun) { wakeBy = nil; mustWake = nil }
         let wakeTarget = wakeBy ?? mustWake
         func make(_ label: String, _ symbol: String, _ tint: LullActivityPresentation.Tint, overdue: Bool = false, clock: LullActivityPresentation.Clock,
                   track: LullActivityPresentation.Track = .solid, subline: String?) -> WatchNowState {
@@ -152,7 +157,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         func wakeBySubline(_ d: Date) -> String { "wake by " + WatchFmt.short(d) }
 
         // 1. Past the must-wake time (for the morning overrun)
-        if let mustWake, now >= mustWake, now < mustWake.addingTimeInterval(Self.morningOverrun) {
+        if let mustWake, now >= mustWake {
             return make("Wake now", "sun.horizon.fill", .overdue, overdue: true, clock: .countUp(from: mustWake), subline: wakeBySubline(mustWake))
         }
         // 2. Past the should-wake time
@@ -201,7 +206,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
     /// How long before its window an early feed still counts as that feed; how long past its likely time a due feed is overdue; how long past
     /// its latest time it stops showing (`FeedPrediction.earlyLead`, `LiveActivityProjection.overdueAfter`, `overdueWindow`).
-    /// How long past the must-wake time "Wake now" stays (`LiveActivityProjection.morningOverrun`).
+    /// How long past the must-wake time (or the should-wake, with no must) the wake is still shown (`LiveActivityProjection.morningOverrun`).
     static let morningOverrun: TimeInterval = 2 * 3600
     static let feedEarlyLead: TimeInterval = 3600, feedOverdueAfter: TimeInterval = 15 * 60, feedWindowEnd: TimeInterval = 2 * 3600
 
