@@ -493,11 +493,13 @@ export function createFakeStoreKit(): FakeStoreKit {
       const token = `fake.rn.${++seq}`;
       renewals.set(token, {
         originalTransactionId: input.originalTransactionId,
+        productId: input.productId,
         autoRenewProductId: input.autoRenewProductId,
         autoRenewStatus: input.autoRenewStatus ?? 1,
         gracePeriodExpiresDate: input.gracePeriodExpiresDate,
         expirationIntent: input.expirationIntent,
         isInBillingRetryPeriod: input.isInBillingRetryPeriod,
+        offerType: input.offerType,
         environment: input.environment ?? "production",
         signedDate: input.signedDate,
       });

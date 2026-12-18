@@ -177,6 +177,17 @@ export async function handleAppleWebhook(
 
   const originalTransactionId =
     txInfo?.originalTransactionId ?? renewalInfo?.originalTransactionId ?? null;
+  const rawProductId =
+    txInfo?.productId ?? renewalInfo?.productId ?? renewalInfo?.autoRenewProductId ?? null;
+  const productId = rawProductId && rawProductId.trim().length > 0 ? rawProductId.trim() : null;
+  const rawOfferType = txInfo?.offerType ?? renewalInfo?.offerType;
+  const offerType =
+    typeof rawOfferType === "number" &&
+    Number.isInteger(rawOfferType) &&
+    rawOfferType > 0 &&
+    rawOfferType <= 2_147_483_647
+      ? rawOfferType
+      : null;
 
   const outcome = await db.transaction(async (tx) => {
     const inserted = await tx
@@ -187,6 +198,8 @@ export async function handleAppleWebhook(
         subtype: notification.subtype ?? null,
         originalTransactionId,
         environment: notification.environment,
+        productId,
+        offerType,
         receivedAt: now,
       })
       .onConflictDoNothing({ target: appleNotificationLog.notificationUuid })

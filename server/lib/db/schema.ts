@@ -594,6 +594,9 @@ export const appleNotificationLog = pgTable(
     subtype: text("subtype"),
     originalTransactionId: text("original_transaction_id"),
     environment: text("environment").$type<BillingEnvironment>().notNull(),
+    productId: text("product_id"),
+    /** Apple ASSN v2 OfferType (1=introductory/trial, 2=promotional, 3=offer code, 4=win-back). */
+    offerType: integer("offer_type"),
     receivedAt: timestamptz("received_at").notNull().defaultNow(),
   },
   (t) => [index("apple_notification_log_original_tx_idx").on(t.originalTransactionId)],
