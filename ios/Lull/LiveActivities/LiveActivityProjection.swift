@@ -294,6 +294,7 @@ enum LiveActivityProjection {
             return Candidate(state: s, isDue: true, target: c.ideal)
         }
         s.phase = LullActivityPhase.putDownSoon.rawValue
+        s.inCueZone = now >= min(c.row.gradient?.cueFrom ?? c.row.earliest, c.ideal)
         s.windowStartAt = sec(c.ideal.addingTimeInterval(-putDownLead)); s.windowEndAt = sec(c.ideal)
         s.targetKind = LullActivityTargetKind.idealDown.rawValue; s.targetTimeAt = sec(c.ideal)
         return Candidate(state: s, isDue: false, target: c.ideal)

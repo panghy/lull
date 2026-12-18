@@ -28,6 +28,8 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var isNight: Bool?
         var isBedtime: Bool?
         var isDreamFeed: Bool?
+        /// `put_down_soon` only: true once `now >= cueFrom` ("Nap soon"); nil/false before it ("Next nap in"). Optional so v1.0 payloads still decode.
+        var inCueZone: Bool? = nil
         /// "bottle" or "breast".
         var feedMethod: String?
         var feedAmountMl: Int?
@@ -50,13 +52,13 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
              openEventId: String? = nil, planRowId: String? = nil, isNight: Bool? = nil, isBedtime: Bool? = nil, isDreamFeed: Bool? = nil,
              feedMethod: String? = nil, feedAmountMl: Int? = nil, feedSide: String? = nil, startedAt: Double? = nil,
              windowStartAt: Double? = nil, windowEndAt: Double? = nil, targetKind: LullActivityTargetKind? = nil, targetTimeAt: Double? = nil,
-             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil) {
+             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil) {
             self.schemaVersion = schemaVersion; self.babyName = babyName; self.babyColorIndex = babyColorIndex; self.showBabyName = showBabyName
             self.phase = phase.rawValue; self.openEventId = openEventId; self.planRowId = planRowId; self.isNight = isNight
             self.isBedtime = isBedtime; self.isDreamFeed = isDreamFeed; self.feedMethod = feedMethod; self.feedAmountMl = feedAmountMl
             self.feedSide = feedSide; self.startedAt = startedAt; self.windowStartAt = windowStartAt; self.windowEndAt = windowEndAt
             self.targetKind = targetKind?.rawValue; self.targetTimeAt = targetTimeAt; self.asleepSinceAt = asleepSinceAt; self.staleAt = staleAt
-            self.localFeedPausedSec = localFeedPausedSec; self.localUndo = localUndo
+            self.localFeedPausedSec = localFeedPausedSec; self.localUndo = localUndo; self.inCueZone = inCueZone
         }
 
         var phaseKind: LullActivityPhase? { LullActivityPhase(rawValue: phase) }

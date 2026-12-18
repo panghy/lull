@@ -628,6 +628,7 @@ export const liveActivityToken = pgTable(
 
 export type LiveActivityJobKind =
   | "put_down_soon"
+  | "put_down_cue"
   | "put_down_ideal"
   | "put_down_overdue"
   | "put_down_end"

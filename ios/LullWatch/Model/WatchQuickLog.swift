@@ -1,14 +1,44 @@
 import Foundation
 
-/// The one-tap writes of the Watch. Nothing here asks a question: every action logs with the last bottle size, the last milk and the
-/// last sleep place the iPhone told the Watch about.
-nonisolated enum WatchQuickAction: String, Hashable, Sendable {
-    case asleep, wokeUp, bottle, breastStart, breastStop, diaperWet, diaperDirty, stir, cue, bottlePlus, bottleMinus
+/// The writes of the Watch. Asleep, Woke up and Stir are one tap with the last defaults; Bottle, Breast and Diaper open a quick-pick
+/// card that logs with one more tap.
+nonisolated enum WatchQuickAction: Hashable, Sendable {
+    case asleep, wokeUp, stir
+    /// The last bottle size and milk (kept for the demo and tests).
+    case bottle
+    /// The Bottle card's amount and milk (`"formula"` or `"breast_milk"`).
+    case bottleCustom(ml: Int, milk: String)
+    case breastStart(side: String)
+    /// Moves a running feed to the other side (it stays open).
+    case breastSwitch(to: String)
+    /// Done: ends the running feed.
+    case breastStop
+    case diaperWet, diaperDirty, diaperBoth
 }
 
-/// A tile of the 2×2 grid.
+/// The three quick-pick cards.
+nonisolated enum WatchSheetKind: String, Hashable, Identifiable, Sendable {
+    case diaper, bottle, breast
+    var id: String { rawValue }
+}
+
+nonisolated enum WatchDiaperKind: String, CaseIterable, Sendable {
+    case wet, dirty, both
+    var title: String { rawValue.capitalized }
+    var action: WatchQuickAction { switch self { case .wet: .diaperWet; case .dirty: .diaperDirty; case .both: .diaperBoth } }
+}
+
+/// The Bottle card's milk toggle. The iPhone stores `"formula"` and `"breast_milk"` (a space in older hints is read too).
+nonisolated enum WatchMilk: CaseIterable, Sendable {
+    case formula, breastMilk
+    init(stored: String) { self = stored.replacingOccurrences(of: " ", with: "_") == "breast_milk" ? .breastMilk : .formula }
+    var wire: String { self == .formula ? "formula" : "breast_milk" }
+    var title: String { self == .formula ? "Formula" : "Breast milk" }
+}
+
+/// A tile of the bottom of Now.
 nonisolated struct WatchGridSlot: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case action(WatchQuickAction), more }
+    enum Kind: Equatable, Sendable { case action(WatchQuickAction), sheet(WatchSheetKind) }
     var kind: Kind
     var title: String
     var subtitle: String
@@ -25,55 +55,71 @@ nonisolated enum WatchUndoKind: Equatable, Sendable {
 
 nonisolated struct WatchPlannedLog: Equatable, Sendable {
     var ops: [WatchOp]
-    var undo: WatchUndoKind
-    /// "Bottle saved", "Asleep", "Woke up", "Stir", "Diaper".
+    /// Nil when there is nothing to undo here (a side switch): no Undo pill.
+    var undo: WatchUndoKind?
+    /// "Bottle saved", "Asleep", "Woke up", "Stir", "Diaper saved", "Feeding", "Breast".
     var title: String
-    /// "120 ml".
+    /// "120 ml", "Wet", "Left", "14m".
     var detail: String?
 }
 
 nonisolated enum WatchQuickLog {
     /// How long Undo stays on screen after a log.
     static let undoWindow: TimeInterval = 10
-    static let bottleStepMl = 30
+    /// The same step and floor as the iPhone's `BottleAmount.step`; 500 ml is the Watch card's ceiling.
+    static let bottleStepMl = 5
+    static let bottleRange = 5...500
 
-    /// The primary pill above the grid: Asleep while awake, Woke up while asleep.
+    /// The primary pill above the tiles: Asleep while awake, Woke up while asleep.
     static func primary(for state: WatchNowState) -> WatchQuickAction { state.isAsleep ? .wokeUp : .asleep }
 
-    /// The 2×2 grid. Slot 3 is Diaper while awake and Stir while asleep (Diaper then lives in More); the slots never jump otherwise.
-    static func slots(for state: WatchNowState, snapshot: WatchSnapshot, now: Date) -> [WatchGridSlot] {
-        let bottle = WatchGridSlot(kind: .action(.bottle), title: "Bottle", subtitle: "\(snapshot.lastMl) ml", symbol: "waterbottle.fill")
-        let breast: WatchGridSlot
-        if let id = state.openFeedId, case .countUp(let from) = state.clock, state.mode == .nursing, !id.isEmpty {
-            breast = WatchGridSlot(kind: .action(.breastStop), title: "Breast", subtitle: "Stop · \(WatchFmt.duration(now.timeIntervalSince(from)))", symbol: "heart.fill")
-        } else {
-            breast = WatchGridSlot(kind: .action(.breastStart), title: "Breast", subtitle: "Start timer", symbol: "heart.fill")
-        }
-        let third = state.isAsleep
-            ? WatchGridSlot(kind: .action(.stir), title: "Stir", subtitle: "Stirring", symbol: "waveform")
-            : WatchGridSlot(kind: .action(.diaperWet), title: "Diaper", subtitle: "Wet", symbol: "drop.fill")
-        let more = WatchGridSlot(kind: .more, title: "More", subtitle: state.isAsleep ? "Diaper · Cue · ±ml" : "Stir · Cue · ±ml", symbol: "plus")
-        return [bottle, breast, third, more]
+    static func steppedBottle(_ ml: Int, by steps: Int) -> Int { min(bottleRange.upperBound, max(bottleRange.lowerBound, ml + steps * bottleStepMl)) }
+
+    /// The Bottle card opens on the last amount, on the 5 ml grid.
+    static func initialBottleMl(_ snapshot: WatchSnapshot) -> Int {
+        let snapped = Int((Double(snapshot.lastMl) / Double(bottleStepMl)).rounded()) * bottleStepMl
+        return min(bottleRange.upperBound, max(bottleRange.lowerBound, snapped))
     }
 
-    /// The + More sheet: one tap each. Whatever the grid's third slot is not (Stir awake, Diaper asleep) is here.
-    static func moreActions(for state: WatchNowState) -> [WatchQuickAction] {
-        state.isAsleep ? [.diaperWet, .diaperDirty, .cue, .bottlePlus, .bottleMinus] : [.stir, .cue, .diaperDirty, .bottlePlus, .bottleMinus]
+    /// The side a feed ended on (or is on now): its last entry in `sides`.
+    static func currentSide(of e: EventDTO) -> String? {
+        if let last = e.payload["sides"]?.arrayValue?.last?.stringValue { return last }
+        return e.text("side")
+    }
+
+    static func otherSide(_ side: String) -> String { side == "left" ? "right" : "left" }
+
+    /// The side to start on: the opposite of the newest breast feed's last side (the iPhone's `suggestedSide`).
+    static func suggestedSide(events: [EventDTO]) -> String? {
+        let last = events.filter { $0.type == EventKind.breast && !$0.deleted }.max { $0.startAt < $1.startAt }
+        return last.flatMap(currentSide(of:)).map(otherSide)
+    }
+
+    /// The tiles under the primary pill. Bottle and Breast never move: awake the bottom row is a full-width Diaper, asleep it is Stir | Diaper.
+    static func slots(for state: WatchNowState, snapshot: WatchSnapshot, now: Date) -> [WatchGridSlot] {
+        let bottle = WatchGridSlot(kind: .sheet(.bottle), title: "Bottle", subtitle: "\(snapshot.lastMl) ml", symbol: "waterbottle.fill")
+        let breast: WatchGridSlot
+        if state.mode == .nursing, case .countUp(let from) = state.clock {
+            breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Feeding · \(WatchFmt.duration(now.timeIntervalSince(from)))", symbol: "heart.fill")
+        } else {
+            breast = WatchGridSlot(kind: .sheet(.breast), title: "Breast", subtitle: "Start", symbol: "heart.fill")
+        }
+        guard state.isAsleep else {
+            return [bottle, breast, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "Wet · Dirty · Both ›", symbol: "drop.fill")]
+        }
+        let stir = WatchGridSlot(kind: .action(.stir), title: "Stir", subtitle: "1-tap log", symbol: "waveform")
+        return [bottle, breast, stir, WatchGridSlot(kind: .sheet(.diaper), title: "Diaper", subtitle: "3 types", symbol: "drop.fill")]
     }
 
     static func title(of a: WatchQuickAction, snapshot: WatchSnapshot) -> String {
         switch a {
         case .asleep: "Asleep"
         case .wokeUp: "Woke up"
-        case .bottle: "Bottle"
-        case .bottlePlus: "Bottle +\(bottleStepMl) ml"
-        case .bottleMinus: "Bottle −\(bottleStepMl) ml"
-        case .breastStart: "Breast"
-        case .breastStop: "Stop feed"
-        case .diaperWet: "Diaper (Wet)"
-        case .diaperDirty: "Dirty diaper"
+        case .bottle, .bottleCustom: "Bottle"
+        case .breastStart, .breastSwitch: "Breast"
+        case .breastStop: "Done"
+        case .diaperWet, .diaperDirty, .diaperBoth: "Diaper"
         case .stir: "Stir"
-        case .cue: "Cue"
         }
     }
 
@@ -81,11 +127,10 @@ nonisolated enum WatchQuickLog {
         switch a {
         case .asleep: "moon.fill"
         case .wokeUp: "sun.max.fill"
-        case .bottle, .bottlePlus, .bottleMinus: "waterbottle.fill"
-        case .breastStart, .breastStop: "heart.fill"
-        case .diaperWet, .diaperDirty: "drop.fill"
+        case .bottle, .bottleCustom: "waterbottle.fill"
+        case .breastStart, .breastSwitch, .breastStop: "heart.fill"
+        case .diaperWet, .diaperDirty, .diaperBoth: "drop.fill"
         case .stir: "waveform"
-        case .cue: "eye.fill"
         }
     }
 
@@ -97,10 +142,17 @@ nonisolated enum WatchQuickLog {
         func created(_ e: EventDTO, _ title: String, _ detail: String? = nil) -> WatchPlannedLog {
             WatchPlannedLog(ops: [.upsert(e)], undo: .created(eventId: e.id), title: title, detail: detail)
         }
-        func bottle(_ ml: Int) -> WatchPlannedLog {
-            let milk = snapshot.lastMilk.replacingOccurrences(of: " ", with: "_")
-            let e = event(EventKind.bottle, end: now, payload: ["milk": .string(milk), "takenMl": .number(Double(ml)), "offeredMl": .number(Double(ml))])
+        func bottle(_ ml: Int, milk: String) -> WatchPlannedLog {
+            let wire = WatchMilk(stored: milk).wire
+            let e = event(EventKind.bottle, end: now, payload: ["milk": .string(wire), "takenMl": .number(Double(ml)), "offeredMl": .number(Double(ml))])
             return created(e, "Bottle saved", "\(ml) ml")
+        }
+        func diaper(_ kind: WatchDiaperKind) -> WatchPlannedLog {
+            created(event(EventKind.diaper, end: now, payload: ["kind": .string(kind.rawValue)]), "Diaper saved", kind.title)
+        }
+        func openFeed() -> EventDTO? {
+            guard let id = state.openFeedId else { return nil }
+            return snapshot.events.values.joined().first { $0.id == id && !$0.deleted }
         }
         switch a {
         case .asleep:
@@ -108,20 +160,28 @@ nonisolated enum WatchQuickLog {
         case .wokeUp:
             guard let id = state.openSleepId else { return nil }
             return WatchPlannedLog(ops: [.patchEnd(eventId: id, endAt: now, updatedAt: now)], undo: .ended(eventId: id), title: "Woke up", detail: nil)
-        case .bottle: return bottle(snapshot.lastMl)
-        case .bottlePlus: return bottle(snapshot.lastMl + bottleStepMl)
-        case .bottleMinus: return bottle(max(bottleStepMl, snapshot.lastMl - bottleStepMl))
-        case .breastStart: return created(event(EventKind.breast), "Breast started")
+        case .bottle: return bottle(snapshot.lastMl, milk: snapshot.lastMilk)
+        case .bottleCustom(let ml, let milk): return bottle(min(bottleRange.upperBound, max(bottleRange.lowerBound, ml)), milk: milk)
+        case .breastStart(let side):
+            return created(event(EventKind.breast, payload: ["sides": .array([.string(side)])]), "Feeding", side.capitalized)
+        case .breastSwitch(let side):
+            guard var feed = openFeed() else { return nil }
+            var sides = feed.payload["sides"]?.arrayValue ?? []
+            if sides.last?.stringValue != side { sides.append(.string(side)) }
+            feed.payload["sides"] = .array(sides); feed.updatedAt = now
+            return WatchPlannedLog(ops: [.upsert(feed)], undo: nil, title: "Breast", detail: side.capitalized)
         case .breastStop:
             guard let id = state.openFeedId else { return nil }
-            return WatchPlannedLog(ops: [.patchEnd(eventId: id, endAt: now, updatedAt: now)], undo: .ended(eventId: id), title: "Breast stopped", detail: nil)
-        case .diaperWet: return created(event(EventKind.diaper, end: now, payload: ["kind": "wet"]), "Diaper", "Wet")
-        case .diaperDirty: return created(event(EventKind.diaper, end: now, payload: ["kind": "dirty"]), "Diaper", "Dirty")
+            var minutes: String?
+            if case .countUp(let from) = state.clock { minutes = WatchFmt.duration(now.timeIntervalSince(from)) }
+            return WatchPlannedLog(ops: [.patchEnd(eventId: id, endAt: now, updatedAt: now)], undo: .ended(eventId: id), title: "Breast", detail: minutes)
+        case .diaperWet: return diaper(.wet)
+        case .diaperDirty: return diaper(.dirty)
+        case .diaperBoth: return diaper(.both)
         case .stir:
             var p: [String: JSONValue] = ["level": "stirring"]
             if let id = state.openSleepId { p["sleepId"] = .string(id) }
             return created(event(EventKind.stir, payload: p), "Stir")
-        case .cue: return created(event(EventKind.cue, payload: ["kind": "sleepy"]), "Cue")
         }
     }
 }

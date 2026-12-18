@@ -22,12 +22,6 @@ final class WatchQuickLogDefaultsTests: XCTestCase {
         XCTAssertEqual(p.title, "Bottle saved"); XCTAssertEqual(p.detail, "150 ml")
     }
 
-    func testBottleStepsChangeByThirty() throws {
-        let plus = try XCTUnwrap(WatchQuickLog.plan(.bottlePlus, now: now, state: awake(), snapshot: snap(ml: 120)))
-        let minus = try XCTUnwrap(WatchQuickLog.plan(.bottleMinus, now: now, state: awake(), snapshot: snap(ml: 120)))
-        XCTAssertEqual(plus.detail, "150 ml"); XCTAssertEqual(minus.detail, "90 ml")
-    }
-
     func testAsleepAndWokeUpToggle() throws {
         let sleep = try XCTUnwrap(WatchQuickLog.plan(.asleep, now: now, state: awake(), snapshot: snap(), newId: ids()))
         guard case .upsert(let e) = sleep.ops[0] else { return XCTFail() }
@@ -42,31 +36,141 @@ final class WatchQuickLogDefaultsTests: XCTestCase {
         XCTAssertNil(WatchQuickLog.plan(.wokeUp, now: now, state: awake(), snapshot: snap()), "nothing to wake")
     }
 
-    func testBreastStartsAndStopsTheTimer() throws {
-        let start = try XCTUnwrap(WatchQuickLog.plan(.breastStart, now: now, state: awake(), snapshot: snap(), newId: ids()))
-        guard case .upsert(let feed) = start.ops[0] else { return XCTFail() }
-        XCTAssertEqual(feed.type, EventKind.breast); XCTAssertNil(feed.endAt)
+    // MARK: LUL-20 quick-pick cards
 
-        let running = WatchNowState.compute(events: [feed], plan: nil, now: now.addingTimeInterval(480))
-        XCTAssertEqual(running.mode, .nursing)
-        let slots = WatchQuickLog.slots(for: running, snapshot: snap(), now: now.addingTimeInterval(480))
-        XCTAssertEqual(slots[1].kind, .action(.breastStop)); XCTAssertEqual(slots[1].subtitle, "Stop · 8m")
-        let stop = try XCTUnwrap(WatchQuickLog.plan(.breastStop, now: now.addingTimeInterval(480), state: running, snapshot: snap()))
-        XCTAssertEqual(stop.ops, [.patchEnd(eventId: feed.id, endAt: now.addingTimeInterval(480), updatedAt: now.addingTimeInterval(480))])
+    func testBottleStepIsFiveMlClampedFiveToFiveHundredLikeTheIPhone() {
+        XCTAssertEqual(WatchQuickLog.bottleStepMl, 5)
+        XCTAssertEqual(WatchQuickLog.bottleRange, 5...500)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(120, by: 1), 125)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(120, by: -1), 115)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(5, by: -1), 5)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(500, by: 1), 500)
+        XCTAssertEqual(WatchQuickLog.steppedBottle(498, by: 1), 500)
+        XCTAssertEqual(WatchQuickLog.initialBottleMl(snap(ml: 122)), 120, "snaps to the 5 ml grid")
+        XCTAssertEqual(WatchQuickLog.initialBottleMl(snap(ml: 900)), 500)
+        XCTAssertEqual(WatchQuickLog.initialBottleMl(snap(ml: 0)), 5)
     }
 
-    func testSlotThreeSwapsDiaperAndStirAndMoreSurfacesTheOther() {
-        let awakeSlots = WatchQuickLog.slots(for: awake(), snapshot: snap(), now: now)
-        XCTAssertEqual(awakeSlots.map(\.title), ["Bottle", "Breast", "Diaper", "More"])
-        XCTAssertEqual(awakeSlots[2].kind, .action(.diaperWet))
-        XCTAssertEqual(WatchQuickLog.moreActions(for: awake()), [.stir, .cue, .diaperDirty, .bottlePlus, .bottleMinus])
+    func testBottleSheetLogsCustomMlAndMilkAndRemembersThem() throws {
+        let p = try XCTUnwrap(WatchQuickLog.plan(.bottleCustom(ml: 135, milk: "breast_milk"), now: now, state: awake(), snapshot: snap(ml: 120, milk: "formula"), newId: ids()))
+        guard case .upsert(let e) = p.ops[0] else { return XCTFail() }
+        XCTAssertEqual(e.type, EventKind.bottle); XCTAssertEqual(e.payload["takenMl"], 135); XCTAssertEqual(e.payload["offeredMl"], 135)
+        XCTAssertEqual(e.payload["milk"], "breast_milk"); XCTAssertEqual(e.source, "watch")
+        XCTAssertEqual(p.title, "Bottle saved"); XCTAssertEqual(p.detail, "135 ml")
+    }
 
-        let state = asleep()
-        let asleepSlots = WatchQuickLog.slots(for: state, snapshot: snap(), now: now)
-        XCTAssertEqual(asleepSlots.map(\.title), ["Bottle", "Breast", "Stir", "More"])
-        XCTAssertEqual(asleepSlots[2].kind, .action(.stir))
-        XCTAssertEqual(WatchQuickLog.moreActions(for: state), [.diaperWet, .diaperDirty, .cue, .bottlePlus, .bottleMinus])
-        XCTAssertEqual(asleepSlots[0].subtitle, "150 ml")
+    @MainActor func testBottleSheetUpdatesLastMlAndLastMilkAndOffersUndo() {
+        StubTransport.reset()
+        let store = Fixture.store()
+        let pill = store.perform(.bottleCustom(ml: 135, milk: "breast_milk"))
+        XCTAssertEqual(store.snapshot.lastMl, 135); XCTAssertEqual(store.snapshot.lastMilk, "breast_milk")
+        XCTAssertEqual(pill?.expiresAt, Fixture.now.addingTimeInterval(10)); XCTAssertEqual(pill?.detail, "135 ml")
+    }
+
+    func testMilkToggleReadsEitherSpellingOfTheIPhoneValue() {
+        XCTAssertEqual(WatchMilk(stored: "breast milk"), .breastMilk)
+        XCTAssertEqual(WatchMilk(stored: "breast_milk"), .breastMilk)
+        XCTAssertEqual(WatchMilk(stored: "formula"), .formula)
+        XCTAssertEqual(WatchMilk(stored: "nonsense"), .formula)
+        XCTAssertEqual(WatchMilk.breastMilk.wire, "breast_milk"); XCTAssertEqual(WatchMilk.formula.title, "Formula")
+    }
+
+    func testDiaperSheetLogsWetDirtyAndBoth() throws {
+        for (action, kind) in [(WatchQuickAction.diaperWet, "wet"), (.diaperDirty, "dirty"), (.diaperBoth, "both")] {
+            let p = try XCTUnwrap(WatchQuickLog.plan(action, now: now, state: awake(), snapshot: snap(), newId: ids()))
+            guard case .upsert(let e) = p.ops[0] else { return XCTFail() }
+            XCTAssertEqual(e.type, EventKind.diaper); XCTAssertEqual(e.payload["kind"], .string(kind)); XCTAssertEqual(e.source, "watch")
+            XCTAssertEqual(p.title, "Diaper saved"); XCTAssertEqual(p.detail, kind.capitalized)
+            XCTAssertEqual(p.undo, .created(eventId: e.id))
+        }
+        XCTAssertEqual(WatchDiaperKind.allCases.map(\.title), ["Wet", "Dirty", "Both"])
+    }
+
+    func testBreastSheetStartsLeftOrRightWithSidesAndSuggestsTheOtherSide() throws {
+        let start = try XCTUnwrap(WatchQuickLog.plan(.breastStart(side: "right"), now: now, state: awake(), snapshot: snap(), newId: ids()))
+        guard case .upsert(let feed) = start.ops[0] else { return XCTFail() }
+        XCTAssertEqual(feed.type, EventKind.breast); XCTAssertNil(feed.endAt); XCTAssertEqual(feed.payload["sides"], ["right"]); XCTAssertEqual(feed.source, "watch")
+        XCTAssertEqual(start.title, "Feeding"); XCTAssertEqual(start.detail, "Right")
+        XCTAssertEqual(start.undo, .created(eventId: feed.id))
+
+        let last = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-3 * 3600), end: now.addingTimeInterval(-3 * 3600 + 600), payload: ["sides": ["left"]], updatedAt: now)
+        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last]), "right")
+        let lastRight = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-3600), end: now.addingTimeInterval(-3000), payload: ["sides": ["left", "right"]], updatedAt: now)
+        XCTAssertEqual(WatchQuickLog.suggestedSide(events: [last, lastRight]), "left", "the newest feed's last side")
+        XCTAssertNil(WatchQuickLog.suggestedSide(events: []))
+    }
+
+    func testBreastSheetSwitchesSideAndDoneEndsTheFeedWithUndoThatReopens() throws {
+        let start = try XCTUnwrap(WatchQuickLog.plan(.breastStart(side: "left"), now: now, state: awake(), snapshot: snap(), newId: ids()))
+        guard case .upsert(let feed) = start.ops[0] else { return XCTFail() }
+        var s = snap(); s.events[Fixture.baby1] = [feed]
+        let later = now.addingTimeInterval(480)
+        let running = WatchNowState.compute(events: [feed], plan: nil, now: later)
+        XCTAssertEqual(running.mode, .nursing)
+        XCTAssertEqual(WatchQuickLog.currentSide(of: feed), "left")
+        XCTAssertEqual(WatchQuickLog.otherSide("left"), "right")
+
+        let sw = try XCTUnwrap(WatchQuickLog.plan(.breastSwitch(to: "right"), now: later, state: running, snapshot: s))
+        guard case .upsert(let switched) = sw.ops[0] else { return XCTFail() }
+        XCTAssertEqual(switched.id, feed.id); XCTAssertEqual(switched.payload["sides"], ["left", "right"]); XCTAssertNil(switched.endAt)
+        XCTAssertNil(sw.undo, "switching sides stays on the sheet: no Undo pill")
+
+        let done = try XCTUnwrap(WatchQuickLog.plan(.breastStop, now: later, state: running, snapshot: s))
+        XCTAssertEqual(done.ops, [.patchEnd(eventId: feed.id, endAt: later, updatedAt: later)])
+        XCTAssertEqual(done.undo, .ended(eventId: feed.id)); XCTAssertEqual(done.title, "Breast"); XCTAssertEqual(done.detail, "8m")
+    }
+
+    @MainActor func testBreastDoneUndoReopensTheFeed() {
+        StubTransport.reset()
+        let feed = EventDTO(id: "0b0b0b0b-0000-4000-8000-000000000001", type: EventKind.breast, start: Fixture.now.addingTimeInterval(-600), payload: ["sides": ["left"]], source: "watch", updatedAt: Fixture.now)
+        let store = Fixture.store(snapshot: Fixture.snapshot(events: [Fixture.baby1: [feed]]))
+        XCTAssertEqual(store.nowState(at: Fixture.now).mode, .nursing)
+        store.perform(.breastStop)
+        XCTAssertEqual(store.nowState(at: Fixture.now).mode, .awake)
+        store.undo()
+        XCTAssertEqual(store.nowState(at: Fixture.now).mode, .nursing)
+    }
+
+    @MainActor func testBreastSwitchKeepsTheFeedOpenAndShowsNoPill() {
+        StubTransport.reset()
+        let feed = EventDTO(id: "0b0b0b0b-0000-4000-8000-000000000002", type: EventKind.breast, start: Fixture.now.addingTimeInterval(-600), payload: ["sides": ["left"]], source: "watch", updatedAt: Fixture.now.addingTimeInterval(-600))
+        let store = Fixture.store(snapshot: Fixture.snapshot(events: [Fixture.baby1: [feed]]))
+        XCTAssertNil(store.perform(.breastSwitch(to: "right")))
+        XCTAssertNil(store.undoPill)
+        XCTAssertEqual(store.nowState(at: Fixture.now).mode, .nursing)
+        XCTAssertEqual(WatchQuickLog.currentSide(of: store.snapshot.liveEvents(for: Fixture.baby1)[0]), "right")
+        XCTAssertEqual(store.queue.count, 1)
+    }
+
+    // MARK: The bottom of Now: no More, no Cue
+
+    func testAwakeHasBottleBreastAndDiaperAsleepAddsStir() {
+        let awakeSlots = WatchQuickLog.slots(for: awake(), snapshot: snap(), now: now)
+        XCTAssertEqual(awakeSlots.map(\.title), ["Bottle", "Breast", "Diaper"])
+        XCTAssertEqual(awakeSlots.map(\.kind), [.sheet(.bottle), .sheet(.breast), .sheet(.diaper)])
+        XCTAssertEqual(awakeSlots[0].subtitle, "150 ml"); XCTAssertEqual(awakeSlots[2].subtitle, "Wet · Dirty · Both ›")
+        let asleepSlots = WatchQuickLog.slots(for: asleep(), snapshot: snap(), now: now)
+        XCTAssertEqual(asleepSlots.map(\.title), ["Bottle", "Breast", "Stir", "Diaper"])
+        XCTAssertEqual(asleepSlots[2].kind, .action(.stir)); XCTAssertEqual(asleepSlots[3].kind, .sheet(.diaper))
+        XCTAssertEqual(Array(asleepSlots.map(\.title).prefix(2)), Array(awakeSlots.map(\.title).prefix(2)), "Bottle and Breast never move")
+    }
+
+    func testBreastTileSaysNursingWhileAFeedRuns() {
+        let feed = EventDTO(type: EventKind.breast, start: now.addingTimeInterval(-480), payload: ["sides": ["left"]], updatedAt: now)
+        let running = WatchNowState.compute(events: [feed], plan: nil, now: now)
+        let slot = WatchQuickLog.slots(for: running, snapshot: snap(), now: now)[1]
+        XCTAssertEqual(slot.kind, .sheet(.breast)); XCTAssertEqual(slot.subtitle, "Feeding · 8m")
+    }
+
+    func testNoCueNoMoreAndNoBottlePlusMinusRemain() {
+        XCTAssertFalse(WatchEventText.shownTypes.contains(EventKind.cue))
+        let cue = EventDTO(type: EventKind.cue, start: now, payload: ["kind": "yawning"], updatedAt: now)
+        XCTAssertFalse(WatchEventText.isShown(cue))
+        XCTAssertEqual(WatchEventText.shownTypes, [EventKind.sleep, EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.stir])
+        for state in [awake(), asleep()] {
+            let titles = WatchQuickLog.slots(for: state, snapshot: snap(), now: now).map(\.title)
+            XCTAssertFalse(titles.contains("More")); XCTAssertFalse(titles.contains("Cue"))
+        }
     }
 
     func testStirWhileAsleepPointsAtTheOpenSleepAndDiaperIsWet() throws {

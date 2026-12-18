@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Debug builds only: `LULL_WATCH_DEMO=<scenario>` fills the Watch with made-up data and no network, so each screen can be looked at (and
-/// photographed) in the simulator. Scenarios: awake, nap, overdue, nursing, undo, history, detail, more, babies, aod, reconnect.
+/// photographed) in the simulator. Scenarios: awake (cue zone), precue, nap, overdue, nursing, undo, history, detail, diaper, bottle, breast, babies, aod, reconnect.
 enum WatchDemo {
     static var scenario: String? { ProcessInfo.processInfo.environment["LULL_WATCH_DEMO"] }
 
@@ -49,7 +49,7 @@ enum WatchDemo {
              ev(EventKind.sleep, 80, end: 32, payload: ["location": "crib"]),
              ev(EventKind.bottle, 28, end: 28, payload: ["takenMl": 150, "milk": "formula"]),
              ev(EventKind.diaper, 25, end: 25, payload: ["kind": "dirty"]),
-             ev(EventKind.cue, 12, payload: ["kind": "yawning"]),
+             ev(EventKind.stir, 12, payload: ["level": "stirring"]),
              ev(EventKind.bottle, 400, end: 400, payload: ["takenMl": 120, "milk": "formula"]),
              ev(EventKind.sleep, 520, end: 430, payload: ["location": "crib"])]
         }
@@ -63,8 +63,11 @@ enum WatchDemo {
         case "overdue":
             events = [ev(EventKind.sleep, 200, end: 150, payload: ["location": "crib"])]
             snap.plans[arden.id] = plan(likely: -40 * 60, latest: -8 * 60)
-        case "nursing":
-            events = [ev(EventKind.breast, 8)]
+        case "nursing", "breastrun":
+            events = [ev(EventKind.breast, 8, payload: ["sides": ["left"]])]
+        case "precue":
+            events = [ev(EventKind.sleep, 120, end: 80, payload: ["location": "crib"])]
+            snap.plans[arden.id] = plan(likely: 50 * 60, latest: 70 * 60)
         case "history", "detail":
             events = history()
             snap.plans[arden.id] = plan(likely: 25 * 60, latest: 50 * 60)
@@ -85,7 +88,7 @@ enum WatchDemo {
                                makeAPI: { WatchAPIClient(base: $0, session: OfflineTransport(), tokenProvider: { "lull_dt_demo" }) })
         store.sleep = { _ in try? await Task.sleep(for: .seconds(3600)) }
         if scenario == "history" || scenario == "detail" { store.page = .history }
-        if scenario == "undo" { store.perform(.bottle) }
+        if scenario == "undo" { store.perform(.diaperWet) }
         return store
     }
 }

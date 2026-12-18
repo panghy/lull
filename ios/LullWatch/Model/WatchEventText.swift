@@ -2,7 +2,7 @@ import Foundation
 
 /// How History writes an event: "Bottle · 120 ml", "Nap · 48m", "Diaper · Wet".
 nonisolated enum WatchEventText {
-    static let shownTypes: Set<String> = [EventKind.sleep, EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.cue, EventKind.stir]
+    static let shownTypes: Set<String> = [EventKind.sleep, EventKind.bottle, EventKind.breast, EventKind.diaper, EventKind.stir]
 
     static func isShown(_ e: EventDTO) -> Bool { shownTypes.contains(e.type) }
 
@@ -13,7 +13,7 @@ nonisolated enum WatchEventText {
         case EventKind.breast: "heart.fill"
         case EventKind.diaper: "drop.fill"
         case EventKind.stir: "waveform"
-        default: "eye.fill"
+        default: "circle.fill"
         }
     }
 
@@ -34,9 +34,7 @@ nonisolated enum WatchEventText {
         case EventKind.diaper:
             switch e.text("kind") { case "dirty": return "Diaper · Dirty"; case "both": return "Diaper · Both"; default: return "Diaper · Wet" }
         case EventKind.stir: return "Stir"
-        default:
-            let kind = (e.text("kind") ?? "").replacingOccurrences(of: "_", with: " ").capitalized
-            return kind.isEmpty ? "Cue" : "Cue · \(kind)"
+        default: return "Event"
         }
     }
 

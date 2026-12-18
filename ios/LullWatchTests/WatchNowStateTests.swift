@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import LullWatch
 
 final class WatchNowStateTests: XCTestCase {
@@ -10,10 +11,44 @@ final class WatchNowStateTests: XCTestCase {
     }
     private func plan(_ rows: PlanRow...) -> PlanDTO { PlanDTO(rows: rows) }
 
-    func testAwakeNapSoonCountsDownToTheIdealTime() {
-        let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)
+    func testAwakeInTheCueZoneSaysNapSoonAndCountsDownToTheIdealTime() {
+        let s = WatchNowState.compute(events: [], plan: plan(row("n", likely: 12 * 60, latest: 30 * 60)), now: now)   // earliest (cueFrom) = 3 min ago
         XCTAssertEqual(s.phaseLabel, "Nap soon"); XCTAssertEqual(s.clock, .countDown(to: now.addingTimeInterval(720))); XCTAssertFalse(s.isOverdue)
         XCTAssertEqual(s.tint, .sun)
+    }
+
+    func testBeforeCueFromTheWatchSaysNextNapInOrBedtimeIn() {
+        let pre = WatchNowState.compute(events: [], plan: plan(row("n", likely: 50 * 60, latest: 70 * 60)), now: now)   // cueFrom 35 min ahead
+        XCTAssertEqual(pre.phaseLabel, "Next nap in"); XCTAssertEqual(pre.clock, .countDown(to: now.addingTimeInterval(3000)))
+        let bed = WatchNowState.compute(events: [], plan: plan(row("b", likely: 50 * 60, latest: 70 * 60, kind: PlanKind.bedtime)), now: now)
+        XCTAssertEqual(bed.phaseLabel, "Bedtime in"); XCTAssertTrue(bed.isBedtime)
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(row("n", likely: 3 * 3600, latest: 4 * 3600)), now: now).phaseLabel, "Awake", "beyond the 60 minute lead")
+        XCTAssertEqual(pre.complication(now: now).phaseLabel, "Nap soon", "the Watch face stays generic")
+    }
+
+    func testTheCueZoneStartsExactlyAtCueFromAndUsesTheGradientWhenThereIsOne() {
+        var r = row("n", likely: 30 * 60, latest: 50 * 60)
+        r.gradient = Gradient(cueFrom: now.addingTimeInterval(60), idealDown: now.addingTimeInterval(30 * 60))
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now).phaseLabel, "Next nap in")
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(r), now: now.addingTimeInterval(60)).phaseLabel, "Nap soon")
+        var bed = row("b", likely: 30 * 60, latest: 50 * 60, kind: PlanKind.bedtime)
+        bed.gradient = Gradient(cueFrom: now.addingTimeInterval(60), idealDown: now.addingTimeInterval(30 * 60))
+        XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(bed), now: now.addingTimeInterval(61)).phaseLabel, "Bedtime soon")
+    }
+
+    func testTheHeroHasOneConstantHeaderRowAndAThreePointBar() {
+        XCTAssertEqual(WatchHero.headerRowHeight(compact: true), 34); XCTAssertEqual(WatchHero.headerRowHeight(compact: false), 38)
+        XCTAssertEqual(WatchHero.clockHeight(compact: true), 30); XCTAssertEqual(WatchHero.clockHeight(compact: false), 34)
+        XCTAssertEqual(WatchHero.clockSize(compact: true), 24); XCTAssertEqual(WatchHero.clockSize(compact: false), 26)
+        XCTAssertEqual(WatchHero.barHeight, 3)
+    }
+
+    @MainActor func testTheZoneBarRendersAtThreePointsForBothTracks() {
+        for track in [LullActivityPresentation.Track.solid, .progress(now.addingTimeInterval(-600)...now.addingTimeInterval(600))] {
+            let r = ImageRenderer(content: LullZoneBar(track: track, tint: .orange, height: 3).frame(width: 120))
+            r.scale = 1
+            XCTAssertEqual(r.cgImage?.height, 3, "\(track)")
+        }
     }
 
     func testOverdueCountsUpFromTheLatestTime() {
