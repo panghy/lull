@@ -1031,14 +1031,20 @@ final class MockAPIClient: APIClient {
     private(set) var watchMints = 0
     private(set) var lastWatchToken: String?
     private(set) var watchRevokes = 0
-    func mintWatchToken(appBuild: String?) async throws -> String {
+    /// The `watchKey` of every mint and of every revoke (nil: a legacy mint, or a blanket revoke).
+    private(set) var watchMintKeys: [String?] = []
+    private(set) var watchRevokeKeys: [String?] = []
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String {
         try gate("mintWatchToken")
+        watchMintKeys.append(watchKey)
         watchMints += 1
         let token = "lull_dt_mockwatch\(watchMints)"
         lastWatchToken = token
         return token
     }
-    func revokeWatchToken() async throws { try gate("revokeWatchToken"); watchRevokes += 1; lastWatchToken = nil }
+    func revokeWatchToken(watchKey: String?) async throws {
+        try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
+    }
 
     // MARK: Family (members, invites, roles)
 

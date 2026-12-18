@@ -11,8 +11,11 @@ enum WatchDemo {
         func data(for request: URLRequest) async throws -> (Data, URLResponse) { throw URLError(.notConnectedToInternet) }
     }
 
-    private final class DemoVault: WatchTokenVault, @unchecked Sendable {
+    private final class DemoVault: WatchTokenVault, WatchKeyVault, @unchecked Sendable {
         var token: String?
+        var key: String?
+        func setKey(_ value: String?) -> Bool { key = value; return true }
+        func readKey() -> WatchKeyRead { key.map { .found($0) } ?? .notFound }
         func set(_ value: String?) -> Bool { token = value; return true }
         func read() -> String? { token }
     }

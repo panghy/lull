@@ -145,10 +145,12 @@ protocol APIClient: AnyObject {
     func signOut() async throws
     func deleteAccount() async throws
     /// `POST /api/device/watch` (iPhone only; 429 `rate_limited` after 10 an hour): the device token of this iPhone's paired Apple Watch.
-    /// Minting again replaces the earlier Watch token. Signing this iPhone out ends the Watch's session too.
-    func mintWatchToken(appBuild: String?) async throws -> String
-    /// `DELETE /api/device/watch`: ends the paired Watch's session without signing the iPhone out.
-    func revokeWatchToken() async throws
+    /// `watchKey` is the Watch's own random UUID (sent by the Watch, never a directory id): minting again replaces only that Watch's token
+    /// (a nil key replaces only key-less legacy tokens). At most 5 Watches stay paired; signing this iPhone out ends all their sessions.
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String
+    /// `DELETE /api/device/watch[?watchKey=<uuid>]`: ends one Watch's session (a malformed key is a 400 and revokes nothing), or with a nil
+    /// key ALL of this iPhone's Watches, without signing the iPhone out.
+    func revokeWatchToken(watchKey: String?) async throws
     // Family: members, invites and roles (ios/API.md).
     /// `GET /api/account`.
     func account() async throws -> AccountDTO
@@ -348,13 +350,16 @@ final class HTTPAPIClient: APIClient {
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
-    func mintWatchToken(appBuild: String?) async throws -> String {
-        struct Body: Encodable { var appBuild: String? }
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String {
+        struct Body: Encodable { var appBuild: String?; var watchKey: String? }
         struct Grant: Decodable { var token: String }
-        let g: Grant = try await BabyScope.$current.withValue(nil) { try await send("POST", "device/watch", Body(appBuild: appBuild)) }
+        let g: Grant = try await BabyScope.$current.withValue(nil) { try await send("POST", "device/watch", Body(appBuild: appBuild, watchKey: watchKey)) }
         return g.token
     }
-    func revokeWatchToken() async throws { _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "device/watch") } }
+    func revokeWatchToken(watchKey: String?) async throws {
+        let query = watchKey.map { [URLQueryItem(name: "watchKey", value: $0)] } ?? []
+        _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "device/watch", query: query) }
+    }
 
     // Family routes: no `X-Lull-Baby`.
     func account() async throws -> AccountDTO { try await BabyScope.$current.withValue(nil) { try await get("account") } }

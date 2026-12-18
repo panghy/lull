@@ -183,6 +183,13 @@
       "when": 1797596187695,
       "tag": "0025_family_volume_unit",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797607884430,
+      "tag": "0026_device_watch_key",
+      "breakpoints": true
     }
   ]
 }

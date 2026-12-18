@@ -255,4 +255,28 @@ describe("database schema", () => {
       await roClient.close();
     }
   });
+
+  it("migration 0026 grants lull_ro SELECT on device.watch_key but never token_hash or apns_token", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const roClient = new PGlite();
+    try {
+      const roDb = drizzle(roClient, { schema });
+      await roDb.execute(sql`CREATE ROLE lull_ro`);
+      await migrate(roDb, { migrationsFolder: MIGRATIONS_FOLDER });
+      const privs = rowsOf<{ can_key: boolean; can_hash: boolean; can_apns: boolean }>(
+        await roDb.execute(sql`
+          SELECT
+            has_column_privilege('lull_ro', 'public.device', 'watch_key', 'SELECT') AS can_key,
+            has_column_privilege('lull_ro', 'public.device', 'token_hash', 'SELECT') AS can_hash,
+            has_column_privilege('lull_ro', 'public.device', 'apns_token', 'SELECT') AS can_apns
+        `),
+      );
+      expect(privs).toEqual([{ can_key: true, can_hash: false, can_apns: false }]);
+    } finally {
+      await roClient.close();
+    }
+  });
 });
