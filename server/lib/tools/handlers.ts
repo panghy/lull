@@ -18,6 +18,7 @@ import { OVERDUE_WINDOW_MS } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
+import { decideNight, storedNightState } from "../planner/night";
 import {
   carryGradients,
   freeFailedStarts,
@@ -28,6 +29,7 @@ import {
   withoutPutDownZone,
 } from "../planner/plans";
 import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
+import { computePlanTotals, type PlanTotals } from "../planner/totals";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
@@ -151,6 +153,32 @@ function shownTimeNote(draft: TurnDraft, onlyFor?: string): string | undefined {
   );
 }
 
+function planTotalsFor(draft: TurnDraft): PlanTotals {
+  const events = eventsOf(draft);
+  const rows = draft.rows ?? [];
+  const { now, timeZone, plan } = draft.context;
+  const decidedNight = decideNight({
+    before: storedNightState(plan?.night, plan?.nightRuledOut),
+    sleeps: events.filter((ev) => ev.type === "sleep"),
+    dayStarts: events.filter((ev) => ev.type === "day_start"),
+    rowsBefore: (plan?.rows as PlanRow[] | undefined) ?? null,
+    rows,
+    modelTies: draft.modelTies,
+    modelCanWake: draft.modelCanWake,
+    now,
+    timeZone,
+  });
+  return computePlanTotals({
+    events,
+    rows,
+    now,
+    timeZone,
+    night: decidedNight.night,
+    nightRuledOut: decidedNight.ruledOut,
+    modelTies: draft.modelTies,
+  });
+}
+
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
   draft.planAttempted = true;
   const now = draft.context.now.getTime();
@@ -180,6 +208,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     if (!isSleep && row.sleepEventId) {
       return fail(`${at}.sleepEventId: only a sleep row may link a sleep event`);
     }
+    if (!isSleep && row.durationMin !== undefined) {
+      return fail(`${at}.durationMin: only a sleep row may set durationMin`);
+    }
     if (isSleep && (row.method || row.volumeMl)) {
       return fail(`${at}: method and volumeMl are only for feed rows`);
     }
@@ -198,6 +229,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       likely: iso(row.likely),
       latest: iso(row.latest),
       ...(row.hardLimit ? { hardLimit: iso(row.hardLimit) } : {}),
+      ...(row.durationMin !== undefined ? { durationMin: row.durationMin } : {}),
       ...(row.method ? { method: row.method } : {}),
       ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}),
       ...(row.dueNow ? { dueNow: true } : {}),
@@ -231,6 +263,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   return done({
     saved: true,
     rows: draft.rows.map((row) => row.id),
+    totals: planTotalsFor(draft),
     ...(notes ? { note: notes } : {}),
   });
 }
@@ -329,7 +362,16 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
   ]
     .filter(Boolean)
     .join(" ");
-  return done({ saved: true, ...(notes ? { note: notes } : {}) });
+  const wakeOrLinkUpdated =
+    args.canWakeFrom !== undefined ||
+    args.shouldWakeBy !== undefined ||
+    args.mustWakeBy !== undefined ||
+    args.sleepEventId !== undefined;
+  return done({
+    saved: true,
+    ...(wakeOrLinkUpdated ? { totals: planTotalsFor(draft) } : {}),
+    ...(notes ? { note: notes } : {}),
+  });
 }
 
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {

@@ -471,6 +471,7 @@ describe("3: the row of a sleep that has started", () => {
     expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({
       saved: true,
       rows: ["nap-4", "bedtime"],
+      totals: expect.any(Object),
       note: "nap-4 is the sleep in progress: its start times are kept as planned (17:10, 17:25, 17:50).",
     });
   });
@@ -637,6 +638,7 @@ describe("3: the row of a sleep that has started", () => {
 
     expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({
       saved: true,
+      totals: expect.any(Object),
       note: "nap-4 has started: its put-down zone is over (idealDown, mustDownBy not saved).",
     });
     expect((await rowsOf())[0].gradient).toEqual({ ladder: [], shouldWakeBy: utc("17:45") });
@@ -654,7 +656,10 @@ describe("3: the row of a sleep that has started", () => {
 
     await push(token, [nap]);
 
-    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({ saved: true });
+    expect(JSON.parse(ctx.openrouter.chats.at(-1)!.last.content!)).toEqual({
+      saved: true,
+      totals: expect.any(Object),
+    });
     expect((await rowsOf())[0]).toMatchObject({
       id: "nap-4",
       sleepEventId: nap.id,

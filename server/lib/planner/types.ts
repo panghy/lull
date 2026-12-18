@@ -42,6 +42,8 @@ export interface PlanRow {
   likely: string;
   latest: string;
   hardLimit?: string;
+  /** Expected sleep duration in minutes (15-900) for nap/bedtime rows. */
+  durationMin?: number;
   method?: FeedMethod;
   volumeMl?: { min: number; max: number };
   /** True when a predicted feed's time has passed with no feed logged yet ("Feed now"). */

@@ -110,6 +110,15 @@ const planRow = z.strictObject({
   likely: time("When the baby most likely falls asleep (or the feed starts)"),
   latest: time("The latest the baby should fall asleep (or the feed should start)"),
   hardLimit: time("Only when a real limit exists, such as a wake-by time").optional(),
+  durationMin: z
+    .number()
+    .int()
+    .min(15)
+    .max(900)
+    .optional()
+    .describe(
+      "For a sleep row (nap or bedtime): expected sleep duration in minutes (15-900). Leave out for feed rows",
+    ),
   method: z
     .enum(FEED_METHODS)
     .optional()

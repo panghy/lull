@@ -138,6 +138,7 @@ export function mergePlannedRow(
   }
 
   const hardLimit = base.hardLimit ?? cleanIncoming.hardLimit;
+  const durationMin = cleanIncoming.durationMin ?? base.durationMin;
   const why = base.why ?? cleanIncoming.why;
   const confidence = base.confidence ?? cleanIncoming.confidence;
   return {
@@ -147,6 +148,7 @@ export function mergePlannedRow(
     likely: base.likely,
     latest: base.latest,
     ...(hardLimit !== undefined ? { hardLimit } : {}),
+    ...(durationMin !== undefined ? { durationMin } : {}),
     ...(why !== undefined ? { why } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
     ...(gradient !== undefined ? { gradient } : {}),

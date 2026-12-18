@@ -79,6 +79,7 @@ describe("the time of the next sleep, as the app shows it", () => {
     expect(results().at(-1)).toEqual({
       saved: true,
       rows: IDS,
+      totals: expect.any(Object),
       note: "The app shows nap-2 around 10:25 (its idealDown), not 10:30. Say 10:25 when you tell the parent when it is.",
     });
   });
@@ -94,7 +95,10 @@ describe("the time of the next sleep, as the app shows it", () => {
 
     await push(session.token, morning());
 
-    expect(results()).toEqual([{ saved: true, rows: IDS }, { saved: true }]);
+    expect(results()).toEqual([
+      { saved: true, rows: IDS, totals: expect.any(Object) },
+      { saved: true },
+    ]);
   });
 
   it("does not repeat it when the model sets the zones of a later sleep", async () => {
