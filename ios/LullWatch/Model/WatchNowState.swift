@@ -21,7 +21,10 @@ nonisolated struct WatchNowState: Equatable, Sendable {
 
     var isAsleep: Bool { mode == .asleep }
 
-    private var isPutDownPhase: Bool { phaseLabel.contains("soon") || phaseLabel.contains("now") || phaseLabel.hasSuffix(" in") }
+    /// "Feed in", "Feed now", "Feed overdue", "Dream feed in", "Dream feed now".
+    private var isFeedPhase: Bool { mode == .awake && (phaseLabel.hasPrefix("Feed") || phaseLabel.hasPrefix("Dream feed")) }
+    /// "Nap soon" / "Bedtime soon" (from `cueFrom`), "Nap now" / "Bedtime now". "Next nap in" / "Bedtime in" is still the awake look.
+    private var isPutDownPhase: Bool { !isFeedPhase && (phaseLabel.contains("soon") || phaseLabel.contains("now")) }
 
     /// The generic, name-free cue the Watch face may show.
     func complication(now: Date) -> ComplicationSnapshot {
@@ -33,17 +36,17 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let icon: String = switch mode {
         case .asleep: "moon.zzz.fill"
         case .nursing: "drop.fill"
-        case .awake: isOverdue || isPutDownPhase ? "moon.stars.fill" : "sun.max.fill"
+        case .awake: isFeedPhase ? "drop.fill" : (isOverdue || isPutDownPhase ? "moon.stars.fill" : "sun.max.fill")
         }
         let label: String = switch mode {
         case .asleep: "Asleep"
         case .nursing: "Feeding"
-        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? (isBedtime ? "Bedtime soon" : "Nap soon") : "Awake")
+        case .awake: isOverdue ? "Overdue" : (isFeedPhase ? "Feed" : (isPutDownPhase ? (isBedtime ? "Bedtime soon" : "Nap soon") : "Awake"))
         }
         let tint: ComplicationTint = switch mode {
         case .asleep: isOverdue ? .overdue : .asleep
         case .nursing: .feeding
-        case .awake: isOverdue ? .overdue : (isPutDownPhase ? .cue : .awake)
+        case .awake: isOverdue ? .overdue : (isFeedPhase ? .feeding : (isPutDownPhase ? .cue : .awake))
         }
         var bounds: ClosedRange<Date>?
         if case .progress(let range) = track, range.upperBound > range.lowerBound { bounds = range }
@@ -52,7 +55,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
     }
 
     /// The state from the cached log and plan.
-    static func compute(events: [EventDTO], plan: PlanDTO?, now: Date) -> WatchNowState {
+    static func compute(events: [EventDTO], plan: PlanDTO?, now: Date, dreamFeedOn: Bool = true) -> WatchNowState {
         let live = events.filter { !$0.deleted }
         let openSleep = live.filter { $0.type == EventKind.sleep && $0.endAt == nil && $0.startAt <= now.addingTimeInterval(120) }
             .max { $0.startAt < $1.startAt }
@@ -77,29 +80,112 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         }
 
         let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
-        if let row = nextSleepRow(plan: plan, live: live, now: now) {
-            let ideal = row.gradient?.idealDown ?? row.likely
+        let elapsed: LullActivityPresentation.Clock = lastWake.map { .countUp(from: $0) } ?? .none
+        func progress(to end: Date) -> LullActivityPresentation.Track { lastWake.flatMap { $0 < end ? .progress($0...end) : nil } ?? .solid }
+        let sleepRow = nextSleepRow(plan: plan, live: live, now: now)
+        let ideal = sleepRow.map { $0.gradient?.idealDown ?? $0.likely }
+        let bed = sleepRow?.kind == PlanKind.bedtime
+
+        // 1. A nap or bedtime that is due or overdue comes before anything (HomeV2.RingCentre: OverdueSleep first)
+        if let row = sleepRow, let ideal {
             let downBy = row.gradient?.mustDownBy ?? row.latest
-            let bed = row.kind == PlanKind.bedtime
             if now >= downBy {
                 return WatchNowState(mode: .awake, phaseLabel: "Overdue", symbol: "clock.fill", tint: .overdue, clock: .countUp(from: downBy), track: .solid,
                                      subline: "down by " + WatchFmt.short(downBy), isOverdue: true, openSleepId: nil, openFeedId: nil)
             }
             if now >= ideal {
                 return WatchNowState(mode: .awake, phaseLabel: bed ? "Bedtime now" : "Nap now", symbol: "moon.stars.fill", tint: .sand,
-                                     clock: .countDown(to: downBy), track: lastWake.flatMap { $0 < downBy ? .progress($0...downBy) : nil } ?? .solid,
+                                     clock: .countDown(to: downBy), track: progress(to: downBy),
                                      subline: "down by " + WatchFmt.short(downBy), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
             }
+        }
+
+        let feeds = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn)
+        // 2. A feed that is due now ("Feed now"), or 15 minutes late ("Feed overdue", counting up from its likely time)
+        if let due = feeds.last(where: \.isDueNow) {
+            if due.isOverdue {
+                return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .overdue, clock: .countUp(from: due.likely), track: .solid,
+                                     subline: "due " + WatchFmt.short(due.likely), isOverdue: true, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+            }
+            return WatchNowState(mode: .awake, phaseLabel: due.dueLabel, symbol: "drop.fill", tint: .sand, clock: elapsed, track: .solid,
+                                 subline: "due " + WatchFmt.short(due.likely), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+        }
+
+        // 3. Within the hour, the soonest countdown; a tie goes to the sleep
+        let upcoming = feeds.filter { !$0.isDueNow }.sorted { $0.likely < $1.likely }
+        let feedSoon = upcoming.first { $0.likely > now && $0.likely.timeIntervalSince(now) <= 3600 }
+        if let f = feedSoon, ideal.map({ f.likely < $0 }) ?? true {
+            return WatchNowState(mode: .awake, phaseLabel: f.isDreamFeed ? "Dream feed in" : "Feed in", symbol: "drop.fill", tint: .sun,
+                                 clock: .countDown(to: f.likely), track: progress(to: f.likely),
+                                 subline: (f.isDreamFeed ? "dream feed " : "feed ") + WatchFmt.short(f.likely), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+        }
+        if let row = sleepRow, let ideal, ideal.timeIntervalSince(now) <= 3600 {
             // the same boundary as the Live Activity: "Next nap in" until cueFrom, "Nap soon" from it (cueFrom ?? earliest, never after ideal)
             let cueFrom = min(row.gradient?.cueFrom ?? row.earliest, ideal)
-            let soon = ideal.timeIntervalSince(now) <= 3600
-            let label = !soon ? "Awake" : (now >= cueFrom ? (bed ? "Bedtime soon" : "Nap soon") : (bed ? "Bedtime in" : "Next nap in"))
-            return WatchNowState(mode: .awake, phaseLabel: label, symbol: soon ? "moon.stars.fill" : "sun.max.fill",
-                                 tint: .sun, clock: .countDown(to: ideal), track: lastWake.flatMap { $0 < ideal ? .progress($0...ideal) : nil } ?? .solid,
+            let label = now >= cueFrom ? (bed ? "Bedtime soon" : "Nap soon") : (bed ? "Bedtime in" : "Next nap in")
+            return WatchNowState(mode: .awake, phaseLabel: label, symbol: "moon.stars.fill", tint: .sun,
+                                 clock: .countDown(to: ideal), track: progress(to: ideal),
                                  subline: "ideal " + WatchFmt.short(ideal), isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
         }
-        return WatchNowState(mode: .awake, phaseLabel: "Awake", symbol: "sun.max.fill", tint: .sun, clock: lastWake.map { .countUp(from: $0) } ?? .none,
-                             track: .solid, subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil)
+
+        // 4. Nothing within the hour: how long the baby has been awake (0:00 right after "Woke up"), and what is planned next
+        let nextFeed = upcoming.first { $0.likely > now }
+        let subline: String?
+        if let f = nextFeed, ideal.map({ f.likely < $0 }) ?? true { subline = (f.isDreamFeed ? "dream feed " : "feed ") + WatchFmt.short(f.likely) }
+        else if let ideal { subline = (bed ? "bed " : "nap ") + WatchFmt.short(ideal) }
+        else { subline = nil }
+        return WatchNowState(mode: .awake, phaseLabel: "Awake", symbol: "sun.max.fill", tint: .sun, clock: elapsed,
+                             track: ideal.map(progress(to:)) ?? .solid, subline: subline, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: bed)
+    }
+
+    /// A feed the planner predicts, as `FeedPrediction.list` decides it on the iPhone.
+    struct PredictedFeed: Equatable {
+        var id: String
+        var likely: Date
+        var isDreamFeed: Bool
+        var isDueNow: Bool
+        var isOverdue: Bool
+        var dueLabel: String { (isDreamFeed ? "Dream feed" : "Feed") + (isOverdue ? " overdue" : " now") }
+    }
+
+    /// How long before its window an early feed still counts as that feed; how long past its likely time a due feed is overdue; how long past
+    /// its latest time it stops showing (`FeedPrediction.earlyLead`, `LiveActivityProjection.overdueAfter`, `overdueWindow`).
+    static let feedEarlyLead: TimeInterval = 3600, feedOverdueAfter: TimeInterval = 15 * 60, feedWindowEnd: TimeInterval = 2 * 3600
+
+    /// The plan's feed and dream feed rows that no logged feed accounts for, past-window ones left out. At most one is due: the latest.
+    /// - A feed the plan did not see (written after it was made) covers the nearest row it can be (from an hour before the window).
+    /// - A row whose likely time passed (or the server's `dueNow`) is due, unless a feed since an hour before its window superseded it.
+    /// - A skipped dream feed, one past its latest time after the baby woke for the day, and every dream feed while the switch is off, are gone.
+    static func predictedFeeds(plan: PlanDTO?, live: [EventDTO], now: Date, lastWake: Date?, dreamFeedOn: Bool) -> [PredictedFeed] {
+        guard let plan else { return [] }
+        let rows = plan.rows.filter { $0.kind == PlanKind.feed || ($0.kind == PlanKind.dreamFeed && dreamFeedOn) }.sorted { $0.likely < $1.likely }
+        // only what the plan did not see: a feed it knew is already in its rows
+        let unseen = live.filter { ($0.type == EventKind.bottle || $0.type == EventKind.breast) && $0.start <= now && $0.updatedAt > plan.createdAt }
+        var taken = Set<String>()
+        for f in unseen {
+            let canBe = rows.filter { f.start >= $0.earliest.addingTimeInterval(-feedEarlyLead) }
+            if let nearest = canBe.min(by: { abs($0.likely.timeIntervalSince(f.start)) < abs($1.likely.timeIntervalSince(f.start)) }) { taken.insert(nearest.id) }
+        }
+        var out: [PredictedFeed] = []
+        for r in rows where !taken.contains(r.id) {
+            let dream = r.kind == PlanKind.dreamFeed
+            if now >= max(r.latest, r.likely).addingTimeInterval(feedWindowEnd) { continue }
+            if dream {
+                let skipped = live.contains { e in
+                    guard e.type == EventKind.decision, e.text("choice") == "skip", e.start >= r.earliest.addingTimeInterval(-feedEarlyLead) else { return false }
+                    return e.text("promptId")?.hasPrefix("\(r.id):") == true || e.text("category") == "DREAM_FEED"
+                }
+                if skipped { continue }
+                if now > r.latest, let lastWake, lastWake > r.likely, plan.night?.isOpen != true { continue }
+            }
+            let due = dream ? r.likely <= now : (r.dueNow == true || r.likely <= now)
+            if due, unseen.contains(where: { $0.start >= r.earliest.addingTimeInterval(-feedEarlyLead) }) { continue }
+            out.append(PredictedFeed(id: r.id, likely: r.likely, isDreamFeed: dream, isDueNow: due,
+                                     isOverdue: due && now >= r.likely.addingTimeInterval(feedOverdueAfter)))
+        }
+        let dueOnes = out.filter(\.isDueNow)
+        if dueOnes.count > 1 { out.removeAll { $0.isDueNow && $0.id != dueOnes.last!.id } }
+        return out
     }
 
     /// The first planned sleep that nobody has started yet.

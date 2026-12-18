@@ -47,7 +47,8 @@ final class WatchNowStateTests: XCTestCase {
         let bed = WatchNowState.compute(events: [], plan: plan(row("b", likely: 50 * 60, latest: 70 * 60, kind: PlanKind.bedtime)), now: now)
         XCTAssertEqual(bed.phaseLabel, "Bedtime in"); XCTAssertTrue(bed.isBedtime)
         XCTAssertEqual(WatchNowState.compute(events: [], plan: plan(row("n", likely: 3 * 3600, latest: 4 * 3600)), now: now).phaseLabel, "Awake", "beyond the 60 minute lead")
-        XCTAssertEqual(pre.complication(now: now).phaseLabel, "Nap soon", "the Watch face stays generic")
+        XCTAssertEqual(pre.complication(now: now).phaseLabel, "Awake", "before cueFrom the Watch face is still the awake look")
+        XCTAssertEqual(pre.complication(now: now).tint, .awake)
     }
 
     func testTheCueZoneStartsExactlyAtCueFromAndUsesTheGradientWhenThereIsOne() {
