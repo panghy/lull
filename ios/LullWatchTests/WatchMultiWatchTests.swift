@@ -52,10 +52,22 @@ import XCTest
         XCTAssertNotNil(box.sent.last?["watchKey"] as? String)
     }
 
-    func testALegacyWatchAuthWithoutAKeyStillWorks() {
+    func testAKeyLessWatchAuthIsRefusedOnceAndAKeyedOneAsked() throws {
         let (store, r, box) = setup()
+        let key = try XCTUnwrap(store.auth.watchKey)
+        r.handle(["type": "watchAuth", "token": token])
+        XCTAssertFalse(store.isSignedIn, "no token sits on a key-less server row")
+        XCTAssertEqual(box.sent.last?["type"] as? String, "requestAuth")
+        XCTAssertEqual(box.sent.last?["watchKey"] as? String, key)
+        // an iPhone that never sends a key is served by its second reply
         r.handle(["type": "watchAuth", "token": token])
         XCTAssertTrue(store.isSignedIn)
-        XCTAssertEqual(box.sent.last?["type"] as? String, "authAck")
+    }
+
+    func testAKeyLessWatchAuthIsAcceptedWhenThisWatchHasNoReadableKey() {
+        let vault = MemoryVault(); vault.locked = true
+        let (store, r, _) = setup(vault: vault)
+        r.handle(["type": "watchAuth", "token": token])
+        XCTAssertTrue(store.isSignedIn)
     }
 }

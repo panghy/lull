@@ -48,6 +48,8 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
         WCSession.default.activate()
     }
 
+    /// Key-less `watchAuth`s refused in a row (see `handle`).
+    private var keylessAuthsIgnored = 0
     /// Tests read what the Watch would send instead of using the session.
     var outbound: (([String: Any]) -> Void)?
 
@@ -75,6 +77,13 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
             // be written while this Watch's Keychain is locked). No key in the payload: a legacy iPhone build, accepted as before.
             if let raw = message["watchKey"] {
                 guard let sent = raw as? String, let mine = store.auth.watchKey, sent.lowercased() == mine.lowercased() else { return }
+                keylessAuthsIgnored = 0
+            } else if store.auth.watchKey != nil, keylessAuthsIgnored < 1 {
+                // A key-less token would sit on a `watch_key IS NULL` row that another Watch's key-less mint deletes: ask for a keyed one
+                // instead. Only once, so an iPhone build that never sends a key (a legacy phone) is still served by its second reply.
+                keylessAuthsIgnored += 1
+                store.requestAuth()
+                return
             }
             store.applyAuth(token: token, hints: WatchHints(message))
         case "complication":

@@ -159,9 +159,11 @@ nonisolated final class WatchAuthStore: @unchecked Sendable {
 
     /// Forgets the token (sign-out, a 401).
     func wipe() {
-        lock.withLock { memory = nil; memoryKey = nil }
-        vault.set(nil)
-        keyVault.setKey(nil)   // the next access mints a fresh key, so a wiped Watch pairs as a new one
+        lock.withLock {
+            memory = nil; memoryKey = nil
+            vault.set(nil)
+            keyVault.setKey(nil)   // inside the lock: no concurrent read re-caches the old key; the next access mints a fresh one
+        }
     }
 
     /// Reads the Keychain again after a failed first read (the process started before first unlock).

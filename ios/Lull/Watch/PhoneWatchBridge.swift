@@ -84,6 +84,8 @@ final class PhoneWatchBridge {
     private var proactiveAttemptedIds: Set<String> = []
     /// The Watch the session says is active (nil until it names one).
     private(set) var activeWatchDirectoryId: String?
+    /// The last Watch the session named. A transient nil (the session between two Watches) does not forget it, so A -> nil -> B is a switch.
+    private var lastNonNilWatchDirectoryId: String?
 
     init(transport: WatchTransport, api: APIClient, defaults: UserDefaults = .standard, appBuild: String, isSignedIn: @escaping () -> Bool,
          hints: @escaping () -> Hints, clock: @escaping () -> Date = { Date() }, complication: @escaping () -> ComplicationPayload? = { nil },
@@ -144,15 +146,18 @@ final class PhoneWatchBridge {
     private func syncActiveWatch(provision: Bool = true) -> Bool {
         let dir = transport.watchDirectoryId
         guard dir != activeWatchDirectoryId else { return false }
-        let previous = activeWatchDirectoryId
         activeWatchDirectoryId = dir
+        guard let dir else { return false }
+        let previous = lastNonNilWatchDirectoryId
+        lastNonNilWatchDirectoryId = dir
         if previous == nil {
-            if let dir, ackedWatchIds.isEmpty, defaults.bool(forKey: Self.ackKey) {
+            if ackedWatchIds.isEmpty, defaults.bool(forKey: Self.ackKey) {
                 ackedWatchIds = [dir]
                 defaults.set(false, forKey: Self.ackKey)
             }
             return false
         }
+        guard previous != dir else { return false }   // A -> nil -> A
         lastPushedPayload = nil
         guard isSignedIn() else { return true }
         publishHints()
@@ -177,10 +182,8 @@ final class PhoneWatchBridge {
             let id = currentId
             var acked = ackedWatchIds
             acked.insert(id)
-            if let key {
-                acked.insert(key)
-                var map = watchKeyByDirectory; map[id] = key; watchKeyByDirectory = map
-            }
+            // The key is bound only by a `requestAuth` we minted for (so the map mirrors the server's `watch_key` column); an ack never binds it.
+            if let key, watchKeyByDirectory[id] == key { acked.insert(key) }
             ackedWatchIds = acked
         default: break
         }
@@ -191,8 +194,10 @@ final class PhoneWatchBridge {
         syncActiveWatch(provision: false)
         let id = currentId
         guard !isAcked(id), !proactiveAttemptedIds.contains(id) else { return }
-        // The key is this Watch's own (learned from its message), or none: a Watch that has not spoken yet is provisioned like a legacy one.
-        await mintAndSend(proactive: true, watchKey: watchKeyByDirectory[id])
+        // Never a key-less proactive mint: it would sit on a `watch_key IS NULL` row that a later key-less mint deletes. A Watch whose key is
+        // not known yet sends `requestAuth` itself (with its key; a legacy Watch without one, handled there).
+        guard let key = watchKeyByDirectory[id] else { return }
+        await mintAndSend(proactive: true, watchKey: key)
     }
 
     /// The active Watch was unpaired or lost its Lull app, or the person switched to another Watch. Only a paired Watch without Lull whose
@@ -204,14 +209,17 @@ final class PhoneWatchBridge {
         let id = currentId
         guard isAcked(id) || proactiveAttemptedIds.contains(id) || watchKeyByDirectory[id] != nil else { return }
         let key = watchKeyByDirectory[id]
+        // A paired Watch that lost Lull, with its own key known: revoke only that Watch, and forget it only once the server confirmed (a failure
+        // keeps the state, so the next state change retries).
+        if isPaired, !isWatchAppInstalled, let key, isSignedIn() {
+            do { try await api.revokeWatchToken(watchKey: key) } catch { return }
+        }
         var acked = ackedWatchIds
         acked.remove(id)
         if let key { acked.remove(key) }
         ackedWatchIds = acked
         proactiveAttemptedIds.remove(id)
-        guard isPaired, !isWatchAppInstalled, let key else { return }
-        var map = watchKeyByDirectory; map[id] = nil; watchKeyByDirectory = map
-        if isSignedIn() { try? await api.revokeWatchToken(watchKey: key) }
+        if isPaired, !isWatchAppInstalled, key != nil { var map = watchKeyByDirectory; map[id] = nil; watchKeyByDirectory = map }
     }
 
     private func mintAndSend(proactive: Bool, watchKey: String?) async {
@@ -301,6 +309,7 @@ final class PhoneWatchBridge {
         defaults.removeObject(forKey: Self.watchKeysKey)
         proactiveAttemptedIds = []
         activeWatchDirectoryId = nil
+        lastNonNilWatchDirectoryId = nil
         lastPushedPayload = nil
         pendingComplication = false
         scheduledComplication?.cancel()
