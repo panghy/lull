@@ -209,11 +209,11 @@ struct LullLockCircularView: View {
                 VStack(spacing: 0) {
                     Image(systemName: display.symbol).font(.system(size: 12, weight: .semibold)).widgetAccentable()
                     if display.kind == .empty || display.kind == .stale {
-                        Text("Open").font(LullActivityFont.ui(9, .semibold)).lineLimit(1)
+                        Text("Open").font(.system(size: 9, weight: .semibold, design: .default)).lineLimit(1)
                     } else {
                         // a timer text fills the width it is offered and leans left: centre it in the ring
                         LullActivityClockText(clock: display.clock, countdownFrom: display.countdownStart)
-                            .font(LullActivityFont.display(10, .semibold, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.5)
+                            .font(.system(size: 10, weight: .semibold, design: .default)).lineLimit(1).minimumScaleFactor(0.5)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -236,9 +236,9 @@ struct LullLockRectangularView: View {
     var body: some View {
         if display.kind == .empty || display.kind == .stale {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) { Image(systemName: display.symbol).widgetAccentable(); Text("Lull").font(LullActivityFont.ui(12, .semibold)) }
-                Text(display.phaseLabel).font(LullActivityFont.display(17, .semibold, relativeTo: .headline)).lineLimit(1)
-                Text(display.targetLabel ?? "").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) { Image(systemName: display.symbol).widgetAccentable(); Text("Lull").font(.system(size: 12, weight: .semibold, design: .default)) }
+                Text(display.phaseLabel).font(.system(size: 17, weight: .semibold, design: .default)).lineLimit(1)
+                Text(display.targetLabel ?? "").font(.system(size: 11, weight: .regular, design: .default)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
@@ -246,15 +246,15 @@ struct LullLockRectangularView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Image(systemName: display.symbol).font(.system(size: 11, weight: .semibold)).widgetAccentable()
-                    Text(display.phaseLabel).font(LullActivityFont.ui(12, .semibold)).lineLimit(1)
+                    Text(display.phaseLabel).font(.system(size: 12, weight: .semibold, design: .default)).lineLimit(1)
                     Spacer(minLength: 2)
-                    Text(display.babyName ?? "Baby").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                    Text(display.babyName ?? "Baby").font(.system(size: 11, weight: .regular, design: .default)).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     LullActivityClockText(clock: display.clock, countdownFrom: display.countdownStart)
-                        .font(LullActivityFont.display(20, .semibold, relativeTo: .title3)).lineLimit(1).minimumScaleFactor(0.6)
+                        .font(.system(size: 20, weight: .bold, design: .default)).lineLimit(1).minimumScaleFactor(0.6)
                         .widgetAccentable()
-                    Text(display.targetLabel ?? "").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(display.targetLabel ?? "").font(.system(size: 11, weight: .regular, design: .default)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
                         .privacySensitive()
                 }
                 LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)

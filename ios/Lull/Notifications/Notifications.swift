@@ -259,6 +259,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // after a push-to-start (`liveActivityReconcile`), or any pull: the cards, and their new tokens to the server. A failed pull
         // only sends the tokens: a stale cache must not end a card.
         if ok { await env.liveActivities.reconcile() } else { await env.liveActivities.uploadPending() }
+        // flush the widgets now (a debounced publish would lose the race with iOS suspending the app), but only after a real pull: a failed
+        // one must not stamp a stale cache with a fresh updatedAt
+        if ok { env.widgets.publishNow() }
         // the Watch face, rebuilt from the cache the pull just filled: the push's userInfo is never forwarded to the Watch
         if ok, env.session.token != nil { env.watchBridge.publishComplication() }
         return ok ? .newData : .failed
@@ -277,9 +280,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let env = AppEnvironment.shared
         env.session.reloadIfNeeded()
         let content = response.notification.request.content
-        if content.categoryIdentifier == PrepareCategory.id { await env.handlePrepareAction(id, content: content); return }
+        if content.categoryIdentifier == PrepareCategory.id {
+            await env.handlePrepareAction(id, content: content)
+            env.widgets.publishNow()
+            return
+        }
         await env.store.handleNotificationAction(id, category: content.categoryIdentifier, userInfo: content.userInfo)
         await env.store.flush()
+        env.widgets.publishNow()
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

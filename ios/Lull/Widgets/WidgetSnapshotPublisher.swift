@@ -56,12 +56,12 @@ import WidgetKit
 
     /// Writes the snapshot now, and reloads the widgets only when it differs from the one on disk. Signed out: deletes the file.
     func publishNow() {
+        scheduled?.cancel()
         guard let snapshot = build(), !snapshot.babies.isEmpty else {
             // nothing to show: delete what is there; with nothing there, there is nothing to reload
             if written != nil || store.load() != nil { wipe() }
             return
         }
-        scheduled?.cancel()
         if let written, isCurrent(written, for: snapshot), store.load() != nil { return }
         guard store.save(snapshot) else { return }
         written = snapshot
