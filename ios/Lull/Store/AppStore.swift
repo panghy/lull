@@ -101,6 +101,8 @@ final class AppStore {
     var onSyncOK: (() -> Void)?
     /// Called after a 401 has signed the app out and wiped the cache.
     var onSessionExpired: (() -> Void)?
+    /// A baby was removed from this phone's list (here or on another phone): the widgets' snapshot is rewritten without it at once.
+    var onBabyRemoved: (() -> Void)?
 
     /// The last plan from the server. Local shifts are always computed from it, so they do not add up.
     private var basePlan: PlanDTO?
@@ -390,6 +392,7 @@ final class AppStore {
     /// writes and sync cursor go. If it was on screen, the first remaining baby shows, with a short notice.
     func forgetBaby(_ id: String, name: String?) {
         let id = id.lowercased()
+        defer { onBabyRemoved?() }
         forgetBarrier(forBaby: id)
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(c) }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }

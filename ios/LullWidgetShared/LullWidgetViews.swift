@@ -1,0 +1,275 @@
+import SwiftUI
+import WidgetKit
+
+/// The faces of the Home Screen and Lock Screen widgets. Shared with the app so its tests can draw the real views; the widget extension
+/// only adds the timelines and the container backgrounds. Running numbers are native timers (`Text(timerInterval:)`,
+/// `ProgressView(timerInterval:)`): nothing reloads each minute.
+///
+/// Privacy: the baby's name, the target clock times and the feed and day lines are `.privacySensitive()`, so a locked phone and the
+/// Always-On display redact them; the phase word and the running timer stay. The circular and inline Lock Screen faces never carry a name.
+
+/// The colours for the rendering mode: the app's night-calm palette in full colour, the system's tint when the Home Screen is tinted or
+/// the Lock Screen is vibrant.
+struct WidgetInk {
+    var accented: Bool
+    var primary: Color { accented ? .primary : LullPalette.text }
+    var secondary: Color { accented ? .secondary : LullPalette.dim }
+    var faint: Color { accented ? .secondary : LullPalette.faint }
+    var pill: Color { accented ? Color.primary.opacity(0.18) : LullPalette.pill }
+    var onAccent: Color { accented ? .black : LullPalette.onAccent }
+    func accent(_ d: WidgetDisplay) -> Color { accented ? .primary : d.tint.color }
+    func clockColor(_ d: WidgetDisplay) -> Color { accented ? .primary : (d.tint == .overdue ? d.tint.color : LullPalette.text) }
+
+    init(_ mode: WidgetRenderingMode) { accented = mode != .fullColor }
+}
+
+extension WidgetDisplay {
+    /// One sentence for VoiceOver: phase, then the running time's target.
+    func spoken(includingName: Bool) -> String {
+        var parts: [String] = []
+        if includingName, let babyName { parts.append(babyName) }
+        parts.append(phaseLabel)
+        if let targetLabel { parts.append(targetLabel) }
+        return parts.joined(separator: ". ")
+    }
+}
+
+/// The circadian sky behind a Home Screen widget: amber by day, warm sand in the cue zone, twilight indigo asleep, deep twilight when
+/// there is nothing to show. Only in full colour: a tinted Home Screen draws its own.
+struct LullWidgetBackdrop: View {
+    let display: WidgetDisplay
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var body: some View {
+        if mode == .fullColor {
+            ZStack {
+                LullPalette.bg
+                RadialGradient(colors: [glow.opacity(0.55), glow.opacity(0.0)], center: .topTrailing, startRadius: 4, endRadius: 260)
+            }
+        } else {
+            Color.clear
+        }
+    }
+
+    private var glow: Color {
+        switch display.kind {
+        case .asleep: LullPalette.hex(0x4B4FB8)
+        case .feeding: LullPalette.hex(0x2F8F78)
+        case .putDown: display.tint == .overdue ? LullPalette.hex(0xB9601F) : (display.tint == .sand ? LullPalette.hex(0xB08A4A) : LullPalette.hex(0xC9942E))
+        case .awake: LullPalette.hex(0xC9942E)
+        case .stale, .empty: LullPalette.hex(0x2A2C6B)
+        }
+    }
+}
+
+/// The hero glance of both Home Screen sizes: who, what phase, the running timer, the zone bar and its target.
+struct LullWidgetHero: View {
+    let display: WidgetDisplay
+    var compactTimer = false
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var body: some View {
+        let ink = WidgetInk(mode)
+        if display.kind == .empty || display.kind == .stale {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: display.symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(ink.accent(display)).widgetAccentable()
+                Spacer(minLength: 0)
+                Text(display.phaseLabel).font(LullActivityFont.display(28, .semibold, relativeTo: .title)).foregroundStyle(ink.primary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                if let t = display.targetLabel {
+                    Text(t).font(LullActivityFont.ui(13, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    if ink.accented { Circle().fill(Color.primary).frame(width: 8, height: 8).widgetAccentable() } else { LullBabyDot(index: display.colorIndex) }
+                    Text(display.babyName ?? "Baby").font(LullActivityFont.ui(13, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
+                        .privacySensitive()
+                    Spacer(minLength: 4)
+                    Image(systemName: display.symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink.accent(display)).widgetAccentable()
+                }
+                Spacer(minLength: 4)
+                Text(display.phaseLabel).font(LullActivityFont.ui(13, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
+                LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                    .font(LullActivityFont.display(compactTimer ? 30 : 34, .semibold, relativeTo: .largeTitle))
+                    .foregroundStyle(ink.clockColor(display))
+                    .widgetAccentable()
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                Spacer(minLength: 6)
+                LullZoneBar(track: display.track, tint: ink.accent(display), height: 3.5).widgetAccentable()
+                Text(display.targetLabel ?? " ").font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
+                    .padding(.top, 5).privacySensitive()
+            }
+        }
+    }
+}
+
+struct LullHomeSmallView: View {
+    let display: WidgetDisplay
+    var body: some View {
+        LullWidgetHero(display: display)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(display.spoken(includingName: true))
+    }
+}
+
+struct LullHomeMediumView: View {
+    let display: WidgetDisplay
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var body: some View {
+        let ink = WidgetInk(mode)
+        let links = WidgetLinks(babyId: display.babyId ?? "")
+        GeometryReader { g in
+            let single = display.kind == .empty || display.kind == .stale
+            let gap: CGFloat = 25   // the divider and the air around it
+            let left = single ? g.size.width : (g.size.width - gap) * 0.52
+            HStack(spacing: 0) {
+                LullWidgetHero(display: display, compactTimer: true)
+                    .frame(width: left)
+                if !single {
+                    Rectangle().fill(ink.faint.opacity(0.35)).frame(width: 1).padding(.vertical, 4).padding(.horizontal, 12)
+                    VStack(spacing: 8) {
+                        infoCard(ink)
+                        pills(ink, links: links)
+                    }
+                    .frame(width: g.size.width - gap - left)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func infoCard(_ ink: WidgetInk) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "drop.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(ink.accented ? ink.primary : LullPalette.mint)
+                Text(display.feedLine ?? "No feed logged yet").font(LullActivityFont.ui(12, .medium)).foregroundStyle(ink.primary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            if let next = display.nextFeed { Text(next).font(LullActivityFont.ui(12)).foregroundStyle(ink.secondary).lineLimit(1) }
+            Text(display.daySummary ?? "No naps yet today").font(LullActivityFont.ui(12)).foregroundStyle(ink.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ink.accented ? Color.primary.opacity(0.10) : Color.white.opacity(0.07)))
+        .privacySensitive()
+    }
+
+    @ViewBuilder private func pills(_ ink: WidgetInk, links: WidgetLinks) -> some View {
+        HStack(spacing: 8) {
+            if let feed = links.feed { pill("Feed", url: feed, prominent: false, ink: ink) }
+            if display.isAsleep {
+                if let up = links.baby { pill("Woke up", url: up, prominent: true, ink: ink) }
+            } else if let sleep = links.sleep {
+                pill("Asleep", url: sleep, prominent: true, ink: ink)
+            }
+        }
+    }
+
+    private func pill(_ title: String, url: URL, prominent: Bool, ink: WidgetInk) -> some View {
+        Link(destination: url) {
+            Text(title)
+                .font(LullActivityFont.ui(14, .semibold, relativeTo: .subheadline))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(prominent ? ink.onAccent : ink.primary)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(Capsule().fill(prominent ? ink.accent(display) : ink.pill))
+                .widgetAccentable(prominent)
+                .contentShape(Capsule())
+        }
+        .accessibilityLabel(title == "Feed" ? "Log a feed" : (title == "Woke up" ? "Open Lull: woke up" : "Open Lull: log sleep"))
+    }
+}
+
+extension WidgetDisplay {
+    /// "Next ~4:30p": the next predicted feed, when the plan has one.
+    var nextFeed: String? { nextFeedLine }
+}
+
+// MARK: Lock Screen
+
+struct LullLockCircularView: View {
+    let display: WidgetDisplay
+    /// The moment the gauge is drawn for (the timeline entry's date): the arc is that far along the phase's window.
+    var date: Date = .now
+
+    var body: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            Gauge(value: display.progress(at: date)) { EmptyView() } currentValueLabel: {
+                VStack(spacing: 0) {
+                    Image(systemName: display.symbol).font(.system(size: 12, weight: .semibold)).widgetAccentable()
+                    if display.kind == .empty || display.kind == .stale {
+                        Text("Open").font(LullActivityFont.ui(9, .semibold)).lineLimit(1)
+                    } else {
+                        LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                            .font(LullActivityFont.display(10, .semibold, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.5)
+                    }
+                }
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+            .widgetAccentable()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(display.spoken(includingName: false))
+    }
+}
+
+struct LullLockRectangularView: View {
+    let display: WidgetDisplay
+
+    var body: some View {
+        if display.kind == .empty || display.kind == .stale {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) { Image(systemName: display.symbol).widgetAccentable(); Text("Lull").font(LullActivityFont.ui(12, .semibold)) }
+                Text(display.phaseLabel).font(LullActivityFont.display(17, .semibold, relativeTo: .headline)).lineLimit(1)
+                Text(display.targetLabel ?? "").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        } else {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Image(systemName: display.symbol).font(.system(size: 11, weight: .semibold)).widgetAccentable()
+                    Text(display.phaseLabel).font(LullActivityFont.ui(12, .semibold)).lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(display.babyName ?? "Baby").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                        .font(LullActivityFont.display(20, .semibold, relativeTo: .title3)).lineLimit(1).minimumScaleFactor(0.6)
+                        .widgetAccentable()
+                    Text(display.targetLabel ?? "").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                        .privacySensitive()
+                }
+                LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(display.spoken(includingName: true))
+        }
+    }
+}
+
+struct LullLockInlineView: View {
+    let display: WidgetDisplay
+
+    var body: some View {
+        if display.kind == .empty || display.kind == .stale {
+            Label("Open Lull", systemImage: display.symbol)
+        } else {
+            Label {
+                if let end = display.clockDate, display.hasRunningClock {
+                    Text("\(display.phaseLabel) · ") + Text(timerInterval: display.inlineRange(end: end), countsDown: display.countsDown, showsHours: false)
+                } else {
+                    Text(display.phaseLabel)
+                }
+            } icon: {
+                Image(systemName: display.symbol)
+            }
+            .accessibilityLabel(display.spoken(includingName: false))
+        }
+    }
+}

@@ -27,6 +27,8 @@ final class AppEnvironment {
     let billing: BillingManager
     /// The Lock Screen, Dynamic Island and Watch cards (one per baby), their tokens and their buttons.
     let liveActivities: LiveActivityManager
+    /// The Home Screen and Lock Screen widgets' snapshot in the App Group.
+    let widgets: WidgetSnapshotPublisher
     /// The paired Apple Watch: its one-time token handoff, quiet hints and sign-out (LUL-6).
     let watchBridge: PhoneWatchBridge
     /// The calm App Store rating prompt (LUL-8).
@@ -198,6 +200,11 @@ final class AppEnvironment {
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
         billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
+        // The mock server and the unit tests keep the widgets' snapshot in a private temporary directory, never in the real App Group, and
+        // reload no widget.
+        let widgetReload: (WidgetSnapshotPublisher.Reload) -> Void = (isMock || underTest) ? { _ in } : { WidgetSnapshotPublisher.systemReload($0) }
+        let widgetBuild: () -> WidgetSnapshot? = { [store, billing] in WidgetSnapshotBuilder.make(store: store, isFree: billing.isFree) }
+        widgets = WidgetSnapshotPublisher(store: .forRun(isMock: isMock, underTest: underTest), build: widgetBuild, reload: widgetReload)
         // The mock server and the unit tests have no Watch: nothing talks to WatchConnectivity there.
         let watchSession = session
         watchBridge = PhoneWatchBridge(transport: (isMock || underTest) ? NullWatchTransport() : SystemWatchTransport(), api: api,
@@ -233,6 +240,7 @@ final class AppEnvironment {
             self?.store.clearPlanForFreeMode()
             self?.nudges.clear()
             self?.prepare.clear()
+            self?.widgets.becameFree()   // no widget keeps a plan's prediction once the plan lapsed
         }
         billing.onUnauthorized = { [store] in store.expireSession() }
         // LULL_STALE_PLAN=1: two pulls, a moment after the launch's, fail: the plan on screen is stale. The back-off waits 2 minutes, so it
@@ -264,6 +272,7 @@ final class AppEnvironment {
         prepare.babyID = { [store] in store.currentBabyID }
         prepare.severalBabies = { [store] in store.babies.count > 1 }
         store.onFeedsChanged = { [weak self] in
+            self?.widgets.schedule()
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
             self?.reconcileCurrentBaby()   // the card follows a write made here at once
@@ -275,6 +284,7 @@ final class AppEnvironment {
         }
         // Another baby on screen: the buttons and the backup alerts follow it.
         store.onBabyChanged = { [weak self] in
+            self?.widgets.schedule()
             self?.watchBridge.publishHints()
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
@@ -286,7 +296,9 @@ final class AppEnvironment {
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
+        store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved() }
         store.onSyncOK = { [weak self] in
+            self?.widgets.schedule()
             n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby()
             self?.watchBridge.publishHints()
             Task { await self?.watchBridge.provisionIfNeeded() }
@@ -296,6 +308,7 @@ final class AppEnvironment {
         registrar.onUnauthorized = { st.expireSession() }
         LegacyDefaults.removeNightMode()
         if !underTest { liveActivities.start(); watchBridge.start() }
+        widgets.schedule()   // a launch signed out removes what an earlier session left
     }
 
     /// `lull://baby/<id>` (a tap on a Live Activity): that baby's Home, as an alert's tap does; `.../feed/<row>` also opens the Feeding
@@ -387,6 +400,7 @@ final class AppEnvironment {
     }
 
     private func afterSignOut() {
+        widgets.signedOut()   // the widgets' file goes now, not after the debounce
         watchBridge.signedOut()
         billing.reset()
         family.reset()

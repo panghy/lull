@@ -27,6 +27,10 @@ targets:
         buildPhase: none
       # the Live Activity's attributes, palette and presentation: compiled into the app and the widget extension
       - path: LullLiveActivityShared
+      # the Home Screen / Lock Screen widgets' snapshot, timeline rules and faces: compiled into the app (it writes the snapshot, the tests read it) and the widget extension
+      - path: LullWidgetShared
+      # atomic, protected, backup-excluded file writes: one copy for the app, the widgets and the Watch
+      - path: LullProtectedStorage
     dependencies:
       - target: LullWidgets
         embed: true
@@ -114,6 +118,8 @@ targets:
     sources:
       - path: LullWidgets
       - path: LullLiveActivityShared
+      - path: LullWidgetShared
+      - path: LullProtectedStorage
       # the card's faces, as in the app (the extension cannot read the app's bundle)
       - path: Lull/Resources/Fonts
         buildPhase: resources
@@ -146,6 +152,7 @@ targets:
       - path: LullWatch
       # the Watch-local complication snapshot, as the widget extension reads it
       - path: LullWatchShared
+      - path: LullProtectedStorage
       # tokens, fonts, the zone bar and the Undo's deep link: the Live Activity's own files, so the Watch does not drift from them
       - path: LullLiveActivityShared
         excludes:
@@ -199,6 +206,7 @@ targets:
     sources:
       - path: LullWatchWidgets
       - path: LullWatchShared
+      - path: LullProtectedStorage
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: baby.lull.app.watchkitapp.widgets

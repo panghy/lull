@@ -17,7 +17,7 @@ nonisolated struct ComplicationSnapshot: Codable, Equatable, Sendable {
 }
 
 /// Reads and writes the snapshot in the Watch-local App Group `group.baby.lull.app.watch`, shared by the Watch app and its complication
-/// extension. The file is protected until first unlock and kept out of backups.
+/// extension. The file is protected until first unlock and kept out of backups (`ProtectedFile`, shared with the iPhone's widget snapshot).
 nonisolated struct ComplicationStore: Sendable {
     static let groupID = "group.baby.lull.app.watch"
     static let fileName = "complication.json"
@@ -49,27 +49,5 @@ nonisolated struct ComplicationStore: Sendable {
     func wipe() {
         guard let url = fileURL else { return }
         try? FileManager.default.removeItem(at: url)
-    }
-}
-
-/// Atomic writes with `completeUntilFirstUserAuthentication` protection and `isExcludedFromBackup`: how every Watch file is stored.
-nonisolated enum ProtectedFile {
-    @discardableResult
-    static func write(_ data: Data, to url: URL) -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var target = url
-            try target.setResourceValues(values)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    static func isExcludedFromBackup(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }
 }

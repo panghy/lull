@@ -56,6 +56,7 @@ struct LullApp: App {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
+            if p == .active || p == .background { env.widgets.schedule() }   // the widgets' snapshot, once the changes of the moment settle
         }
     }
 }
