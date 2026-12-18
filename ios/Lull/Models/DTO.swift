@@ -509,11 +509,14 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var safety: String?
     /// On a reply: the follow-up the server suggested with it (see `ChatTurn.suggestion`).
     var suggestion: String?
+    /// On a parent message: who sent it (lower-cased, as `EventDTO.memberId`); nil on an older server.
+    var memberId: String? = nil
 
     var isDoctorLine: Bool { safety == "doctor" }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil) {
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, memberId: String? = nil) {
+        self.memberId = memberId
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
         self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
@@ -528,6 +531,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
         safety = try c.decodeIfPresent(String.self, forKey: .safety)
         suggestion = try c.decodeIfPresent(String.self, forKey: .suggestion)
+        memberId = try c.decodeIfPresent(String.self, forKey: .memberId)?.lowercased()
     }
 }
 

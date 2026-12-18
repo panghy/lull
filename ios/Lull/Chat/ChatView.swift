@@ -206,6 +206,13 @@ struct ChatView: View {
         .frame(minHeight: 44).padding(.horizontal, inTab ? EdgeMargins.side(mode) : 20).padding(.top, inTab ? headerTop : 4)
     }
 
+    /// What VoiceOver reads for your own or another caregiver's message: "text. Sent by Sam" (no extra full stop after ! ? .).
+    static func spokenParent(_ text: String, sender: String?) -> String {
+        guard let sender else { return text }
+        let ends = text.last.map { ".!?".contains($0) } ?? false
+        return ends ? "\(text) Sent by \(sender)" : "\(text). Sent by \(sender)"
+    }
+
     /// A bubble with a small corner on the speaker's side, as in the mock.
     static func bubble(mine: Bool) -> UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: mine ? 20 : 6, bottomTrailingRadius: mine ? 6 : 20, topTrailingRadius: 20, style: .continuous)
@@ -217,7 +224,16 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+            let sender = LoggedBy.text(memberId: m.memberId, account: store.familyAccount())
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+                if let sender {
+                    Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
+                }
+            }
+            // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(Self.spokenParent(m.text, sender: sender))
                 .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
                 // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
                 .contentShape(.contextMenuPreview, Self.bubble(mine: true))

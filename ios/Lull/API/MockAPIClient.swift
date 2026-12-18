@@ -639,6 +639,16 @@ final class MockAPIClient: APIClient {
                 ChatMessageDTO(id: "sc9", kind: "model", text: "Yes. If nap 3 stays under 35 minutes, aim for bedtime closer to 6:45 instead of 7:10. If he skips it completely, start your bedtime routine around 6:20 so he catches up gently overnight.", createdAt: t.addingTimeInterval(-885)),
             ]
         }
+        // LULL_SEED_CHAT=caregivers (with LULL_FAMILY=sam): a thread with your own messages and another caregiver's (LUL-35).
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "caregivers" {
+            let t = clock(), other = members.first { $0.id != me.id }?.id
+            chat = [
+                ChatMessageDTO(id: "cg1", kind: "parent", text: "He fell asleep at 1:20 in the car.", createdAt: t.addingTimeInterval(-3000), memberId: me.id),
+                ChatMessageDTO(id: "cg2", kind: "model", text: "Got it. I will plan the wake around 2:55.", createdAt: t.addingTimeInterval(-2990)),
+                ChatMessageDTO(id: "cg3", kind: "parent", text: "He just finished a 120 ml bottle and seems happy.", createdAt: t.addingTimeInterval(-900), memberId: other),
+                ChatMessageDTO(id: "cg4", kind: "model", text: "Great. A full bottle now usually buys a steadier third nap.", createdAt: t.addingTimeInterval(-890)),
+            ]
+        }
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
             let t = clock()
             chat = [ChatMessageDTO(id: "s1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-7200)),
