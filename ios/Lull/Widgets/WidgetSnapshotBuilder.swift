@@ -25,7 +25,9 @@ enum WidgetSnapshotBuilder {
             }
         } else {
             b.startedAt = home.sinceKnown ? sec(home.since) : nil
-            if !home.isNight, let row = home.sleepRow, row.isSleep, !LiveActivityProjection.putDownSatisfied(row, rows: plan?.rows ?? [], sleeps: live.filter { $0.type == EventKind.sleep }, now: now) {
+            // an overdue put-down stays until it is over, as on Home, rather than jumping to the next nap
+            let next = OverdueSleep.find(home: home, plan: plan, now: now)?.row ?? home.sleepRow
+            if !home.isNight, let row = next, row.isSleep, !LiveActivityProjection.putDownSatisfied(row, rows: plan?.rows ?? [], sleeps: live.filter { $0.type == EventKind.sleep }, now: now) {
                 let ideal = LiveActivityProjection.idealDown(row)
                 let cue = min(row.gradient?.cueFrom ?? row.earliest, ideal)
                 b.isBedtime = row.kind == PlanKind.bedtime
@@ -79,7 +81,8 @@ enum WidgetSnapshotBuilder {
     @MainActor static func make(store: AppStore, isFree: Bool) -> WidgetSnapshot? {
         guard store.signedIn else { return nil }
         var infos = store.babies
-        if infos.isEmpty, let one = store.baby { infos = [one] }
+        // a family's first pull may not have the list yet: the baby on screen stands in, but never a baby that was removed (no current id)
+        if infos.isEmpty, let one = store.baby, let current = store.currentBabyID, one.id.lowercased() == current.lowercased() { infos = [one] }
         guard !infos.isEmpty else { return nil }
         let now = store.now
         let babies = infos.map { info -> WidgetBabySnapshot in

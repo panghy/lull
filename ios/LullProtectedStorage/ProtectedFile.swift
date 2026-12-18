@@ -23,11 +23,6 @@ nonisolated enum ProtectedFile {
         (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }
 
-    /// The file's protection class, or nil when it cannot be read (the Simulator and macOS do not keep one).
-    static func protection(of url: URL) -> FileProtectionType? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.protectionKey] as? FileProtectionType
-    }
-
     /// Deletes the file; true when nothing is left at `url`.
     @discardableResult
     static func remove(_ url: URL) -> Bool {

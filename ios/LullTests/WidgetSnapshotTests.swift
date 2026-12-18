@@ -8,6 +8,7 @@ import SwiftData
 @MainActor final class WidgetSnapshotTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     var dirs: [URL] = []
+    var containers: [ModelContainer] = []
     let theo = "9b1d2c3e-0000-4000-8000-0000000000b1"
     let mia = "9b1d2c3e-0000-4000-8000-0000000000b2"
 
@@ -90,6 +91,12 @@ import SwiftData
         var snap = snapshot([awake()]); snap.schemaVersion = 99
         XCTAssertTrue(s.save(snap))
         XCTAssertNil(s.load())
+    }
+
+    /// The file's protection class. Lives here, not in `ProtectedFile`: `attributesOfItem` is a required-reason (file timestamp) API that no
+    /// production target declares.
+    func protectionClass(of url: URL) -> FileProtectionType? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.protectionKey] as? FileProtectionType
     }
 
     /// Every .swift file under `root`.
@@ -179,7 +186,7 @@ import SwiftData
         XCTAssertEqual(url.lastPathComponent, "widget-snapshot.json")
         XCTAssertTrue(ProtectedFile.isExcludedFromBackup(url))
         // the Simulator keeps no protection class; a device must say completeUntilFirstUserAuthentication
-        if let p = ProtectedFile.protection(of: url) { XCTAssertEqual(p, .completeUntilFirstUserAuthentication) }
+        if let p = protectionClass(of: url) { XCTAssertEqual(p, .completeUntilFirstUserAuthentication) }
         XCTAssertEqual(s.load()?.babies.count, 1)
     }
 
@@ -504,7 +511,7 @@ import SwiftData
         XCTAssertEqual(tl.policy, .never, "once stale there is nothing left to reload")
     }
 
-    func testTimelineSkipsBoundariesAlreadyPassedAndReloadsInThirtyMinutesWhileLive() {
+    func testTimelineSkipsBoundariesAlreadyPassedAndEndsAtStale() {
         let b = awake()
         let tl = WidgetDisplay.timeline(baby: b, updatedAt: t(15, 30), now: t(15, 36), calendar: cal)
         XCTAssertEqual(tl.entries.first?.display.phaseLabel, "Nap now")
@@ -523,7 +530,7 @@ import SwiftData
         XCTAssertEqual(tl.policy, .never)
     }
 
-    func testALiveBabyWithNothingAheadReloadsInHalfAnHour() {
+    func testABabyWithNothingAheadRunsStraightToStaleAndNeverReloads() {
         var b = awake(); b.cueFromAt = nil; b.idealAt = nil; b.downByAt = nil
         let now = t(14, 0)
         let tl = WidgetDisplay.timeline(baby: b, updatedAt: now, now: now, calendar: cal)
@@ -544,6 +551,198 @@ import SwiftData
         XCTAssertEqual(ticked.map(\.display.phaseLabel).prefix(4), ["Next nap in", "Next nap in", "Nap soon", "Nap soon"])
         XCTAssertEqual(ticked.last?.display.kind, .stale)
         XCTAssertLessThanOrEqual(ticked.count, 60)
+    }
+
+    // MARK: Review fixes (PR #260)
+
+    func testProductionProtectedFileCallsNoRequiredReasonFileAPI() throws {
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: ios.appendingPathComponent("LullProtectedStorage/ProtectedFile.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains("attributesOfItem"), "NSPrivacyAccessedAPICategoryFileTimestamp is declared by no production target")
+        XCTAssertFalse(source.contains("protection(of"))
+    }
+
+    func testCountdownsNeverStartAfterTheMomentTheyAreDrawn() throws {
+        for minutes in [95.0, 240.0, 30.0] {
+            let now = t(10, 0)
+            var b = awake()
+            b.idealAt = sec(now.addingTimeInterval(minutes * 60)); b.cueFromAt = sec(now.addingTimeInterval((minutes - 15) * 60)); b.downByAt = nil
+            b.windowStartAt = sec(now.addingTimeInterval((minutes - 60) * 60)); b.windowEndAt = b.idealAt
+            let d = WidgetDisplay(baby: b, updatedAt: now, now: now, calendar: cal)
+            let ideal = now.addingTimeInterval(minutes * 60)
+            XCTAssertEqual(d.clock, .countDown(to: ideal))
+            let start = try XCTUnwrap(d.countdownStart)
+            XCTAssertLessThanOrEqual(start, now, "\(minutes) min away: a timer range that starts later sits at its full length")
+            XCTAssertLessThan(start, ideal)
+            let inline = d.inlineRange(end: ideal)
+            XCTAssertLessThanOrEqual(inline.lowerBound, now)
+            XCTAssertEqual(inline.upperBound, ideal)
+            if case .progress(let bar) = d.track { XCTAssertEqual(bar.upperBound, ideal, "the bar keeps its own window") }
+        }
+    }
+
+    func testTheClockRangeCoversEveryEntryOfATimeline() {
+        let now = t(10, 0)
+        var b = awake()
+        b.idealAt = sec(now.addingTimeInterval(4 * 3600)); b.cueFromAt = sec(now.addingTimeInterval(3 * 3600 + 45 * 60)); b.downByAt = nil
+        b.windowStartAt = sec(now.addingTimeInterval(3 * 3600)); b.windowEndAt = b.idealAt
+        for e in WidgetDisplay.timeline(baby: b, updatedAt: now, now: now, calendar: cal).entries {
+            if let start = e.display.countdownStart, e.display.countsDown { XCTAssertLessThanOrEqual(start, e.date) }
+        }
+    }
+
+    func testTheCircularTimerIsCentredInTheRing() throws {
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = try String(contentsOf: ios.appendingPathComponent("LullWidgetShared/LullWidgetViews.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(views.range(of: "struct LullLockCircularView"))
+        let end = try XCTUnwrap(views.range(of: "struct LullLockRectangularView"))
+        let circular = String(views[start.lowerBound..<end.lowerBound])
+        XCTAssertTrue(circular.contains(".multilineTextAlignment(.center)"))
+        XCTAssertTrue(circular.contains(".frame(maxWidth: .infinity, alignment: .center)"))
+        XCTAssertTrue(circular.contains(".padding(.horizontal, 4)"))
+        let rectangular = String(views[end.lowerBound...])
+        XCTAssertFalse(rectangular.contains(".multilineTextAlignment(.center)"), "the other faces stay leading-aligned")
+    }
+
+    func testInlineAndLockViewsShowHoursInsteadOfRawMinutes() throws {
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = try String(contentsOf: ios.appendingPathComponent("LullWidgetShared/LullWidgetViews.swift"), encoding: .utf8)
+        XCTAssertFalse(views.contains("showsHours: false"), "135:00 and 480:00 would read as minutes")
+        XCTAssertFalse(views.contains("countdownFrom: display.track.lowerBound"))
+    }
+
+    func testDeletingTheLastBabyWipesTheFileThroughTheRealStore() async throws {
+        let mock = MockAPIClient(clock: { self.t(14, 0) })
+        mock.calendar = cal
+        mock.baby = BabyDTO(id: theo, name: "Theo", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["bottle"])
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 0) }, calendar: cal)
+        store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.widget.\(UUID().uuidString)")!)
+        await store.refresh()
+        XCTAssertEqual(store.currentBabyID, theo)
+        let spy = Spy()
+        let p = WidgetSnapshotPublisher(store: self.store(), build: { WidgetSnapshotBuilder.make(store: store, isFree: false) }, reload: { spy.reloads.append($0) }, wait: { _ in })
+        store.onBabyRemoved = { p.babyRemoved() }
+        p.publishNow()
+        XCTAssertEqual(p.store.load()?.babies.map(\.id), [theo])
+        store.forgetBaby(theo, name: "Theo")
+        XCTAssertNil(WidgetSnapshotBuilder.make(store: store, isFree: false), "a removed baby is not resurrected from store.baby")
+        XCTAssertNil(p.store.load())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: p.store.fileURL!.path))
+        XCTAssertEqual(spy.reloads.last, .all)
+    }
+
+    func testBabyEditsAndAddsScheduleAWidgetUpdate() async throws {
+        let mock = MockAPIClient(clock: { self.t(14, 0) })
+        mock.calendar = cal
+        mock.baby = BabyDTO(id: theo, name: "Theo", birthDate: nil, dueDate: nil, feedingTypes: [])
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { self.t(14, 0) }, calendar: cal)
+        await store.refresh()
+        var calls = 0
+        store.onBabyEdited = { calls += 1 }
+        store.babyEdited(BabyDTO(id: theo, name: "Theodore", birthDate: nil, dueDate: nil, feedingTypes: []))
+        store.babyAdded(BabyDTO(id: mia, name: "Mia", birthDate: nil, dueDate: nil, feedingTypes: []))
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testAnAgedSnapshotWithTheSameContentIsRewrittenSoAStaleWidgetRecovers() {
+        var plain = awake(); plain.cueFromAt = nil; plain.idealAt = nil; plain.downByAt = nil; plain.windowStartAt = nil; plain.windowEndAt = nil   // stale 6 h after the write
+        let spy = Spy(); spy.current = snapshot([plain], updated: t(14, 0))
+        let p = publisher(spy)
+        p.publishNow()
+        XCTAssertEqual(spy.reloads, [.widgets])
+        spy.current = snapshot([plain], updated: t(14, 0).addingTimeInterval(7 * 3600))   // past the 6 h stale date, same content
+        p.publishNow()
+        XCTAssertEqual(spy.reloads, [.widgets, .widgets], "not skipped: the file's updatedAt moves, so the widget leaves \"Tap to refresh\"")
+        XCTAssertEqual(p.store.load()?.updatedAt, sec(t(14, 0).addingTimeInterval(7 * 3600)))
+        spy.current = snapshot([plain], updated: t(14, 0).addingTimeInterval(7 * 3600 + 120))
+        p.publishNow()
+        XCTAssertEqual(spy.reloads.count, 2, "fresh and unchanged: still skipped")
+    }
+
+    func testAnOldButNotStaleSnapshotIsAlsoRefreshedAfterAnHour() {
+        var far = awake(); far.idealAt = sec(t(22, 0)); far.downByAt = sec(t(22, 30)); far.cueFromAt = sec(t(21, 45))
+        let spy = Spy(); spy.current = snapshot([far], updated: t(14, 0))
+        let p = publisher(spy)
+        p.publishNow()
+        spy.current = snapshot([far], updated: t(15, 30))
+        p.publishNow()
+        XCTAssertEqual(spy.reloads.count, 2)
+    }
+
+    func testGoingToTheBackgroundFlushesAPendingWriteAtOnce() async {
+        let spy = Spy(); spy.current = snapshot([awake()])
+        let p = publisher(spy)
+        p.schedule()
+        p.publishNow()   // what LullApp does on .background
+        XCTAssertNotNil(p.store.load(), "written before publishNow returns")
+        XCTAssertEqual(spy.reloads, [.widgets])
+        await p.settle()
+        XCTAssertEqual(spy.builds, 1, "the cancelled debounce does not build again")
+        XCTAssertEqual(spy.reloads, [.widgets])
+        let app = try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Lull/App/LullApp.swift"), encoding: .utf8)
+        XCTAssertTrue(app?.contains("if p == .background { env.widgets.publishNow() }") == true)
+    }
+
+    func testTheKeyAllowListIsEnforcedOnWriteToo() throws {
+        let good = try XCTUnwrap(WidgetSnapshotStore.encode(snapshot([awake()])))
+        XCTAssertTrue(WidgetSnapshotStore.hasOnlyAllowedKeys(good))
+        var top = try XCTUnwrap(JSONSerialization.jsonObject(with: good) as? [String: Any])
+        top["authToken"] = "x"
+        XCTAssertFalse(WidgetSnapshotStore.hasOnlyAllowedKeys(try JSONSerialization.data(withJSONObject: top)))
+        var babies = try XCTUnwrap((JSONSerialization.jsonObject(with: good) as? [String: Any])?["babies"] as? [[String: Any]])
+        babies[0]["email"] = "a@b.c"
+        var top2 = try XCTUnwrap(JSONSerialization.jsonObject(with: good) as? [String: Any]); top2["babies"] = babies
+        XCTAssertFalse(WidgetSnapshotStore.hasOnlyAllowedKeys(try JSONSerialization.data(withJSONObject: top2)))
+        XCTAssertFalse(WidgetSnapshotStore.hasOnlyAllowedKeys(Data("[]".utf8)))
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LullWidgetShared/WidgetSnapshot.swift"), encoding: .utf8)
+        XCTAssertTrue(source.contains("hasOnlyAllowedKeys(data) else { return nil }"), "encode refuses a file with a key outside the allow-lists")
+    }
+
+    func testVoiceOverDropsTheNameAndTimesWhenPrivate() {
+        let d = display(awake(), at: t(15, 25))
+        XCTAssertEqual(d.spoken(includingName: true), "Theo. Nap soon. Ideal 3:35p")
+        XCTAssertEqual(d.spoken(includingName: false, includingTarget: false), "Nap soon")
+        let ios = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let views = (try? String(contentsOf: ios.appendingPathComponent("LullWidgetShared/LullWidgetViews.swift"), encoding: .utf8)) ?? ""
+        XCTAssertTrue(views.contains("@Environment(\\.redactionReasons)"))
+        XCTAssertFalse(views.contains("spoken(includingName: true)"), "no view speaks the name regardless of redaction")
+    }
+
+    func testAnOverdueNapStaysOverdueWhenTheSnapshotIsRebuilt() {
+        let row = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(15, 25), likely: t(15, 35), latest: t(15, 50),
+                          gradient: Gradient(cueFrom: t(15, 20), idealDown: t(15, 35), mustDownBy: t(16, 0)))
+        let plan = PlanDTO(rows: [row], dayStart: t(7), createdAt: t(13))
+        let info = BabyDTO(id: theo, name: "Theo", birthDate: nil, dueDate: nil, feedingTypes: [])
+        let woke = EventDTO(id: "w", type: EventKind.sleep, start: t(12, 0), end: t(13, 30), updatedAt: t(13, 30))
+        let now = t(16, 30)
+        let b = WidgetSnapshotBuilder.baby(info: info, colorIndex: 0, events: [woke], plan: plan, now: now, calendar: cal)
+        XCTAssertEqual(b.idealAt, sec(t(15, 35)), "the overdue row is kept, as on Home")
+        XCTAssertEqual(display(b, at: now, updated: now).phaseLabel, "Nap overdue")
+    }
+
+    func testBoundariesPastTheStaleDateAreDroppedSoThereIsOneStaleEntry() {
+        var b = awake(); b.cueFromAt = sec(t(23, 0)); b.idealAt = sec(t(23, 30)); b.downByAt = sec(t(23, 59))
+        let tl = WidgetDisplay.timeline(baby: b, updatedAt: t(14, 0), now: t(14, 0), calendar: cal)
+        XCTAssertEqual(tl.entries.count, 2, "now, then stale: the later boundaries would only draw Open Lull again")
+        XCTAssertEqual(tl.entries.filter { $0.display.kind == .stale }.count, 1)
+        XCTAssertEqual(tl.entries.last?.date, WidgetDisplay.staleDate(b, updatedAt: t(14, 0)))
+    }
+
+    func testTickedNeverExceedsItsLimit() {
+        var night = asleep(); night.isNight = true
+        let tl = WidgetDisplay.timeline(baby: night, updatedAt: t(14, 0), now: t(14, 30), calendar: cal)
+        let ticked = WidgetDisplay.ticked(tl.entries, baby: night, updatedAt: t(14, 0), every: 60, limit: 60, calendar: cal)
+        XCTAssertEqual(ticked.count, 60)
+        XCTAssertEqual(ticked.last?.display.kind, .stale, "the stale entry always stays")
+        XCTAssertEqual(ticked.first?.date, t(14, 30))
+        let small = WidgetDisplay.ticked(tl.entries, baby: night, updatedAt: t(14, 0), every: 60, limit: 1, calendar: cal)
+        XCTAssertEqual(small.count, tl.entries.count, "no room for ticks: the boundaries stay")
     }
 
     // MARK: 4. Multi-baby selection, and the privacy manifest

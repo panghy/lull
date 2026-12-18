@@ -1,6 +1,4 @@
-require "json"
 require "open3"
-require "tmpdir"
 
 # What the signed Home Screen / Lock Screen widget extension (LUL-10, PlugIns/LullWidgets.appex) must and must not carry. Pure checks, so a
 # unit test can run them without an IPA; the Fastfile reads the real files and entitlements and hands them here.

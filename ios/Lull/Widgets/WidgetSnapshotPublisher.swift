@@ -61,11 +61,22 @@ import WidgetKit
             if written != nil || store.load() != nil { wipe() }
             return
         }
-        if let written, written.sameContent(as: snapshot), store.load() != nil { return }
+        scheduled?.cancel()
+        if let written, isCurrent(written, for: snapshot), store.load() != nil { return }
         guard store.save(snapshot) else { return }
         written = snapshot
         reload(.widgets)
     }
+
+    /// The file already says what `snapshot` would, and is still fresh: no baby on it has reached its stale date as of `snapshot`'s time. An
+    /// aged file with the same content is rewritten, or a widget gone to "Open Lull" would stay there.
+    private func isCurrent(_ written: WidgetSnapshot, for snapshot: WidgetSnapshot) -> Bool {
+        guard written.sameContent(as: snapshot), abs(snapshot.updatedAt - written.updatedAt) < Self.refreshAfter else { return false }
+        return !written.babies.contains { WidgetDisplay.staleDate($0, updatedAt: written.updated) <= snapshot.updated }
+    }
+
+    /// An unchanged snapshot is still rewritten once its file is this old, so `updatedAt` never lags far behind.
+    static let refreshAfter: TimeInterval = 3600
 
     /// Sign-out, a 401, leaving the family, deleting the account: the file goes and every widget says "Open Lull" now.
     func signedOut() {

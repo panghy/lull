@@ -136,19 +136,26 @@ nonisolated struct WidgetSnapshotStore: Sendable {
     }
 
     static func decode(_ data: Data) -> WidgetSnapshot? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys).isSubset(of: WidgetSnapshot.allowedTopKeys),
-              let babies = object["babies"] as? [[String: Any]],
-              babies.allSatisfy({ Set($0.keys).isSubset(of: WidgetSnapshot.allowedBabyKeys) }),
+        guard hasOnlyAllowedKeys(data),
               let snapshot = try? JSONDecoder().decode(WidgetSnapshot.self, from: data),
               snapshot.schemaVersion == WidgetSnapshot.schemaVersion else { return nil }
         return snapshot
     }
 
+    /// True when the JSON's top level and every baby use only the allow-listed keys.
+    static func hasOnlyAllowedKeys(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(object.keys).isSubset(of: WidgetSnapshot.allowedTopKeys),
+              let babies = object["babies"] as? [[String: Any]] else { return false }
+        return babies.allSatisfy { Set($0.keys).isSubset(of: WidgetSnapshot.allowedBabyKeys) }
+    }
+
+    /// The file's bytes, or nil: a key outside the allow-lists is refused on the way out as it is on the way in.
     static func encode(_ snapshot: WidgetSnapshot) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try? encoder.encode(snapshot)
+        guard let data = try? encoder.encode(snapshot), hasOnlyAllowedKeys(data) else { return nil }
+        return data
     }
 
     @discardableResult

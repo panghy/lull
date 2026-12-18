@@ -188,6 +188,8 @@ final class AppStore {
     var babyNotice: String?
     /// Called when the baby on screen changes (a switch, a removal): alerts and buttons follow.
     var onBabyChanged: (() -> Void)?
+    /// A baby was edited or added (a new name or colour): the widgets' snapshot follows.
+    var onBabyEdited: (() -> Void)?
 
     /// The blobs that belong to one baby: kept under `key@babyId`. The others (the current baby, the list, onboarding
     /// and notification flags) belong to the phone and the account.
@@ -269,6 +271,7 @@ final class AppStore {
         if let i = babies.firstIndex(where: { $0.id == b.id }) { babies[i] = b } else { babies.append(b) }
         saveBlob("babies", babies)
         if b.id == currentBabyID { setBabyFromEdit(b) }
+        onBabyEdited?()
     }
 
     /// A baby added on this phone (`POST /babies`). It is not shown until the parent says so.
@@ -405,7 +408,9 @@ final class AppStore {
         guard id == currentBabyID else { return }
         guard let next = babies.first else {
             // nothing left to show: the next list decides
-            currentBabyID = nil; saveBlob("currentBaby", String?.none); return
+            currentBabyID = nil; saveBlob("currentBaby", String?.none)
+            baby = nil; events = []; plan = nil   // the removed baby must not linger anywhere a widget could read it
+            return
         }
         babyNotice = AddBabyText.removedElsewhere(name: name, next: next.name)
         currentBabyID = nil

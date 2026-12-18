@@ -56,7 +56,10 @@ struct LullApp: App {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
-            if p == .active || p == .background { env.widgets.schedule() }   // the widgets' snapshot, once the changes of the moment settle
+            // the widgets' snapshot: once the changes settle when coming forward; at once when going back, since iOS may suspend the app
+            // before a debounce ends (an unchanged, fresh snapshot is skipped, so this costs no reload)
+            if p == .active { env.widgets.schedule() }
+            if p == .background { env.widgets.publishNow() }
         }
     }
 }

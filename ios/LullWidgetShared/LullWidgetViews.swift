@@ -25,11 +25,12 @@ struct WidgetInk {
 
 extension WidgetDisplay {
     /// One sentence for VoiceOver: phase, then the running time's target.
-    func spoken(includingName: Bool) -> String {
+    /// `includingTarget` is false under privacy redaction: the clock time is as private as the name.
+    func spoken(includingName: Bool, includingTarget: Bool = true) -> String {
         var parts: [String] = []
         if includingName, let babyName { parts.append(babyName) }
         parts.append(phaseLabel)
-        if let targetLabel { parts.append(targetLabel) }
+        if includingTarget, let targetLabel { parts.append(targetLabel) }
         return parts.joined(separator: ". ")
     }
 }
@@ -67,9 +68,17 @@ struct LullWidgetHero: View {
     let display: WidgetDisplay
     var compactTimer = false
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         let ink = WidgetInk(mode)
+        let redacted = redaction.contains(.privacy)
+        Group { content(ink) }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(display.spoken(includingName: !redacted, includingTarget: !redacted))
+    }
+
+    @ViewBuilder private func content(_ ink: WidgetInk) -> some View {
         if display.kind == .empty || display.kind == .stale {
             VStack(alignment: .leading, spacing: 6) {
                 Image(systemName: display.symbol).font(.system(size: 20, weight: .semibold)).foregroundStyle(ink.accent(display)).widgetAccentable()
@@ -92,7 +101,7 @@ struct LullWidgetHero: View {
                 }
                 Spacer(minLength: 4)
                 Text(display.phaseLabel).font(LullActivityFont.ui(13, .medium)).foregroundStyle(ink.secondary).lineLimit(1)
-                LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                LullActivityClockText(clock: display.clock, countdownFrom: display.countdownStart)
                     .font(LullActivityFont.display(compactTimer ? 30 : 34, .semibold, relativeTo: .largeTitle))
                     .foregroundStyle(ink.clockColor(display))
                     .widgetAccentable()
@@ -110,8 +119,6 @@ struct LullHomeSmallView: View {
     let display: WidgetDisplay
     var body: some View {
         LullWidgetHero(display: display)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(display.spoken(includingName: true))
     }
 }
 
@@ -125,7 +132,7 @@ struct LullHomeMediumView: View {
         GeometryReader { g in
             let single = display.kind == .empty || display.kind == .stale
             let gap: CGFloat = 25   // the divider and the air around it
-            let left = single ? g.size.width : (g.size.width - gap) * 0.52
+            let left = single ? g.size.width : max(0, g.size.width - gap) * 0.52
             HStack(spacing: 0) {
                 LullWidgetHero(display: display, compactTimer: true)
                     .frame(width: left)
@@ -135,7 +142,7 @@ struct LullHomeMediumView: View {
                         infoCard(ink)
                         pills(ink, links: links)
                     }
-                    .frame(width: g.size.width - gap - left)
+                    .frame(width: max(0, g.size.width - gap - left))
                 }
             }
         }
@@ -204,10 +211,15 @@ struct LullLockCircularView: View {
                     if display.kind == .empty || display.kind == .stale {
                         Text("Open").font(LullActivityFont.ui(9, .semibold)).lineLimit(1)
                     } else {
-                        LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                        // a timer text fills the width it is offered and leans left: centre it in the ring
+                        LullActivityClockText(clock: display.clock, countdownFrom: display.countdownStart)
                             .font(LullActivityFont.display(10, .semibold, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.5)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
+                .padding(.horizontal, 4)
+                .multilineTextAlignment(.center)
             }
             .gaugeStyle(.accessoryCircularCapacity)
             .widgetAccentable()
@@ -219,6 +231,7 @@ struct LullLockCircularView: View {
 
 struct LullLockRectangularView: View {
     let display: WidgetDisplay
+    @Environment(\.redactionReasons) private var redaction
 
     var body: some View {
         if display.kind == .empty || display.kind == .stale {
@@ -238,7 +251,7 @@ struct LullLockRectangularView: View {
                     Text(display.babyName ?? "Baby").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    LullActivityClockText(clock: display.clock, countdownFrom: display.track.lowerBound)
+                    LullActivityClockText(clock: display.clock, countdownFrom: display.countdownStart)
                         .font(LullActivityFont.display(20, .semibold, relativeTo: .title3)).lineLimit(1).minimumScaleFactor(0.6)
                         .widgetAccentable()
                     Text(display.targetLabel ?? "").font(LullActivityFont.ui(11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
@@ -248,7 +261,7 @@ struct LullLockRectangularView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(display.spoken(includingName: true))
+            .accessibilityLabel(display.spoken(includingName: !redaction.contains(.privacy), includingTarget: !redaction.contains(.privacy)))
         }
     }
 }
@@ -262,7 +275,7 @@ struct LullLockInlineView: View {
         } else {
             Label {
                 if let end = display.clockDate, display.hasRunningClock {
-                    Text("\(display.phaseLabel) · ") + Text(timerInterval: display.inlineRange(end: end), countsDown: display.countsDown, showsHours: false)
+                    Text("\(display.phaseLabel) · ") + Text(timerInterval: display.inlineRange(end: end), countsDown: display.countsDown, showsHours: true)
                 } else {
                     Text(display.phaseLabel)
                 }

@@ -296,6 +296,7 @@ final class AppEnvironment {
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
+        store.onBabyEdited = { [weak self] in self?.widgets.schedule() }
         store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved() }
         store.onSyncOK = { [weak self] in
             self?.widgets.schedule()

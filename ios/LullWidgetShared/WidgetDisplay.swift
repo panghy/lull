@@ -93,6 +93,16 @@ nonisolated struct WidgetDisplay: Equatable {
     var nextFeedLine: String?
     var daySummary: String?
     var isAsleep: Bool { kind == .asleep }
+    /// The moment this was worked out for (the timeline entry's date).
+    var asOf = Date(timeIntervalSince1970: 0)
+
+    /// Where a countdown's range starts: never after `asOf`, so a native timer is never drawn before its range begins (it would sit still at
+    /// the range's full length). The bar's own window (`track`) can start later, when the next nap is hours away.
+    var countdownStart: Date? {
+        let barStart: Date? = if case .progress(let r) = track { r.lowerBound } else { nil }
+        guard case .countDown(let to) = clock else { return barStart }
+        return min(barStart ?? asOf, asOf, to)
+    }
 
     /// The time the running timer counts to (or from), and which way it runs.
     var clockDate: Date? {
@@ -111,9 +121,9 @@ nonisolated struct WidgetDisplay: Equatable {
         }
     }
 
-    /// The range an inline `Text(timerInterval:)` runs over: a count-up for up to a night, a countdown from an hour before.
+    /// The range an inline `Text(timerInterval:)` runs over: a count-up for up to a night, or a countdown from when it was drawn.
     func inlineRange(end: Date) -> ClosedRange<Date> {
-        countsDown ? end.addingTimeInterval(-LiveActivityWindow.putDownLead * 3)...end : end...end.addingTimeInterval(18 * 3600)
+        countsDown ? min(countdownStart ?? end, end)...end : end...end.addingTimeInterval(18 * 3600)
     }
 
     static let openLull = WidgetDisplay(kind: .empty, phaseLabel: "Open Lull", symbol: "moon.stars.fill", tint: .lavender, clock: .none, targetLabel: "Tap to start", track: .solid)
@@ -146,8 +156,11 @@ nonisolated struct WidgetDisplay: Equatable {
         if b.phaseKind == .awake, !b.isNight {
             times += [b.cueFrom, b.ideal, overdueDate(b)].compactMap { $0 }
         }
-        times.append(staleDate(b, updatedAt: updatedAt))
-        return Array(Set(times.filter { $0 > now })).sorted()
+        let stale = staleDate(b, updatedAt: updatedAt)
+        // a change after the stale date would draw the same "Open Lull" again
+        var ahead = Array(Set(times.filter { $0 > now && $0 < stale })).sorted()
+        if stale > now { ahead.append(stale) }
+        return ahead
     }
 
     // MARK: The words
@@ -162,7 +175,7 @@ nonisolated struct WidgetDisplay: Equatable {
 
     /// `snapshot`'s baby `b` at `now`.
     init(baby b: WidgetBabySnapshot, updatedAt: Date, now: Date, calendar: Calendar = .current) {
-        babyId = b.id; babyName = b.name; colorIndex = b.colorIndex
+        babyId = b.id; babyName = b.name; colorIndex = b.colorIndex; asOf = now
         feedLine = Self.feedLine(b); nextFeedLine = b.nextFeedLabel; daySummary = b.daySummary
         func state(_ phase: LullActivityPhase, cue: Bool = false) -> LullActivityAttributes.ContentState {
             LullActivityAttributes.ContentState(babyName: "", babyColorIndex: 0, showBabyName: false, phase: phase, isBedtime: b.isBedtime, inCueZone: cue)
@@ -229,20 +242,24 @@ nonisolated struct WidgetDisplay: Equatable {
     /// along. No reload and no network: WidgetKit shows each entry at its date. At most `limit` entries.
     static func ticked(_ entries: [Entry], baby b: WidgetBabySnapshot, updatedAt: Date, every step: TimeInterval, limit: Int = 60, calendar: Calendar = .current) -> [Entry] {
         var out: [Entry] = []
+        // the boundary entries always stay (the last is the stale one): the ticks share what is left of `limit`
+        var room = max(0, limit - entries.count)
         for (i, e) in entries.enumerated() {
             out.append(e)
             guard i + 1 < entries.count, e.display.kind != .stale else { continue }
             var d = e.date.addingTimeInterval(step)
-            while d < entries[i + 1].date, out.count < limit {
+            while d < entries[i + 1].date, room > 0 {
                 out.append(Entry(date: d, display: WidgetDisplay(baby: b, updatedAt: updatedAt, now: d, calendar: calendar)))
+                room -= 1
                 d = d.addingTimeInterval(step)
             }
         }
         return out
     }
 
-    /// `.never` once nothing will change by itself (stale, or no snapshot); else `.after` the next moment the widget needs a look.
-    enum ReloadPolicy: Equatable { case never, after(Date) }
+    /// A timeline always runs to the stale date and ends there: nothing needs a look by itself in between (no network, no polling), and the
+    /// app reloads it whenever it writes a changed snapshot.
+    enum ReloadPolicy: Equatable { case never }
 
     struct Entry: Equatable { var date: Date; var display: WidgetDisplay }
 
@@ -251,8 +268,7 @@ nonisolated struct WidgetDisplay: Equatable {
     static func timeline(baby b: WidgetBabySnapshot, updatedAt: Date, now: Date, calendar: Calendar = .current) -> (entries: [Entry], policy: ReloadPolicy) {
         let marks = [now] + boundaries(b, updatedAt: updatedAt, now: now)
         let entries = marks.map { Entry(date: $0, display: WidgetDisplay(baby: b, updatedAt: updatedAt, now: $0, calendar: calendar)) }
-        let reachesStale = entries.last?.display.kind == .stale
-        return (entries, reachesStale ? .never : .after(now.addingTimeInterval(30 * 60)))
+        return (entries, .never)
     }
 }
 

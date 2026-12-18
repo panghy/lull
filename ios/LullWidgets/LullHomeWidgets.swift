@@ -17,10 +17,7 @@ struct LullHomeProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: SelectBabyWidgetIntent, in context: Context) async -> Timeline<LullHomeEntry> {
         let made = Self.entries(for: configuration, now: .now, gaugeStep: context.family == .accessoryCircular ? 10 * 60 : nil)
-        switch made.policy {
-        case .never: return Timeline(entries: made.entries, policy: .never)
-        case .after(let d): return Timeline(entries: made.entries, policy: .after(d))
-        }
+        return Timeline(entries: made.entries, policy: .never)
     }
 
     /// Only the configured baby's id is used, and only to look it up in the live snapshot; with no snapshot the choice is ignored.
