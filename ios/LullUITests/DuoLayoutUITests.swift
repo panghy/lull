@@ -110,6 +110,14 @@ final class DuoLayoutUITests: XCTestCase {
         XCTAssertLessThanOrEqual(asleep.frame.maxX, w.maxX - 100 + 1, "left of the strip")
         XCTAssertLessThan(ring.frame.minX - w.minX, 60, "the ring starts near the left edge: no rail")
         XCTAssertGreaterThanOrEqual(ring.frame.width, 400, "a big ring (\(ring.frame.width))")
+        // LUL-30: one + in the bar (not one per tab), after switching through all five tabs
+        for title in ["Settings", "Log", "Stats", "Chat", "Home"] {
+            let tab = try XCTUnwrap(app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'shortcut.' OR identifier BEGINSWITH 'logButton')", title)).allElementsBoundByIndex
+                .first { $0.exists && !$0.frame.isEmpty }, "tab \(title) not found")
+            tab.tap(); sleep(1)
+            let plus = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logButton'")).allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+            XCTAssertEqual(plus.count, 1, "one + in the bar after \(title): \(plus.map { "\($0.identifier)@\($0.frame)" })")
+        }
     }
 
     /// PR review (LUL-2): the phone's bottom-right dock (a fallback for a phone landscape window with no vertical bar), forced here on the
