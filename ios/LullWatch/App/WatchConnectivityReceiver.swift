@@ -1,5 +1,16 @@
 import Foundation
 import WatchConnectivity
+import WatchKit
+
+/// The deliveries the session has handed over but the main actor has not finished (counted from the delegate's own queue, so a
+/// `.watchConnectivity` background task can wait for them before watchOS suspends the app).
+nonisolated final class DeliveryCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var inFlight: Int { lock.withLock { count } }
+    func begin() { lock.withLock { count += 1 } }
+    func end() { lock.withLock { count = max(0, count - 1) } }
+}
 
 /// The Watch's end of WatchConnectivity. The iPhone hands the token over once (`watchAuth`, never in `applicationContext`); the context
 /// carries only non-secret hints and the complication payload. `signOut` wipes the Watch.
@@ -10,6 +21,11 @@ import WatchConnectivity
 final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
     private weak var store: WatchStore?
     private var started = false
+    /// Deliveries still being written (see `drain`).
+    nonisolated let deliveries = DeliveryCounter()
+    /// The app is on screen: only then may a sign-in-less activation ask the iPhone for a token (a background or before-first-unlock wake
+    /// must not). Injected in tests.
+    var isForeground: () -> Bool = { WKApplication.shared().applicationState == .active }
 
     /// Wired at launch (a background wake included), not only when the UI appears. `activate: false` in tests.
     func attach(_ store: WatchStore, activate: Bool = true) {
@@ -61,27 +77,54 @@ final class WatchConnectivityReceiver: NSObject, WCSessionDelegate {
         store.receiveComplication(payload)
     }
 
+    /// Activation finished: the Keychain is read again first (a launch before first unlock), the context applied, and a token asked for
+    /// only when still signed out and the app is on screen. A background wake never sends `requestAuth`.
+    func activationCompleted(context: [String: Any]) {
+        store?.reloadAuthIfNeeded()
+        handleContext(context)
+        if store?.isSignedIn == false, isForeground() { store?.requestAuth() }
+    }
+
+    /// Waits (up to `timeout`) until the session is activated, has no content pending and every delivery it handed over is written: the
+    /// `.watchConnectivity` background task must not complete before. True when drained.
+    func drain(timeout: TimeInterval, isActivated: @escaping () -> Bool, hasContentPending: @escaping () -> Bool,
+               poll: TimeInterval = 0.05) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if isActivated(), !hasContentPending(), deliveries.inFlight == 0 { return true }
+            try? await Task.sleep(for: .seconds(poll))
+        }
+        return isActivated() && !hasContentPending() && deliveries.inFlight == 0
+    }
+
+    /// Hands one delivery to the main actor, counted until it is done.
+    nonisolated private func deliver(_ work: @escaping @MainActor () -> Void) {
+        deliveries.begin()
+        let counter = deliveries
+        Task { @MainActor in
+            work()
+            counter.end()
+        }
+    }
+
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         let context = UncheckedBox(session.receivedApplicationContext)
-        Task { @MainActor in
-            self.handleContext(context.value)
-            if self.store?.isSignedIn == false { self.store?.requestAuth() }
-        }
+        deliver { self.activationCompleted(context: context.value) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
         let boxed = UncheckedBox(applicationContext)
-        Task { @MainActor in self.handleContext(boxed.value) }
+        deliver { self.handleContext(boxed.value) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         let boxed = UncheckedBox(message)
-        Task { @MainActor in self.handle(boxed.value) }
+        deliver { self.handle(boxed.value) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         let boxed = UncheckedBox(userInfo)
-        Task { @MainActor in self.handle(boxed.value) }
+        deliver { self.handle(boxed.value) }
     }
 }
 

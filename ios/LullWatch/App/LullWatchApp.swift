@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchConnectivity
 import WatchKit
 import WidgetKit
 
@@ -45,6 +46,19 @@ final class WatchRuntime {
         WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: date, userInfo: WatchBackgroundRefresh.identifier as NSString) { _ in }
     }
 
+    /// How long a `.watchConnectivity` wake waits for the iPhone's transfers to be written before it lets watchOS suspend the app.
+    nonisolated static let connectivityDrainTimeout: TimeInterval = 20
+
+    /// `.backgroundTask(.watchConnectivity)`: the iPhone's complication transfer or context woke the app. The receiver is wired, then the
+    /// task waits (bounded) for activation, for no content pending and for every delivery to be written and its face reloaded.
+    func connectivityWake() async {
+        wire()
+        guard !Self.isDemo, WCSession.isSupported() else { return }
+        _ = await connectivity.drain(timeout: Self.connectivityDrainTimeout,
+                                     isActivated: { WCSession.default.activationState == .activated },
+                                     hasContentPending: { WCSession.default.hasContentPending })
+    }
+
     /// `.backgroundTask(.appRefresh)`: see `WatchBackgroundRefresh.run`.
     func backgroundRefresh() async {
         wire()
@@ -80,6 +94,9 @@ struct LullWatchApp: App {
         }
         .backgroundTask(.appRefresh(WatchBackgroundRefresh.identifier)) {
             await WatchRuntime.shared.backgroundRefresh()
+        }
+        .backgroundTask(.watchConnectivity) {
+            await WatchRuntime.shared.connectivityWake()
         }
     }
 }

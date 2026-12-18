@@ -163,6 +163,8 @@ final class PhoneWatchBridge {
     func publishComplication() {
         scheduledComplication?.cancel()
         guard isSignedIn() else { return }
+        // signed in again: a sign-out still waiting for activation is stale and must not wipe the new session's Watch
+        pendingSignOut = false
         guard transport.isActivated else { pendingComplication = true; return }
         guard transport.isPaired, transport.isWatchAppInstalled, let payload = complication() else { return }
         let isWipe = payload.babies.isEmpty
@@ -179,7 +181,10 @@ final class PhoneWatchBridge {
 
     /// The session finished activating: what was asked for before it goes now.
     private func activated() {
-        if pendingSignOut { pendingSignOut = false; sendSignOut() }
+        if pendingSignOut {
+            pendingSignOut = false
+            if !isSignedIn() { sendSignOut() }
+        }
         if pendingComplication { pendingComplication = false; publishComplication() }
     }
 

@@ -60,6 +60,8 @@ struct LullApp: App {
             // before a debounce ends (an unchanged, fresh snapshot is skipped, so this costs no reload)
             if p == .active { env.widgets.schedule() }
             if p == .background { env.widgets.publishNow() }
+            // the debounced Watch face too, at once (an unchanged one sends nothing, so this spends no transfer)
+            if p == .background { env.watchBridge.publishComplication() }
         }
     }
 }

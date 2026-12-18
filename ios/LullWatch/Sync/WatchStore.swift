@@ -214,13 +214,17 @@ final class WatchStore {
     }
 
     /// Non-secret hints (`applicationContext`): the active baby and the quick-log defaults.
+    ///
+    /// Saved only: the Watch face is never rebuilt here. The context rides with the iPhone's own complication payload, which is newer than
+    /// this Watch's cached events; rebuilding from the cache would overwrite that fresher face with a stale one.
     func applyHints(_ h: WatchHints) {
         if h.signedIn == false { wipeEverything(); return }
         if let id = h.activeBabyId, snapshot.activeBabyId == nil || snapshot.babies.contains(where: { $0.id == id }) { snapshot.activeBabyId = id }
         if let ml = h.lastMl, ml > 0 { snapshot.lastMl = ml }
         if let milk = h.lastMilk, !milk.isEmpty { snapshot.lastMilk = milk }
         if let place = h.lastLocation, !place.isEmpty { snapshot.lastLocation = place }
-        changed()
+        pendingCount = queue.count
+        persist()
     }
 
     /// Sign-out, or a 401: the token, the queue, the cache, the complication and the Watch face go, and the reconnect screen shows.
@@ -246,6 +250,8 @@ final class WatchStore {
         do {
             let list = try await api.babies()
             snapshot.babies = list.babies
+            // the family has no baby any more (the last one removed while the iPhone was away): the face goes too
+            if list.babies.isEmpty { wipeComplicationIfPresent() }
             if snapshot.activeBabyId == nil || !list.babies.contains(where: { $0.id == snapshot.activeBabyId }) { snapshot.activeBabyId = list.babies.first?.id }
             for baby in list.babies { try await pull(baby.id) }
             snapshot.updatedAt = clock()
@@ -392,7 +398,7 @@ final class WatchStore {
         guard isSignedIn, !snapshot.babies.isEmpty else { return }
         let now = clock()
         let babies = snapshot.babies.map { b in
-            ComplicationPayloadBuilder.Baby(id: b.id, name: b.name ?? "Baby", events: snapshot.events[b.id] ?? [], plan: snapshot.plans[b.id]?.plan,
+            ComplicationPayloadBuilder.Baby(id: b.id, name: Self.pickerName(b.name), events: snapshot.events[b.id] ?? [], plan: snapshot.plans[b.id]?.plan,
                                             dreamFeedOn: b.dreamFeed == .open)
         }
         let payload = ComplicationPayloadBuilder.payload(babies: babies, activeBabyId: activeBabyId, now: now, isFree: false)
@@ -402,6 +408,22 @@ final class WatchStore {
         lastPublished = payload
         reloadComplications()
         if payload.rosterDiffers(from: previous) { invalidateRecommendations() }
+    }
+
+    /// Removes the face file (and tells WidgetKit) when there is one: no baby left to show.
+    private func wipeComplicationIfPresent() {
+        guard lastPublished != nil || complication.loadPayload() != nil else { return }
+        complication.wipe()
+        lastPublished = nil
+        reloadComplications()
+        invalidateRecommendations()
+    }
+
+    /// The name the face editor's picker shows: "Baby" for none or a blank one, as the iPhone's `BabyLook.label` writes it, so the two
+    /// payloads never differ on a name alone.
+    nonisolated static func pickerName(_ raw: String?) -> String {
+        let n = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? "Baby" : n
     }
 
     enum ComplicationReceipt: Equatable { case droppedSignedOut, invalid, stale, wiped, saved, unchanged }

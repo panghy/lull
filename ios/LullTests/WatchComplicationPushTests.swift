@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import Lull
 
@@ -187,6 +188,7 @@ import XCTest
         XCTAssertEqual(decoded(transport.contexts.last?["complication"]), two())
 
         transport.isActivated = false
+        signedIn = false
         br.signedOut()
         XCTAssertNil(transport.messages.last)
         transport.completeActivation()
@@ -223,5 +225,89 @@ import XCTest
                 for banned in [token, "lull_dt_", "sk-or-", "birthDate", "2026-05-12", "events", "note"] { XCTAssertFalse(t.contains(banned), banned) }
             }
         }
+    }
+
+    // MARK: PR #268 review
+
+    /// A sign-out still waiting for activation must not wipe the Watch of a session that signed in again meanwhile.
+    func testAStaleBufferedSignOutIsDroppedOnceSignedInAgain() {
+        transport.isActivated = false
+        let br = bridge(); br.start()
+        signedIn = false
+        br.signedOut()
+        signedIn = true
+        br.publishComplication()   // the new session publishes before activation
+        transport.completeActivation()
+        XCTAssertFalse(transport.messages.contains { $0["type"] as? String == "signOut" })
+        XCTAssertFalse(transport.complicationTransfers.contains { $0["type"] as? String == "signOut" })
+        XCTAssertEqual(transport.complicationTransfers.last?["type"] as? String, "complication")
+        XCTAssertNotEqual(transport.contexts.last?["signedIn"] as? Bool, false)
+    }
+
+    func testABufferedSignOutIsSkippedWhenSignedInAgainEvenWithoutAPublish() {
+        transport.isActivated = false
+        let br = bridge(); br.start()
+        signedIn = false
+        br.signedOut()
+        signedIn = true
+        transport.completeActivation()
+        XCTAssertTrue(transport.messages.isEmpty)
+        XCTAssertTrue(transport.contexts.isEmpty)
+    }
+
+    func testGoingToTheBackgroundFlushesTheWatchFace() throws {
+        let path = #filePath.replacingOccurrences(of: "LullTests/WatchComplicationPushTests.swift", with: "Lull/App/LullApp.swift")
+        let src = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(src.contains("if p == .background { env.widgets.publishNow() }"))
+        XCTAssertTrue(src.contains("if p == .background { env.watchBridge.publishComplication() }"))
+    }
+
+    // MARK: WatchComplicationBuilder with a real AppStore
+
+    var containers: [ModelContainer] = []
+
+    func realStore(signedIn: Bool = true) async throws -> (AppStore, MockAPIClient) {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let fixed = cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 14))!
+        let mock = MockAPIClient(clock: { fixed })
+        mock.calendar = cal
+        mock.baby = BabyDTO(id: a, name: "  ", birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["bottle"])
+        let c = try LullSchema.container(inMemory: true)
+        containers.append(c)
+        let session = SessionStore(useKeychain: false); session.token = "t1"
+        let store = AppStore(api: mock, context: c.mainContext, session: session, clock: { fixed }, calendar: cal)
+        store.prefs = LogPrefs(defaults: UserDefaults(suiteName: "lull.watchcomp.\(UUID().uuidString)")!)
+        await store.refresh()
+        if !signedIn { session.token = nil }
+        return (store, mock)
+    }
+
+    func testBuilderWithARealStoreStripsThePlanWhenFreeAndNamesLikeTheApp() async throws {
+        let (store, _) = try await realStore()
+        XCTAssertEqual(store.currentBabyID, a)
+        let events = store.events(ofBaby: a)
+        let plan = try XCTUnwrap(store.plan(ofBaby: a), "the seeded day has a plan")
+        XCTAssertFalse(plan.rows.isEmpty)
+
+        let paid = try XCTUnwrap(WatchComplicationBuilder.make(store: store, isFree: false))
+        let free = try XCTUnwrap(WatchComplicationBuilder.make(store: store, isFree: true))
+        XCTAssertEqual(paid.babies.map(\.id), [a]); XCTAssertEqual(paid.activeBabyId, a)
+        XCTAssertEqual(paid.babies[0].name, "Baby", "a blank name is BabyLook.label's Baby, as the Watch writes it")
+        let expectPaid = WatchNowState.compute(events: events, plan: plan, now: store.now).complication(now: store.now)
+        let expectFree = WatchNowState.compute(events: events, plan: nil, now: store.now).complication(now: store.now)
+        XCTAssertEqual(paid.babies[0].snapshot, expectPaid)
+        XCTAssertEqual(free.babies[0].snapshot, expectFree, "Free: plan = nil")
+        XCTAssertTrue(ComplicationStore.encodePayload(free) != nil)
+    }
+
+    func testBuilderWithARealStoreIsNilSignedOutAndEmptyOnceTheLastBabyIsRemoved() async throws {
+        let (signedOutStore, _) = try await realStore(signedIn: false)
+        XCTAssertNil(WatchComplicationBuilder.make(store: signedOutStore, isFree: false))
+
+        let (store, _) = try await realStore()
+        store.forgetBaby(a, name: nil)
+        let empty = try XCTUnwrap(WatchComplicationBuilder.make(store: store, isFree: false))
+        XCTAssertEqual(empty.babies, [], "an explicit wipe, never a resurrected baby")
+        XCTAssertNil(empty.activeBabyId)
     }
 }
