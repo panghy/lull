@@ -157,11 +157,14 @@ nonisolated struct WidgetDisplay: Equatable {
         if b.phaseKind == .awake, !b.isNight {
             times += [b.cueFrom, b.ideal, overdueDate(b)].compactMap { $0 }
         }
-        if b.phaseKind != .feeding, let f = b.nextFeed {
+        if let f = b.nextFeed {
             let end = b.nextFeedWindowEnd ?? f.addingTimeInterval(overdueWindow)
-            times += [f.addingTimeInterval(-3600), f, f.addingTimeInterval(overdueAfter), end]
-            // the wake competes with the feed ("Wake in", "Wake now"): its marks matter only while a feed is predicted
-            if b.phaseKind == .asleep, let wake = b.wakeBy ?? b.ideal { times += [wake.addingTimeInterval(-3600), wake] }
+            // feeding: only the expiry matters (it clears an expired "Next ~" line)
+            times += b.phaseKind == .feeding ? [end] : [f.addingTimeInterval(-3600), f, f.addingTimeInterval(overdueAfter), end]
+        }
+        // every asleep baby: "Asleep" > "Wake in" > "Wake now" > "Asleep" (the overrun lasts `overdueWindow`)
+        if b.phaseKind == .asleep, let wake = b.wakeBy ?? b.ideal {
+            times += [wake.addingTimeInterval(-3600), wake, wake.addingTimeInterval(overdueWindow)]
         }
         let stale = staleDate(b, updatedAt: updatedAt)
         // a change after the stale date would draw the same "Open Lull" again
@@ -209,7 +212,7 @@ nonisolated struct WidgetDisplay: Equatable {
             kind = .asleep; phaseLabel = "Asleep"; symbol = "moon.zzz.fill"; tint = .lavender
             self.clock = b.started.map { .countUp(from: $0) } ?? .none
             let wake = b.wakeBy ?? b.ideal
-            if let wake, now >= wake {
+            if let wake, now >= wake, now < wake.addingTimeInterval(Self.overdueWindow) {
                 phaseLabel = b.wakeBy != nil ? "Wake now" : "Time to wake"; tint = .sand
                 self.clock = .countUp(from: wake); targetLabel = "Wake by \(clock(wake))"; track = .solid
                 return

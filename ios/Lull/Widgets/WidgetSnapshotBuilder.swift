@@ -21,7 +21,7 @@ enum WidgetSnapshotBuilder {
             b.startedAt = sec(sleep.start)
             if let g = RingCentre.wakeGradient(home: home, plan: plan) {
                 b.idealAt = LiveActivityProjection.idealWake(g).map(sec)
-                b.wakeByAt = (g.mustWakeBy ?? g.shouldWakeBy).map(sec)
+                b.wakeByAt = (g.shouldWakeBy ?? g.mustWakeBy).map(sec)
                 if let end = b.idealAt, end > sec(sleep.start) { b.windowStartAt = sec(sleep.start); b.windowEndAt = b.wakeByAt ?? end }
             }
         } else {

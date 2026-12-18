@@ -214,6 +214,51 @@ import SwiftUI
         XCTAssertTrue(marks.allSatisfy { $0 <= stale })
     }
 
+    func testNoFeedAsleepBabyStillFlipsOfflineAroundTheWake() {
+        var b = asleepDream(); b.nextFeedAt = nil; b.nextFeedWindowEndAt = nil; b.nextFeedIsDream = nil; b.nextFeedLabel = nil
+        let wake = t(6, 45, day: 12), updated = t(20)
+        let marks = WidgetDisplay.boundaries(b, updatedAt: updated, now: t(20, 5))
+        for m in [wake.addingTimeInterval(-3600), wake, wake.addingTimeInterval(7200)] { XCTAssertTrue(marks.contains(m), "\(m)") }
+        let tl = WidgetDisplay.timeline(baby: b, updatedAt: updated, now: t(20, 5), calendar: cal)
+        func word(_ d: Date) -> String { tl.entries.last(where: { $0.date <= d })!.display.phaseLabel }
+        XCTAssertEqual(word(t(22)), "Asleep")
+        XCTAssertEqual(word(t(5, 50, day: 12)), "Wake in")
+        XCTAssertEqual(word(t(6, 50, day: 12)), "Wake now")
+        XCTAssertEqual(word(t(8, 50, day: 12)), "Asleep")
+    }
+
+    func testAnOverdueWakeExpiresAfterTwoHoursAndLetsADueFeedShow() {
+        var b = asleepDream(feedAt: t(7, 30, day: 12)); b.nextFeedIsDream = nil; b.nextFeedWindowEndAt = sec(t(12, 0, day: 12))
+        XCTAssertEqual(disp(b, t(7, 40, day: 12), updated: t(20)).phaseLabel, "Wake now", "the wake still wins inside its 2 h")
+        let d = disp(b, t(9, 0, day: 12), updated: t(20))
+        XCTAssertEqual(d.phaseLabel, "Feed overdue"); XCTAssertEqual(d.targetLabel, "Was due 7:30a")
+    }
+
+    func testAFeedingBabysExpiredNextFeedLineClearsOffline() {
+        var b = asleepDream(); b.phase = "feeding"; b.startedAt = sec(t(22, 10)); b.nextFeedLabel = "Next ~10:30p"
+        let end = t(22, 50).addingTimeInterval(7200)
+        XCTAssertTrue(WidgetDisplay.boundaries(b, updatedAt: t(22, 10), now: t(22, 20)).contains(end))
+        XCTAssertEqual(disp(b, end.addingTimeInterval(-60), updated: t(22, 10)).nextFeedLine, "Next ~10:30p")
+        XCTAssertNil(disp(b, end.addingTimeInterval(60), updated: t(22, 10)).nextFeedLine)
+    }
+
+    func testBuilderBorrowsTheBedtimeRowsWakeAtNightAndNeverLeaksPutDownLatest() {
+        let bed = PlanRow(id: "b", kind: PlanKind.bedtime, earliest: t(19), likely: t(19, 30), latest: t(20, 15),
+                          gradient: Gradient(cueFrom: t(19), idealDown: t(19, 30), mustDownBy: t(20, 10), shouldWakeBy: t(6, 30, day: 12), mustWakeBy: t(6, 50, day: 12)))
+        let plan = PlanDTO(rows: [bed], dayStart: t(7), createdAt: t(13))
+        let open = EventDTO(id: "o", type: EventKind.sleep, start: t(19, 40), end: nil, updatedAt: t(19, 40))
+        let b = build(events: [open], plan: plan, now: t(21))
+        XCTAssertEqual(b.phaseKind, .asleep)
+        XCTAssertEqual(b.wakeByAt, sec(t(6, 30, day: 12)), "shouldWakeBy first, as Home's ring centre")
+        XCTAssertEqual(b.idealAt, sec(t(6, 30, day: 12)))
+        XCTAssertNotEqual(b.wakeByAt, sec(t(20, 15)), "never the put-down latest")
+        XCTAssertNotEqual(b.idealAt, sec(t(20, 15)))
+        // the same sleep with only a must-wake falls back to it
+        var g = Gradient(idealDown: t(19, 30), mustWakeBy: t(6, 50, day: 12)); g.shouldWakeBy = nil
+        var bed2 = bed; bed2.gradient = g
+        XCTAssertEqual(build(events: [open], plan: PlanDTO(rows: [bed2], dayStart: t(7), createdAt: t(13)), now: t(21)).wakeByAt, sec(t(6, 50, day: 12)))
+    }
+
     // MARK: 5. CISO redaction
 
     func testRedactedVoiceOverOmitsNameAndTargetOnCircularAndInline() {

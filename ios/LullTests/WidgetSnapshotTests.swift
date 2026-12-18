@@ -518,7 +518,7 @@ import SwiftData
         XCTAssertEqual(tl.entries.first?.display.phaseLabel, "Nap now")
         XCTAssertEqual(tl.entries.map(\.display.phaseLabel), ["Nap now", "Nap overdue", "Open Lull"])
         let asleepTl = WidgetDisplay.timeline(baby: asleep(), updatedAt: t(14, 0), now: t(14, 30), calendar: cal)
-        XCTAssertEqual(asleepTl.entries.count, 2)
+        XCTAssertEqual(asleepTl.entries.map(\.date), [t(14, 30), t(14, 45), t(15, 45), t(17, 45), t(20, 0)], "wake in, wake now, the 2 h overrun end, stale")
         XCTAssertEqual(asleepTl.entries.last?.display.kind, .stale)
         let fresh = WidgetDisplay.timeline(baby: asleep(), updatedAt: t(14, 0), now: t(14, 30), calendar: cal)
         XCTAssertEqual(fresh.policy, .never)
