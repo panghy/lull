@@ -10,6 +10,13 @@ extension ComplicationSnapshot {
         return min(1, max(0, date.timeIntervalSince(start) / end.timeIntervalSince(start)))
     }
 
+    /// True when anything the face draws differs (everything but `updatedAt`); nil counts as different.
+    func differsInContent(from other: ComplicationSnapshot?) -> Bool {
+        guard let other else { return true }
+        return phaseIcon != other.phaseIcon || targetDate != other.targetDate || phaseLabel != other.phaseLabel
+            || tint != other.tint || trackStart != other.trackStart || trackEnd != other.trackEnd
+    }
+
     /// One short uppercase word for the open mouth of the circular arc.
     var mouthLabel: String {
         switch tint {
@@ -31,9 +38,11 @@ nonisolated enum ComplicationTimeline {
     /// Entry dates from `now`: every ten minutes up to `trackEnd`, then `trackEnd` itself; at most 24. Just `now` when unbounded.
     static func entryDates(now: Date, snapshot: ComplicationSnapshot?) -> [Date] {
         guard let s = snapshot, let start = s.trackStart, let end = s.trackEnd, end > start, end > now else { return [now] }
+        // ten-minute steps, stretched evenly on a long track (a night's sleep) so the arc keeps moving to the end within the cap
+        let stride = max(step, end.timeIntervalSince(now) / Double(maxEntries - 1))
         var dates = [now]
-        var next = now.addingTimeInterval(step)
-        while next < end, dates.count < maxEntries - 1 { dates.append(next); next = next.addingTimeInterval(step) }
+        var next = now.addingTimeInterval(stride)
+        while next < end, dates.count < maxEntries - 1 { dates.append(next); next = next.addingTimeInterval(stride) }
         dates.append(end)
         return dates
     }

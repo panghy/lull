@@ -38,7 +38,7 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let label: String = switch mode {
         case .asleep: "Asleep"
         case .nursing: "Feeding"
-        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? "Nap soon" : "Awake")
+        case .awake: isOverdue ? "Overdue" : (isPutDownPhase ? (isBedtime ? "Bedtime soon" : "Nap soon") : "Awake")
         }
         let tint: ComplicationTint = switch mode {
         case .asleep: isOverdue ? .overdue : .asleep

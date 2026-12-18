@@ -331,7 +331,7 @@ final class WatchStore {
         guard isSignedIn, activeBabyId != nil else { return }
         let now = clock()
         let c = nowState(at: now).complication(now: now)
-        guard c.phaseIcon != lastPublished?.phaseIcon || c.targetDate != lastPublished?.targetDate || c.phaseLabel != lastPublished?.phaseLabel else { return }
+        guard c.differsInContent(from: lastPublished) else { return }
         lastPublished = c
         complication.save(c)
         reloadComplications()

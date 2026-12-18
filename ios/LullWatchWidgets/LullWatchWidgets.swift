@@ -10,7 +10,8 @@ struct LullComplicationEntry: TimelineEntry {
 
 struct LullComplicationProvider: TimelineProvider {
     func placeholder(in context: Context) -> LullComplicationEntry {
-        LullComplicationEntry(date: .now, snapshot: ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Date().addingTimeInterval(-1500), phaseLabel: "Asleep", updatedAt: .now))
+        LullComplicationEntry(date: .now, snapshot: ComplicationSnapshot(phaseIcon: "moon.zzz.fill", targetDate: Date().addingTimeInterval(-1500), phaseLabel: "Asleep", updatedAt: .now,
+                                                                                                  tint: .asleep, trackStart: Date().addingTimeInterval(-1500), trackEnd: Date().addingTimeInterval(1500)))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (LullComplicationEntry) -> Void) {
@@ -55,6 +56,10 @@ struct LullComplicationView: View {
     private var full: Bool { renderingMode == .fullColor }
     private var tint: ComplicationTint { snapshot?.tint ?? .awake }
     private var gradient: LinearGradient { LinearGradient(colors: tint.colors, startPoint: .leading, endPoint: .trailing) }
+    /// Follows the arc itself: start colour at the arc's start, end colour at its far end, whatever the rotation.
+    private var arcGradient: AngularGradient {
+        AngularGradient(colors: tint.colors, center: .center, startAngle: .degrees(0), endAngle: .degrees(ComplicationLayout.arcSweepDegrees))
+    }
     private var progress: Double? { snapshot?.progress(at: entry.date) }
     private var accent: Color { full ? tint.colors[0] : .white }
 
@@ -85,15 +90,22 @@ struct LullComplicationView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.horizontal, ComplicationLayout.timerHorizontalInset)
-                Text(snapshot?.mouthLabel ?? "LULL")
+                if showsMouth { Text(snapshot?.mouthLabel ?? "LULL")
                     .font(.system(size: ComplicationLayout.mouthFontSize, weight: .bold, design: .rounded))
                     .minimumScaleFactor(0.75).lineLimit(1)
                     .foregroundStyle(accent.opacity(reduced ? 0.7 : 1))
                     .widgetAccentable()
-                    .padding(.top, 1)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 1) }
             }
             .padding(.top, 1)
         }
+    }
+
+    /// The empty state already says "Lull" in the timer slot, so the mouth stays clear rather than repeating it.
+    private var showsMouth: Bool {
+        guard let snapshot else { return false }
+        return !(snapshot.targetDate == nil && snapshot.phaseLabel.caseInsensitiveCompare(snapshot.mouthLabel) == .orderedSame)
     }
 
     private var arc: some View {
@@ -109,12 +121,12 @@ struct LullComplicationView: View {
                 if let p = progress {
                     if p > 0 {
                         Circle().trim(from: 0, to: sweep * p)
-                            .stroke(full ? AnyShapeStyle(gradient) : AnyShapeStyle(Color.white), style: style)
+                            .stroke(full ? AnyShapeStyle(arcGradient) : AnyShapeStyle(Color.white), style: style)
                             .widgetAccentable()
                     }
                 } else {
                     Circle().trim(from: 0, to: sweep)
-                        .stroke(tint == .overdue ? (full ? AnyShapeStyle(gradient) : AnyShapeStyle(Color.white)) : AnyShapeStyle(accent.opacity(0.25)), style: style)
+                        .stroke(tint == .overdue ? (full ? AnyShapeStyle(arcGradient) : AnyShapeStyle(Color.white)) : AnyShapeStyle(accent.opacity(0.25)), style: style)
                         .widgetAccentable()
                 }
             }
@@ -147,6 +159,7 @@ struct LullComplicationView: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(ComplicationLayout.cornerTimerMinimumScale)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         if let p = progress {
@@ -156,7 +169,7 @@ struct LullComplicationView: View {
                     .widgetAccentable()
             }
         } else {
-            content.widgetLabel { Text(snapshot?.mouthLabel ?? "Lull").widgetAccentable() }
+            content.widgetLabel { Text(snapshot?.mouthLabel ?? "Open").widgetAccentable() }
         }
     }
 

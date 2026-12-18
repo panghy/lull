@@ -66,16 +66,50 @@ final class ComplicationTests: XCTestCase {
         }
     }
 
-    func testCircularTimerCenteringLayoutContract() {
+    func testTimelineStretchesEvenlyOnAnElevenHourNight() {
+        let d = ComplicationTimeline.entryDates(now: now, snapshot: snap(start: -600, end: 11 * 3600))
+        XCTAssertLessThanOrEqual(d.count, 24); XCTAssertEqual(d.last, now.addingTimeInterval(11 * 3600))
+        let gaps = zip(d, d.dropFirst()).map { $1.timeIntervalSince($0) }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(gaps.max()), 11 * 3600 / 23 + 1)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(gaps.min()), 600)
+    }
+
+    func testChangeGuardSeesTintAndTrackChanges() {
+        let base = snap()
+        var tinted = base; tinted.tint = .overdue
+        var tracked = base; tracked.trackEnd = base.trackEnd!.addingTimeInterval(60)
+        var later = base; later.updatedAt = now.addingTimeInterval(99)
+        XCTAssertTrue(tinted.differsInContent(from: base)); XCTAssertTrue(tracked.differsInContent(from: base))
+        XCTAssertFalse(later.differsInContent(from: base)); XCTAssertTrue(base.differsInContent(from: nil))
+        var noTrack = base; noTrack.trackStart = nil; noTrack.trackEnd = nil
+        XCTAssertTrue(base.differsInContent(from: noTrack))
+    }
+
+    @MainActor func testPublishReloadsOnceAndDedupesUnchangedContent() {
+        let store = Fixture.store(snapshot: { var s = Fixture.snapshot(); s.events[Fixture.baby1] = [Fixture.sleep(open: true)]; return s }())
+        var reloaded = 0
+        store.reloadComplications = { reloaded += 1 }
+        store.publishComplication(); store.publishComplication()
+        XCTAssertEqual(reloaded, 1)
+    }
+
+    func testBedtimeCueSaysBedtimeSoonAndMouthWordBed() {
+        let s = WatchNowState(mode: .awake, phaseLabel: "Bedtime soon", symbol: "moon.stars.fill", tint: .sun, clock: .countDown(to: now.addingTimeInterval(600)),
+                              track: .solid, subline: nil, isOverdue: false, openSleepId: nil, openFeedId: nil, isBedtime: true)
+        XCTAssertEqual(s.complication(now: now).phaseLabel, "Bedtime soon"); XCTAssertEqual(s.complication(now: now).mouthLabel, "BED")
+        var nap = s; nap.isBedtime = false; nap.phaseLabel = "Nap soon"
+        XCTAssertEqual(nap.complication(now: now).mouthLabel, "NAP")
+    }
+
+    func testCircularTimerCenteringLayoutContract() throws {
         XCTAssertGreaterThanOrEqual(ComplicationLayout.timerHorizontalInset, 6)
         XCTAssertEqual(ComplicationLayout.arcSweepDegrees, 230)
         XCTAssertLessThanOrEqual(ComplicationLayout.timerMinimumScale, 0.6)
-        let src = try? String(contentsOfFile: #filePath.replacingOccurrences(of: "LullWatchTests/ComplicationTests.swift", with: "LullWatchWidgets/LullWatchWidgets.swift"), encoding: .utf8)
-        if let src {
-            XCTAssertTrue(src.contains(".multilineTextAlignment(.center)"))
-            XCTAssertTrue(src.contains(".frame(maxWidth: .infinity, alignment: .center)"))
-            XCTAssertTrue(src.contains(".padding(.horizontal, ComplicationLayout.timerHorizontalInset)"))
-        }
+        let path = #filePath.replacingOccurrences(of: "LullWatchTests/ComplicationTests.swift", with: "LullWatchWidgets/LullWatchWidgets.swift")
+        let src = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(src.contains(".multilineTextAlignment(.center)"))
+        XCTAssertTrue(src.contains(".frame(maxWidth: .infinity, alignment: .center)"))
+        XCTAssertTrue(src.contains(".padding(.horizontal, ComplicationLayout.timerHorizontalInset)"))
     }
 
     func testWatchNowStatePopulatesTintAndTrack() {
