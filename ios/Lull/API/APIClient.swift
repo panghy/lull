@@ -193,6 +193,8 @@ protocol APIClient: AnyObject {
     func setKey(_ key: String) async throws -> SettingsDTO
     /// LUL-7: the Standard / Pro owner's opt-in to their own OpenRouter key (`PATCH /settings { preferByok }`).
     func setPreferByok(_ on: Bool) async throws -> SettingsDTO
+    /// LUL-34: the owner's volume unit (`PATCH /settings { volumeUnit }`); a caregiver gets `403 owner_required`.
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO
     /// Deletes the stored key and turns optional BYOK off in one step (`DELETE /settings/key`): back to Lull's included AI.
     func deleteKey() async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
@@ -299,7 +301,7 @@ final class HTTPAPIClient: APIClient {
 
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone,
-                                                           device: SignInDevice(appBuild: appBuild)))
+                                                           volumeUnit: VolumeUnit.localeDefault.rawValue, device: SignInDevice(appBuild: appBuild)))
     }
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         var q: [URLQueryItem] = []
@@ -471,6 +473,7 @@ final class HTTPAPIClient: APIClient {
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try await send("PUT", "settings/key", ["key": key]) }
     func setPreferByok(_ on: Bool) async throws -> SettingsDTO { try await send("PATCH", "settings", ["preferByok": on]) }
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO { try await send("PATCH", "settings", ["volumeUnit": unit.rawValue]) }
     func deleteKey() async throws -> SettingsDTO { try await send("DELETE", "settings/key") }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
     func onboardingQuestions() async throws -> QuestionDTO {
@@ -530,6 +533,8 @@ struct SignInBody: Encodable, Equatable {
     var nonce: String?
     var authorizationCode: String?
     var timeZone: String?
+    /// LUL-34: the unit a brand-new family starts with (US locale: "oz"). The server ignores it for an existing family.
+    var volumeUnit: String? = nil
     var device: SignInDevice?
 }
 

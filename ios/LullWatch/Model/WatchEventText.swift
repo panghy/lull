@@ -18,7 +18,7 @@ nonisolated enum WatchEventText {
     }
 
     /// "Bottle · 120 ml".
-    static func title(_ e: EventDTO, calendar: Calendar = .current) -> String {
+    static func title(_ e: EventDTO, calendar: Calendar = .current, unit: VolumeUnit = .ml) -> String {
         switch e.type {
         case EventKind.sleep:
             let hour = calendar.component(.hour, from: e.startAt)
@@ -26,7 +26,7 @@ nonisolated enum WatchEventText {
             guard let end = e.endAt else { return "\(name) · asleep" }
             return "\(name) · \(WatchFmt.duration(end.timeIntervalSince(e.startAt)))"
         case EventKind.bottle:
-            if let ml = e.payload["takenMl"]?.doubleValue ?? e.payload["offeredMl"]?.doubleValue { return "Bottle · \(Int(ml)) ml" }
+            if let ml = e.payload["takenMl"]?.doubleValue ?? e.payload["offeredMl"]?.doubleValue { return "Bottle · \(unit.format(ml))" }
             return "Bottle"
         case EventKind.breast:
             guard let end = e.endAt else { return "Breast · running" }

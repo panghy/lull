@@ -49,10 +49,11 @@ import SwiftData
 
     func testSerializedSnapshotHoldsExactlyTheAllowedKeys() throws {
         var full = awake(); full.wakeByAt = 1; full.isNight = false
-        let data = try XCTUnwrap(WidgetSnapshotStore.encode(snapshot([full])))
+        var snap = snapshot([full]); snap.volumeUnit = "oz"   // LUL-34
+        let data = try XCTUnwrap(WidgetSnapshotStore.encode(snap))
         let top = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(Set(top.keys), WidgetSnapshot.allowedTopKeys)
-        XCTAssertEqual(WidgetSnapshot.allowedTopKeys, ["schemaVersion", "updatedAt", "activeBabyId", "babies"])
+        XCTAssertEqual(WidgetSnapshot.allowedTopKeys, ["schemaVersion", "updatedAt", "activeBabyId", "babies", "volumeUnit"])
         let baby = try XCTUnwrap((top["babies"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(baby.keys), WidgetSnapshot.allowedBabyKeys, "a fully filled baby writes every allowed key and no other")
         XCTAssertEqual(WidgetSnapshot.allowedBabyKeys, [

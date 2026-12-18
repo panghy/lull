@@ -26,9 +26,9 @@ struct EventEditor: View {
 
     var body: some View {
         NavigationStack {
-            let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
+            let error = draft.validationError(now: store.now, events: store.events, editingID: eventID, unit: store.volumeUnit)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
-                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true })
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true }, unit: store.volumeUnit)
                 .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -139,7 +139,8 @@ struct LogListView: View {
                         Button { open(o) } label: {
                             HistoryRow(event: o, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
                                        title: HistoryRowText.ongoingTitle(o, calendar: store.calendar),
-                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar))
+                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar, unit: store.volumeUnit),
+                                       unit: store.volumeUnit)
                         }
                         .foregroundStyle(Theme.text).accessibilityIdentifier("logRow.ongoing").listRowBackground(Theme.card)
                     }
@@ -152,14 +153,14 @@ struct LogListView: View {
                         ForEach(dayEvents) { e in
                             Button { open(e) } label: {
                                 HistoryRow(event: e, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
-                                           loggedBy: store.loggedBy(e))
+                                           unit: store.volumeUnit, loggedBy: store.loggedBy(e))
                             }
                             .foregroundStyle(Theme.text)
                             .accessibilityIdentifier("logRow.\(e.type)")
                             .listRowBackground(Theme.card)
                         }
                 } header: {
-                    HistoryDayHeading(day: selection.day, events: dayEvents, allEvents: store.events, plan: store.plan, calendar: store.calendar).textCase(nil)
+                    HistoryDayHeading(day: selection.day, events: dayEvents, allEvents: store.events, plan: store.plan, calendar: store.calendar, unit: store.volumeUnit).textCase(nil)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }

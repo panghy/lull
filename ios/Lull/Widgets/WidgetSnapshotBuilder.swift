@@ -5,7 +5,7 @@ import Foundation
 /// feed and day lines are formatted here from event kinds, amounts and timestamps, and never from an event's note or the member who logged it.
 enum WidgetSnapshotBuilder {
     /// One baby's widget state at `now`. A family on the free plan gets no plan-derived dates or words (`isFree`).
-    static func baby(info: BabyDTO, colorIndex: Int, events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, isFree: Bool = false) -> WidgetBabySnapshot {
+    static func baby(info: BabyDTO, colorIndex: Int, events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, isFree: Bool = false, unit: VolumeUnit = .ml) -> WidgetBabySnapshot {
         let plan = isFree ? nil : plan
         let live = events.filter { !$0.deleted && $0.start <= now }
         let home = HomeModel.make(events: events, plan: plan, now: now, calendar: calendar)
@@ -41,7 +41,7 @@ enum WidgetSnapshotBuilder {
         }
 
         if let f = live.filter({ $0.type == EventKind.bottle || $0.type == EventKind.breast }).max(by: { ($0.end ?? $0.start) < ($1.end ?? $1.start) }) {
-            b.lastFeedLabel = feedLabel(f)
+            b.lastFeedLabel = feedLabel(f, unit: unit)
             b.lastFeedTime = WidgetClock.short(f.type == EventKind.breast ? (f.end ?? f.start) : f.start, calendar: calendar)
         }
         if let next = plan?.rows.filter({ $0.kind == PlanKind.feed && $0.likely > now }).min(by: { $0.likely < $1.likely }) {
@@ -51,11 +51,11 @@ enum WidgetSnapshotBuilder {
         return b
     }
 
-    /// "Bottle 120 ml", "Breast feed": the kind and the amount only.
-    static func feedLabel(_ e: EventDTO) -> String {
+    /// "Bottle 120 ml" (or "Bottle 4 oz"), "Breast feed": the kind and the amount only.
+    static func feedLabel(_ e: EventDTO, unit: VolumeUnit = .ml) -> String {
         guard e.type == EventKind.bottle else { return "Breast feed" }
         let ml = (e.payload["takenMl"]?.doubleValue ?? e.payload["offeredMl"]?.doubleValue).flatMap { $0 > 0 && $0.isFinite ? Int($0.rounded()) : nil }
-        return ml.map { "Bottle \($0) ml" } ?? "Bottle"
+        return ml.map { "Bottle \(unit.format($0))" } ?? "Bottle"
     }
 
     /// "2 naps today · 2h 15m": the day's naps (not the night's) and the time asleep in them. Nil before the first nap.
@@ -88,8 +88,8 @@ enum WidgetSnapshotBuilder {
         let babies = infos.map { info -> WidgetBabySnapshot in
             let id = info.id.lowercased()
             return baby(info: info, colorIndex: BabyLook.colourIndex(of: id, in: store.babies.isEmpty ? infos : store.babies),
-                        events: store.events(ofBaby: id), plan: store.plan(ofBaby: id), now: now, calendar: store.calendar, isFree: isFree)
+                        events: store.events(ofBaby: id), plan: store.plan(ofBaby: id), now: now, calendar: store.calendar, isFree: isFree, unit: store.volumeUnit)
         }
-        return WidgetSnapshot(updatedAt: sec(now), activeBabyId: store.currentBabyID?.lowercased() ?? babies.first?.id, babies: babies)
+        return WidgetSnapshot(updatedAt: sec(now), activeBabyId: store.currentBabyID?.lowercased() ?? babies.first?.id, babies: babies, volumeUnit: store.volumeUnit.rawValue)
     }
 }

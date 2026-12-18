@@ -143,6 +143,8 @@ struct HistoryDayHeading: View {
     let allEvents: [EventDTO]
     let plan: PlanDTO?
     let calendar: Calendar
+    /// LUL-34: the family's unit, for the day's bottle total.
+    var unit: VolumeUnit = .ml
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -156,7 +158,7 @@ struct HistoryDayHeading: View {
     }
     /// One line beside the title when it fits; otherwise under it, wrapping to at most two lines.
     @ViewBuilder private func counts(wraps: Bool) -> some View {
-        let text = Text(HistoryDay.counts(events, day: day, allEvents: allEvents, plan: plan, calendar: calendar)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+        let text = Text(HistoryDay.counts(events, day: day, allEvents: allEvents, plan: plan, calendar: calendar, unit: unit)).font(Theme.ui(13)).foregroundStyle(Theme.textDim)
         if wraps {
             text.lineLimit(Theme.stacksRows(dynamicTypeSize) ? nil : 2).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("dayCounts")
         } else {
@@ -282,6 +284,8 @@ struct HistoryRow: View {
     let palette: RingPalette
     var title: String?
     var detail: String?
+    /// LUL-34: the family's unit, for a bottle's amount.
+    var unit: VolumeUnit = .ml
     /// Who logged it when it was someone else ("Sam"), small on the right; nil for your own entries or when not known.
     var loggedBy: String? = nil
 
@@ -296,7 +300,7 @@ struct HistoryRow: View {
     private var textBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title ?? EventText.title(event, baby: baby)).font(Theme.ui(16, weight: .medium)).foregroundStyle(Theme.text)
-            let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar)
+            let d = detail ?? HistoryRowText.detail(event, baby: baby, calendar: calendar, unit: unit)
             if !d.isEmpty { Text(d).font(Theme.ui(13)).foregroundStyle(Theme.textDim).oneLine().minimumScaleFactor(0.85) }
             // the note, on one line
             if let n = EventText.note(event) {

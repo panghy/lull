@@ -30,6 +30,7 @@ enum WatchDemo {
         snap.babies = multi ? [arden, mia, ava] : [arden]
         snap.activeBabyId = arden.id
         snap.lastMl = 120; snap.lastMilk = "formula"
+        snap.volumeUnit = VolumeUnit.parse(ProcessInfo.processInfo.environment["LULL_VOLUME_UNIT"])   // LUL-34: oz for the screenshots
 
         let now = Date()
         func plan(sleepId: String? = nil, likely: TimeInterval, latest: TimeInterval, kind: String = PlanKind.nap) -> PlanUpdate {

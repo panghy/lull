@@ -55,7 +55,7 @@ final class PrepareReminders {
             let key = FeedPrediction.loggedKey(f)
             let at = f.likely.addingTimeInterval(-Double(lead) * 60)
             guard bottle, !f.isDreamFeed, !f.isDueNow, at > now, !skipped.contains(key) else { return nil }
-            let what = f.amountMl.map { "Prepare about \($0) ml" } ?? "Prepare a bottle"
+            let what = f.amountMl.map { "Prepare about \(f.unit.format($0))" } ?? "Prepare a bottle"
             return Point(key: key, date: at, title: several ? "\(b.alertName ?? "Baby"): \(what)" : what,
                          subtitle: "Lull · window \(RingText.spacedRange(f.earliest, f.latest, calendar: calendar))",
                          body: "\(whose) feed at \(RingText.time(f.likely, calendar: calendar))")

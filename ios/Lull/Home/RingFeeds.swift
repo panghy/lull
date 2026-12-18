@@ -78,16 +78,15 @@ enum RingEntryText {
     }
     static func diaperWords(_ k: DayRingModel.DiaperKind) -> String { k == .both ? "wet and dirty" : k.rawValue }
     private static func milkWords(_ m: String?) -> String? { m.map { $0.replacingOccurrences(of: "_", with: " ") } }
-    private static func mlText(_ ml: Double) -> String { "\(Int(ml.rounded()))" }
-
+    
     /// "Bottle, 60 millilitres, 2:12 PM", "Breast feed, left, 10:25 AM", "Diaper, wet and dirty, 2:16 PM".
-    static func label(_ e: DayRingModel.Entry, calendar: Calendar) -> String {
+    static func label(_ e: DayRingModel.Entry, calendar: Calendar, unit: VolumeUnit = .ml) -> String {
         if case .stir(_, let settled?) = e.kind {
             return "Stirred at \(RingText.time(e.at, calendar: calendar)), back asleep at \(RingText.time(settled, calendar: calendar))"
         }
         var parts = [title(e)]
         switch e.kind {
-        case .bottle(let ml, _): if let ml { parts.append("\(mlText(ml)) millilitres") }
+        case .bottle(let ml, _): if let ml { parts.append(unit.spoken(ml)) }
         case .breast(let sides, _): if !sides.isEmpty { parts.append(sides.joined(separator: " and ")) }
         case .diaper(let k): parts.append(diaperWords(k))
         case .stir: break
@@ -126,10 +125,10 @@ enum RingEntryText {
 
     struct Row: Equatable { var time: String; var title: String; var detail: String }
     /// "Bottle" "60 ml formula", "Breast feed" "left, 10 min", "Diaper" "wet and dirty"; nothing made up when it was not logged.
-    static func row(_ e: DayRingModel.Entry, calendar: Calendar) -> Row {
+    static func row(_ e: DayRingModel.Entry, calendar: Calendar, unit: VolumeUnit = .ml) -> Row {
         let detail: String
         switch e.kind {
-        case .bottle(let ml, let milk): detail = [ml.map { "\(mlText($0)) ml" }, milkWords(milk)].compactMap { $0 }.joined(separator: " ")
+        case .bottle(let ml, let milk): detail = [ml.map { unit.format($0) }, milkWords(milk)].compactMap { $0 }.joined(separator: " ")
         case .breast(let sides, let minutes): detail = [sides.isEmpty ? nil : sides.joined(separator: " and "), minutes.map { "\($0) min" }].compactMap { $0 }.joined(separator: ", ")
         case .diaper(let k): detail = diaperWords(k)
         case .stir(let details, let settled):
@@ -191,8 +190,8 @@ struct RingTarget: Identifiable, Equatable {
 
 extension DayRingModel {
     /// The tap targets for one size, in time order (VoiceOver reads them so, with the sleeps).
-    func targets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
-        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar) + predictedTargets(layout: l, calendar: calendar))
+    func targets(layout l: DayRingLayout, calendar: Calendar, unit: VolumeUnit = .ml) -> [RingTarget] {
+        (sleepTargets(layout: l, calendar: calendar) + entryTargets(layout: l, calendar: calendar, unit: unit) + predictedTargets(layout: l, calendar: calendar))
             .sorted { $0.degrees < $1.degrees }
     }
 
@@ -206,7 +205,7 @@ extension DayRingModel {
         }
     }
 
-    func entryTargets(layout l: DayRingLayout, calendar: Calendar) -> [RingTarget] {
+    func entryTargets(layout l: DayRingLayout, calendar: Calendar, unit: VolumeUnit = .ml) -> [RingTarget] {
         let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return markers(layout: l).enumerated().compactMap { i, m in
             let es = m.ids.compactMap { byID[$0] }
@@ -218,10 +217,10 @@ extension DayRingModel {
             }
             if first.kind.isStir {
                 return RingTarget(id: "entry-\(i)", action: .stir(id: first.id), center: c, degrees: m.degrees,
-                                  label: RingEntryText.label(first, calendar: calendar), hint: "Double-tap for details", identifier: "ring.stir")
+                                  label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap for details", identifier: "ring.stir")
             }
             return RingTarget(id: "entry-\(i)", action: .entry(id: first.id), center: c, degrees: m.degrees,
-                              label: RingEntryText.label(first, calendar: calendar), hint: "Double-tap to edit", identifier: "ring.entry")
+                              label: RingEntryText.label(first, calendar: calendar, unit: unit), hint: "Double-tap to edit", identifier: "ring.entry")
         }
     }
 
@@ -355,7 +354,7 @@ struct RingEntriesPopover: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(rows, id: \.0.id) { e, entry in
-                        let r = RingEntryText.row(entry, calendar: store.calendar)
+                        let r = RingEntryText.row(entry, calendar: store.calendar, unit: store.volumeUnit)
                         Button { onOpen(e) } label: {
                             // as in the mock: the time, the icon, the kind over the detail, a chevron
                             HStack(spacing: 12) {

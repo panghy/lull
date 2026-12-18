@@ -33,6 +33,8 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         /// "bottle" or "breast".
         var feedMethod: String?
         var feedAmountMl: Int?
+        /// LUL-34: the family's volume unit ("oz"); nil (or "ml") reads as millilitres, so a v1.0 payload still decodes. The amount stays whole ml.
+        var volumeUnit: String? = nil
         /// "left" or "right".
         var feedSide: String?
         var startedAt: Double?
@@ -52,18 +54,21 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
              openEventId: String? = nil, planRowId: String? = nil, isNight: Bool? = nil, isBedtime: Bool? = nil, isDreamFeed: Bool? = nil,
              feedMethod: String? = nil, feedAmountMl: Int? = nil, feedSide: String? = nil, startedAt: Double? = nil,
              windowStartAt: Double? = nil, windowEndAt: Double? = nil, targetKind: LullActivityTargetKind? = nil, targetTimeAt: Double? = nil,
-             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil) {
+             asleepSinceAt: Double? = nil, staleAt: Double? = nil, localFeedPausedSec: Int? = nil, localUndo: UndoBanner? = nil, inCueZone: Bool? = nil, volumeUnit: String? = nil) {
             self.schemaVersion = schemaVersion; self.babyName = babyName; self.babyColorIndex = babyColorIndex; self.showBabyName = showBabyName
             self.phase = phase.rawValue; self.openEventId = openEventId; self.planRowId = planRowId; self.isNight = isNight
             self.isBedtime = isBedtime; self.isDreamFeed = isDreamFeed; self.feedMethod = feedMethod; self.feedAmountMl = feedAmountMl
             self.feedSide = feedSide; self.startedAt = startedAt; self.windowStartAt = windowStartAt; self.windowEndAt = windowEndAt
             self.targetKind = targetKind?.rawValue; self.targetTimeAt = targetTimeAt; self.asleepSinceAt = asleepSinceAt; self.staleAt = staleAt
             self.localFeedPausedSec = localFeedPausedSec; self.localUndo = localUndo; self.inCueZone = inCueZone
+            self.volumeUnit = volumeUnit
         }
 
         var phaseKind: LullActivityPhase? { LullActivityPhase(rawValue: phase) }
         var target: LullActivityTargetKind? { targetKind.flatMap(LullActivityTargetKind.init(rawValue:)) }
         var night: Bool { isNight == true }
+        /// How the amount reads: an unknown or missing unit is millilitres.
+        var unit: VolumeUnit { VolumeUnit.parse(volumeUnit) ?? .ml }
 
         static func date(_ t: Double?) -> Date? { t.map { Date(timeIntervalSince1970: $0) } }
         var startedDate: Date? { Self.date(startedAt) }

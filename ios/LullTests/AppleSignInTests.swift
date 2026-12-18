@@ -85,7 +85,7 @@ import AuthenticationServices
         let api = client()
         _ = try await api.signIn(identityToken: "idtok", nonce: nil, authorizationCode: nil, timeZone: nil)
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: Stub.bodies[0]) as? [String: Any])
-        XCTAssertEqual(Set(body.keys), ["identityToken", "device"], "nil fields are left out; the device block stays")
+        XCTAssertEqual(Set(body.keys), ["identityToken", "device", "volumeUnit"], "nil fields are left out; the device block stays")
     }
 
     func testMockRecordsWhatSignInSent() async throws {

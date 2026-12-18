@@ -13,9 +13,14 @@ nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// The baby on screen in the app (lower-cased id): what a widget set to "Active Baby" follows.
     var activeBabyId: String?
     var babies: [WidgetBabySnapshot]
+    /// LUL-34: the family's volume unit ("ml" / "oz"). Absent in a file written before it, and read as ml; an unknown value reads as ml too.
+    var volumeUnit: String? = nil
+
+    /// How the widgets word a volume.
+    var unit: VolumeUnit { VolumeUnit.parse(volumeUnit) ?? .ml }
 
     /// The only keys the file may ever hold at the top (a test keeps it so, and a file with any other key is not read).
-    static let allowedTopKeys: Set<String> = ["schemaVersion", "updatedAt", "activeBabyId", "babies"]
+    static let allowedTopKeys: Set<String> = ["schemaVersion", "updatedAt", "activeBabyId", "babies", "volumeUnit"]
     static let allowedBabyKeys: Set<String> = WidgetBabySnapshot.allowedKeys
 
     var updated: Date { Date(timeIntervalSince1970: updatedAt) }

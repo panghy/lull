@@ -16,14 +16,14 @@ struct HistoryView: View {
                     HStack(spacing: 8) {
                         Image(systemName: WatchEventText.symbol(e)).font(.system(size: 13, weight: .semibold)).foregroundStyle(LullPalette.lavender).frame(width: 18)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(WatchEventText.title(e)).font(LullActivityFont.ui(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                            Text(WatchEventText.title(e, unit: store.snapshot.unit)).font(LullActivityFont.ui(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
                             Text(WatchEventText.time(e)).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim)
                         }
                     }
                     .privacySensitive()
                 }
                 .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-                .accessibilityLabel("\(WatchEventText.title(e)), \(WatchEventText.time(e))")
+                .accessibilityLabel("\(WatchEventText.title(e, unit: store.snapshot.unit)), \(WatchEventText.time(e))")
             }
         }
         .navigationTitle("Recent")
@@ -48,7 +48,7 @@ struct EventDetailSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: WatchEventText.symbol(event)).foregroundStyle(LullPalette.lavender)
-                    Text(WatchEventText.title(event)).font(LullActivityFont.display(18, .semibold, relativeTo: .headline)).lineLimit(2)
+                    Text(WatchEventText.title(event, unit: store.snapshot.unit)).font(LullActivityFont.display(18, .semibold, relativeTo: .headline)).lineLimit(2)
                 }
                 Text(WatchEventText.time(event)).font(LullActivityFont.ui(13, .medium)).foregroundStyle(LullPalette.dim)
                 Button(role: .destructive) { confirming = true } label: {

@@ -438,9 +438,9 @@ struct StatsSelectionLegend: Equatable {
     }
 
     /// A Week or Month milk bar: "Tue 10 Dec · 780 ml", the breast minutes alongside, and the non-zero milk types.
-    static func milkDay(_ d: StatsDay, date: String) -> Self {
-        guard let total = milkTotal(d) else { return .init(title: "\(date) · \(nothing)", keys: []) }
-        return .init(title: "\(date) · \(total)", keys: milkKeys(d))
+    static func milkDay(_ d: StatsDay, date: String, unit: VolumeUnit = .ml) -> Self {
+        guard let total = milkTotal(d, unit: unit) else { return .init(title: "\(date) · \(nothing)", keys: []) }
+        return .init(title: "\(date) · \(total)", keys: milkKeys(d, unit: unit))
     }
 
     /// The Day view's sleep meter: "Total 13 h 58" with Night, Naps, and Planned and Target when there are some.
@@ -452,9 +452,9 @@ struct StatsSelectionLegend: Equatable {
     }
 
     /// The Day view's milk bar: "Total 780 ml" with the non-zero milk types.
-    static func dayMilk(_ d: StatsDay) -> Self {
-        guard let total = milkTotal(d) else { return .init(title: nothing, keys: []) }
-        return .init(title: "Total \(total)", keys: milkKeys(d))
+    static func dayMilk(_ d: StatsDay, unit: VolumeUnit = .ml) -> Self {
+        guard let total = milkTotal(d, unit: unit) else { return .init(title: nothing, keys: []) }
+        return .init(title: "Total \(total)", keys: milkKeys(d, unit: unit))
     }
 
     /// The day's index from a Week or Month chart's x value, "index|letter" (see `StatsBaby.axisLabel`).
@@ -474,18 +474,16 @@ struct StatsSelectionLegend: Equatable {
             .enumerated().filter { always || [d.night, d.naps][$0.offset] > 0 }.map(\.element)
     }
 
-    private static func ml(_ v: Double) -> String { "\(Int(v.rounded())) ml" }
-
-    private static func milkKeys(_ d: StatsDay) -> [Key] {
+    private static func milkKeys(_ d: StatsDay, unit: VolumeUnit) -> [Key] {
         [(StatsPart.formula, "Formula", d.formulaMl), (.breastMilk, "Breast milk", d.breastMilkMl), (.unspecified, "Not specified", d.unspecifiedMl)]
-            .filter { $0.2 > 0 }.map { Key(part: $0.0, label: "\($0.1) \(ml($0.2))") }
+            .filter { $0.2 > 0 }.map { Key(part: $0.0, label: "\($0.1) \(unit.format($0.2))") }
     }
 
     /// "780 ml", "390 ml · 45 min breast", "45 min breast", "2 breastfeeds"; nil when nothing was logged.
-    private static func milkTotal(_ d: StatsDay) -> String? {
+    private static func milkTotal(_ d: StatsDay, unit: VolumeUnit) -> String? {
         let minutes = Int(d.breastMinutes.rounded())
         let breast = minutes > 0 ? "\(minutes) min breast" : nil
-        if d.milkMl > 0 { return [ml(d.milkMl), breast].compactMap { $0 }.joined(separator: " · ") }
+        if d.milkMl > 0 { return [unit.format(d.milkMl), breast].compactMap { $0 }.joined(separator: " · ") }
         if let breast { return breast }
         if d.breastFeeds > 0 { return d.breastFeeds == 1 ? "1 breastfeed" : "\(d.breastFeeds) breastfeeds" }
         return nil

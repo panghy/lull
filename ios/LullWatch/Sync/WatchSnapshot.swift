@@ -15,7 +15,12 @@ nonisolated struct WatchSnapshot: Codable, Equatable, Sendable {
     var lastMilk = "formula"
     var lastLocation = "crib"
     var timeZone: String?
+    /// LUL-34: the family's volume unit. Optional so a snapshot saved before it still decodes; nil reads as ml.
+    var volumeUnit: VolumeUnit?
     var updatedAt: Date?
+
+    /// How volumes read on the Watch.
+    var unit: VolumeUnit { volumeUnit ?? .ml }
 
     var activeBaby: BabyDTO? { babies.first { $0.id == activeBabyId } ?? babies.first }
     func liveEvents(for babyId: String) -> [EventDTO] { (events[babyId] ?? []).filter { !$0.deleted } }

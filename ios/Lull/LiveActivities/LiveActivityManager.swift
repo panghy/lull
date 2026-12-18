@@ -86,7 +86,7 @@ import UIKit
         let input = LiveActivityProjection.Input(
             babyName: BabyLook.name(info.name), colorIndex: BabyLook.colourIndex(of: id, in: babies.isEmpty ? [info] : babies),
             babyCount: max(1, babies.count), dreamFeedOn: info.dreamFeed == .open, plan: plan, events: events, now: now, isNight: home.isNight,
-            nightStartedAt: plan?.night?.startedAt, knowledge: store.isCurrentBaby(id) ? store.feedKnowledge : FeedKnowledge())
+            nightStartedAt: plan?.night?.startedAt, knowledge: store.isCurrentBaby(id) ? store.feedKnowledge : FeedKnowledge(), volumeUnit: store.volumeUnit)
         guard var s = LiveActivityProjection.project(input) else { return nil }
         if s.phaseKind == .feedBreast, let fid = s.openEventId, let e = events.first(where: { $0.id == fid }),
            let p = store.feedPauses(ofBaby: id)[fid] {

@@ -174,7 +174,7 @@ struct HomeView: View {
                 // the iPad: each entry in full, with an Edit button
                 let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
                 PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan,
-                                                          account: store.familyAccount()),
+                                                          account: store.familyAccount(), unit: store.volumeUnit),
                                      palette: store.home.isNight ? .night : .day,
                                      onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
                                      onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { presentRing(.edit(e)) } } },
@@ -312,7 +312,7 @@ struct HomeView: View {
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn)
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit)
         let palette: RingPalette = h.isNight ? .night : .day
         // the dome, with the context pill inside it (part of the centre)
         ZStack {
@@ -332,7 +332,7 @@ struct HomeView: View {
                 .dynamicTypeSize(...Theme.ringTypeLimit)
                 .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
-            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
+            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }

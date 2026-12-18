@@ -92,6 +92,8 @@ final class AppEnvironment {
                     mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b4", name: "Leo", birthDate: "2025-12-01", dueDate: nil, feedingTypes: ["formula"], pronoun: "he"))
                 }
             }
+            // LULL_VOLUME_UNIT=oz: the family reads ounces (LUL-34).
+            if let u = VolumeUnit.parse(env["LULL_VOLUME_UNIT"]) { mock.volumeUnit = u }
             // LULL_MAX_BABIES=n: the server sends its limit with the list
             if let n = env["LULL_MAX_BABIES"].flatMap(Int.init) { mock.serverMaxBabies = n }
             // LULL_FAMILY=sam: Sam is already a caregiver; =caregiver: this phone is a caregiver in Jordan's family; =sam-later: Sam joins
@@ -212,7 +214,7 @@ final class AppEnvironment {
                                        appBuild: DeviceRegistrar.bundleBuild(), isSignedIn: { watchSession.token != nil },
                                        hints: { [store] in
                                            PhoneWatchBridge.Hints(activeBabyId: store.currentBabyID, lastMl: store.prefs.lastMl, lastMilk: store.prefs.lastMilk,
-                                                                  lastLocation: store.prefs.lastLocation)
+                                                                  lastLocation: store.prefs.lastLocation, volumeUnit: store.volumeUnit)
                                        },
                                        // built from the cache only (a Free family's plan left out), never from a push's userInfo
                                        complication: { [store, billing] in WatchComplicationBuilder.make(store: store, isFree: billing.isFree) })
@@ -301,6 +303,7 @@ final class AppEnvironment {
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
+        store.onVolumeUnitChanged = { [weak self] in self?.volumeUnitChanged() }
         store.onBabyEdited = { [weak self] in self?.widgets.schedule(); self?.watchBridge.publishComplication() }
         // the last baby gone: an explicit empty payload wipes the Watch face
         store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved(); self?.watchBridge.publishComplication() }
@@ -334,11 +337,18 @@ final class AppEnvironment {
         }
     }
 
+    /// LUL-34: the family's volume unit changed (the owner here, or on another phone): every surface that words a volume follows now.
+    func volumeUnitChanged() {
+        widgets.publishNow()               // the Home / Lock Screen widgets' labels
+        liveActivities.scheduleReconcile() // the Lock Screen / Dynamic Island cards
+        watchBridge.publishHints()         // the Apple Watch
+    }
+
     /// Sign in with Apple's identity token to the server. `joining`: the account is for a family that is being joined, so no onboarding.
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, joining: Bool = false) async throws {
         let s = try await api.signIn(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: AppleSignIn.timeZoneName())
         // Before the token: the screen that shows next depends on whether this account is new.
-        store.afterSignIn(baby: s.baby, joining: joining)
+        store.afterSignIn(baby: s.baby, joining: joining, volumeUnit: s.family?.volumeUnit)
         session.token = s.token
         store.expiryNotice = nil
         Telemetry.shared.track(.signInCompleted(source: joining ? .joinInvite : .signIn, isNewFamily: s.created == true))

@@ -45,6 +45,8 @@ export interface LiveActivityContentState {
   inCueZone?: boolean;
   feedMethod?: "bottle" | "breast";
   feedAmountMl?: number;
+  /** LUL-34: "oz" for an ounce family; absent for millilitres (and for a v1.0 payload). The amount stays integer ml. */
+  volumeUnit?: "oz";
   feedSide?: "left" | "right";
   startedAt?: number;
   windowStartAt?: number;
