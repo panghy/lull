@@ -103,6 +103,29 @@ final class ComplicationTests: XCTestCase {
         }
     }
 
+    func testTimelineFarPastAndFutureTargetsStayBounded() {
+        for off: TimeInterval in [-365 * 86400, 365 * 86400] {
+            let d = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: off, end: nil))
+            assertWellFormed(d); XCTAssertLessThanOrEqual(d.count, 65)
+            XCTAssertGreaterThanOrEqual(d.count, 60)  // a minute tick each minute either way
+        }
+    }
+
+    func testReducedTimerSurvivesOneULPAtWholeMinuteBoundary() {
+        let ref = Date(timeIntervalSinceReferenceDate: 1073741823.1)
+        XCTAssertEqual(ComplicationFormatter.reducedTimer(target: ref, now: ref.addingTimeInterval(60)), "1:\u{2014}")
+        let small = Date(timeIntervalSinceReferenceDate: 90.71301334386506)
+        XCTAssertEqual(ComplicationFormatter.reducedTimer(target: small, now: small.addingTimeInterval(60)), "1:\u{2014}")
+        XCTAssertEqual(ComplicationFormatter.reducedTimer(target: now, now: at(59.999)), "0:\u{2014}")
+    }
+
+    func testTimelineTargetJustUnderAndExactlyOneMinuteAway() {
+        let a = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: 59.5, end: nil))
+        assertWellFormed(a); XCTAssertEqual(Array(a.prefix(4)), [now, at(0.5), at(59.5), at(119.5)])
+        let b = ComplicationTimeline.entryDates(now: now, snapshot: timed(target: 60, end: nil))
+        assertWellFormed(b); XCTAssertEqual(Array(b.prefix(4)), [now, at(1), at(60), at(120)])
+    }
+
     func testTimelineWithoutTargetIsJustNowWithBackstop() {
         for s in [snap(start: nil, end: nil), nil] {
             let none = s.map { var c = $0; c.targetDate = nil; return c }

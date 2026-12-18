@@ -34,7 +34,7 @@ extension ComplicationSnapshot {
 nonisolated enum ComplicationFormatter {
     /// Whole minutes floored for both count-up and count-down: `12:—` under an hour, `1:26` from an hour.
     static func reducedTimer(target: Date, now: Date) -> String {
-        let totalMinutes = Int(abs(now.timeIntervalSince(target)) / 60)
+        let totalMinutes = Int((abs(now.timeIntervalSince(target)) + 1e-6) / 60)  // 1e-6: a 1-ULP shortfall at a whole minute must not floor down
         if totalMinutes < 60 { return "\(totalMinutes):\u{2014}" }
         return "\(totalMinutes / 60):" + String(format: "%02d", totalMinutes % 60)
     }
@@ -54,13 +54,18 @@ nonisolated enum ComplicationTimeline {
         guard let target = snapshot?.targetDate else { return [now] }
         let limit = now.addingTimeInterval(horizon)
         var candidates: [Date] = [target]
+        // only the indices whose ticks can land in (now, limit], so a dormant or far-future target costs O(1), not O(distance)
         if now < target {
             // 1 s past each whole-minute mark of the remaining time, so 12:00 -> 11:59 ticks straight to 11:—
-            let count = Int(target.timeIntervalSince(now) / minute) + 2
-            for m in 1...count { candidates.append(target.addingTimeInterval(-Double(m) * minute + 1)) }
+            let first = max(1, Int(floor((target.timeIntervalSince(limit) + 1) / minute)) - 1)
+            let last = Int(floor((target.timeIntervalSince(now) + 1) / minute)) + 1
+            if first <= last { for m in first...last { candidates.append(target.addingTimeInterval(-Double(m) * minute + 1)) } }
         }
-        let ups = Int(max(0, limit.timeIntervalSince(target)) / minute) + 1
-        for k in 1...max(1, ups) { candidates.append(target.addingTimeInterval(Double(k) * minute)) }
+        if limit > target {
+            let first = max(1, Int(floor(now.timeIntervalSince(target) / minute)))
+            let last = Int(floor(limit.timeIntervalSince(target) / minute)) + 1
+            if first <= last { for k in first...last { candidates.append(target.addingTimeInterval(Double(k) * minute)) } }
+        }
         var dates = [now]
         for d in candidates.sorted() where d > now && d <= limit && d > dates[dates.count - 1] { dates.append(d) }
         if let end = snapshot?.trackEnd, end > limit {
