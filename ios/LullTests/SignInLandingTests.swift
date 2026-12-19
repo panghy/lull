@@ -116,9 +116,17 @@ import SwiftUI
         ("iPad Pro 13 landscape", iPad13Landscape),
     ]
     static let portraits: [(String, CGSize)] = sizes.filter { $0.1.height > $0.1.width }
+    /// iPad Split View and Stage Manager windows: widths between a phone and a full iPad.
+    static let splitAndStage: [(String, CGSize)] = [
+        ("iPad mini landscape half split", CGSize(width: 566, height: 744)),
+        ("iPad Pro 11 portrait two-thirds split", CGSize(width: 507, height: 1194)),
+        ("iPad Pro 13 landscape half split", CGSize(width: 678, height: 1024)),
+        ("Stage Manager short wide", CGSize(width: 900, height: 600)),
+        ("Stage Manager narrow", CGSize(width: 480, height: 700)),
+    ]
 
     func testTheRingStaysWithinItsBoundsAndLeavesRoomForTheButtons() {
-        for (name, size) in Self.sizes {
+        for (name, size) in Self.sizes + Self.splitAndStage {
             let side = SignInLayout.ringSide(size: size)
             XCTAssertGreaterThanOrEqual(side, SignInLayout.minRing, name)
             XCTAssertLessThanOrEqual(side, SignInLayout.maxRing, name)
@@ -167,18 +175,50 @@ import SwiftUI
         XCTAssertLessThan(mini, SignInLayout.ringSide(size: Self.iPad13Portrait))
     }
 
-    func testLandscapeRingsAreCappedByTheHeight() {
-        for size in [Self.duoLandscape, Self.iPad11Landscape, Self.iPad13Landscape] {
-            let side = SignInLayout.ringSide(size: size)
-            let byHeight = (size.height - SignInLayout.ctaReserve) * DayRingLayout.designWidth / DayRingLayout.designHeight
-            XCTAssertLessThanOrEqual(side, byHeight.rounded(.down), "\(size)")
-            XCTAssertLessThanOrEqual(side, SignInLayout.maxRing, "\(size)")
+    func testShortWindowsAreSizedByTheirHeight() {
+        // the Duo's landscape and a short Stage Manager window: the height, not the width, decides the ring
+        for size in [Self.duoLandscape, CGSize(width: 900, height: 600)] {
+            let byHeight = ((size.height - SignInLayout.ctaReserve) * DayRingLayout.designWidth / DayRingLayout.designHeight).rounded(.down)
+            XCTAssertEqual(SignInLayout.ringSide(size: size), byHeight, "\(size)")
+            XCTAssertLessThan(SignInLayout.ringSide(size: size), (size.width * SignInLayout.ringWidthShare).rounded(.down), "\(size)")
+            XCTAssertLessThan(SignInLayout.ringSide(size: size), SignInLayout.maxRing, "\(size)")
         }
-        // the Duo's short landscape height, not its width, decides the ring
+        // the iPads' landscape windows are tall enough for the largest ring
+        XCTAssertEqual(SignInLayout.ringSide(size: Self.iPad11Landscape), SignInLayout.maxRing)
+        XCTAssertEqual(SignInLayout.ringSide(size: Self.iPad13Landscape), SignInLayout.maxRing)
+    }
+
+    func testTheRingNeverShrinksAsTheWindowWidens() {
+        // LUL-56 review: a window dragged from a phone's width to an iPad's (Split View, Stage Manager) never sees the ring jump down
+        for height: CGFloat in [874, 1133, 1376] {
+            var last: CGFloat = 0
+            for w in stride(from: CGFloat(300), through: 1400, by: 1) {
+                let side = SignInLayout.ringSide(size: CGSize(width: w, height: height))
+                XCTAssertGreaterThanOrEqual(side, last, "width \(w), height \(height)")
+                last = side
+            }
+        }
+        XCTAssertEqual(SignInLayout.ringSide(size: CGSize(width: 461, height: 1000)), 340, "just past a phone's width: no drop to 271")
+        XCTAssertEqual(SignInLayout.ringSide(size: CGSize(width: 566, height: 1000)), 340)
+        XCTAssertEqual(SignInLayout.ringSide(size: CGSize(width: 600, height: 1000)), 354)
+    }
+
+    func testTallerButtonsTakeRoomFromTheRingInAShortWindow() {
+        // an expiry notice or accessibility text sizes make the buttons taller: the ring gives the room back, so nothing is pushed off
         let duo = Self.duoLandscape
-        let duoByHeight = ((duo.height - SignInLayout.ctaReserve) * DayRingLayout.designWidth / DayRingLayout.designHeight).rounded(.down)
-        XCTAssertEqual(SignInLayout.ringSide(size: duo), duoByHeight)
-        XCTAssertLessThan(SignInLayout.ringSide(size: duo), (duo.width * SignInLayout.ringWidthShare).rounded(.down))
+        let base = SignInLayout.ringSide(size: duo)
+        XCTAssertEqual(SignInLayout.ringSide(size: duo, ctaHeight: SignInLayout.ctaAllowance), base, "the usual buttons fit the reserve")
+        XCTAssertEqual(SignInLayout.ringSide(size: duo, ctaHeight: 0), base, "a not yet measured stack changes nothing")
+        let tall = SignInLayout.ringSide(size: duo, ctaHeight: 260)
+        XCTAssertLessThan(tall, base)
+        let reserve = SignInLayout.ctaReserve(ctaHeight: 260)
+        XCTAssertEqual(reserve, SignInLayout.ctaReserve + 260 - SignInLayout.ctaAllowance)
+        XCTAssertLessThanOrEqual(DayRingLayout(boxWidth: tall).boxSize.height + reserve, duo.height)
+        // a tall window keeps its ring: the width decides there
+        XCTAssertEqual(SignInLayout.ringSide(size: Self.iPadMini, ctaHeight: 260), SignInLayout.ringSide(size: Self.iPadMini))
+        // and the floor gives way too
+        XCTAssertLessThanOrEqual(SignInLayout.bottomFloor(size: Self.iPadMini, ringSide: 438, ctaHeight: 400),
+                                 SignInLayout.bottomFloor(size: Self.iPadMini, ringSide: 438))
     }
 
     func testTheGapUnderTheRingIsTightAndGrowsGently() {
@@ -196,18 +236,27 @@ import SwiftUI
 
     func testTheFloorUnderTheButtonsIsCalmOnPhonesAndGroundsTheButtonsOnAniPad() {
         for size in [Self.iPhoneSE, Self.iPhone17Pro, Self.duoPortrait, Self.duoLandscape] {
-            let floor = SignInLayout.bottomFloor(size: size, ringSide: SignInLayout.ringSide(size: size))
-            XCTAssertGreaterThanOrEqual(floor, 20, "\(size)"); XCTAssertLessThanOrEqual(floor, 24, "\(size)")
+            XCTAssertEqual(SignInLayout.bottomFloor(size: size, ringSide: SignInLayout.ringSide(size: size)), SignInLayout.minFloor, "\(size)")
         }
         let mini = SignInLayout.bottomFloor(size: Self.iPadMini, ringSide: SignInLayout.ringSide(size: Self.iPadMini))
         XCTAssertGreaterThanOrEqual(mini, 80); XCTAssertLessThanOrEqual(mini, 110)
         let big = SignInLayout.bottomFloor(size: Self.iPad13Portrait, ringSide: SignInLayout.ringSide(size: Self.iPad13Portrait))
         XCTAssertGreaterThanOrEqual(big, 120); XCTAssertLessThanOrEqual(big, 145)
+        XCTAssertGreaterThan(big, mini)
         XCTAssertEqual(SignInLayout.bottomFloor(size: .zero, ringSide: SignInLayout.minRing), 0, "no room: no floor")
-        for (name, size) in Self.sizes {
-            let floor = SignInLayout.bottomFloor(size: size, ringSide: SignInLayout.ringSide(size: size))
-            XCTAssertEqual(floor, floor.rounded(), "\(name): whole points, so the measured window height cannot wobble and re-lay out")
-        }
+    }
+
+    func testTheFloorIsAWholeNumberOfPointsEvenWhereItsShareIsFractional() {
+        // the iPad mini's floor is a share of its leftover height, a fraction of a point before rounding: the layout gets whole points
+        let size = Self.iPadMini, side = SignInLayout.ringSide(size: size)
+        let raw = SignInLayout.leftover(size: size, ringSide: side) * SignInLayout.floorShare
+        XCTAssertNotEqual(raw, raw.rounded(), "the case is a fractional one")
+        XCTAssertEqual(SignInLayout.bottomFloor(size: size, ringSide: side), raw.rounded(.down))
+    }
+
+    func testTheButtonBlockCountsTheMarginsTheSpacerAndTheSafeAreas() {
+        XCTAssertEqual(SignInLayout.ctaBlock, SignInLayout.typicalSafeVertical + 2 * SignInLayout.verticalPadding + SignInLayout.minSky
+                       + SignInLayout.ctaAllowance)
     }
 
     func testTheSkyAboveTheRingOutweighsTheFloorOnEveryPortraitDevice() {
@@ -242,6 +291,23 @@ import SwiftUI
         for side: CGFloat in [220, 340, 438, 520] {
             XCTAssertLessThan(SignInLayout.taglineWidth(ringSide: side), DayRingLayout(boxWidth: side).centerBlockWidth, "\(side)")
         }
+    }
+
+    func testTheTaglineBreaksEvenlyOnTheLargestRing() {
+        // "A calm plan for the rest / of the day." on the 13" ring, not "...the rest of / the day."
+        XCTAssertEqual(SignInLayout.taglineWidth(ringSide: 438), 0.48 * 438, accuracy: 0.01, "the iPad mini keeps its share")
+        XCTAssertLessThanOrEqual(SignInLayout.taglineWidth(ringSide: 520), 0.44 * 520)
+        var last: CGFloat = 0
+        for side in stride(from: SignInLayout.minRing, through: SignInLayout.maxRing, by: 1) {
+            let w = SignInLayout.taglineWidth(ringSide: side)
+            XCTAssertGreaterThanOrEqual(w, last, "\(side): no jump down"); last = w
+        }
+    }
+
+    func testTheTaglineScalesWithOneTextStyleAtEverySize() {
+        XCTAssertEqual(SignInLayout.taglineTextStyle, .subheadline)
+        XCTAssertEqual(Theme.textStyle(forSize: 20, relativeTo: SignInLayout.taglineTextStyle), .subheadline)
+        XCTAssertEqual(Theme.textStyle(forSize: 20), .title2, "the size alone would have picked a title")
     }
 
     func testTheTaglineFontGrowsGentlyWithTheRing() {

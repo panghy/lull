@@ -89,6 +89,10 @@ enum Theme {
         UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: f), .foregroundColor: UIColor.label]
     }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
+    /// A UI font that scales with Dynamic Type as `style` whatever its size (a line that grows with the screen keeps one curve).
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: UIFont.TextStyle) -> Font {
+        font("Inter", size, weight, style: style)
+    }
 
     /// The text style a design size belongs to: the size says the role (a caption, a body line, a title), and the style says how it scales.
     static func textStyle(forSize size: CGFloat) -> UIFont.TextStyle {
@@ -105,6 +109,9 @@ enum Theme {
         }
     }
 
+    /// The text style a font scales by: the one asked for, else the design size's own.
+    static func textStyle(forSize size: CGFloat, relativeTo style: UIFont.TextStyle?) -> UIFont.TextStyle { style ?? textStyle(forSize: size) }
+
     /// The point size a design size has at a text size (what the system would scale its style to).
     static func scaledSize(_ size: CGFloat, category: UIContentSizeCategory) -> CGFloat {
         UIFontMetrics(forTextStyle: textStyle(forSize: size)).scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
@@ -117,7 +124,7 @@ enum Theme {
     static func stacksRows(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
 
     /// Bundled variable fonts, picked by family and weight, scaling with the text size by the style of the design size.
-    private static func font(_ family: String, _ size: CGFloat, _ weight: Font.Weight) -> Font {
+    private static func font(_ family: String, _ size: CGFloat, _ weight: Font.Weight, style: UIFont.TextStyle? = nil) -> Font {
         let w: UIFont.Weight = switch weight {
         case .medium: .medium
         case .semibold: .semibold
@@ -129,7 +136,7 @@ enum Theme {
         let f = UIFont(descriptor: d, size: size)
         guard f.familyName == family else { return .system(size: size, weight: weight) }
         // A scaling font is a Font.custom relative to a style; the weight is the font's own variable axis, so it is set on the face.
-        return Font.custom(f.fontName, size: size, relativeTo: Font.TextStyle(textStyle(forSize: size))).weight(weight)
+        return Font.custom(f.fontName, size: size, relativeTo: Font.TextStyle(textStyle(forSize: size, relativeTo: style))).weight(weight)
     }
 }
 

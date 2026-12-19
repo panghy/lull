@@ -194,6 +194,10 @@ final class AppEnvironment {
             try await telemetryAPI.sendTelemetry(p)
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        // LULL_EXPIRY_NOTICE=1 (mock server only): the landing screen shows the long session-expired notice, to see it fit (LUL-56)
+        if isMock, env["LULL_EXPIRY_NOTICE"] == "1" {
+            store.expiryNotice = "You were signed out. 3 changes that had not been sent were lost."
+        }
         allowsSystemReview = RatingPromptCoordinator.allowsSystemReview(isMock: isMock, environment: ProcessInfo.processInfo.environment)
         let ratingDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.rating.\(UUID().uuidString)") ?? .standard) : .standard
         ratingPrompt = RatingPromptCoordinator(store: RatingPromptStore(defaults: ratingDefaults), clock: clock, calendar: .current,
