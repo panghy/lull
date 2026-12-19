@@ -187,6 +187,19 @@ struct DayRingModel: Equatable {
     }
 }
 
+extension DayRingModel {
+    /// The landing screen's ring (LUL-45): no baby, no events, no plan. A clean track with no elapsed sweep (`now == start`), nothing on
+    /// it, and no endpoint times: only the dawn and the moon at its ends. A fixed span, so it never changes between draws.
+    static func landing(isNight: Bool) -> DayRingModel {
+        let start = Date(timeIntervalSinceReferenceDate: 0), end = start.addingTimeInterval(12 * 3600)
+        return DayRingModel(start: start, end: end, now: start, isNight: isNight,
+                            startAnchor: Anchor(kind: isNight ? .sunset : .sun, time: start, isEstimate: false, text: ""),
+                            endAnchor: Anchor(kind: isNight ? .sun : .sunset, time: end, isEstimate: false, text: ""),
+                            sleeps: [], openSleepExpectedEnd: nil, plannedNaps: [], windows: [], feeds: [], runningFeed: nil, labels: [],
+                            planIsStale: false)
+    }
+}
+
 /// The day ring, drawn in one Canvas: the layers of the mock from the track up to the now marker. Badges and the now halo are cut out
 /// of the ring layer, so the backdrop and the stars show through them.
 struct DayRing: View {
@@ -255,6 +268,10 @@ struct DayRing: View {
                        with: .radialGradient(dissolve, center: c, startRadius: 13 * u, endRadius: rOuter))
         }
     }
+
+    /// An endpoint time is drawn only when it has text: the landing screen's empty ring (`DayRingModel.landing`) has none, so its ends
+    /// dissolve straight into the sunrise and the moon.
+    static func drawsAnchorText(_ a: DayRingModel.Anchor) -> Bool { !a.text.isEmpty }
 
     static func draw(_ ctx: inout GraphicsContext, model m: DayRingModel, palette p: RingPalette, layout l: DayRingLayout, increasedContrast: Bool = false,
                      highlight: [String]? = nil) {
@@ -415,7 +432,7 @@ struct DayRing: View {
         }
 
         // 11, 12: the endpoint times, under the water at each end (the dawn and moon graphics are HorizonWaveView's); "~" marks an estimate
-        for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] {
+        for (a, at) in [(m.startAnchor, startA), (m.endAnchor, endA)] where drawsAnchorText(a) {
             let c = l.point(at, radius: l.radius)
             let x = at == startA ? max(c.x, 38 * u) : min(c.x, l.boxSize.width - 38 * u)
             let color = increasedContrast ? p.text : (a.kind == .sun ? p.sunInk : p.lavender)

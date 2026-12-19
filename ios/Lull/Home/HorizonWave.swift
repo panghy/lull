@@ -165,6 +165,8 @@ struct HorizonQuoteView: View {
     let palette: RingPalette
     var planningMode: PlanningIndicator.Mode = .none
     var calendar: Calendar = .current
+    /// A line of its own instead of the rotating one (the landing screen's fixed day and night lines).
+    var fixedText: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -172,7 +174,7 @@ struct HorizonQuoteView: View {
         let l = DayRingLayout(boxWidth: boxWidth)
         ZStack {
             if HorizonQuote.isShown(boxWidth: boxWidth, dynamicTypeSize: dynamicTypeSize, planningMode: planningMode) {
-                Text(HorizonQuote.line(isNight: isNight, now: now, calendar: calendar))
+                Text(fixedText ?? HorizonQuote.line(isNight: isNight, now: now, calendar: calendar))
                     .font(Theme.ui(11.5 * l.u, weight: .regular))
                     .foregroundStyle(palette.dim.opacity(contrast == .increased ? 0.95 : 0.78))
                     .lineLimit(1).minimumScaleFactor(DayRingGeometry.sweep > 240 ? 0.80 : 0.85)
