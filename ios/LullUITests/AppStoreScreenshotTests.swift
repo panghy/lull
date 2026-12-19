@@ -120,6 +120,41 @@ final class AppStoreScreenshotTests: XCTestCase {
         add(attachment)
     }
 
+    /// The 1.0.2 demo family (`ScreenshotDemo`): Arden's day at the fixed 3:30 PM, frozen clock, Standard tier.
+    private var demoEnv: [String: String] {
+        [
+            "LULL_MOCK": "1",
+            "LULL_NOW": Self.fixedNow,
+            "LULL_LAST_NIGHT": "1",
+            "LULL_TIER": "standard",
+            "LULL_SCREENSHOT": "1",
+            "LULL_DEMO": "day",
+            "LULL_COMING_UP_RESET": "1",
+        ]
+    }
+
+    @MainActor
+    private func launchDemo(_ extra: [String: String] = [:]) -> XCUIApplication {
+        applyOrientation()
+        let app = XCUIApplication()
+        app.launchEnvironment = demoEnv.merging(extra) { _, new in new }
+        app.launch()
+        if envValue("LULL_ORIENTATION")?.lowercased() == "landscape" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            usleep(500_000)
+        }
+        return app
+    }
+
+    @MainActor
+    private func waitForHome(_ app: XCUIApplication) {
+        XCTAssertTrue(app.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["zoneBar"].firstMatch.waitForExistence(timeout: 8), "zoneBar must be visible on Home")
+    }
+
+    /// The approved 1.0.2 order. iPhone 6.3": Home, Short nap (after the re-plan), Timeline (free plan), Stats, History.
+    /// iPad 13" landscape: Home, Quick log, Ask Lull, Stats, History.
     @MainActor
     func testCaptureAppStoreScreenshots() throws {
         guard let listingDir = envValue("LULL_APPSTORE_SHOTS_DIR") else {
@@ -127,40 +162,53 @@ final class AppStoreScreenshotTests: XCTestCase {
         }
 
         let reviewDir = envValue("LULL_REVIEW_SHOTS_DIR")
-        let prefix = envValue("LULL_SHOT_PREFIX") ?? (UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let prefix = envValue("LULL_SHOT_PREFIX") ?? (isPad ? "iPad" : "iPhone")
         let includePlanPickerInListing = envValue("LULL_INCLUDE_PLAN_PICKER_IN_LISTING") == "1"
 
-        // 1. Home (Live day ring, sleep-zone bar, sleep/feed arc, predicted bottle, calm AI plan status)
-        let homeApp = launchMock()
-        XCTAssertTrue(homeApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
-        XCTAssertTrue(homeApp.staticTexts["stateTitle"].waitForExistence(timeout: 8))
-        XCTAssertTrue(homeApp.descendants(matching: .any)["zoneBar"].firstMatch.waitForExistence(timeout: 8), "zoneBar must be visible on Home")
+        // 1. Home: the day plan (next nap near 3:35, sleepy cues from 3:20, bedtime around 7:00)
+        let homeApp = launchDemo()
+        waitForHome(homeApp)
         try capture(to: listingDir, filename: "\(prefix)-01_Home.png", settleSeconds: 2)
 
-        // 2. Today Timeline (iPhone compact pager) or Quick Log popover (iPad rail layout, where Home has no pager)
-        let hasHomePager = homeApp.descendants(matching: .any)["pageDots"].firstMatch.exists
-        if hasHomePager {
-            homeApp.swipeLeft()
-            let timeline = homeApp.descendants(matching: .any)["todayTimeline"].firstMatch
-            XCTAssertTrue(waitForHittable(timeline, timeout: 8), "Today timeline did not become visible after swipeLeft")
-            try capture(to: listingDir, filename: "\(prefix)-02_Timeline.png", settleSeconds: 1)
-        } else {
+        if isPad {
+            // 2. Quick log
             tap(homeApp, "logButton")
             XCTAssertTrue(homeApp.descendants(matching: .any)["logMenu"].firstMatch.waitForExistence(timeout: 6))
             try capture(to: listingDir, filename: "\(prefix)-02_QuickLog.png", settleSeconds: 1)
+            homeApp.terminate()
+
+            // 3. Ask Lull: the authored exchange
+            let chatApp = launchDemo(["LULL_SHEET": "chat", "LULL_SEED_CHAT": "showcase"])
+            XCTAssertTrue(chatApp.descendants(matching: .any)["modelText"].firstMatch.waitForExistence(timeout: 12))
+            try capture(to: listingDir, filename: "\(prefix)-03_AskLull.png", settleSeconds: 1)
+            chatApp.terminate()
+        } else {
+            homeApp.terminate()
+
+            // 2. Short nap: Home after the authored re-plan, with the planner's line
+            let replanApp = launchDemo(["LULL_DEMO": "replan"])
+            waitForHome(replanApp)
+            let line = replanApp.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "morning nap was short")).firstMatch
+            XCTAssertTrue(line.waitForExistence(timeout: 8), "the re-plan line must show on Home")
+            try capture(to: listingDir, filename: "\(prefix)-02_ShortNap.png", settleSeconds: 2)
+            replanApp.terminate()
+
+            // 3. Today timeline on the free plan: logs and who logged them, no paid predictions
+            let timelineApp = launchDemo(["LULL_TIER": "free"])
+            XCTAssertTrue(timelineApp.descendants(matching: .any)["dayRing"].firstMatch.waitForExistence(timeout: 12))
+            XCTAssertTrue(timelineApp.descendants(matching: .any)["pageDots"].firstMatch.waitForExistence(timeout: 6), "iPhone Home has a pager")
+            timelineApp.swipeLeft()
+            let timeline = timelineApp.descendants(matching: .any)["todayTimeline"].firstMatch
+            XCTAssertTrue(waitForHittable(timeline, timeout: 8), "Today timeline did not become visible after swipeLeft")
+            try capture(to: listingDir, filename: "\(prefix)-03_Timeline.png", settleSeconds: 2)
+            timelineApp.terminate()
         }
-        homeApp.terminate()
 
-        // 3. Ask Lull Chat (rich multi-turn conversation + logged receipt + adaptive guidance)
-        let chatApp = launchMock(extra: ["LULL_SHEET": "chat", "LULL_SEED_CHAT": "showcase"])
-        XCTAssertTrue(chatApp.descendants(matching: .any)["modelText"].firstMatch.waitForExistence(timeout: 12))
-        try capture(to: listingDir, filename: "\(prefix)-03_Chat.png", settleSeconds: 1)
-        chatApp.terminate()
-
-        // 4. Stats (14-day sleep, feed, and diaper patterns — mirrors StatsUITests.openStats)
-        let statsApp = launchMock(extra: ["LULL_STATS_HISTORY": "14", "LULL_STATS_RESET": "1"])
+        // 4. Stats (14 days of sleep, feeds and diapers; Week, as on a fresh install)
+        let statsApp = launchDemo(["LULL_STATS_HISTORY": "14", "LULL_STATS_RESET": "1"])
         let statsTab = statsApp.buttons["tab.stats"]
-        if UIDevice.current.userInterfaceIdiom == .pad || statsTab.waitForExistence(timeout: 3) {
+        if isPad || statsTab.waitForExistence(timeout: 3) {
             XCTAssertTrue(statsTab.waitForExistence(timeout: 10), "tab.stats not found on rail layout")
             statsTab.tap()
         } else {
@@ -172,8 +220,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         try capture(to: listingDir, filename: "\(prefix)-04_Stats.png", settleSeconds: 2)
         statsApp.terminate()
 
-        // 5. Log History & Whole-Family Caregiver Sync (on split layouts, select an entry so the right detail pane is populated)
-        let historyApp = launchMock(extra: ["LULL_SHEET": "list"])
+        // 5. History: every day kept, and who logged what (on split layouts the bottle Sam logged fills the detail pane)
+        let historyApp = launchDemo(["LULL_SHEET": "list"])
         let bottleRow = historyApp.descendants(matching: .any)["logRow.feed_bottle"].firstMatch
         let sleepRow = historyApp.descendants(matching: .any)["logRow.sleep"].firstMatch
         XCTAssertTrue(bottleRow.waitForExistence(timeout: 10) || sleepRow.waitForExistence(timeout: 4))
@@ -185,7 +233,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             let exp = XCTNSPredicateExpectation(predicate: notEmpty, object: detailEmpty)
             XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 6), .completed, "Split Log detail pane must populate after selecting a row")
         }
-        try capture(to: listingDir, filename: "\(prefix)-05_History.png", settleSeconds: 1)
+        try capture(to: listingDir, filename: "\(prefix)-05_History.png", settleSeconds: 2)
         historyApp.terminate()
 
         // 6. App Review screenshots (Plan Picker & Settings Subscription — clean managed Standard posture)

@@ -101,11 +101,14 @@ enum AmbientMotion: Equatable {
     case still
 
     static let fps: Double = 15
+    /// Read once: the body asks for the motion on every frame.
+    private static let screenshotMode = ProcessInfo.processInfo.environment["LULL_SCREENSHOT"] == "1"
     static let lowPowerFps: Double = 5
 
-    /// Reduce Motion: still frames. Low Power Mode: 5 fps. Else 15 fps.
-    static func of(reduceMotion: Bool, lowPower: Bool) -> AmbientMotion {
-        if reduceMotion { return .still }
+    /// Reduce Motion: still frames. Low Power Mode: 5 fps. Else 15 fps. App Store screenshots (`LULL_SCREENSHOT=1`): still frames, so
+    /// every run draws the same sky.
+    static func of(reduceMotion: Bool, lowPower: Bool, environment: [String: String]? = nil) -> AmbientMotion {
+        if reduceMotion || (environment.map { $0["LULL_SCREENSHOT"] == "1" } ?? screenshotMode) { return .still }
         return .live(fps: lowPower ? lowPowerFps : fps)
     }
 }

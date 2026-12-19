@@ -58,8 +58,13 @@ final class AppEnvironment {
         if let fixed = env["LULL_NOW"] {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
             if let base = f.date(from: fixed) {
-                let up = ProcessInfo.processInfo.systemUptime
-                clock = { base.addingTimeInterval(ProcessInfo.processInfo.systemUptime - up) }
+                // LULL_SCREENSHOT=1: the clock stands still, so every screenshot run draws the same minute and the same ring
+                if env["LULL_SCREENSHOT"] == "1" {
+                    clock = { base }
+                } else {
+                    let up = ProcessInfo.processInfo.systemUptime
+                    clock = { base.addingTimeInterval(ProcessInfo.processInfo.systemUptime - up) }
+                }
             }
         }
         if isMock {
@@ -154,6 +159,8 @@ final class AppEnvironment {
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
             if env["LULL_PARTNER"] == "1" { mock.addPartner() }
+            // LULL_DEMO=day|replan: the App Store screenshot demo family (ScreenshotDemo); =replan also shows the authored re-plan line
+            if let demo = env["LULL_DEMO"], demo == "day" || demo == "replan" { mock.useScreenshotDemo(replan: demo == "replan") }
             // LULL_TIER=free|byok|standard|pro|grace|transition|comped: configure mock entitlement state.
             switch env["LULL_TIER"] {
             case "free": mock.billingStatusValue = .free
