@@ -43,15 +43,16 @@ nonisolated enum WatchBabySummary {
 
     static func text(_ s: WatchNowState, now: Date) -> String {
         switch (s.mode, s.clock) {
+        // countdowns round up (`WatchFmt.countdown`), elapsed times down (`WatchFmt.duration`), as on the phone (LUL-52)
         // a feed ("Feed in 35m", "Dream feed in 20m", "Feed overdue 20m") is not a sleep
-        case (.awake, .countDown(let to)) where s.isFeedPhase: return "\(s.phaseLabel) \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.awake, .countDown(let to)) where s.isFeedPhase: return "\(s.phaseLabel) \(WatchFmt.countdown(to.timeIntervalSince(now)))"
         case (.awake, .countUp(let from)) where s.isFeedPhase && s.isOverdue: return "\(s.phaseLabel) \(WatchFmt.duration(now.timeIntervalSince(from)))"
         // asleep: a countdown to the wake or the dream feed, an overdue count-up from it, else how long the baby has slept
-        case (.asleep, .countDown(let to)): return "\(s.phaseLabel) \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.asleep, .countDown(let to)): return "\(s.phaseLabel) \(WatchFmt.countdown(to.timeIntervalSince(now)))"
         case (.asleep, .countUp(let from)) where s.isOverdue: return "\(s.phaseLabel) \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.asleep, .countUp(let from)): return "Asleep \(WatchFmt.duration(now.timeIntervalSince(from)))"
         case (.nursing, .countUp(let from)): return "Feeding \(WatchFmt.duration(now.timeIntervalSince(from)))"
-        case (.awake, .countDown(let to)): return "\(nextSleepWord(s)) in \(WatchFmt.duration(to.timeIntervalSince(now)))"
+        case (.awake, .countDown(let to)): return "\(nextSleepWord(s)) in \(WatchFmt.countdown(to.timeIntervalSince(now)))"
         case (.awake, .countUp(let from)) where s.isOverdue: return "Overdue \(WatchFmt.duration(now.timeIntervalSince(from)))"
         default: return s.phaseLabel
         }
