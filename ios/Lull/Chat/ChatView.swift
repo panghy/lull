@@ -8,6 +8,7 @@ struct ChatView: View {
     @Environment(\.inTab) private var inTab
     @Environment(\.layoutMode) private var mode
     @Environment(\.headerTop) private var headerTop
+    @Environment(\.topRightStatusClearance) private var statusClearance
     @Environment(\.tabActive) private var tabActive
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
@@ -189,21 +190,42 @@ struct ChatView: View {
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
         // the pill beside the chip; when it does not fit (the large text sizes), under it, whole: never "Awake 45…"
+        // on the rail layouts (iPad, unfolded Duo) the pill pairs with the chip on the leading side, leaving the top-right status cluster
+        // clear (LUL-48); on the phone it keeps the trailing edge
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                chatChip
-                Spacer(minLength: 8)
-                statePill
+            if ChatHeader.pairsStatePillLeading(mode: mode) {
+                HStack(spacing: 8) {
+                    chatChip
+                    statePill
+                    Spacer(minLength: 0)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    chatChip
+                    Spacer(minLength: 8)
+                    statePill
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 chatChip
                 statePill
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // only the tab sits under the window's status cluster: a sheet (which inherits the clearance) keeps its full width
+        .clearsStatusCluster(side: EdgeMargins.side(mode))
+        .environment(\.topRightStatusClearance, inTab ? statusClearance : .zero)
         BabyToastSlot(toast: $babyToast, store: store)
         }
         // the same margins as Home's chip: 12 pt below the status bar, the layout's side margin (EdgeMargins); a sheet keeps its own
         .frame(minHeight: 44).padding(.horizontal, inTab ? EdgeMargins.side(mode) : 20).padding(.top, inTab ? headerTop : 4)
+    }
+
+    /// What VoiceOver reads for your own or another caregiver's message: "text. Sent by Sam" (no extra full stop after ! ? .).
+    static func spokenParent(_ text: String, sender: String?) -> String {
+        guard let sender else { return text }
+        let ends = text.last.map { ".!?".contains($0) } ?? false
+        return ends ? "\(text) Sent by \(sender)" : "\(text). Sent by \(sender)"
     }
 
     /// A bubble with a small corner on the speaker's side, as in the mock.
@@ -217,7 +239,16 @@ struct ChatView: View {
         case _ where m.isDoctorLine:
             DoctorLine(text: m.text)
         case "parent":
-            Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+            let sender = LoggedBy.text(memberId: m.memberId, account: store.familyAccount())
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(m.text).font(Theme.ui(15.5, weight: .medium)).lineSpacing(3).foregroundStyle(ChatColors.onSent)
+                if let sender {
+                    Text(sender).font(Theme.ui(11, weight: .medium)).foregroundStyle(ChatColors.onSent.opacity(0.65)).lineLimit(1)
+                }
+            }
+            // one element for VoiceOver: the message, then who sent it (no doubled full stop); still static text, as the UI tests query it
+            .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(Self.spokenParent(m.text, sender: sender))
                 .padding(.horizontal, 14).padding(.vertical, 11).background(Self.bubble(mine: true).fill(ChatColors.sent))
                 // a long-press copies the message: the menu lifts the bubble itself, not the row's full width
                 .contentShape(.contextMenuPreview, Self.bubble(mine: true))

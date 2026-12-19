@@ -164,6 +164,15 @@ export async function isManagedSteppedDown(
   return (await computeManagedStepDown(db, familyId, entitlement, now, config)) !== "none";
 }
 
+/**
+ * The single predicate for "this family's AI runs on its own OpenRouter key": the BYOK tier, or a
+ * managed tier (Standard / Pro) whose owner opted in (`family.prefer_byok`). Never inferred from a
+ * stored key: a key pre-saved for a pending BYOK downgrade stays unused until renewal.
+ */
+export function usesByokExecution(entitlement: ResolvedEntitlement, preferByok: boolean): boolean {
+  return entitlement.tier === "byok" || (isManagedTier(entitlement.tier) && preferByok);
+}
+
 export type ExecutionResolution =
   | {
       ok: true;
@@ -204,7 +213,8 @@ export async function resolveExecution(
     return { ok: false, reason: "subscription_required" };
   }
 
-  if (entitlement.tier === "byok") {
+  if (usesByokExecution(entitlement, fam.preferByok)) {
+    // Fail closed: a BYOK family without a usable key never falls back to the managed key.
     if (!byokKey) return { ok: false, reason: "no_key" };
     const model = fam.model ?? (await defaultModel(db));
     let reasoning: ReasoningLevel = fam.reasoningLevel;

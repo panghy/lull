@@ -800,4 +800,186 @@ describe("billing API (/api/billing/sync, /api/billing/status, /api/webhooks/app
     expect(whRes.status).toBe(503);
     expect(whRes.body.error.code).toBe("billing_verification_unavailable");
   });
+
+  it("persists product_id and offer_type on apple_notification_log across trial, mid-trial SKU switch, Day-8 renewal, non-offer purchase, renewal-only, and TEST notifications", async () => {
+    await ctx.signIn("apple-sub-attr");
+    const appAccountToken = appAccountTokenForAppleSub("apple-sub-attr");
+
+    // 1. Trial start (SUBSCRIBED / INITIAL_BUY with offerType: 1 on monthly SKU)
+    const trialStart = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-trial-1",
+      notificationType: "SUBSCRIBED",
+      subtype: "INITIAL_BUY",
+      signedTransactionInfo: ctx.storeKit.signTransaction({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.monthly",
+        appAccountToken,
+        expiresDate: new Date("2026-12-15T12:00:00.000Z"),
+        offerType: 1,
+      }),
+      signedRenewalInfo: ctx.storeKit.signRenewalInfo({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.monthly",
+        autoRenewProductId: "baby.lull.sub.standard.monthly",
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: trialStart } })).status,
+    ).toBe(200);
+
+    // 2. Mid-trial SKU switch (DID_CHANGE_RENEWAL_PREF: still on monthly trial, switching to annual)
+    const midTrialSwitch = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-switch-1",
+      notificationType: "DID_CHANGE_RENEWAL_PREF",
+      subtype: "UPGRADE",
+      signedTransactionInfo: ctx.storeKit.signTransaction({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.monthly",
+        appAccountToken,
+        expiresDate: new Date("2026-12-15T12:00:00.000Z"),
+        offerType: 1,
+      }),
+      signedRenewalInfo: ctx.storeKit.signRenewalInfo({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.monthly",
+        autoRenewProductId: "baby.lull.sub.standard.annual",
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: midTrialSwitch } }))
+        .status,
+    ).toBe(200);
+
+    // 3. Day-8 paid conversion on switched annual SKU (offerType omitted → null)
+    const day8Renew = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-renew-1",
+      notificationType: "DID_RENEW",
+      signedTransactionInfo: ctx.storeKit.signTransaction({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.annual",
+        appAccountToken,
+        expiresDate: new Date("2027-12-15T12:00:00.000Z"),
+      }),
+      signedRenewalInfo: ctx.storeKit.signRenewalInfo({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.annual",
+        autoRenewProductId: "baby.lull.sub.standard.annual",
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: day8Renew } })).status,
+    ).toBe(200);
+
+    // 4. Returning non-trial purchase (offerType absent → null)
+    const nonTrialBuy = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-nontrial-1",
+      notificationType: "SUBSCRIBED",
+      subtype: "RESUBSCRIBE",
+      signedTransactionInfo: ctx.storeKit.signTransaction({
+        originalTransactionId: "orig-attr-2",
+        productId: "baby.lull.sub.pro.annual",
+        appAccountToken,
+        expiresDate: new Date("2027-12-15T12:00:00.000Z"),
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: nonTrialBuy } }))
+        .status,
+    ).toBe(200);
+
+    // 5. Renewal-info-only payload (no signedTransactionInfo, falls back to renewalInfo)
+    const renewalOnly = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-rnonly-1",
+      notificationType: "DID_CHANGE_RENEWAL_STATUS",
+      subtype: "AUTO_RENEW_DISABLED",
+      signedRenewalInfo: ctx.storeKit.signRenewalInfo({
+        originalTransactionId: "orig-attr-1",
+        productId: "baby.lull.sub.standard.annual",
+        autoRenewProductId: "baby.lull.sub.standard.annual",
+        autoRenewStatus: 0,
+        offerType: 2,
+      }),
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: renewalOnly } }))
+        .status,
+    ).toBe(200);
+
+    // 6. Renewal-info-only payload with only autoRenewProductId
+    const autoRenewFallback = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-rnauto-1",
+      notificationType: "DID_CHANGE_RENEWAL_STATUS",
+      subtype: "AUTO_RENEW_ENABLED",
+      signedRenewalInfo: ctx.storeKit.signRenewalInfo({
+        originalTransactionId: "orig-attr-1",
+        autoRenewProductId: "baby.lull.sub.pro.monthly",
+        autoRenewStatus: 1,
+      }),
+    });
+    expect(
+      (
+        await request("POST", "/api/webhooks/apple", {
+          body: { signedPayload: autoRenewFallback },
+        })
+      ).status,
+    ).toBe(200);
+
+    // 7. TEST notification (neither txInfo nor renewalInfo → both null)
+    const testNtf = ctx.storeKit.signNotification({
+      notificationUUID: "uuid-attr-test-1",
+      notificationType: "TEST",
+    });
+    expect(
+      (await request("POST", "/api/webhooks/apple", { body: { signedPayload: testNtf } })).status,
+    ).toBe(200);
+
+    // 8. Duplicate delivery preserves original persisted attribution
+    const dup = await request("POST", "/api/webhooks/apple", {
+      body: { signedPayload: trialStart },
+    });
+    expect(dup.status).toBe(200);
+    expect(dup.body.duplicate).toBe(true);
+
+    const rows = await ctx.db.select().from(appleNotificationLog);
+    const byUuid = new Map(rows.map((r) => [r.notificationUuid, r]));
+
+    expect(byUuid.get("uuid-attr-trial-1")).toMatchObject({
+      notificationType: "SUBSCRIBED",
+      subtype: "INITIAL_BUY",
+      productId: "baby.lull.sub.standard.monthly",
+      offerType: 1,
+    });
+    expect(byUuid.get("uuid-attr-switch-1")).toMatchObject({
+      notificationType: "DID_CHANGE_RENEWAL_PREF",
+      subtype: "UPGRADE",
+      productId: "baby.lull.sub.standard.monthly",
+      offerType: 1,
+    });
+    expect(byUuid.get("uuid-attr-renew-1")).toMatchObject({
+      notificationType: "DID_RENEW",
+      productId: "baby.lull.sub.standard.annual",
+      offerType: null,
+    });
+    expect(byUuid.get("uuid-attr-nontrial-1")).toMatchObject({
+      notificationType: "SUBSCRIBED",
+      subtype: "RESUBSCRIBE",
+      productId: "baby.lull.sub.pro.annual",
+      offerType: null,
+    });
+    expect(byUuid.get("uuid-attr-rnonly-1")).toMatchObject({
+      notificationType: "DID_CHANGE_RENEWAL_STATUS",
+      productId: "baby.lull.sub.standard.annual",
+      offerType: 2,
+    });
+    expect(byUuid.get("uuid-attr-rnauto-1")).toMatchObject({
+      notificationType: "DID_CHANGE_RENEWAL_STATUS",
+      productId: "baby.lull.sub.pro.monthly",
+      offerType: null,
+    });
+    expect(byUuid.get("uuid-attr-test-1")).toMatchObject({
+      notificationType: "TEST",
+      productId: null,
+      offerType: null,
+    });
+  });
 });

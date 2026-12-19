@@ -157,3 +157,49 @@ import SwiftData
         XCTAssertNotNil(DisplayName.problem(String(repeating: "👶", count: 21)), "21 emoji are 42 UTF-16 units")
     }
 }
+
+/// LUL-35: the sender on an Ask Lull message.
+@MainActor final class ChatSenderTests: XCTestCase {
+    private func decode(_ json: String) throws -> ChatMessageDTO {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        return try d.decode(ChatMessageDTO.self, from: Data(json.utf8))
+    }
+
+    func testMemberIdDecodesLowerCased() throws {
+        let m = try decode(#"{"id":"1","kind":"parent","text":"hi","createdAt":"2026-12-11T14:50:00Z","memberId":"ABC-DEF"}"#)
+        XCTAssertEqual(m.memberId, "abc-def")
+    }
+
+    func testMemberIdAbsentStaysNil() throws {
+        let m = try decode(#"{"id":"1","kind":"parent","text":"hi","createdAt":"2026-12-11T14:50:00Z"}"#)
+        XCTAssertNil(m.memberId)
+    }
+
+    func testCachedMessageKeepsMemberIdThroughEncodeAndDecode() throws {
+        let m = ChatMessageDTO(id: "1", kind: "parent", text: "hi", createdAt: Date(timeIntervalSince1970: 1_800_000_000), memberId: "m2")
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        let back = try d.decode(ChatMessageDTO.self, from: try e.encode(m))
+        XCTAssertEqual(back.memberId, "m2")
+        XCTAssertEqual(back.text, "hi")
+    }
+
+    func testSenderOnAChatMessageIsTheOtherMembersNameOrNothing() {
+        let me = MemberDTO(id: "m1", displayName: "Clement", role: .owner)
+        let sam = MemberDTO(id: "m2", displayName: "Sam", role: .caregiver)
+        let blank = MemberDTO(id: "m3", displayName: "  ", role: .caregiver)
+        let account = AccountDTO(member: me, members: [me, sam, blank])
+        func sender(_ id: String?) -> String? {
+            LoggedBy.text(memberId: ChatMessageDTO(kind: "parent", text: "x", memberId: id).memberId, account: account)
+        }
+        XCTAssertEqual(sender("m2"), "Sam")
+        XCTAssertNil(sender("m1")); XCTAssertNil(sender(nil)); XCTAssertNil(sender("m9")); XCTAssertNil(sender("m3"))
+    }
+
+    func testSpokenParentMessageHasNoDoubledPunctuation() {
+        XCTAssertEqual(ChatView.spokenParent("hi", sender: "Sam"), "hi. Sent by Sam")
+        XCTAssertEqual(ChatView.spokenParent("hi.", sender: "Sam"), "hi. Sent by Sam")
+        XCTAssertEqual(ChatView.spokenParent("really?", sender: "Sam"), "really? Sent by Sam")
+        XCTAssertEqual(ChatView.spokenParent("hi", sender: nil), "hi")
+    }
+}

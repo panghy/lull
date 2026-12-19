@@ -942,7 +942,9 @@ describe("scenario replay", () => {
     expect(res.status).toBe(200);
     expect(res.body.results[0].status).toBe("created");
     expect(res.body.update.plan).toBeUndefined();
-    expect(res.body.update.statusLine).toContain("could not be made");
+    expect(res.body.update.statusLine).toBe(
+      "Couldn't build the plan just now. Try again in a moment.",
+    );
     expect(await request("GET", "/api/plan", { token: session.token })).toMatchObject({
       status: 200,
     });

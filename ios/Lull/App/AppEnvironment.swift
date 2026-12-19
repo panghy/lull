@@ -27,6 +27,14 @@ final class AppEnvironment {
     let billing: BillingManager
     /// The Lock Screen, Dynamic Island and Watch cards (one per baby), their tokens and their buttons.
     let liveActivities: LiveActivityManager
+    /// The Home Screen and Lock Screen widgets' snapshot in the App Group.
+    let widgets: WidgetSnapshotPublisher
+    /// The paired Apple Watch: its one-time token handoff, quiet hints and sign-out (LUL-6).
+    let watchBridge: PhoneWatchBridge
+    /// The calm App Store rating prompt (LUL-8).
+    let ratingPrompt: RatingPromptCoordinator
+    /// StoreKit's review prompt may be asked: never against the mock server or in a test run.
+    let allowsSystemReview: Bool
 
     private init() {
         // Test switches (LULL_MOCK, LULL_NOW, ...) are read in debug builds only.
@@ -50,8 +58,13 @@ final class AppEnvironment {
         if let fixed = env["LULL_NOW"] {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd'T'HH:mm"; f.locale = Locale(identifier: "en_US_POSIX")
             if let base = f.date(from: fixed) {
-                let up = ProcessInfo.processInfo.systemUptime
-                clock = { base.addingTimeInterval(ProcessInfo.processInfo.systemUptime - up) }
+                // LULL_SCREENSHOT=1: the clock stands still, so every screenshot run draws the same minute and the same ring
+                if env["LULL_SCREENSHOT"] == "1" {
+                    clock = { base }
+                } else {
+                    let up = ProcessInfo.processInfo.systemUptime
+                    clock = { base.addingTimeInterval(ProcessInfo.processInfo.systemUptime - up) }
+                }
             }
         }
         if isMock {
@@ -84,6 +97,8 @@ final class AppEnvironment {
                     mock.addBaby(BabyDTO(id: "9b1d2c3e-0000-4000-8000-0000000000b4", name: "Leo", birthDate: "2025-12-01", dueDate: nil, feedingTypes: ["formula"], pronoun: "he"))
                 }
             }
+            // LULL_VOLUME_UNIT=oz: the family reads ounces (LUL-34).
+            if let u = VolumeUnit.parse(env["LULL_VOLUME_UNIT"]) { mock.volumeUnit = u }
             // LULL_MAX_BABIES=n: the server sends its limit with the list
             if let n = env["LULL_MAX_BABIES"].flatMap(Int.init) { mock.serverMaxBabies = n }
             // LULL_FAMILY=sam: Sam is already a caregiver; =caregiver: this phone is a caregiver in Jordan's family; =sam-later: Sam joins
@@ -144,6 +159,8 @@ final class AppEnvironment {
             if env["LULL_UNNAMED"] == "1" { mock.baby.name = nil }
             // LULL_PARTNER=1: a second member, Sam, who logged one of the seeded feeds (with LULL_RING_FEEDS=1)
             if env["LULL_PARTNER"] == "1" { mock.addPartner() }
+            // LULL_DEMO=day|replan: the App Store screenshot demo family (ScreenshotDemo); =replan also shows the authored re-plan line
+            if let demo = env["LULL_DEMO"], demo == "day" || demo == "replan" { mock.useScreenshotDemo(replan: demo == "replan") }
             // LULL_TIER=free|byok|standard|pro|grace|transition|comped: configure mock entitlement state.
             switch env["LULL_TIER"] {
             case "free": mock.billingStatusValue = .free
@@ -184,10 +201,34 @@ final class AppEnvironment {
             try await telemetryAPI.sendTelemetry(p)
         }
         store = AppStore(api: api, context: container.mainContext, session: session, clock: clock)
+        // LULL_EXPIRY_NOTICE=1 (mock server only): the landing screen shows the long session-expired notice, to see it fit (LUL-56)
+        if isMock, env["LULL_EXPIRY_NOTICE"] == "1" {
+            store.expiryNotice = "You were signed out. 3 changes that had not been sent were lost."
+        }
+        allowsSystemReview = RatingPromptCoordinator.allowsSystemReview(isMock: isMock, environment: ProcessInfo.processInfo.environment)
+        let ratingDefaults = (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.rating.\(UUID().uuidString)") ?? .standard) : .standard
+        ratingPrompt = RatingPromptCoordinator(store: RatingPromptStore(defaults: ratingDefaults), clock: clock, calendar: .current,
+                                               appVersion: RatingPromptCoordinator.bundleVersion)
         // the unit tests' host app shows no Live Activities
         liveActivities = LiveActivityManager(store: store, api: api, host: underTest ? NoLiveActivityHost() : ActivityKitHost(),
                                              defaults: underTest ? (UserDefaults(suiteName: "lull.test.live.\(UUID().uuidString)") ?? .standard) : .standard)
         billing = BillingManager(api: api, backend: isMock ? MockStoreKitBackend() : LiveStoreKitBackend())
+        // The mock server and the unit tests keep the widgets' snapshot in a private temporary directory, never in the real App Group, and
+        // reload no widget.
+        let widgetReload: (WidgetSnapshotPublisher.Reload) -> Void = (isMock || underTest) ? { _ in } : { WidgetSnapshotPublisher.systemReload($0) }
+        let widgetBuild: () -> WidgetSnapshot? = { [store, billing] in WidgetSnapshotBuilder.make(store: store, isFree: billing.isFree) }
+        widgets = WidgetSnapshotPublisher(store: .forRun(isMock: isMock, underTest: underTest), build: widgetBuild, reload: widgetReload)
+        // The mock server and the unit tests have no Watch: nothing talks to WatchConnectivity there.
+        let watchSession = session
+        watchBridge = PhoneWatchBridge(transport: (isMock || underTest) ? NullWatchTransport() : SystemWatchTransport(), api: api,
+                                       defaults: (isMock || underTest) ? (UserDefaults(suiteName: "lull.mock.watch.\(UUID().uuidString)") ?? .standard) : .standard,
+                                       appBuild: DeviceRegistrar.bundleBuild(), isSignedIn: { watchSession.token != nil },
+                                       hints: { [store] in
+                                           PhoneWatchBridge.Hints(activeBabyId: store.currentBabyID, lastMl: store.prefs.lastMl, lastMilk: store.prefs.lastMilk,
+                                                                  lastLocation: store.prefs.lastLocation, volumeUnit: store.volumeUnit)
+                                       },
+                                       // built from the cache only (a Free family's plan left out), never from a push's userInfo
+                                       complication: { [store, billing] in WatchComplicationBuilder.make(store: store, isFree: billing.isFree) })
         family = FamilyModel(api: api, defaults: isMock ? (UserDefaults(suiteName: "lull.mock.family.\(UUID().uuidString)") ?? .standard) : .standard, clock: clock)
         family.isPayer = { [billing] in billing.isPayer }
         family.payerName = { [billing] in billing.payerName }
@@ -205,11 +246,17 @@ final class AppEnvironment {
         store.familyAccount = { [family] in family.account }   // "Logged by" reads the family's members
         store.onMembersChanged = { [family] in Task { await family.load() } }
         store.isFreeMode = { [billing] in billing.isFree }
-        store.onSubscriptionRequired = { [billing] in Task { await billing.refreshStatus() } }
+        store.onSubscriptionRequired = { [billing, ratingPrompt] in ratingPrompt.errorOccurred(); Task { await billing.refreshStatus() } }
+        store.ratingPrompt = ratingPrompt
+        ratingPrompt.inputs = { [store, billing] in RatingPromptLiveInputs.from(store: store, billing: billing.status, now: store.now) }
+        ratingPrompt.isModalPresented = { RatingPromptCoordinator.windowHasPresentation() }
+        ratingPrompt.launched()
         billing.onBecameFree = { [weak self] in
             self?.store.clearPlanForFreeMode()
             self?.nudges.clear()
             self?.prepare.clear()
+            self?.widgets.becameFree()   // no widget keeps a plan's prediction once the plan lapsed
+            self?.watchBridge.publishComplication()   // nor the Watch face
         }
         billing.onUnauthorized = { [store] in store.expireSession() }
         // LULL_STALE_PLAN=1: two pulls, a moment after the launch's, fail: the plan on screen is stale. The back-off waits 2 minutes, so it
@@ -241,6 +288,8 @@ final class AppEnvironment {
         prepare.babyID = { [store] in store.currentBabyID }
         prepare.severalBabies = { [store] in store.babies.count > 1 }
         store.onFeedsChanged = { [weak self] in
+            self?.widgets.schedule()
+            self?.watchBridge.scheduleComplication()
             self?.reschedulePrepareReminders()
             self?.rescheduleBackupNudges()   // a feed that covers the dream feed drops its nudge
             self?.reconcileCurrentBaby()   // the card follows a write made here at once
@@ -252,21 +301,36 @@ final class AppEnvironment {
         }
         // Another baby on screen: the buttons and the backup alerts follow it.
         store.onBabyChanged = { [weak self] in
+            self?.widgets.schedule()
+            self?.watchBridge.publishHints()
+            self?.watchBridge.publishComplication()
             NotificationSetup.register(baby: self?.store.ref ?? .they)
             self?.rescheduleBackupNudges()
             self?.reschedulePrepareReminders()
             self?.reconcileCurrentBaby()
         }
         store.onSyncFailed = { [weak self, store] plan, events in
+            self?.ratingPrompt.errorOccurred()
             guard self?.billing.isFree != true else { self?.nudges.clear(); return }
             if let plan { n.schedule(plan: plan, events: events, dreamFeeds: store.dreamFeedIDs) }
         }
-        store.onSyncOK = { [weak self] in n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby() }
+        store.onVolumeUnitChanged = { [weak self] in self?.volumeUnitChanged() }
+        store.onBabyEdited = { [weak self] in self?.widgets.schedule(); self?.watchBridge.publishComplication() }
+        // the last baby gone: an explicit empty payload wipes the Watch face
+        store.onBabyRemoved = { [weak self] in self?.widgets.babyRemoved(); self?.watchBridge.publishComplication() }
+        store.onSyncOK = { [weak self] in
+            self?.widgets.schedule()
+            n.clear(); Task { await r.retryIfNeeded() }; self?.reconcileCurrentBaby()
+            self?.watchBridge.publishHints()
+            self?.watchBridge.publishComplication()
+            Task { await self?.watchBridge.provisionIfNeeded() }
+        }
         store.onSessionExpired = { [weak self] in self?.afterSignOut() }
         let st = store
         registrar.onUnauthorized = { st.expireSession() }
         LegacyDefaults.removeNightMode()
-        if !underTest { liveActivities.start() }
+        if !underTest { liveActivities.start(); watchBridge.start() }
+        widgets.schedule()   // a launch signed out removes what an earlier session left
     }
 
     /// `lull://baby/<id>` (a tap on a Live Activity): that baby's Home, as an alert's tap does; `.../feed/<row>` also opens the Feeding
@@ -284,16 +348,25 @@ final class AppEnvironment {
         }
     }
 
+    /// LUL-34: the family's volume unit changed (the owner here, or on another phone): every surface that words a volume follows now.
+    func volumeUnitChanged() {
+        widgets.publishNow()               // the Home / Lock Screen widgets' labels
+        liveActivities.scheduleReconcile() // the Lock Screen / Dynamic Island cards
+        watchBridge.publishHints()         // the Apple Watch
+        reschedulePrepareReminders()       // "Prepare about 4 oz" alerts already scheduled carry the old unit
+    }
+
     /// Sign in with Apple's identity token to the server. `joining`: the account is for a family that is being joined, so no onboarding.
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, joining: Bool = false) async throws {
         let s = try await api.signIn(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: AppleSignIn.timeZoneName())
         // Before the token: the screen that shows next depends on whether this account is new.
-        store.afterSignIn(baby: s.baby, joining: joining)
+        store.afterSignIn(baby: s.baby, joining: joining, volumeUnit: s.family?.volumeUnit)
         session.token = s.token
         store.expiryNotice = nil
         Telemetry.shared.track(.signInCompleted(source: joining ? .joinInvite : .signIn, isNewFamily: s.created == true))
         billing.startListening()
         await billing.refreshStatus()
+        await watchBridge.provisionIfNeeded()
     }
 
     func registerPush(token: Data) {
@@ -327,9 +400,13 @@ final class AppEnvironment {
         nudges.schedule(plan: plan, events: store.events, dreamFeeds: store.dreamFeedIDs)
     }
 
+    /// How many times the prepare alerts were rebuilt (a seam for tests).
+    private(set) var prepareRescheduleCount = 0
+
     /// The prepare-bottle alerts for the plan on screen, or none when the setting is off. Called on every plan and log change, a baby switch,
     /// the setting's change and coming back to the app.
     func reschedulePrepareReminders() {
+        prepareRescheduleCount += 1
         let s = store
         guard s.signedIn, !billing.isFree else { prepare.clear(); return }
         prepare.schedule(feeds: s.feedPredictions, now: s.now, enabled: s.prefs.prepareReminders, lead: s.prefs.prepareLead, skipped: s.prefs.skippedPrepares)
@@ -357,6 +434,8 @@ final class AppEnvironment {
     }
 
     private func afterSignOut() {
+        widgets.signedOut()   // the widgets' file goes now, not after the debounce
+        watchBridge.signedOut()
         billing.reset()
         family.reset()
         nudges.clear()

@@ -228,7 +228,7 @@ final class LullUITests: XCTestCase {
         XCTAssertEqual(title.label, "Tuesday 8 December")
         XCTAssertTrue(app.buttons["dayChip.2026-12-08"].isSelected, "today is picked")
         XCTAssertFalse(app.buttons["dayChip.2026-12-09"].isEnabled, "days to come cannot be picked")
-        XCTAssertEqual(app.staticTexts["dayCounts"].label, "2 naps · 1 feed")
+        XCTAssertEqual(app.staticTexts["dayCounts"].label, "2 naps · 1 feed (120 ml)")
         // newest first
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'logRow.'")).allElementsBoundByIndex.map(\.frame.minY)
         XCTAssertEqual(rows, rows.sorted())
@@ -607,6 +607,44 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Logged by Sam") && row.label.contains("Took it slowly"), row.label)
     }
 
+    /// LUL-55: the editor's bar reads [ × ] [ 🗑 ]  Edit  [ Save ]. The trash is in reach without scrolling, asks before it deletes, and
+    /// the × (labelled Cancel) still closes the editor.
+    @MainActor func testTheEditorsTrashSitsBesideTheCloseAndAsksBeforeDeleting() {
+        let app = launch()
+        tap(app, "logButton"); tap(app, "tile.diaper"); tap(app, "diaper.wet")
+        tap(app, "tab.history")
+        let rows = app.buttons.matching(identifier: "logRow.diaper")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        let before = rows.count
+        rows.firstMatch.tap()
+        let cancel = app.buttons["closeEvent"], trash = app.buttons["deleteEvent"], save = app.buttons["saveEvent"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(trash.exists); XCTAssertTrue(trash.isHittable, "in the bar: no scrolling to reach it")
+        XCTAssertEqual(trash.label, "Delete")
+        XCTAssertLessThan(cancel.frame.maxX, trash.frame.minX + 1, "× far left, the trash right beside it")
+        XCTAssertLessThan(trash.frame.maxX, save.frame.minX, "on the left, opposite Save")
+        XCTAssertEqual(trash.frame.midY, save.frame.midY, accuracy: 6, "in the same bar")
+        XCTAssertEqual(cancel.label, "Cancel", "the × reads Cancel to VoiceOver")
+        // the time sits in a glass card: "When" is inset well clear of the section's rounded clip (flush, it lost the left of its "W")
+        let when = app.staticTexts["When"].firstMatch, form = app.descendants(matching: .any)["eventForm"].firstMatch
+        XCTAssertTrue(when.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(when.frame.minX - form.frame.minX, 28, "When \(when.frame) in the form \(form.frame)")
+        // the × closes without deleting
+        cancel.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5), "closed")
+        XCTAssertEqual(rows.count, before)
+        // the trash asks first; Delete deletes and closes
+        rows.firstMatch.tap()
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        trash.tap()
+        let confirm = app.buttons["confirmDelete"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "never deletes silently")
+        XCTAssertTrue(save.exists, "still open while it asks")
+        confirm.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5), "the editor closed")
+        XCTAssertEqual(rows.count, before - 1, "deleted")
+    }
+
     @MainActor func testEditAcrossMidnight() {
         let app = launch(now: "2026-12-08T00:30")
         tap(app, "logButton")
@@ -703,9 +741,16 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["decisionDetail"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.datePickers.firstMatch.exists, "no time to change")
         XCTAssertFalse(app.buttons["saveEvent"].exists)
-        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }
-        tap(app, "deleteEvent"); tap(app, "confirmDelete")
-        XCTAssertFalse(app.buttons["logRow.decision"].waitForExistence(timeout: 3), "deleted")
+        // LUL-55: [ × ] [ 🗑 ] at the top left, no bar at the bottom: within reach without scrolling
+        let trash = app.buttons["deleteEvent"], close = app.buttons["closeDecision"]
+        XCTAssertEqual(close.label, "Close", "the × reads Close (there is nothing to save)")
+        XCTAssertTrue(trash.waitForExistence(timeout: 5)); XCTAssertTrue(trash.isHittable, "the trash is in the bar, no scrolling")
+        XCTAssertLessThan(close.frame.maxX, trash.frame.minX + 1, "× far left, the trash beside it")
+        XCTAssertLessThan(trash.frame.maxY, app.windows.firstMatch.frame.midY, "at the top")
+        tap(app, "deleteEvent")
+        XCTAssertTrue(app.buttons["confirmDelete"].firstMatch.waitForExistence(timeout: 5), "asks first")
+        tap(app, "confirmDelete")
+        XCTAssertTrue(app.buttons["logRow.decision"].waitForNonExistence(timeout: 5), "deleted")
         tap(app, "tab.settings")
         settingsRow(app, "keyRow")
         // slow swipes until the cost shows: one fast swipe flings a small screen (the SE) past it

@@ -56,6 +56,12 @@ struct LullApp: App {
         }
         .onChange(of: scenePhase) { _, p in
             if p == .active { env.session.reloadIfNeeded() }   // the cards follow RootView's pull (`LiveActivityManager.afterRefresh`)
+            // the widgets' snapshot: once the changes settle when coming forward; at once when going back, since iOS may suspend the app
+            // before a debounce ends (an unchanged, fresh snapshot is skipped, so this costs no reload)
+            if p == .active { env.widgets.schedule() }
+            if p == .background { env.widgets.publishNow() }
+            // the debounced Watch face too, at once (an unchanged one sends nothing, so this spends no transfer)
+            if p == .background { env.watchBridge.publishComplication() }
         }
     }
 }
@@ -71,7 +77,18 @@ extension View {
             if parts.count == 2 {
                 // LULL_SAFE_LEADING=62: a safe area only on the leading side (a notch or a hinge on one side), to see that nothing peeks
                 // LULL_SAFE_TRAILING=100: one on the trailing side (the folded Duo's vertical bar)
-                self.safeAreaPadding(.leading, Double(ProcessInfo.processInfo.environment["LULL_SAFE_LEADING"] ?? "") ?? 0)
+                // LULL_SAFE_TOP=59 and LULL_FAKE_STATUS=1 (LUL-42): the unfolded Duo's tall top safe area and a stand-in for its top-right
+                // status cluster (10:42, signal, battery), to see that nothing collides with it
+                self.safeAreaPadding(.top, Double(ProcessInfo.processInfo.environment["LULL_SAFE_TOP"] ?? "") ?? 0)
+                    .overlay(alignment: .topTrailing) {
+                        if ProcessInfo.processInfo.environment["LULL_FAKE_STATUS"] == "1" {
+                            HStack(spacing: 8) {
+                                Text("10:42").font(.system(size: 17, weight: .semibold)); Image(systemName: "cellularbars"); Image(systemName: "battery.75percent")
+                            }
+                            .foregroundStyle(.white).padding(.top, 18).padding(.trailing, 20).allowsHitTesting(false)
+                        }
+                    }
+                    .safeAreaPadding(.leading, Double(ProcessInfo.processInfo.environment["LULL_SAFE_LEADING"] ?? "") ?? 0)
                     .safeAreaPadding(.trailing, Double(ProcessInfo.processInfo.environment["LULL_SAFE_TRAILING"] ?? "") ?? 0)
                     .frame(width: parts[0], height: parts[1]).clipped()
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black).ignoresSafeArea()

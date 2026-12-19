@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// How the horizon moves: the water's 10 s loop, 15 fps live and 5 in Low Power, and a still frame for Reduce Motion, screenshots and tests.
+/// How the horizon moves: the water's 6.5 s loop, 24 fps live and 5 in Low Power, and a still frame for Reduce Motion, screenshots and tests.
 enum HorizonWaveMotion {
     static let period: TimeInterval = HorizonPerspectiveWater.period
-    /// The still frame's phase: six evenly staggered crests.
+    /// The still frame's phase: five evenly staggered crests.
     static let stillPhase: Double = 2 * .pi * HorizonPerspectiveWater.stillProgress
-    static let liveFps: Double = 15
+    static let liveFps: Double = 24
     static let lowPowerFps: Double = 5
 
     static func minimumInterval(lowPower: Bool) -> TimeInterval { 1 / (lowPower ? lowPowerFps : liveFps) }
@@ -71,6 +71,50 @@ struct HorizonTransition: Equatable {
     }
 }
 
+/// The dawn's rays: seven tapered gradient wedges fanning across the upper half of the sunrise crest, alternating long (primary) and short,
+/// 15° clear of the waterline on both sides. Calmer and shorter by night (the coming dawn at 3 a.m.), trimmed under Reduce Transparency.
+enum HorizonSunRays {
+    enum Variant { case day, night, light }
+
+    /// SwiftUI angles (270° is straight up).
+    static let anglesDegrees: [Double] = [195, 220, 245, 270, 295, 320, 345]
+
+    /// The odd rays (220°, 270°, 320°) are the long ones.
+    static func isPrimary(index: Int) -> Bool { index % 2 == 1 }
+    /// Where each ray starts: 2 u clear of the 9.5 u half sun.
+    static func innerRadius(u: CGFloat) -> CGFloat { 11.5 * u }
+    static func outerRadius(index: Int, night: Bool, reduceTransparency: Bool, u: CGFloat) -> CGFloat {
+        let base: CGFloat = isPrimary(index: index) ? (night ? 18.0 : 21.5) : (night ? 15.0 : 17.5)
+        return (base - (reduceTransparency ? 2.0 : 0)) * u
+    }
+    static func baseHalfWidth(u: CGFloat, increasedContrast: Bool) -> CGFloat { (increasedContrast ? 1.15 : 0.95) * u }
+    static func tipHalfWidth(u: CGFloat) -> CGFloat { 0.22 * u }
+    /// The ray's brightest alpha (at its base, before the glow and body opacity), a little stronger with Increase Contrast.
+    static func peakAlpha(_ v: Variant, increasedContrast: Bool) -> Double {
+        let a: Double = switch v { case .day: 0.42; case .night: 0.22; case .light: 0.36 }
+        return min(0.68, a + (increasedContrast ? 0.14 : 0))
+    }
+
+    /// Ray `index` around the sun's centre: a tapered wedge from the inner to the outer radius, with both ends for its gradient.
+    static func ray(index: Int, center c: CGPoint, night: Bool, reduceTransparency: Bool, increasedContrast: Bool, u: CGFloat)
+        -> (path: Path, inner: CGPoint, outer: CGPoint) {
+        let a = anglesDegrees[index] * .pi / 180
+        let d = CGPoint(x: CGFloat(cos(a)), y: CGFloat(sin(a))), n = CGPoint(x: -d.y, y: d.x)
+        let r0 = innerRadius(u: u), r1 = outerRadius(index: index, night: night, reduceTransparency: reduceTransparency, u: u)
+        let w0 = baseHalfWidth(u: u, increasedContrast: increasedContrast), w1 = tipHalfWidth(u: u)
+        func pt(_ r: CGFloat, _ w: CGFloat) -> CGPoint { CGPoint(x: c.x + d.x * r + n.x * w, y: c.y + d.y * r + n.y * w) }
+        let inner = pt(r0, 0), outer = pt(r1, 0)
+        var p = Path()
+        p.move(to: pt(r0, w0))
+        p.addLine(to: pt(r1 - w1, w1))
+        // a rounded tip whose apex is exactly at the outer radius
+        p.addQuadCurve(to: pt(r1 - w1, -w1), control: pt(r1 + w1, 0))
+        p.addLine(to: pt(r0, -w0))
+        p.closeSubpath()
+        return (p, inner, outer)
+    }
+}
+
 /// A short calm line under the water, one per three hours: the same line all through a block, a new one the next.
 enum HorizonQuote {
     static let dayLines = [
@@ -121,6 +165,8 @@ struct HorizonQuoteView: View {
     let palette: RingPalette
     var planningMode: PlanningIndicator.Mode = .none
     var calendar: Calendar = .current
+    /// A line of its own instead of the rotating one (the landing screen's fixed day and night lines).
+    var fixedText: String? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -128,7 +174,7 @@ struct HorizonQuoteView: View {
         let l = DayRingLayout(boxWidth: boxWidth)
         ZStack {
             if HorizonQuote.isShown(boxWidth: boxWidth, dynamicTypeSize: dynamicTypeSize, planningMode: planningMode) {
-                Text(HorizonQuote.line(isNight: isNight, now: now, calendar: calendar))
+                Text(fixedText ?? HorizonQuote.line(isNight: isNight, now: now, calendar: calendar))
                     .font(Theme.ui(11.5 * l.u, weight: .regular))
                     .foregroundStyle(palette.dim.opacity(contrast == .increased ? 0.95 : 0.78))
                     .lineLimit(1).minimumScaleFactor(DayRingGeometry.sweep > 240 ? 0.80 : 0.85)
@@ -144,8 +190,16 @@ struct HorizonQuoteView: View {
 }
 
 /// The sea under the dome: the horizon line and flowing crests, the dawn and moon at the arc's ends (cut at the horizon), their shimmer on the water and
-/// the Day ↔ Night sink and rise. Its own small canvas, so the ring itself never redraws on a frame.
+/// the Day ↔ Night sink and rise. Its own small canvas, so the ring itself never redraws on a frame. Home draws it as two layers: the water
+/// (`.water`) behind the ring, so the far crests recede behind the dome's lower edge, and the sun, moon and their rims (`.celestials`) above it,
+/// so the arc's badges and ghosts go behind them.
 struct HorizonWaveView: View {
+    /// The water plane (wash, horizon line, crests, the bodies' shimmer), the bodies (halo, rays, half sun, moon, rim), or both.
+    enum Layer: Equatable {
+        case water, celestials, all
+        var drawsWater: Bool { self != .celestials }
+        var drawsCelestials: Bool { self != .water }
+    }
     let model: DayRingModel
     var palette: RingPalette
     var boxWidth: CGFloat
@@ -153,6 +207,8 @@ struct HorizonWaveView: View {
     var fixedPhase: Double? = nil
     /// Holds the wave still (the app is not active, or its page is not showing).
     var paused = false
+    /// Which part this canvas draws (Home: `.water` behind the ring, `.celestials` above it).
+    var layer: Layer = .all
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -169,16 +225,20 @@ struct HorizonWaveView: View {
         let l = DayRingLayout(boxWidth: boxWidth)
         let θ = fixedPhase ?? HorizonWaveMotion.phase(at: date, since: began, still: still)
         let tr = transition.map { ($0, $0.phase(at: date, reduceMotion: reduceMotion)) }.flatMap { $0.1.isComplete ? nil : $0 }
-        let night = model.isNight, p = palette, ic = contrast == .increased, rt = reduceTransparency
+        let night = model.isNight, p = palette, ic = contrast == .increased, rt = reduceTransparency, layer = layer
         return Canvas { ctx, _ in
-            Self.draw(&ctx, layout: l, palette: p, isNight: night, phase: θ, transition: tr, increasedContrast: ic, reduceTransparency: rt)
+            Self.draw(&ctx, layout: l, palette: p, isNight: night, phase: θ, transition: tr, increasedContrast: ic, reduceTransparency: rt, layer: layer)
         }
+        // the water runs a little past the ring box (its front swell fades out by then): a taller canvas, hung from the box's top, never cuts it
+        .frame(width: l.boxSize.width, height: layer.drawsWater ? HorizonPerspectiveWater.canvasHeight(l) : l.boxSize.height)
+        .frame(width: l.boxSize.width, height: l.boxSize.height, alignment: .top)
     }
 
     var body: some View {
         let l = DayRingLayout(boxWidth: boxWidth)
         Group {
-            if still && !changing {
+            // the bodies hold still between Day ↔ Night changes (only the water flows): their canvas never redraws per frame
+            if (still || !layer.drawsWater) && !changing {
                 canvas(at: began)
             } else {
                 TimelineView(.animation(minimumInterval: HorizonWaveMotion.minimumInterval(lowPower: lowPower), paused: paused && !changing)) { tl in
@@ -216,19 +276,22 @@ struct HorizonWaveView: View {
     private static func palette(for v: Variant) -> RingPalette { switch v { case .day: .day; case .night: .night; case .light: .light } }
 
     static func draw(_ ctx: inout GraphicsContext, layout l: DayRingLayout, palette p: RingPalette, isNight: Bool, phase θ: Double,
-                     transition: (HorizonTransition, HorizonTransition.Phase)?, increasedContrast ic: Bool, reduceTransparency rt: Bool) {
+                     transition: (HorizonTransition, HorizonTransition.Phase)?, increasedContrast ic: Bool, reduceTransparency rt: Bool,
+                     layer: Layer = .all) {
         let u = l.u
         let left = CGPoint(x: l.horizonLeftX, y: l.horizonY), right = CGPoint(x: l.horizonRightX, y: l.horizonY)
         let W = HorizonPerspectiveWater.self
+        let water = layer.drawsWater, bodies = layer.drawsCelestials
 
         // 1: a faint wash under the water, fading out at both ends
-        if !rt {
+        if water && !rt {
             ctx.drawLayer { G in
-                G.fill(Path(CGRect(x: l.horizonLeftX, y: l.horizonY, width: l.horizonRightX - l.horizonLeftX, height: W.waterDepth(l))),
+                let front = W.y(s: 1, layout: l)
+                G.fill(Path(CGRect(x: l.horizonLeftX, y: l.horizonY, width: l.horizonRightX - l.horizonLeftX, height: front - l.horizonY)),
                        with: .linearGradient(SwiftUI.Gradient(colors: [p.lavender.opacity(isNight ? 0.04 : 0.06), p.lavender.opacity(0)]),
-                                             startPoint: CGPoint(x: 0, y: l.horizonY), endPoint: CGPoint(x: 0, y: l.horizonY + W.waterDepth(l))))
+                                             startPoint: CGPoint(x: 0, y: l.horizonY), endPoint: CGPoint(x: 0, y: front)))
                 G.blendMode = .destinationIn
-                G.fill(Path(CGRect(x: 0, y: 0, width: l.boxSize.width, height: l.boxSize.height)),
+                G.fill(Path(CGRect(x: 0, y: 0, width: l.boxSize.width, height: W.canvasHeight(l))),
                        with: .linearGradient(SwiftUI.Gradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.10),
                                                                       .init(color: .black, location: 0.90), .init(color: .clear, location: 1)]),
                                              startPoint: left, endPoint: right))
@@ -248,10 +311,10 @@ struct HorizonWaveView: View {
 
         // 2: the quiet horizon line: the sky's edge, where the sun and the moon are cut
         var hair = Path(); hair.move(to: left); hair.addLine(to: right)
-        ctx.stroke(hair, with: feathered((isNight ? 0.18 : 0.24) + (ic ? 0.16 : 0), from: left, to: right), lineWidth: 0.85 * u)
+        if water { ctx.stroke(hair, with: feathered((isNight ? 0.18 : 0.24) + (ic ? 0.16 : 0), from: left, to: right), lineWidth: 0.85 * u) }
 
-        // 3: six crests gliding from the horizon toward the viewer, spaced and tapered by perspective, born and dissolving softly
-        let depths = W.depths(progress: θ / (2 * .pi))
+        // 3: five crests gliding from just behind the dome's lower edge toward the viewer, spaced and tapered by perspective, born and dissolving softly
+        let depths = water ? W.depths(progress: θ / (2 * .pi)) : []
         for s in depths {
             let env = W.envelope(s)
             guard env > 0.001 else { continue }
@@ -283,16 +346,18 @@ struct HorizonWaveView: View {
             let sp = palette(for: v)
             let kinds = HorizonTransition.kinds(night: s.night)
             for (kind, c, isLeft) in [(kinds.left, ends.0, true), (kinds.right, ends.1, false)] {
-                ctx.drawLayer { S in
-                    S.clip(to: sky)
-                    if kind == .sun {
-                        drawDawn(&S, at: c.x, dy: s.dy, layout: l, palette: sp, variant: v, glow: s.opacity, body: s.bodyOpacity, ic: ic, rt: rt)
-                    } else {
-                        drawMoon(&S, at: c.x, dy: s.dy, left: isLeft, layout: l, palette: sp, variant: v, glow: s.opacity, body: s.bodyOpacity, ic: ic, rt: rt)
+                if bodies {
+                    ctx.drawLayer { S in
+                        S.clip(to: sky)
+                        if kind == .sun {
+                            drawDawn(&S, at: c.x, dy: s.dy, layout: l, palette: sp, variant: v, glow: s.opacity, body: s.bodyOpacity, ic: ic, rt: rt)
+                        } else {
+                            drawMoon(&S, at: c.x, dy: s.dy, left: isLeft, layout: l, palette: sp, variant: v, glow: s.opacity, body: s.bodyOpacity, ic: ic, rt: rt)
+                        }
                     }
+                    drawRim(&ctx, kind: kind, at: c.x, layout: l, palette: sp, variant: v, opacity: s.opacity)
                 }
-                drawRim(&ctx, kind: kind, at: c.x, layout: l, palette: sp, variant: v, opacity: s.opacity)
-                drawShimmer(&ctx, kind: kind, at: c.x, layout: l, palette: sp, night: v == .night, phase: θ, opacity: s.opacity, ic: ic, rt: rt)
+                if water { drawShimmer(&ctx, kind: kind, at: c.x, layout: l, palette: sp, night: v == .night, phase: θ, opacity: s.opacity, ic: ic, rt: rt) }
             }
         }
     }
@@ -300,16 +365,37 @@ struct HorizonWaveView: View {
     private static func drawDawn(_ S: inout GraphicsContext, at x: CGFloat, dy: CGFloat, layout l: DayRingLayout, palette p: RingPalette, variant v: Variant,
                                  glow: Double, body: Double, ic: Bool, rt: Bool) {
         let u = l.u, h = l.horizonY + dy
-        let (g0, g1, a0, a1): (Color, Color, Double, Double) = switch v {
-        case .day: (p.sunInk, p.sunset, 0.38, 0.18)
-        case .night: (p.sunInk, p.sunset, 0.26, 0.10)
-        case .light: (hex(0xF0B93A), hex(0xE9753A), 0.30, 0.12)
+        // the warm halo: a bright core into the sun's ink, then the sunset, wide enough to read around the rays
+        let (stops, end): ([SwiftUI.Gradient.Stop], CGFloat) = switch v {
+        case .day: ([.init(color: hex(0xFFF6CC).opacity(0.62 * glow), location: 0), .init(color: p.sunInk.opacity(0.42 * glow), location: 0.28),
+                     .init(color: p.sunset.opacity(0.18 * glow), location: 0.62), .init(color: p.sunset.opacity(0), location: 1)], rt ? 22 : 36)
+        case .night: ([.init(color: hex(0xE8D494).opacity(0.38 * glow), location: 0), .init(color: p.sunInk.opacity(0.24 * glow), location: 0.30),
+                       .init(color: p.sunset.opacity(0.10 * glow), location: 0.62), .init(color: p.sunset.opacity(0), location: 1)], rt ? 20 : 32)
+        case .light: ([.init(color: hex(0xF5C74C).opacity(0.42 * glow), location: 0), .init(color: hex(0xE9753A).opacity(0.18 * glow), location: 0.42),
+                       .init(color: hex(0xE9753A).opacity(0), location: 1)], rt ? 20 : 34)
         }
-        S.fill(Path(CGRect(x: x - 40 * u, y: h - 40 * u, width: 80 * u, height: 80 * u)),
-               with: .radialGradient(SwiftUI.Gradient(stops: [.init(color: g0.opacity(a0 * glow), location: 0), .init(color: g1.opacity(a1 * glow), location: 0.45),
-                                                              .init(color: g1.opacity(0), location: 1)]),
-                                     center: CGPoint(x: x, y: h), startRadius: 0, endRadius: (rt ? 18 : 28) * u))
+        S.fill(Path(CGRect(x: x - 48 * u, y: h - 48 * u, width: 96 * u, height: 96 * u)),
+               with: .radialGradient(SwiftUI.Gradient(stops: stops), center: CGPoint(x: x, y: h), startRadius: 0, endRadius: end * u))
         let r = 9.5 * u, cc = CGPoint(x: x, y: h + 1 * u)
+        // the rays, over the halo and under the crest; they rise and sink with it and fade with its glow
+        let rv: HorizonSunRays.Variant = switch v { case .day: .day; case .night: .night; case .light: .light }
+        let peak = HorizonSunRays.peakAlpha(rv, increasedContrast: ic) * glow * body
+        if peak > 0.001 {
+            let (c0, c1, c2): (Color, Color, Color) = switch v {
+            case .day: (hex(0xFFF2B8), p.sunInk, p.sunInk)
+            case .night: (hex(0xD8BE7A), p.sunInk, p.sunInk)
+            case .light: (hex(0xE8B838), hex(0xE9753A), hex(0xE9753A))
+            }
+            let mid: Double = switch v { case .day: 0.22 / 0.42; case .night: 0.10 / 0.22; case .light: 0.5 }
+            for i in HorizonSunRays.anglesDegrees.indices {
+                let ray = HorizonSunRays.ray(index: i, center: cc, night: v == .night, reduceTransparency: rt, increasedContrast: ic, u: u)
+                let g = v == .light
+                    ? SwiftUI.Gradient(stops: [.init(color: c0.opacity(peak), location: 0), .init(color: c2.opacity(0), location: 1)])
+                    : SwiftUI.Gradient(stops: [.init(color: c0.opacity(peak), location: 0), .init(color: c1.opacity(peak * mid), location: 0.5),
+                                               .init(color: c2.opacity(0), location: 1)])
+                S.fill(ray.path, with: .linearGradient(g, startPoint: ray.inner, endPoint: ray.outer))
+            }
+        }
         var crest = Path()
         crest.addArc(center: cc, radius: r, startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
         crest.closeSubpath()
@@ -332,13 +418,17 @@ struct HorizonWaveView: View {
                                  variant v: Variant, glow: Double, body: Double, ic: Bool, rt: Bool) {
         let u = l.u, h = l.horizonY + dy
         let gc = CGPoint(x: x, y: h - 6 * u)
-        let stops: [SwiftUI.Gradient.Stop] = switch v {
-        case .day: [.init(color: p.lavender.opacity(0.28 * glow), location: 0), .init(color: hex(0x5E54A8).opacity(0.12 * glow), location: 0.5), .init(color: .clear, location: 1)]
-        case .night: [.init(color: p.lavender.opacity(0.22 * glow), location: 0), .init(color: hex(0x3E3770).opacity(0.09 * glow), location: 0.5), .init(color: .clear, location: 1)]
-        case .light: [.init(color: p.lavender.opacity(0.22 * glow), location: 0), .init(color: .clear, location: 1)]
+        // the cool halo: a pale core into lavender, then a deep violet fringe
+        let (stops, end): ([SwiftUI.Gradient.Stop], CGFloat) = switch v {
+        case .day: ([.init(color: hex(0xF4F2FF).opacity(0.46 * glow), location: 0), .init(color: p.lavender.opacity(0.30 * glow), location: 0.32),
+                     .init(color: hex(0x6F65BD).opacity(0.14 * glow), location: 0.65), .init(color: .clear, location: 1)], rt ? 20 : 34)
+        case .night: ([.init(color: hex(0xDDD8F4).opacity(0.34 * glow), location: 0), .init(color: p.lavender.opacity(0.22 * glow), location: 0.32),
+                       .init(color: hex(0x4E4688).opacity(0.10 * glow), location: 0.65), .init(color: .clear, location: 1)], rt ? 18 : 31)
+        case .light: ([.init(color: p.lavender.opacity(0.32 * glow), location: 0), .init(color: hex(0x6E61CC).opacity(0.14 * glow), location: 0.5),
+                       .init(color: .clear, location: 1)], rt ? 18 : 30)
         }
-        S.fill(Path(CGRect(x: x - 40 * u, y: gc.y - 40 * u, width: 80 * u, height: 80 * u)),
-               with: .radialGradient(SwiftUI.Gradient(stops: stops), center: gc, startRadius: 0, endRadius: (rt ? 16 : 26) * u))
+        S.fill(Path(CGRect(x: x - 48 * u, y: gc.y - 48 * u, width: 96 * u, height: 96 * u)),
+               with: .radialGradient(SwiftUI.Gradient(stops: stops), center: gc, startRadius: 0, endRadius: end * u))
         let r = 7.5 * u, m = CGPoint(x: x, y: h - 7.5 * u), ri = 0.8 * r
         // the cutout leans in toward the dome
         let ic0 = CGPoint(x: m.x + (left ? 3.4 : -3.4) * u, y: m.y - 2.6 * u)
@@ -360,8 +450,8 @@ struct HorizonWaveView: View {
                                 variant v: Variant, opacity: Double) {
         let u = l.u
         let (w, hgt, color): (CGFloat, CGFloat, Color) = kind == .sun
-            ? (26 * u, 1.4 * u, hex(0xFFF2B8).opacity((v == .night ? 0.32 : 0.55) * opacity))
-            : (24 * u, 1.2 * u, p.mixedGroup.opacity((v == .night ? 0.22 : 0.35) * opacity))
+            ? (30 * u, 1.4 * u, hex(0xFFF2B8).opacity((v == .night ? 0.40 : 0.68) * opacity))
+            : (26 * u, 1.2 * u, p.mixedGroup.opacity((v == .night ? 0.30 : 0.46) * opacity))
         ctx.fill(Path(roundedRect: CGRect(x: x - w / 2, y: l.horizonY - hgt / 2, width: w, height: hgt), cornerRadius: hgt / 2),
                  with: .linearGradient(SwiftUI.Gradient(colors: [color.opacity(0), color, color.opacity(0)]),
                                        startPoint: CGPoint(x: x - w / 2, y: 0), endPoint: CGPoint(x: x + w / 2, y: 0)))
@@ -374,14 +464,14 @@ struct HorizonWaveView: View {
         guard opacity > 0 else { return }
         let u = l.u, W = HorizonPerspectiveWater.self
         let (hi, lo): (Color, Color) = kind == .sun ? (p.sunInk, p.sunset) : (p.mixedGroup, p.lavender)
-        let peak = (night ? 0.36 : 0.52) * opacity
+        let peak = (night ? 0.44 : 0.62) * opacity
         if !rt {
             var G = ctx
             let c = CGPoint(x: x, y: l.horizonY + 6 * u)
             G.translateBy(x: c.x, y: c.y)
             G.scaleBy(x: 1, y: 9 / 22)
             G.fill(Path(ellipseIn: CGRect(x: -22 * u, y: -22 * u, width: 44 * u, height: 44 * u)),
-                   with: .radialGradient(SwiftUI.Gradient(colors: [hi.opacity(peak * 0.25), hi.opacity(0)]), center: .zero, startRadius: 0, endRadius: 22 * u))
+                   with: .radialGradient(SwiftUI.Gradient(colors: [hi.opacity(peak * 0.30), hi.opacity(0)]), center: .zero, startRadius: 0, endRadius: 22 * u))
         }
         for s in W.depths(progress: θ / (2 * .pi)) {
             let alpha = peak * pow(1 - s, 0.7) * pow(max(0, sin(.pi * s)), 0.6)
@@ -400,16 +490,25 @@ struct HorizonWaveView: View {
     }
 }
 
-/// The water under the horizon: `bandCount` crests that glide from the horizon toward the viewer over `period` seconds. Depth `s` runs 0 (at
-/// the horizon) to 1 (the front edge); spacing, breadth, stroke and opacity all follow it, so near crests are tight and faint and the
-/// front ones broad, and each is born and dissolves at zero opacity.
+/// The water under the horizon: `bandCount` crests that glide toward the viewer over `period` seconds, from 10 u behind the dome's lower
+/// edge (the water is drawn behind the ring) to 40 u under the horizon. Depth `s` runs 0 (farthest) to 1 (the front edge); spacing, breadth,
+/// stroke and opacity all follow it, so far crests are tight and faint and the front ones broad, and each is born and dissolves at zero opacity.
 enum HorizonPerspectiveWater {
-    static let bandCount = 6
-    static let period: TimeInterval = 10.0
-    /// The still frame (Reduce Motion, screenshots, tests): six evenly staggered crests.
+    static let bandCount = 5
+    static let period: TimeInterval = 6.5
+    /// The still frame (Reduce Motion, screenshots, tests): five evenly staggered crests.
     static let stillProgress = 0.35
 
-    static func waterDepth(_ l: DayRingLayout) -> CGFloat { 26 * l.u }
+    /// Where the farthest crest is born, from the horizon: 10 u above it, behind the ring's lower edge.
+    static func topOffset(_ l: DayRingLayout) -> CGFloat { -10 * l.u }
+    /// From the farthest crest to the front edge: 50 u (to 40 u under the horizon).
+    static func waterDepth(_ l: DayRingLayout) -> CGFloat { 50 * l.u }
+    /// The largest undulation of a crest at depth s (see `waveOffset`).
+    static func waveOffsetAmplitude(s: Double, layout l: DayRingLayout) -> CGFloat { (0.45 + 1.15 * CGFloat(s)) * l.u }
+    /// The water canvas's height: past the 274 u ring box, down to the front swell with its undulation and widest stroke, so it is never cut.
+    static func canvasHeight(_ l: DayRingLayout) -> CGFloat {
+        max(l.boxSize.height, (y(s: 1, layout: l) + waveOffsetAmplitude(s: 1, layout: l) + lineWidth(s: 1, layout: l, increasedContrast: true) + 1 * l.u).rounded(.up))
+    }
 
     /// Each crest's depth at a point of the loop (0...1, wrapping).
     static func depths(progress p: Double) -> [Double] {
@@ -417,14 +516,14 @@ enum HorizonPerspectiveWater {
         return (0..<bandCount).map { (Double($0) + q) / Double(bandCount) }
     }
     /// Packed near the horizon, opening up toward the viewer.
-    static func y(s: Double, layout l: DayRingLayout) -> CGFloat { l.horizonY + waterDepth(l) * CGFloat(pow(s, 1.65)) }
+    static func y(s: Double, layout l: DayRingLayout) -> CGFloat { l.horizonY + topOffset(l) + waterDepth(l) * CGFloat(pow(s, 1.50)) }
     /// 0 at birth and at the front edge, fullest in the midground.
     static func envelope(_ s: Double) -> Double { pow(max(0, sin(.pi * s)), 0.85) }
     static func lineWidth(s: Double, layout l: DayRingLayout, increasedContrast: Bool) -> CGFloat {
         CGFloat(0.65 + 0.85 * s + (increasedContrast ? 0.3 : 0)) * l.u
     }
     static func baseOpacity(s: Double, night: Bool, increasedContrast: Bool) -> Double {
-        ((night ? 0.22 : 0.30) + (increasedContrast ? 0.16 : 0)) * envelope(s)
+        ((night ? 0.18 : 0.25) + (increasedContrast ? 0.14 : 0)) * envelope(s)
     }
     /// Narrower at the horizon, a little wider in front.
     static func span(s: Double, layout l: DayRingLayout) -> ClosedRange<CGFloat> {

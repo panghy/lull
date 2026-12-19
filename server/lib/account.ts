@@ -22,6 +22,8 @@ import {
   scheduleLiveActivitySync,
   type DeletedBabyTokenSnapshot,
 } from "./live-activities/sync";
+import { invalidateUndoCheckpoint } from "./planner/state";
+import { VOLUME_UNITS } from "./planner/volume";
 import { PRONOUNS } from "./pronoun";
 import type { QStashClient } from "./qstash";
 import { isStorableText, UNSTORABLE_TEXT } from "./text";
@@ -100,6 +102,8 @@ export const signInSchema = z.object({
   authorizationCode: z.string().min(1).max(4096).optional(),
   /** Used when the family is created. A later sign-in does not change it. */
   timeZone: timeZone.optional(),
+  /** Used when the family is created. A later sign-in does not change it. */
+  volumeUnit: z.enum(VOLUME_UNITS).optional(),
   displayName: storable(z.string().trim().min(1).max(100)).optional(),
   device: deviceFieldsSchema.optional(),
 });
@@ -231,7 +235,11 @@ async function signInOnce(
   if (!memberRow) {
     const [familyRow] = await tx
       .insert(family)
-      .values({ timeZone: input.timeZone ?? "UTC", createdAt: now })
+      .values({
+        timeZone: input.timeZone ?? "UTC",
+        volumeUnit: input.volumeUnit ?? "ml",
+        createdAt: now,
+      })
       .returning();
     [memberRow] = await tx
       .insert(member)
@@ -249,9 +257,15 @@ async function signInOnce(
   }
 
   const fields = input.device ?? {};
-  if (fields.apnsToken) await releaseApnsToken(tx, fields.apnsToken, undefined);
-  if (fields.liveActivityStartToken) {
-    await releaseLiveActivityStartToken(tx, fields.liveActivityStartToken, undefined);
+  if (fields.apnsToken || fields.liveActivityStartToken) {
+    await releaseDeviceTokens(
+      tx,
+      {
+        apnsToken: fields.apnsToken,
+        liveActivityStartToken: fields.liveActivityStartToken,
+      },
+      undefined,
+    );
   }
   const { token, tokenHash } = newDeviceToken();
   const [deviceRow] = await tx
@@ -282,66 +296,80 @@ async function signInOnce(
   };
 }
 
-/**
- * An APNs token names one app install, so only one Device row may hold it. The row that
- * registers it last keeps it; an older row (the same install, signed in before) loses it.
- * Call this before writing the token to a row, in the same transaction.
- */
-async function releaseApnsToken(tx: Tx, apnsToken: string, exceptDeviceId: string | undefined) {
-  // Two requests that register one token at once must take turns, or the second would hit the
-  // unique index. The lock is held to the end of the transaction (safe behind PgBouncer).
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${apnsToken}, 0))`);
-  // Lock every device row this transaction will write, in id order: the row that holds the
-  // token and the caller's own row. Two devices that take each other's token at once would
-  // otherwise each hold one row and wait for the other.
-  await tx
-    .select({ id: device.id })
-    .from(device)
-    .where(
-      exceptDeviceId === undefined
-        ? eq(device.apnsToken, apnsToken)
-        : or(eq(device.apnsToken, apnsToken), eq(device.id, exceptDeviceId)),
-    )
-    .orderBy(asc(device.id))
-    .for("update");
-  await tx
-    .update(device)
-    .set({ apnsToken: null })
-    .where(
-      exceptDeviceId === undefined
-        ? eq(device.apnsToken, apnsToken)
-        : and(eq(device.apnsToken, apnsToken), ne(device.id, exceptDeviceId)),
-    );
+interface DeviceTokensToRelease {
+  apnsToken?: string | null;
+  liveActivityStartToken?: string | null;
 }
 
 /**
- * Mirrors `releaseApnsToken` for `device.liveActivityStartToken` so re-installs / re-sign-ins
- * cleanly take over the ActivityKit push-to-start token without colliding on its unique index.
+ * Releases unique push tokens (`apnsToken` and/or `liveActivityStartToken`) from any other
+ * `device` row before writing them to the caller's row in the same transaction.
+ *
+ * Uses a strict two-phase canonical lock order so concurrent registrations on the same or
+ * overlapping devices cannot form an ABBA deadlock (`40P01`):
+ * 1. Acquire every required `pg_advisory_xact_lock` first, deduplicated and sorted in
+ *    deterministic code-point order (`apnsToken` as-is; `'la_start:' + liveActivityStartToken`).
+ * 2. Lock the union of affected `device` rows (`apns_token`, `live_activity_start_token`, and
+ *    `exceptDeviceId` when present) in one `ORDER BY device.id ASC FOR UPDATE` query, then clear
+ *    prior token holders.
  */
-async function releaseLiveActivityStartToken(
+async function releaseDeviceTokens(
   tx: Tx,
-  startToken: string,
+  tokens: DeviceTokensToRelease,
   exceptDeviceId: string | undefined,
-) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`la_start:${startToken}`}, 0))`);
+): Promise<void> {
+  const apnsToken = tokens.apnsToken || undefined;
+  const liveActivityStartToken = tokens.liveActivityStartToken || undefined;
+  if (!apnsToken && !liveActivityStartToken) return;
+
+  // Phase 1: acquire all advisory locks in canonical code-point order before any device row lock.
+  // Two requests registering the same token take turns without colliding on unique indexes, and
+  // no request holds a device row lock while waiting on another token's advisory lock.
+  const lockKeys = [
+    ...(apnsToken ? [apnsToken] : []),
+    ...(liveActivityStartToken ? [`la_start:${liveActivityStartToken}`] : []),
+  ];
+  const canonicalLockKeys = [...new Set(lockKeys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const key of canonicalLockKeys) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+  }
+
+  // Phase 2: lock every device row this transaction will write in a single id-ordered query.
+  const lockPredicates = [
+    ...(apnsToken ? [eq(device.apnsToken, apnsToken)] : []),
+    ...(liveActivityStartToken ? [eq(device.liveActivityStartToken, liveActivityStartToken)] : []),
+    ...(exceptDeviceId !== undefined ? [eq(device.id, exceptDeviceId)] : []),
+  ];
   await tx
     .select({ id: device.id })
     .from(device)
-    .where(
-      exceptDeviceId === undefined
-        ? eq(device.liveActivityStartToken, startToken)
-        : or(eq(device.liveActivityStartToken, startToken), eq(device.id, exceptDeviceId)),
-    )
+    .where(lockPredicates.length === 1 ? lockPredicates[0]! : or(...lockPredicates))
     .orderBy(asc(device.id))
     .for("update");
-  await tx
-    .update(device)
-    .set({ liveActivityStartToken: null })
-    .where(
-      exceptDeviceId === undefined
-        ? eq(device.liveActivityStartToken, startToken)
-        : and(eq(device.liveActivityStartToken, startToken), ne(device.id, exceptDeviceId)),
-    );
+
+  if (apnsToken) {
+    await tx
+      .update(device)
+      .set({ apnsToken: null })
+      .where(
+        exceptDeviceId === undefined
+          ? eq(device.apnsToken, apnsToken)
+          : and(eq(device.apnsToken, apnsToken), ne(device.id, exceptDeviceId)),
+      );
+  }
+  if (liveActivityStartToken) {
+    await tx
+      .update(device)
+      .set({ liveActivityStartToken: null })
+      .where(
+        exceptDeviceId === undefined
+          ? eq(device.liveActivityStartToken, liveActivityStartToken)
+          : and(
+              eq(device.liveActivityStartToken, liveActivityStartToken),
+              ne(device.id, exceptDeviceId),
+            ),
+      );
+  }
 }
 
 /** The family's oldest baby (`createdAt`, then `id`). */
@@ -452,15 +480,18 @@ export async function updateDevice(
         .where(eq(member.id, session.memberId))
         .for("key share");
       if (!owner) throw unauthorized();
-      if (fields.apnsToken) await releaseApnsToken(tx, fields.apnsToken, session.deviceId);
-      if (fields.liveActivityStartToken) {
-        await releaseLiveActivityStartToken(tx, fields.liveActivityStartToken, session.deviceId);
-      }
+      await releaseDeviceTokens(
+        tx,
+        {
+          apnsToken: fields.apnsToken,
+          liveActivityStartToken: fields.liveActivityStartToken,
+        },
+        session.deviceId,
+      );
     }
     const [row] = await tx
       .update(device)
       .set({
-        ...(fields.platform !== undefined && { platform: fields.platform }),
         ...(fields.appBuild !== undefined && { appBuild: fields.appBuild }),
         ...(fields.toolManifest !== undefined && { toolManifest: fields.toolManifest }),
         ...(fields.apnsToken !== undefined && { apnsToken: fields.apnsToken }),
@@ -609,6 +640,7 @@ export async function updateBabyById(
       .where(and(eq(baby.id, id), eq(baby.familyId, session.familyId)))
       .returning();
     if (!row) throw babyNotFound();
+    await invalidateUndoCheckpoint(tx, id);
     return { baby: row, previousDreamFeed: before.dreamFeed };
   });
   if (patch.name !== undefined || patch.dreamFeed !== undefined) {

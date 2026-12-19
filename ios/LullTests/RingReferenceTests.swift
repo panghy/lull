@@ -92,18 +92,16 @@ import SwiftUI
             let backdrop = h.isNight ? Color(red: 7 / 255, green: 8 / 255, blue: 18 / 255) : Color(red: 0x14 / 255, green: 0x14 / 255, blue: 0x3C / 255)
             let view = ZStack(alignment: .topLeading) {
                 backdrop
-                VStack(spacing: 8) {
                 ZStack {
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .water)
                     DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .celestials)
                     HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                     if let p = sc.planningProgress { PlanningLightView(boxWidth: CGFloat(metrics.side), mode: .shimmer, palette: palette, fixedProgress: p) }
                     DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal, plan: sc.plan)
                         .position(metrics.layout.centerBlockPosition)
                 }
                 .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-                DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: sc.stale, metrics: metrics, calendar: cal, plan: sc.plan)
-                }
                 .offset(x: 20, y: 20)
             }
             .frame(width: 402, height: 350)
@@ -173,17 +171,15 @@ import SwiftUI
                 let metrics = RingMetrics(width: 402)
                 let view = ZStack(alignment: .topLeading) {
                     backdrop
-                    VStack(spacing: 8) {
                     ZStack {
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .water)
                         DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                        HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .celestials)
                         HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                         DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
                             .position(metrics.layout.centerBlockPosition)
                     }
                     .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-                    DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
-                    }
                     .offset(x: 20, y: 20)
                 }
                 .frame(width: 402, height: 350)
@@ -221,17 +217,15 @@ import SwiftUI
             let metrics = RingMetrics(width: 402)
             let view = ZStack(alignment: .topLeading) {
                 backdrop
-                VStack(spacing: 8) {
                 ZStack {
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .water)
                     DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side))
-                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase)
+                    HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), fixedPhase: HorizonWaveMotion.stillPhase, layer: .celestials)
                     HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: sc.now, palette: palette, calendar: cal)
                     DayRingCenter(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
                         .position(metrics.layout.centerBlockPosition)
                 }
                 .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
-                DayRingChip(home: h, ring: ring, palette: palette, now: sc.now, stale: false, metrics: metrics, calendar: cal, plan: sc.plan)
-                }
                 .offset(x: 20, y: 20)
             }
             .frame(width: 402, height: 350)

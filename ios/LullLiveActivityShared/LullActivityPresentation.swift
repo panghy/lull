@@ -7,7 +7,7 @@ import Foundation
 /// number is a native timer anchored to a time (`Clock`), and the bar is a native timer progress over a fixed range (`Track`). `now` is
 /// read only for the VoiceOver sentence.
 nonisolated struct LullActivityPresentation: Equatable {
-    enum Tint: Equatable { case lavender, sand, coral, mint, sun }
+    enum Tint: Equatable { case lavender, sand, overdue, mint, sun }
 
     enum Clock: Equatable {
         /// Counts up from the time (asleep for, feeding for, overdue for).
@@ -92,7 +92,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         switch p {
         case .nap, .napStirring, .napWakeSoon, .napWakeOpen, .nightWakeSoon: .lavender
         case .putDownSoon, .putDownIdeal, .napShouldWake, .feedDue: .sand
-        case .putDownOverdue, .napMustWake, .feedOverdue: .coral
+        case .putDownOverdue, .napMustWake, .feedOverdue: .overdue
         case .feedBreast, .feedUpcoming: .mint
         }
     }
@@ -116,7 +116,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         case .napWakeOpen: return "Can wake"
         case .napShouldWake: return "Time to wake"
         case .napMustWake: return "Wake now"
-        case .putDownSoon: return bed ? "Bedtime soon" : "Nap soon"
+        case .putDownSoon:
+            if s.inCueZone == true { return bed ? "Bedtime soon" : "Nap soon" }
+            return bed ? "Bedtime in" : "Next nap in"
         case .putDownIdeal: return bed ? "Bedtime now" : "Nap now"
         case .putDownOverdue: return bed ? "Bedtime overdue" : "Nap overdue"
         case .feedUpcoming: return dream ? "Dream feed soon" : "Feed soon"
@@ -169,15 +171,22 @@ nonisolated struct LullActivityPresentation: Equatable {
         }
     }
 
-    /// "Bottle ~120 ml", "Dream feed ~110 ml", "Breast feed", "Feed".
+    /// "Bottle ~120 ml" (or "Bottle ~4 oz"), "Dream feed ~110 ml", "Breast feed", "Feed".
     static func feedName(_ s: LullActivityAttributes.ContentState) -> String {
-        let amount = s.feedAmountMl.map { " ~\($0) ml" } ?? ""
+        let amount = s.feedAmountMl.map { " ~\(s.unit.format($0))" } ?? ""
         if s.isDreamFeed == true { return "Dream feed" + (s.feedMethod == "breast" ? "" : amount) }
         switch s.feedMethod {
         case "bottle": return "Bottle" + amount
         case "breast": return "Breast feed"
         default: return "Feed" + amount
         }
+    }
+
+    /// `feedName` for VoiceOver: "Bottle about 120 millilitres", "Bottle about 4 fluid ounces".
+    static func spokenFeedName(_ s: LullActivityAttributes.ContentState) -> String {
+        let named = feedName(s)
+        guard let ml = s.feedAmountMl else { return named }
+        return named.replacingOccurrences(of: " ~\(s.unit.format(ml))", with: " about \(s.unit.spoken(ml))")
     }
 
     // MARK: Buttons
@@ -217,9 +226,9 @@ nonisolated struct LullActivityPresentation: Equatable {
                 if let ml = s.feedAmountMl {
                     if p == .feedOverdue {
                         return [secondary("Log Actual", req(.logBottle), "Log actual feed in Lull", link: feedLink),
-                                primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle now")]
+                                primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle now")]
                     }
-                    return [second, primary("Log \(ml) ml", req(.logBottle, amount: ml), "Log a \(ml) millilitre bottle")]
+                    return [second, primary("Log \(s.unit.format(ml))", req(.logBottle, amount: ml), "Log a \(s.unit.spokenAdjective(ml)) bottle")]
                 }
                 // no amount: Log feed already opens the Feeding card, so no second link
                 return [second, primary("Log feed", req(.logBottle), "Log the feed in Lull", link: feedLink)]
@@ -246,8 +255,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         let label = phaseLabel.replacingOccurrences(of: " · ", with: ", ")
         switch clock {
         case .countDown(let to):
-            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) : label
-            parts.append("\(lead) in \(minutes(to.timeIntervalSince(now)))")
+            // "Nap soon" reads "Nap in 52 minutes"; "Next nap in" already has its "in".
+            let lead = label.hasSuffix(" soon") ? String(label.dropLast(5)) + " in" : (label.hasSuffix(" in") ? label : label + " in")
+            parts.append("\(lead) \(minutes(to.timeIntervalSince(now)))")
         case .countUp(let from):
             let since = minutes(now.timeIntervalSince(from))
             parts.append([.putDownOverdue, .putDownIdeal, .feedDue, .feedOverdue].contains(phase) ? "\(label), due \(since) ago" : "\(label) for \(since)")
@@ -257,7 +267,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         if let t = s.targetDate, s.target != nil {
             let at = Fmt.clockAmPm(t, calendar: calendar)
             switch s.target {
-            case .feedAt, .feedNow: parts.append("\(feedName(s).replacingOccurrences(of: "~", with: "about ").replacingOccurrences(of: " ml", with: " millilitres")) at \(at)")
+            case .feedAt, .feedNow: parts.append("\(spokenFeedName(s)) at \(at)")
             case .wakeIn: parts.append("ideal wake at \(at)")
             case .idealDown: parts.append("ideal at \(at)")
             case .downBy: parts.append("down by \(at)")

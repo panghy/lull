@@ -1,0 +1,1 @@
+ALTER TABLE "family" ADD COLUMN "prefer_byok" boolean DEFAULT false NOT NULL;

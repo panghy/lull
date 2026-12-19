@@ -138,6 +138,7 @@ export function mergePlannedRow(
   }
 
   const hardLimit = base.hardLimit ?? cleanIncoming.hardLimit;
+  const durationMin = cleanIncoming.durationMin ?? base.durationMin;
   const why = base.why ?? cleanIncoming.why;
   const confidence = base.confidence ?? cleanIncoming.confidence;
   return {
@@ -147,6 +148,7 @@ export function mergePlannedRow(
     likely: base.likely,
     latest: base.latest,
     ...(hardLimit !== undefined ? { hardLimit } : {}),
+    ...(durationMin !== undefined ? { durationMin } : {}),
     ...(why !== undefined ? { why } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
     ...(gradient !== undefined ? { gradient } : {}),
@@ -173,12 +175,12 @@ export async function snapshotLinkedSleepRows(
   babyId: string,
   rows: PlanRow[],
   preTurnRows: PlanRow[] | null,
-): Promise<void> {
+): Promise<Set<string>> {
   const linked = rows.filter(
     (row): row is PlanRow & { sleepEventId: string } =>
       isSleepRow(row) && typeof row.sleepEventId === "string",
   );
-  if (linked.length === 0) return;
+  if (linked.length === 0) return new Set();
 
   const sleepIds = [...new Set(linked.map((row) => row.sleepEventId))];
   const existingEvents = await tx
@@ -200,24 +202,27 @@ export async function snapshotLinkedSleepRows(
     if (ev.plannedRow && stableJson(ev.plannedRow) === stableJson(merged)) continue;
     changes.push({ id: ev.id, plannedRow: merged });
   }
-  if (changes.length === 0) return;
+  if (changes.length === 0) return new Set();
 
   const [fam] = await tx
     .select({ rev: family.rev })
     .from(family)
     .where(eq(family.id, familyId))
     .for("no key update");
-  if (!fam) return;
+  if (!fam) return new Set();
 
   let rev = fam.rev;
+  const modified = new Set<string>();
   for (const change of changes) {
     rev += 1;
     await tx
       .update(event)
       .set({ plannedRow: change.plannedRow, rev })
       .where(and(eq(event.id, change.id), eq(event.babyId, babyId)));
+    modified.add(change.id);
   }
   await tx.update(family).set({ rev }).where(eq(family.id, familyId));
+  return modified;
 }
 
 /** A sleep that started further than this from a row's time is not that row's sleep. */

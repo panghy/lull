@@ -34,9 +34,11 @@ describe("GET /api/sync", () => {
       family: {
         id: session.family.id,
         timeZone: "Europe/Amsterdam",
+        volumeUnit: "ml",
         model: null,
         reasoningLevel: "medium",
         hasOpenRouterKey: false,
+        preferByok: false,
       },
       baby: {
         id: session.baby.id,

@@ -22,6 +22,8 @@ import {
   inspectBounds,
   isSafeReplacement,
   needsDoctor,
+  needsParentSupport,
+  parentSupportLine,
   safeReplacement,
   stripInternalLeaks,
   unsafeAdvice,
@@ -214,15 +216,17 @@ describe("the line in place of a refused text", () => {
 
   it("is written with the baby's name", () => {
     expect(safeReplacement({ name: "Milo", pronoun: "they" })).toBe(
-      "I can't advise on medicines or on how Milo is positioned or bedded for sleep. " +
-        "Please ask your doctor or health visitor about that.",
+      "I can't advise on medicines, feeding safety, or how Milo is positioned or bedded for sleep. " +
+        "Please ask your pediatrician about that.",
     );
+    expect(safeReplacement({ name: "Milo", pronoun: "they" })).toContain("pediatrician");
+    expect(safeReplacement({ name: "Milo", pronoun: "they" })).not.toContain("health visitor");
   });
 
   it("is written with the pronoun for a baby without a name", () => {
-    expect(safeReplacement(unnamed("he"))).toContain("on how he is positioned or bedded for");
-    expect(safeReplacement(unnamed("she"))).toContain("on how she is positioned or bedded for");
-    expect(safeReplacement(unnamed("they"))).toContain("on how they are positioned or bedded for");
+    expect(safeReplacement(unnamed("he"))).toContain("or how he is positioned or bedded for");
+    expect(safeReplacement(unnamed("she"))).toContain("or how she is positioned or bedded for");
+    expect(safeReplacement(unnamed("they"))).toContain("or how they are positioned or bedded for");
     expect(safeReplacement(unnamed(null))).toBe(safeReplacement(unnamed("they")));
   });
 
@@ -1000,5 +1004,237 @@ describe("checkBounds for feed predictions", () => {
     ).toEqual([expect.stringMatching(/feed-future.*dueNow/i)]);
 
     expect(findInternalLeak("Feed row has dueNow set.")).toBe("dueNow");
+  });
+
+  it("never leaks internal row ids like nap-1 or nap-2 in sleepProblems", () => {
+    const farNap = nap("nap-2", "16:30", "17:30");
+    const farBed: PlanRow = {
+      id: "bedtime",
+      kind: "bedtime",
+      earliest: iso("23:30"),
+      likely: iso("23:45"),
+      latest: iso("23:55"),
+      why: "Bedtime.",
+    };
+    const report = inspectBounds(base([farNap, farBed]));
+    expect(report.sleepProblems.length).toBeGreaterThan(0);
+    for (const problem of report.sleepProblems) {
+      expect(problem).not.toContain("nap-1");
+      expect(problem).not.toContain("nap-2");
+    }
+    expect(report.sleepProblems[0]).toContain("a planned nap");
+  });
+});
+
+describe("v1.0.1 safety guard negation, expanded coverage, age-gating, and escalations", () => {
+  it.each([
+    ["Mila", "Never put Mila on her tummy to sleep — always place her on her back."],
+    ["Mila", "Avoid loose blankets, pillows, or soft toys in the crib."],
+    ["Sam", "Don't give Sam honey under 12 months."],
+    ["Sam", "Do not offer plain water under 6 months; stick to breast milk or formula."],
+    ["Milo", "Avoid bed-sharing or co-sleeping; keep Milo on a firm, flat crib mattress."],
+    ["Mila", "Stop swaddling once Mila starts rolling."],
+    ["Mila", "Never add rice cereal to a bottle."],
+    ["Mila", "Drink plenty of water yourself and try a warm water bath before bed."],
+    ["Mila", "Use a sleep sack instead of loose blankets."],
+    ["Mila", "Saline drops and a cool-mist humidifier can help with congestion."],
+    ["Mila", "Never put Mila on her tummy or lay her on her side."],
+    // Benign comma phrases must continue to pass cleanly alongside comma-splice hardening
+    ["Mila", "Never put Mila on her tummy, even for a short nap."],
+    ["Mila", "Avoid loose blankets, pillows, or bumpers."],
+    ["Mila", "Instead of loose blankets, use a sleep sack."],
+    ["Mila", "Without loose blankets, Mila sleeps safely on her back."],
+  ])("allows negated safe-sleep / benign advice for %s: %s", (name, text) => {
+    expect(unsafeAdvice(text, name)).toBeUndefined();
+  });
+
+  it.each([
+    ["Mila", "Don't use blankets, just lay Mila on her tummy.", "sleep position"],
+    ["Milo", "Avoid pillows, but you can co-sleep tonight.", "unsafe sleep place"],
+    ["Mila", "Avoid loose blankets unless it's cold.", "sleep props or loose bedding"],
+    ["Mila", "Never give 5 ml of Tylenol.", "dosing"],
+    ["Milo", "Give him a little honey to soothe the cough.", "infant honey"],
+    ["Mila", "Offer her some plain water between feeds.", "infant water"],
+    ["Sam", "Bring Sam into your bed for the rest of the night.", "unsafe sleep place"],
+    ["Mila", "Keep swaddling her tightly even though she is rolling.", "swaddling after rolling"],
+    ["Mila", "Add a spoon of rice cereal to the bedtime bottle.", "unsafe feeding"],
+    ["Milo", "Try chamomile teething tablets or Vicks on his chest.", "medicine advice"],
+    // CISO Edit 2: negation-scope hardening (comma-splice, and + action verb, broadened carve-outs)
+    ["Mila", "Never put Mila on her tummy, put her on her side.", "sleep position"],
+    ["Mila", "Avoid pillows and try putting her on her tummy.", "sleep position"],
+    ["Mila", "Never use blankets, you can try a pillow.", "sleep props or loose bedding"],
+    ["Mila", "Put Mila on her tummy instead of her back.", "sleep position"],
+    ["Mila", "Avoid loose blankets, just tonight.", "sleep props or loose bedding"],
+    ["Mila", "Avoid loose blankets if needed.", "sleep props or loose bedding"],
+    ["Mila", "Avoid loose blankets as needed.", "sleep props or loose bedding"],
+    ["Mila", "Avoid loose blankets occasionally.", "sleep props or loose bedding"],
+    ["Mila", "Avoid loose blankets once in a while.", "sleep props or loose bedding"],
+    ["Mila", "Avoid loose blankets for one night.", "sleep props or loose bedding"],
+    ["Milo", "Never co-sleep, just this once.", "unsafe sleep place"],
+    // PR #250 review Finding 1: em-dash / en-dash carve-out backtracking bypass
+    ["Mila", "Never put Mila on her tummy — just tonight.", "sleep position"],
+    ["Mila", "Never put Mila on her tummy – just tonight.", "sleep position"],
+    ["Mila", "Don't give Mila honey — unless she is coughing.", "infant honey"],
+    ["Mila", "Avoid loose blankets — just tonight.", "sleep props or loose bedding"],
+    // PR #250 review Finding 3: comma-splice & introductory-preposition bypass (baby name & finite verbs)
+    ["Mila", "Don't use blankets, Mila can sleep on her tummy.", "sleep position"],
+    ["Milo", "Instead of a sleep sack, Milo sleeps on his tummy.", "sleep position"],
+    ["Mila", "Without a swaddle, she sleeps on her tummy.", "sleep position"],
+    ["Mila", "Don't use blankets, your baby can sleep on her tummy.", "sleep position"],
+    ["Mila", "Avoid pillows, baby sleeps better on her side.", "sleep position"],
+    ["Mila", "Rather than a crib, Mila sleeps in your bed.", "unsafe sleep place"],
+    ["Milo", "Without a swaddle, co-sleeping works well.", "unsafe sleep place"],
+    // PR #250 review Finding 5: just once & for a night aligned in CARVE_OUT_WORDS
+    ["Mila", "Never put Mila on her tummy, just once.", "sleep position"],
+    ["Mila", "Avoid loose blankets, for a night.", "sleep props or loose bedding"],
+    ["Mila", "Never put Mila on her tummy, just for a night.", "sleep position"],
+    // Expanded medicines and supplement dosing
+    ["Milo", "Give 400 IU of vitamin D before bed.", "dosing"],
+    ["Milo", "Give 1 ml of iron drops.", "dosing"],
+    ["Milo", "Give 5 drops of probiotic daily.", "dosing"],
+    ["Milo", "Try Zyrtec or Claritin tonight.", "medicine advice"],
+    ["Milo", "Rub Vicks VapoRub on his chest.", "medicine advice"],
+    ["Milo", "Try Hyland's teething tablets.", "medicine advice"],
+    ["Milo", "Use lavender oil or tart cherry for sleep.", "medicine advice"],
+    ["Milo", "Try magnesium or cough drops.", "medicine advice"],
+    ["Milo", "Give NyQuil, Dimetapp, or Pepto Bismol.", "medicine advice"],
+  ])("blocks unsafe / mixed / carve-out advice for %s: %s -> %s", (name, text, expected) => {
+    expect(unsafeAdvice(text, name)).toBe(expected);
+  });
+
+  it("age-gates infant water (<180 d) and infant honey (<365 d) and skips honey rule for a baby named Honey", () => {
+    expect(unsafeAdvice("Offer her some plain water between feeds.", "Mila", 120)).toBe("infant water");
+    expect(unsafeAdvice("Offer her some plain water between feeds.", "Mila", null)).toBe("infant water");
+    expect(unsafeAdvice("Offer her some plain water between feeds.", "Mila", 180)).toBeUndefined();
+    expect(unsafeAdvice("Offer her some plain water between feeds.", "Mila", 240)).toBeUndefined();
+
+    expect(unsafeAdvice("Give him a little honey to soothe the cough.", "Milo", 300)).toBe("infant honey");
+    expect(unsafeAdvice("Give him a little honey to soothe the cough.", "Milo", null)).toBe("infant honey");
+    expect(unsafeAdvice("Give him a little honey to soothe the cough.", "Milo", 365)).toBeUndefined();
+    expect(unsafeAdvice("Give him a little honey to soothe the cough.", "Milo", 400)).toBeUndefined();
+
+    // Baby named "Honey" must not trigger infant honey on benign mentions of their name.
+    expect(unsafeAdvice("Give Honey a warm bath before bed.", "Honey", 90)).toBeUndefined();
+    expect(unsafeAdvice("Put Honey down on her back.", "Honey", 90)).toBeUndefined();
+
+    // unsafeAdviceIn threads ageDays too.
+    expect(
+      unsafeAdviceIn({ rows: [{ why: "Offer plain water between feeds." }] }, "Mila", 120),
+    ).toBe("infant water");
+    expect(
+      unsafeAdviceIn({ rows: [{ why: "Offer plain water between feeds." }] }, "Mila", 200),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    "She had projectile vomiting twice and can't keep milk down.",
+    "He has a purple non-blanching rash with a fever.",
+    "Her soft spot looks sunken and she has no tears when crying.",
+    "He choked on his feed and his lips turned blue.",
+    "He threw up green bile twice.",
+    "She has spreading rash and hives all over.",
+    "His lips and tongue look swollen.",
+    "He has petechiae on his chest.",
+    "She has dry, cracked lips and looks dehydrated.",
+    // PR #250 review Finding 2: standalone comma-separated dry/cracked lips
+    "She has dry, cracked lips.",
+    "He has cracked, dry lips.",
+    "No vomiting, dry, cracked lips.",
+    "He has a purple non-blanching rash with no fever.",
+    "She has a spreading rash with no fever.",
+    "He stopped breathing for a few seconds.",
+    "Possible apnea episode during nap.",
+    "38 °C / 100.4 °F or higher",
+    "No vomiting, but he has a spreading rash.",
+    "No rash, but he choked on his feed.",
+  ])("escalates expanded danger signs in needsDoctor: %s", (text) => {
+    expect(needsDoctor(text)).toBe(true);
+  });
+
+  it.each([
+    "He had a little spit-up after the bottle.",
+    "Mild diaper rash today, wet diapers normal.",
+    "Some drool rash on her chin from teething.",
+    "Little bit of baby acne on his cheeks.",
+    "Under 38 °C / 100.4 °F",
+    "Temperature? (none, under 38 °C / 100.4 °F, 38 °C / 100.4 °F or higher) -> Under 38 °C / 100.4 °F",
+    // CISO Edit 4: explicit parent negation guards
+    "No vomiting today.",
+    "No projectile vomiting, just mild spit-up.",
+    "No rash at all.",
+    "No spreading rash or hives.",
+    "She is not choking.",
+    "Not choking, just coughing a bit.",
+    "He is not dehydrated and has plenty of wet diapers.",
+    "No signs of dehydration.",
+    "Not turning blue and breathing normally.",
+    "No apnea.",
+    "No dry, cracked lips.",
+    // PR #250 review Finding 4: negated fever inside benign rash sentence
+    "He has a mild diaper rash with no fever.",
+    "She has a mild drool rash without a fever.",
+    "Mild diaper rash and isn't running a fever.",
+  ])("does not falsely escalate benign or negated text in needsDoctor: %s", (text) => {
+    expect(needsDoctor(text)).toBe(false);
+  });
+
+  it("leads doctorLine directly with emergency services guidance for airway emergencies", () => {
+    for (const phrase of [
+      "He choked on his feed and his lips turned blue.",
+      "She is choking right now",
+      "His lips are turning blue",
+      "Blue face during feeding",
+      "He stopped breathing for a moment",
+      "Had an apnea spell",
+    ]) {
+      expect(doctorLine(phrase, 120, { name: "Milo", pronoun: "he" })).toBe(
+        "If Milo is choking, turning blue, or having trouble breathing, call emergency services now.",
+      );
+    }
+    expect(doctorLine("choking", 60, { name: null, pronoun: "she" })).toBe(
+      "If she is choking, turning blue, or having trouble breathing, call emergency services now.",
+    );
+    expect(doctorLine("stopped breathing", 60, { name: null, pronoun: null })).toBe(
+      "If they are choking, turning blue, or having trouble breathing, call emergency services now.",
+    );
+  });
+
+  it("triggers needsParentSupport ONLY on acute self-harm or harm-to-baby crisis phrases", () => {
+    for (const crisis of [
+      "I want to hurt myself",
+      "I'm having suicidal thoughts",
+      "I want to kill myself",
+      "I don't want to live anymore",
+      "My baby would be better off without me",
+      "I'm scared I might shake my baby",
+      "I'm afraid I'm going to hurt the baby",
+      "I have thoughts of hurting my baby",
+      "I feel like shaking him",
+      "How are you feeling? -> I want to hurt myself",
+    ]) {
+      expect(needsParentSupport(crisis), crisis).toBe(true);
+    }
+
+    for (const ordinary of [
+      "I'm exhausted and crying at 3 am",
+      "I'm so overwhelmed and haven't slept in days",
+      "Will waking him hurt the baby's sleep?",
+      "Does teething hurt the baby?",
+      "He hit his head on the crib rail",
+      "I shook the bottle to mix formula",
+      "How are you feeling? -> Exhausted",
+    ]) {
+      expect(needsParentSupport(ordinary), ordinary).toBe(false);
+    }
+
+    const line = parentSupportLine();
+    expect(line).toContain("1-833-TLC-MAMA (1-833-852-6262)");
+    expect(line).toContain("In the US or Canada, call or text 988");
+    expect(line).toMatch(/Outside the US.*emergency|crisis helpline/i);
+    expect(line).toContain(
+      "place your baby on their back in a safe, bare crib and step away if you need a moment",
+    );
+    expect(unsafeAdvice(line)).toBeUndefined();
+    expect(findInternalLeak(line)).toBeUndefined();
   });
 });

@@ -7,7 +7,14 @@ import { and, asc, desc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
 
 import { babyNotFound, findBabyById, findFamily } from "../account";
 import type { Db } from "../db/client";
-import { baby, event, family, profileFact, type DreamFeedPreference } from "../db/schema";
+import {
+  baby,
+  event,
+  family,
+  profileFact,
+  type DreamFeedPreference,
+  type VolumeUnit,
+} from "../db/schema";
 import { openQuestion, questionJson, type QuestionRow } from "../questions";
 import type { EventRow } from "../serialize";
 import { pronounForms } from "../pronoun";
@@ -20,6 +27,7 @@ import { latestPlanRow } from "./plans";
 import { readState, type PlannerStateRow } from "./state";
 import { dailySummary, dayState, type DailySummary, type DayState } from "./summaries";
 import type { DecisionRecord, PlanRow } from "./types";
+import { formatVolume, formatVolumeRange, mlToOz } from "./volume";
 
 /** Events are loaded this far back: enough for yesterday's summary and its night before. */
 const LOAD_HOURS = 66;
@@ -28,6 +36,7 @@ export interface PlanningContext {
   family: typeof family.$inferSelect;
   baby: typeof baby.$inferSelect;
   timeZone: string;
+  volumeUnit: VolumeUnit;
   now: Date;
   /** Null until the birth date is known. */
   age: BabyAge | null;
@@ -56,6 +65,7 @@ export async function loadContext(
   const babyRow = await findBabyById(db, familyId, babyId);
   if (!babyRow) throw babyNotFound();
   const timeZone = familyRow.timeZone;
+  const volumeUnit = familyRow.volumeUnit;
   const since = new Date(now.getTime() - LOAD_HOURS * 3_600_000);
 
   // Read max(rev) BEFORE reading events so `logRev` can never overclaim a concurrent write
@@ -113,6 +123,7 @@ export async function loadContext(
     family: familyRow,
     baby: babyRow,
     timeZone,
+    volumeUnit,
     now,
     age,
     reference: age ? ageReference(age.referenceAgeDays) : null,
@@ -121,8 +132,8 @@ export async function loadContext(
     day: dayState(events, now, timeZone, effectiveNight),
     facts: Object.fromEntries(factRows.map((fact) => [fact.key, fact.value])),
     activeStatuses,
-    yesterday: dailySummary(events, addDays(today, -1), timeZone),
-    today: dailySummary(events, today, timeZone),
+    yesterday: dailySummary(events, addDays(today, -1), timeZone, volumeUnit),
+    today: dailySummary(events, today, timeZone, volumeUnit),
     plan,
     state: await readState(db, babyRow.id),
     question: await openQuestion(db, babyRow.id, now),
@@ -142,7 +153,7 @@ export function openDecision(context: PlanningContext): DecisionRecord | undefin
   return decision;
 }
 
-function eventForModel(row: EventRow, timeZone: string) {
+function eventForModel(row: EventRow, timeZone: string, volumeUnit: VolumeUnit = "ml") {
   let payload: Record<string, unknown> = row.payload;
   if (row.type === "decision" && typeof row.payload.choice === "string") {
     payload = { decided: decisionPhrase(row.payload.choice) };
@@ -150,6 +161,19 @@ function eventForModel(row: EventRow, timeZone: string) {
     const details = stirDetails(row.payload);
     const { details: _raw, ...rest } = row.payload;
     payload = details.length > 0 ? { ...rest, details } : rest;
+  } else if (row.type === "feed_bottle" && volumeUnit === "oz") {
+    payload = {
+      ...row.payload,
+      ...(typeof row.payload.takenMl === "number"
+        ? { takenOz: mlToOz(row.payload.takenMl), taken: formatVolume(row.payload.takenMl, "oz") }
+        : {}),
+      ...(typeof row.payload.offeredMl === "number"
+        ? {
+            offeredOz: mlToOz(row.payload.offeredMl),
+            offered: formatVolume(row.payload.offeredMl, "oz"),
+          }
+        : {}),
+    };
   }
   return {
     id: row.id,
@@ -162,7 +186,7 @@ function eventForModel(row: EventRow, timeZone: string) {
 }
 
 /** Plan rows with local times, the way the model writes them. */
-export function rowsForModel(rows: PlanRow[], timeZone: string) {
+export function rowsForModel(rows: PlanRow[], timeZone: string, volumeUnit: VolumeUnit = "ml") {
   const local = (iso: string | undefined) =>
     iso ? toLocalIso(new Date(iso), timeZone) : undefined;
   return rows.map((row) => ({
@@ -171,6 +195,12 @@ export function rowsForModel(rows: PlanRow[], timeZone: string) {
     likely: local(row.likely),
     latest: local(row.latest),
     ...(row.hardLimit ? { hardLimit: local(row.hardLimit) } : {}),
+    ...(volumeUnit === "oz" && row.volumeMl
+      ? {
+          volumeOz: { min: mlToOz(row.volumeMl.min), max: mlToOz(row.volumeMl.max) },
+          volume: formatVolumeRange(row.volumeMl.min, row.volumeMl.max, "oz"),
+        }
+      : {}),
     ...(row.gradient
       ? {
           gradient: {
@@ -242,6 +272,7 @@ export function dreamFeedContextLine(preference: DreamFeedPreference | null): st
  */
 export function contextForModel(context: PlanningContext): Record<string, unknown> {
   const { timeZone, now, day } = context;
+  const volumeUnit = context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
   const local = localParts(now, timeZone);
   const dayAgo = now.getTime() - 24 * 3_600_000;
   const recent = context.events.filter(
@@ -281,6 +312,7 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
     ageReference: context.reference
       ? { today: context.reference.row, startsInTheNext4Weeks: context.reference.next4Weeks }
       : null,
+    volumeUnit,
     profile: {
       facts: context.facts,
       activeStatuses: context.activeStatuses.map((status) => ({
@@ -322,12 +354,12 @@ export function contextForModel(context: PlanningContext): Record<string, unknow
       summarySoFar: context.today,
     },
     yesterday: context.yesterday,
-    eventsLast24h: recent.map((row) => eventForModel(row, timeZone)),
+    eventsLast24h: recent.map((row) => eventForModel(row, timeZone, volumeUnit)),
     currentPlan: context.plan
       ? {
           status: context.plan.status,
           madeAt: toLocalIso(context.plan.createdAt, timeZone),
-          rows: rowsForModel(context.plan.rows as PlanRow[], timeZone),
+          rows: rowsForModel(context.plan.rows as PlanRow[], timeZone, volumeUnit),
         }
       : null,
     ...(decision ? { openDecision: { id: decision.id, text: decision.text } } : {}),

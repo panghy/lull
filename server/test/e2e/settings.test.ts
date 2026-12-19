@@ -38,6 +38,8 @@ describe("settings", () => {
       toolSupport: true,
       modelListed: true,
       shortlist: SHORTLIST,
+      preferByok: false,
+      volumeUnit: "ml",
     });
     // No key: nothing to ask OpenRouter about.
     expect(ctx.openrouter.requests).toEqual(["GET /models"]);

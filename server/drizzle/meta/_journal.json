@@ -148,6 +148,48 @@
       "when": 1797414409333,
       "tag": "0020_product_event",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797481409225,
+      "tag": "0021_planner_undo_checkpoint",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797513441161,
+      "tag": "0022_family_prefer_byok",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797518905855,
+      "tag": "0023_device_parent_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797581646179,
+      "tag": "0024_apple_notification_log_attribution",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797596187695,
+      "tag": "0025_family_volume_unit",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797607884430,
+      "tag": "0026_device_watch_key",
+      "breakpoints": true
     }
   ]
 }

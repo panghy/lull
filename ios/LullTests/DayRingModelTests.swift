@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Lull
 
 /// What is on the ring for the mock's sample day (7:05 AM to 7:00 PM).
@@ -234,6 +235,68 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(target.arc).lowerBound, m.degrees(at: t(14, 10)), accuracy: 1e-9)
     }
 
+    // MARK: LUL-51: the predicted nap stays on the ring while the plan is redone after Asleep
+
+    /// The morning before the nap starts: nap 1 at 9:00 (no should-wake yet: the planner sets it once the sleep starts), nap 2 at 1:00, nap 3 at 4:00.
+    func replanPlan(nap1Wake: Date? = nil, nap1Sleep: String? = nil) -> PlanDTO {
+        let n1 = PlanRow(id: "nap-1", kind: PlanKind.nap, earliest: t(8, 45), likely: t(9), latest: t(9, 30),
+                         gradient: Gradient(cueFrom: t(8, 40), idealDown: t(9), mustDownBy: t(9, 30), shouldWakeBy: nap1Wake), sleepEventId: nap1Sleep)
+        let n2 = PlanRow(id: "nap-2", kind: PlanKind.nap, earliest: t(12, 45), likely: t(13), latest: t(13, 20),
+                         gradient: Gradient(cueFrom: t(12, 40), idealDown: t(13), mustDownBy: t(13, 20)))
+        let n3 = PlanRow(id: "nap-3", kind: PlanKind.nap, earliest: t(15, 45), likely: t(16), latest: t(16, 20),
+                         gradient: Gradient(cueFrom: t(15, 40), idealDown: t(16), mustDownBy: t(16, 20)))
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20))
+        return PlanDTO(rows: [n1, n2, n3, bed], dayStart: t(7), createdAt: t(7))
+    }
+
+    func testAnOnTimeNapBeforeTheReplanKeepsItsPredictedPillInPlace() {
+        let ev = [sleep("open", t(9), nil)]
+        let m = ring(now: t(9, 1), events: ev, plan: replanPlan())
+        XCTAssertEqual(m.openSleepExpectedEnd, t(10, 5), "the planned span's end: the same pixels as the dotted pill before Asleep")
+        XCTAssertEqual(m.plannedNaps.map(\.id), ["nap-2", "nap-3"], "nap 1 is drawn as the sleep, not twice; the later naps stay")
+    }
+
+    func testTheReplannedShouldWakeTakesOverTheMomentItArrives() {
+        let ev = [sleep("open", t(9), nil)]
+        let m = ring(now: t(9, 1), events: ev, plan: replanPlan(nap1Wake: t(10, 20), nap1Sleep: "open"))
+        XCTAssertEqual(m.openSleepExpectedEnd, t(10, 20), "the server's should-wake")
+        XCTAssertEqual(m.plannedNaps.map(\.id), ["nap-2", "nap-3"])
+    }
+
+    func testALateOrEarlyPutDownBeforeTheReplanProjectsThePlannedLengthFromItsStart() {
+        let late = ring(now: t(9, 56), events: [sleep("open", t(9, 55), nil)], plan: replanPlan())
+        XCTAssertEqual(late.openSleepExpectedEnd, t(11), "9:55 + 65 min")
+        XCTAssertEqual(late.plannedNaps.map(\.id), ["nap-2", "nap-3"])
+        let early = ring(now: t(8, 1), events: [sleep("open", t(8), nil)], plan: replanPlan())
+        XCTAssertEqual(early.openSleepExpectedEnd, t(9, 5), "8:00 + 65 min")
+        XCTAssertEqual(early.plannedNaps.map(\.id), ["nap-2", "nap-3"])
+    }
+
+    func testAPutDownNearTheSpansEndNeverLeavesASliver() throws {
+        let row = try XCTUnwrap(replanPlan().rows.first)
+        // 9:45 is within 45 min of 9:00, but the span ends at 10:05, only 20 min on: the planned length from 9:45 instead
+        XCTAssertEqual(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(9, 45), nil), row: row), t(10, 50))
+        // a minute earlier the span still has more than 20 min: its end
+        XCTAssertEqual(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(9, 44), nil), row: row), t(10, 5))
+        // 45 min before is still on time
+        XCTAssertEqual(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(8, 15), nil), row: row), t(10, 5))
+        // far from the plan (2 h late): the planned length from the put-down
+        XCTAssertEqual(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(11), nil), row: row), t(12, 5))
+    }
+
+    func testNoExpectedEndForNightSleepOrWithoutARow() {
+        let bed = PlanRow(id: "bed", kind: PlanKind.bedtime, earliest: t(19), likely: t(19), latest: t(19, 20),
+                          gradient: Gradient(idealDown: t(19), shouldWakeBy: t(23)))
+        XCTAssertNil(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(19), nil), row: bed), "never for bedtime")
+        XCTAssertNil(DayRingGeometry.openSleepExpectedEnd(open: sleep("open", t(9), nil), row: nil))
+    }
+
+    func testACompletedNapKeepsTheLaterPlannedNapsWhileTheReplanRuns() {
+        let m = ring(now: t(10, 5), events: [sleep("done", t(9), t(10))], plan: replanPlan())
+        XCTAssertNil(m.openSleepExpectedEnd)
+        XCTAssertEqual(m.plannedNaps.map(\.id), ["nap-2", "nap-3"])
+    }
+
     // MARK: Overdue: the coral overrun arc
 
     /// A put-down past its down-by: a coral arc from the down-by to now, and the put-down window stays on the ring (not the next sleep's).
@@ -274,5 +337,126 @@ import XCTest
         let across = ring(now: t(31, 10), events: ev, plan: night(canWake: t(30, 15), should: t(30, 30), must: t(30, 45)))
         XCTAssertEqual(across.end, t(31))
         XCTAssertEqual(across.overrun, t(30, 45)...t(31), "from must wake 6:45 to the ring's end, not to now")
+    }
+
+    // MARK: Overdue colours on the dome: the warm amber accent
+
+    func testTheOverdueEyebrowStopwatchAndChipAreTheWarmAmberAccent() {
+        for p in [RingPalette.day, .night, .light] {
+            XCTAssertEqual(DayRingCenter.labelColor(.overdue, palette: p), p.overdue)
+            XCTAssertEqual(DayRingCenter.labelColor(.due, palette: p), p.sand)
+            XCTAssertEqual(DayRingCenter.labelColor(.normal, palette: p), p.text)
+            XCTAssertNotEqual(DayRingCenter.labelColor(.overdue, palette: p), p.coral)
+            XCTAssertEqual(DayRingCenter.timerColor(isOverdue: true, palette: p), p.overdue)
+            XCTAssertEqual(DayRingCenter.timerColor(isOverdue: false, palette: p), p.text)
+            XCTAssertEqual(DayRingChip.color(isOverdue: true, windowIsOpen: true, stale: true, palette: p), p.overdue, "overdue wins")
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: true, stale: false, palette: p), p.sand)
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: false, stale: true, palette: p), p.sand)
+            XCTAssertEqual(DayRingChip.color(isOverdue: false, windowIsOpen: false, stale: false, palette: p), p.text)
+        }
+    }
+
+    // MARK: Ghosts stay clear of the sun and the moon (TF31)
+
+    func prediction(_ id: String, at: Date, due: Bool = false) -> FeedPrediction {
+        FeedPrediction(id: id, method: .bottle, earliest: at.addingTimeInterval(-900), likely: at, latest: at.addingTimeInterval(900), isDueNow: due, at: at)
+    }
+
+    func testAGhostAtEitherEndIsClampedClearOfTheEndpointLikeTheBadges() {
+        let l = DayRingLayout(boxWidth: 360)
+        let lo = DayRingGeometry.startDegrees + l.badgeEndClearance, hi = DayRingGeometry.startDegrees + DayRingGeometry.sweep - l.badgeEndClearance
+        var m = ring(now: t(13, 20), events: events(open: false))
+        // at the ring's end (bedtime by day; ~7:45 AM sunrise by night) and at its start
+        XCTAssertEqual(m.ghostDegrees(prediction("end", at: m.end), layout: l), hi, accuracy: 1e-9)
+        XCTAssertEqual(m.ghostDegrees(prediction("past", at: m.end.addingTimeInterval(600)), layout: l), hi, accuracy: 1e-9)
+        XCTAssertEqual(m.ghostDegrees(prediction("start", at: m.start), layout: l), lo, accuracy: 1e-9)
+        // the same as a logged badge at those times
+        XCTAssertEqual(l.markers([DayRingLayout.MarkPoint(id: "x", degrees: m.degrees(at: m.end))]).first?.degrees ?? 0, hi, accuracy: 1e-9)
+        // a ghost mid-ring is where its time is
+        XCTAssertEqual(m.ghostDegrees(prediction("mid", at: t(15)), layout: l), m.degrees(at: t(15)), accuracy: 1e-9)
+        // due now just before the end: pushed past now, but no further than the clearance
+        m.now = m.end.addingTimeInterval(-120)
+        let due = prediction("due", at: m.now, due: true)
+        XCTAssertLessThanOrEqual(m.ghostDegrees(due, layout: l), hi + 1e-9)
+        XCTAssertEqual(m.ghostDegrees(due, layout: l), hi, accuracy: 1e-9)
+        // due mid-ring keeps its offset after now
+        m.now = t(13, 20)
+        XCTAssertEqual(m.ghostDegrees(prediction("due-mid", at: m.now, due: true), layout: l), m.degrees(at: m.now) + l.dueGhostOffsetDegrees, accuracy: 1e-9)
+    }
+
+    func testTheGhostsTapTargetFollowsItsClampedPlace() throws {
+        let l = DayRingLayout(boxWidth: 360)
+        var m = ring(now: t(13, 20), events: events(open: false))
+        m.predictedFeeds = [prediction("end", at: m.end), prediction("start", at: m.start)]
+        let targets = m.predictedTargets(layout: l, calendar: cal)
+        XCTAssertEqual(targets.count, 2)
+        for (target, f) in zip(targets, m.predictedFeeds) {
+            let d = m.ghostDegrees(f, layout: l)
+            XCTAssertEqual(target.degrees, d, accuracy: 1e-9)
+            let c = l.point(.degrees(d), radius: l.radius)
+            XCTAssertEqual(target.center.x, c.x, accuracy: 1e-9); XCTAssertEqual(target.center.y, c.y, accuracy: 1e-9)
+            XCTAssertLessThan(target.center.y + l.badgeRadius, l.horizonY, "\(f.id): the whole ghost is above the water")
+            XCTAssertEqual(DayRingModel.target(at: c, in: targets, layout: l)?.id, target.id, "\(f.id): tappable")
+        }
+    }
+
+    // MARK: The centre's numerals: heavy again (TF31)
+
+    func testTheCentreNumeralsAreHeavyAndTheirUnitsSemibold() {
+        XCTAssertEqual(DayRingCenter.numeralWeight(increasedContrast: false), .heavy)
+        XCTAssertEqual(DayRingCenter.numeralWeight(increasedContrast: true), .black)
+        XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: false), .semibold)
+        XCTAssertEqual(DayRingCenter.unitWeight(increasedContrast: true), .bold)
+    }
+
+    // MARK: Overdue in the dome: "Nap / overdue by / 45 min", kept inside the arc's chord (TF31 round 2)
+
+    func testAnOverdueTitleSplitsIntoItsSubjectAndOverdueBy() {
+        for (title, subject) in [("Dream feed overdue", "Dream feed"), ("Nap overdue", "Nap"), ("Bedtime overdue", "Bedtime"), ("Feed overdue", "Feed"),
+                                 ("Nap Overdue", "Nap")] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, subject, title); XCTAssertEqual(h.subtitle, "overdue by", title)
+        }
+        for title in ["Nap in", "Awake", "Feed now", "Dream feed now", "Wake in", "Overdue"] {
+            let h = DayRingCenter.displayHeader(for: title)
+            XCTAssertEqual(h.title, title); XCTAssertNil(h.subtitle, title)
+        }
+    }
+
+    func testTheEyebrowAndThePillStayInsideTheDomesChord() {
+        for side in [230.0, 362, 760] {
+            let w = CGFloat(side), l = DayRingLayout(boxWidth: w)
+            XCTAssertEqual(DayRingCenter.eyebrowMaxWidth(side: w), 0.46 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.maxWidth(side: w), 0.56 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.fontSize(side: w), 0.035 * w, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).horizontal, 9 * l.u, accuracy: 1e-9)
+            XCTAssertEqual(DayRingChip.padding(layout: l).vertical, 4.5 * l.u, accuracy: 1e-9)
+            // the pill at the bottom of the centre block (about 205 u) fits the chord inside the track there, with room on each side
+            let y = l.centerBlockPosition.y + 55 * l.u, inner = l.radius - l.trackWidth / 2
+            let chord = 2 * sqrt(max(0, inner * inner - (y - l.center.y) * (y - l.center.y)))
+            XCTAssertLessThan(DayRingChip.maxWidth(side: w) + 2 * 20 * l.u, chord, "\(side): 20 u clear of the track each side")
+            // and the eyebrow near the top of the block (about 105 u)
+            let ey = l.centerBlockPosition.y - 50 * l.u
+            let echord = 2 * sqrt(max(0, inner * inner - (ey - l.center.y) * (ey - l.center.y)))
+            XCTAssertLessThan(DayRingCenter.eyebrowMaxWidth(side: w) + 2 * 20 * l.u, echord, "\(side): the eyebrow")
+        }
+    }
+}
+
+// MARK: LUL-46: the night ring's morning wake arc comes from the bedtime row
+
+extension DayRingModelTests {
+    func testTheNightRingShowsTheBedtimeMorningWindowBeforeAndAfterAnOvernightFeed() {
+        let g = Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(29, 30), shouldWakeBy: t(30, 45), mustWakeBy: t(31, 30))
+        let p = PlanDTO(rows: [PlanRow(id: "bedtime", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20), gradient: g, sleepEventId: "n1")],
+                        dayStart: t(7, 5), createdAt: t(19))
+        let morning = DayRingModel.Window(kind: .wake, opens: t(29, 30), turns: t(30, 45), closes: t(31, 30))
+        let before = ring(now: t(26), events: [sleep("n1", t(19, 10), nil)], plan: p)
+        XCTAssertTrue(before.isNight)
+        XCTAssertEqual(before.windows, [morning], "the first sleep of the night")
+        let resettled = [sleep("n1", t(19, 10), t(26, 40)), feed("f1", t(26, 45)), sleep("n2", t(27, 5), nil)]
+        let after = ring(now: t(28, 35), events: resettled, plan: p)
+        XCTAssertTrue(after.isNight)
+        XCTAssertEqual(after.windows, [morning], "the re-settle after the feed keeps the bedtime row's morning")
     }
 }

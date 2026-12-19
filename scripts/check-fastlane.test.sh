@@ -131,6 +131,10 @@ EOF
 module AscSigningHelpers
 end
 EOF
+  cat >"$root/fastlane/widget_extension_verify.rb" <<'EOF'
+module WidgetExtensionVerify
+end
+EOF
   printf '2026 Clement Pang\n' >"$root/fastlane/metadata/copyright.txt"
   printf 'LIFESTYLE\n' >"$root/fastlane/metadata/primary_category.txt"
   printf 'UTILITIES\n' >"$root/fastlane/metadata/secondary_category.txt"
@@ -381,10 +385,43 @@ if err="$("$here/check-fastlane.sh" "$tmp/extra-privacy-type" 2>&1)"; then
 fi
 [[ "$err" == *"unexpected NSPrivacyCollectedDataTypes: NSPrivacyCollectedDataTypePreciseLocation"* ]] || fail "must report the unexpected type, got: $err"
 
+# 18b. The widget extension's privacy manifest (LUL-10): a missing one, tracking, or collected data fails; a clean one passes
+widget_manifest() {
+  local root="$1" tracking="$2" collected="$3"
+  mkdir -p "$root/LullWidgets/Resources"
+  cat >"$root/LullWidgets/Resources/PrivacyInfo.xcprivacy" <<EOF2
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<$tracking/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	$collected
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array/>
+</dict>
+</plist>
+EOF2
+}
+seed_valid "$tmp/widget-ok"; widget_manifest "$tmp/widget-ok" false "<array/>"
+"$here/check-fastlane.sh" "$tmp/widget-ok" >/dev/null 2>&1 || fail "a clean widget privacy manifest must pass"
+seed_valid "$tmp/widget-missing"; mkdir -p "$tmp/widget-missing/LullWidgets"
+if err="$("$here/check-fastlane.sh" "$tmp/widget-missing" 2>&1)"; then fail "a missing widget privacy manifest must fail"; fi
+[[ "$err" == *"missing required file: LullWidgets/Resources/PrivacyInfo.xcprivacy"* ]] || fail "must name the widget manifest, got: $err"
+seed_valid "$tmp/widget-track"; widget_manifest "$tmp/widget-track" true "<array/>"
+if err="$("$here/check-fastlane.sh" "$tmp/widget-track" 2>&1)"; then fail "a tracking widget manifest must fail"; fi
+[[ "$err" == *"LullWidgets/Resources/PrivacyInfo.xcprivacy: NSPrivacyTracking must be false"* ]] || fail "must report tracking, got: $err"
+seed_valid "$tmp/widget-collect"; widget_manifest "$tmp/widget-collect" false "<array><dict><key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeName</string></dict></array>"
+if err="$("$here/check-fastlane.sh" "$tmp/widget-collect" 2>&1)"; then fail "collected data in the widget manifest must fail"; fi
+[[ "$err" == *"NSPrivacyCollectedDataTypes must be empty"* ]] || fail "must report collected data, got: $err"
+
 # 19. Invalid Ruby syntax & ScreenshotHelpers unit tests when ruby is available
-tests=18
+tests=22
 if command -v ruby >/dev/null 2>&1; then
-  tests=20
+  tests=25
   seed_valid "$tmp/bad-ruby"
   printf 'platform :ios do\n  lane :broken do\n' >"$tmp/bad-ruby/fastlane/Fastfile"
   if err="$("$here/check-fastlane.sh" "$tmp/bad-ruby" 2>&1)"; then
@@ -452,6 +489,7 @@ if command -v ruby >/dev/null 2>&1; then
   ' || fail "ScreenshotHelpers Ruby unit tests failed"
 
   ruby "$here/../ios/fastlane/asc_signing_helpers_test.rb" >/dev/null || fail "AscSigningHelpers Ruby unit tests failed"
+  ruby "$here/../ios/fastlane/widget_extension_verify_test.rb" >/dev/null || fail "WidgetExtensionVerify Ruby unit tests failed"
 fi
 
 echo "check-fastlane: $tests tests passed"

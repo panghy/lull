@@ -42,10 +42,11 @@ struct DayRingLayout: Equatable {
     /// The sea line runs a little past both ends, fading out.
     var horizonLeftX: CGFloat { 10 * u }
     var horizonRightX: CGFloat { 350 * u }
-    /// The centre block sits a little below the middle between the top of the window line and the horizon (the context pill is under the dome).
+    /// The centre block (the readout with its context pill) sits just below the middle between the top of the window line and the horizon
+    /// (about 151.6 u): clear of both with the tallest state at xxxLarge.
     var centerBlockPosition: CGPoint {
         let winTop = center.y - windowRadius
-        return CGPoint(x: center.x, y: winTop + 0.54 * (horizonY - winTop))
+        return CGPoint(x: center.x, y: winTop + 0.52 * (horizonY - winTop))
     }
     /// The endpoint times hang from here, under the water.
     var timestampY: CGFloat { horizonY + 10 * u }
@@ -191,8 +192,10 @@ struct RingPalette: Equatable {
     var diaper: Color
     /// A "…" marker that mixes feeds and diapers: white by day, dark ink in the light theme, the knob colour at night.
     var mixedGroup: Color
-    /// Overdue (a put-down past its down-by, a feed 15 minutes late, asleep past must-wake): coral, muted by night.
+    /// The palette's coral (alarm red). Not used for overdue any more: see `overdue`.
     var coral: Color
+    /// Overdue (a put-down past its down-by, a feed 15 minutes late, asleep past must-wake): a calm warm amber-orange, muted by night.
+    var overdue: Color
 
     /// The zone bar's gradient: lavender to rose, in this palette's own tones.
     var zoneBarColors: [Color] { [lavender.opacity(0.55), lavender.opacity(0.9), sunset.opacity(0.9)] }
@@ -203,38 +206,41 @@ struct RingPalette: Equatable {
     static let day = RingPalette(bg: hex(0x0E1030), track: hex(0xB5ABF7, 0.11), nap: hex(0x8F85E6), napNow: hex(0xC3BBFF),
                                  lavender: hex(0xB5ABF7), zone: hex(0xE6D1A8), mint: hex(0x93DCC4), sunInk: hex(0xFCD466), sunset: hex(0xFA9454),
                                  text: hex(0xF0F0FC), dim: hex(0xA8ABD6), faint: hex(0x7C7FB0), sand: hex(0xE6D1A8), chipBg: hex(0xB5ABF7, 0.12),
-                                 diaper: hex(0xF2B48C), mixedGroup: hex(0xFFFFFF), coral: hex(0xFF6B66))
+                                 diaper: hex(0xF2B48C), mixedGroup: hex(0xFFFFFF), coral: hex(0xFF6B66),
+                                 overdue: hex(0xF59342))
     static let night = RingPalette(bg: hex(0x05060E), track: hex(0x7A70B8, 0.10), nap: hex(0x4F4790), napNow: hex(0x7F74C4),
                                    lavender: hex(0x7A70B8), zone: hex(0xA8946F), mint: hex(0x5E9484), sunInk: hex(0xB89648), sunset: hex(0xA8663F),
                                    text: hex(0xBDB6CC), dim: hex(0x77728F), faint: hex(0x55516B), sand: hex(0xA8946F), chipBg: hex(0x7A70B8, 0.09),
-                                   diaper: hex(0xB08A70), mixedGroup: hex(0xD9D2E8), coral: hex(0xC85A56))
+                                   diaper: hex(0xB08A70), mixedGroup: hex(0xD9D2E8), coral: hex(0xC85A56),
+                                   overdue: hex(0xCC7D3B))
     static let light = RingPalette(bg: hex(0xF4F1FB), track: hex(0x6E61CC, 0.13), nap: hex(0x8E83E0), napNow: hex(0x5B4EC2),
                                    lavender: hex(0x6E61CC), zone: hex(0xC9973A), mint: hex(0x2E9C7E), sunInk: hex(0xB27C00), sunset: hex(0xE9753A),
                                    text: hex(0x1B1A3A), dim: hex(0x5E5C86), faint: hex(0x8886AB), sand: hex(0x8A6A2B), chipBg: hex(0x6E61CC, 0.10),
-                                   diaper: hex(0xC46A2F), mixedGroup: hex(0x1B1A3A), coral: hex(0xD9433E))
+                                   diaper: hex(0xC46A2F), mixedGroup: hex(0x1B1A3A), coral: hex(0xD9433E),
+                                   overdue: hex(0xAD520E))
 }
 
 /// The line glyphs of the anchors and of the feed and diaper badges, drawn around (0, 0) and scaled by `u`.
 /// How a predicted feed's ghost is drawn: its glyph (a drop for a breast feed, else a bottle), solid when due or in its window (else dashed and
-/// dimmer), and, for the dream feed, a small moon on its rim. Mint while coming, sand while due, coral with a halo once overdue.
+/// dimmer), and, for the dream feed, a small moon on its rim. Mint while coming, sand while due, the warm amber overdue accent with a halo once overdue.
 struct GhostStyle: Equatable {
     enum Glyph: Equatable { case bottle, drop }
-    enum Tint: Equatable { case mint, sand, coral }
+    enum Tint: Equatable { case mint, sand, overdue }
     var glyph: Glyph
     var prominent: Bool
     var moon: Bool
     var tint: Tint
-    var halo: Bool { tint == .coral }
+    var halo: Bool { tint == .overdue }
 
     init(_ f: FeedPrediction, now: Date) {
         glyph = f.method == .breast ? .drop : .bottle
         prominent = f.isDueNow || f.isInWindow(now: now)
         moon = f.isDreamFeed
-        tint = f.isOverdue ? .coral : (f.isDueNow ? .sand : .mint)
+        tint = f.isOverdue ? .overdue : (f.isDueNow ? .sand : .mint)
     }
 
     func color(in p: RingPalette) -> Color {
-        switch tint { case .mint: p.mint; case .sand: p.sand; case .coral: p.coral }
+        switch tint { case .mint: p.mint; case .sand: p.sand; case .overdue: p.overdue }
     }
 }
 

@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import SwiftData
 import UserNotifications
 @testable import Lull
@@ -185,13 +186,13 @@ import UserNotifications
 
     func testTheMarksSitAtFixedPlacesAndTheKnobMovesBetweenThem() throws {
         let bar = try XCTUnwrap(awakeHome(now: t(14, 50)).zoneBar(now: t(14, 50)))   // awake 12:38, cues 2:35, ideal 2:55, down by 3:10
-        XCTAssertEqual(bar.slots, [0, 0.42, 0.71, 1])
+        XCTAssertEqual(bar.slots, [0, 0.34, 0.67, 1])
         XCTAssertEqual(bar.position(of: t(12, 38)), 0, accuracy: 0.001)
-        XCTAssertEqual(bar.position(of: t(14, 35)), 0.42, accuracy: 0.001, "on the mark: at its label")
-        XCTAssertEqual(bar.position(of: t(14, 55)), 0.71, accuracy: 0.001)
+        XCTAssertEqual(bar.position(of: t(14, 35)), 0.34, accuracy: 0.001, "on the mark: at its label")
+        XCTAssertEqual(bar.position(of: t(14, 55)), 0.67, accuracy: 0.001)
         XCTAssertEqual(bar.position(of: t(15, 10)), 1, accuracy: 0.001)
         // between 2:35 and 2:55 (20 min): halfway is halfway between the two places
-        XCTAssertEqual(bar.position(of: t(14, 45)), 0.565, accuracy: 0.001)
+        XCTAssertEqual(bar.position(of: t(14, 45)), 0.505, accuracy: 0.001)
         XCTAssertEqual(bar.position(of: t(11, 0)), 0, "before the start")
         XCTAssertEqual(bar.position(of: t(16, 0)), 1, "after the end")
     }
@@ -202,7 +203,7 @@ import UserNotifications
         }
         XCTAssertEqual(bar(3).slots, [0, 0.5, 1])
         XCTAssertEqual(bar(2).slots, [0, 1])
-        XCTAssertEqual(bar(4).slots, [0, 0.42, 0.71, 1])
+        XCTAssertEqual(bar(4).slots, [0, 0.34, 0.67, 1])
     }
 
     func testBeforeTheWindowOpensTheBarAndTheChipSayWhen() throws {
@@ -700,7 +701,7 @@ import UserNotifications
 
     func testEachMiddleLabelIsCentredOnItsTickAndTheEndLabelsAlignWithTheBarsEnds() {
         // 362 wide, the four fixed places, labels as wide as their text
-        let ticks = [0, 0.42, 0.71, 1].map { $0 * 362 }
+        let ticks = [0, 0.34, 0.67, 1].map { $0 * 362 }
         let c = ZoneBarModel.labelCenters(ticks: ticks, widths: [55, 64, 48, 58], barWidth: 362)
         XCTAssertEqual(c[0], 27.5, accuracy: 0.001, "the first label starts where the bar starts")
         XCTAssertEqual(c[1], ticks[1], accuracy: 0.001, "under its tick")
@@ -885,6 +886,13 @@ import UserNotifications
         XCTAssertEqual(f.side / DayRingLayout.aspectRatio + HomeFit.overhead + HomeFit.externalChipHeight + 280, 590, accuracy: 0.001, "the anchors just clear the pinned section")
     }
 
+    /// TF31: the pill moved inside the dome; on the iPhone SE the ring gains the 34 pt its row used to take.
+    func testTheRingNoLongerKeepsARowForThePill() {
+        XCTAssertEqual(HomeFit.externalChipHeight, 0)
+        let f = HomeFit.fit(widthSide: 335, pageHeight: 590, zoneBarHeight: 96, restHeight: 280)
+        XCTAssertEqual(f.side, (590 - HomeFit.overhead - 280) * DayRingLayout.aspectRatio, accuracy: 0.001)
+    }
+
     func testTheRingNeverShrinksBelowItsFloorAndNeverGrows() {
         let tiny = HomeFit.fit(widthSide: 335, pageHeight: 400, zoneBarHeight: 96, restHeight: 300)
         XCTAssertEqual(tiny, HomeFit(side: HomeFit.minSide, zoneBarPinned: false, measured: true), "too little room: the smallest ring (230), and the page scrolls")
@@ -898,12 +906,14 @@ import UserNotifications
     // MARK: Past the limit: coral
 
     /// The zone bar's time left turns coral once the window has closed ("past the limit"), in the palette of the time of day.
-    func testTheZoneBarsTimeLeftIsCoralPastTheLimit() throws {
+    func testTheZoneBarsTimeLeftIsOverdueAmberPastTheLimit() throws {
         let bar = ZoneBarModel(title: "Nap window", start: t(12, 38), end: t(15, 10), marks: [])
         XCTAssertEqual(bar.timeLeft(now: t(15, 20)), "past the limit")
         XCTAssertTrue(bar.isPastLimit(now: t(15, 10))); XCTAssertFalse(bar.isPastLimit(now: t(15, 9)))
-        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), RingPalette.day.coral)
-        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: true), RingPalette.night.coral)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), RingPalette.day.overdue)
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: true), RingPalette.night.overdue)
+        XCTAssertNotEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15, 20), night: false), Theme.coral, "calm amber, not the destructive coral")
+        XCTAssertEqual(ZoneBarView.dayGradientEnd, RingPalette.day.overdue.opacity(0.9), "the day bar flows into the overdue amber")
         XCTAssertEqual(ZoneBarView.timeLeftColor(bar: bar, now: t(15), night: false), Theme.text, "time left: the usual text")
     }
 
@@ -916,5 +926,169 @@ import UserNotifications
         XCTAssertEqual(c.label, "Nap overdue"); XCTAssertEqual(c.seconds, 35 * 60)
         XCTAssertEqual(h.headline(now: now, calendar: cal, plan: plan()), "Nap overdue · was due 2:55pm")
         XCTAssertEqual(c.chip, "was due 2:55 · awake 2h 52m")
+    }
+}
+
+// MARK: LUL-46: the night's morning wake zone bar (Option A, two stages, four marks)
+
+extension HomeV2Tests {
+    /// Bedtime 7:00 PM; the morning: can wake 5:30, ideal 6:45, should wake 7:30. `legacy`: a cached bedtime that knows only can wake.
+    func morningPlan(legacy: Bool = false) -> PlanDTO {
+        let g = legacy ? Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: night(5, 30))
+            : Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: night(5, 30), shouldWakeBy: night(6, 45), mustWakeBy: night(7, 30))
+        let bed = PlanRow(id: "bedtime", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20), gradient: g, sleepEventId: "n1")
+        return PlanDTO(rows: [bed], dayStart: t(7, 5), createdAt: t(19))
+    }
+    func downAt710() -> [EventDTO] { [EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 10), end: nil, updatedAt: t(19, 10))] }
+    /// Down at 7:10, up at 2:40 for a feed, back asleep at 3:05: the second sleep of the same night.
+    func resettled() -> [EventDTO] {
+        [EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 10), end: night(2, 40), updatedAt: night(2, 40)),
+         EventDTO(id: "f1", type: EventKind.bottle, start: night(2, 45), end: night(2, 45), updatedAt: night(2, 45)),
+         EventDTO(id: "n2", type: EventKind.sleep, start: night(3, 5), end: nil, updatedAt: night(3, 5))]
+    }
+    func morningBar(_ ev: [EventDTO], now: Date, plan p: PlanDTO) throws -> ZoneBarModel {
+        let h = HomeModel.make(events: ev, plan: p, now: now, calendar: cal)
+        XCTAssertTrue(h.isNight, "still the night at \(Fmt.clock(now, calendar: cal))")
+        XCTAssertEqual(h.phase, .asleep)
+        return try XCTUnwrap(h.zoneBar(now: now, plan: p))
+    }
+
+    func testTheNightBarHasTheFourMorningMarksAndCountsToTheMorning() throws {
+        let p = morningPlan()
+        let early = try morningBar(downAt710(), now: night(4, 35), plan: p)
+        XCTAssertEqual(early.title, "Morning window")
+        XCTAssertEqual(early.marks.map(\.label), ["asleep", "can wake", "ideal", "should wake"])
+        XCTAssertEqual(early.marks.map { Fmt.clock($0.time, calendar: cal) }, ["7:10", "5:30", "6:45", "7:30"])
+        XCTAssertEqual(early.slots, [0, 0.34, 0.67, 1])
+        XCTAssertEqual(early.litFrom, 1, "the morning zone is lit from can wake")
+        XCTAssertEqual(early.timeLeft(now: night(4, 35)), "morning in 55 min")
+        XCTAssertFalse(early.isPastLimit(now: night(4, 35)))
+        XCTAssertLessThan(early.position(of: night(4, 35)), 0.34, "the knob is in the muted overnight stretch")
+        XCTAssertEqual(early.position(of: night(5, 30)), 0.34, accuracy: 0.001, "at can wake: at its tick")
+
+        let inZone = try morningBar(downAt710(), now: night(6, 15), plan: p)
+        XCTAssertEqual(inZone.timeLeft(now: night(6, 15)), "1 h 15 min left", "to should wake 7:30")
+        XCTAssertFalse(inZone.isPastLimit(now: night(6, 15)))
+        XCTAssertGreaterThan(inZone.position(of: night(6, 15)), 0.34); XCTAssertLessThan(inZone.position(of: night(6, 15)), 0.67)
+
+        let late = try morningBar(downAt710(), now: night(7, 40), plan: p)
+        XCTAssertEqual(late.timeLeft(now: night(7, 40)), "past the limit")
+        XCTAssertTrue(late.isPastLimit(now: night(7, 40)))
+        XCTAssertEqual(late.position(of: night(7, 40)), 1)
+    }
+
+    func testADaytimeNapKeepsItsOwnLabelsAndCountdown() throws {
+        let bar = try XCTUnwrap(asleepHome(now: t(11, 50)).zoneBar(now: t(11, 50), plan: plan()))
+        XCTAssertEqual(bar.marks.map(\.label), ["asleep", "can wake", "should wake", "must wake"])
+        XCTAssertNil(bar.opensAt); XCTAssertNil(bar.litFrom); XCTAssertTrue(bar.hasUpperBound)
+        XCTAssertEqual(bar.timeLeft(now: t(11, 50)), "1 h 20 min left")
+    }
+
+    /// A cached bedtime with only can wake: the bar never cries "past the limit" once the morning may begin.
+    func testALegacyBedtimeWithOnlyCanWakeNeverFalselyAlarms() throws {
+        let p = morningPlan(legacy: true)
+        let bar = try morningBar(downAt710(), now: night(4, 35), plan: p)
+        XCTAssertEqual(bar.marks.map(\.label), ["asleep", "can wake"])
+        XCTAssertFalse(bar.hasUpperBound)
+        XCTAssertEqual(bar.timeLeft(now: night(4, 35)), "morning in 55 min")
+        let open = try morningBar(downAt710(), now: night(5, 35), plan: p)
+        XCTAssertFalse(open.isPastLimit(now: night(5, 35)), "no false amber alarm")
+        XCTAssertEqual(open.timeLeft(now: night(5, 35)), "morning open")
+        XCTAssertEqual(ZoneBarView.timeLeftColor(bar: open, now: night(5, 35), night: true), Theme.text)
+    }
+
+    func testAResettleAfterAnOvernightFeedInheritsTheBedtimeMorning() throws {
+        let bar = try morningBar(resettled(), now: night(4, 35), plan: morningPlan())
+        XCTAssertEqual(bar.marks.map(\.label), ["asleep", "can wake", "ideal", "should wake"])
+        XCTAssertEqual(bar.marks.map { Fmt.clock($0.time, calendar: cal) }, ["3:05", "5:30", "6:45", "7:30"], "asleep since the re-settle")
+        XCTAssertEqual(bar.timeLeft(now: night(4, 35)), "morning in 55 min")
+        XCTAssertEqual(try morningBar(resettled(), now: night(7, 40), plan: morningPlan()).timeLeft(now: night(7, 40)), "past the limit")
+    }
+
+    /// The two-stage track: muted twilight to can wake (0.34), then lit lavender to the warm amber of the morning.
+    func testTheNightTrackIsTwoStagesSplitAtCanWake() throws {
+        let bar = try morningBar(downAt710(), now: night(4, 35), plan: morningPlan())
+        let stops = try XCTUnwrap(ZoneBarView.morningStops(bar: bar, night: true))
+        let n = RingPalette.night
+        XCTAssertEqual(stops.map(\.location), [0, 0.34, 0.34, 0.67, 1])
+        XCTAssertEqual(stops.map(\.color), [n.lavender.opacity(0.24), n.lavender.opacity(0.34), n.lavender.opacity(0.72), n.lavender.opacity(0.88), n.sunset.opacity(0.86)])
+        XCTAssertNil(ZoneBarView.morningStops(bar: try XCTUnwrap(asleepHome(now: t(11, 50)).zoneBar(now: t(11, 50))), night: false),
+                     "the day bar keeps its one-stage gradient")
+    }
+
+    /// On the narrowest bars (280 pt folded Duo, 338 pt iPhone 17 Pro) the four labels, measured in Inter as the app sets them, never
+    /// touch and each stays over its tick; at 338 pt both middle labels sit exactly on their ticks, at 280 pt can wake does and ideal gives
+    /// way a few points to "should wake" (less than the old 0.42 / 0.71 places made it).
+    func testTheFourMorningLabelsFitTheNarrowestBarsWithoutOverlapOrDrift() throws {
+        let bar = try morningBar(downAt710(), now: night(4, 35), plan: morningPlan())
+        func measured(_ m: ZoneBarModel.Mark) -> Double {
+            func w(_ s: String, _ size: CGFloat, _ weight: UIFont.Weight) -> Double {
+                let d = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: weight]])
+                return Double((s as NSString).size(withAttributes: [.font: UIFont(descriptor: d, size: size)]).width)
+            }
+            let z = Fmt.zoneClock(m.time, calendar: cal)
+            return max(w(m.label, 12, .regular), w(z.main, 16, .semibold) + w(z.suffix.map { " " + $0 } ?? "", 10, .semibold))
+        }
+        let byKey = Dictionary(uniqueKeysWithValues: bar.marks.map { ($0.key, measured($0)) })
+        for width in [280.0, 338.0] {
+            let lw = ZoneBarView.labelWidth(barWidth: width, count: 4)
+            let widths = ZoneBarView.widths(for: bar.marks, measured: byKey, fallback: lw)
+            let ticks = bar.slots.map { $0 * width }
+            let c = ZoneBarModel.labelCenters(ticks: ticks, widths: widths, barWidth: width)
+            for i in 1..<4 {
+                XCTAssertGreaterThanOrEqual(c[i] - widths[i] / 2, c[i - 1] + widths[i - 1] / 2 + 6 - 1e-6, "labels \(i - 1) and \(i) touch at \(width) pt (widths \(widths))")
+            }
+            XCTAssertEqual(c[1], ticks[1], accuracy: 1e-6, "can wake sits on its tick at \(width) pt (widths \(widths))")
+            if width >= 338 {
+                XCTAssertEqual(c[2], ticks[2], accuracy: 1e-6, "ideal sits on its tick at \(width) pt (widths \(widths))")
+            } else {
+                // at 280 pt "should wake" fills its 70 pt: ideal gives way a little, less than with the old places, its tick still under it
+                let old = ZoneBarModel.labelCenters(ticks: [0, 0.42, 0.71, 1].map { $0 * width }, widths: widths, barWidth: width)
+                XCTAssertLessThan(abs(c[2] - ticks[2]), abs(old[2] - 0.71 * width), "the new places drift less than 0.42 / 0.71")
+                XCTAssertLessThan(abs(c[2] - ticks[2]), widths[2] / 4, "ideal stays nearly centred on its tick")
+            }
+            XCTAssertEqual(c[0], widths[0] / 2, accuracy: 1e-6, "the first starts where the bar starts")
+            XCTAssertEqual(c[3], width - widths[3] / 2, accuracy: 1e-6, "the last ends where the bar ends")
+            for i in 0..<4 { XCTAssertTrue(c[i] - widths[i] / 2 <= ticks[i] + 1e-6 && ticks[i] <= c[i] + widths[i] / 2 + 1e-6, "label \(i) is under its tick") }
+        }
+    }
+
+    /// Yesterday's cached bedtime row (its morning long past) while tonight's 7:35 PM bedtime is logged before the new plan arrives: no
+    /// bar, never "past the limit".
+    func testYesterdaysCachedBedtimeRowNeitherShowsTheBarNorAlarmsAtTonightsBedtime() {
+        let tonight = [EventDTO(id: "n1", type: EventKind.sleep, start: night(19, 35), end: nil, updatedAt: night(19, 35))]
+        let p = morningPlan()   // bedtime last night, morning 5:30 / 6:45 / 7:30 this morning
+        for now in [night(19, 35), night(19, 40), night(21, 0)] {
+            let h = HomeModel.make(events: tonight, plan: p, now: now, calendar: cal)
+            XCTAssertTrue(h.isNight); XCTAssertEqual(h.phase, .asleep)
+            XCTAssertNil(RingCentre.morningGradient(home: h, plan: p), "a morning before the sleep began is not tonight's")
+            XCTAssertNil(h.zoneBar(now: now, plan: p), "no bar from a stale bedtime at \(Fmt.clock(now, calendar: cal))")
+            XCTAssertFalse(RingCentre.showsZoneBar(home: h, plan: p, now: now))
+        }
+    }
+
+    /// Up at 5:20 (before can wake), back to sleep at 5:35: the marks stay in order, can wake is left out, the whole bar is lit.
+    func testAResettleAfterCanWakeKeepsTheMarksInOrder() throws {
+        let ev = [EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 10), end: night(5, 20), updatedAt: night(5, 20)),
+                  EventDTO(id: "n2", type: EventKind.sleep, start: night(5, 35), end: nil, updatedAt: night(5, 35))]
+        let bar = try morningBar(ev, now: night(5, 40), plan: morningPlan())
+        XCTAssertEqual(bar.marks.map(\.label), ["asleep", "ideal", "should wake"])
+        XCTAssertEqual(bar.marks.map { Fmt.clock($0.time, calendar: cal) }, ["5:35", "6:45", "7:30"])
+        XCTAssertEqual(bar.marks.map(\.time), bar.marks.map(\.time).sorted(), "chronological")
+        XCTAssertNil(bar.opensAt)
+        XCTAssertEqual(bar.timeLeft(now: night(5, 40)), "1 h 50 min left")
+        let stops = try XCTUnwrap(ZoneBarView.morningStops(bar: bar, night: true))
+        XCTAssertEqual(stops.map(\.location), [0, 0.5, 1], "lit from the start: no muted overnight stretch")
+        XCTAssertEqual(stops.first?.color, RingPalette.night.lavender.opacity(0.72))
+        XCTAssertTrue(RingCentre.showsZoneBar(home: HomeModel.make(events: ev, plan: morningPlan(), now: night(5, 40), calendar: cal), plan: morningPlan(), now: night(5, 40)))
+    }
+
+    /// A cached bedtime with can wake only: two marks, the morning starts at the bar's end, so the track is all muted (no amber sliver).
+    func testALegacyTwoMarkBarIsAllMuted() throws {
+        let bar = try morningBar(downAt710(), now: night(4, 35), plan: morningPlan(legacy: true))
+        let n = RingPalette.night
+        let stops = try XCTUnwrap(ZoneBarView.morningStops(bar: bar, night: true))
+        XCTAssertEqual(stops.map(\.location), [0, 1])
+        XCTAssertEqual(stops.map(\.color), [n.lavender.opacity(0.24), n.lavender.opacity(0.34)])
     }
 }

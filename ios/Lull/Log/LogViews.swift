@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension View {
+    /// LUL-19: in History's split the detail's stack paints its own opaque black; the backdrop goes on its root and as the navigation container's
+    /// background (as `SettingsView.titled`), so it runs seamlessly up to the hairline. A modal sheet (`inline` false) keeps the system's look.
+    @ViewBuilder func inlineDetailBackdrop(_ inline: Bool) -> some View {
+        if inline { background(Backdrop()).containerBackground(for: .navigation) { Backdrop() } } else { self }
+    }
+}
+
 struct EventEditor: View {
     @Bindable var store: AppStore
     let eventID: String
@@ -18,19 +26,25 @@ struct EventEditor: View {
 
     var body: some View {
         NavigationStack {
-            let error = draft.validationError(now: store.now, events: store.events, editingID: eventID)
+            let error = draft.validationError(now: store.now, events: store.events, editingID: eventID, unit: store.volumeUnit)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
-                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true })
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, unit: store.volumeUnit)
+                .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
+                    // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ]. The × keeps "Cancel" for VoiceOver; the trash asks before it deletes. Both are
+                    // leading items in this order (a cancellation-action × would be placed after the leading trash).
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel").accessibilityIdentifier("closeEvent")
+                    }
+                    EditorTrash.spacer
+                    ToolbarItem(placement: .topBarLeading) {
+                        EditorTrash(confirm: $confirmDelete) { store.delete(id: eventID); close() }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); close() }
                             .disabled(error != nil).accessibilityIdentifier("saveEvent")
                     }
-                }
-                .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) { store.delete(id: eventID); close() }.accessibilityIdentifier("confirmDelete")
                 }
         }
     }
@@ -85,9 +99,9 @@ struct LogListView: View {
     var body: some View {
         if LogDetail.usesSplit(mode, contentWidth: contentWidth) {
             HStack(spacing: 0) {
-                listPane.frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
+                listPane.padding(.trailing, LogDetail.splitDividerGutter).frame(width: CGFloat(LayoutMode.secondaryPaneWidth))
                 Rectangle().fill(Theme.line).frame(width: 1)
-                detailPane.frame(maxWidth: .infinity).background(Backdrop())
+                detailPane.padding(.leading, LogDetail.splitDividerGutter).frame(maxWidth: .infinity).background(Backdrop())
             }
             // A NavigationStack whose edge touches the rail's safe-area inset spreads under the rail and lays out its rows, chip and
             // toast from the screen's edge (under the rail). One point of padding stops that spread, so it stays beside the rail.
@@ -130,7 +144,8 @@ struct LogListView: View {
                         Button { open(o) } label: {
                             HistoryRow(event: o, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
                                        title: HistoryRowText.ongoingTitle(o, calendar: store.calendar),
-                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar))
+                                       detail: HistoryRowText.ongoingDetail(o, baby: store.ref, now: store.now, calendar: store.calendar),
+                                       unit: store.volumeUnit)
                         }
                         .foregroundStyle(Theme.text).accessibilityIdentifier("logRow.ongoing").listRowBackground(Theme.card)
                     }
@@ -143,17 +158,18 @@ struct LogListView: View {
                         ForEach(dayEvents) { e in
                             Button { open(e) } label: {
                                 HistoryRow(event: e, baby: store.ref, now: store.now, calendar: store.calendar, palette: ringPalette,
-                                           loggedBy: store.loggedBy(e))
+                                           unit: store.volumeUnit, loggedBy: store.loggedBy(e))
                             }
                             .foregroundStyle(Theme.text)
                             .accessibilityIdentifier("logRow.\(e.type)")
                             .listRowBackground(Theme.card)
                         }
                 } header: {
-                    HistoryDayHeading(day: selection.day, events: dayEvents, plan: store.plan, calendar: store.calendar).textCase(nil)
+                    HistoryDayHeading(day: selection.day, events: dayEvents, allEvents: store.events, plan: store.plan, calendar: store.calendar, unit: store.volumeUnit).textCase(nil)
                         .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 6, trailing: 4))
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             // the floating bar is over the end of the list (the stack does not pass its inset on, as in Settings): room so the last row (an
             // empty day's Add an entry) scrolls clear of it
@@ -195,6 +211,25 @@ struct LogListView: View {
     }
 }
 
+/// LUL-55: Delete on the editors, a darker-red trash beside the × at the top left. Its confirmation hangs off the button itself, so on the
+/// iPad (a popover) it points at the trash. The baby card keeps its own Remove button at the bottom.
+struct EditorTrash: View {
+    @Binding var confirm: Bool
+    let delete: () -> Void
+    /// Keeps the trash its own glass beside the ×, not merged into one capsule with it.
+    @ToolbarContentBuilder static var spacer: some ToolbarContent { ToolbarSpacer(.fixed, placement: .topBarLeading) }
+
+    var body: some View {
+        Button(role: .destructive) { confirm = true } label: {
+            Image(systemName: "trash").foregroundStyle(Theme.destructiveRed)
+        }
+        .accessibilityLabel("Delete").accessibilityIdentifier("deleteEvent")
+        .confirmationDialog("Delete this entry?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: delete).accessibilityIdentifier("confirmDelete")
+        }
+    }
+}
+
 /// A decision, read only: the question, the answer, when. No fields to change; the one action is Delete.
 struct DecisionDetailView: View {
     @Bindable var store: AppStore
@@ -215,15 +250,19 @@ struct DecisionDetailView: View {
                     .accessibilityElement(children: .combine).listRowBackground(Theme.card)
                 }
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .safeAreaBar(edge: .bottom) {
-                Button("Delete", role: .destructive) { confirmDelete = true }
-                    .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
-            }
+            .inlineDetailBackdrop(onClose != nil)
             .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() }.accessibilityIdentifier("closeDecision") } }
-            .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { store.delete(id: event.id); close() }.accessibilityIdentifier("confirmDelete")
+            .toolbar {
+                // LUL-55: the editor's bar, [ × ] [ 🗑 ], with nothing to save
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close").accessibilityIdentifier("closeDecision")
+                }
+                EditorTrash.spacer
+                ToolbarItem(placement: .topBarLeading) {
+                    EditorTrash(confirm: $confirmDelete) { store.delete(id: event.id); close() }
+                }
             }
         }
         .accessibilityIdentifier("decisionDetail")

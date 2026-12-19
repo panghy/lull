@@ -30,27 +30,32 @@ const JOIN_HTML = `<!doctype html>
   <meta name="apple-itunes-app" content="app-id=6844405353">
   <title>Join a family on Lull</title>
   <style>
+    *, *::before, *::after { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
+      min-height: 100svh;
       display: grid;
       place-items: center;
-      background: #0d1016;
-      color: #f3f1ec;
+      background: #05060e;
+      color: #bdb6cc;
       font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       padding: 24px;
       text-align: center;
     }
     main { max-width: 360px; }
-    h1 { font-size: 20px; margin: 0 0 10px; }
-    p { margin: 0; color: #b7bcc6; }
+    h1 { font-size: 20px; margin: 0 0 10px; color: #bdb6cc; }
+    p { margin: 0; color: #8a85a6; }
     a.cta {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
       margin-top: 20px;
       padding: 12px 20px;
-      border-radius: 12px;
-      background: #f3f1ec;
-      color: #0d1016;
+      border-radius: 16px;
+      background: #b5abf7;
+      color: #0e1030;
       font-weight: 600;
       text-decoration: none;
     }

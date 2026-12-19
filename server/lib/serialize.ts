@@ -9,10 +9,13 @@ export function familyJson(
   return {
     id: row.id,
     timeZone: row.timeZone,
+    volumeUnit: row.volumeUnit,
     model: options.managed ? null : row.model,
     reasoningLevel: options.managed ? null : row.reasoningLevel,
     /** The key itself never leaves the server. */
     hasOpenRouterKey: row.openrouterKeyEncrypted !== null,
+    /** Owner opt-in (Standard / Pro) to the family's own OpenRouter key. */
+    preferByok: row.preferByok,
   };
 }
 

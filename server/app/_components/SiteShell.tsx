@@ -28,6 +28,7 @@ const headerStyle: CSSProperties = {
 const brandStyle: CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
+  minHeight: 44,
   gap: 12,
   color: "#bdb6cc",
   textDecoration: "none",
@@ -40,13 +41,16 @@ const brandStyle: CSSProperties = {
 const navStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
-  gap: 18,
+  gap: "4px 18px",
   flexWrap: "wrap",
   fontSize: 15,
   fontWeight: 500,
 };
 
 const linkStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  minHeight: 44,
   color: "#b5abf7",
   textDecoration: "none",
 };

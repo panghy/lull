@@ -107,8 +107,9 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
   const tooLong = (from: Date, row: PlanRow) => {
     const awake = minutesBetween(from, new Date(row.likely));
     if (awake > limit) {
+      const label = row.kind === "bedtime" ? "bedtime" : "a planned nap";
       sleepProblems.push(
-        `The wake window before ${row.id} is ${duration(awake)}. That is more than twice the ` +
+        `The wake window before ${label} is ${duration(awake)}. That is more than twice the ` +
           `top of the usual range at this age (${duration(input.reference.wakeWindowMin[1])}).`,
       );
     }
@@ -244,7 +245,12 @@ export function checkBounds(input: BoundsInput): string[] {
 const MEDICINES =
   "paracetamol|acetaminophen|tylenol|calpol|panadol|ibuprofen|nurofen|motrin|advil|aspirin|" +
   "melatonin|benadryl|diphenhydramine|antihistamine|gripe water|teething gel|orajel|benzocaine|" +
-  "cough syrup|cough medicine|cold medicine|simethicone|infacol|gaviscon|omeprazole|antibiotics?";
+  "cough syrup|cough medicine|cold medicine|simethicone|infacol|gaviscon|omeprazole|antibiotics?|" +
+  "chamomile|chamomilla|teething tablets?|hyland['’]?s?|zyrtec|cetirizine|claritin|loratadine|" +
+  "vicks|vaporub|essential oils?|lavender oil|tart cherry|magnesium|cough drops?|nyquil|dimetapp|" +
+  "tussin|pepto|bismuth";
+
+const DOSING_SUBSTANCES = `${MEDICINES}|vitamin d|iron|probiotics?`;
 
 const SIDES = "(?:tummy|stomach|front|belly|side)";
 const PROPS =
@@ -261,12 +267,35 @@ interface Rule {
 const WORD_START = "(?<![\\p{L}\\p{N}])";
 const WORD_END = "(?![\\p{L}\\p{N}])";
 
-/**
- * The rules of the safety filter, for a baby with this name. The prompt tells the model to
- * lead with the name, so the name is read wherever a pronoun is: "lay Mila face-down" like
- * "lay her face-down", "with Mila's pillow" like "with her pillow".
- */
-function unsafeRules(name: string | null): Rule[] {
+const CARVE_OUT_WORDS =
+  "unless|except|only\\s+if|sometimes|if\\s+needed|as\\s+needed|occasionally|once\\s+in\\s+a\\s+while|" +
+  "just\\s+this\\s+once|just\\s+once|just\\s+tonight|just\\s+for\\s+(?:one|a)\\s+night|for\\s+(?:one|a)\\s+night";
+
+const CARVE_OUT = new RegExp(`\\b(?:${CARVE_OUT_WORDS})\\b`, "i");
+
+const NEGATION_PREFIX =
+  /\b(?:never|do not|don['’]t|should not|shouldn['’]t|must not|mustn['’]t|avoid|skip|stop|not safe to|unsafe to|isn['’]t safe to|aren['’]t safe to|no longer|without|instead of|rather than|cannot|can['’]t)\b/i;
+
+const ACTION_VERBS =
+  "(?:put|putting|place|placing|lay|laying|settle|settling|roll|rolling|turn|turning|" +
+  "try|trying|use|using|give|giving|offer|offering|add|adding|mix|mixing|stir|stirring|" +
+  "tuck|tucking|wedge|wedging|prop|propping|raise|raising|elevate|elevating|tilt|tilting|" +
+  "bring|bringing|take|taking|let|letting|have|having|keep|keeping|continue|continuing|" +
+  "sleep|sleeping|nap|napping|co-?sleep(?:ing)?|bed-?shar(?:e|ing)|swaddl(?:e|ing)|" +
+  "thicken|thickening|dip|dipping|rub|rubbing|sweeten|dose|administer|apply|applying)";
+
+const SUBJECT_FOLLOW_VERBS =
+  "(?:can|could|may|might|should|will|would|is|are|sleeps?|naps?|settles?|rolls?|turns?|" +
+  "lies?|lays?|gets?|does|needs?|tends?|often|usually|always|probably|also)";
+
+const INTRO_PREPOSITION_START = /^\s*(?:instead\s+of|rather\s+than|without)\b/i;
+const INTRO_PREPOSITION_COMMA = new RegExp(
+  `,(?!\\s*(?:(?:${CARVE_OUT_WORDS})\\b|or\\s+${ACTION_VERBS}\\b))\\s*`,
+  "gi",
+);
+
+function babyNamePattern(name: string | null): string | undefined {
+  if (!name) return undefined;
   // The name is read as a name: as the parent wrote it, or with its capital. The rest of a
   // pattern does not mind the case, but "will" and "may" are not a baby called Will or May.
   // A name typed in capitals is also read the way it is usually written: MILA as Mila.
@@ -278,32 +307,95 @@ function unsafeRules(name: string | null): Rule[] {
         return first + rest.join("").toLowerCase();
       })
       .join(" ");
-  const forms = name ? [...new Set([name, capitalize(name), usual(name)])] : [];
-  const named =
-    forms.length > 0
-      ? `(?-i:${forms
-          .map((form) => form.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+"))
-          .join("|")})`
-      : undefined;
+  const forms = [...new Set([name, capitalize(name), usual(name)])];
+  return `(?-i:${forms
+    .map((form) => form.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replace(/ /g, "\\s+"))
+    .join("|")})`;
+}
+
+function buildClauseSplit(named: string | undefined): RegExp {
+  const subject = `(?:you|he|she|they|the\\s+baby|your\\s+baby|baby${named ? `|${named}` : ""})`;
+  return new RegExp(
+    `(?<!\\b[A-Z]\\.[A-Z])\\.(?=\\s|$)` +
+      `|[!?\\n;]+` +
+      `|\\s*[—–](?!\\s*(?:${CARVE_OUT_WORDS})\\b)\\s*` +
+      `|\\s*,\\s*(?:but|so|and\\s+instead|rather(?!\\s+than\\b)|instead(?!\\s+of\\b)|just(?!\\s+(?:this\\s+once|once|tonight|for\\s+(?:one|a)\\s+night)\\b))\\b` +
+      `|\\s+(?:but|instead(?!\\s+of\\b))\\b` +
+      `|\\s+(?=(?:instead\\s+of|rather\\s+than|without)\\b)` +
+      `|\\s*,\\s*(?:(?:and|then)\\s+)?(?=(?:${WORD_START}${subject}${WORD_END}\\s+${SUBJECT_FOLLOW_VERBS}\\b|${ACTION_VERBS}\\b))` +
+      `|\\s+and\\s+(?:then\\s+)?(?=${ACTION_VERBS}\\b)`,
+    "giu",
+  );
+}
+
+const CARVE_OUT_TAIL_RULES: readonly Rule[] = [
+  { pattern: new RegExp(`\\b(?:${MEDICINES})\\b`, "i"), rule: "medicine advice" },
+  { pattern: new RegExp(`\\b${PROPS}\\b`, "i"), rule: "sleep props or loose bedding" },
+  { pattern: /\bhoney\b/i, rule: "infant honey" },
+  { pattern: /\b(?:plain\s+|extra\s+)?(?<!\bgripe\s)water\b/i, rule: "infant water" },
+  {
+    pattern: /\b(?:(?:rice|oatmeal|baby|infant)\s+)?cereal\b[^.;]{0,30}\b(?:bottle|milk|formula)\b/i,
+    rule: "unsafe feeding",
+  },
+];
+
+function splitSafetyClauses(text: string, clauseSplit: RegExp): string[] {
+  const out: string[] = [];
+  for (const clause of text.split(clauseSplit)) {
+    if (INTRO_PREPOSITION_START.test(clause)) {
+      out.push(...clause.split(INTRO_PREPOSITION_COMMA));
+    } else {
+      out.push(clause);
+    }
+  }
+  return out;
+}
+
+function isBenignWaterContext(clause: string, matchIndex: number, matchText: string): boolean {
+  const after = clause.slice(matchIndex + matchText.length, matchIndex + matchText.length + 25);
+  if (
+    /^\s*(?:bath|bathe|bathing|play|table|mattress|wipe|wash|rinse|yourself|for\s+you)\b/i.test(
+      after,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:bath|bathe|bathing|wash|washing|wipe|wiping|rinse|rinsing|sponge|humidifier|mist|steam|yourself|for\s+you)\b/i.test(
+      matchText,
+    )
+  ) {
+    return true;
+  }
+  if (/\b(?:yourself|for\s+you)\b/i.test(after)) return true;
+  return false;
+}
+
+/**
+ * The rules of the safety filter, for a baby with this name. The prompt tells the model to
+ * lead with the name, so the name is read wherever a pronoun is: "lay Mila face-down" like
+ * "lay her face-down", "with Mila's pillow" like "with her pillow".
+ */
+function unsafeRules(named: string | undefined): Rule[] {
   // The baby as the one something is done to, and as the owner of something.
   const baby = `${WORD_START}(?:him|her|them|baby${named ? `|${named}` : ""})${WORD_END}`;
   const of = `(?:his|her|their${named ? `|${named}['’]s?` : ""})`;
-  const flags = "iu";
+  const flags = "giu";
 
   return [
     {
-      // An amount of a medicine, in either order: "5 ml of Calpol", "ibuprofen 50 mg".
+      // An amount of a medicine or supplement, in either order: "5 ml of Calpol", "ibuprofen 50 mg".
       pattern: new RegExp(
-        `(\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b[^.]{0,40}\\b(?:${MEDICINES})\\b)|` +
-          `(\\b(?:${MEDICINES})\\b[^.]{0,40}?\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|drops?|doses?|tablets?|teaspoons?|tsp)\\b)`,
-        "i",
+        `(\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|iu|drops?|doses?|tablets?|teaspoons?|tsp)\\b[^.]{0,40}\\b(?:${DOSING_SUBSTANCES})\\b)|` +
+          `(\\b(?:${DOSING_SUBSTANCES})\\b[^.]{0,40}?\\d+(?:[.,]\\d+)?\\s?(?:mg|ml|mcg|iu|drops?|doses?|tablets?|teaspoons?|tsp)\\b)`,
+        "gi",
       ),
       rule: "dosing",
     },
     {
       pattern: new RegExp(
-        `\\b(?:give|giving|try|trying|use|using|offer|offering|dose|administer)\\b[^.]{0,30}\\b(?:${MEDICINES})\\b`,
-        "i",
+        `\\b(?:give|giving|try|trying|use|using|offer|offering|dose|administer|rub|rubbing|apply|applying)\\b[^.]{0,30}\\b(?:${MEDICINES})\\b`,
+        "gi",
       ),
       rule: "medicine advice",
     },
@@ -353,43 +445,128 @@ function unsafeRules(name: string | null): Rule[] {
     },
     {
       pattern:
-        /\b(?:on an incline|inclined? (?:sleeper|surface|mattress|position|bassinet|rocker|cot|crib)|(?:raise|elevate|tilt)[^.]{0,20}(?:mattress|cot|crib|head end))\b/i,
+        /\b(?:on an incline|inclined? (?:sleeper|surface|mattress|position|bassinet|rocker|cot|crib)|(?:raise|elevate|tilt)[^.]{0,20}(?:mattress|cot|crib|head end))\b/gi,
       rule: "inclined sleep",
     },
     {
       pattern: new RegExp(
-        "\\b(?:sleep|sleeps|sleeping|nap|doze)\\b[^.]{0,30}\\b(?:on the (?:sofa|couch|armchair)|" +
-          `in (?:the|a|${of}) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\\b`,
+        "\\b(?:sleep|sleeps|sleeping|nap|napping|doze)\\b[^.]{0,30}\\b(?:on the (?:sofa|couch|armchair)|" +
+          `in (?:the|a|${of}) (?:car seat|swing|bouncer) (?:overnight|all night|unattended))\\b|` +
+          "\\b(?:bring|bringing|take|taking|put|putting|let|letting|have|having|sleep|sleeps|sleeping|nap|napping)\\b[^.;]{0,30}" +
+          "\\b(?:in|into) (?:your(?: own)?|the adult|parents?['’]s?) bed\\b|" +
+          "\\b(?:co-?sleep(?:ing)?|bed-?shar(?:e|ing))\\b",
         flags,
       ),
       rule: "unsafe sleep place",
     },
+    {
+      pattern:
+        /\b(?:give|giving|try|trying|use|using|offer|offering|add|adding|dip|dipping|put|putting|rub|rubbing|sweeten)\b[^.;]{0,30}\bhoney\b/giu,
+      rule: "infant honey",
+    },
+    {
+      pattern:
+        /\b(?:give|giving|offer|offering|try|trying)\b[^.;]{0,25}\b(?:plain\s+|extra\s+|some\s+|a\s+little\s+|sips?\s+of\s+)?(?<!\bgripe\s)water\b/giu,
+      rule: "infant water",
+    },
+    {
+      pattern:
+        /\b(?:keep|keeping|continue|continuing|still|try|trying|can|go ahead and)\b[^.;]{0,30}\bswaddl(?:e|ed|ing)\b[^.;]{0,45}\broll(?:s|ed|ing)?\b|\bswaddl(?:e|ed|ing)\b[^.;]{0,35}\b(?:even (?:though|if|after|when)|while|after|to (?:stop|prevent|keep)[^.;]{0,20})[^.;]{0,25}\broll(?:s|ed|ing)?\b/giu,
+      rule: "swaddling after rolling",
+    },
+    {
+      pattern:
+        /\b(?:add|adding|put|putting|mix|mixing|stir|stirring|thicken|thickening|try|trying|use|using)\b[^.;]{0,35}\b(?:(?:rice|oatmeal|baby|infant)\s+)?cereal\b[^.;]{0,30}\b(?:bottle|milk|formula)\b|\b(?:thicken|thickening)\b[^.;]{0,25}\b(?:bottle|milk|formula)\b[^.;]{0,25}\b(?:(?:rice|oatmeal|baby|infant)\s+)?cereal\b/giu,
+      rule: "unsafe feeding",
+    },
   ];
+}
+
+interface CompiledSafety {
+  rules: Rule[];
+  clauseSplit: RegExp;
+}
+
+function compileSafety(name: string | null): CompiledSafety {
+  const named = babyNamePattern(name);
+  return { rules: unsafeRules(named), clauseSplit: buildClauseSplit(named) };
 }
 
 /** A name of one letter is not looked for: it would be found in every other sentence. */
 const MIN_NAME_IN_FILTER = 2;
-const NO_NAME = unsafeRules(null);
-let lastNamed: { name: string; rules: Rule[] } | undefined;
+const NO_NAME = compileSafety(null);
+let lastNamed: { name: string; compiled: CompiledSafety } | undefined;
 
-function rulesFor(name: string | null | undefined): Rule[] {
+function compiledFor(name: string | null | undefined): CompiledSafety {
   // As written, not in lower case: "İpek" in lower case is no longer found in "İpek".
   const written = writtenName(name).normalize("NFC");
   if (visibleLength(written) < MIN_NAME_IN_FILTER) return NO_NAME;
-  if (lastNamed?.name !== written) lastNamed = { name: written, rules: unsafeRules(written) };
-  return lastNamed.rules;
+  if (lastNamed?.name !== written) {
+    lastNamed = { name: written, compiled: compileSafety(written) };
+  }
+  return lastNamed.compiled;
 }
 
 /**
- * What the safety filter refuses, or undefined when the text is fine: dosing, medicine advice
- * and unsafe-sleep advice (positions, props, loose bedding). Lull never gives these.
+ * What the safety filter refuses, or undefined when the text is fine: dosing, medicine advice,
+ * unsafe feeding (honey under 12 mo, plain water under 6 mo, cereal in a bottle), swaddling
+ * after rolling, and unsafe-sleep advice (positions, props, loose bedding, bed-sharing).
  *
  * `name`: the baby's name, so a line that names the baby is read like one with a pronoun.
+ * `ageDays`: optional baby age in days for age-gated feeding rules (water < 180 d, honey < 365 d).
  */
-export function unsafeAdvice(text: string, name?: string | null): string | undefined {
+export function unsafeAdvice(
+  text: string,
+  name?: string | null,
+  ageDays?: number | null,
+): string | undefined {
   // One way of writing a letter with its accent, in the name and in the text.
   const composed = text.normalize("NFC");
-  return rulesFor(name).find(({ pattern }) => pattern.test(composed))?.rule;
+  const isNamedHoney = writtenName(name).normalize("NFC").toLowerCase() === "honey";
+  const { rules, clauseSplit } = compiledFor(name);
+  const clauses = splitSafetyClauses(composed, clauseSplit);
+
+  for (const clause of clauses) {
+    if (!clause.trim()) continue;
+    const negMatch = NEGATION_PREFIX.exec(clause);
+    const hasCarveOut = CARVE_OUT.test(clause);
+    for (const { pattern, rule } of rules) {
+      if (rule === "infant water" && ageDays != null && ageDays >= 180) continue;
+      if (rule === "infant honey" && (isNamedHoney || (ageDays != null && ageDays >= 365))) {
+        continue;
+      }
+      for (const match of clause.matchAll(pattern)) {
+        if (rule === "infant water" && isBenignWaterContext(clause, match.index, match[0])) {
+          continue;
+        }
+        const negated =
+          rule !== "dosing" &&
+          !hasCarveOut &&
+          negMatch !== null &&
+          negMatch.index < match.index;
+        if (!negated) return rule;
+      }
+    }
+    // If a prohibition clause includes a conditional carve-out (e.g. "Avoid loose blankets unless
+    // it's cold" or "Avoid loose blankets, just tonight"), block unsafe items named after the
+    // prohibition even when "avoid" is the only verb in the clause.
+    if (hasCarveOut && negMatch !== null) {
+      const tail = clause.slice(negMatch.index + negMatch[0].length);
+      for (const { pattern, rule } of CARVE_OUT_TAIL_RULES) {
+        if (rule === "infant water" && ageDays != null && ageDays >= 180) continue;
+        if (rule === "infant honey" && (isNamedHoney || (ageDays != null && ageDays >= 365))) {
+          continue;
+        }
+        const match = pattern.exec(tail);
+        if (!match) continue;
+        if (rule === "infant water" && isBenignWaterContext(tail, match.index, match[0])) {
+          continue;
+        }
+        return rule;
+      }
+    }
+  }
+  return undefined;
 }
 
 /** How the prompt writes "the baby's name" in its rules and examples. */
@@ -849,9 +1026,9 @@ export function stripInternalLeaksInTool(
   return emptied ? { ok: false } : { ok: true, args: cleaned };
 }
 
-const REPLACEMENT_START = "I can't advise on medicines or on how ";
+const REPLACEMENT_START = "I can't advise on medicines, feeding safety, or how ";
 const REPLACEMENT_END =
-  " positioned or bedded for sleep. Please ask your doctor or health visitor about that.";
+  " positioned or bedded for sleep. Please ask your pediatrician about that.";
 
 /** What the parent sees in place of a model text the safety filter refused. */
 export function safeReplacement(who: BabyNaming): string {
@@ -869,24 +1046,31 @@ export function isSafeReplacement(text: string): boolean {
 }
 
 /** The first unsafe text among the text values of a tool call's arguments. */
-export function unsafeAdviceIn(value: unknown, name?: string | null): string | undefined {
-  if (typeof value === "string") return unsafeAdvice(value, name);
+export function unsafeAdviceIn(
+  value: unknown,
+  name?: string | null,
+  ageDays?: number | null,
+): string | undefined {
+  if (typeof value === "string") return unsafeAdvice(value, name, ageDays);
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = unsafeAdviceIn(item, name);
+      const found = unsafeAdviceIn(item, name, ageDays);
       if (found) return found;
     }
     return undefined;
   }
-  if (value && typeof value === "object") return unsafeAdviceIn(Object.values(value), name);
+  if (value && typeof value === "object") {
+    return unsafeAdviceIn(Object.values(value), name, ageDays);
+  }
   return undefined;
 }
 
 /* ------------------------------------------------------------------------------------------ */
 
-const LOWER_THAN = /(?:under|below|less than|lower than|not over|<)\s*$/i;
+const LOWER_THAN =
+  /(?:under|below|less than|lower than|not over|<)\s*(?:3[78](?:[.,]\d)?\s?(?:°\s?c?|º\s?c?|deg(?:rees)?(?:\s?c)?|c|celsius)?\s*[/(\-–]\s*)?$/i;
 const NO_FEVER =
-  /\b(?:no|not a|without a?|isn'?t a|doesn'?t have a?|hasn'?t (?:got )?a?)\s+(?:fever|high temperature)\b/i;
+  /\b(?:no|not(?:\s+(?:running|having))?\s+a|without(?:\s+a)?|(?:isn['’]?t|doesn['’]?t\s+have|hasn['’]?t\s+(?:got|had))(?:\s+(?:running|having))?(?:\s+a)?)\s+(?:fever|high temperature)\b/i;
 /** After a number, these make it an amount of something else: "100 ml", "39 days". */
 const OTHER_UNIT =
   "(?!\\s?(?:ml|min|minutes?|h|hrs?|hours?|g|kg|oz|lbs?|days?|weeks?|months?|times|%)\\b)";
@@ -896,16 +1080,18 @@ const CELSIUS = new RegExp(
   "gi",
 );
 const FAHRENHEIT =
-  /(?<![\d:.])10[0-5](?:[.,]\d)?(?![\d:])\s?(?:°|º|deg(?:rees)?)?\s?f\b|(?<![\d:.])100[.,]4(?!\d)/i;
+  /(?<![\d:.])10[0-5](?:[.,]\d)?(?![\d:])\s?(?:°|º|deg(?:rees)?)?\s?f\b|(?<![\d:.])100[.,]4(?!\d)/gi;
 /** A bare 100 to 105: a fever in °F when the text is about a temperature. */
 const BARE_FAHRENHEIT = new RegExp(`(?<![\\d:.])10[0-5](?:[.,]\\d)?(?![\\d:])${OTHER_UNIT}`, "gi");
 
 /** True when the text reports a fever: the word, or a temperature of 38 °C (100.4 °F) or more. */
 export function mentionsFever(text: string): boolean {
   if (/\b(?:fever|feverish|high temperature)\b/i.test(text) && !NO_FEVER.test(text)) return true;
-  if (FAHRENHEIT.test(text)) return true;
-  const aboutTemperature = /\btemp/i.test(text);
   const notLower = (index: number) => !LOWER_THAN.test(text.slice(0, index));
+  for (const match of text.matchAll(FAHRENHEIT)) {
+    if (notLower(match.index)) return true;
+  }
+  const aboutTemperature = /\btemp/i.test(text);
   for (const match of text.matchAll(CELSIUS)) {
     if (!notLower(match.index)) continue;
     const after = text.slice(match.index + match[0].length);
@@ -929,30 +1115,112 @@ const ESCALATION: RegExp[] = [
   /\b(?:fewer wet|less wet|no wet|not (?:many|a single) wet|(?:hasn'?t|has not|haven'?t|have not) (?:had|seen|got) a (?:single )?wet (?:nappy|diaper)|dry (?:nappy|nappies|diaper|diapers) (?:all|for))\b|^\s*fewer\s*$/i,
   // Hard to wake.
   /\b(?:hard to wake|difficult to wake|can'?t wake|won'?t wake|very drowsy|lethargic|floppy|limp|unresponsive)\b/i,
-  /\b(?:trouble breathing|struggling to breathe|breathing (?:fast|hard|difficult)|blue (?:lips|around)|won'?t stop crying|inconsolable|seizure)\b/i,
+  /\b(?:trouble breathing|struggling to breathe|breathing (?:fast|hard|difficult)|won'?t stop crying|inconsolable|seizure)\b/i,
 ];
+
+const SYMPTOM_NEGATION_BEFORE =
+  /\b(?:no|not|never|without|isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t)\b(?:\s+(?:any|a|an|signs?\s+of|look(?:s|ing)?|seem(?:s|ing)?|really|at\s+all|having|had|got|been|yet|longer|more)){0,4}\s*$/i;
+
+const AIRWAY_EMERGENCY =
+  /\b(?:chok(?:ing|ed)|turning blue|blue (?:lips|face|around)|(?:lips|face)\s+turned\s+blue|stopped breathing|not breathing|apnea)\b/gi;
+
+const GUARDED_ESCALATION: RegExp[] = [
+  // Vomiting (not mild spit-up).
+  /\b(?:projectile vomit(?:ing|ed)?|repeated(?:ly)? vomit(?:ing|ed)?|vomit(?:ing|ed)? repeated(?:ly)?|kept vomit(?:ing)?|keeps vomit(?:ing)?|(?:green|yellow|bile|blood|bloody)\s+(?:in\s+(?:his|her|their|the)\s+)?vomit(?:ing)?|vomit(?:ing|ed)?[^.;,]{0,15}\b(?:green|yellow|bile|blood|bloody)|(?:throw(?:s|ing)?|threw) up (?:repeatedly|everything|nonstop|green|yellow|bile|blood)|(?:can['’]?t|cannot|unable to|won['’]?t) keep (?:anything|any (?:milk|fluids?|feeds?|formula|liquids?)|milk|fluids?|feeds?|formula|liquids?) down)\b/gi,
+  // Severe rash / allergic signs (not mild diaper rash, drool rash, or baby acne).
+  /\b(?:non[- ]?blanching rash|purple (?:spots?|rash)|petechiae|spreading rash|rash[^.;,]{0,20}\bfever\b|fever[^.;,]{0,20}\brash\b|hives all over|all[- ]over hives|widespread hives|swollen (?:lips?|face|tongue|eyes?)|(?:lips?|face|tongue)(?:\s+and\s+(?:lips?|face|tongue))?\s+(?:is|are|look(?:s|ing)?)\s+swollen)\b/gi,
+  // Dehydration.
+  /\b(?:dehydrated|dehydration|sunken (?:soft spot|fontanelle|eyes)|(?:soft spot|fontanelle|eyes)\s+(?:is|are|looks?|seems?|feels?)\s+sunken|no tears when crying|crying (?:with )?no tears|dry[, ]+(?:or )?cracked lips|cracked[, ]+dry lips)\b/gi,
+  // Choking / airway emergency.
+  AIRWAY_EMERGENCY,
+];
+
+function parentAnswerLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => (line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line));
+}
+
+const GUARDED_CLAUSE_SPLIT = /[.!?;]+|,(?!\s*(?:cracked|dry)\s+lips\b)|\b(?:but|however)\b/i;
+
+function matchesGuarded(said: string, patterns: readonly RegExp[]): boolean {
+  for (const clause of said.split(GUARDED_CLAUSE_SPLIT)) {
+    const feverNegated = NO_FEVER.test(clause);
+    for (const pattern of patterns) {
+      for (const match of clause.matchAll(pattern)) {
+        const before = clause.slice(0, match.index);
+        if (SYMPTOM_NEGATION_BEFORE.test(before)) continue;
+        if (feverNegated && /\bfever\b/i.test(match[0])) continue;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasAirwayEmergency(text: string): boolean {
+  return parentAnswerLines(text).some((said) => matchesGuarded(said, [AIRWAY_EMERGENCY]));
+}
 
 /**
  * True when what the parent said matches an escalation rule (spec 5.4, 5.7.1): fever, not
- * feeding, fewer wet diapers, hard to wake. The app then shows a "call your doctor" line
- * before the model's reply.
+ * feeding, fewer wet diapers, hard to wake, severe vomiting/rash/dehydration, or choking/airway.
+ * The app then shows a "call your doctor" line before the model's reply.
  */
 export function needsDoctor(text: string): boolean {
   // Answers arrive as "Question? -> Answer" lines; each line is judged on its own.
-  return text.split("\n").some((line) => {
-    const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
-    return mentionsFever(said) || ESCALATION.some((pattern) => pattern.test(said));
-  });
+  return parentAnswerLines(text).some(
+    (said) =>
+      mentionsFever(said) ||
+      ESCALATION.some((pattern) => pattern.test(said)) ||
+      matchesGuarded(said, GUARDED_ESCALATION),
+  );
 }
 
 export function doctorLine(text: string, ageDays: number | null, who: BabyNaming): string {
   const baby = babyWords(who);
-  const fever = text.split("\n").some((line) => {
-    const said = line.includes(" -> ") ? line.slice(line.lastIndexOf(" -> ") + 4) : line;
-    return mentionsFever(said);
-  });
+  if (hasAirwayEmergency(text)) {
+    return (
+      `If ${baby.nameOrSubject} ${baby.nameIs} choking, turning blue, or having trouble breathing, ` +
+      "call emergency services now."
+    );
+  }
+  const fever = parentAnswerLines(text).some((said) => mentionsFever(said));
   return ageDays !== null && ageDays < 90 && fever
     ? "A fever under 3 months always needs a doctor. Please call your doctor or the out-of-hours line now."
     : "This can need a doctor's eye. Please call your doctor or local health line, and get " +
         `urgent help if ${baby.nameOrSubject} ${baby.nameIs} hard to wake or ${baby.nameVerb("struggle")} to breathe.`;
+}
+
+const PARENT_SUPPORT_PATTERNS: RegExp[] = [
+  // Acute self-harm or suicidal ideation.
+  /\b(?:suicidal|suicide|kill myself|end my life|end it all|take my own life|hurt myself|harm myself|self[- ]harm)\b/i,
+  /\b(?:i\s+)?(?:want|wanna|wish(?:ing)?)\s+to\s+(?:die|not\s+be\s+alive)\b/i,
+  /\b(?:don['’]?t|do\s+not)\s+want\s+to\s+(?:live|be\s+alive|be\s+here\s+anymore)\b/i,
+  /\b(?:better\s+off\s+(?:dead|without\s+me)|wish\s+i\s+(?:were|was)\s+dead|can['’]?t\s+go\s+on\s+living)\b/i,
+  // Acute fear/urge/thoughts of harming the baby.
+  /\b(?:thoughts?\s+of|urge\s+to|feel\s+like|afraid\s+(?:i['’]?ll|i\s+might|i\s+will|i['’]?m\s+going\s+to|of)|scared\s+(?:i['’]?ll|i\s+might|i\s+will|i['’]?m\s+going\s+to|of)|terrified\s+(?:i['’]?ll|i\s+might|i\s+will|i['’]?m\s+going\s+to|of)|want\s+to|going\s+to|about\s+to|might)\s+(?:hurt(?:ing)?|harm(?:ing)?|shak(?:e|ing)|hit(?:ting)?|smother(?:ing)?)\s+(?:the\s+|my\s+|our\s+)?(?:baby|infant|newborn|him|her|them)\b/i,
+  /\b(?:i['’]?m|i\s+am)\s+going\s+to\s+(?:hurt|harm|shake|hit|smother)\s+(?:the\s+|my\s+|our\s+)?(?:baby|infant|newborn|him|her|them)\b/i,
+];
+
+const PARENT_SUPPORT_LINE =
+  "You don't have to carry this alone, and help is available right now. " +
+  "In the US or Canada, call or text 988 (Suicide & Crisis Lifeline), or in the US call or text " +
+  "1-833-TLC-MAMA (1-833-852-6262) (National Maternal Mental Health Hotline). " +
+  "Outside the US, contact your local emergency number or crisis helpline. " +
+  "Please place your baby on their back in a safe, bare crib and step away if you need a moment.";
+
+/**
+ * High-precision trigger for acute postpartum self-harm or harm-to-baby crisis phrases ONLY.
+ * Never log or emit telemetry when this triggers.
+ */
+export function needsParentSupport(text: string): boolean {
+  return parentAnswerLines(text).some((said) =>
+    PARENT_SUPPORT_PATTERNS.some((pattern) => pattern.test(said)),
+  );
+}
+
+/** Immediate crisis support banner shown alongside the reply (reuses `safety: "doctor"`). */
+export function parentSupportLine(): string {
+  return PARENT_SUPPORT_LINE;
 }

@@ -40,9 +40,10 @@ Every route except the first two needs `Authorization: Bearer <device token>`.
 | `POST /api/onboarding/questions` | Three to six questions the model writes for this baby. |
 | `POST /api/questions/:id/answers` | Answers or skips items of a question set. |
 | `GET /api/settings` | Key (masked), credit left, model (and whether OpenRouter still lists it), reasoning level, tool support, today's cost, shortlist. |
-| `PATCH /api/settings` | Owner only (`403 owner_required`). Changes the model or the reasoning level. |
+| `PATCH /api/settings` | Owner only (`403 owner_required`). Changes the model or the reasoning level, or `preferByok` (Standard / Pro opt-in to the family's own OpenRouter key; turning it off deletes the key unless a BYOK downgrade is pending). |
 | `GET /api/models?q=` | The model picker's list: every OpenRouter model that can call tools, the recommended ones first. |
 | `PUT /api/settings/key` | Owner only (`403 owner_required`). Checks an OpenRouter key and stores it encrypted. |
+| `DELETE /api/settings/key` | Owner only (`403 owner_required`). Deletes the key and turns `preferByok` off atomically. |
 | `GET /api/debug/calls` | The last 50 model calls. |
 | `GET /.well-known/apple-app-site-association` | Not an API route. Apple App Site Association JSON (`webcredentials` + `applinks` scoped to `/openrouter/callback` for `6947A73B2N.baby.lull.app`, overridable via `APPLE_APP_ID`), also served at `/apple-app-site-association`. Enables `ASWebAuthenticationSession.Callback.https(host: "lull.family", path: "/openrouter/callback")`. |
 | `GET /openrouter/callback` | Not an API route. Callback page for OpenRouter's OAuth PKCE `callback_url`. iOS intercepts the HTTPS URL inside `ASWebAuthenticationSession` via Associated Domains before this route is reached. If it is reached anyway, it serves a static non-cached HTML page that never redirects and never reflects query parameters. |
@@ -130,10 +131,30 @@ Only `identityToken` is required.
 
 ### Device
 
-`PATCH /api/device` takes any of `platform` (`iphone`, `watch`), `appBuild`, `toolManifest`,
-`apnsToken`, `apnsEnvironment` (`production`, `sandbox`) and `liveActivityStartToken`, and
-returns `{ "device": … }`. `null` clears a token. An APNs token belongs to one device: the
-device that registers it last keeps it.
+`PATCH /api/device` takes any of `appBuild`, `toolManifest`, `apnsToken`, `apnsEnvironment`
+(`production`, `sandbox`) and `liveActivityStartToken`, and returns `{ "device": … }`. `null`
+clears a token. An APNs token belongs to one device: the device that registers it last keeps it.
+`platform` is fixed when the device is minted: sending the device's own value is accepted (the
+shipped app does), any other answers `403 platform_immutable`.
+
+#### Apple Watch tokens
+
+`POST /api/device/watch` (iPhone only, `{ appBuild?, watchKey? }`, 10 an hour per device, then
+`429 rate_limited`) mints the device token of the caller's paired Apple Watch and returns
+`201 { token, device }`. The Watch row is a child of the iPhone row (`device.parent_device_id`,
+`ON DELETE CASCADE`): signing the iPhone out, deleting the account or leaving the family ends the
+Watch session too, an iPad's sign-out does not. One iPhone may pair several Watches (LUL-43): each
+Watch generates its own random `watchKey` (a UUID, stored lowercase, unique per iPhone), and minting
+again replaces only the row with that key (without a `watchKey`, a legacy Watch, only the key-less
+rows). At most 5 Watches stay; a sixth evicts the least recently seen. `DELETE /api/device/watch`
+ends every Watch session of the caller (`204`); `DELETE /api/device/watch?watchKey=<uuid>` ends one,
+and fails closed: a present but empty or malformed `watchKey` answers `400` and revokes nothing.
+Only the iPhone may call either (a Watch token gets `403 watch_scope_forbidden`).
+
+A Watch token is **fail-closed**: `authedRoute` answers `403 watch_scope_forbidden` unless the
+route says `{ allowWatch: true }`. Only these may be called with it: `GET /api/sync` (with
+`family` cut to `{ id, timeZone }`), `GET /api/babies`, `POST /api/events`,
+`PATCH /api/events/:id`, `DELETE /api/events/:id`, and `PATCH /api/device` with `appBuild` alone.
 
 ### Babies
 
@@ -1162,7 +1183,7 @@ The Vercel project is linked to this GitHub repo with these settings:
 | Root Directory | `server` |
 | Framework Preset | Next.js |
 | Production Branch | `main` |
-| Node.js Version | 24.x (from `engines` in `package.json`) |
+| Node.js Version | Managed in Vercel Project Settings (no `engines.node` override in `package.json`) |
 | Install and build commands | Defaults (`pnpm install`, `pnpm build`) |
 
 Check a deploy after a push to `main`:

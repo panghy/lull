@@ -75,6 +75,21 @@ function canonicalJson(value: unknown): string {
   );
 }
 
+/**
+ * Canonical JSON fingerprint of an event's mutable content `(type, startAt, endAt, payload)`,
+ * used to verify that a PATCH revert restored the exact pre-edit event before tip-snapping.
+ */
+export function canonicalEventFingerprint(
+  ev: Pick<EventRow, "type" | "startAt" | "endAt" | "payload">,
+): string {
+  return canonicalJson({
+    type: ev.type,
+    startAt: ev.startAt.toISOString(),
+    endAt: ev.endAt ? ev.endAt.toISOString() : null,
+    payload: ev.payload,
+  });
+}
+
 function sameContent(row: EventRow, next: EventContent & { deletedAt: Date | null }): boolean {
   return (
     row.type === next.type &&
@@ -151,12 +166,12 @@ function wonTimes(time: WriteTime, stored: EventRow | undefined) {
  * One bad event is "rejected" on its own and the rest are stored, so an offline queue never
  * gets stuck. The caller must have checked that every raw event has a UUID id.
  */
-export async function upsertEvents(
+export async function upsertEventsWithBefore(
   db: Db,
   session: EventWriter,
   rawEvents: unknown[],
   now: Date,
-): Promise<UpsertResult[]> {
+): Promise<{ results: UpsertResult[]; beforeById: Map<string, EventRow> }> {
   const parsed = rawEvents.map((raw) => ({ id: eventIdOf(raw)!, input: parseEventInput(raw) }));
   const ids = [...new Set(parsed.map((item) => item.id))];
 
@@ -170,10 +185,15 @@ export async function upsertEvents(
       .from(event)
       .where(inArray(event.id, ids));
     const state = new Map<string, EventRow>();
+    const beforeById = new Map<string, EventRow>();
     const foreign = new Set<string>();
     for (const { row } of stored) {
-      if (row.babyId === babyRow.id) state.set(row.id, row);
-      else foreign.add(row.id);
+      if (row.babyId === babyRow.id) {
+        state.set(row.id, row);
+        beforeById.set(row.id, row);
+      } else {
+        foreign.add(row.id);
+      }
     }
 
     const needsPlanSnapshot = parsed.some(
@@ -252,7 +272,7 @@ export async function upsertEvents(
       await tx.update(family).set({ rev }).where(eq(family.id, session.familyId));
     }
 
-    return outcomes.map(({ id, status, message }): UpsertResult => {
+    const results = outcomes.map(({ id, status, message }): UpsertResult => {
       if (status === "rejected" && message !== undefined) {
         return { id, status, error: { code: "invalid_event", message } };
       }
@@ -261,7 +281,17 @@ export async function upsertEvents(
       }
       return { id, status, event: state.get(id)! };
     });
+    return { results, beforeById };
   });
+}
+
+export async function upsertEvents(
+  db: Db,
+  session: EventWriter,
+  rawEvents: unknown[],
+  now: Date,
+): Promise<UpsertResult[]> {
+  return (await upsertEventsWithBefore(db, session, rawEvents, now)).results;
 }
 
 /** Applies one parsed event to the in-memory state of this push and says what happened. */
@@ -355,13 +385,13 @@ async function writeEvent(
  * changes nothing writes nothing. An edit with an `updatedAt` that is not after the stored
  * one is refused with a 409 that carries the stored event.
  */
-export async function patchEvent(
+export async function patchEventWithBefore(
   db: Db,
   session: EventWriter,
   id: string,
   patch: EventPatch,
   now: Date,
-): Promise<EventRow> {
+): Promise<{ event: EventRow; before: EventRow }> {
   return db.transaction(async (tx) => {
     const rev = await lockFamily(tx, session.familyId);
     const current = await findOwnEvent(tx, session, id);
@@ -374,16 +404,29 @@ export async function patchEvent(
       payload: patch.payload ?? current.payload,
     });
     if (!next.ok) throw new HttpError(400, "invalid_request", next.message);
-    if (sameContent(current, { ...next.value, deletedAt: null })) return current;
+    if (sameContent(current, { ...next.value, deletedAt: null })) {
+      return { event: current, before: current };
+    }
 
     const time = writeTime(patch.updatedAt, now);
     if (isStale(time, current, now)) throw staleError(current);
-    return writeEvent(tx, session, rev, id, {
+    const updated = await writeEvent(tx, session, rev, id, {
       ...next.value,
       ...(next.value.type !== "sleep" && current.plannedRow !== null ? { plannedRow: null } : {}),
       ...wonTimes(time, current),
     });
+    return { event: updated, before: current };
   });
+}
+
+export async function patchEvent(
+  db: Db,
+  session: EventWriter,
+  id: string,
+  patch: EventPatch,
+  now: Date,
+): Promise<EventRow> {
+  return (await patchEventWithBefore(db, session, id, patch, now)).event;
 }
 
 /** Reloads a small set of events by id for a baby (e.g. after a turn enriches plannedRow). */
@@ -411,6 +454,27 @@ function staleError(current: EventRow): HttpError {
  * for an app that also sends `updatedAt` on its pushes; a delete that is not after the stored
  * event is refused with a 409.
  */
+export async function deleteEventWithBefore(
+  db: Db,
+  session: EventWriter,
+  id: string,
+  clientTime: Date | undefined,
+  now: Date,
+): Promise<{ event: EventRow; before: EventRow }> {
+  return db.transaction(async (tx) => {
+    const rev = await lockFamily(tx, session.familyId);
+    const current = await findOwnEvent(tx, session, id);
+    if (!current) throw notFound("There is no such event.");
+    if (current.deletedAt) return { event: current, before: current };
+
+    const time = writeTime(clientTime, now);
+    if (isStale(time, current, now)) throw staleError(current);
+    const times = wonTimes(time, current);
+    const deleted = await writeEvent(tx, session, rev, id, { deletedAt: times.updatedAt, ...times });
+    return { event: deleted, before: current };
+  });
+}
+
 export async function deleteEvent(
   db: Db,
   session: EventWriter,
@@ -418,17 +482,7 @@ export async function deleteEvent(
   clientTime: Date | undefined,
   now: Date,
 ): Promise<EventRow> {
-  return db.transaction(async (tx) => {
-    const rev = await lockFamily(tx, session.familyId);
-    const current = await findOwnEvent(tx, session, id);
-    if (!current) throw notFound("There is no such event.");
-    if (current.deletedAt) return current;
-
-    const time = writeTime(clientTime, now);
-    if (isStale(time, current, now)) throw staleError(current);
-    const times = wonTimes(time, current);
-    return writeEvent(tx, session, rev, id, { deletedAt: times.updatedAt, ...times });
-  });
+  return (await deleteEventWithBefore(db, session, id, clientTime, now)).event;
 }
 
 export interface ChangePage {

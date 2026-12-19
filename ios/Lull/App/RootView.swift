@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 @preconcurrency import UserNotifications
 
 struct RootView: View {
@@ -7,6 +8,8 @@ struct RootView: View {
     @Bindable var store: AppStore
     var onSignOut: (_ deleteAccount: Bool, _ force: Bool) async -> AppStore.EndSessionResult
     @Environment(\.scenePhase) private var scenePhase
+    /// StoreKit's review prompt (LUL-8: asked directly, never after an "Are you enjoying Lull?" question).
+    @Environment(\.requestReview) private var requestReview
     @State private var sheet: Sheet?
 
     /// The tint is set before the first frame, so launch does not flash the wrong colour.
@@ -64,6 +67,14 @@ struct RootView: View {
     /// The system vertical bar's edge for this window (the folded iPhone Duo); unspecified on every other device.
     @State private var verticalBarEdge = 0
     private var usesVerticalBar: Bool { VerticalBar.isAvailable(layout: layoutMode, edge: verticalBarEdge) }
+    /// A phone in a rail layout in landscape with no vertical bar: the tabs dock at the bottom right (`LayoutMode.usesBottomRightPhoneDock`).
+    private var usesDock: Bool {
+        LayoutMode.usesBottomRightPhoneDock(mode: layoutMode, idiom: UIDevice.current.userInterfaceIdiom,
+                                            isLandscape: windowSize.width > windowSize.height, usesVerticalBar: usesVerticalBar,
+                                            forced: LayoutMode.phoneDockForced)
+    }
+    /// The rail shows unless the system's vertical bar or the dock carries the navigation (LUL-2).
+    private var showsLeftRail: Bool { LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: usesVerticalBar, usesDock: usesDock) }
 
     private static var testTab: Tab {
         #if DEBUG
@@ -82,8 +93,22 @@ struct RootView: View {
     /// The window's size decides the layout (an iPad window in Split View is as narrow as a phone). It starts empty and is measured before
     /// the first frame is shown, so a window never draws once in the wrong layout.
     @State private var windowSize: CGSize = .zero
-    /// The window's safe area at the top (the status bar, the Dynamic Island): the headers start a margin below it (EdgeMargins).
-    @State private var safeTop: CGFloat = 0
+    /// The window's safe area: the headers start a margin below its top (the status bar, the Dynamic Island; EdgeMargins), and the rail's
+    /// pill and + are placed from it (NavRailMetrics).
+    @State private var windowSafeInsets = EdgeInsets()
+    private var railMetrics: NavRailMetrics { NavRailMetrics.of(safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
+    /// LUL-42: the unfolded Duo in portrait: the rail and the page reclaim the top safe area the status cluster leaves empty on the left.
+    /// LULL_PHONE_IDIOM=1 (debug builds on the mock server only): an iPad window standing in for the Duo counts as a phone.
+    private static var idiom: UIUserInterfaceIdiom {
+        #if DEBUG
+        if AppEnvironment.shared.isMock, ProcessInfo.processInfo.environment["LULL_PHONE_IDIOM"] == "1" { return .phone }
+        #endif
+        return UIDevice.current.userInterfaceIdiom
+    }
+    private var cornerFlow: Bool {
+        LayoutMode.usesTopLeftCornerFlow(mode: layoutMode, idiom: Self.idiom, isPortrait: windowSize.height > windowSize.width,
+                                         usesVerticalBar: usesVerticalBar, safeTop: windowSafeInsets.top)
+    }
     private var layoutMode: LayoutMode { LayoutMode.pick(size: windowSize) }
 
     /// The bars' selection: a tap on the tab that shows still reaches here (Home tapped again goes back to the ring).
@@ -94,35 +119,43 @@ struct RootView: View {
         // landscape, the floating bar under it otherwise), so crossing the threshold keeps each tab's state (the Ask draft, the scroll).
         ZStack {
             if usesVerticalBar {
-                // the folded Duo: the system's tab bar in the vertical bar, each tab's page its own content
-                VerticalBarTabs(selection: selection, openLog: { sheet = .log }, sky: { sky(for: $0) }, content: { pageView($0) })
+                // the iPhone Duo folded, or unfolded in landscape: the system's tab bar in the vertical bar, each tab's page its own content
+                VerticalBarTabs(selection: selection, mode: layoutMode, openLog: openLog, logPopover: $logPopover, logPanel: logPanel,
+                                sky: { sky(for: $0) }, content: { pageView($0) })
             } else {
                 sky(for: tabs.current)
-                page
+                page.ignoresSafeArea(.container, edges: cornerFlow ? .top : [])
             }
         }
             .background { shortcuts }
             .safeAreaInset(edge: .leading, spacing: 0) {
-                if layoutMode.usesRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel) }
+                if showsLeftRail { NavRailView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets, cornerFlow: cornerFlow) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 // While a field has focus, the bar goes, so it does not ride up between the keyboard and the input. Every field has a way to dismiss the keyboard, which brings the bar back.
                 if !layoutMode.usesRail && !keyboardUp && !usesVerticalBar {
                     TabBarView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel)
+                } else if usesDock && !keyboardUp {
+                    PhoneDockView(selection: selection, openLog: openLog, logPopover: $logPopover, logPanel: logPanel, safeInsets: windowSafeInsets)
                 }
             }
             .background { VerticalBarEdgeReader(edge: $verticalBarEdge).allowsHitTesting(false) }
 
             .opacity(windowSize == .zero ? 0 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
-        .environment(\.headerTop, EdgeMargins.top(safeTop: safeTop))
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { windowSafeInsets = $0 }
+        .environment(\.headerTop, EdgeMargins.top(safeTop: windowSafeInsets.top, mode: layoutMode, cornerFlow: cornerFlow))
+        .environment(\.topRightStatusClearance, LayoutMode.topRightStatusClearance(cornerFlow: cornerFlow, safeTop: windowSafeInsets.top))
+        .environment(\.windowSafeInsets, windowSafeInsets)
         .overlay { SafeAreaProbe() }
         .environment(\.layoutMode, layoutMode)
         .environment(\.verticalBarInUse, usesVerticalBar)
-        .environment(\.contentWidth, Double(windowSize.width) - (layoutMode.usesRail ? LayoutMode.railWidth : 0))
+        .environment(\.contentWidth, LayoutMode.contentWidth(windowWidth: Double(windowSize.width), showsLeftRail: showsLeftRail, railWidth: railMetrics.railWidth))
         .background(Backdrop())
-        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode) }
+        .onAppear { tabs.select(RootView.testTab); tabs.fit(layoutMode); connectRatingPrompt() }
+        // the rating prompt waits for a calm moment on Home: another tab or a sheet cancels it
+        .onChange(of: tabs.current) { _, t in AppEnvironment.shared.ratingPrompt.setOnHome(t == .home) }
+        .onChange(of: sheet != nil || logPopover) { _, open in AppEnvironment.shared.ratingPrompt.presentationChanged(open: open) }
         // Stats is a rail destination: without the rail (a narrow window) it is Home's first page, so Home shows
         .onChange(of: layoutMode) { _, m in tabs.fit(m) }
         // only a change of state changes the tint: a 1.2 s cross-fade (0.3 s with Reduce Motion)
@@ -165,6 +198,8 @@ struct RootView: View {
             await AppEnvironment.shared.billing.refreshStatus()
             await requestPush()
         }
+        // initial: the first .active arms the rating prompt's crash marker (a launch never does, see `launched()`)
+        .onChange(of: scenePhase, initial: true) { _, p in AppEnvironment.shared.ratingPrompt.scenePhaseChanged(p) }
         .onChange(of: scenePhase) { _, p in
             if p == .background { store.pauseRetries() }
             if p == .active { Task { AppEnvironment.shared.rescheduleBackupNudges(); AppEnvironment.shared.reschedulePrepareReminders() }; Task { await store.resumeRetries(); await store.refresh(showPlanning: true); await AppEnvironment.shared.liveActivities.afterRefresh(); await AppEnvironment.shared.billing.refreshStatus(); await AppEnvironment.shared.registrar.retryIfNeeded(); await AppEnvironment.shared.registrar.registerManifest() } }
@@ -241,6 +276,15 @@ struct RootView: View {
         case .settings:
             SettingsView(api: store.api, onSignOut: onSignOut).environment(\.inTab, true).environment(\.tabActive, tabs.isActive(.settings))
         }
+    }
+
+    /// The rating prompt asks through SwiftUI's `requestReview`, never against the mock server or in a test run.
+    private func connectRatingPrompt() {
+        let env = AppEnvironment.shared, rp = env.ratingPrompt
+        rp.setOnHome(tabs.current == .home)
+        guard env.allowsSystemReview else { rp.review = nil; return }
+        let action = requestReview
+        rp.review = { action() }
     }
 
     private func requestPush() async {

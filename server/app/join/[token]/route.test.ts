@@ -68,4 +68,18 @@ describe("GET /join/[token]", () => {
     expect(csp).toContain("base-uri 'none'");
     expect(csp).toContain("form-action 'none'");
   });
+
+  it("uses border-box 100svh mobile layout, >=44px CTA touch target, and midnight/lavender Lull theme", async () => {
+    const html = await call(SAMPLE_TOKEN).text();
+
+    expect(html).toContain("box-sizing: border-box");
+    expect(html).toContain("min-height: 100svh");
+    expect(html).toContain("background: #05060e");
+    expect(html).toContain("background: #b5abf7");
+    expect(html).toContain("min-height: 44px");
+    // Standalone static HTML route must never load Vercel Analytics or Speed Insights (no invite-token leakage).
+    expect(html).not.toContain("/_vercel/insights");
+    expect(html).not.toContain("/_vercel/speed-insights");
+    expect(html).not.toContain("speed-insights");
+  });
 });

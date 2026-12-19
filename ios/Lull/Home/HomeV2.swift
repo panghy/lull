@@ -13,8 +13,16 @@ struct ZoneBarModel: Equatable {
     var start: Date
     var end: Date
     var marks: [Mark]
-    /// When the window opens (the sleepy cues, awake): before that the bar says "opens in ...".
+    /// When the window opens (the sleepy cues, awake; the can-wake time, by night): before that the bar says "opens in ..." (`opensLabel`).
     var opensAt: Date? = nil
+    /// What the bar says before `opensAt`: "opens in " by day, "morning in " by night.
+    var opensLabel: String = "opens in "
+    /// The end is a real limit (a must-wake, should-wake or down-by). False for a cached bedtime that only knows when the morning may
+    /// begin (`canWakeFrom`): its end is then no limit, and the bar never says "past the limit" for it.
+    var hasUpperBound = true
+    /// The night's morning bar: the mark (by index) from which the morning wake zone is lit. Before it the overnight stretch is muted
+    /// twilight (`ZoneBarView.morningStops`). Nil: the one-stage day bar.
+    var litFrom: Int? = nil
 
     /// The bar shows no title; VoiceOver still names the window, and reads the time left and each mark with its time.
     func accessibilityLabel(now: Date, calendar: Calendar = .current) -> String {
@@ -26,7 +34,7 @@ struct ZoneBarModel: Equatable {
     /// Where the marks (and their labels) sit across the bar: fixed places, as in the mockup, so a label is always under its tick.
     var slots: [Double] {
         switch marks.count {
-        case 4: [0, 0.42, 0.71, 1]
+        case 4: [0, 0.34, 0.67, 1]
         case 3: [0, 0.5, 1]
         case 2: [0, 1]
         case 1: [0]
@@ -83,13 +91,15 @@ struct ZoneBarModel: Equatable {
     /// Where a tick's left edge goes: centred on its place, but never past the bar's ends.
     static func tickX(slot: Double, width: Double, tickWidth: Double) -> Double { min(max(width * slot - tickWidth / 2, 0), width - tickWidth) }
 
-    func isPastLimit(now: Date) -> Bool { end <= now }
+    func isPastLimit(now: Date) -> Bool { hasUpperBound && end <= now }
 
     func timeLeft(now: Date) -> String {
-        if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }
+        // a countdown, as the ring's centre: rounded up to the minute (LUL-52)
+        if let o = opensAt, now < o { return opensLabel + HomeModel.durationText(HomeModel.countdownSeconds(o.timeIntervalSince(now))) }
+        if !hasUpperBound { return "morning open" }
         let left = end.timeIntervalSince(now)
         if isPastLimit(now: now) { return "past the limit" }
-        return HomeModel.durationText(left) + " left"
+        return HomeModel.durationText(HomeModel.countdownSeconds(left)) + " left"
     }
 }
 
@@ -157,8 +167,8 @@ struct HomeFit: Equatable {
     static let belowFoldGap = 26.0
     /// Between the zone bar and the rest of the pinned section.
     static let pinnedSpacing = 12.0
-    /// The context pill under the dome (with its 8 pt gap): kept in every state, so the ring never changes size when it comes and goes.
-    static let externalChipHeight = 34.0
+    /// A row for the context pill under the dome: none now the pill is inside the dome (`DayRingCenter`); the ring has that room back.
+    static let externalChipHeight = 0.0
 
     /// `pageHeight`: Home's height above the tab bar. `zoneBarHeight`, `restHeight`: the pinned section's parts as laid out (0 until measured).
     /// The bar's height for the fit: its height while it shows (within the hour of its event), none while it is hidden. Its room is not kept:
@@ -279,7 +289,7 @@ struct OverdueWake: Equatable {
 }
 
 struct RingCentre: Equatable {
-    /// How the centre reads: the plain elapsed time, a lavender countdown, a sand "now", or a coral stopwatch of how late.
+    /// How the centre reads: the plain elapsed time, a lavender countdown, a sand "now", or a warm amber stopwatch of how late.
     enum Tone: Equatable { case normal, countdown, due, overdue }
     var label: String
     /// Nil when nothing says when the day began (no plan, nothing logged).
@@ -292,7 +302,8 @@ struct RingCentre: Equatable {
     /// A predicted feed is due now: the label says "Feed now" over the elapsed time (`elapsedLabel`, "Awake for" or "Asleep for").
     var isDue = false
     var elapsedLabel: String? = nil
-    /// "Nap now": the number is the awake time, not how late; the centre names it ("Awake for") under the label.
+    /// "Nap now" without a down-by: the number is the awake time, not how late; the centre names it ("Awake for") under the label. With a
+    /// down-by, "Nap now" counts down to it instead (LUL-50).
     var showsElapsedWord = false
     /// "Nap overdue": no chip (the down-by passed; not the next sleep's chip either).
     var hidesChip = false
@@ -307,15 +318,18 @@ struct RingCentre: Equatable {
     /// and the zone bar share it.
     static func countdown(to at: Date, now: Date) -> TimeInterval? {
         guard at > now, at.timeIntervalSince(now) <= countdownWindow else { return nil }
-        return ceil(at.timeIntervalSince(now) / 60) * 60
+        return HomeModel.countdownSeconds(at.timeIntervalSince(now))
     }
 
-    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min": what VoiceOver reads.
+    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min", "Nap now, 12 minutes
+    /// until down by 3:10": what VoiceOver reads.
     var spoken: String {
         guard let seconds else { return label }
         if isOverdue {
             return HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late") + (chipSpoken.map { ", \($0)" } ?? "")
         }
+        // "Nap now" counting down to the down-by: "Nap now, 12 minutes until down by 3:10"
+        if isDue, isCountdown, let c = chipSpoken { return "\(label), \(HomeModel.spoken(HomeModel.durationText(seconds))) until \(c)" }
         if isDue, let e = elapsedLabel { return "\(label). \(e) \(HomeModel.durationText(seconds))" }
         let base = "\(label) \(HomeModel.durationText(seconds))"
         guard isCountdown else { return base }
@@ -328,7 +342,7 @@ struct RingCentre: Equatable {
         self.isDue = isDue; self.elapsedLabel = elapsedLabel; self.showsElapsedWord = showsElapsedWord; self.hidesChip = hidesChip
     }
 
-    /// The coral stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
+    /// The warm amber stopwatch: how late since `due` (whole minutes, never below 0), and a chip with the time it was due and the elapsed time.
     static func overdue(_ label: String, since due: Date, home h: HomeModel, now: Date, calendar: Calendar) -> RingCentre {
         let late = floor(max(0, now.timeIntervalSince(due)) / 60) * 60
         let at = Fmt.clock(due, calendar: calendar)
@@ -347,6 +361,19 @@ struct RingCentre: Equatable {
         return own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
     }
 
+    /// The night's morning gradient for the zone bar: `wakeGradient`, else (a cached bedtime that knows only when the morning may begin)
+    /// the sleep's own row, else the plan's bedtime row.
+    /// Only a gradient whose wake end (`mustWakeBy ?? shouldWakeBy ?? canWakeFrom`) is after the sleep began counts: yesterday's cached
+    /// bedtime row (its morning long past) never makes tonight's 7:35 PM bedtime "past the limit".
+    static func morningGradient(home h: HomeModel, plan: PlanDTO?) -> Gradient? {
+        func fresh(_ g: Gradient?) -> Gradient? {
+            guard let g, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom, end > h.since else { return nil }
+            return g
+        }
+        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime }.reversed().map(\.gradient)
+        return ([wakeGradient(home: h, plan: plan), h.sleepRow?.gradient] + beds).lazy.compactMap(fresh).first
+    }
+
     /// The soonest thing first. An overdue nap or bedtime ("Nap now") before anything; then a predicted feed that is due ("Feed now",
     /// "Dream feed now"), except during a daytime nap whose wake counts down (the wake first: a regular feed waits); then, within the hour, the soonest countdown of the nap or bedtime, the wake, the dream feed and the predicted feeds
     /// ("Feed in", awake, asleep or stirring: night feeds too), a tie going to the sleep; else the elapsed time. `feeds` nil: not known, the
@@ -362,21 +389,27 @@ struct RingCentre: Equatable {
         // a daytime nap with its wake within the hour: the wake first, before a regular feed (due or not): a napping baby is not fed; at
         // night (night feeds) and for a dream feed, the soonest still wins
         let napWake = h.phase == .asleep && !h.isNight && next?.0.isWindow == true
-        let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
+        // LUL-49: a dream feed belongs to the night: never counted down to or due by day (a 9 AM nap, a day awake)
+        let centreFeeds = feeds?.filter { $0.isDreamFeed ? h.isNight : !napWake }
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             if over.pastDownBy {
-                // overdue: a coral stopwatch of how late since the ideal time
+                // overdue: a warm amber stopwatch of how late since the ideal time
                 self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
+            } else if let downBy = over.downBy, downBy > now {
+                // LUL-50: the nap (or bedtime) is due: "Nap now" counting down to the down-by in the due accent, as the Watch, the widgets
+                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap
+                let chip = "down by \(Fmt.clock(downBy, calendar: calendar))"
+                self.init(label: over.label, seconds: ceil(downBy.timeIntervalSince(now) / 60) * 60, isCountdown: true, chip: chip, chipSpoken: chip,
+                          isDue: true)
             } else {
-                // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
-                let chip = over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
-                self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
+                // no down-by in the plan (overdue 15 minutes past the ideal time): "Nap now" over the awake time, as "Feed now"
+                self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true,
                           elapsedLabel: h.centerLabel, showsElapsedWord: true)
             }
         } else if let wake = OverdueWake.find(home: h, plan: plan, now: now) {
             self = .overdue("Must wake", since: wake.mustWakeBy, home: h, now: now, calendar: calendar)
         } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
-            // a feed due now is sooner than any countdown; 15 minutes late, a coral stopwatch
+            // a feed due now is sooner than any countdown; 15 minutes late, a warm amber stopwatch
             if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar) }
             else { self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel) }
         } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
@@ -425,7 +458,8 @@ struct RingCentre: Equatable {
                 let must = g?.mustWakeBy.map { "must wake by \(clock($0))" }
                 out.append(Event(label: "Wake in", at: wake, chip: must, chipSpoken: must, isWindow: true))
             }
-            for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed {
+            // the dream feed only in the night's sleep (LUL-49): never during a daytime nap
+            for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed && h.isNight {
                 out.append(Event(label: "Dream feed in", at: r.likely, chip: nil, chipSpoken: nil, isWindow: false, dreamFeedRowID: r.id))
             }
             return out
@@ -433,7 +467,14 @@ struct RingCentre: Equatable {
     }
 
     /// The zone bar shows only when its event is within the hour (or has passed: the window is still running), as the countdown counts.
+    /// By night it is the morning's bar: it shows from an hour before the morning may begin (`canWakeFrom`) and stays through the
+    /// morning window; earlier in the night it is hidden, even when the bedtime row knows nothing but `canWakeFrom`.
     static func showsZoneBar(home h: HomeModel, plan: PlanDTO?, now: Date) -> Bool {
+        if h.phase == .asleep, h.isNight {
+            // no morning of this night (only a stale bedtime row): no bar
+            guard let g = morningGradient(home: h, plan: plan) else { return false }
+            if let can = g.canWakeFrom { return can.timeIntervalSince(now) <= countdownWindow }
+        }
         guard let e = events(home: h, plan: plan).first(where: \.isWindow) else { return true }
         return e.at.timeIntervalSince(now) <= countdownWindow
     }
@@ -467,6 +508,10 @@ extension HomeModel {
     static func durationCompactParts(_ s: TimeInterval) -> [(number: String, unit: String)] {
         durationParts(s).map { ($0.number, $0.unit == "min" ? "m" : $0.unit) }
     }
+
+    /// A countdown's time left in whole minutes, rounded up: "1 min" while any time remains, never "0 min left". The ring's centre and the
+    /// zone bar share it; elapsed times (`durationText` alone) round down.
+    static func countdownSeconds(_ s: TimeInterval) -> TimeInterval { s > 0 ? ceil(s / 60) * 60 : 0 }
 
     /// "46 min", "2 h 12 min", "3 h". No seconds.
     static func durationText(_ s: TimeInterval) -> String {
@@ -502,7 +547,7 @@ extension HomeModel {
         case .putDown:
             if let row = sleepRow, let cue = row.gradient?.cueFrom, now < cue {
                 let sleepAt = row.gradient?.idealDown ?? row.likely
-                if let f = (feeds ?? []).filter({ !$0.isPastWindow && !$0.isDueNow && $0.likely > now }).min(by: { $0.likely < $1.likely }),
+                if let f = (feeds ?? []).filter({ !$0.isPastWindow && !$0.isDueNow && $0.likely > now && (isNight || !$0.isDreamFeed) }).min(by: { $0.likely < $1.likely }),
                    f.likely < sleepAt, RingCentre.countdown(to: f.likely, now: now) == nil {
                     let fat = Fmt.clock(f.likely, calendar: calendar)
                     return f.isDreamFeed ? "dream feed about \(fat)" : "next feed about \(fat)"
@@ -517,13 +562,27 @@ extension HomeModel {
     /// "Morning window" at night.
     func zoneBarTitle(base: String) -> String { isNight && base == "Wake window" ? "Morning window" : base }
 
-    /// The sleep-zone bar: the labeled marks of the window and the time left.
-    func zoneBar(now: Date, approximate: Bool = false) -> ZoneBarModel? {
-        guard let row = sleepRow, let g = row.gradient else { return nil }
+    /// The sleep-zone bar: the labeled marks of the window and the time left. By night (`plan` given), the morning's: from the bedtime
+    /// row when the sleep's own row has no wake (a re-settle after an overnight feed), as `RingCentre.wakeGradient`.
+    func zoneBar(now: Date, approximate: Bool = false, plan: PlanDTO? = nil) -> ZoneBarModel? {
         func marks(_ items: [(String, Date?)]) -> [ZoneBarModel.Mark] {
             items.compactMap { l, d in d.map { ZoneBarModel.Mark(label: l, time: $0) } }
         }
         let suffix = approximate ? " · last plan" : ""
+        if phase == .asleep, isNight {
+            guard let s = openSleep, let g = RingCentre.morningGradient(home: self, plan: plan),
+                  let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
+            // a re-settle after the morning opened (up at 5:20, back down at 5:35): marks before the sleep began are left out, so they stay
+            // in order and the whole bar is the lit morning zone
+            let after: (Date?) -> Date? = { $0.flatMap { $0 > s.start ? $0 : nil } }
+            let canWake = after(g.canWakeFrom), ideal = g.mustWakeBy == nil ? g.shouldWakeBy : after(g.shouldWakeBy)
+            let m = marks([("asleep", s.start), ("can wake", canWake), ("ideal", ideal), ("should wake", g.mustWakeBy)])
+            return ZoneBarModel(title: zoneBarTitle(base: "Wake window") + suffix, start: s.start, end: end, marks: m,
+                                opensAt: canWake, opensLabel: "morning in ",
+                                hasUpperBound: g.mustWakeBy != nil || g.shouldWakeBy != nil,
+                                litFrom: canWake != nil ? 1 : (g.canWakeFrom != nil ? 0 : nil))
+        }
+        guard let row = sleepRow, let g = row.gradient else { return nil }
         switch phase {
         case .asleep:
             guard let s = openSleep, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
@@ -565,7 +624,8 @@ extension HomeModel {
     func headlineLine(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> HeadlineLine? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
         func dur(_ s: TimeInterval) -> String { Self.durationText(s) }
-        let feeds = feeds.filter { !$0.isPastWindow }   // a dream feed past its window: Coming up only
+        // a dream feed past its window: Coming up only; by day none at all (LUL-49, as the ring centre)
+        let feeds = feeds.filter { !$0.isPastWindow && (isNight || !$0.isDreamFeed) }
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow), c.label == f.dueLabel {
@@ -698,6 +758,16 @@ struct DayRingGeometry: Equatable {
         let at = r.gradient?.idealDown ?? r.likely
         return (at, max(at.addingTimeInterval(20 * 60), r.gradient?.shouldWakeBy ?? at.addingTimeInterval(65 * 60)))
     }
+    /// Where the rest of a nap he is in is expected to end (the ring's dotted pill after the open sleep). The planner's should-wake once
+    /// it has one; until the re-plan after Asleep brings it, the planned nap's own pill: its end when he went down about on time (the pill
+    /// stays in the same place), else the planned length from when he went down. Never for night sleep.
+    static func openSleepExpectedEnd(open: EventDTO, row: PlanRow?) -> Date? {
+        guard let row, row.kind == PlanKind.nap else { return nil }
+        if let wake = row.gradient?.shouldWakeBy { return wake }
+        let span = plannedNapSpan(row)
+        if abs(open.start.timeIntervalSince(span.at)) <= 45 * 60, span.end > open.start.addingTimeInterval(20 * 60) { return span.end }
+        return open.start.addingTimeInterval(max(20 * 60, span.end.timeIntervalSince(span.at)))
+    }
     /// That length in minutes, rounded to 5.
     static func plannedNapMinutes(_ r: PlanRow) -> Int {
         let s = plannedNapSpan(r)
@@ -792,22 +862,79 @@ enum RailColumnFit {
     static let topPadding = 6.0, bottomMargin = 12.0
     /// Between the hero's parts (the spacer above the ring, the ring, the spacer below it, the status card).
     static let spacing = 14.0
-    /// At least this above and below the ring when it is sized to the screen.
-    static let breathing = 44.0
+    /// Breathing room kept round the ring when it is sized to the screen (LUL-2: it was a flat 44 pt, which cost the unfolded Duo's
+    /// landscape ring a third of its width): 12 pt on a short column (the Duo in landscape, ~580 pt; a short Stage Manager window), 20 pt
+    /// on a taller one (the Duo in portrait, ~860 pt).
+    static let compactHeightThreshold = 700.0
+    static let compactBreathing = 12.0
+    static let standardBreathing = 20.0
+    static func breathing(forVisible visible: Double) -> Double {
+        visible > 0 && visible < compactHeightThreshold ? compactBreathing : standardBreathing
+    }
+    /// A short column: the ring rides this close under the chip, with no spacer above it.
+    static let compactTopGap = 6.0
+    /// A taller centred column: the gap above the ring is about 28% of what is left, 12 to 32 pt; the rest goes under it.
+    static let minTopGap = 12.0, maxTopGap = 32.0, topGapShare = 0.28
+    static func isCompactHeight(visible: Double) -> Bool { visible > 0 && visible < compactHeightThreshold }
+
+    /// The gap above the ring in a centred first screenful, biased toward the chip. `leftover`: the room the ring, the status card and the
+    /// gaps leave. 0 where the hero is not centred (not measured yet, a tall iPad anchored under the top bar).
+    static func topGap(visible: Double, leftover: Double) -> Double {
+        guard centresHero(visible: visible) else { return 0 }
+        if isCompactHeight(visible: visible) { return compactTopGap }
+        return min(maxTopGap, max(minTopGap, leftover * topGapShare))
+    }
+
+    /// The hero's fixed height besides the ring and the status card: its gaps (two on a short column, no spacer above the ring; three
+    /// otherwise) and the breathing room.
+    static func verticalOverhead(visible: Double) -> Double {
+        (isCompactHeight(visible: visible) ? 2 : 3) * spacing + 2 * breathing(forVisible: visible)
+    }
     /// The status card and buttons before they are measured.
     static let statusEstimate = 300.0
+
+    /// Tall portrait canvases (iPad mini ~1045 pt, iPad 11" ~1120 pt, iPad 13" ~1285 pt) anchor the hero near the top bar so Coming Up
+    /// and the start of Earlier Today/Tonight appear above the fold. Shorter single-column rail windows (unfolded Duo 669×951, visible ~860 pt)
+    /// keep the centered first-screenful hero.
+    static let tallPortraitMinVisible = 960.0
+    /// A tall canvas: the hero's gap under the top bar, and the gap between the status card and the cards and the day's feed under it.
+    static let tallTopPadding = 8.0
+    static let tallTimelineGap = 20.0
+
+    /// Whether the hero fills and centres the first screenful (measured and shorter than `tallPortraitMinVisible`).
+    static func centresHero(visible: Double) -> Bool {
+        visible > 0 && visible < tallPortraitMinVisible
+    }
 
     /// The hero's least height: the visible scroll less its padding, so the status card ends the first screenful and the spacers centre the
     /// ring. When the hero needs more (large text, the zone bar on a short window) it grows and the page scrolls.
     static func heroMinHeight(visible: Double) -> Double { max(0, visible - topPadding - bottomMargin) }
 
-    /// The ring's side: the column's width, unless the first screenful (with the status card and `breathing` above and below) needs it
+    /// The ring's side: the column's width, unless the first screenful (with the status card, the gaps and the breathing room) needs it
     /// smaller; never below `HomeFit.minSide` (or the width), where the page scrolls instead. `visible` 0: not measured yet, the width.
     static func side(widthSide: Double, visible: Double, statusHeight: Double) -> Double {
         guard visible > 0 else { return widthSide }
         let status = statusHeight > 0 ? statusHeight : statusEstimate
-        let room = heroMinHeight(visible: visible) - status - 3 * spacing - 2 * breathing - HomeFit.externalChipHeight
+        let room = heroMinHeight(visible: visible) - status - verticalOverhead(visible: visible) - HomeFit.externalChipHeight
         let fits = room * DayRingLayout.aspectRatio
         return min(widthSide, max(min(widthSide, HomeFit.minSide), fits))
+    }
+}
+
+/// The wide Home's ring column (the iPad in landscape, the unfolded Duo's two panes): the height the ring may take, and the gap above it.
+/// LUL-2: the context pill moved inside the dome (TF31), so the 210 pt once kept for it and the zone bar shrinks to what is there.
+enum WideRingFit {
+    /// The chip's row (40), the header's top margin (12) and the column's gaps and breathing room (60).
+    static let baseOverhead = 112.0
+    /// With the zone bar under the ring.
+    static let zoneBarOverhead = 156.0
+    static func availableHeight(sizeHeight: Double, hasZoneBar: Bool) -> Double {
+        max(0, sizeHeight - (hasZoneBar ? zoneBarOverhead : baseOverhead))
+    }
+    /// The ring rides high, toward the chip: about 28% of the spare height above it, 12 to 36 pt (never more than there is), the rest below.
+    static let minTopGap = 12.0, maxTopGap = 36.0
+    static func topGap(slack: Double) -> Double {
+        let s = max(0, slack)
+        return min(maxTopGap, max(min(minTopGap, s), s * RailColumnFit.topGapShare))
     }
 }

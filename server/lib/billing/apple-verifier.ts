@@ -54,11 +54,13 @@ export interface VerifiedTransaction {
 
 export interface VerifiedRenewalInfo {
   originalTransactionId: string;
+  productId?: string | undefined;
   autoRenewProductId: string | undefined;
   autoRenewStatus: number | undefined;
   gracePeriodExpiresDate: Date | undefined;
   expirationIntent: number | undefined;
   isInBillingRetryPeriod: boolean | undefined;
+  offerType?: number | undefined;
   environment: BillingEnvironment;
   signedDate: Date | undefined;
 }
@@ -143,11 +145,13 @@ function mapRenewalInfo(decoded: JWSRenewalInfoDecodedPayload): VerifiedRenewalI
   }
   return {
     originalTransactionId: decoded.originalTransactionId,
+    productId: decoded.productId,
     autoRenewProductId: decoded.autoRenewProductId,
     autoRenewStatus: decoded.autoRenewStatus,
     gracePeriodExpiresDate: toDate(decoded.gracePeriodExpiresDate),
     expirationIntent: decoded.expirationIntent,
     isInBillingRetryPeriod: decoded.isInBillingRetryPeriod,
+    offerType: decoded.offerType,
     environment: toBillingEnvironment(decoded.environment),
     signedDate: toDate(decoded.signedDate),
   };

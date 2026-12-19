@@ -229,6 +229,11 @@ const ROUTES: { pattern: RegExp; params: string[]; load: () => Promise<RouteModu
     load: () => import("@/app/api/auth/signout/route"),
   },
   { pattern: /^\/api\/device$/, params: [], load: () => import("@/app/api/device/route") },
+  {
+    pattern: /^\/api\/device\/watch$/,
+    params: [],
+    load: () => import("@/app/api/device/watch/route"),
+  },
   { pattern: /^\/api\/baby$/, params: [], load: () => import("@/app/api/baby/route") },
   { pattern: /^\/api\/babies$/, params: [], load: () => import("@/app/api/babies/route") },
   {
@@ -488,11 +493,13 @@ export function createFakeStoreKit(): FakeStoreKit {
       const token = `fake.rn.${++seq}`;
       renewals.set(token, {
         originalTransactionId: input.originalTransactionId,
+        productId: input.productId,
         autoRenewProductId: input.autoRenewProductId,
         autoRenewStatus: input.autoRenewStatus ?? 1,
         gracePeriodExpiresDate: input.gracePeriodExpiresDate,
         expirationIntent: input.expirationIntent,
         isInBillingRetryPeriod: input.isInBillingRetryPeriod,
+        offerType: input.offerType,
         environment: input.environment ?? "production",
         signedDate: input.signedDate,
       });

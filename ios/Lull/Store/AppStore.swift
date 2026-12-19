@@ -12,6 +12,8 @@ final class AppStore {
     let clock: () -> Date
     let calendar: Calendar
     @ObservationIgnored var telemetry: Telemetry = .shared
+    /// The calm App Store rating prompt (LUL-8): told of put-downs, morning wakes, Undo and errors. Owned by `AppEnvironment`.
+    @ObservationIgnored weak var ratingPrompt: RatingPromptCoordinator?
 
     private(set) var events: [EventDTO] = [] { didSet { eventsRevision &+= 1; onFeedsChanged?() } }
     /// Goes up with every change to `events` (Stats caches its sums by it).
@@ -84,7 +86,7 @@ final class AppStore {
     /// Bumped when a question answer could not be sent, so the question views reset and can be answered again.
     private(set) var answerAttempt = 0
     /// A problem the parent should see (a dropped change, an answer that was not sent). Cleared by the view.
-    var lastError: String?
+    var lastError: String? { didSet { if lastError != nil { ratingPrompt?.errorOccurred() } } }
     var sessionExpired = false
     /// True from the first sign-in of a new account until onboarding is finished. A phone that signs in to a family
     /// that already has a baby profile, and an install from before onboarding existed, never have it.
@@ -99,6 +101,8 @@ final class AppStore {
     var onSyncOK: (() -> Void)?
     /// Called after a 401 has signed the app out and wiped the cache.
     var onSessionExpired: (() -> Void)?
+    /// A baby was removed from this phone's list (here or on another phone): the widgets' snapshot is rewritten without it at once.
+    var onBabyRemoved: (() -> Void)?
 
     /// The last plan from the server. Local shifts are always computed from it, so they do not add up.
     private var basePlan: PlanDTO?
@@ -150,6 +154,21 @@ final class AppStore {
     var feedPauses: [String: FeedPause] = [:]
     /// What the Log sheet remembers (last kind, amount, place, tile order).
     var prefs = LogPrefs()
+    /// LUL-34: the family's volume unit, as the server last said (sign-in, sync, Settings). Only how a volume is shown and stepped:
+    /// events stay whole millilitres. `ml` until the server says otherwise.
+    private(set) var volumeUnit: VolumeUnit = .ml
+    /// The unit changed (Settings here, or the owner on another phone): widgets, Live Activities and the Watch follow.
+    var onVolumeUnitChanged: (() -> Void)?
+
+    /// Takes the family's unit from a server answer (nil: the answer had none, nothing changes). Returns true when it changed.
+    @discardableResult
+    func applyVolumeUnit(_ unit: VolumeUnit?) -> Bool {
+        guard let unit, unit != volumeUnit else { return false }
+        volumeUnit = unit
+        saveBlob("volumeUnit", unit)
+        onVolumeUnitChanged?()
+        return true
+    }
     /// "Diaper saved · Undo": the last quick entry, for a few seconds.
     var lastSaved: SavedLine?
 
@@ -160,7 +179,8 @@ final class AppStore {
     // MARK: Onboarding
 
     /// Call with the baby of the sign-in answer, before the token is set: an empty profile starts onboarding.
-    func afterSignIn(baby: BabyDTO?, joining: Bool = false) {
+    func afterSignIn(baby: BabyDTO?, joining: Bool = false, volumeUnit: VolumeUnit? = nil) {
+        applyVolumeUnit(volumeUnit)
         // Someone who signed in to join a family has no baby to set up: onboarding is for the family they start.
         setOnboardingPending(!joining && baby != nil && baby?.name == nil)
         if let baby { setBaby(baby) }
@@ -184,6 +204,8 @@ final class AppStore {
     var babyNotice: String?
     /// Called when the baby on screen changes (a switch, a removal): alerts and buttons follow.
     var onBabyChanged: (() -> Void)?
+    /// A baby was edited or added (a new name or colour): the widgets' snapshot follows.
+    var onBabyEdited: (() -> Void)?
 
     /// The blobs that belong to one baby: kept under `key@babyId`. The others (the current baby, the list, onboarding
     /// and notification flags) belong to the phone and the account.
@@ -265,6 +287,7 @@ final class AppStore {
         if let i = babies.firstIndex(where: { $0.id == b.id }) { babies[i] = b } else { babies.append(b) }
         saveBlob("babies", babies)
         if b.id == currentBabyID { setBabyFromEdit(b) }
+        onBabyEdited?()
     }
 
     /// A baby added on this phone (`POST /babies`). It is not shown until the parent says so.
@@ -280,6 +303,7 @@ final class AppStore {
         }
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
+        ratingPrompt?.noteActivity()
         context.insert(CachedEvent(e, localOnly: true, babyId: id.lowercased()))
         withWidgetAction(widgetAction) { enqueue("put", e.id) }
         flushSoon()
@@ -335,6 +359,7 @@ final class AppStore {
                 saveBlob("cursor", page.cursor, baby: id)
                 if !isFreeMode(), let p = page.update?.plan { saveBlob("plan", p, baby: id); saveBlob("basePlan", p, baby: id) }
                 if let b = page.baby, let i = babies.firstIndex(where: { $0.id == id }), babies[i] != b { babies[i] = b; saveBlob("babies", babies) }
+                applyVolumeUnit(page.family?.volumeUnit)
                 if !page.hasMore || page.cursor == from { break }
             }
             return true
@@ -387,6 +412,7 @@ final class AppStore {
     /// writes and sync cursor go. If it was on screen, the first remaining baby shows, with a short notice.
     func forgetBaby(_ id: String, name: String?) {
         let id = id.lowercased()
+        defer { onBabyRemoved?() }
         forgetBarrier(forBaby: id)
         for c in (try? context.fetch(FetchDescriptor<CachedEvent>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(c) }
         for o in (try? context.fetch(FetchDescriptor<PendingOp>(predicate: #Predicate { $0.babyId == id }))) ?? [] { context.delete(o) }
@@ -399,7 +425,9 @@ final class AppStore {
         guard id == currentBabyID else { return }
         guard let next = babies.first else {
             // nothing left to show: the next list decides
-            currentBabyID = nil; saveBlob("currentBaby", String?.none); return
+            currentBabyID = nil; saveBlob("currentBaby", String?.none)
+            baby = nil; events = []; plan = nil   // the removed baby must not linger anywhere a widget could read it
+            return
         }
         babyNotice = AddBabyText.removedElsewhere(name: name, next: next.name)
         currentBabyID = nil
@@ -488,6 +516,7 @@ final class AppStore {
         babies = blob("babies", [BabyDTO].self) ?? []
         maxBabies = blob("maxBabies", Int.self)
         recentBabies = blob("recentBabies", [String].self) ?? []
+        volumeUnit = blob("volumeUnit", VolumeUnit.self) ?? .ml
         currentBabyID = blob("currentBaby", String.self)
         // A cache from before there were several babies: it is its baby's.
         if currentBabyID == nil, let legacy = blob("baby", BabyDTO.self) { adopt(legacy.id) }
@@ -766,17 +795,31 @@ final class AppStore {
         noteAnswer(eventID: eventID, rev: rev, replanPending: replanPending, planLogRev: planLogRev, baby: baby)
     }
 
+    /// The server's card, unless its deadline passed. A dream-feed card goes with "Dream feed now" / "overdue": once the feed is logged
+    /// (here or elsewhere), skipped, past its window, the switch is off, the night is over, or a breast feed runs.
     func visibleDecision(_ d: DecisionDTO?, now: Date) -> DecisionDTO? {
         guard let d, !planAwaited else { return nil }
         if let deadline = d.deadline, deadline <= now { return nil }
+        if Self.isDreamFeedDecision(d),
+           !dreamFeedOn || !home.isNight || feed != nil || !feedPredictions.contains(where: { $0.isDreamFeed && !$0.isPastWindow }) {
+            return nil
+        }
         return d
     }
 
+    /// The server's card about the dream feed: its prompt `<row>:dream_feed`, or a feed card (Feeding, not a wake or put-down card).
+    static func isDreamFeedDecision(_ d: DecisionDTO) -> Bool {
+        d.id.hasSuffix(":dream_feed") || DecisionBanner.topic(d) == .feed
+    }
+
     /// The one decision card on Home: the server's (unless 10 more hid it for 10 minutes), else Home's own at the ideal time
-    /// (`IdealTimeCards`). Never two.
+    /// (`IdealTimeCards`), or the dream feed's while it is due. Never two.
     func homeDecision(now: Date) -> DecisionDTO? {
         if let d = visibleDecision(decision, now: now), !snoozed(d.id, now: now) { return d }
-        return IdealTimeCards.card(rows: plan?.rows ?? [], openSleep: home.openSleep, events: events, now: now, baby: ref)
+        let h = home
+        let feeds = feed == nil ? feedPredictions : []
+        return IdealTimeCards.card(rows: plan?.rows ?? [], openSleep: h.openSleep, events: events, now: now, baby: ref,
+                                   feeds: feeds, isNight: h.isNight, overdueWake: OverdueWake.find(home: h, plan: plan, now: now) != nil)
     }
 
     /// A 10 more on this prompt (here or on another phone) in the last 10 minutes.
@@ -793,12 +836,17 @@ final class AppStore {
     func log(_ type: String, start: Date? = nil, end: Date? = nil, payload: [String: JSONValue] = [:], source: String = "tap") -> EventDTO {
         let e = EventDTO(type: type, start: start ?? now, end: end, payload: payload, source: source, updatedAt: now)
         telemetry.trackFirstEvent(type: type, source: source, onboarding: onboardingPending)
+        ratingPrompt?.noteActivity()
         context.insert(CachedEvent(e, localOnly: true, babyId: currentKey))
         enqueue("put", e.id)
         localShift(for: e)
         reloadEvents()
         flushSoon()
-        if type == EventKind.breast || type == EventKind.bottle { completeDecision("feeding", at: e.start) }
+        if type == EventKind.breast || type == EventKind.bottle {
+            completeDecision("feeding", at: e.start)
+            // a feed logged anywhere (+, the ring's Log it, the Live Activity) answers the server's dream-feed card at once
+            if let d = decision, Self.isDreamFeedDecision(d) { markAnswered(d.id); decision = nil; saveExtra() }
+        }
         return e
     }
 
@@ -1297,7 +1345,7 @@ final class AppStore {
     /// A re-plan asked for by the parent (pull to refresh or Try again on a stale plan) is running: the planning light is on.
     private(set) var replanning = false
     /// Why the last re-plan did not work (the model was slow), under "Plan not refreshed"; nil once a plan arrives. Offline is `staleNote`.
-    private(set) var replanNote: String?
+    private(set) var replanNote: String? { didSet { if replanNote != nil { ratingPrompt?.errorOccurred() } } }
     /// Re-plans started (model calls asked for), for the tests.
     private(set) var replanAttempts = 0
     static let replanSlowNote = "Still couldn't refresh — the model is slow. Try again in a minute."
@@ -1511,6 +1559,7 @@ final class AppStore {
                 cursor = page.cursor; saveBlob("cursor", page.cursor)
                 pageUpdate = page.update ?? pageUpdate
                 if let b = page.baby, babyEdits == editsAtStart { setBaby(b) }   // not a page read before a change made here
+                applyVolumeUnit(page.family?.volumeUnit)   // LUL-34: the owner's switch reaches every caregiver here
                 if !page.hasMore || page.cursor == since { break }
             }
             reloadEvents()
@@ -1598,7 +1647,13 @@ final class AppStore {
         case "waking_now":
             // Home's own wake card names no sleep: the server's prompts for the nap (its pushes) stay as they are
             if let s = home.openSleep, let c = SleepConfirm.awake(sleep: s, now: now) { follow = .awake(c); p.sleepId = local ? nil : s.id }
-        case "feeding" where feed == nil: follow = .feed
+        case "feeding" where feed == nil:
+            follow = .feed
+            // Home's dream feed card: the feed's decision goes on the server's prompt, as its push does (IdealTimeCards.answerContext)
+            if local, let d {
+                let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: nil)
+                p.decisionId = c.promptId; p.category = c.category
+            }
         default: break
         }
         if let follow { pendingDecision = p; return follow }
@@ -1611,6 +1666,9 @@ final class AppStore {
             let c = IdealTimeCards.answerContext(cardID: d.id, choice: action.choice, openSleepID: home.openSleep?.id)
             context["decisionId"] = c.promptId
             if let sid = c.sleepId { context["sleepId"] = sid }
+            if let cat = c.category { context["category"] = cat }
+            // the server's card for the same prompt is answered too
+            if !snooze, decision?.id == c.promptId { markAnswered(c.promptId); decision = nil }
         }
         applyDecision(choice: action.choice, context: context, question: pick.question, answer: pick.answer)
         if !snooze, let d, decision?.id == d.id { decision = nil }
@@ -1977,6 +2035,7 @@ final class AppStore {
         offlineLine = OfflineLine()   // a new account does not start offline
         loggedPredictions = [:]; writeRevs = [:]
         prefs.resetPrepareReminders()   // the next account does not inherit "on"
+        volumeUnit = .ml
         currentBabyID = nil; babies = []; maxBabies = nil; babyNotice = nil; babiesFetchedAt = nil; recentBabies = []
         flushTask = nil; flushToken = nil; refreshTask = nil; refreshToken = nil
         inFlightOpIDs = []; inFlightEventIDs = []; cursor = nil; lastOpAt = .distantPast

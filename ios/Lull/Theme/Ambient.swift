@@ -16,12 +16,13 @@ struct AmbientRGB: Equatable {
     func color(_ a: Double = 1) -> Color { Color(.sRGB, red: r / 255, green: g / 255, blue: b / 255, opacity: a) }
 }
 
-/// One scene's numbers: the sky's two colours, the sun, the moon, the clouds, how many stars show, the low warm glow. Positions are in the
-/// layout's design space (the phone's 402 × 874; `pad*` for the iPad's 1194 × 834 landscape).
+/// One scene's numbers: the sky's two colours, the sun, the moon, the clouds, how many stars show, the low warm glow. The sun and the
+/// moon are placed in the open sky of the screen they are drawn on (`AmbientOrbPlacement`); the clouds and the stars in the layout's
+/// design space (the phone's 402 × 874, the iPad's 1194 × 834 landscape).
 struct AmbientScene: Equatable {
     var top: AmbientRGB, bottom: AmbientRGB
-    var sunX: Double, sunY: Double, sunAlpha: Double, sunGlow: Double, sunColor: AmbientRGB, sunHighlight: AmbientRGB, rays: Double
-    var moonX: Double, moonY: Double, moonAlpha: Double, moonColor: AmbientRGB, moonGlow: Double
+    var sun: AmbientOrbAnchors, sunAlpha: Double, sunGlow: Double, sunColor: AmbientRGB, sunHighlight: AmbientRGB, rays: Double
+    var moon: AmbientOrbAnchors, moonAlpha: Double, moonColor: AmbientRGB, moonGlow: Double
     var cloudAlpha: Double, cloudDy: Double, cloudColor: AmbientRGB, cloudTop: AmbientRGB
     /// 0 to 1: the share of the stars that show.
     var stars: Double
@@ -30,21 +31,19 @@ struct AmbientScene: Equatable {
     var near: Double
     /// The clouds' sway (by day about a third slower).
     var sway: Double
-    var padSunX: Double, padSunY: Double, padMoonX: Double, padMoonY: Double
 
     /// Every number from `self` toward `o` by `e` (0 to 1).
     func mix(_ o: AmbientScene, _ e: Double) -> AmbientScene {
         func m(_ a: Double, _ b: Double) -> Double { a + (b - a) * e }
         var r = self
         r.top = top.mix(o.top, e); r.bottom = bottom.mix(o.bottom, e)
-        r.sunX = m(sunX, o.sunX); r.sunY = m(sunY, o.sunY); r.sunAlpha = m(sunAlpha, o.sunAlpha); r.sunGlow = m(sunGlow, o.sunGlow)
+        r.sun = sun.mix(o.sun, e); r.sunAlpha = m(sunAlpha, o.sunAlpha); r.sunGlow = m(sunGlow, o.sunGlow)
         r.sunColor = sunColor.mix(o.sunColor, e); r.sunHighlight = sunHighlight.mix(o.sunHighlight, e); r.rays = m(rays, o.rays)
-        r.moonX = m(moonX, o.moonX); r.moonY = m(moonY, o.moonY); r.moonAlpha = m(moonAlpha, o.moonAlpha)
+        r.moon = moon.mix(o.moon, e); r.moonAlpha = m(moonAlpha, o.moonAlpha)
         r.moonColor = moonColor.mix(o.moonColor, e); r.moonGlow = m(moonGlow, o.moonGlow)
         r.cloudAlpha = m(cloudAlpha, o.cloudAlpha); r.cloudDy = m(cloudDy, o.cloudDy)
         r.cloudColor = cloudColor.mix(o.cloudColor, e); r.cloudTop = cloudTop.mix(o.cloudTop, e)
         r.stars = m(stars, o.stars); r.warm = m(warm, o.warm); r.near = m(near, o.near); r.sway = m(sway, o.sway)
-        r.padSunX = m(padSunX, o.padSunX); r.padSunY = m(padSunY, o.padSunY); r.padMoonX = m(padMoonX, o.padMoonX); r.padMoonY = m(padMoonY, o.padMoonY)
         return r
     }
 }
@@ -65,29 +64,31 @@ enum AmbientState: String, CaseIterable, Equatable {
     var scene: AmbientScene {
         switch self {
         case .dayAwake:
-            AmbientScene(top: .init(90, 59, 30), bottom: .init(28, 21, 16), sunX: 322, sunY: 118, sunAlpha: 0.7, sunGlow: 0.30,
+            AmbientScene(top: .init(90, 59, 30), bottom: .init(28, 21, 16),
+                         sun: .init(compact: .init(fx: 0.80, fy: 0.135, maxDy: 68), rail: .init(fx: 0.86, fy: 0.115), wide: .init(fx: 0.85, fy: 0.125)),
+                         sunAlpha: 0.7, sunGlow: 0.30,
                          sunColor: .init(255, 196, 102), sunHighlight: .init(255, 222, 150), rays: 0.22,
-                         moonX: 318, moonY: -140, moonAlpha: 0, moonColor: .init(226, 224, 250), moonGlow: 0.14,
-                         cloudAlpha: 0.065, cloudDy: 0, cloudColor: .init(255, 236, 214), cloudTop: .init(255, 242, 226), stars: 0, warm: 0, near: 0, sway: 0.67,
-                         padSunX: 186, padSunY: 120, padMoonX: 200, padMoonY: -160)
+                         moon: AmbientOrbPlacement.parkedMoon, moonAlpha: 0, moonColor: .init(226, 224, 250), moonGlow: 0.14,
+                         cloudAlpha: 0.065, cloudDy: 0, cloudColor: .init(255, 236, 214), cloudTop: .init(255, 242, 226), stars: 0, warm: 0, near: 0, sway: 0.67)
         case .dayNap:
-            AmbientScene(top: .init(34, 32, 95), bottom: .init(10, 11, 44), sunX: 404, sunY: 236, sunAlpha: 0.3, sunGlow: 0.10,
+            AmbientScene(top: .init(34, 32, 95), bottom: .init(10, 11, 44),
+                         sun: .init(compact: .init(fx: 0.90, fy: 0.240, maxDy: 148), rail: .init(fx: 0.90, fy: 0.18), wide: .init(fx: 0.88, fy: 0.220)),
+                         sunAlpha: 0.3, sunGlow: 0.10,
                          sunColor: .init(232, 176, 140), sunHighlight: .init(244, 202, 170), rays: 0,
-                         moonX: 318, moonY: -140, moonAlpha: 0, moonColor: .init(226, 224, 250), moonGlow: 0.14,
-                         cloudAlpha: 0.05, cloudDy: 28, cloudColor: .init(196, 192, 240), cloudTop: .init(206, 202, 246), stars: 0.12, warm: 0, near: 0, sway: 0.67,
-                         padSunX: 150, padSunY: 770, padMoonX: 200, padMoonY: -160)
+                         moon: AmbientOrbPlacement.parkedMoon, moonAlpha: 0, moonColor: .init(226, 224, 250), moonGlow: 0.14,
+                         cloudAlpha: 0.05, cloudDy: 28, cloudColor: .init(196, 192, 240), cloudTop: .init(206, 202, 246), stars: 0.12, warm: 0, near: 0, sway: 0.67)
         case .nightAsleep:
-            AmbientScene(top: .init(10, 10, 24), bottom: .init(5, 6, 14), sunX: 440, sunY: 760, sunAlpha: 0, sunGlow: 0,
+            AmbientScene(top: .init(10, 10, 24), bottom: .init(5, 6, 14), sun: AmbientOrbPlacement.parkedSun, sunAlpha: 0, sunGlow: 0,
                          sunColor: .init(232, 176, 140), sunHighlight: .init(244, 202, 170), rays: 0,
-                         moonX: 318, moonY: 132, moonAlpha: 0.95, moonColor: .init(226, 224, 250), moonGlow: 0.14,
-                         cloudAlpha: 0.05, cloudDy: -36, cloudColor: .init(120, 120, 170), cloudTop: .init(150, 150, 196), stars: 1, warm: 0, near: 1, sway: 1,
-                         padSunX: 160, padSunY: 1000, padMoonX: 200, padMoonY: 125)
+                         moon: .init(compact: .init(fx: 0.79, fy: 0.150, maxDy: 78), rail: .init(fx: 0.86, fy: 0.120), wide: .init(fx: 0.85, fy: 0.130)),
+                         moonAlpha: 0.95, moonColor: .init(226, 224, 250), moonGlow: 0.14,
+                         cloudAlpha: 0.05, cloudDy: -36, cloudColor: .init(120, 120, 170), cloudTop: .init(150, 150, 196), stars: 1, warm: 0, near: 1, sway: 1)
         case .nightWaking:
-            AmbientScene(top: .init(26, 20, 40), bottom: .init(11, 8, 18), sunX: 440, sunY: 760, sunAlpha: 0, sunGlow: 0,
+            AmbientScene(top: .init(26, 20, 40), bottom: .init(11, 8, 18), sun: AmbientOrbPlacement.parkedSun, sunAlpha: 0, sunGlow: 0,
                          sunColor: .init(232, 176, 140), sunHighlight: .init(244, 202, 170), rays: 0,
-                         moonX: 316, moonY: 122, moonAlpha: 0.9, moonColor: .init(246, 226, 184), moonGlow: 0.22,
-                         cloudAlpha: 0.06, cloudDy: -26, cloudColor: .init(150, 126, 140), cloudTop: .init(178, 152, 160), stars: 0.42, warm: 0.08, near: 1, sway: 1,
-                         padSunX: 160, padSunY: 1000, padMoonX: 196, padMoonY: 118)
+                         moon: .init(compact: .init(fx: 0.79, fy: 0.140, maxDy: 70), rail: .init(fx: 0.85, fy: 0.112), wide: .init(fx: 0.84, fy: 0.120)),
+                         moonAlpha: 0.9, moonColor: .init(246, 226, 184), moonGlow: 0.22,
+                         cloudAlpha: 0.06, cloudDy: -26, cloudColor: .init(150, 126, 140), cloudTop: .init(178, 152, 160), stars: 0.42, warm: 0.08, near: 1, sway: 1)
         }
     }
 }
@@ -100,11 +101,20 @@ enum AmbientMotion: Equatable {
     case still
 
     static let fps: Double = 15
+    /// Read once: the body asks for the motion on every frame. Debug builds only: a release build never reads the screenshot switch.
+    private static let screenshotMode: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULL_SCREENSHOT"] == "1"
+        #else
+        false
+        #endif
+    }()
     static let lowPowerFps: Double = 5
 
-    /// Reduce Motion: still frames. Low Power Mode: 5 fps. Else 15 fps.
-    static func of(reduceMotion: Bool, lowPower: Bool) -> AmbientMotion {
-        if reduceMotion { return .still }
+    /// Reduce Motion: still frames. Low Power Mode: 5 fps. Else 15 fps. App Store screenshots (`LULL_SCREENSHOT=1`): still frames, so
+    /// every run draws the same sky.
+    static func of(reduceMotion: Bool, lowPower: Bool, environment: [String: String]? = nil) -> AmbientMotion {
+        if reduceMotion || (environment.map { $0["LULL_SCREENSHOT"] == "1" } ?? screenshotMode) { return .still }
         return .live(fps: lowPower ? lowPowerFps : fps)
     }
 }
@@ -150,6 +160,103 @@ struct AmbientTransition: Equatable {
     func isRunning(at t: Date, motion: AmbientMotion) -> Bool {
         t.timeIntervalSince(since) < (motion == .still ? AmbientTiming.crossFade + 0.1 : AmbientTiming.settle)
     }
+}
+
+// MARK: The sun and the moon in the open sky (LUL-2)
+
+/// Which of the screen's layouts the sun and the moon are placed for: the phone's (`compact`), one column beside the rail (`rail`: the
+/// unfolded Duo in portrait or in landscape with side safe areas, the iPads in portrait), or the ring beside a second pane (`wide`).
+enum AmbientOrbBucket: Equatable { case compact, rail, wide }
+
+/// Where an orb sits, as fractions of the open sky: `fx` across it, `fy` down the screen; on the phone also at most `maxDy` under the
+/// safe area's top (the folded Duo's 1020 pt is very tall).
+struct AmbientOrbAnchor: Equatable {
+    var fx: Double, fy: Double, maxDy: Double = .infinity
+    func mix(_ o: AmbientOrbAnchor, _ e: Double) -> AmbientOrbAnchor {
+        func m(_ a: Double, _ b: Double) -> Double { a.isInfinite || b.isInfinite ? (e < 0.5 ? a : b) : a + (b - a) * e }
+        return AmbientOrbAnchor(fx: m(fx, o.fx), fy: m(fy, o.fy), maxDy: m(maxDy, o.maxDy))
+    }
+}
+
+/// An orb's anchor in each layout.
+struct AmbientOrbAnchors: Equatable {
+    var compact: AmbientOrbAnchor, rail: AmbientOrbAnchor, wide: AmbientOrbAnchor
+    subscript(_ b: AmbientOrbBucket) -> AmbientOrbAnchor {
+        switch b { case .compact: compact; case .rail: rail; case .wide: wide }
+    }
+    func mix(_ o: AmbientOrbAnchors, _ e: Double) -> AmbientOrbAnchors {
+        AmbientOrbAnchors(compact: compact.mix(o.compact, e), rail: rail.mix(o.rail, e), wide: wide.mix(o.wide, e))
+    }
+}
+
+/// What the sky knows of the screen: its size, the layout, the content beside the rail (0: not measured), the folded Duo's strip, and
+/// the window's safe area at the top and the left.
+struct AmbientSkyMetrics: Equatable {
+    var size: CGSize
+    var layoutMode: LayoutMode
+    var contentWidth: Double
+    var trailingInset: Double
+    var safeTop: Double
+    var safeLeading: Double
+    /// The system's vertical bar carries the navigation (the iPhone Duo folded, or unfolded in landscape): no rail at the left.
+    var verticalBarInUse: Bool
+    /// A screen with no app chrome (the sign-in landing, LUL-45): no rail and no second pane, the whole width is open sky.
+    var chromeless: Bool
+    init(size: CGSize, layoutMode: LayoutMode? = nil, contentWidth: Double = 0, trailingInset: Double = 0, safeTop: Double = 0, safeLeading: Double = 0,
+         verticalBarInUse: Bool = false, chromeless: Bool = false) {
+        self.size = size; self.layoutMode = layoutMode ?? LayoutMode.pick(size: size); self.contentWidth = contentWidth
+        self.trailingInset = max(0, trailingInset); self.safeTop = max(0, safeTop); self.safeLeading = max(0, safeLeading)
+        self.verticalBarInUse = verticalBarInUse
+        self.chromeless = chromeless
+    }
+    /// The left rail shows (`LayoutMode.showsLeftRail`; the phone's dock is a phone-landscape fallback the sky treats like the bar).
+    var showsLeftRail: Bool { !chromeless && LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: verticalBarInUse, usesDock: false) }
+}
+
+/// The open sky: right of the rail, left of a second pane and of the vertical bar's strip.
+struct AmbientSkyFrame: Equatable {
+    var skyLeft: Double, skyRight: Double
+    var bucket: AmbientOrbBucket
+    var twoPane: Bool
+    var skyWidth: Double { max(0, skyRight - skyLeft) }
+
+    static func of(_ m: AmbientSkyMetrics) -> AmbientSkyFrame {
+        let w = Double(m.size.width)
+        let rail = NavRailMetrics.of(safeLeading: m.safeLeading, safeTop: m.safeTop, safeBottom: 0)
+        let skyLeft = m.showsLeftRail ? max(m.safeLeading, rail.physicalRight) : 0
+        let content = m.contentWidth > 0 ? m.contentWidth : w - m.safeLeading - m.trailingInset - (m.showsLeftRail ? rail.railWidth : 0)
+        let twoPane = !m.chromeless && LayoutMode.homeHasSecondPane(m.layoutMode, contentWidth: content, isLandscape: m.size.width > m.size.height)
+        let skyRight = w - m.trailingInset - (twoPane ? LayoutMode.secondaryPaneWidth + Double(EdgeMargins.side(m.layoutMode)) : 0)
+        let bucket: AmbientOrbBucket = m.layoutMode == .compact ? .compact : (twoPane ? .wide : .rail)
+        return AmbientSkyFrame(skyLeft: skyLeft, skyRight: max(skyLeft, skyRight), bucket: bucket, twoPane: twoPane)
+    }
+}
+
+/// The sun and the moon in the open sky's upper right on every screen, where the rail, the +, the baby's chip, the buttons and a second
+/// pane never are, and clear of the dome's shoulder.
+enum AmbientOrbPlacement {
+    static let sunRadius = 34.0, moonRadius = 24.0
+    /// The sun at night, off the right edge; the moon by day, above the upper right. A change glides through the upper right.
+    static let parkedSun = AmbientOrbAnchors(compact: .init(fx: 1.06, fy: 0.42, maxDy: 300), rail: .init(fx: 1.06, fy: 0.42), wide: .init(fx: 1.06, fy: 0.42))
+    static let parkedMoon = AmbientOrbAnchors(compact: .init(fx: 0.84, fy: -0.14, maxDy: 44), rail: .init(fx: 0.84, fy: -0.14), wide: .init(fx: 0.84, fy: -0.14))
+
+    static func point(_ anchors: AmbientOrbAnchors, radius r: Double, metrics m: AmbientSkyMetrics) -> CGPoint {
+        let f = AmbientSkyFrame.of(m)
+        let a = anchors[f.bucket]
+        let margin = (m.trailingInset > 0 || f.twoPane) ? 10.0 : 6.0
+        // in the sky the clamps hold; an anchor past the right edge (fx > 1) or above the top (fy < 0) is a parked orb, and the clamps ease
+        // out toward it (fully gone at the parked sun's and moon's anchors), so it is off screen when parked and a change has no jump
+        let rawX = f.skyLeft + a.fx * f.skyWidth, clampX = min(rawX, f.skyRight - r - margin)
+        let x = clampX + (rawX - clampX) * easeOut(a.fx - 1, over: parkedSun.rail.fx - 1)
+        let rawY = a.fy * Double(m.size.height), clampY = max(m.safeTop + 44, rawY)
+        var y = clampY + (rawY - clampY) * easeOut(-a.fy, over: -parkedMoon.rail.fy)
+        if f.bucket == .compact { y = min(y, m.safeTop + a.maxDy) }
+        return CGPoint(x: x, y: y)
+    }
+    /// 0 inside the sky, rising to 1 at `over` past its edge.
+    private static func easeOut(_ past: Double, over: Double) -> Double { over > 0 ? min(1, max(0, past / over)) : 0 }
+    static func sun(_ p: AmbientScene, _ m: AmbientSkyMetrics) -> CGPoint { point(p.sun, radius: sunRadius, metrics: m) }
+    static func moon(_ p: AmbientScene, _ m: AmbientSkyMetrics) -> CGPoint { point(p.moon, radius: moonRadius, metrics: m) }
 }
 
 // MARK: The sky's things
@@ -238,8 +345,12 @@ enum AmbientPainter {
         return (max(0, size.width - max(0, trailingInset)) / d.width, size.height / d.height)
     }
 
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene p: AmbientScene, phase w: Double, trailingInset: Double = 0) {
+    /// `sky`: where the screen's chrome is (the rail, a second pane, the folded Duo's strip, the status bar), so the sun and the moon sit
+    /// in the open sky at its upper right; nil: a bare window of `size`.
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene p: AmbientScene, phase w: Double, trailingInset: Double = 0, sky: AmbientSkyMetrics? = nil) {
         let layout = AmbientLayout.of(size)
+        var m = sky ?? AmbientSkyMetrics(size: size, trailingInset: trailingInset)
+        m.size = size; m.trailingInset = trailingInset
         let (sx, sy) = scale(size: size, trailingInset: trailingInset)
         func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
         let all = CGRect(origin: .zero, size: size)
@@ -265,9 +376,8 @@ enum AmbientPainter {
                 else { let r = s.size * 0.45; ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: .color(color)) }
             }
         }
-        let sunAt = layout == .phone ? pt(p.sunX, p.sunY) : pt(p.padSunX, p.padSunY)
-        if p.sunAlpha > 0.002, sunAt.y < size.height + 60 { drawSun(&ctx, at: sunAt, scene: p, phase: w, all: all) }
-        if p.moonAlpha > 0.002 { drawMoon(&ctx, at: layout == .phone ? pt(p.moonX, p.moonY) : pt(p.padMoonX, p.padMoonY), scene: p, phase: w) }
+        if p.sunAlpha > 0.002 { drawSun(&ctx, at: AmbientOrbPlacement.sun(p, m), scene: p, phase: w, all: all) }
+        if p.moonAlpha > 0.002 { drawMoon(&ctx, at: AmbientOrbPlacement.moon(p, m), scene: p, phase: w) }
         if p.cloudAlpha > 0.002 {
             for cl in layout == .phone ? phoneClouds : padClouds { drawCloud(&ctx, cl, at: pt(cl.x, cl.y), scene: p, phase: w) }
         }
@@ -288,7 +398,7 @@ enum AmbientPainter {
     private static func circle(_ c: CGPoint, _ r: Double) -> Path { Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)) }
 
     private static func drawSun(_ ctx: inout GraphicsContext, at base: CGPoint, scene p: AmbientScene, phase w: Double, all: CGRect) {
-        let c = CGPoint(x: base.x + 8 * sin(w), y: base.y + 5 * cos(w)), r = 34.0
+        let c = CGPoint(x: base.x + 8 * sin(w), y: base.y + 5 * cos(w)), r = AmbientOrbPlacement.sunRadius
         let glow = 230 * (1 + 0.04 * sin(2 * w))
         ctx.fill(Path(all), with: .radialGradient(SwiftUI.Gradient(stops: [.init(color: p.sunColor.color(p.sunGlow), location: 0),
                                                                    .init(color: p.sunColor.color(p.sunGlow * 0.35), location: 0.4),
@@ -315,7 +425,7 @@ enum AmbientPainter {
     }
 
     private static func drawMoon(_ ctx: inout GraphicsContext, at base: CGPoint, scene p: AmbientScene, phase w: Double) {
-        let c = CGPoint(x: base.x + 3 * sin(w), y: base.y + 2 * cos(w)), r = 24.0
+        let c = CGPoint(x: base.x + 3 * sin(w), y: base.y + 2 * cos(w)), r = AmbientOrbPlacement.moonRadius
         let glow = 110 * (1 + 0.06 * sin(w))
         ctx.fill(circle(c, glow), with: .radialGradient(SwiftUI.Gradient(colors: [p.moonColor.color(p.moonGlow * p.moonAlpha), p.moonColor.color(0)]),
                                                         center: c, startRadius: r * 0.8, endRadius: glow))
@@ -365,6 +475,11 @@ enum AmbientPainter {
 
 // MARK: The view
 
+extension EnvironmentValues {
+    /// The sky is drawn behind a screen with no rail and no second pane (the sign-in landing): `AmbientSkyMetrics.chromeless`.
+    @Entry var ambientChromeless = false
+}
+
 /// Home's sky, behind everything on Home: one Canvas in a TimelineView, 15 frames a second (5 in Low Power Mode), paused when the app is
 /// not active. Reduce Motion: a still frame per scene, a 0.4 s cross-fade between them. Home's only backdrop. Decorative: hidden from
 /// VoiceOver and never takes a touch.
@@ -380,6 +495,15 @@ struct AmbientBackdrop: View {
     @State private var trailingInset = 0.0
     /// Set when the system's vertical bar is in use (the folded Duo); only then does the sky make room for the trailing safe area.
     @Environment(\.verticalBarInUse) private var verticalBarInUse
+    /// Where the chrome is, so the sun and the moon sit in the open sky (`AmbientOrbPlacement`).
+    @Environment(\.layoutMode) private var layoutMode
+    @Environment(\.contentWidth) private var contentWidth
+    @Environment(\.windowSafeInsets) private var windowSafeInsets
+    @Environment(\.ambientChromeless) private var chromeless
+    private func skyMetrics(_ size: CGSize) -> AmbientSkyMetrics {
+        AmbientSkyMetrics(size: size, layoutMode: layoutMode, contentWidth: contentWidth, trailingInset: stripInset,
+                          safeTop: Double(windowSafeInsets.top), safeLeading: Double(windowSafeInsets.leading), verticalBarInUse: verticalBarInUse, chromeless: chromeless)
+    }
     private var stripInset: Double { Self.stripInset(trailingSafeInset: trailingInset, verticalBar: verticalBarInUse) }
     /// The width of the strip the sky keeps clear of: the trailing safe inset, but only for the vertical bar (a notch in landscape leaves the sky as it was).
     static func stripInset(trailingSafeInset: Double, verticalBar: Bool) -> Double { verticalBar ? max(0, trailingSafeInset) : 0 }
@@ -393,9 +517,10 @@ struct AmbientBackdrop: View {
         let f: (base: AmbientScene, over: AmbientScene?, overlay: Double) = transition?.frame(at: t, motion: motion) ?? (state.scene, nil, 0)
         let w = AmbientTiming.phase(t, still: motion == .still)
         return Canvas { ctx, size in
-            AmbientPainter.draw(&ctx, size: size, scene: f.base, phase: w, trailingInset: stripInset)
+            let sky = skyMetrics(size)
+            AmbientPainter.draw(&ctx, size: size, scene: f.base, phase: w, trailingInset: stripInset, sky: sky)
             if let over = f.over {
-                ctx.drawLayer { l in l.opacity = f.overlay; AmbientPainter.draw(&l, size: size, scene: over, phase: w, trailingInset: stripInset) }
+                ctx.drawLayer { l in l.opacity = f.overlay; AmbientPainter.draw(&l, size: size, scene: over, phase: w, trailingInset: stripInset, sky: sky) }
             }
         }
     }

@@ -11,9 +11,39 @@ struct ZoneBarView: View {
     /// half-faded above the pinned section. VoiceOver still hears it in the bar's label.
     var showsTimeLeft = true
 
-    /// "past the limit" is coral (the night's own by night); the time left, the text.
+    /// "past the limit" is the warm amber overdue accent (the night's own by night); the time left, the text.
     static func timeLeftColor(bar: ZoneBarModel, now: Date, night: Bool) -> Color {
-        bar.isPastLimit(now: now) ? (night ? RingPalette.night : RingPalette.day).coral : Theme.text
+        bar.isPastLimit(now: now) ? (night ? RingPalette.night : RingPalette.day).overdue : Theme.text
+    }
+
+    /// The day bar's right end: it flows into the overdue amber of "past the limit".
+    static let dayGradientEnd = RingPalette.day.overdue.opacity(0.9)
+
+    /// The night's morning bar in two stages (Option A): muted twilight indigo from the start to the "can wake" place, then, from that
+    /// place to the end, the lit morning wake zone from lavender to the warm amber of the morning. Nil: the one-stage bar.
+    static func morningStops(bar: ZoneBarModel, night: Bool) -> [SwiftUI.Gradient.Stop]? {
+        let slots = bar.slots
+        guard let i = bar.litFrom, slots.indices.contains(i) else { return nil }
+        let p = night ? RingPalette.night : RingPalette.day
+        let lit = slots[i]
+        let muted: [SwiftUI.Gradient.Stop] = [.init(color: p.lavender.opacity(0.24), location: 0), .init(color: p.lavender.opacity(0.34), location: 1)]
+        // the morning zone starts at the bar's end (a cached bedtime with can wake only): all muted, no sliver of amber
+        if lit >= 1 { return muted }
+        // the whole bar is the morning zone (a re-settle after can wake): lit from the start
+        if lit <= 0 {
+            let peak = slots.count > 2 ? slots[1] : 0.5
+            return [.init(color: p.lavender.opacity(0.72), location: 0), .init(color: p.lavender.opacity(0.88), location: peak),
+                    .init(color: p.sunset.opacity(0.86), location: 1)]
+        }
+        // the lit zone peaks at the next mark (the ideal), else halfway to the end
+        let peak = slots.indices.contains(i + 1) && i + 1 < slots.count - 1 ? slots[i + 1] : (lit + 1) / 2
+        return [
+            .init(color: p.lavender.opacity(0.24), location: 0),
+            .init(color: p.lavender.opacity(0.34), location: lit),
+            .init(color: p.lavender.opacity(0.72), location: lit),
+            .init(color: p.lavender.opacity(0.88), location: peak),
+            .init(color: p.sunset.opacity(0.86), location: 1),
+        ]
     }
 
     /// Wide enough for "12:35 PM" (76), narrower when four labels must still sit side by side.
@@ -43,8 +73,13 @@ struct ZoneBarView: View {
             GeometryReader { g in
                 let w = g.size.width
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Color(red: 0.85, green: 0.45, blue: 0.45)],
-                                                  startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
+                    if let stops = Self.morningStops(bar: bar, night: night) {
+                        // the night's morning bar, in two stages: the overnight stretch muted, the morning wake zone lit from "can wake"
+                        Rectangle().fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)).frame(height: 10)
+                    } else {
+                        Rectangle().fill(LinearGradient(colors: night ? RingPalette.night.zoneBarColors : [Theme.lavenderSolid.opacity(0.55), Theme.lavender.opacity(0.9), Self.dayGradientEnd],
+                                                      startPoint: .leading, endPoint: .trailing)).frame(height: 10).opacity(0.85)
+                    }
                     // ticks and labels share the same fixed places; the knob moves between them by time
                     ForEach(Array(bar.marks.enumerated()), id: \.offset) { i, _ in
                         Rectangle().fill(Theme.text.opacity(0.5)).frame(width: 1.5, height: 16).offset(x: ZoneBarModel.tickX(slot: bar.slots[i], width: w, tickWidth: 1.5))

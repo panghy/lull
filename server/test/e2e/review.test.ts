@@ -461,13 +461,16 @@ describe("S6: a key problem is not an outage", () => {
     }
   });
 
-  it("still says the model could not be reached for a real outage", async () => {
+  it("still shows calm shifted-plan copy for a real outage", async () => {
     const token = await withPlan();
 
     ctx.openrouter.script({ fail: 503 });
     const pushed = await push(token, [event("cue", at("11:01"), { kind: "yawning" })]);
 
-    expect(pushed.body.update.statusLine).toContain("the model could not be reached");
+    expect(pushed.body.update.statusLine).toBe(
+      "Couldn't refresh the plan just now. Showing adjusted times from your last plan.",
+    );
+    expect(pushed.body.update.statusLine.toLowerCase()).not.toContain("the model");
   });
 });
 

@@ -353,11 +353,11 @@ enum EventText {
         }
     }
 
-    static func detail(_ e: EventDTO, baby: BabyRef = .they) -> String {
+    static func detail(_ e: EventDTO, baby: BabyRef = .they, unit: VolumeUnit = .ml) -> String {
         let p = e.payload
         switch e.type {
         case EventKind.bottle:
-            let ml = (p["takenMl"] ?? p["offeredMl"])?.doubleValue.map { "\(Int($0.rounded())) ml" }
+            let ml = (p["takenMl"] ?? p["offeredMl"])?.doubleValue.map { unit.format($0) }
             return [ml, e.text("milk")?.replacingOccurrences(of: "_", with: " ")].compactMap { $0 }.joined(separator: " · ")
         case EventKind.diaper: return (e.text("kind") ?? "").capitalized
         case EventKind.breast: return (p["sides"]?.arrayValue ?? []).compactMap(\.stringValue).map(\.capitalized).joined(separator: " + ")

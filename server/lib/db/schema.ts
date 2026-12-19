@@ -13,6 +13,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -29,11 +30,12 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-import type { PlanRow } from "../planner/types";
+import type { PlanRow, UndoCheckpoint } from "../planner/types";
 import type { Pronoun } from "../pronoun";
 
 export type MemberRole = "owner" | "caregiver";
 export type ReasoningLevel = "off" | "low" | "medium" | "high";
+export type VolumeUnit = "ml" | "oz";
 export type DevicePlatform = "iphone" | "watch";
 export type ApnsEnvironment = "production" | "sandbox";
 export type BillingMode = "managed" | "byok";
@@ -60,23 +62,35 @@ export type EventSource = "tap" | "chat" | "watch" | "siri" | "widget" | "import
 const timestamptz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const createdAt = () => timestamptz("created_at").notNull().defaultNow();
 
-export const family = pgTable("family", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  /** AES-256-GCM ciphertext of the family's OpenRouter key. Never sent to the app. */
-  openrouterKeyEncrypted: text("openrouter_key_encrypted"),
-  model: text("model"),
-  reasoningLevel: text("reasoning_level").$type<ReasoningLevel>().notNull().default("medium"),
-  /** IANA name, for example "Europe/Amsterdam". */
-  timeZone: text("time_zone").notNull().default("UTC"),
-  /**
-   * Counts event writes in this family. Each event write takes the next value under a lock on
-   * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
-   */
-  rev: bigint("rev", { mode: "number" }).notNull().default(0),
-  /** 7-day grace window granted to remaining family members after a paying member exits. */
-  transitionGraceUntil: timestamptz("transition_grace_until"),
-  createdAt: createdAt(),
-});
+export const family = pgTable(
+  "family",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** AES-256-GCM ciphertext of the family's OpenRouter key. Never sent to the app. */
+    openrouterKeyEncrypted: text("openrouter_key_encrypted"),
+    model: text("model"),
+    reasoningLevel: text("reasoning_level").$type<ReasoningLevel>().notNull().default("medium"),
+    /** IANA name, for example "Europe/Amsterdam". */
+    timeZone: text("time_zone").notNull().default("UTC"),
+    /** Family-level bottle/feed display unit ("ml" or "oz"). Canonical storage stays integer ml. */
+    volumeUnit: text("volume_unit").$type<VolumeUnit>().notNull().default("ml"),
+    /**
+     * Counts event writes in this family. Each event write takes the next value under a lock on
+     * this row and stores it in `event.rev`; `/api/sync` uses it as the cursor.
+     */
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    /** 7-day grace window granted to remaining family members after a paying member exits. */
+    transitionGraceUntil: timestamptz("transition_grace_until"),
+    /**
+     * Owner opt-in (Standard / Pro only): run AI on the family's own OpenRouter key instead of
+     * Lull's included AI. Never inferred from a stored key: a key pre-saved for a pending BYOK
+     * downgrade stays unused until renewal.
+     */
+    preferByok: boolean("prefer_byok").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [check("family_volume_unit_check", sql`${t.volumeUnit} IN ('ml', 'oz')`)],
+);
 
 export const member = pgTable(
   "member",
@@ -122,6 +136,18 @@ export const device = pgTable(
       .notNull()
       .default(0),
     platform: text("platform").$type<DevicePlatform>().notNull().default("iphone"),
+    /**
+     * For a Watch device: the iPhone device that minted it. Deleting the iPhone row (sign-out)
+     * deletes its Watch row too, so the Watch token dies with the phone that paired it.
+     */
+    parentDeviceId: uuid("parent_device_id").references((): AnyPgColumn => device.id, {
+      onDelete: "cascade",
+    }),
+    /**
+     * For a Watch device: a random per-Watch UUID the Watch generated and keeps in its own
+     * Keychain, so one iPhone can pair several Watches. Null for legacy Watch clients.
+     */
+    watchKey: text("watch_key"),
     appBuild: text("app_build"),
     /** Tools this build supports, for example ["update_plan@1"] (spec 5.3). */
     toolManifest: jsonb("tool_manifest").$type<string[]>().notNull().default([]),
@@ -133,6 +159,10 @@ export const device = pgTable(
     uniqueIndex("device_apns_token_key").on(t.apnsToken),
     uniqueIndex("device_live_activity_start_token_key").on(t.liveActivityStartToken),
     index("device_member_idx").on(t.memberId),
+    index("device_parent_idx").on(t.parentDeviceId),
+    uniqueIndex("device_parent_watch_key_uidx")
+      .on(t.parentDeviceId, t.watchKey)
+      .where(sql`${t.platform} = 'watch' AND ${t.watchKey} IS NOT NULL`),
   ],
 );
 
@@ -500,6 +530,16 @@ export const plannerState = pgTable("planner_state", {
   /** Summary of the chat turns up to and including `summaryThroughSeq`. */
   summary: text("summary"),
   summaryThroughSeq: bigint("summary_through_seq", { mode: "number" }).notNull().default(0),
+  /** Monotonic per-baby generation incremented on every committed plan/chat mutation and Undo cancel/tip-snap. */
+  turnGeneration: bigint("turn_generation", { mode: "number" }).notNull().default(0),
+  /** Sole trigger event id of the currently leased single-event turn (null otherwise). */
+  activeTriggerEventId: uuid("active_trigger_event_id"),
+  /** Trigger mode ("created" | "updated") of the currently leased single-event turn (null otherwise). */
+  activeTriggerMode: text("active_trigger_mode").$type<"created" | "updated">(),
+  /** Canonical JSON fingerprint of (type, startAt, endAt, payload) before an "updated" write (null for "created"). */
+  activePreEventFingerprint: text("active_pre_event_fingerprint"),
+  /** Pre-turn snapshot for zero-token tip-snap Undo when the latest committed turn is a single eligible event. */
+  undoCheckpoint: jsonb("undo_checkpoint").$type<UndoCheckpoint | null>(),
 });
 
 /**
@@ -569,6 +609,9 @@ export const appleNotificationLog = pgTable(
     subtype: text("subtype"),
     originalTransactionId: text("original_transaction_id"),
     environment: text("environment").$type<BillingEnvironment>().notNull(),
+    productId: text("product_id"),
+    /** Apple ASSN v2 OfferType (1=introductory/trial, 2=promotional, 3=offer code, 4=win-back). */
+    offerType: integer("offer_type"),
     receivedAt: timestamptz("received_at").notNull().defaultNow(),
   },
   (t) => [index("apple_notification_log_original_tx_idx").on(t.originalTransactionId)],
@@ -603,6 +646,7 @@ export const liveActivityToken = pgTable(
 
 export type LiveActivityJobKind =
   | "put_down_soon"
+  | "put_down_cue"
   | "put_down_ideal"
   | "put_down_overdue"
   | "put_down_end"

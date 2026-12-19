@@ -49,7 +49,7 @@ enum TodayTimeline {
     }
 
     static func sections(events: [EventDTO], plan: PlanDTO?, now: Date, calendar: Calendar, baby: BabyRef, feeds: [FeedPrediction] = [],
-                         account: AccountDTO? = nil, home: HomeModel? = nil) -> [Section] {
+                         account: AccountDTO? = nil, home: HomeModel? = nil, unit: VolumeUnit = .ml) -> [Section] {
         let g = DayRingGeometry.make(events: events, plan: plan, now: now, calendar: calendar)
         let clock: (Date) -> String = { Fmt.clockAmPm($0, calendar: calendar) }
 
@@ -84,13 +84,13 @@ enum TodayTimeline {
             let when = f.isDueNow ? "now" : "~" + clock(f.likely)
             let spokenWhen = f.isOverdue ? "overdue, was due " + clock(f.likely) : f.isDueNow ? "now" : "around " + clock(f.likely)
             // a due dream feed, or any overdue feed: "Dream feed now", "~120 ml · was due 10:30 pm"
-            let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\($0) ml · " } ?? "") + "was due " + clock(f.likely)
-                                                                      : when + (amount.map { " for ~\($0) ml" } ?? "")
+            let detail = f.isDueNow && (f.isDreamFeed || f.isOverdue) ? (amount.map { "~\(f.unit.format($0)) · " } ?? "") + "was due " + clock(f.likely)
+                                                                      : when + (amount.map { " for ~\(f.unit.format($0))" } ?? "")
             let dueTitle = f.isDreamFeed ? f.dueLabel : "\(name) · \(f.dueLabel.lowercased())"
             up.append(Entry(id: "predicted-\(f.id)", kind: .predicted, time: f.at, title: f.isDueNow ? dueTitle : name,
                             detail: detail,
                             symbol: .glyph(f.method == .breast ? .breast(sides: [], minutes: nil) : .bottle(ml: nil, milk: nil)), isFuture: true,
-                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \($0) ml" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed,
+                            spoken: "\(name), \(spokenWhen)" + (amount.map { ", about \(f.unit == .oz ? f.unit.spoken($0) : f.unit.format($0))" } ?? ""), role: f.isDreamFeed ? .dreamFeed : .feed,
                             skipDreamFeedRowID: f.isDreamFeed && now > f.latest ? f.id : nil))
         }
         // at night only what comes before the morning (a night feed); tomorrow's naps and bedtime wait for the day
@@ -119,7 +119,7 @@ enum TodayTimeline {
                 switch e.type {
                 case EventKind.bottle, EventKind.breast, EventKind.diaper:
                     guard let entry = DayRingModel.Entry(event: e, events: events, now: now) else { continue }
-                    let row = RingEntryText.row(entry, calendar: calendar)
+                    let row = RingEntryText.row(entry, calendar: calendar, unit: unit)
                     let isDiaper = e.type == EventKind.diaper
                     past.append(Entry(id: (isDiaper ? "diaper-" : "feed-") + e.id, kind: isDiaper ? .diaper : .feed, time: e.start, title: isDiaper ? "Diaper" : row.title,
                                       detail: [clock(e.start), row.detail].filter { !$0.isEmpty }.joined(separator: " · "), footnote: footnote(e), spokenFootnote: spokenFootnote(e),
@@ -155,7 +155,7 @@ enum TodayTimeline {
                 if (a.kind == .wake) != (b.kind == .wake) { return b.kind == .wake }   // the wake-up last among equals
                 return a.id < b.id   // a strict, stable order for same-time rows
             }
-            return (past, summary(Totals(window)))
+            return (past, summary(Totals(window), unit: unit))
         }
         /// The day's wake-up: the plan's day start when it is that day's, else when the night's sleep ended that morning.
         func wakeUp(from start: Date, until end: Date) -> Date? {
@@ -196,6 +196,8 @@ enum TodayTimeline {
     struct Totals: Equatable {
         /// Every bottle: formula, breast milk, or of no known kind.
         var takenMl: Double = 0
+        /// Each bottle's amount, so an ounce total adds the bottles one by one (6 × 4 oz reads 24 oz).
+        var bottleMls: [Double] = []
         /// The breast feeds' time: each side's seconds when logged, else the feed's length (a feed still running is not counted).
         var breastSeconds: Double = 0
         var diapers = 0
@@ -204,7 +206,9 @@ enum TodayTimeline {
             for e in events where !e.deleted {
                 switch e.type {
                 case EventKind.bottle:
-                    takenMl += (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
+                    let ml = (e.payload["takenMl"] ?? e.payload["offeredMl"])?.doubleValue ?? 0
+                    takenMl += ml
+                    bottleMls.append(ml)
                 case EventKind.breast:
                     if let per = e.payload["sideSeconds"]?.objectValue, !per.isEmpty {
                         breastSeconds += per.values.compactMap(\.doubleValue).reduce(0, +)
@@ -220,10 +224,10 @@ enum TodayTimeline {
 
     /// "600 ml taken · breast 35 min · 2 diapers": what was taken from bottles, the time at the breast, the diaper changes. Anything that
     /// is zero is left out; nil when nothing is left.
-    static func summary(_ t: Totals) -> String? {
-        func ml(_ v: Double) -> String { String(Int(v.rounded())) }
+    static func summary(_ t: Totals, unit: VolumeUnit = .ml) -> String? {
         var parts: [String] = []
-        if t.takenMl.rounded() > 0 { parts.append("\(ml(t.takenMl)) ml taken") }
+        let taken = unit.total(t.bottleMls)
+        if (unit == .ml ? taken.rounded() > 0 : taken >= 0.1) { parts.append("\(unit.formatShown(taken)) taken") }
         let minutes = Int((t.breastSeconds / 60).rounded())
         if minutes > 0 { parts.append("breast " + HomeModel.durationText(TimeInterval(minutes * 60))) }
         if t.diapers > 0 { parts.append("\(t.diapers) diaper\(t.diapers == 1 ? "" : "s")") }
@@ -290,7 +294,7 @@ struct TodayTimelineView: View {
 
     var body: some View {
         let sections = TodayTimeline.sections(events: store.events, plan: store.plan, now: store.now, calendar: store.calendar, baby: store.ref,
-                                              feeds: store.feedPredictions, account: store.familyAccount(), home: store.home)
+                                              feeds: store.feedPredictions, account: store.familyAccount(), home: store.home, unit: store.volumeUnit)
         let palette: RingPalette = store.home.isNight ? .night : .day
         let expanded = ComingUp.isExpanded(stored: expandedDay, plan: store.plan, now: store.now, calendar: store.calendar)
         VStack(alignment: .leading, spacing: 18) {

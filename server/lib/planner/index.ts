@@ -15,11 +15,12 @@ import {
   enforceLlmCaps,
   isManagedSteppedDown,
   subscriptionRequiredError,
+  usesByokExecution,
 } from "../billing/routing";
 import { isManagedTier } from "../billing/products";
-import { event } from "../db/schema";
+import { event, type VolumeUnit } from "../db/schema";
 import { getDeps } from "../deps";
-import type { UpsertResult } from "../events/store";
+import { canonicalEventFingerprint, type UpsertResult } from "../events/store";
 import { HttpError } from "../http";
 import { CHAT_TIMEOUT_MS, COMPACT_TIMEOUT_MS } from "../llm/openrouter";
 import { scheduleSyncPush } from "../push/sync";
@@ -37,7 +38,14 @@ import { supportedTools } from "../tools/registry";
 import type { ToolName } from "../tools/schemas";
 
 import { loadContext } from "./context";
-import { decisionPhrase, doctorLine, needsDoctor, stirSummary } from "./guards";
+import {
+  decisionPhrase,
+  doctorLine,
+  needsDoctor,
+  needsParentSupport,
+  parentSupportLine,
+  stirSummary,
+} from "./guards";
 import { publicNight } from "./night";
 import { latestPlanRow, ladderStep, toSavedPlan } from "./plans";
 import { ONBOARDING_ANSWERS_PROMPT, ONBOARDING_QUESTIONS_PROMPT } from "./prompt";
@@ -46,6 +54,7 @@ import {
   clearPending,
   clearPendingIfRetry,
   DEBOUNCE_MS,
+  invalidateUndoCheckpoint,
   markPending,
   nextPlanAt,
   readState,
@@ -69,8 +78,16 @@ import {
   type Readiness,
   type TurnInput,
   type TurnResult,
+  type UndoCheckpointCandidate,
 } from "./turn";
-import type { PlanRow, QuestionAnswer, ReplanReason, ReplanResult } from "./types";
+import { attemptUndoTipSnapOrInFlightCancel } from "./undo";
+import type {
+  DecisionRecord,
+  PlanRow,
+  QuestionAnswer,
+  ReplanReason,
+  ReplanResult,
+} from "./types";
 import { updateJson } from "./update";
 
 export { onPlanSaved } from "./hooks";
@@ -96,6 +113,7 @@ function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
     {
       entitlement: prepared.entitlement,
       hasKey: prepared.key !== undefined,
+      preferByok: prepared.preferByok,
       hasBirthDate: Boolean(prepared.context.baby.birthDate),
       manifest: prepared.manifest,
     },
@@ -104,11 +122,11 @@ function blocker(prepared: Prepared, tool: ToolName): HttpError | undefined {
 }
 
 function blockerOf(
-  ready: Pick<Readiness, "entitlement" | "hasKey" | "hasBirthDate" | "manifest">,
+  ready: Pick<Readiness, "entitlement" | "hasKey" | "preferByok" | "hasBirthDate" | "manifest">,
   tool: ToolName,
 ): HttpError | undefined {
   if (!ready.entitlement.isActive) return needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) return needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) return needs.key();
   if (!ready.hasBirthDate) return needs.birthDate();
   if (!supportedTools(ready.manifest).includes(tool)) return needs.tool(tool);
   return undefined;
@@ -424,16 +442,23 @@ export async function replanNow(
 export interface ChangedEvent {
   event: EventRow;
   change: "created" | "updated" | "deleted";
+  /** The stored event row strictly before this write, when updated or deleted. */
+  beforeEvent?: EventRow;
 }
 
 /** The events of a push that changed something, with what changed. */
-export function changedEvents(results: UpsertResult[]): ChangedEvent[] {
+export function changedEvents(
+  results: UpsertResult[],
+  beforeById?: Map<string, EventRow>,
+): ChangedEvent[] {
   const changed: ChangedEvent[] = [];
   for (const result of results) {
     if (result.status !== "created" && result.status !== "updated") continue;
+    const beforeEvent = beforeById?.get(result.id);
     changed.push({
       event: result.event,
       change: result.event.deletedAt ? "deleted" : result.status,
+      ...(beforeEvent ? { beforeEvent } : {}),
     });
   }
   return changed;
@@ -457,10 +482,13 @@ function triggerLine(
   now: Date,
   night: Night | null,
   byTheClock: Night | null = night,
+  volumeUnit: VolumeUnit = "ml",
 ): string {
   const { event: row } = change;
   const at = (time: Date) => clock(time, timeZone);
-  if (change.change === "deleted") return `Removed from the log: ${describeEvent(row, timeZone)}.`;
+  if (change.change === "deleted") {
+    return `Removed from the log: ${describeEvent(row, timeZone, volumeUnit)}.`;
+  }
   const edited = change.change === "updated" ? " (edited)" : "";
   switch (row.type) {
     case "sleep": {
@@ -479,7 +507,7 @@ function triggerLine(
       }
       // A sleep that ended a while ago was back-filled; it is not what just happened.
       if (now.getTime() - row.endAt.getTime() > RECENT_MS) {
-        return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+        return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
       }
       const length = minutesBetween(row.startAt, row.endAt);
       // A sleep of the open night: the wake-up is the morning's from the night's close time.
@@ -562,7 +590,7 @@ function triggerLine(
     case "cue":
       return `Cue at ${at(row.startAt)}: ${String(row.payload.kind).replaceAll("_", " ")}${edited}.`;
     default:
-      return `Logged${edited}: ${describeEvent(row, timeZone)}.`;
+      return `Logged${edited}: ${describeEvent(row, timeZone, volumeUnit)}.`;
   }
 }
 
@@ -582,6 +610,11 @@ interface ActiveEventTurn {
 
 /** In-flight event turns per baby, so an Undo can abort the OpenRouter call immediately. */
 const activeEventTurns = new Map<string, Set<ActiveEventTurn>>();
+
+/** Clears in-process active event turns to simulate a second serverless instance in tests. */
+export function clearActiveEventTurnsForTests(): void {
+  activeEventTurns.clear();
+}
 
 async function withActiveEventTurn<T>(
   babyId: string,
@@ -640,21 +673,32 @@ async function afterCancelledEventTurn(
     claimAt: new Date(0),
   },
   routeDeadlineMs?: number,
+  revertedCheck?: { eventId: string; preEventFingerprint: string },
 ): Promise<void> {
   const { db, now } = getDeps();
   const at = now();
   const candidateIds = [...new Set([...cleared.pendingIds, ...liveTriggerIds])];
-  const surviving =
+  const survivingRows =
     candidateIds.length > 0
-      ? (
-          await db
-            .select({ id: event.id })
-            .from(event)
-            .where(
-              and(eq(event.babyId, babyId), inArray(event.id, candidateIds), isNull(event.deletedAt)),
-            )
-        ).map((row) => row.id)
+      ? await db
+          .select()
+          .from(event)
+          .where(
+            and(eq(event.babyId, babyId), inArray(event.id, candidateIds), isNull(event.deletedAt)),
+          )
       : [];
+  const surviving = survivingRows
+    .filter((row) => {
+      if (
+        revertedCheck &&
+        row.id === revertedCheck.eventId &&
+        canonicalEventFingerprint(row) === revertedCheck.preEventFingerprint
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((row) => row.id);
   const survivingSet = new Set(surviving);
   // Also preserve any older deletion that was already pending before this turn claimed.
   const priorPendingMissing = cleared.pendingIds.filter((id) => !survivingSet.has(id));
@@ -768,6 +812,8 @@ async function eventTurn(
   options: {
     signal?: AbortSignal;
     cancelIfDeleted?: string[];
+    claimedGeneration?: number;
+    undoCandidate?: UndoCheckpointCandidate;
     sourceDevice?: string;
     sourceDeviceId?: string;
     budgetMs?: number;
@@ -781,7 +827,16 @@ async function eventTurn(
   const byTheClock = nightByTheClock(context)?.night ?? night;
   const morningBatch = isMorningEventBatch(changes, context);
   const lines = changes.map((change) =>
-    triggerLine(change, rows, sleeps, context.timeZone, context.now, night, byTheClock),
+    triggerLine(
+      change,
+      rows,
+      sleeps,
+      context.timeZone,
+      context.now,
+      night,
+      byTheClock,
+      context.volumeUnit,
+    ),
   );
   if (options.extraTriggerText) lines.push(options.extraTriggerText);
   const sleepChange = [...changes].reverse().find((change) => change.event.type === "sleep");
@@ -797,6 +852,8 @@ async function eventTurn(
     sourceDeviceId: options.sourceDeviceId,
     signal: options.signal,
     cancelIfDeleted: options.cancelIfDeleted,
+    claimedGeneration: options.claimedGeneration,
+    undoCandidate: options.undoCandidate,
     budgetMs: options.budgetMs,
   });
 }
@@ -858,6 +915,31 @@ async function prepareClaimed(
   return prepared;
 }
 
+const DECISION_CLEARING_TYPES = new Set([
+  "sleep",
+  "decision",
+  "day_start",
+  "feed_bottle",
+  "feed_breast",
+]);
+
+/**
+ * Whether logged events make the open decision card stale. A sleep card goes with a new sleep
+ * state, an answer, or starting the day. A dream-feed card is not about sleep: a night waking
+ * keeps it; a feed, an answer, or starting the day closes it.
+ */
+export function clearsOpenDecision(
+  open: DecisionRecord | null | undefined,
+  types: readonly string[],
+): boolean {
+  if (!open) return false;
+  const isDreamFeed = open.point === "dream_feed" || open.id.endsWith(":dream_feed");
+  const clearing = isDreamFeed
+    ? ["feed_bottle", "feed_breast", "decision", "day_start"]
+    : ["sleep", "decision", "day_start"];
+  return types.some((type) => clearing.includes(type));
+}
+
 export interface PlanAfterEventsOutcome {
   /** True when a deleted event aborted an in-flight event turn and skipped its own re-plan. */
   cancelledInFlight: boolean;
@@ -865,12 +947,15 @@ export interface PlanAfterEventsOutcome {
   hasSurvivingOnCancel: boolean;
   /** Revision pairs for each newly created event whose delete aborted an in-flight turn. */
   cancelledPairs: Array<{ createdRev: number; deleteRev: number }>;
+  /** True when a committed single-event turn was rewound atomically via Zero-Token Tip-Snap. */
+  tipSnapped: boolean;
 }
 
 const NO_IN_FLIGHT_CANCEL: PlanAfterEventsOutcome = {
   cancelledInFlight: false,
   hasSurvivingOnCancel: false,
   cancelledPairs: [],
+  tipSnapped: false,
 };
 
 /**
@@ -885,13 +970,58 @@ export async function planAfterEvents(
   memberId: string | null,
   changes: ChangedEvent[],
   sourceDevice?: string,
-  options: { routeDeadlineMs?: number } = {},
+  options: { routeDeadlineMs?: number; beforeRev?: number | null } = {},
 ): Promise<PlanAfterEventsOutcome> {
   if (changes.length === 0) return NO_IN_FLIGHT_CANCEL;
   const routeDeadlineMs = options.routeDeadlineMs ?? performance.now() + ROUTE_MAX_DURATION_MS;
   const { db, now } = getDeps();
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) return NO_IN_FLIGHT_CANCEL;
+
+  // Evaluate atomic cross-instance in-flight Undo cancel AND committed Zero-Token Tip-Snap
+  // serialized on `baby` + `planner_state` before any decision clearing or normal replanning.
+  if (
+    changes.length === 1 &&
+    (changes[0]!.change === "deleted" || changes[0]!.change === "updated")
+  ) {
+    const singleChange = changes[0]!;
+    const undoResult = await attemptUndoTipSnapOrInFlightCancel({
+      db,
+      familyId,
+      babyId,
+      change: singleChange,
+      beforeRev: options.beforeRev ?? singleChange.beforeEvent?.rev ?? null,
+      now: now(),
+      deviceId,
+      sourceDevice,
+    });
+    if (undoResult.kind === "tip_snapped") {
+      return {
+        cancelledInFlight: false,
+        hasSurvivingOnCancel: false,
+        cancelledPairs: [],
+        tipSnapped: true,
+      };
+    }
+    if (undoResult.kind === "in_flight_cancelled") {
+      // Stop any same-instance OpenRouter streaming fast; `turn_generation` already guarantees
+      // stale-write rejection at commit time so do NOT add to `skippedDeletedIds`.
+      const running = activeEventTurns.get(babyId);
+      if (running) {
+        for (const active of running) {
+          if (active.triggerIds.has(singleChange.event.id)) {
+            active.controller.abort();
+          }
+        }
+      }
+      return {
+        cancelledInFlight: true,
+        hasSurvivingOnCancel: undoResult.hasSurvivingPending,
+        cancelledPairs: [],
+        tipSnapped: false,
+      };
+    }
+  }
 
   // An Undo (deletion) of a newly logged event that is still pending or being planned right now
   // cancels that pending/in-flight turn and has no net change of its own.
@@ -954,18 +1084,20 @@ export async function planAfterEvents(
   const effective = changes.filter(
     (change) => !(change.change === "deleted" && cancelledNewIds.has(change.event.id)),
   );
-  if (effective.length === 0) return { cancelledInFlight, hasSurvivingOnCancel, cancelledPairs };
+  if (effective.length === 0) {
+    return { cancelledInFlight, hasSurvivingOnCancel, cancelledPairs, tipSnapped: false };
+  }
 
-  // A new sleep state, an answer, or starting the day makes the open decision card stale.
-  if (
-    effective.some(
-      (change) =>
-        change.event.type === "sleep" ||
-        change.event.type === "decision" ||
-        change.event.type === "day_start",
-    )
-  ) {
-    if ((await readState(db, babyId))?.decision) {
+  let preDecisionCleared: DecisionRecord | null | undefined;
+  if (effective.some((change) => DECISION_CLEARING_TYPES.has(change.event.type))) {
+    const open = ((await readState(db, babyId))?.decision ?? null) as DecisionRecord | null;
+    if (
+      clearsOpenDecision(
+        open,
+        effective.map((change) => change.event.type),
+      )
+    ) {
+      preDecisionCleared = open;
       await saveStatus(db, babyId, { decision: null });
     }
   }
@@ -980,9 +1112,27 @@ export async function planAfterEvents(
       .filter((change) => change.change === "created")
       .map((change) => [change.event.id, change.event.rev] as const),
   );
+  const soleChange = effective.length === 1 ? effective[0]! : undefined;
+  const solePreEventFingerprint =
+    soleChange?.change === "updated" && soleChange.beforeEvent
+      ? canonicalEventFingerprint(soleChange.beforeEvent)
+      : undefined;
+  const singleActiveTrigger =
+    soleChange &&
+    (soleChange.change === "created" ||
+      (soleChange.change === "updated" && solePreEventFingerprint !== undefined))
+      ? {
+          eventId: soleChange.event.id,
+          mode: soleChange.change,
+          preEventFingerprint: solePreEventFingerprint ?? null,
+        }
+      : undefined;
   // Claim first (atomically capturing any cleared pending batch), then read the plan and log.
   const at = now();
-  const claim = await claimCall(db, babyId, at, false, { resetRetry: true });
+  const claim = await claimCall(db, babyId, at, false, {
+    resetRetry: true,
+    activeTrigger: singleActiveTrigger,
+  });
   if (!claim.claimed) {
     const dueAt = await markPending(db, babyId, eventIds, at);
     if (dueAt) {
@@ -1001,6 +1151,25 @@ export async function planAfterEvents(
     pendingReason: claim.clearedPendingReason,
     claimAt: at,
   };
+  const noPriorPending =
+    claim.clearedPendingIds.length === 0 &&
+    claim.clearedPendingSince === null &&
+    claim.clearedPendingReason === null;
+  const undoCandidate: UndoCheckpointCandidate | undefined =
+    singleActiveTrigger && noPriorPending
+      ? {
+          triggerEventId: singleActiveTrigger.eventId,
+          triggerMode: singleActiveTrigger.mode,
+          ...(solePreEventFingerprint !== undefined
+            ? { preEventFingerprint: solePreEventFingerprint }
+            : {}),
+          ...(singleActiveTrigger.mode === "updated" && soleChange?.beforeEvent
+            ? { prePlannedRow: soleChange.beforeEvent.plannedRow ?? null }
+            : {}),
+          ...(preDecisionCleared !== undefined ? { preDecisionCleared } : {}),
+          preLastCallAt: claim.previousLastCallAt,
+        }
+      : undefined;
   const claimedEventIds = [...new Set([...clearedPending.pendingIds, ...eventIds])];
   let abortedBeforeTurn = false;
   const activeResult = await withLease(babyId, true, () =>
@@ -1022,6 +1191,8 @@ export async function planAfterEvents(
       return eventTurn(prepared, effective, memberId, {
         signal,
         cancelIfDeleted: liveTriggerIds,
+        claimedGeneration: undoCandidate ? claim.claimedGeneration : undefined,
+        undoCandidate,
         sourceDevice,
         sourceDeviceId: deviceId,
         ...(clearedPending.pendingReason
@@ -1038,6 +1209,9 @@ export async function planAfterEvents(
       liveTriggerIds,
       clearedPending,
       routeDeadlineMs,
+      singleActiveTrigger?.mode === "updated" && solePreEventFingerprint !== undefined
+        ? { eventId: singleActiveTrigger.eventId, preEventFingerprint: solePreEventFingerprint }
+        : undefined,
     );
     return NO_IN_FLIGHT_CANCEL;
   }
@@ -1265,7 +1439,7 @@ export async function planAfterEventChange(
       memberId,
       changes,
       options.sourceDevice,
-      { routeDeadlineMs },
+      { routeDeadlineMs, beforeRev: options.beforeRev },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 401) throw error;
@@ -1283,6 +1457,13 @@ export async function planAfterEventChange(
     }
     console.error("the plan could not be read after an event write", error);
     return { update: undefined, replanPending: false };
+  }
+  if (outcome.tipSnapped) {
+    if (update.replanAt !== undefined) {
+      const { replanAt: _omitted, ...rest } = update;
+      return { update: rest, replanPending: false };
+    }
+    return { update, replanPending: false };
   }
   if (!outcome.cancelledInFlight) {
     return { update, replanPending: Boolean(update.replanAt) };
@@ -1450,12 +1631,14 @@ async function chatTurnJson(
   familyId: string,
   babyId: string,
   turn: { rows: ChatRow[]; events: EventRow[] } | null,
+  options?: { suppressSuggestion?: boolean },
 ): Promise<ChatTurnJson> {
   const { db, now } = getDeps();
   const messages = turn ? await toChatJson(db, turn.rows, now()) : [];
-  const suggestion =
-    [...messages].reverse().find((message) => typeof message.suggestion === "string")?.suggestion ??
-    DEFAULT_CHAT_SUGGESTION;
+  const suggestion = options?.suppressSuggestion
+    ? null
+    : ([...messages].reverse().find((message) => typeof message.suggestion === "string")
+        ?.suggestion ?? DEFAULT_CHAT_SUGGESTION);
   return {
     // The app already shows the parent's own words.
     messages: messages.filter((message) => message.kind !== "parent"),
@@ -1475,16 +1658,17 @@ export async function assertChatReady(
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
   if (!ready.entitlement.isActive) throw needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) throw needs.key();
   const at = now();
-  const managed = isManagedTier(ready.entitlement.tier);
-  const steppedDown = managed
+  // Optional BYOK on Standard / Pro runs on the family's key: no managed step-down applies.
+  const effectiveManaged = isManagedTier(ready.entitlement.tier) && !ready.preferByok;
+  const steppedDown = effectiveManaged
     ? await isManagedSteppedDown(db, familyId, ready.entitlement, at)
     : false;
   await enforceLlmCaps(db, {
     familyId,
     entitlement: ready.entitlement,
-    billingMode: managed ? "managed" : "byok",
+    billingMode: effectiveManaged ? "managed" : "byok",
     purpose: "chat",
     steppedDown,
     now: at,
@@ -1509,13 +1693,17 @@ async function parentTurn(
   const ready = await readiness(familyId, babyId, deviceId);
   if (!ready) throw babyNotFound();
   if (!ready.entitlement.isActive) throw needs.subscription();
-  if (ready.entitlement.tier === "byok" && !ready.hasKey) throw needs.key();
+  if (usesByokExecution(ready.entitlement, ready.preferByok) && !ready.hasKey) throw needs.key();
   const babyRow = { id: ready.babyId };
-  const { claimed } = await claimCall(db, babyRow.id, now(), true, { keepPending: true });
+  const { claimed } = await claimCall(db, babyRow.id, now(), true, {
+    keepPending: true,
+  });
   const { turn, canPlan } = await withLease(babyRow.id, claimed, async () => {
     const prepared = await prepare(familyId, babyRow.id, deviceId);
     if (!prepared.entitlement.isActive) throw needs.subscription();
-    if (prepared.entitlement.tier === "byok" && prepared.key === undefined) throw needs.key();
+    if (usesByokExecution(prepared.entitlement, prepared.preferByok) && prepared.key === undefined) {
+      throw needs.key();
+    }
     const turn = await runTurn(prepared, {
       purpose: input.purpose,
       reason: input.reason,
@@ -1565,7 +1753,7 @@ export async function chatTurn(
     sourceDevice,
     onStreamEvent: options?.onStreamEvent,
   });
-  return chatTurnJson(familyId, babyId, turn);
+  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: needsParentSupport(text) });
 }
 
 /* ---- Questions ---------------------------------------------------------------------------- */
@@ -1643,6 +1831,7 @@ export async function answerQuestion(
   // Nothing new: the items of this request were answered before.
   if (outcome.lines.length === 0) return chatTurnJson(familyId, babyId, null);
   const said = outcome.lines.join("\n");
+  const parentSupport = needsParentSupport(said);
   const set: QuestionRow = outcome.set;
 
   const persistAnswersWithoutModel = async (): Promise<ChatTurnJson> => {
@@ -1651,6 +1840,19 @@ export async function answerQuestion(
       babyId,
       [
         { kind: "parent", visible: true, content: { text: said }, memberId },
+        ...(parentSupport
+          ? [
+              {
+                kind: "model_text" as const,
+                visible: true,
+                content: {
+                  text: parentSupportLine(),
+                  safety: "doctor",
+                  byServer: true,
+                },
+              },
+            ]
+          : []),
         ...(needsDoctor(said)
           ? [
               {
@@ -1671,6 +1873,7 @@ export async function answerQuestion(
       ],
       now(),
     );
+    await invalidateUndoCheckpoint(db, babyId);
     if (rows.length > 0 || outcome.dreamFeedUpdated !== undefined) {
       scheduleSyncPush(familyId, {
         excludeDevice: sourceDevice,
@@ -1679,12 +1882,12 @@ export async function answerQuestion(
         ...(outcome.dreamFeedUpdated !== undefined ? { babiesChanged: true } : {}),
       });
     }
-    return chatTurnJson(familyId, babyId, { rows, events: [] });
+    return chatTurnJson(familyId, babyId, { rows, events: [] }, { suppressSuggestion: parentSupport });
   };
 
   const canCallModel =
     prepared.entitlement.isActive &&
-    (prepared.entitlement.tier !== "byok" || prepared.key !== undefined);
+    (!usesByokExecution(prepared.entitlement, prepared.preferByok) || prepared.key !== undefined);
   if (!outcome.done || !outcome.anyAnswered || !canCallModel) {
     return persistAnswersWithoutModel();
   }
@@ -1723,5 +1926,5 @@ export async function answerQuestion(
       babiesChanged: true,
     });
   }
-  return chatTurnJson(familyId, babyId, turn);
+  return chatTurnJson(familyId, babyId, turn, { suppressSuggestion: parentSupport });
 }

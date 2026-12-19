@@ -39,6 +39,8 @@ enum LiveActivityProjection {
         var nightStartedAt: Date?
         /// What the plan saw of the logged feeds: a feed it did not see covers its row.
         var knowledge = FeedKnowledge()
+        /// LUL-34: the family's unit: the card's amount rounds to its grid, and the state carries "oz" (nothing for ml).
+        var volumeUnit: VolumeUnit = .ml
     }
 
     static func sec(_ d: Date) -> Double { floor(d.timeIntervalSince1970) }
@@ -63,16 +65,22 @@ enum LiveActivityProjection {
     /// `shouldWakeBy ?? canWakeFrom ?? mustWakeBy`.
     static func idealWake(_ g: Gradient?) -> Date? { g?.shouldWakeBy ?? g?.canWakeFrom ?? g?.mustWakeBy }
 
-    static func amountMl(_ r: PlanRow) -> Int? {
+    static func amountMl(_ r: PlanRow, unit: VolumeUnit = .ml) -> Int? {
         guard let v = r.volumeMl else { return nil }
         let mid = (v.min + v.max) / 2
         guard mid.isFinite, mid > 0 else { return nil }
-        return Int((mid / 5).rounded()) * 5
+        return unit.plannedAmountMl(min: v.min, max: v.max)
     }
 
     // MARK: Project
 
     static func project(_ i: Input) -> State? {
+        guard var s = projectBase(i) else { return nil }
+        if i.volumeUnit != .ml { s.volumeUnit = i.volumeUnit.rawValue }
+        return s
+    }
+
+    private static func projectBase(_ i: Input) -> State? {
         let now = i.now
         let name = (i.babyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let base = State(babyName: name.isEmpty ? "Baby" : name, babyColorIndex: max(0, min(7, i.colorIndex)), showBabyName: true,
@@ -104,7 +112,7 @@ enum LiveActivityProjection {
         if let sleep = openSleep {
             let matched = HomeModel.row(for: sleep, rows: rows)
             let morning = overnightWake(sleep, base: base, rows: rows, matched: matched, live: live, now: now, nightStartedAt: i.nightStartedAt)
-            func nightFeed(_ c: FeedCandidate) -> State { feedState(base, c, isNight: true, asleepSince: sleep.start, now: now) }
+            func nightFeed(_ c: FeedCandidate) -> State { feedState(base, c, isNight: true, asleepSince: sleep.start, now: now, unit: i.volumeUnit) }
             switch (morning, feed) {
             case (nil, nil): return nil
             case (let m?, nil): return m.state
@@ -122,11 +130,11 @@ enum LiveActivityProjection {
         switch (putDown, feed) {
         case (nil, nil): return nil
         case (let p?, nil): return p.state
-        case (nil, let f?): return feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now)
+        case (nil, let f?): return feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now, unit: i.volumeUnit)
         case (let p?, let f?):
-            if p.isDue != f.isDue { return p.isDue ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now) }
+            if p.isDue != f.isDue { return p.isDue ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now, unit: i.volumeUnit) }
             if p.isDue { return p.state }
-            return p.target <= f.likely ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now)
+            return p.target <= f.likely ? p.state : feedState(base, f, isNight: i.isNight, asleepSince: nil, now: now, unit: i.volumeUnit)
         }
     }
 
@@ -294,6 +302,7 @@ enum LiveActivityProjection {
             return Candidate(state: s, isDue: true, target: c.ideal)
         }
         s.phase = LullActivityPhase.putDownSoon.rawValue
+        s.inCueZone = now >= min(c.row.gradient?.cueFrom ?? c.row.earliest, c.ideal)
         s.windowStartAt = sec(c.ideal.addingTimeInterval(-putDownLead)); s.windowEndAt = sec(c.ideal)
         s.targetKind = LullActivityTargetKind.idealDown.rawValue; s.targetTimeAt = sec(c.ideal)
         return Candidate(state: s, isDue: false, target: c.ideal)
@@ -346,7 +355,7 @@ enum LiveActivityProjection {
         c.filter(\.isDue).max { $0.likely < $1.likely } ?? c.min { $0.likely < $1.likely }
     }
 
-    private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?, now: Date) -> State {
+    private static func feedState(_ base: State, _ c: FeedCandidate, isNight: Bool, asleepSince: Date?, now: Date, unit: VolumeUnit = .ml) -> State {
         var s = base
         let overdue = c.isDue && now >= c.likely.addingTimeInterval(overdueAfter)
         s.phase = (overdue ? LullActivityPhase.feedOverdue : c.isDue ? .feedDue : .feedUpcoming).rawValue
@@ -354,7 +363,7 @@ enum LiveActivityProjection {
         if isNight { s.isNight = true }
         if c.row.kind == PlanKind.dreamFeed { s.isDreamFeed = true }
         if c.row.method == "bottle" || c.row.method == "breast" { s.feedMethod = c.row.method }
-        s.feedAmountMl = amountMl(c.row)
+        s.feedAmountMl = amountMl(c.row, unit: unit)
         s.asleepSinceAt = asleepSince.map(sec)
         s.targetKind = (c.isDue ? LullActivityTargetKind.feedNow : .feedAt).rawValue
         s.targetTimeAt = sec(c.likely)

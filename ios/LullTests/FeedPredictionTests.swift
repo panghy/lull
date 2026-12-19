@@ -553,8 +553,8 @@ import SwiftData
         XCTAssertEqual(row.detail, "~120 ml · was due 2:40 pm")
     }
 
-    /// The ghost: mint while coming, sand while due, coral once overdue (with a halo).
-    func testTheGhostIsMintSandThenCoral() throws {
+    /// The ghost: mint while coming, sand while due, warm amber once overdue (with a halo).
+    func testTheGhostIsMintSandThenOverdueAmber() throws {
         let ev = napped()
         let coming = try XCTUnwrap(predictions(ev, now: t(14, 15)).first)
         XCTAssertEqual(GhostStyle(coming, now: t(14, 15)).tint, .mint); XCTAssertFalse(GhostStyle(coming, now: t(14, 15)).halo)
@@ -562,7 +562,8 @@ import SwiftData
         XCTAssertEqual(GhostStyle(due, now: t(14, 50)).tint, .sand); XCTAssertTrue(GhostStyle(due, now: t(14, 50)).prominent)
         let over = try XCTUnwrap(predictions(ev, now: t(15, 0)).first)
         let s = GhostStyle(over, now: t(15, 0))
-        XCTAssertEqual(s.tint, .coral); XCTAssertTrue(s.prominent); XCTAssertTrue(s.halo)
+        XCTAssertEqual(s.tint, .overdue); XCTAssertTrue(s.prominent); XCTAssertTrue(s.halo)
+        XCTAssertEqual(s.color(in: .day), RingPalette.day.overdue)
     }
 
     // MARK: An overdue feed stays until a feeding is logged

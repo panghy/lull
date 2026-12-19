@@ -11,12 +11,14 @@ import { and, asc, eq, gte, isNull, lte } from "drizzle-orm";
 import type { z } from "zod";
 
 import type { Db } from "../db/client";
-import { event, profileFact } from "../db/schema";
+import { event, profileFact, type VolumeUnit } from "../db/schema";
 import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
 import { HttpError } from "../http";
+import { OVERDUE_WINDOW_MS } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
+import { decideNight, storedNightState } from "../planner/night";
 import {
   carryGradients,
   freeFailedStarts,
@@ -27,7 +29,9 @@ import {
   withoutPutDownZone,
 } from "../planner/plans";
 import { dailySummary, dayState, isNightSleep, type DayState } from "../planner/summaries";
+import { computePlanTotals, type PlanTotals } from "../planner/totals";
 import type { DecisionRecord, Gradient, PlanRow } from "../planner/types";
+import { formatVolume, normalizePlannedVolumeMl } from "../planner/volume";
 import { pronounForms } from "../pronoun";
 import { MAX_QUESTIONS, ONBOARDING_MAX_QUESTIONS, ONBOARDING_MIN_QUESTIONS } from "../questions";
 import { eventJson, type EventRow } from "../serialize";
@@ -86,6 +90,8 @@ const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const DUE_NOW_MAX_AHEAD_MS = 30 * MINUTE;
 const iso = (time: string) => new Date(time).toISOString();
+const volumeUnitOf = (context: PlanningContext): VolumeUnit =>
+  context.volumeUnit ?? context.family?.volumeUnit ?? "ml";
 
 /** The first problems of a failed schema check, in words the model can act on. */
 export function describeIssues(error: z.ZodError): string {
@@ -150,6 +156,33 @@ function shownTimeNote(draft: TurnDraft, onlyFor?: string): string | undefined {
   );
 }
 
+function planTotalsFor(draft: TurnDraft): PlanTotals {
+  const events = eventsOf(draft);
+  const rows = draft.rows ?? [];
+  const { now, timeZone, plan } = draft.context;
+  const decidedNight = decideNight({
+    before: storedNightState(plan?.night, plan?.nightRuledOut),
+    sleeps: events.filter((ev) => ev.type === "sleep"),
+    dayStarts: events.filter((ev) => ev.type === "day_start"),
+    rowsBefore: (plan?.rows as PlanRow[] | undefined) ?? null,
+    rows,
+    modelTies: draft.modelTies,
+    modelCanWake: draft.modelCanWake,
+    now,
+    timeZone,
+  });
+  return computePlanTotals({
+    events,
+    rows,
+    now,
+    timeZone,
+    volumeUnit: volumeUnitOf(draft.context),
+    night: decidedNight.night,
+    nightRuledOut: decidedNight.ruledOut,
+    modelTies: draft.modelTies,
+  });
+}
+
 function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcome {
   draft.planAttempted = true;
   const now = draft.context.now.getTime();
@@ -179,6 +212,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     if (!isSleep && row.sleepEventId) {
       return fail(`${at}.sleepEventId: only a sleep row may link a sleep event`);
     }
+    if (!isSleep && row.durationMin !== undefined) {
+      return fail(`${at}.durationMin: only a sleep row may set durationMin`);
+    }
     if (isSleep && (row.method || row.volumeMl)) {
       return fail(`${at}: method and volumeMl are only for feed rows`);
     }
@@ -190,6 +226,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
     }
     const sleepProblem = sleepEventProblem(draft, row.sleepEventId);
     if (sleepProblem) return fail(`${at}.${sleepProblem}`);
+    const volumeMl = row.volumeMl
+      ? normalizePlannedVolumeMl(row.volumeMl, volumeUnitOf(draft.context))
+      : undefined;
     rows.push({
       id: row.id,
       kind: row.kind,
@@ -197,8 +236,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       likely: iso(row.likely),
       latest: iso(row.latest),
       ...(row.hardLimit ? { hardLimit: iso(row.hardLimit) } : {}),
+      ...(row.durationMin !== undefined ? { durationMin: row.durationMin } : {}),
       ...(row.method ? { method: row.method } : {}),
-      ...(row.volumeMl ? { volumeMl: row.volumeMl } : {}),
+      ...(volumeMl ? { volumeMl } : {}),
       ...(row.dueNow ? { dueNow: true } : {}),
       why: row.why,
       ...(row.confidence ? { confidence: row.confidence } : {}),
@@ -230,6 +270,7 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
   return done({
     saved: true,
     rows: draft.rows.map((row) => row.id),
+    totals: planTotalsFor(draft),
     ...(notes ? { note: notes } : {}),
   });
 }
@@ -328,17 +369,40 @@ function setSleepGradient(draft: TurnDraft, args: ToolArgs<"set_sleep_gradient">
   ]
     .filter(Boolean)
     .join(" ");
-  return done({ saved: true, ...(notes ? { note: notes } : {}) });
+  const wakeOrLinkUpdated =
+    args.canWakeFrom !== undefined ||
+    args.shouldWakeBy !== undefined ||
+    args.mustWakeBy !== undefined ||
+    args.sleepEventId !== undefined;
+  return done({
+    saved: true,
+    ...(wakeOrLinkUpdated ? { totals: planTotalsFor(draft) } : {}),
+    ...(notes ? { note: notes } : {}),
+  });
 }
 
 function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOutcome {
   const choices = args.actions.map((action) => action.choice);
   if (new Set(choices).size !== choices.length) return fail("actions: each choice may appear once");
-  if (args.deadline && Date.parse(args.deadline) <= draft.context.now.getTime()) {
-    return fail("deadline: must be in the future");
-  }
   if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
     return fail(`rowId: the plan has no row "${args.rowId}"`);
+  }
+  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until
+  // max(latest, likely) + the overdue window (the app's `LiveActivityProjection.feedEnd`).
+  const dreamFeedRow =
+    args.point === "dream_feed"
+      ? draft.rows?.find((row) => row.id === args.rowId && row.kind === "dream_feed")
+      : undefined;
+  const deadline = dreamFeedRow
+    ? new Date(
+        Math.max(Date.parse(dreamFeedRow.latest), Date.parse(dreamFeedRow.likely)) +
+          OVERDUE_WINDOW_MS,
+      ).toISOString()
+    : args.deadline
+      ? iso(args.deadline)
+      : undefined;
+  if (deadline && Date.parse(deadline) <= draft.context.now.getTime()) {
+    return fail("deadline: must be in the future");
   }
   draft.decision = {
     // A decision about a gradient point shares its id with the push for that point.
@@ -351,7 +415,7 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
       label: decisionActionLabel(action.choice, draft.context.baby.pronoun),
       choice: action.choice,
     })),
-    ...(args.deadline ? { deadline: iso(args.deadline) } : {}),
+    ...(deadline ? { deadline } : {}),
     ...(args.rowId ? { rowId: args.rowId } : {}),
     ...(args.point ? { point: args.point } : {}),
     shownAt: draft.context.now.toISOString(),
@@ -415,8 +479,12 @@ async function setProfileFact(
 
 /* ------------------------------------------------------------------------------------------ */
 
-/** "nap 2:10-3:05", "bottle 130 ml at 3:48": an event in the words of a receipt. */
-export function describeEvent(row: EventRow, timeZone: string): string {
+/** "nap 2:10-3:05", "bottle 130 ml at 3:48" / "bottle 4 oz at 3:48": an event in the words of a receipt. */
+export function describeEvent(
+  row: EventRow,
+  timeZone: string,
+  volumeUnit: VolumeUnit = "ml",
+): string {
   const start = clock12(row.startAt, timeZone);
   const span =
     row.endAt && row.endAt.getTime() !== row.startAt.getTime()
@@ -429,8 +497,9 @@ export function describeEvent(row: EventRow, timeZone: string): string {
       return span ? `${name} ${span}` : `sleep from ${start}`;
     }
     case "feed_bottle": {
-      const ml = typeof payload.takenMl === "number" ? `${payload.takenMl} ml ` : "";
-      return `bottle ${ml}at ${start}`;
+      const volume =
+        typeof payload.takenMl === "number" ? `${formatVolume(payload.takenMl, volumeUnit)} ` : "";
+      return `bottle ${volume}at ${start}`;
     }
     case "feed_breast":
       return span ? `breast feed ${span}` : `breast feed at ${start}`;
@@ -468,9 +537,10 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
       row.deletedAt === null &&
       Math.abs(row.startAt.getTime() - startAt.getTime()) <= DUPLICATE_MS,
   );
+  const volumeUnit = volumeUnitOf(context);
   if (twin) {
     return fail(
-      `This is already in the log as event ${twin.id} (${describeEvent(twin, context.timeZone)}). ` +
+      `This is already in the log as event ${twin.id} (${describeEvent(twin, context.timeZone, volumeUnit)}). ` +
         "Use edit_event to change it.",
     );
   }
@@ -498,7 +568,7 @@ async function logEvent(draft: TurnDraft, args: ToolArgs<"log_event">): Promise<
   draft.events.set(id, result.event);
   draft.planMayChange = true;
   draft.receipts.push({
-    text: `Logged ${describeEvent(result.event, context.timeZone)}`,
+    text: `Logged ${describeEvent(result.event, context.timeZone, volumeUnit)}`,
     undo: { op: "delete", eventId: id },
   });
   return done({ logged: true, eventId: id });
@@ -559,8 +629,9 @@ async function editEvent(draft: TurnDraft, args: ToolArgs<"edit_event">): Promis
       draft.planMayChange = true;
     }
     const { timeZone } = draft.context;
+    const volumeUnit = volumeUnitOf(draft.context);
     draft.receipts.push({
-      text: `Changed ${describeEvent(updated, timeZone)} (was ${describeEvent(old, timeZone)})`,
+      text: `Changed ${describeEvent(updated, timeZone, volumeUnit)} (was ${describeEvent(old, timeZone, volumeUnit)})`,
       undo: { op: "restore", event: eventJson(old) },
     });
     return done({ changed: true, eventId });
@@ -584,7 +655,7 @@ async function removeEvent(draft: TurnDraft, args: ToolArgs<"delete_event">): Pr
     draft.planMayChange = true;
     await freeRows(draft);
     draft.receipts.push({
-      text: `Deleted ${describeEvent(old, draft.context.timeZone)}`,
+      text: `Deleted ${describeEvent(old, draft.context.timeZone, volumeUnitOf(draft.context))}`,
       undo: { op: "restore", event: eventJson(old) },
     });
     return done({ deleted: true, eventId: args.eventId });
@@ -627,10 +698,11 @@ async function getEvents(draft: TurnDraft, args: ToolArgs<"get_events">): Promis
   const rows = (await loadEvents(draft, from, to)).filter(
     (row) => !args.types || args.types.includes(row.type),
   );
+  const volumeUnit = volumeUnitOf(draft.context);
   return done({
     events: rows
       .slice(0, MAX_EVENTS_RETURNED)
-      .map((row) => eventForModel(row, draft.context.timeZone)),
+      .map((row) => eventForModel(row, draft.context.timeZone, volumeUnit)),
     ...(rows.length > MAX_EVENTS_RETURNED ? { cutAfter: MAX_EVENTS_RETURNED } : {}),
   });
 }
@@ -644,6 +716,7 @@ async function getDailySummaries(
   if (span >= MAX_SUMMARY_DAYS)
     return fail(`Ask for at most ${MAX_SUMMARY_DAYS} days in one call.`);
   const { timeZone } = draft.context;
+  const volumeUnit = volumeUnitOf(draft.context);
   const rows = await loadEvents(
     draft,
     instantOfLocal(addDays(args.fromDate, -1), 12, 0, timeZone),
@@ -651,7 +724,7 @@ async function getDailySummaries(
   );
   const days = [];
   for (let offset = 0; offset <= span; offset += 1) {
-    days.push(dailySummary(rows, addDays(args.fromDate, offset), timeZone));
+    days.push(dailySummary(rows, addDays(args.fromDate, offset), timeZone, volumeUnit));
   }
   return done({ days });
 }

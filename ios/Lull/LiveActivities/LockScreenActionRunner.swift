@@ -74,7 +74,7 @@ import Foundation
                   let e = s.logPredictedBottle(rowId: row, amountMl: r.amountMl, forBaby: baby, source: Self.source, widgetAction: Self.commit)
             else { return nil }
             let ml = e.payload["takenMl"]?.doubleValue.map { Int($0) }
-            return .undoable(label: ml.map { "Bottle logged · \($0) ml" } ?? "Bottle logged", targetEventIds: [e.id], sleepId: nil, reopen: nil)
+            return .undoable(label: ml.map { "Bottle logged · \(s.volumeUnit.format($0))" } ?? "Bottle logged", targetEventIds: [e.id], sleepId: nil, reopen: nil)
         case .skip:
             guard let row = r.rowId else { return nil }
             let e = s.log(EventKind.decision, payload: FeedPrediction.skipDecision(rowID: row), source: Self.source, forBaby: baby,

@@ -169,6 +169,12 @@ describe("tool arguments", () => {
 
   it("accepts a plan row (including feed rows) and refuses unknown fields, bad ids, bad kinds and times without an offset", () => {
     expect(ok("update_plan", { rows: [row] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 60 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 15 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 900 }] })).toBe(true);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 14 }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 901 }] })).toBe(false);
+    expect(ok("update_plan", { rows: [{ ...row, durationMin: 45.5 }] })).toBe(false);
     expect(ok("update_plan", { rows: [{ ...row, likely: "2026-12-08T17:45:00Z" }] })).toBe(true);
     expect(
       ok("update_plan", {
@@ -251,12 +257,22 @@ describe("tool arguments", () => {
     ).toBe(false);
   });
 
-  it("limits a question to two to four options", () => {
-    const question = (options: string[]) => ({ questions: [{ text: "Hungry?", options }] });
+  it("limits a question to two to four options and expiresInMin to 5..15", () => {
+    const question = (options: string[], expiresInMin?: number) => ({
+      questions: [{ text: "Hungry?", options }],
+      ...(expiresInMin === undefined ? {} : { expiresInMin }),
+    });
     expect(ok("ask_question", question(["Yes", "No"]))).toBe(true);
+    expect(ok("ask_question", question(["Yes", "No"], 5))).toBe(true);
+    expect(ok("ask_question", question(["Yes", "No"], 15))).toBe(true);
+    expect(ok("ask_question", question(["Yes", "No"], 4))).toBe(false);
+    expect(ok("ask_question", question(["Yes", "No"], 16))).toBe(false);
     expect(ok("ask_question", question(["Yes"]))).toBe(false);
     expect(ok("ask_question", question(["1", "2", "3", "4", "5"]))).toBe(false);
     expect(ok("ask_question", { questions: [] })).toBe(false);
+    expect(TOOL_DESCRIPTIONS.reply).toBe(
+      "Say one short plain-text line to the parent on a re-plan or onboarding turn.",
+    );
   });
 
   it("names the allowed values of a decision, in the schema and in the tool description", () => {

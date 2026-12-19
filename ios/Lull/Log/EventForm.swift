@@ -104,6 +104,14 @@ struct EventDraft: Equatable {
     /// The 5 ml stepper of the Log sheet. An odd amount snaps to the grid.
     mutating func stepTaken(by steps: Int) { ml = String(Self.step(ml, steps)) }
     mutating func stepOffered(by steps: Int) { offered = String(Self.step(offered.isEmpty ? ml : offered, steps)) }
+    /// LUL-34: the stepper in the family's unit (±5 ml, or ±0.5 / ±1 oz); an odd amount snaps to the unit's grid. Stored as whole ml.
+    mutating func stepTaken(byDelta d: Double, unit: VolumeUnit) { ml = String(Self.step(ml, d, unit)) }
+    mutating func stepOffered(byDelta d: Double, unit: VolumeUnit) { offered = String(Self.step(offered.isEmpty ? ml : offered, d, unit)) }
+    private static func step(_ text: String, _ delta: Double, _ unit: VolumeUnit) -> Int {
+        let v = Int((Double(text.trimmingCharacters(in: .whitespaces)) ?? 0).rounded())
+        if unit == .ml { return step(text, delta > 0 ? 1 : -1) }
+        return BottleAmount.stepped(v, by: delta, unit: unit)
+    }
     private static func step(_ text: String, _ steps: Int) -> Int {
         let v = Double(text.trimmingCharacters(in: .whitespaces)) ?? 0
         let snapped = Int((v / Double(BottleAmount.step)).rounded(steps > 0 ? .down : .up)) * BottleAmount.step
@@ -161,15 +169,16 @@ struct EventDraft: Equatable {
     }
 
     /// Why the draft cannot be saved, or nil. `editingID` is the event being edited, if any.
-    func validationError(now: Date, events: [EventDTO], editingID: String? = nil) -> String? {
+    func validationError(now: Date, events: [EventDTO], editingID: String? = nil, unit: VolumeUnit = .ml) -> String? {
+        let range = unit == .ml ? "0 to 1000 ml" : "0 to 33.5 oz"
         let slack: TimeInterval = 5 * 60
         if start > now.addingTimeInterval(slack) { return "The start is in the future." }
         if type == EventKind.note, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write something in the note." }
         if type == EventKind.bottle {
             let amount = ml.trimmingCharacters(in: .whitespaces)
-            if !amount.isEmpty, !(Double(amount).map { $0 >= 0 && $0 <= 1000 } ?? false) { return "The amount must be a number from 0 to 1000 ml." }
+            if !amount.isEmpty, !(Double(amount).map { $0 >= 0 && $0 <= 1000 } ?? false) { return "The amount must be a number from \(range)." }
             if unfinished, !offered.trimmingCharacters(in: .whitespaces).isEmpty {
-                guard let o = Double(offered.trimmingCharacters(in: .whitespaces)), o >= 0, o <= 1000 else { return "The amount must be a number from 0 to 1000 ml." }
+                guard let o = Double(offered.trimmingCharacters(in: .whitespaces)), o >= 0, o <= 1000 else { return "The amount must be a number from \(range)." }
                 if let t = Double(amount), o < t { return "Offered is less than what was taken." }
             }
         }
@@ -205,8 +214,8 @@ struct EventForm: View {
     var error: String? = nil
     /// Who logged it when it was someone else ("Sam"), under the note; nil for your own entries or when not known.
     var loggedBy: String? = nil
-    /// Delete, at the end of the form (it scrolls with it): never a bar pinned over a short sheet's last rows, or a band behind it.
-    var onDelete: (() -> Void)? = nil
+    /// LUL-34: how the amounts read and step (the family's unit).
+    var unit: VolumeUnit = .ml
     static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
     private let types: [(String, String)] = [(EventKind.diaper, "Diaper"), (EventKind.bottle, "Bottle"), (EventKind.breast, "Breast"),
                                              (EventKind.sleep, "Sleep"), (EventKind.note, "Note")]
@@ -236,18 +245,19 @@ struct EventForm: View {
                 }.listRowBackground(Color.clear)
             }
             fields
+            // LUL-55: the times in a glass card, as on the Log sheets: flush with the section's rounded clip, it cut the "W" of "When"
             Section {
-                TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
-                             date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start")
-            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
+                                            date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start") }
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             if draft.hasEnd {
                 Section {
                     Toggle("Has an end", isOn: Binding(get: { draft.end != nil }, set: { draft.end = $0 ? max(now, draft.start) : nil }))
                         .accessibilityIdentifier("hasEnd")
                     if draft.end != nil {
-                        TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
-                                     now: { now }, earliest: draft.start, id: "end")
-                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        GlassSection { TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
+                                                    now: { now }, earliest: draft.start, id: "end") }
+                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
                 }
             }
@@ -264,15 +274,8 @@ struct EventForm: View {
             if let error {
                 Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }
             }
-            if let onDelete {
-                Section {
-                    Button("Delete", role: .destructive, action: onDelete)
-                        .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false))
-                        .accessibilityIdentifier("deleteEvent")
-                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-            }
         }
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground(.hidden).accessibilityIdentifier("eventForm")
     }
 
     @ViewBuilder private var fields: some View {
@@ -281,11 +284,11 @@ struct EventForm: View {
             Section("Diaper") { segmented(["wet", "dirty", "both"], $draft.diaper, id: "diaper") }
         case EventKind.bottle:
             Section("Bottle") {
-                // the Log sheet's stepper: 5 ml a step
+                // the Log sheet's stepper: 5 ml a step, or half an ounce
                 if draft.ml.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Button("Add the amount") { draft.ml = "120" }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
+                    Button("Add the amount") { draft.ml = String(unit.snapped(120)) }.foregroundStyle(Theme.accent).accessibilityIdentifier("addAmount")
                 } else {
-                    MlStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: "\(draft.ml) ml", idPrefix: "editTaken") { draft.stepTaken(by: $0) }
+                    BottleStepper(title: draft.showsUnfinished ? "Taken" : "Amount", text: unit.format(Double(draft.ml) ?? 0), idPrefix: "editTaken", unit: unit) { draft.stepTaken(byDelta: $0, unit: unit) }
                 }
                 // without an amount there is nothing to compare offered with (and it would not be saved): the switch is off and dim
                 Toggle("Did not finish", isOn: Binding(get: { draft.showsUnfinished }, set: { on in
@@ -293,7 +296,7 @@ struct EventForm: View {
                     if on, draft.offered.trimmingCharacters(in: .whitespaces).isEmpty { draft.offered = draft.ml }
                 })).tint(Theme.accent).disabled(!draft.canMarkUnfinished).accessibilityIdentifier("editUnfinished")
                 if draft.showsUnfinished {
-                    MlStepper(title: "Offered", text: "\(draft.offered.isEmpty ? draft.ml : draft.offered) ml", idPrefix: "editOffered") { draft.stepOffered(by: $0) }
+                    BottleStepper(title: "Offered", text: unit.format(Double(draft.offered.isEmpty ? draft.ml : draft.offered) ?? 0), idPrefix: "editOffered", unit: unit) { draft.stepOffered(byDelta: $0, unit: unit) }
                 }
                 segmented(["formula", "breast milk"], $draft.milk, id: "milk")
             }

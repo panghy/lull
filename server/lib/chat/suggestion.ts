@@ -50,6 +50,7 @@ const MEDICAL_SUGGESTION_RE =
 
 export interface ExtractSuggestionOptions {
   babyName?: string | null;
+  ageDays?: number | null;
   secretKey?: string;
 }
 
@@ -106,7 +107,7 @@ function sanitizeSuggestion(
   if (findInternalLeak(cleaned) !== undefined) return null;
   if (PLAN_ROW_ID_RE.test(cleaned)) return null;
   if (hasSecretKeyLeak(cleaned, options.secretKey)) return null;
-  if (unsafeAdvice(cleaned, options.babyName) !== undefined) return null;
+  if (unsafeAdvice(cleaned, options.babyName, options.ageDays) !== undefined) return null;
   if (MEDICAL_SUGGESTION_RE.test(cleaned)) return null;
 
   return cleaned;

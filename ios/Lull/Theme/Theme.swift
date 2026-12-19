@@ -72,7 +72,14 @@ enum Theme {
     static let lavenderSolid = Color(red: 0.43, green: 0.38, blue: 0.80)
     static let sun = Color(red: 0.99, green: 0.83, blue: 0.40)
     static let sunset = Color(red: 0.98, green: 0.58, blue: 0.33)
+    /// Destructive actions, safety banners and errors. Never the overdue accent.
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.40)
+    /// LUL-55: the trash icon beside the × on the editors (#ED645F): deeper and calmer than coral at 3 a.m., and at least 3:1 on every
+    /// state's sky (3.17:1 on the warm awake top, the lightest).
+    static let destructiveRed = Color(red: 0.929, green: 0.392, blue: 0.373)
+    /// Overdue (a nap or bedtime past its down-by, a feed late, asleep past must-wake): a calm warm amber-orange (#F59342), warmer than
+    /// sand and with none of coral's alarm.
+    static let overdue = Color(red: 0.961, green: 0.576, blue: 0.259)
     static let sand = Color(red: 0.90, green: 0.82, blue: 0.66)
 
     static func display(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Fraunces", size, weight) }
@@ -85,6 +92,10 @@ enum Theme {
         UINavigationBar.appearance().largeTitleTextAttributes = [.font: UIFontMetrics(forTextStyle: .largeTitle).scaledFont(for: f), .foregroundColor: UIColor.label]
     }
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { font("Inter", size, weight) }
+    /// A UI font that scales with Dynamic Type as `style` whatever its size (a line that grows with the screen keeps one curve).
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular, relativeTo style: UIFont.TextStyle) -> Font {
+        font("Inter", size, weight, style: style)
+    }
 
     /// The text style a design size belongs to: the size says the role (a caption, a body line, a title), and the style says how it scales.
     static func textStyle(forSize size: CGFloat) -> UIFont.TextStyle {
@@ -101,6 +112,9 @@ enum Theme {
         }
     }
 
+    /// The text style a font scales by: the one asked for, else the design size's own.
+    static func textStyle(forSize size: CGFloat, relativeTo style: UIFont.TextStyle?) -> UIFont.TextStyle { style ?? textStyle(forSize: size) }
+
     /// The point size a design size has at a text size (what the system would scale its style to).
     static func scaledSize(_ size: CGFloat, category: UIContentSizeCategory) -> CGFloat {
         UIFontMetrics(forTextStyle: textStyle(forSize: size)).scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: category))
@@ -113,7 +127,7 @@ enum Theme {
     static func stacksRows(_ size: DynamicTypeSize) -> Bool { size.isAccessibilitySize }
 
     /// Bundled variable fonts, picked by family and weight, scaling with the text size by the style of the design size.
-    private static func font(_ family: String, _ size: CGFloat, _ weight: Font.Weight) -> Font {
+    private static func font(_ family: String, _ size: CGFloat, _ weight: Font.Weight, style: UIFont.TextStyle? = nil) -> Font {
         let w: UIFont.Weight = switch weight {
         case .medium: .medium
         case .semibold: .semibold
@@ -125,7 +139,7 @@ enum Theme {
         let f = UIFont(descriptor: d, size: size)
         guard f.familyName == family else { return .system(size: size, weight: weight) }
         // A scaling font is a Font.custom relative to a style; the weight is the font's own variable axis, so it is set on the face.
-        return Font.custom(f.fontName, size: size, relativeTo: Font.TextStyle(textStyle(forSize: size))).weight(weight)
+        return Font.custom(f.fontName, size: size, relativeTo: Font.TextStyle(textStyle(forSize: size, relativeTo: style))).weight(weight)
     }
 }
 

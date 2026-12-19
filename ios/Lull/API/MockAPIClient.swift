@@ -32,6 +32,11 @@ final class MockAPIClient: APIClient {
     /// The last key the app sent (a real server stores it encrypted and never shows it again).
     private(set) var keyReceived: String?
     private(set) var lastSettingsUpdate: (model: String?, reasoning: String?)?
+    /// LUL-7: the last `preferByok` the app sent, and how often it deleted the key.
+    private(set) var lastPreferByok: Bool?
+    private(set) var deleteKeyCalls = 0
+    /// Tests: a family without a stored key.
+    func clearKeyForTests() { key = nil; syncByokBilling() }
     private(set) var lastAnswers: [QuestionAnswer]?
     private(set) var planReasons: [String] = []
     private(set) var apnsToken: String?
@@ -176,15 +181,15 @@ final class MockAPIClient: APIClient {
     }
 
     /// LULL_FEED_PREDICTIONS=1: a predicted bottle in about 25 minutes (110–130 ml) and a breast feed in about 2 hours; `=due`: the bottle
-    /// was due 10 minutes ago and nothing was logged ("Feed now").
+    /// was due 10 minutes ago and nothing was logged ("Feed now"); `=overdue`: due 20 minutes ago, past the 15 minute overdue mark.
     static func feedRows(now: Date) -> [PlanRow] {
         let mode = ProcessInfo.processInfo.environment["LULL_FEED_PREDICTIONS"]
-        guard mode == "1" || mode == "due" else { return [] }
+        guard mode == "1" || mode == "due" || mode == "overdue" else { return [] }
         let m: (Double) -> Date = { now.addingTimeInterval($0 * 60) }
-        let likely = mode == "due" ? -10.0 : 25
+        let likely = mode == "due" ? -10.0 : (mode == "overdue" ? -20 : 25)
         var bottle = PlanRow(id: "feed-1", kind: PlanKind.feed, earliest: m(likely - 15), likely: m(likely), latest: m(likely + 15),
                              why: "About 3 hours since the last bottle.")
-        bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" ? true : nil
+        bottle.method = "bottle"; bottle.volumeMl = VolumeRange(min: 110, max: 130); bottle.dueNow = mode == "due" || mode == "overdue" ? true : nil
         var breast = PlanRow(id: "feed-2", kind: PlanKind.feed, earliest: m(105), likely: m(120), latest: m(135), why: "After the nap.")
         breast.method = "breast"
         return [bottle, breast]
@@ -243,12 +248,26 @@ final class MockAPIClient: APIClient {
         }
     }
 
+    /// LULL_MORNING_WAKE=1 (launched between midnight and 8 AM): down for the night at 7:10 PM and still asleep, the bedtime row with all
+    /// three morning markers (can wake 5:30, ideal 6:45, should wake 7:30): the night's morning wake zone bar (LUL-46).
+    private func seedMorningWake(_ now: Date) {
+        put(EventDTO(id: Self.seedNightID, type: EventKind.sleep, start: at(19, 10, dayOffset: -1), end: nil,
+                     payload: ["location": "crib"], source: "tap", updatedAt: now))
+        var bed = napRow(id: "p-bed", likely: at(19, 0, dayOffset: -1), kind: PlanKind.bedtime)
+        bed.gradient = Gradient(cueFrom: at(18, 40, dayOffset: -1), idealDown: at(19, 0, dayOffset: -1), mustDownBy: at(19, 20, dayOffset: -1),
+                                canWakeFrom: at(5, 30), shouldWakeBy: at(6, 45), mustWakeBy: at(7, 30))
+        bed.sleepEventId = Self.seedNightID
+        plan = PlanDTO(rows: [bed], dayStart: at(6, 50, dayOffset: -1), createdAt: at(19, 10, dayOffset: -1))
+        plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: at(19, 10, dayOffset: -1)); plan.nightKnown = true
+    }
+
     /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.
     private var seedsLastNight = false
 
     private func seedDay() {
         let now = clock()
         if ProcessInfo.processInfo.environment["LULL_EVENING"] == "1" { seedEvening(now); return }
+        if ProcessInfo.processInfo.environment["LULL_MORNING_WAKE"] == "1" { seedMorningWake(now); return }
         if calendar.component(.hour, from: now) < 6 {
             // LULL_OPEN_NIGHT=1: the night is still going (he has not woken since 7:45 PM)
             let open = ProcessInfo.processInfo.environment["LULL_OPEN_NIGHT"] == "1"
@@ -264,6 +283,12 @@ final class MockAPIClient: APIClient {
             plan = PlanDTO(rows: [df,
                                   napRow(id: "p-n1", likely: at(9, 20)), napRow(id: "p-bed", likely: at(19, 10), kind: PlanKind.bedtime)],
                             dayStart: at(0, 10), createdAt: now)
+            // LULL_DAWN_FEED=1: a predicted bottle at 6:50, just before the night ring's 7:00 sunrise (its ghost stays clear of the rising sun)
+            if ProcessInfo.processInfo.environment["LULL_DAWN_FEED"] == "1" {
+                var dawn = PlanRow(id: "feed-dawn", kind: PlanKind.feed, earliest: at(6, 35), likely: at(6, 50), latest: at(7, 5), why: "About 3 hours since the dream feed.")
+                dawn.method = "bottle"; dawn.volumeMl = VolumeRange(min: 110, max: 130)
+                plan.rows.append(dawn)
+            }
             return
         }
         if seedsLastNight {
@@ -381,7 +406,7 @@ final class MockAPIClient: APIClient {
     private func update(line: String? = nil, replanAt: Date? = nil) -> PlanUpdate {
         var p: PlanDTO? = plan.rows.isEmpty ? nil : plan
         if let note = planFlaggedNote, p != nil { p?.status = "flagged"; p?.note = note }
-        return PlanUpdate(plan: p, statusLine: line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses,
+        return PlanUpdate(plan: p, statusLine: demoActive ? demoStatusLine : line, decision: decisionDTO, question: questionDTO, activeStatuses: statuses,
                           replanAt: replanAt ?? self.replanAt)
     }
 
@@ -400,9 +425,19 @@ final class MockAPIClient: APIClient {
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try check()
         let device = SignInDevice(appBuild: DeviceRegistrar.bundleBuild())
-        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone, device: device)
+        lastSignIn = SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone, volumeUnit: VolumeUnit.localeDefault.rawValue, device: device)
         lastDevice = DeviceInfo(appBuild: device.appBuild) // the sign-in registers the device, with its manifest
-        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby)
+        return SessionDTO(token: "mock-token", memberId: "2f1c0a9e-0000-4000-8000-000000000001", created: baby.name == nil, baby: baby, family: FamilyInfoDTO(volumeUnit: volumeUnit))
+    }
+
+    /// LUL-34: the family's unit on the mock server; `PATCH /settings { volumeUnit }` changes it (owner only).
+    var volumeUnit: VolumeUnit = .ml
+    private(set) var volumeUnitPatches: [VolumeUnit] = []
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO {
+        try check(); try gate("settings"); try missing("settings"); try ownerOnly()
+        volumeUnitPatches.append(unit)
+        volumeUnit = unit
+        return settingsDTO()
     }
 
     func sync(since: String?, limit: Int) async throws -> SyncPage {
@@ -420,7 +455,7 @@ final class MockAPIClient: APIClient {
         // LULL_STATUS_LINE: the planner's line, e.g. a long one (the status box's full text)
         let line = ProcessInfo.processInfo.environment["LULL_STATUS_LINE"] ?? "Mostly on track. Nap near 3:45."
         let upd = servesPlan && !hasMore ? update(line: plan.rows.isEmpty ? nil : line) : nil
-        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead)
+        return SyncPage(events: copy, cursor: cursor, hasMore: hasMore, update: upd, serverTime: servesPlan ? clock() : nil, baby: babyAtRead, family: FamilyInfoDTO(volumeUnit: volumeUnit))
     }
 
     func pushEvents(_ events: [EventDTO]) async throws -> PushResponse {
@@ -604,18 +639,16 @@ final class MockAPIClient: APIClient {
             chat = [ChatMessageDTO(id: "w1", kind: "parent", text: String(long.prefix(260)), createdAt: t.addingTimeInterval(-3000)),
                     ChatMessageDTO(id: "w2", kind: "model", text: long, createdAt: t.addingTimeInterval(-2990))]
         }
-        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "showcase" {
-            let t = clock()
+        // LULL_SEED_CHAT=showcase: iPad #3 Ask Lull, the authored App Store exchange
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "showcase" { seedScreenshotChat() }
+        // LULL_SEED_CHAT=caregivers (with LULL_FAMILY=sam): a thread with your own messages and another caregiver's (LUL-35).
+        if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "caregivers" {
+            let t = clock(), other = members.first { $0.id != me.id }?.id
             chat = [
-                ChatMessageDTO(id: "sc1", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-14400)),
-                ChatMessageDTO(id: "sc2", kind: "parent", text: "He woke early from his morning nap — only 45 minutes instead of his usual hour.", createdAt: t.addingTimeInterval(-10800)),
-                ChatMessageDTO(id: "sc3", kind: "model", text: "A shorter morning nap is very normal at this age. I pulled his second nap slightly earlier to 12:05 so he does not get overtired, and kept bedtime steady around 7:10.", createdAt: t.addingTimeInterval(-10785)),
-                ChatMessageDTO(id: "sc4", kind: "parent", text: "He just finished a 120 ml bottle with Sam and seems happy, not fussy at all.", createdAt: t.addingTimeInterval(-5400)),
-                ChatMessageDTO(id: "sc5", kind: "receipt", text: "Logged bottle · 120 ml formula", createdAt: t.addingTimeInterval(-5390), undo: UndoOp(op: "delete", eventId: "x", event: nil)),
-                ChatMessageDTO(id: "sc6", kind: "model", text: "Great timing on that feed — a full bottle before the afternoon stretch usually buys a steadier third nap. Watch for sleepy cues starting around 3:20.", createdAt: t.addingTimeInterval(-5375)),
-                ChatMessageDTO(id: "sc7", kind: "parent", text: "If he fights the 3:45 nap or only takes a 30-minute catnap, should bedtime move earlier tonight?", createdAt: t.addingTimeInterval(-900)),
-                ChatMessageDTO(id: "sc8", kind: "work", text: "Lull updated the plan", createdAt: t.addingTimeInterval(-892)),
-                ChatMessageDTO(id: "sc9", kind: "model", text: "Yes. If nap 3 stays under 35 minutes, aim for bedtime closer to 6:45 instead of 7:10. If he skips it completely, start your bedtime routine around 6:20 so he catches up gently overnight.", createdAt: t.addingTimeInterval(-885)),
+                ChatMessageDTO(id: "cg1", kind: "parent", text: "He fell asleep at 1:20 in the car.", createdAt: t.addingTimeInterval(-3000), memberId: me.id),
+                ChatMessageDTO(id: "cg2", kind: "model", text: "Got it. I will plan the wake around 2:55.", createdAt: t.addingTimeInterval(-2990)),
+                ChatMessageDTO(id: "cg3", kind: "parent", text: "He just finished a 120 ml bottle and seems happy.", createdAt: t.addingTimeInterval(-900), memberId: other),
+                ChatMessageDTO(id: "cg4", kind: "model", text: "Thanks. His next nap is still planned near 3:35.", createdAt: t.addingTimeInterval(-890)),
             ]
         }
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "1" {
@@ -905,15 +938,42 @@ final class MockAPIClient: APIClient {
     }
 
     private func settingsDTO() -> SettingsDTO {
-        if billingStatusValue.isManaged {
+        if billingStatusValue.isManaged && !billingStatusValue.preferByok {
             return SettingsDTO(keyMasked: nil, hasOpenRouterKey: key != nil, creditLeftUsd: nil, model: nil, reasoning: nil,
-                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil)
+                               todayCostUsd: nil, toolSupport: nil, shortlist: [], modelListed: nil, preferByok: false, volumeUnit: volumeUnit)
         }
-        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: 4.37, model: model, reasoning: reasoning,
+        // no key, no credit to show (the real server leaves creditLeftUsd out)
+        return SettingsDTO(keyMasked: key.map { "sk-or-…" + $0.suffix(4) }, hasOpenRouterKey: key != nil, creditLeftUsd: key == nil ? nil : 4.37, model: model, reasoning: reasoning,
                            todayCostUsd: 0.083, toolSupport: !model.contains("no-tools"),
                            shortlist: [ModelChoice(id: "anthropic/claude-sonnet-5.5", name: "Claude Sonnet 5.5"),
                                        ModelChoice(id: "google/gemini-3-flash", name: "Gemini 3 Flash"),
-                                       ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")])
+                                       ModelChoice(id: "openai/gpt-5-mini", name: "GPT-5 mini")],
+                           preferByok: billingStatusValue.isManaged && billingStatusValue.preferByok, volumeUnit: volumeUnit)
+    }
+    /// Keeps the billing answer in step with the key and the opt-in, as the real server derives it.
+    private func syncByokBilling() {
+        let byokExecution = billingStatusValue.tier == .byok || (billingStatusValue.isManaged && billingStatusValue.preferByok)
+        billingStatusValue.byokKeyNeeded = byokExecution && key == nil
+        if billingStatusValue.isManaged && billingStatusValue.preferByok { billingStatusValue.steppedDown = false }
+    }
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO {
+        try check(); try gate("settings"); try missing("settings"); try ownerOnly()
+        guard billingStatusValue.isActive else { throw Self.familyError(403, "subscription_required") }
+        guard billingStatusValue.isManaged else { throw Self.familyError(400, "invalid_setting") }
+        lastPreferByok = on
+        billingStatusValue.preferByok = on
+        let pendingDowngrade = BillingProductID.tier(for: billingStatusValue.autoRenewProductId ?? "") == .byok
+        if !on && !pendingDowngrade { key = nil }
+        syncByokBilling()
+        return settingsDTO()
+    }
+    func deleteKey() async throws -> SettingsDTO {
+        try check(); try gate("key"); try missing("settings"); try ownerOnly()
+        deleteKeyCalls += 1
+        key = nil
+        billingStatusValue.preferByok = false
+        syncByokBilling()
+        return settingsDTO()
     }
     func settings() async throws -> SettingsDTO { try gate("settings"); try missing("settings"); return settingsDTO() }
     private(set) var modelRequests = 0
@@ -950,6 +1010,7 @@ final class MockAPIClient: APIClient {
         // A real server checks the key with OpenRouter; the mock accepts what looks like one.
         guard key.hasPrefix("sk-or-") else { throw APIError.server(400, #"{"error":{"code":"invalid_key","message":"OpenRouter did not accept the key."}}"#) }
         keyReceived = key; self.key = key
+        syncByokBilling()
         if undecodableKeyOnce { undecodableKeyOnce = false; throw APIError.undecodable }
         return settingsDTO()
     }
@@ -968,6 +1029,24 @@ final class MockAPIClient: APIClient {
     }
     func signOut() async throws { try gate("signOut"); signedOut = true }
     func deleteAccount() async throws { try gate("deleteAccount"); deleted = true }
+    /// The Watch tokens this mock has minted (the last one is the live one) and how many were revoked.
+    private(set) var watchMints = 0
+    private(set) var lastWatchToken: String?
+    private(set) var watchRevokes = 0
+    /// The `watchKey` of every mint and of every revoke (nil: a legacy mint, or a blanket revoke).
+    private(set) var watchMintKeys: [String?] = []
+    private(set) var watchRevokeKeys: [String?] = []
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String {
+        try gate("mintWatchToken")
+        watchMintKeys.append(watchKey)
+        watchMints += 1
+        let token = "lull_dt_mockwatch\(watchMints)"
+        lastWatchToken = token
+        return token
+    }
+    func revokeWatchToken(watchKey: String?) async throws {
+        try gate("revokeWatchToken"); watchRevokeKeys.append(watchKey); watchRevokes += 1; lastWatchToken = nil
+    }
 
     // MARK: Family (members, invites, roles)
 
@@ -985,6 +1064,50 @@ final class MockAPIClient: APIClient {
         }
     }
 
+
+    /// LULL_DEMO=day|replan: the App Store screenshot demo family (`ScreenshotDemo`): Arden's day at 3:30 PM, logged by Alex (this phone)
+    /// and Sam, with the authored re-plan made after his short morning nap. `replan`: Home also shows the planner's re-plan line.
+    /// Replaces the seeded day (history from LULL_STATS_HISTORY stays); the plan rows still to come are served exactly as authored.
+    func useScreenshotDemo(replan: Bool) {
+        let now = clock()
+        guard let demo = try? ScreenshotDemo.replan() else { return }
+        baby = BabyDTO(id: baby.id, name: ScreenshotDemo.babyName, birthDate: "2026-05-12", dueDate: nil, feedingTypes: ["breast", "formula"],
+                       pronoun: "he", colorIndex: baby.colorIndex ?? 0)
+        if let i = members.firstIndex(where: { $0.id == myID }) { members[i].displayName = ScreenshotDemo.ownerName }
+        members.removeAll { $0.id != myID }
+        members.append(MemberDTO(id: "m-sam", displayName: ScreenshotDemo.caregiverName, role: .caregiver))
+        // the seeded day goes (its ids are "seed-…" and the seeded night's and open nap's UUIDs)
+        for id in stored.keys where id.hasPrefix("seed-") || id == Self.seedNightID || id == Self.seedOpenNapID { stored.removeValue(forKey: id) }
+        func e(_ id: String, _ type: String, _ start: Date, _ end: Date?, _ p: [String: JSONValue], by member: String = "m-me",
+               source: String = "tap", planned: PlanRow? = nil) {
+            var ev = EventDTO(id: id, type: type, start: start, end: end, payload: p, source: source, updatedAt: now, memberId: member)
+            ev.plannedRow = planned
+            if start < now { put(ev) }
+        }
+        let rebased = (before: demo.before.plan.map { ScreenshotDemo.rebase($0, onto: now, calendar: calendar) },
+                       after: demo.after.plan.map { ScreenshotDemo.rebase($0, onto: now, calendar: calendar) })
+        e("seed-last-night", EventKind.sleep, at(19, 30, dayOffset: -1), at(6, 50), ["location": "crib"])
+        e("seed-breast-am", EventKind.breast, at(7, 0), at(7, 16), ["sides": ["left", "right"], "sideSeconds": ["left": 540, "right": 420]])
+        e("seed-diaper-am", EventKind.diaper, at(7, 20), at(7, 20), ["kind": "wet"])
+        e("seed-nap0", EventKind.sleep, at(9, 10), at(9, 55), ["location": "crib"], planned: rebased.before?.rows.first { $0.id == "nap-1" })
+        e("seed-bottle-am", EventKind.bottle, at(10, 30), at(10, 30), ["milk": "formula", "offeredMl": 120, "takenMl": 110, "note": "Took it slowly, burped twice"],
+          by: "m-sam")
+        e("seed-diaper-mid", EventKind.diaper, at(11, 5), at(11, 5), ["kind": "both"], by: "m-sam")
+        e("seed-nap1", EventKind.sleep, at(12, 5), at(13, 25), ["location": "crib"], planned: rebased.after?.rows.first { $0.id == "nap-2" })
+        e("seed-bottle", EventKind.bottle, at(13, 40), at(13, 40), ["milk": "formula", "offeredMl": 120, "takenMl": 120], by: "m-sam")
+        e("seed-diaper-pm", EventKind.diaper, at(14, 50), at(14, 50), ["kind": "wet"])
+        if var p = rebased.after {
+            p.rows = p.rows.filter { $0.latest > now }
+            plan = p
+        }
+        demoStatusLine = replan ? demo.after.statusLine : nil
+        demoActive = true
+    }
+    /// The screenshot demo is on: every plan update carries `demoStatusLine` (nil: no line), never the mock's own lines.
+    private var demoActive = false
+    private var demoStatusLine: String?
+    /// iPad #3 Ask Lull: the authored exchange (`ScreenshotDemo.askLullChat`).
+    func seedScreenshotChat() { chat = ScreenshotDemo.chat(now: clock()) }
 
     private(set) var members: [MemberDTO] = [MemberDTO(id: "m-me", displayName: "Clement", role: .owner)]
     private let myID = "m-me"

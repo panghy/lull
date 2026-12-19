@@ -6,6 +6,7 @@ require "time"
 require "tmpdir"
 require_relative "asc_signing_helpers"
 require_relative "screenshot_helpers"
+require_relative "widget_extension_verify"
 
 default_platform(:ios)
 skip_docs
@@ -87,6 +88,81 @@ def build_review_information
   info
 end
 
+# The signed entitlements of a bundle, as a Hash.
+def signed_entitlements(bundle_path)
+  ent_out, ent_err, ent_status = Open3.capture3("codesign", "-d", "--entitlements", ":-", bundle_path)
+  UI.user_error!("Failed to read signed entitlements of #{File.basename(bundle_path)}: #{ent_err}") unless ent_status.success?
+
+  xml_start = ent_out.index("<?xml")
+  # a bundle signed with no entitlements at all has none to read
+  return {} unless xml_start
+  json_out, json_err, json_status = Open3.capture3("plutil", "-convert", "json", "-o", "-", "-", stdin_data: ent_out[xml_start..])
+  UI.user_error!("Failed to parse signed entitlements plist of #{File.basename(bundle_path)}: #{json_err}") unless json_status.success?
+  JSON.parse(json_out)
+end
+
+def plist_as_hash(path)
+  out, err, status = Open3.capture3("plutil", "-convert", "json", "-o", "-", path)
+  UI.user_error!("Failed to read #{path}: #{err}") unless status.success?
+  JSON.parse(out)
+end
+
+# The companion Apple Watch app (LUL-6): Watch/LullWatch.app, with its complication extension, signed inside out, the same version as
+# Lull.app (ITMS-90473), a privacy manifest each, and no HealthKit, iCloud or StoreKit anywhere in it.
+def verify_embedded_watch_app!(app_path)
+  watch_app = File.join(app_path, "Watch", "LullWatch.app")
+  UI.user_error!("Watch/LullWatch.app is missing from the signed IPA") unless Dir.exist?(watch_app)
+
+  bundles = [watch_app]
+  watch_appex = File.join(watch_app, "PlugIns", "LullWatchWidgets.appex")
+  bundles << watch_appex if Dir.exist?(watch_appex)
+
+  bundles.each do |bundle|
+    name = bundle.sub("#{app_path}/", "")
+    _, verify_err, verify_status = Open3.capture3("codesign", "--verify", "--deep", "--strict", bundle)
+    UI.user_error!("codesign --verify --deep --strict failed for #{name}: #{verify_err}") unless verify_status.success?
+
+    manifest = File.join(bundle, "PrivacyInfo.xcprivacy")
+    UI.user_error!("#{name}/PrivacyInfo.xcprivacy missing") unless File.exist?(manifest)
+    _, lint_err, lint_status = Open3.capture3("plutil", "-lint", manifest)
+    UI.user_error!("#{name}/PrivacyInfo.xcprivacy failed plutil -lint: #{lint_err}") unless lint_status.success?
+
+    entitlements = signed_entitlements(bundle)
+    forbidden = entitlements.keys.select do |key|
+      key.start_with?("com.apple.developer.healthkit") || key.start_with?("com.apple.developer.icloud-") ||
+        key.start_with?("com.apple.developer.ubiquity")
+    end
+    # Keychain: none, or only the app's own group (never one shared with the iPhone app).
+    groups = Array(entitlements["keychain-access-groups"])
+    bundle_id = plist_as_hash(File.join(bundle, "Info.plist"))["CFBundleIdentifier"]
+    unless groups.empty? || groups == ["6947A73B2N.#{bundle_id}"]
+      forbidden << "keychain-access-groups=#{groups.inspect}"
+    end
+    UI.user_error!("#{name} must not carry HealthKit, iCloud or Keychain-sharing entitlements (found #{forbidden.join(', ')})") unless forbidden.empty?
+  end
+
+  phone_info = plist_as_hash(File.join(app_path, "Info.plist"))
+  watch_info = plist_as_hash(File.join(watch_app, "Info.plist"))
+  %w[CFBundleVersion CFBundleShortVersionString].each do |key|
+    unless watch_info[key] == phone_info[key]
+      UI.user_error!("Watch/LullWatch.app #{key} (#{watch_info[key].inspect}) must equal Lull.app's (#{phone_info[key].inspect}): ITMS-90473")
+    end
+  end
+  if Dir.exist?(watch_appex)
+    appex_info = plist_as_hash(File.join(watch_appex, "Info.plist"))
+    unless appex_info["CFBundleVersion"] == phone_info["CFBundleVersion"]
+      UI.user_error!("LullWatchWidgets.appex CFBundleVersion (#{appex_info['CFBundleVersion'].inspect}) must equal Lull.app's (#{phone_info['CFBundleVersion'].inspect})")
+    end
+  end
+
+  unless watch_info["WKCompanionAppBundleIdentifier"] == "baby.lull.app"
+    UI.user_error!("Watch/LullWatch.app WKCompanionAppBundleIdentifier must be baby.lull.app (got #{watch_info['WKCompanionAppBundleIdentifier'].inspect})")
+  end
+
+  storekit = Dir.glob(File.join(watch_app, "**", "*.storekit"))
+  UI.user_error!("No .storekit file may ship in Watch/: #{storekit.join(', ')}") unless storekit.empty?
+end
+
 def verify_signed_ipa!(ipa_path)
   UI.user_error!("Signed IPA not found at #{ipa_path}") unless File.exist?(ipa_path)
 
@@ -108,16 +184,7 @@ def verify_signed_ipa!(ipa_path)
       UI.user_error!("Local Products.storekit must NOT be bundled in Release IPA: #{bundled_storekit.join(', ')}")
     end
 
-    ent_out, ent_err, ent_status = Open3.capture3("codesign", "-d", "--entitlements", ":-", app_path)
-    UI.user_error!("Failed to read signed entitlements: #{ent_err}") unless ent_status.success?
-
-    xml_start = ent_out.index("<?xml")
-    UI.user_error!("Signed entitlements did not contain XML plist") unless xml_start
-    ent_xml = ent_out[xml_start..]
-
-    json_out, json_err, json_status = Open3.capture3("plutil", "-convert", "json", "-o", "-", "-", stdin_data: ent_xml)
-    UI.user_error!("Failed to parse signed entitlements plist: #{json_err}") unless json_status.success?
-    entitlements = JSON.parse(json_out)
+    entitlements = signed_entitlements(app_path)
 
     unless entitlements["aps-environment"] == "production"
       UI.user_error!("Signed IPA entitlements missing aps-environment=production (got #{entitlements['aps-environment'].inspect})")
@@ -127,7 +194,28 @@ def verify_signed_ipa!(ipa_path)
       UI.user_error!("Signed IPA entitlements missing com.apple.developer.usernotifications.time-sensitive=true")
     end
 
-    UI.success("Signed IPA verification passed (PrivacyInfo valid, Products.storekit excluded, production entitlements intact).")
+    verify_embedded_watch_app!(app_path)
+    verify_widget_extension!(app_path)
+
+    UI.success("Signed IPA verification passed (PrivacyInfo valid, Products.storekit excluded, production entitlements intact, Apple Watch app and widget extension verified).")
+  end
+end
+
+# The Home Screen and Lock Screen widgets (LUL-10): PlugIns/LullWidgets.appex carries its own valid privacy manifest (no tracking, no
+# collected data), and only the one App Group: no HealthKit, no iCloud, no Keychain shared with the app.
+def verify_widget_extension!(app_path)
+  appex = File.join(app_path, "PlugIns", "LullWidgets.appex")
+  UI.user_error!("PlugIns/LullWidgets.appex is missing from the signed IPA") unless Dir.exist?(appex)
+
+  error = WidgetExtensionVerify.manifest_error(appex, "PlugIns/LullWidgets.appex")
+  UI.user_error!(error) if error
+  problems = WidgetExtensionVerify.manifest_problems(plist_as_hash(File.join(appex, "PrivacyInfo.xcprivacy")))
+  UI.user_error!("PlugIns/LullWidgets.appex/PrivacyInfo.xcprivacy: #{problems.join('; ')}") unless problems.empty?
+
+  bundle_id = plist_as_hash(File.join(appex, "Info.plist"))["CFBundleIdentifier"]
+  forbidden = WidgetExtensionVerify.forbidden_entitlements(signed_entitlements(appex), bundle_id)
+  unless forbidden.empty?
+    UI.user_error!("PlugIns/LullWidgets.appex must carry only group.baby.lull.app: no HealthKit, iCloud or Keychain sharing (found #{forbidden.join(', ')})")
   end
 end
 

@@ -46,6 +46,12 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,3})?)?(Z|[+-]\\d{2}:\\d{2})$",
             "description": "Only when a real limit exists, such as a wake-by time. ISO 8601 with its offset, for example 2026-12-08T15:10:00-05:00"
           },
+          "durationMin": {
+            "description": "For a sleep row (nap or bedtime): expected sleep duration in minutes (15-900). Leave out for feed rows",
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 900
+          },
           "method": {
             "description": "For a feed row: \"bottle\" or \"breast\". Leave out for sleeps or when mixed/unclear",
             "type": "string",

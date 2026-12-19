@@ -157,6 +157,75 @@ final class SettingsModel {
     func setKey(_ k: String) async {
         await save(k.trimmingCharacters(in: .whitespacesAndNewlines), connected: false)
     }
+
+    // MARK: LUL-34 volume units
+
+    /// A change of unit is in flight.
+    var unitBusy = false
+    /// Why the last change did not happen ("Only Jordan can change this.").
+    var unitError: String?
+
+    /// The owner's ml / oz switch (`PATCH /settings { volumeUnit }`), on every plan. The phone shows the new unit at once; the widgets, the
+    /// Live Activities and the Watch follow through `store.onVolumeUnitChanged`. A caregiver (or a screen from before the role changed)
+    /// gets the owner note and nothing changes. Returns whether the server took it.
+    @discardableResult
+    func setVolumeUnit(_ unit: VolumeUnit) async -> Bool {
+        guard canChange else { unitError = OwnerOnly.note(ownerName: store.familyOwnerName); return false }
+        guard unit != store.volumeUnit, !unitBusy else { return true }
+        unitBusy = true; defer { unitBusy = false }
+        unitError = nil
+        let e = store.currentEpoch
+        do {
+            let s = try await api.setVolumeUnit(unit)
+            guard store.currentEpoch == e else { return false }
+            store.applyVolumeUnit(s.volumeUnit ?? unit)
+            return true
+        } catch {
+            if expired(error, epoch: e) { return false }
+            if OwnerOnly.isRefusal(error) { unitError = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { unitError = "Settings are not available yet." }
+            else { unitError = "Could not change that. Try again." }
+            return false
+        }
+    }
+
+    // MARK: LUL-7 optional BYOK on Standard / Pro
+
+    /// A switch of optional BYOK is in flight.
+    var byokBusy = false
+    /// Why the last switch did not happen.
+    var byokError: String?
+
+    /// Turns the owner's "Use my own OpenRouter key" on or off. Off deletes the key on the server (no idle key at rest).
+    /// Returns whether the server took it; the caller then refreshes billing so Model & key shows or hides.
+    @discardableResult
+    func setPreferByok(_ on: Bool) async -> Bool {
+        on ? await byokChange { try await self.api.setPreferByok(true) } : await switchBackToIncludedAI()
+    }
+
+    /// The 1-tap "Switch back to Lull's included AI": deletes the stored key and turns optional BYOK off in one step.
+    @discardableResult
+    func switchBackToIncludedAI() async -> Bool {
+        await byokChange { try await self.api.deleteKey() }
+    }
+
+    private func byokChange(_ call: @escaping () async throws -> SettingsDTO) async -> Bool {
+        byokBusy = true; defer { byokBusy = false }
+        byokError = nil
+        let e = store.currentEpoch
+        do {
+            let s = try await call()
+            if store.currentEpoch == e { settings = s; modelError = nil; keyError = nil; pendingConnectedKey = nil }
+            return true
+        } catch {
+            if expired(error, epoch: e) { return false }
+            if OwnerOnly.isRefusal(error) { byokError = OwnerOnly.note(ownerName: store.familyOwnerName) }
+            else if Self.notBuilt(error) { byokError = "Settings are not available yet." }
+            else if case .server(_, let body)? = error as? APIError, let m = OnboardingModel.serverMessage(body) { byokError = m }
+            else { byokError = "Could not change that. Try again." }
+            return false
+        }
+    }
 }
 
 extension SettingsModel: KeyCardModel {
@@ -182,6 +251,8 @@ struct SettingsView: View {
     @State private var showPlanPicker = false
     @State private var showKeyCard = false
     @State private var showModelPicker = false
+    /// LUL-7: asks before switching back to included AI from Model & key (the saved key is deleted).
+    @State private var confirmSwitchBack = false
     @AppStorage(StatsPrefs.boundaryKey) private var statsBoundary = DayBoundary.midnight.rawValue
     @State private var babyCard: BabyDTO?
     @State private var addingBaby = false
@@ -261,7 +332,11 @@ struct SettingsView: View {
 
     @Environment(\.layoutMode) private var mode
     @Environment(\.contentWidth) private var contentWidth
+    @Environment(\.headerTop) private var headerTop
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var part = SettingsPart.initial
+    /// Above both headings of the split, so they sit on one line.
+    private var splitTop: CGFloat { SettingsPart.splitTop(headerTop: headerTop) }
 
     /// One block of the list: the same sections whichever way they are shown. The rows sit on a frosted material (the cards of Home);
     /// the switches and the segmented control are the system's Liquid Glass.
@@ -274,12 +349,15 @@ struct SettingsView: View {
             Section {
                 HStack(spacing: 12) {
                     IconTile(symbol: "chart.bar.fill", tint: Theme.lavender)
+                    // one line each at the usual sizes ("Midnight to midnight" wrapped to three); the accessibility sizes may wrap
                     Text("Day boundary").foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
                     Spacer(minLength: 8)
                     Picker("Day boundary", selection: $statsBoundary) {
                         ForEach(DayBoundary.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     .labelsHidden().pickerStyle(.menu).tint(Theme.textDim)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
                     .accessibilityIdentifier("stats.boundary")
                 }
             } header: { SettingsGlass.header("Stats", id: "statsSettings") }
@@ -290,6 +368,29 @@ struct SettingsView: View {
                     .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
             }
             .settingsCard()
+            Section {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "drop.fill", tint: Theme.mint)
+                    Text("Volume units").foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
+                    Spacer(minLength: 8)
+                    Picker("Volume units", selection: Binding(get: { store.volumeUnit }, set: { u in Task { await model.setVolumeUnit(u) } })) {
+                        ForEach(VolumeUnit.allCases, id: \.self) { Text($0.symbol).tag($0) }
+                    }
+                    .pickerStyle(.segmented).frame(maxWidth: 140).labelsHidden()
+                    .disabled(!model.canChange || model.unitBusy)
+                    .accessibilityIdentifier("volumeUnit.picker")
+                }
+            } header: { SettingsGlass.header("Units", id: "unitsSettings") }
+            footer: {
+                if let note = model.unitError ?? model.ownerNote {
+                    Text(note).font(Theme.ui(13)).foregroundStyle(Theme.textDim).accessibilityIdentifier("volumeUnit.note")
+                } else {
+                    Text("Bottles are shown and logged in \(store.volumeUnit == .oz ? "fluid ounces" : "millilitres") for everyone in the family.")
+                        .font(Theme.ui(13)).foregroundStyle(Theme.textDim)
+                }
+            }
+            .settingsCard()
         case .subscription:
             SubscriptionSection(
                 billing: billing,
@@ -297,7 +398,12 @@ struct SettingsView: View {
                 ownerName: store.familyOwnerName,
                 onSubscribe: { showPlanPicker = true },
                 onConnectKey: { model.beginKeyCard(); showKeyCard = true },
-                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } }
+                onRestored: { Task { await model.load(); await store.refresh(showPlanning: true) } },
+                hasSavedKey: model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil,
+                byokBusy: model.byokBusy,
+                byokError: model.byokError,
+                onEnableByok: { Task { if await model.setPreferByok(true) { await afterByokChange() } } },
+                onSwitchBack: { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
             )
         case .modelKey:
             Section {
@@ -351,6 +457,18 @@ struct SettingsView: View {
                 }.accessibilityIdentifier("keyRow")
                 if let c = model.settings?.creditLeftUsd { LabeledContent("Credit left", value: String(format: "$%.2f", c)) }
                 LabeledContent("Cost today", value: model.settings?.todayCostUsd.map { String(format: "$%.3f", $0) } ?? "–").accessibilityIdentifier("todayCost")
+                // LUL-7: when the owner's own key fails (no key, no credit, refused), included AI is one tap away (owner only).
+                let hasSavedKey = model.settings?.hasOpenRouterKey == true || model.settings?.keyMasked != nil
+                if SettingsPart.showsModelKeySwitchBack(isOwner: model.canChange, billing: billing.status, hasSavedKey: hasSavedKey,
+                                                        usesSplit: SettingsPart.usesSplit(mode, contentWidth: contentWidth)) {
+                    Button(BillingCopy.switchBackToIncludedAI) {
+                        if hasSavedKey { confirmSwitchBack = true }
+                        else { Task { if await model.switchBackToIncludedAI() { await afterByokChange() } } }
+                    }
+                    .foregroundStyle(Theme.lavender).disabled(model.byokBusy)
+                    .accessibilityIdentifier("modelKey.switchBackToIncludedAI")
+                    if let e = model.byokError { Text(e).foregroundStyle(Theme.coral).font(Theme.ui(13)).accessibilityIdentifier("modelKey.byokError") }
+                }
             } header: { SettingsGlass.header("Model & key", id: "modelKey") }
             footer: {
                 if let note = model.ownerNote {
@@ -444,6 +562,8 @@ struct SettingsView: View {
                     .accessibilityIdentifier("about.terms")
                 Link("Support", destination: BillingCopy.supportURL).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("about.support")
+                Link("Rate Lull on the App Store", destination: BillingCopy.writeReviewURL).foregroundStyle(Theme.text)
+                    .accessibilityIdentifier("about.rateLull")
                 if billing.status?.overrideReason == "founder" && !SettingsPart.showsModelKey(for: billing.status) {
                     NavigationLink("Debug: last 50 calls") { DebugView(model: model) }
                         .accessibilityIdentifier("about.founderDebug")
@@ -483,9 +603,28 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settingsPart.\(p.id)").accessibilityAddTraits(part == p ? .isSelected : [])
             }
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .top, spacing: 0) { SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4) }
+        .contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+        .padding(.trailing, SettingsPart.splitDividerGutter)   // clear of the hairline, whatever margins the system keeps (LUL-17)
+    }
+
+    /// The split's sections list under its heading, on the detail heading's line.
+    private var sidebarColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsGlass.heading("Settings", id: "settingsHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
+            sidebar
+        }
         .frame(width: CGFloat(SettingsPart.sidebarWidth))
+    }
+
+    /// The detail's heading and form, clear of the hairline on their side too.
+    private func splitDetail(_ blocks: [SettingsPart.Block]) -> some View {
+        VStack(spacing: 0) {
+            SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, splitTop).padding(.bottom, 4)
+            form(blocks).contentMargins(.top, SettingsPart.splitScrollTopMargin, for: .scrollContent)
+        }
+        .padding(.leading, SettingsPart.splitDividerGutter)
     }
 
     /// The title and the Done button belong to the stack the list is in.
@@ -501,17 +640,17 @@ struct SettingsView: View {
             Group {
                 if SettingsPart.usesSplit(mode, contentWidth: contentWidth) {
                     HStack(spacing: 0) {
-                        sidebar.padding(.leading, LayoutMode.railWidth)   // the rail's inset is not applied inside this page
+                        sidebarColumn
                         Rectangle().fill(Theme.line).frame(width: 1)
                         // only the detail is a stack: a page pushed from it (the model list, Debug) stays in this column, the sections stay on the left
                         NavigationStack {
-                            titled(VStack(spacing: 0) {
-                                SettingsGlass.heading(part.title, id: "settingsDetailHeading").padding(.horizontal, 20).padding(.top, 8)
-                                form(part.blocks)
-                            }.frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                            titled(splitDetail(part.blocks).frame(maxWidth: 720).frame(maxWidth: .infinity, alignment: .leading))
+                            // in the tab no empty bar pushes the heading down; a page pushed from here keeps its back bar
+                            .toolbar(inTab ? .hidden : .automatic, for: .navigationBar)
                         }
                         .id(part)   // another section starts a fresh stack: a page pushed in the old one is gone
                     }
+                    .padding(.leading, SettingsPart.splitLeadingInset)   // beside the rail, as the single list
                 } else {
                     NavigationStack { titled(form(SettingsPart.visibleListBlocks(for: billing.status))) }.padding(.leading, mode.usesRail ? 1 : 0)   // not under the rail
                 }
@@ -546,6 +685,14 @@ struct SettingsView: View {
                 Button("Make \(needsOwner?.displayName ?? "them") owner") { if let m = needsOwner { Task { await family.makeOwner(m); await leaveFamily() } } }
                     .accessibilityIdentifier("makeOwnerThenLeave")
             }
+            .alert(BillingCopy.switchBackAlertTitle, isPresented: $confirmSwitchBack) {
+                Button(BillingCopy.deleteKeyAndSwitchBack, role: .destructive) {
+                    Task { if await model.switchBackToIncludedAI() { await afterByokChange() } }
+                }.accessibilityIdentifier("modelKey.confirmSwitchBack")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(BillingCopy.switchBackAlertMessage)
+            }
             .confirmationDialog(family.deleteConfirmation, isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete account", role: .destructive) { end(deleteAccount: true) }.accessibilityIdentifier("confirmDeleteAccount")
             }
@@ -560,6 +707,11 @@ struct SettingsView: View {
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             await model.load(); await loadNotificationStatus(); await store.refreshBabies(); await family.load()
         }
+        // optional BYOK turned on or off (here or on another phone): Model & key shows or hides
+        .onChange(of: billing.status?.preferByok) { _, _ in
+            part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+            Task { await model.load() }
+        }
         .onChange(of: billing.status?.tier) { oldTier, newTier in
             part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
             if oldTier != newTier {
@@ -573,6 +725,15 @@ struct SettingsView: View {
         .task(id: model.settings?.model) { await model.resolveModelName() }
         // the page stays alive between visits: after a failed load, showing it again tries again
         .onChange(of: tabActive) { _, active in if active { Task { await billing.refreshStatus(); await model.reloadIfNeeded(); await model.resolveModelName(); await loadNotificationStatus() } } }
+    }
+
+    /// After optional BYOK turned on or off: the billing answer decides whether Model & key shows, the iPad split leaves a hidden
+    /// part, and the plan refreshes calmly on the AI the family now uses.
+    private func afterByokChange() async {
+        await billing.refreshStatus()
+        part = SettingsPart.fallbackSelection(current: part, billing: billing.status)
+        await model.load()
+        if billing.status?.isActive == true { await store.refresh(showPlanning: true) }
     }
 
     private func loadNotificationStatus() async {

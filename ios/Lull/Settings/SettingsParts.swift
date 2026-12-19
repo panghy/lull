@@ -9,11 +9,28 @@ enum SettingsPart: String, CaseIterable, Identifiable {
     static let initial: SettingsPart = .babies
     /// The section list beside the detail in wide landscape.
     static let sidebarWidth = 340.0
+    /// Above both headings of the split ("Settings" and the section's): the header margin every tab keeps, at least 16 pt.
+    static func splitTop(headerTop: CGFloat) -> CGFloat { max(headerTop, 16) }
+    /// Between each heading and its scrolling list, on both sides.
+    static let splitScrollTopMargin: CGFloat = 12
+    /// The split beside the rail: a 1 pt hairline gap, as the single list and History (the rail's own width is already outside the page).
+    static let splitLeadingInset: CGFloat = 1
+    /// LUL-17: clear space kept on EACH side of the split's 1 pt hairline (the sections list's right, the detail's left), so the two columns'
+    /// cards never touch where the iPhone idiom (the Duo) collapses the system's own list margins. 12 + 1 + 12 = 25 pt card to card at least.
+    static let splitDividerGutter: CGFloat = 12
     static func usesSplit(_ mode: LayoutMode, contentWidth: Double) -> Bool { LayoutMode.hasSecondPane(mode, contentWidth: contentWidth) }
 
-    /// Model & key is shown only once the family is confirmed on BYOK (never exposed while loading/offline or on managed/free tiers).
+    /// Model & key is shown only once the family is confirmed on BYOK, or on Standard / Pro once the owner opted in to their own
+    /// OpenRouter key (LUL-7). Never while loading/offline, on Free, or on Standard / Pro with Lull's included AI.
     static func showsModelKey(for billing: BillingStatusDTO?) -> Bool {
-        billing?.tier == .byok
+        billing?.tier == .byok || (billing?.isManaged == true && billing?.preferByok == true)
+    }
+
+    /// LUL-7: the "Switch back to Lull's included AI" row at the foot of Model & key (owner, Standard / Pro with optional BYOK on).
+    /// With no key saved, Subscription's key-needed prompt already offers it, so on the single list it shows only once a key is
+    /// saved (key or credit errors); the iPad split shows one part at a time, so it stays there.
+    static func showsModelKeySwitchBack(isOwner: Bool, billing: BillingStatusDTO?, hasSavedKey: Bool, usesSplit: Bool) -> Bool {
+        isOwner && billing?.isManaged == true && billing?.preferByok == true && (hasSavedKey || usesSplit)
     }
 
     static func visibleCases(for billing: BillingStatusDTO?) -> [SettingsPart] {

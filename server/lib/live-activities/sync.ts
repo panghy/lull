@@ -275,6 +275,7 @@ async function loadProjectionInput(
       colorIndex: baby.colorIndex,
       dreamFeed: baby.dreamFeed,
       timeZone: family.timeZone,
+      volumeUnit: family.volumeUnit,
     })
     .from(baby)
     .innerJoin(family, eq(family.id, baby.familyId))
@@ -313,6 +314,7 @@ async function loadProjectionInput(
     },
     familyBabyCount: siblings.length,
     timeZone: row.timeZone,
+    volumeUnit: row.volumeUnit,
     plan: latestPlan
       ? {
           rows: Array.isArray(latestPlan.rows) ? (latestPlan.rows as PlanRow[]) : [],

@@ -31,7 +31,9 @@ export const POST = route(async (request) => {
   return json({
     token: result.token,
     created: result.created,
-    family: familyJson(result.family, { managed: isManagedTier(entitlement.tier) }),
+    family: familyJson(result.family, {
+      managed: isManagedTier(entitlement.tier) && !result.family.preferByok,
+    }),
     member: memberJson(result.member),
     device: deviceJson(result.device),
     baby: babyJson(result.baby),

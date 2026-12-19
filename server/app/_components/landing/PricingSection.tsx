@@ -92,6 +92,7 @@ export function PricingSection({
           return (
             <article
               key={card.id}
+              className={`lull-pricing-card lull-pricing-card-${card.id}`}
               style={{
                 position: "relative",
                 display: "flex",

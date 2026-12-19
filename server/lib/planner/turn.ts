@@ -10,6 +10,8 @@
  * Whatever happened is saved in one transaction at the end, so the conversation never holds
  * half a turn.
  */
+import { randomUUID } from "node:crypto";
+
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { findBabyById } from "../account";
@@ -34,14 +36,17 @@ import { defaultChatSuggestion, extractChatSuggestion } from "../chat/suggestion
 import type { Db, Tx } from "../db/client";
 import {
   baby,
+  chatMessage,
   device,
   event,
   family,
   member,
+  plannerState,
   type BillingMode,
   type ReasoningLevel,
 } from "../db/schema";
 import { resolveEntitlement, type ResolvedEntitlement } from "../billing/entitlement";
+import { isManagedTier } from "../billing/products";
 import {
   enforceLlmCaps,
   resolveExecution,
@@ -89,6 +94,8 @@ import {
   internalLeakInTool,
   NAME_PLACEHOLDER,
   needsDoctor,
+  needsParentSupport,
+  parentSupportLine,
   safeReplacement,
   stripInternalLeaks,
   stripInternalLeaksInTool,
@@ -118,11 +125,18 @@ import {
   syncOverdueFeeds,
   toSavedPlan,
 } from "./plans";
-import { babyNamingPrompt, SYSTEM_PROMPT } from "./prompt";
+import { babyNamingPrompt, SYSTEM_PROMPT, volumeUnitPrompt } from "./prompt";
 import { saveStatus } from "./state";
 import { dayState } from "./summaries";
 import "./subscribers";
-import type { PlanRow, PlanStatus, ReplanReason, SavedPlan } from "./types";
+import type {
+  DecisionRecord,
+  PlanRow,
+  PlanStatus,
+  ReplanReason,
+  SavedPlan,
+  UndoCheckpoint,
+} from "./types";
 
 /** The model may take this many steps in one turn (spec 5.3). */
 export const MAX_STEPS = 8;
@@ -136,10 +150,11 @@ const PARENT_FACING: ToolName[] = [
 ];
 
 export const SHIFTED_STATUS =
-  "The plan is not refreshed: the model could not be reached. Times are shifted from the last plan.";
-export const CHAT_FAILED_TEXT = "I could not reach the model just now. Try again in a moment.";
-const DROPPED_STATUS =
-  "The plan is not refreshed: the model's plan could not be used. Times are shifted from the last plan.";
+  "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
+export const CHAT_FAILED_TEXT =
+  "The AI planner is temporarily unavailable. Try again in a moment.";
+export const DROPPED_STATUS =
+  "Couldn't refresh the plan just now. Showing adjusted times from your last plan.";
 
 /**
  * What went wrong, for the parent, when the cause is theirs to fix: a key without credit, a
@@ -155,6 +170,7 @@ function problemToFix(
   model: string,
   billingMode: BillingMode,
   familyId: string,
+  optionalByok = false,
 ): string | undefined {
   if (!failure) return undefined;
   if (billingMode === "managed") {
@@ -172,11 +188,18 @@ function problemToFix(
     }
     return undefined;
   }
+  // A BYOK key or credit problem fails closed: never retried on Lull's managed key. On Standard /
+  // Pro with optional BYOK the parent can also switch back to Lull's included AI. Neutral copy
+  // only (App Store Guideline 3.1.1): no payment links or credit purchase prompts.
   switch (failure.kind) {
     case "no_credit":
-      return "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.";
+      return optionalByok
+        ? "Your OpenRouter key has no remaining credit. Check your key in Settings, or switch back to Lull's included AI."
+        : "Your OpenRouter key has no remaining credit. Check your key or enter a different one in Settings.";
     case "invalid_key":
-      return "OpenRouter no longer accepts your key. Enter a new key in Settings.";
+      return optionalByok
+        ? "OpenRouter no longer accepts your key. Enter a new key in Settings, or switch back to Lull's included AI."
+        : "OpenRouter no longer accepts your key. Enter a new key in Settings.";
     case "rejected":
       return `OpenRouter refused the request for the model ${model}. Pick another model in Settings.`;
     default:
@@ -191,25 +214,42 @@ export interface Prepared {
   entitlement: ResolvedEntitlement;
   /** The family's personal OpenRouter key (BYOK), or undefined when none is stored. */
   key: string | undefined;
+  /** Owner opt-in (Standard / Pro) to run AI on the family's own key (`family.prefer_byok`). */
+  preferByok: boolean;
   model: string;
   reasoning: ReasoningLevel;
   /** The tool manifest of the device the turn is for. */
   manifest: string[];
 }
 
-/** The manifest of a device, or of the family's most recently seen device. */
-async function manifestOf(
+/**
+ * The tool manifest a turn works with. A Watch registers none (its token may only change
+ * `appBuild`), so the first non-empty manifest wins, in this order: the requested device, its
+ * paired iPhone (`parentDeviceId`), the family's most recently seen device that has one. `[]`
+ * only when nobody in the family has listed a tool.
+ */
+export async function manifestOf(
   db: Db,
   familyId: string,
   deviceId: string | undefined,
 ): Promise<string[]> {
   const rows = await db
-    .select({ id: device.id, manifest: device.toolManifest })
+    .select({
+      id: device.id,
+      parentDeviceId: device.parentDeviceId,
+      manifest: device.toolManifest,
+    })
     .from(device)
     .innerJoin(member, eq(member.id, device.memberId))
     .where(eq(member.familyId, familyId))
     .orderBy(desc(device.lastSeenAt), desc(device.createdAt));
-  return (rows.find((row) => row.id === deviceId) ?? rows[0])?.manifest ?? [];
+  const requested = rows.find((row) => row.id === deviceId);
+  if (requested && requested.manifest.length > 0) return requested.manifest;
+  const parent = requested?.parentDeviceId
+    ? rows.find((row) => row.id === requested.parentDeviceId)
+    : undefined;
+  if (parent && parent.manifest.length > 0) return parent.manifest;
+  return rows.find((row) => row.manifest.length > 0)?.manifest ?? [];
 }
 
 /** What decides whether the planner can run at all. None of it depends on the log. */
@@ -217,6 +257,8 @@ export interface Readiness {
   babyId: string;
   entitlement: ResolvedEntitlement;
   hasKey: boolean;
+  /** Owner opt-in (Standard / Pro) to run AI on the family's own key. */
+  preferByok: boolean;
   hasBirthDate: boolean;
   manifest: string[];
 }
@@ -242,6 +284,7 @@ export async function readiness(
     babyId: babyRow.id,
     entitlement,
     hasKey: openFamilyKey(familyRow) !== undefined,
+    preferByok: familyRow.preferByok,
     hasBirthDate: Boolean(babyRow.birthDate),
     manifest,
   };
@@ -263,10 +306,24 @@ export async function prepare(
     context,
     entitlement,
     key: openFamilyKey(context.family),
+    preferByok: context.family.preferByok,
     model: context.family.model ?? (await defaultModel(db)),
     reasoning: context.family.reasoningLevel,
     manifest,
   };
+}
+
+/** Metadata captured before a single-event turn so `save(tx)` can persist `undo_checkpoint`. */
+export interface UndoCheckpointCandidate {
+  triggerEventId: string;
+  triggerMode: "created" | "updated";
+  preEventFingerprint?: string;
+  /** Pre-turn `event.plannedRow` for an `"updated"` sleep event. */
+  prePlannedRow?: PlanRow | null;
+  /** Open decision captured BEFORE `DECISION_CLEARING_TYPES` cleared it (undefined if not cleared). */
+  preDecisionCleared?: DecisionRecord | null;
+  /** `planner_state.lastCallAt` strictly before `claimCall` overwrote it. */
+  preLastCallAt: Date | null;
 }
 
 export interface TurnInput {
@@ -292,6 +349,10 @@ export interface TurnInput {
    * result is discarded (no plan, status, decision, question, or chat rows are saved).
    */
   cancelIfDeleted?: string[];
+  /** `planner_state.turn_generation` observed at `claimCall`; mismatch at commit rejects as stale. */
+  claimedGeneration?: number;
+  /** Pre-turn snapshot candidate when this is an eligible single-event turn. */
+  undoCandidate?: UndoCheckpointCandidate;
   /** Optional sink for streaming parent-facing chat events (`Accept: text/event-stream`). */
   onStreamEvent?: (event: ChatStreamEvent) => void;
   /** Optional wall-clock budget for this turn (defaults to `CHAT_TIMEOUT_MS`, 90 s). */
@@ -426,7 +487,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   const messages: ChatMessage[] = applyCacheBreakpoints(
     [
       { role: "system", content: SYSTEM_PROMPT },
-      { role: "system", content: babyNamingPrompt(context.baby) },
+      {
+        role: "system",
+        content: `${babyNamingPrompt(context.baby)}\n${volumeUnitPrompt(context.volumeUnit)}`,
+      },
       ...(context.state?.summary
         ? [
             {
@@ -474,9 +538,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   let lastCallId: string | null = null;
   let boundsReport: BoundsReport = { sleepProblems: [], feedProblems: [] };
   const startedAt = performance.now();
+  const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
   const gate = stream
-    ? createStreamTextGate({ babyName: context.baby.name, secretKey: key })
+    ? createStreamTextGate({ babyName: context.baby.name, ageDays: babyAgeDays, secretKey: key })
     : undefined;
   let emittedWork = false;
   const emitGate = (events: TextGateOutput[]) => {
@@ -728,12 +793,12 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             name,
           };
         }
-        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name);
+        const unsafe = unsafeAdviceIn(parsed.args, context.baby.name, babyAgeDays);
         if (unsafe) {
           return {
             refused:
               `The text gives advice Lull never gives (${unsafe}). Remove it. No dosing, no ` +
-              "medicines, no sleep positions, props or loose bedding.",
+              "medicines, no unsafe feeding, no sleep positions, props or loose bedding.",
             name,
           };
         }
@@ -882,15 +947,17 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   /* ---- What the turn amounts to ---------------------------------------------------------- */
 
   const isParentTurn = input.opening.from === "parent";
+  const parentSupport = isParentTurn && needsParentSupport(input.opening.text);
   const rawSaid = draft.reply ?? finalText;
   const extracted = rawSaid
     ? extractChatSuggestion(rawSaid, {
         babyName: babyWords(context.baby).name,
+        ageDays: babyAgeDays,
         secretKey: key,
       })
     : { text: "", suggestion: null };
   let said: string | undefined = extracted.text || undefined;
-  let chatSuggestion: string | null = isParentTurn ? extracted.suggestion : null;
+  let chatSuggestion: string | null = isParentTurn && !parentSupport ? extracted.suggestion : null;
   // Plain text ends the turn, so there is no repair turn for a <name> in it: the server
   // writes the name in.
   if (said?.includes(NAME_PLACEHOLDER)) {
@@ -904,11 +971,11 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     said = stripInternalLeaks(said) || undefined;
   }
   if (said) said = storable(said).slice(0, 4_000);
-  if (said && unsafeAdvice(said, context.baby.name)) {
+  if (said && unsafeAdvice(said, context.baby.name, babyAgeDays)) {
     said = safeReplacement(context.baby);
     chatSuggestion = null;
   }
-  if (isParentTurn && chatSuggestion === null) {
+  if (isParentTurn && !parentSupport && chatSuggestion === null) {
     const parentTurnIndex = stored.filter((row) => row.kind === "parent").length;
     chatSuggestion = defaultChatSuggestion(parentTurnIndex);
   }
@@ -953,7 +1020,10 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       if (synced.length > 0) {
         planRows = synced;
         planStatus = boundsReport.sleepProblems.length > 0 ? "flagged" : "fresh";
-        note = boundsReport.sleepProblems.length > 0 ? boundsReport.sleepProblems.join(" ") : null;
+        note =
+          boundsReport.sleepProblems.length > 0
+            ? stripInternalLeaks(boundsReport.sleepProblems.join(" ")) || null
+            : null;
       }
     }
   } else if (inForce && context.plan) {
@@ -1033,7 +1103,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   }
 
   const isPlanTurn = input.purpose === "plan";
-  const toFix = problemToFix(failure, model, billingMode, familyId);
+  const toFix = problemToFix(
+    failure,
+    model,
+    billingMode,
+    familyId,
+    isManagedTier(prepared.entitlement.tier) && prepared.preferByok,
+  );
   let statusLine: string | undefined = draft.statusLine;
   if (isPlanTurn && !statusLine && said) statusLine = said;
   if (planStatus === "shifted") {
@@ -1046,9 +1122,9 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   } else if (isPlanTurn && failure && !context.plan && input.fallback) {
     statusLine = toFix
       ? `${toFix} Until then there is no plan.`
-      : "The plan could not be made: the model could not be reached. Try again in a moment.";
+      : "Couldn't build the plan just now. Try again in a moment.";
   }
-  if (statusLine && unsafeAdvice(statusLine, context.baby.name)) statusLine = undefined;
+  if (statusLine && unsafeAdvice(statusLine, context.baby.name, babyAgeDays)) statusLine = undefined;
 
   const rowsToAdd: NewChatRow[] = [];
   if (input.opening.from === "parent") {
@@ -1058,12 +1134,23 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       content: { text: input.opening.text },
       memberId: input.memberId,
     });
+    if (parentSupport) {
+      rowsToAdd.push({
+        kind: "model_text",
+        visible: true,
+        content: {
+          text: parentSupportLine(),
+          safety: "doctor",
+          byServer: true,
+        },
+      });
+    }
     if (needsDoctor(input.opening.text)) {
       rowsToAdd.push({
         kind: "model_text",
         visible: true,
         content: {
-          text: doctorLine(input.opening.text, context.age?.ageDays ?? null, context.baby),
+          text: doctorLine(input.opening.text, babyAgeDays, context.baby),
           safety: "doctor",
           byServer: true,
         },
@@ -1143,16 +1230,29 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
         cancelled: true,
       };
     }
+    // Lock `planner_state` right after `baby` (canonical lock order: family -> baby -> planner_state)
+    // so Undo cancel/tip-snap and `save(tx)` serialize with zero gap window.
+    const [lockedState] = await tx
+      .select()
+      .from(plannerState)
+      .where(eq(plannerState.babyId, babyId))
+      .for("no key update");
+    const currentGeneration = lockedState?.turnGeneration ?? 0;
     let superseded = false;
     const latest =
-      planRows || (plannerAccountedForLog && context.plan)
+      planRows || ((plannerAccountedForLog || input.undoCandidate) && context.plan)
         ? await latestPlanRow(tx, babyId)
         : undefined;
     if (planRows) {
       superseded = (latest?.id ?? null) !== (context.plan?.id ?? null);
     }
-    if (checkDeleted && !superseded) {
-      if (input.signal?.aborted) {
+    if (!superseded) {
+      if (
+        input.undoCandidate != null &&
+        input.claimedGeneration !== undefined &&
+        currentGeneration !== input.claimedGeneration &&
+        lockedState?.activeTriggerEventId !== input.undoCandidate.triggerEventId
+      ) {
         return {
           planRow: undefined,
           set: undefined,
@@ -1161,34 +1261,60 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           cancelled: true,
         };
       }
-      const deleted = await tx
-        .select({ id: event.id })
-        .from(event)
-        .where(and(inArray(event.id, input.cancelIfDeleted!), isNotNull(event.deletedAt)))
-        .limit(1);
-      if (deleted.length > 0) {
-        return {
-          planRow: undefined,
-          set: undefined,
-          rows: [],
-          superseded: false,
-          cancelled: true,
-        };
+      if (checkDeleted) {
+        if (input.signal?.aborted) {
+          return {
+            planRow: undefined,
+            set: undefined,
+            rows: [],
+            superseded: false,
+            cancelled: true,
+          };
+        }
+        const deleted = await tx
+          .select({ id: event.id })
+          .from(event)
+          .where(and(inArray(event.id, input.cancelIfDeleted!), isNotNull(event.deletedAt)))
+          .limit(1);
+        if (deleted.length > 0) {
+          return {
+            planRow: undefined,
+            set: undefined,
+            rows: [],
+            superseded: false,
+            cancelled: true,
+          };
+        }
       }
     }
+    // Capture pre-mutation tip values while holding the `baby` + `planner_state` lock.
+    const [lastChat] = await tx
+      .select({ seq: chatMessage.seq })
+      .from(chatMessage)
+      .where(eq(chatMessage.babyId, babyId))
+      .orderBy(desc(chatMessage.seq))
+      .limit(1);
+    const preChatSeq = lastChat?.seq ?? 0;
+    const preStatusLine = lockedState?.statusLine ?? null;
+    const preDecision =
+      input.undoCandidate?.preDecisionCleared !== undefined
+        ? input.undoCandidate.preDecisionCleared
+        : ((lockedState?.decision ?? null) as DecisionRecord | null);
+
     // Snapshot bumps are server-side enrichments for sync, never app writes: keep
     // plan.logRev = planLogRev so a concurrent write committed during the model call is never
     // overclaimed via a post-model family.rev bump.
-    if (planRows && !superseded) {
-      await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce);
-    }
+    const modifiedSleepIds =
+      planRows && !superseded
+        ? await snapshotLinkedSleepRows(tx, familyId, babyId, planRows, inForce)
+        : new Set<string>();
     const planRow =
       planRows && !superseded
         ? await insertPlan(tx, {
             babyId,
             rows: planRows,
             status: planStatus as PlanStatus,
-            note,
+            note: note ? stripInternalLeaks(note) || null : null,
             trigger: input.reason.kind,
             model,
             reasoning,
@@ -1261,6 +1387,97 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
       });
     }
     const rows = await insertChatRows(tx, babyId, toAdd, now);
+    const postChatSeq = rows.length > 0 ? Math.max(...rows.map((r) => r.seq)) : preChatSeq;
+
+    const canCheckpoint =
+      input.purpose === "plan" &&
+      input.reason.kind === "event" &&
+      input.reason.eventIds.length === 1 &&
+      input.undoCandidate != null &&
+      input.claimedGeneration !== undefined &&
+      currentGeneration === input.claimedGeneration &&
+      context.plan != null &&
+      !superseded &&
+      (planRow != null || latest?.id === context.plan.id) &&
+      draft.factsSaved.length === 0 &&
+      draft.events.size === 0 &&
+      !set;
+
+    let nextCheckpoint: UndoCheckpoint | null = null;
+    if (canCheckpoint) {
+      const candidate = input.undoCandidate!;
+      const priorPlan = context.plan!;
+      const [latestEventRow] = await tx
+        .select({ rev: event.rev })
+        .from(event)
+        .where(eq(event.babyId, babyId))
+        .orderBy(desc(event.rev))
+        .limit(1);
+      const [triggerEventRow] = await tx
+        .select({ rev: event.rev })
+        .from(event)
+        .where(and(eq(event.id, candidate.triggerEventId), eq(event.babyId, babyId)))
+        .limit(1);
+      nextCheckpoint = {
+        turnId: randomUUID(),
+        triggerEventId: candidate.triggerEventId,
+        triggerMode: candidate.triggerMode,
+        ...(candidate.preEventFingerprint !== undefined
+          ? { preEventFingerprint: candidate.preEventFingerprint }
+          : {}),
+        ...(candidate.triggerMode === "updated" && modifiedSleepIds.has(candidate.triggerEventId)
+          ? { prePlannedRow: candidate.prePlannedRow ?? null }
+          : {}),
+        prePlan: {
+          id: priorPlan.id,
+          rows: priorPlan.rows as PlanRow[],
+          status: priorPlan.status,
+          note: priorPlan.note,
+          model: priorPlan.model,
+          reasoning: priorPlan.reasoning,
+          dayStart: priorPlan.dayStart ? priorPlan.dayStart.toISOString() : null,
+          night: priorPlan.night ?? null,
+          nightRuledOut: priorPlan.nightRuledOut ?? [],
+          logRev: priorPlan.logRev,
+        },
+        preStatusLine,
+        preDecision,
+        preLastCallAt: candidate.preLastCallAt ? candidate.preLastCallAt.toISOString() : null,
+        postPlanId: planRow?.id ?? null,
+        preChatSeq,
+        postChatSeq,
+        postEventRev: latestEventRow?.rev ?? 0,
+        postTriggerEventRev: triggerEventRow?.rev ?? 0,
+        committedAt: now.toISOString(),
+      };
+    }
+
+    const nextGeneration = currentGeneration + 1;
+    const clearActive =
+      input.claimedGeneration !== undefined
+        ? {
+            activeTriggerEventId: null,
+            activeTriggerMode: null,
+            activePreEventFingerprint: null,
+          }
+        : {};
+    await tx
+      .insert(plannerState)
+      .values({
+        babyId,
+        undoCheckpoint: nextCheckpoint,
+        turnGeneration: nextGeneration,
+        ...clearActive,
+      })
+      .onConflictDoUpdate({
+        target: plannerState.babyId,
+        set: {
+          undoCheckpoint: nextCheckpoint,
+          turnGeneration: nextGeneration,
+          ...clearActive,
+        },
+      });
+
     return { planRow, set, rows, superseded, cancelled: false };
   };
 

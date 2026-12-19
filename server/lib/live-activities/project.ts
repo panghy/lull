@@ -1,4 +1,4 @@
-import type { DreamFeedPreference, LiveActivityJobKind } from "../db/schema";
+import type { DreamFeedPreference, LiveActivityJobKind, VolumeUnit } from "../db/schema";
 import {
   coveredFeedRowIds,
   hasFeedFromWindowLead,
@@ -10,6 +10,7 @@ import {
   type PlanRowTimes,
 } from "../nudges/points";
 import { decideNight, storedNightState, type StoredNight } from "../planner/night";
+import { snapMlToHalfOz } from "../planner/volume";
 import type { Gradient, PlanRow } from "../planner/types";
 import type { EventRow } from "../serialize";
 
@@ -47,6 +48,8 @@ export interface LiveActivityProjectionInput {
   baby: LiveActivityBabyInfo;
   familyBabyCount: number;
   timeZone: string;
+  /** The family's volume unit (LUL-34); absent reads as ml. */
+  volumeUnit?: VolumeUnit;
   plan: LiveActivityPlanInput | null;
   events: EventRow[];
   now: Date;
@@ -70,6 +73,15 @@ function parseIso(value: string | undefined): Date | undefined {
 
 export function idealDownOf(row: PlanRow): Date | undefined {
   return parseIso(row.gradient?.idealDown) ?? parseIso(row.likely);
+}
+
+/** Start of the "look for cues" zone: `gradient.cueFrom ?? earliest`, clamped to `<= ideal`. */
+export function putDownCueFromOf(row: PlanRow): Date | undefined {
+  const ideal = idealDownOf(row);
+  if (!ideal) return undefined;
+  const cue = parseIso(row.gradient?.cueFrom) ?? parseIso(row.earliest);
+  if (!cue) return undefined;
+  return cue.getTime() > ideal.getTime() ? ideal : cue;
 }
 
 export function putDownOverdueAtOf(row: PlanRow): Date | undefined {
@@ -115,10 +127,15 @@ export function hasWakeGradient(gradient: Gradient | undefined): boolean {
   return idealWakeOf(gradient) !== undefined;
 }
 
-export function feedAmountMlOf(row: PlanRow): number | undefined {
+export function feedAmountMlOf(row: PlanRow, volumeUnit: VolumeUnit = "ml"): number | undefined {
   if (!row.volumeMl) return undefined;
   const mid = (row.volumeMl.min + row.volumeMl.max) / 2;
   if (!Number.isFinite(mid) || mid <= 0) return undefined;
+  // an ounce family: the nearest 0.5 oz in whole ml (118 ml reads "4 oz", never 120 ml = "4.1 oz")
+  if (volumeUnit === "oz") {
+    const snapped = snapMlToHalfOz(mid);
+    return snapped > 0 ? snapped : undefined; // a plan under ~7 ml would read "~0 oz"
+  }
   return Math.round(mid / 5) * 5;
 }
 
@@ -357,13 +374,13 @@ function pickBestFeed(candidates: FeedCandidate[]): FeedCandidate | undefined {
 }
 
 function buildFeedState(
-  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName">,
+  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "volumeUnit">,
   candidate: FeedCandidate,
   options: { isNight: boolean; asleepSinceAt?: number },
 ): LiveActivityContentState {
   const { row, likely, end, isDue, isOverdue } = candidate;
   const method = feedMethodOf(row);
-  const amountMl = feedAmountMlOf(row);
+  const amountMl = feedAmountMlOf(row, base.volumeUnit === "oz" ? "oz" : "ml");
   const likelySec = unixSec(likely);
   const state: LiveActivityContentState = {
     ...base,
@@ -386,7 +403,7 @@ function buildFeedState(
 }
 
 interface EvaluatedContext {
-  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName">;
+  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "volumeUnit">;
   nowMs: number;
   rows: PlanRow[];
   rowTimes: PlanRowTimes[];
@@ -409,6 +426,7 @@ function evaluateContext(input: LiveActivityProjectionInput): EvaluatedContext {
     babyName: babyLabelOf(input.baby.name),
     babyColorIndex: clampedColorIndex(input.baby.colorIndex),
     showBabyName: true,
+    ...(input.volumeUnit === "oz" ? { volumeUnit: "oz" as const } : {}),
   };
   const rows = input.plan?.rows ?? [];
   const rowTimes = toPlanRowTimes(rows);
@@ -860,6 +878,10 @@ export function projectLiveActivityState(
           state: {
             ...common,
             phase: "put_down_soon",
+            inCueZone: (() => {
+              const cueFrom = putDownCueFromOf(row);
+              return cueFrom !== undefined && nowMs >= cueFrom.getTime();
+            })(),
             windowStartAt: unixSec(new Date(ideal.getTime() - PUT_DOWN_LEAD_MS)),
             windowEndAt: unixSec(ideal),
             targetKind: "ideal_down",
@@ -951,6 +973,14 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     const end = putDownEndOf(row);
     if (!ideal || !end) continue;
     add("put_down_soon", row.id, new Date(ideal.getTime() - PUT_DOWN_LEAD_MS));
+    const cueFrom = putDownCueFromOf(row);
+    if (
+      cueFrom &&
+      cueFrom.getTime() > ideal.getTime() - PUT_DOWN_LEAD_MS &&
+      cueFrom.getTime() < ideal.getTime()
+    ) {
+      add("put_down_cue", row.id, cueFrom);
+    }
     add("put_down_ideal", row.id, ideal);
     const overdueAt = putDownOverdueAtOf(row);
     if (overdueAt) add("put_down_overdue", row.id, overdueAt);

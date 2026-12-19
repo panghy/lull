@@ -310,7 +310,7 @@ struct PlanDTO: Codable, Hashable {
 }
 
 /// `plan.night`: the sleep that opened the night, when it began, and when the night ended (absent while it is open).
-struct NightDTO: Codable, Hashable {
+nonisolated struct NightDTO: Codable, Hashable {
     var sleepEventId: String
     var startedAt: Date
     var endedAt: Date?
@@ -401,9 +401,23 @@ struct SyncPage: Decodable {
     var update: PlanUpdate?
     var serverTime: Date?
     var baby: BabyDTO?
+    /// LUL-34: the family block of the answer (only its volume unit is read). Absent on an older server.
+    var family: FamilyInfoDTO?
 
-    init(events: [EventDTO], cursor: String, hasMore: Bool, update: PlanUpdate? = nil, serverTime: Date? = nil, baby: BabyDTO? = nil) {
-        self.events = events; self.cursor = cursor; self.hasMore = hasMore; self.update = update; self.serverTime = serverTime; self.baby = baby
+    init(events: [EventDTO], cursor: String, hasMore: Bool, update: PlanUpdate? = nil, serverTime: Date? = nil, baby: BabyDTO? = nil, family: FamilyInfoDTO? = nil) {
+        self.events = events; self.cursor = cursor; self.hasMore = hasMore; self.update = update; self.serverTime = serverTime; self.baby = baby; self.family = family
+    }
+}
+
+/// LUL-34: the `family` block of `POST /api/auth/apple` and `GET /api/sync`. Only the volume unit is read; an unknown or missing
+/// value is nil (the family keeps what it had, `ml` at first).
+struct FamilyInfoDTO: Decodable, Equatable {
+    var volumeUnit: VolumeUnit?
+    init(volumeUnit: VolumeUnit? = nil) { self.volumeUnit = volumeUnit }
+    private enum CodingKeys: String, CodingKey { case volumeUnit }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        volumeUnit = VolumeUnit.parse(try? c.decodeIfPresent(String.self, forKey: .volumeUnit))
     }
 }
 
@@ -495,11 +509,14 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
     var safety: String?
     /// On a reply: the follow-up the server suggested with it (see `ChatTurn.suggestion`).
     var suggestion: String?
+    /// On a parent message: who sent it (lower-cased, as `EventDTO.memberId`); nil on an older server.
+    var memberId: String? = nil
 
     var isDoctorLine: Bool { safety == "doctor" }
 
     init(id: String = UUID().uuidString, kind: String, text: String, createdAt: Date = Date(),
-         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil) {
+         undo: UndoOp? = nil, question: QuestionDTO? = nil, undone: Bool = false, safety: String? = nil, memberId: String? = nil) {
+        self.memberId = memberId
         self.id = id; self.kind = kind; self.text = text; self.createdAt = createdAt
         self.undo = undo; self.question = question; self.undone = undone; self.safety = safety
     }
@@ -514,6 +531,7 @@ struct ChatMessageDTO: Codable, Identifiable, Hashable {
         undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
         safety = try c.decodeIfPresent(String.self, forKey: .safety)
         suggestion = try c.decodeIfPresent(String.self, forKey: .suggestion)
+        memberId = try c.decodeIfPresent(String.self, forKey: .memberId)?.lowercased()
     }
 }
 
@@ -603,10 +621,14 @@ struct SettingsDTO: Codable, Hashable {
     var shortlist: [ModelChoice]
     /// true: OpenRouter lists the model; false: it dropped it; absent: the server does not know yet.
     var modelListed: Bool?
+    /// LUL-7: Standard / Pro owner opted in to the family's own OpenRouter key. Absent on older servers.
+    var preferByok: Bool? = nil
+    /// LUL-34: the family's volume unit. Absent on an older server.
+    var volumeUnit: VolumeUnit? = nil
 
     init(keyMasked: String? = nil, hasOpenRouterKey: Bool? = nil, creditLeftUsd: Double? = nil, model: String? = nil,
          reasoning: String? = nil, todayCostUsd: Double? = nil, toolSupport: Bool? = nil,
-         shortlist: [ModelChoice] = [], modelListed: Bool? = nil) {
+         shortlist: [ModelChoice] = [], modelListed: Bool? = nil, preferByok: Bool? = nil, volumeUnit: VolumeUnit? = nil) {
         self.keyMasked = keyMasked
         self.hasOpenRouterKey = hasOpenRouterKey
         self.creditLeftUsd = creditLeftUsd
@@ -616,6 +638,8 @@ struct SettingsDTO: Codable, Hashable {
         self.toolSupport = toolSupport
         self.shortlist = shortlist
         self.modelListed = modelListed
+        self.preferByok = preferByok
+        self.volumeUnit = volumeUnit
     }
 
     init(from decoder: Decoder) throws {
@@ -629,6 +653,8 @@ struct SettingsDTO: Codable, Hashable {
         toolSupport = try c.decodeIfPresent(Bool.self, forKey: .toolSupport)
         shortlist = (try? c.decodeIfPresent([ModelChoice].self, forKey: .shortlist)) ?? []
         modelListed = try c.decodeIfPresent(Bool.self, forKey: .modelListed)
+        preferByok = try c.decodeIfPresent(Bool.self, forKey: .preferByok)
+        volumeUnit = VolumeUnit.parse(try? c.decodeIfPresent(String.self, forKey: .volumeUnit))
     }
 
     /// What to tell the parent about the model in use, or nothing. A dropped model is not described as one that cannot call tools.
@@ -735,12 +761,13 @@ struct SessionDTO: Decodable {
     var memberId: String?
     var created: Bool?
     var baby: BabyDTO?
+    var family: FamilyInfoDTO?
 
-    init(token: String, memberId: String?, created: Bool? = nil, baby: BabyDTO? = nil) {
-        self.token = token; self.memberId = memberId; self.created = created; self.baby = baby
+    init(token: String, memberId: String?, created: Bool? = nil, baby: BabyDTO? = nil, family: FamilyInfoDTO? = nil) {
+        self.token = token; self.memberId = memberId; self.created = created; self.baby = baby; self.family = family
     }
 
-    private enum CodingKeys: String, CodingKey { case token, member, created, baby }
+    private enum CodingKeys: String, CodingKey { case token, member, created, baby, family }
     private struct Member: Decodable { var id: String }
 
     init(from decoder: Decoder) throws {
@@ -749,6 +776,7 @@ struct SessionDTO: Decodable {
         memberId = try c.decodeIfPresent(Member.self, forKey: .member)?.id
         created = try c.decodeIfPresent(Bool.self, forKey: .created)
         baby = try c.decodeIfPresent(BabyDTO.self, forKey: .baby)
+        family = try? c.decodeIfPresent(FamilyInfoDTO.self, forKey: .family)
     }
 }
 

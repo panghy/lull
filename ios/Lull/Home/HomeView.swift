@@ -102,14 +102,14 @@ struct HomeView: View {
                 let stale = store.planStaleShown
                 switch mode {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
-                case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
+                case .wide: wideLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom)
                 case .rail:
                     // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
                     // room, else one column that scrolls: the ring, the status and buttons, then the feed
                     if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width, isLandscape: geo.size.width > geo.size.height) {
-                        wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
+                        wideLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom, side: LayoutMode.secondaryPaneWidth)
                     } else {
-                        railColumnLayout(h, now: now, stale: stale, size: geo.size)
+                        railColumnLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom)
                     }
                 }
             }
@@ -157,6 +157,12 @@ struct HomeView: View {
                 Task { await store.refresh(showPlanning: true) }
             }
         }
+        // a card or sheet opened from Home: not the calm moment the rating prompt waits for (LUL-8)
+        .onChange(of: homePresentationOpen) { _, open in if open { store.ratingPrompt?.cancel() } }
+    }
+
+    private var homePresentationOpen: Bool {
+        stirCard != nil || statusFull != nil || nightCard != nil || ringSheet != nil || timelineSheet != nil || showPlanPicker
     }
 
     /// `inPopover`: shown in a popover on the iPad (a ring card then has its own width and height).
@@ -168,7 +174,7 @@ struct HomeView: View {
                 // the iPad: each entry in full, with an Edit button
                 let es = store.events.filter { ids.contains($0.id) && !$0.deleted }
                 PadEntryGroupPopover(group: PadEntryGroup(entries: es, events: store.events, isNight: store.home.isNight, calendar: store.calendar, plan: store.plan,
-                                                          account: store.familyAccount()),
+                                                          account: store.familyAccount(), unit: store.volumeUnit),
                                      palette: store.home.isNight ? .night : .day,
                                      onBackAsleep: groupOffersBackAsleep(es) ? { closeRingSheet { nightCard = .backAsleep } } : nil,
                                      onEdit: { id in if let e = store.events.first(where: { $0.id == id }) { closeRingSheet { presentRing(.edit(e)) } } },
@@ -306,15 +312,17 @@ struct HomeView: View {
     /// The ring with its centre and its tap areas.
     @ViewBuilder private func ringBlock(_ h: HomeModel, now: Date, stale: Bool, metrics: RingMetrics) -> some View {
         let ring = DayRingModel.make(events: store.events, plan: store.plan, now: now, calendar: store.calendar, home: h,
-                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn)
+                                     feedPaused: store.feed?.isPaused ?? false, planIsStale: stale, loggedPredictions: store.loggedPredictions, feedKnowledge: store.feedKnowledge, dreamFeedOn: store.dreamFeedOn, unit: store.volumeUnit)
         let palette: RingPalette = h.isNight ? .night : .day
-        // the dome, and the context pill 8 pt under it
-        VStack(spacing: 8) {
+        // the dome, with the context pill inside it (part of the centre)
         ZStack {
+            // the sea under the dome, behind the ring: its far crests recede behind the dome's lower edge (its own canvas: the ring never
+            // redraws per frame)
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .water)
             DayRing(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), highlight: openGroupIDs)
                 .dynamicTypeSize(...Theme.ringTypeLimit)   // the ring is sized to the screen: its labels stop growing at xxxLarge
-            // the sea horizon under the dome: the wave, the dawn and moon, their shimmer (its own canvas: the ring never redraws per frame)
-            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive)
+            // the dawn and the moon over the ring, so the arc's badges and ghosts go behind them
+            HorizonWaveView(model: ring, palette: palette, boxWidth: CGFloat(metrics.side), paused: scenePhase != .active || !tabActive, layer: .celestials)
             let planning = PlanningIndicator.mode(planning: store.isPlanning, reduceMotion: reduceMotion,
                                                   visible: PlanningIndicator.isVisible(tabActive: tabActive, scene: scenePhase))
             HorizonQuoteView(boxWidth: CGFloat(metrics.side), isNight: ring.isNight, now: now, palette: palette, planningMode: planning, calendar: store.calendar)
@@ -324,7 +332,7 @@ struct HomeView: View {
                 .dynamicTypeSize(...Theme.ringTypeLimit)
                 .position(metrics.layout.centerBlockPosition)
             // on top: the feeds' (and later the sleeps') tap areas, only where they are
-            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
+            DayRingHitLayer(targets: ring.targets(layout: metrics.layout, calendar: store.calendar, unit: store.volumeUnit), layout: metrics.layout) { ringAnchor = RingPopover.anchor(center: $0.center); openRing($0.action) }
         }
         .frame(width: metrics.layout.boxSize.width, height: metrics.layout.boxSize.height)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { ringBoxFrame = $0 }
@@ -350,8 +358,6 @@ struct HomeView: View {
                 // a popover has no onDismiss: what was to follow it (another sheet, Chat) runs once its content is gone
                 .onDisappear { let next = afterRingSheet; afterRingSheet = nil; next?() }
         }
-        DayRingChip(home: h, ring: ring, palette: palette, now: now, stale: stale, metrics: metrics, calendar: store.calendar, plan: store.plan)
-        }
         .accessibilityElement(children: .contain).accessibilityIdentifier("dayRing").accessibilityValue(h.isNight ? "night" : "day")
     }
 
@@ -368,7 +374,7 @@ struct HomeView: View {
 
     /// The zone bar, only within the hour of its event (as the ring's centre counts down); hidden, the ring gets its room (HomeFit).
     private func visibleZoneBar(_ h: HomeModel, now: Date, stale: Bool) -> ZoneBarModel? {
-        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale) : nil
+        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale, plan: store.plan) : nil
     }
 
     @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
@@ -390,7 +396,7 @@ struct HomeView: View {
         // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
         // fit, to 230 pt at least, and only then does the zone bar scroll under it and the page scroll (HomeFit)
         // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
-        let window = h.zoneBar(now: now, approximate: stale)
+        let window = h.zoneBar(now: now, approximate: stale, plan: store.plan)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
         let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height - headerTop,   // the margin above the chip
                               zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)
@@ -527,17 +533,23 @@ struct HomeView: View {
     }
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 760); on the right, in a
-    /// column, the status, the buttons and the cards.
-    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
+    /// column, the status, the buttons and the cards. `size` is the safe area's (the ring is sized to it); `safeBottom` the inset under it:
+    /// LUL-44: the cards' scroll runs down to the screen's bottom edge, its resting room under the last row inside it (`HomeScrollBleed`).
+    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
-        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: size.height - 210))   // room for the context pill and the zone bar
+        let zoneBar = visibleZoneBar(h, now: now, stale: stale)
+        // the context pill is inside the dome (TF31): only the chip's row, the margins and the zone bar (when it shows) are kept
+        let available = WideRingFit.availableHeight(sizeHeight: size.height, hasZoneBar: zoneBar != nil)
+        let metrics = RingMetrics(side: RingMetrics.side(mode: .wide, columnWidth: leftWidth, availableHeight: available))
+        let topGap = WideRingFit.topGap(slack: available - metrics.boxHeight)
         return HStack(alignment: .top, spacing: 28) {
             VStack(spacing: 14) {
                 // the baby's name chip, top left of the Home column, as on the iPhone
                 topBar.zIndex(1)
-                Spacer(minLength: 0)
+                // the ring rides high, toward the chip: a capped gap above it, the rest below
+                Spacer(minLength: 0).frame(maxHeight: topGap)
                 ringBlock(h, now: now, stale: stale, metrics: metrics)
-                if let bar = visibleZoneBar(h, now: now, stale: stale) {
+                if let bar = zoneBar {
                     ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                 }
                 Spacer(minLength: 0)
@@ -551,48 +563,72 @@ struct HomeView: View {
                         scrollingCards(h, now: now, stale: stale)
                         TodayTimelineView(store: store, open: openTimeline)
                     }
+                    .padding(.bottom, HomeScrollBleed.wideBottomPadding(safeBottom: safeBottom))
                 }
                 .scrollIndicators(.hidden)
                 .refreshable { await store.pullToRefresh() }
                 .accessibilityIdentifier("homeScroll")
+                // LUL-44: no floating crop line above the bottom edge: the cards scroll under the home indicator to the screen's edge
+                .ignoresSafeArea(.container, edges: .bottom)
             }
             .frame(width: side)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
         }
         .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
     }
 
-    /// Beside the rail in a narrow content area (the unfolded Duo in portrait): one column, no pages. The ring, the zone bar, the status and
+    /// Beside the rail in a narrow content area (the unfolded Duo in portrait, or in landscape with a safe area at its sides): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
-    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
+    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double) -> some View {
         let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
         let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
+        // the unfolded Duo (and shorter rail windows) centre the hero in the first screenful; a tall iPad in portrait anchors it under the
+        // top bar so Coming Up and the start of the day's feed show above the fold
+        let centres = RailColumnFit.centresHero(visible: railVisible)
+        let tall = railVisible > 0 && !centres
+        // LUL-2: the ring rides high, toward the chip. A short column (the Duo in landscape) has no spacer above it, only a 6 pt gap; a
+        // taller one (the Duo in portrait) a bounded gap. The rest of the room goes under the ring, above the status card.
+        let compactHeight = RailColumnFit.isCompactHeight(visible: railVisible)
+        let status = railStatusHeight > 0 ? railStatusHeight : RailColumnFit.statusEstimate
+        let leftover = RailColumnFit.heroMinHeight(visible: railVisible) - status - metrics.boxHeight - 3 * RailColumnFit.spacing
+        let topGap = RailColumnFit.topGap(visible: railVisible, leftover: leftover)
         return VStack(spacing: 0) {
             topBar.padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop).zIndex(1)
             ScrollView {
                 VStack(spacing: RailColumnFit.spacing) {
-                    // the first screenful: the ring centred between the chip and the status card, which ends it
+                    // the first screenful: the ring high under the chip and the status card, which ends it (tall: the ring near the top)
                     VStack(spacing: RailColumnFit.spacing) {
-                        Spacer(minLength: 0)
+                        if centres && !compactHeight { Color.clear.frame(height: topGap) }
                         ringBlock(h, now: now, stale: stale, metrics: metrics)
+                            .padding(.top, centres && compactHeight ? topGap : 0)
                         if let bar = visibleZoneBar(h, now: now, stale: stale) {
                             ZoneBarView(bar: bar, now: now, calendar: store.calendar, night: h.isNight).frame(width: metrics.side)
                         }
-                        Spacer(minLength: 0)
+                        if centres { Spacer(minLength: 0) }
                         VStack(spacing: RailColumnFit.spacing) { statusBlock(h, now: now, stale: stale, narrow: false, withZoneBar: false) }
                             .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railStatusHeight) >= 1 { railStatusHeight = $0 } }
                     }
-                    .frame(minHeight: railVisible > 0 ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
-                    scrollingCards(h, now: now, stale: stale)
-                    TodayTimelineView(store: store, open: openTimeline)
+                    .frame(minHeight: centres ? RailColumnFit.heroMinHeight(visible: railVisible) : nil)
+                    VStack(spacing: RailColumnFit.spacing) {
+                        scrollingCards(h, now: now, stale: stale)
+                        TodayTimelineView(store: store, open: openTimeline)
+                    }
+                    .padding(.top, tall ? RailColumnFit.tallTimelineGap - RailColumnFit.spacing : 0)
                 }
-                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, RailColumnFit.topPadding).padding(.bottom, 24)   // the chip's margin
+                .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, tall ? RailColumnFit.tallTopPadding : RailColumnFit.topPadding)
+                // the chip's margin, and the home indicator's room (LUL-44: the scroll runs to the screen's bottom edge)
+                .padding(.bottom, HomeScrollBleed.railBottomPadding(safeBottom: safeBottom))
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
-            // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body
-            .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railVisible) >= 1 { railVisible = $0 } }
+            // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body. The safe
+            // part only: the bleed under the home indicator does not grow the hero (RailColumnFit). Inside `.ignoresSafeArea` the scroll's
+            // own bottom inset reads 0, so the bleed is the page's safe bottom, measured outside it
+            .onGeometryChange(for: Double.self) { HomeScrollBleed.safeVisible(height: $0.size.height, bottomBleed: safeBottom) } action: {
+                if abs($0 - railVisible) >= 1 { railVisible = $0 }
+            }
             .accessibilityIdentifier("homeScroll")
+            .ignoresSafeArea(.container, edges: .bottom)
         }
     }
 
@@ -608,6 +644,7 @@ struct HomeView: View {
             }
         }
         .frame(minHeight: 40)
+        .clearsStatusCluster(side: EdgeMargins.side(mode))
         // retire the timer when the last message runs out
         .task(id: capsuleDeadline) {
             capsuleRetired = false
@@ -1133,3 +1170,15 @@ final class PagerSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
+/// LUL-44: Home's scrolls beside the ring (the wide layout's right-hand column) and beside the rail (one column) run down to the screen's
+/// bottom edge, under the home indicator, so a scrolled card is never cut at a line floating above it. The room under the last row is
+/// inside the scroll. The ring's column keeps the safe height (`WideRingFit`, `RailColumnFit`). Never the iPhone's layout, whose bar sits
+/// in the bottom safe area.
+enum HomeScrollBleed {
+    /// The least room under the last row, and the gap kept above the home indicator (the wide column; the one column beside the rail).
+    static let minBottom = 24.0, wideGap = 14.0, railGap = 12.0
+    static func wideBottomPadding(safeBottom: Double) -> Double { max(minBottom, max(0, safeBottom) + wideGap) }
+    static func railBottomPadding(safeBottom: Double) -> Double { max(minBottom, max(0, safeBottom) + railGap) }
+    /// A bleeding scroll's visible height above the bottom safe area (what it measured before it bled), rounded to the point.
+    static func safeVisible(height: Double, bottomBleed: Double) -> Double { max(0, height - max(0, bottomBleed)).rounded() }
+}

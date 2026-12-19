@@ -5,6 +5,7 @@ import type { EventRow } from "../serialize";
 
 import {
   computeLiveActivityJobs,
+  feedAmountMlOf,
   feedEndOf,
   projectLiveActivityState,
   putDownEndOf,
@@ -84,6 +85,7 @@ function project(
 function napRow(
   id: string,
   times: {
+    cueFrom?: string;
     earliest?: string;
     likely: string;
     latest?: string;
@@ -104,6 +106,7 @@ function napRow(
     latest: iso(times.latest ?? times.mustDownBy ?? times.likely, day),
     ...(times.sleepEventId ? { sleepEventId: times.sleepEventId } : {}),
     gradient: {
+      ...(times.cueFrom ? { cueFrom: iso(times.cueFrom, day) } : {}),
       ...(times.idealDown ? { idealDown: iso(times.idealDown, day) } : {}),
       ...(times.mustDownBy ? { mustDownBy: iso(times.mustDownBy, day) } : {}),
       ...(times.canWakeFrom ? { canWakeFrom: iso(times.canWakeFrom, day) } : {}),
@@ -116,6 +119,7 @@ function napRow(
 
 function bedtimeRow(
   times: {
+    cueFrom?: string;
     likely: string;
     idealDown?: string;
     mustDownBy?: string;
@@ -135,6 +139,7 @@ function bedtimeRow(
     latest: iso(times.mustDownBy ?? times.likely, eveningDay),
     ...(times.sleepEventId ? { sleepEventId: times.sleepEventId } : {}),
     gradient: {
+      ...(times.cueFrom ? { cueFrom: iso(times.cueFrom, eveningDay) } : {}),
       ...(times.idealDown ? { idealDown: iso(times.idealDown, eveningDay) } : {}),
       ...(times.mustDownBy ? { mustDownBy: iso(times.mustDownBy, eveningDay) } : {}),
       ...(times.canWakeFrom ? { canWakeFrom: iso(times.canWakeFrom, morningDay) } : {}),
@@ -762,5 +767,122 @@ describe("projectLiveActivityState", () => {
       targetKind: "wake_in",
       targetTimeAt: unixSec(dt("07:00", "2026-12-09")),
     });
+  });
+});
+
+describe("LUL-20 cue-zone copy (inCueZone + put_down_cue job)", () => {
+  const nap = napRow("nap-2", {
+    cueFrom: "13:30",
+    likely: "14:00",
+    idealDown: "14:00",
+    mustDownBy: "14:15",
+    shouldWakeBy: "15:15",
+  });
+  const plan = { rows: [nap], logRev: 1 };
+
+  it("pre-cue: put_down_soon with inCueZone false", () => {
+    expect(project({ now: dt("13:10"), plan })).toMatchObject({ phase: "put_down_soon", inCueZone: false });
+  });
+
+  it("inside cue zone: put_down_soon with inCueZone true (cueFrom inclusive)", () => {
+    expect(project({ now: dt("13:30"), plan })).toMatchObject({ phase: "put_down_soon", inCueZone: true });
+    expect(project({ now: dt("13:59"), plan })).toMatchObject({ phase: "put_down_soon", inCueZone: true });
+  });
+
+  it("falls back to earliest when gradient has no cueFrom", () => {
+    const row = napRow("nap-2", { earliest: "13:45", likely: "14:00", idealDown: "14:00", mustDownBy: "14:15" });
+    const p = { rows: [row], logRev: 1 };
+    expect(project({ now: dt("13:20"), plan: p })).toMatchObject({ inCueZone: false });
+    expect(project({ now: dt("13:50"), plan: p })).toMatchObject({ inCueZone: true });
+  });
+
+  it("clamps cueFrom after ideal to ideal (never in cue zone before ideal wrongly)", () => {
+    const row = napRow("nap-2", { cueFrom: "14:30", likely: "14:00", idealDown: "14:00", mustDownBy: "14:15" });
+    expect(project({ now: dt("13:50"), plan: { rows: [row], logRev: 1 } })).toMatchObject({ inCueZone: false });
+  });
+
+  it("schedules put_down_cue at cueFrom when ideal-60m < cueFrom < ideal", () => {
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan,
+      events: [],
+      now: dt("12:02"),
+    });
+    const kinds = jobs.map((j) => `${j.kind}@${j.fireAt.toISOString()}`);
+    expect(kinds).toContain(`put_down_soon@${iso("13:00")}`);
+    expect(kinds).toContain(`put_down_cue@${iso("13:30")}`);
+  });
+
+  it("does not schedule put_down_cue when cueFrom is at/before the lead start or at/after ideal", () => {
+    for (const cueFrom of ["12:30", "13:00", "14:00", "14:20"]) {
+      const row = napRow("nap-2", { cueFrom, likely: "14:00", idealDown: "14:00", mustDownBy: "14:15" });
+      const jobs = computeLiveActivityJobs({
+        baby: defaultBaby,
+        familyBabyCount: 1,
+        timeZone: TZ,
+        plan: { rows: [row], logRev: 1 },
+        events: [],
+        now: dt("12:02"),
+      });
+      expect(jobs.some((j) => j.kind === "put_down_cue")).toBe(false);
+    }
+  });
+
+  it("bedtime mirrors: inCueZone false then true, isBedtime set", () => {
+    const bed = bedtimeRow({ cueFrom: "19:15", likely: "20:00", idealDown: "20:00", mustDownBy: "20:20" });
+    const p = { rows: [bed], logRev: 1 };
+    expect(project({ now: dt("19:05"), plan: p })).toMatchObject({
+      phase: "put_down_soon",
+      isBedtime: true,
+      inCueZone: false,
+    });
+    expect(project({ now: dt("19:20"), plan: p })).toMatchObject({
+      phase: "put_down_soon",
+      isBedtime: true,
+      inCueZone: true,
+    });
+  });
+});
+
+describe("LUL-34 volume unit on the Live Activity state", () => {
+  const plan = {
+    rows: [
+      feedRow("feed-oz", "feed", "14:40", {
+        earliestHHMM: "14:25",
+        latestHHMM: "14:55",
+        method: "bottle",
+        volumeMl: { min: 110, max: 126 },
+      }),
+    ],
+    logRev: 1,
+  };
+  const now = dt("14:20");
+
+  it("snaps an ounce family's amount to a half ounce (118 ml reads 4 oz) and says so", () => {
+    const state = project({ now, plan, volumeUnit: "oz" });
+    expect(state).toMatchObject({ phase: "feed_upcoming", feedAmountMl: 118, volumeUnit: "oz" });
+  });
+
+  it("keeps the 5 ml rounding and no unit key for a millilitre family", () => {
+    const state = project({ now, plan, volumeUnit: "ml" });
+    expect(state).toMatchObject({ feedAmountMl: 120 });
+    expect(state).not.toHaveProperty("volumeUnit");
+    expect(project({ now, plan })).not.toHaveProperty("volumeUnit");
+  });
+
+  it("feedAmountMlOf: ml mode is unchanged, oz mode is the nearest 0.5 oz in integer ml", () => {
+    const row = plan.rows[0] as PlanRow;
+    expect(feedAmountMlOf(row)).toBe(120);
+    expect(feedAmountMlOf(row, "ml")).toBe(120);
+    expect(feedAmountMlOf(row, "oz")).toBe(118);
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 125, max: 145 } }, "oz")).toBe(133);
+  });
+
+  it("feedAmountMlOf: a tiny oz plan that snaps to 0 has no amount (never '~0 oz')", () => {
+    const row = plan.rows[0] as PlanRow;
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "oz")).toBeUndefined();
+    expect(feedAmountMlOf({ ...row, volumeMl: { min: 4, max: 6 } }, "ml")).toBe(5);
   });
 });

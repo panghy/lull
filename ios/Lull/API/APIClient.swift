@@ -144,6 +144,13 @@ protocol APIClient: AnyObject {
     func patchBaby(_ patch: BabyPatch) async throws -> BabyDTO
     func signOut() async throws
     func deleteAccount() async throws
+    /// `POST /api/device/watch` (iPhone only; 429 `rate_limited` after 10 an hour): the device token of this iPhone's paired Apple Watch.
+    /// `watchKey` is the Watch's own random UUID (sent by the Watch, never a directory id): minting again replaces only that Watch's token
+    /// (a nil key replaces only key-less legacy tokens). At most 5 Watches stay paired; signing this iPhone out ends all their sessions.
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String
+    /// `DELETE /api/device/watch[?watchKey=<uuid>]`: ends one Watch's session (a malformed key is a 400 and revokes nothing), or with a nil
+    /// key ALL of this iPhone's Watches, without signing the iPhone out.
+    func revokeWatchToken(watchKey: String?) async throws
     // Family: members, invites and roles (ios/API.md).
     /// `GET /api/account`.
     func account() async throws -> AccountDTO
@@ -186,6 +193,12 @@ protocol APIClient: AnyObject {
     func models(query: String?) async throws -> [ModelInfo]
     func updateSettings(model: String?, reasoning: String?) async throws -> SettingsDTO
     func setKey(_ key: String) async throws -> SettingsDTO
+    /// LUL-7: the Standard / Pro owner's opt-in to their own OpenRouter key (`PATCH /settings { preferByok }`).
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO
+    /// LUL-34: the owner's volume unit (`PATCH /settings { volumeUnit }`); a caregiver gets `403 owner_required`.
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO
+    /// Deletes the stored key and turns optional BYOK off in one step (`DELETE /settings/key`): back to Lull's included AI.
+    func deleteKey() async throws -> SettingsDTO
     func debugCalls() async throws -> [DebugCall]
     /// `POST /api/onboarding/questions`: one set of 3 to 6 questions the model writes for this baby.
     func onboardingQuestions() async throws -> QuestionDTO
@@ -290,7 +303,7 @@ final class HTTPAPIClient: APIClient {
 
     func signIn(identityToken: String, nonce: String?, authorizationCode: String?, timeZone: String?) async throws -> SessionDTO {
         try await send("POST", "auth/apple", SignInBody(identityToken: identityToken, nonce: nonce, authorizationCode: authorizationCode, timeZone: timeZone,
-                                                           device: SignInDevice(appBuild: appBuild)))
+                                                           volumeUnit: VolumeUnit.localeDefault.rawValue, device: SignInDevice(appBuild: appBuild)))
     }
     func sync(since: String?, limit: Int) async throws -> SyncPage {
         var q: [URLQueryItem] = []
@@ -337,6 +350,16 @@ final class HTTPAPIClient: APIClient {
     }
     func signOut() async throws { _ = try await request("POST", "auth/signout") }
     func deleteAccount() async throws { _ = try await request("DELETE", "account") }
+    func mintWatchToken(appBuild: String?, watchKey: String?) async throws -> String {
+        struct Body: Encodable { var appBuild: String?; var watchKey: String? }
+        struct Grant: Decodable { var token: String }
+        let g: Grant = try await BabyScope.$current.withValue(nil) { try await send("POST", "device/watch", Body(appBuild: appBuild, watchKey: watchKey)) }
+        return g.token
+    }
+    func revokeWatchToken(watchKey: String?) async throws {
+        let query = watchKey.map { [URLQueryItem(name: "watchKey", value: $0)] } ?? []
+        _ = try await BabyScope.$current.withValue(nil) { try await request("DELETE", "device/watch", query: query) }
+    }
 
     // Family routes: no `X-Lull-Baby`.
     func account() async throws -> AccountDTO { try await BabyScope.$current.withValue(nil) { try await get("account") } }
@@ -454,6 +477,9 @@ final class HTTPAPIClient: APIClient {
         return try await send("PATCH", "settings", body)
     }
     func setKey(_ key: String) async throws -> SettingsDTO { try await send("PUT", "settings/key", ["key": key]) }
+    func setPreferByok(_ on: Bool) async throws -> SettingsDTO { try await send("PATCH", "settings", ["preferByok": on]) }
+    func setVolumeUnit(_ unit: VolumeUnit) async throws -> SettingsDTO { try await send("PATCH", "settings", ["volumeUnit": unit.rawValue]) }
+    func deleteKey() async throws -> SettingsDTO { try await send("DELETE", "settings/key") }
     func debugCalls() async throws -> [DebugCall] { try await get("debug/calls") }
     func onboardingQuestions() async throws -> QuestionDTO {
         struct Answer: Decodable { var question: QuestionDTO }
@@ -512,6 +538,8 @@ struct SignInBody: Encodable, Equatable {
     var nonce: String?
     var authorizationCode: String?
     var timeZone: String?
+    /// LUL-34: the unit a brand-new family starts with (US locale: "oz"). The server ignores it for an existing family.
+    var volumeUnit: String? = nil
     var device: SignInDevice?
 }
 
