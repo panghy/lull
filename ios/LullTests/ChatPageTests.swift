@@ -50,6 +50,23 @@ import SwiftData
         XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Asleep 52 min", "as asleep")
     }
 
+    // MARK: Header pill placement (LUL-48)
+
+    func testThePillPairsWithTheChipOnTheRailLayouts() {
+        XCTAssertTrue(ChatHeader.pairsStatePillLeading(mode: .rail), "unfolded Duo, iPad portrait: beside the chip, top right clear")
+        XCTAssertTrue(ChatHeader.pairsStatePillLeading(mode: .wide), "iPad landscape: beside the chip")
+        XCTAssertFalse(ChatHeader.pairsStatePillLeading(mode: .compact), "the phone keeps the pill trailing")
+    }
+
+    func testThePillTextIsTheSameWhereverItSits() {
+        let asleep = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-46 * 60))
+        let h = HomeModel.make(events: [asleep], plan: nil, now: clockNow, calendar: cal)
+        for mode in [LayoutMode.compact, .rail, .wide] {
+            _ = ChatHeader.pairsStatePillLeading(mode: mode)
+            XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Asleep 46 min", "\(mode)")
+        }
+    }
+
     // MARK: Colours follow the state tint
 
     func testTheAskPagesColoursFollowTheStateTint() {

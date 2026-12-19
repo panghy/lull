@@ -189,17 +189,28 @@ struct ChatView: View {
         }
         // whose chat this is: the same chip and switcher as Home, and the baby's state
         // the pill beside the chip; when it does not fit (the large text sizes), under it, whole: never "Awake 45…"
+        // on the rail layouts (iPad, unfolded Duo) the pill pairs with the chip on the leading side, leaving the top-right status cluster
+        // clear (LUL-48); on the phone it keeps the trailing edge
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                chatChip
-                Spacer(minLength: 8)
-                statePill
+            if ChatHeader.pairsStatePillLeading(mode: mode) {
+                HStack(spacing: 8) {
+                    chatChip
+                    statePill
+                    Spacer(minLength: 0)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    chatChip
+                    Spacer(minLength: 8)
+                    statePill
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 chatChip
                 statePill
             }
         }
+        .clearsStatusCluster(side: inTab ? EdgeMargins.side(mode) : 20)
         BabyToastSlot(toast: $babyToast, store: store)
         }
         // the same margins as Home's chip: 12 pt below the status bar, the layout's side margin (EdgeMargins); a sheet keeps its own
