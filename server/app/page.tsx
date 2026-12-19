@@ -1220,6 +1220,7 @@ export default function HomePage() {
             <a href="/privacy">Privacy</a>
             <a href="/terms">Terms</a>
             <a href="/support">Support</a>
+            <a href="/blog">Blog</a>
             <a href="https://github.com/panghy/lull" rel="noopener noreferrer">
               Source code
             </a>

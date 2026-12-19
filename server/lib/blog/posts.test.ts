@@ -1,0 +1,95 @@
+import { createHash } from "node:crypto";
+
+import { describe, expect, it } from "vitest";
+
+import { POST_SOURCES } from "@/content/blog";
+
+import type { Block, Inline } from "./markdown";
+import { formatPostDate, getAllPosts, getPost, parsePost } from "./posts";
+
+const SLUG = "best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice";
+
+function links(blocks: Block[]): string[] {
+  const out: string[] = [];
+  const walk = (nodes: Inline[]) => {
+    for (const node of nodes) {
+      if (node.type === "link") out.push(node.href);
+      if (node.type !== "text") walk(node.children);
+    }
+  };
+  for (const block of blocks) {
+    if (block.type === "heading" || block.type === "paragraph") walk(block.children);
+    if (block.type === "list") block.items.forEach(walk);
+    if (block.type === "table") [block.header, ...block.rows].forEach((row) => row.forEach(walk));
+  }
+  return out;
+}
+
+describe("parsePost", () => {
+  const valid = '---\ntitle: "T"\ndescription: "D"\nslug: "my-post"\ndate: 2026-12-19\n---\n\nBody\n';
+
+  it("parses a valid post", () => {
+    expect(parsePost("my-post", valid)).toMatchObject({
+      slug: "my-post",
+      title: "T",
+      description: "D",
+      date: "2026-12-19",
+    });
+  });
+
+  it("rejects a front matter slug that does not match its registry key", () => {
+    expect(() => parsePost("other", valid)).toThrow(/does not match/);
+  });
+
+  it("rejects missing fields and bad dates", () => {
+    expect(() => parsePost("p", "---\ndescription: D\ndate: 2026-12-19\n---\n")).toThrow(/title/);
+    expect(() => parsePost("p", "---\ntitle: T\ndate: 2026-12-19\n---\n")).toThrow(/description/);
+    expect(() => parsePost("p", "---\ntitle: T\ndescription: D\ndate: Dec 19\n---\n")).toThrow(/date/);
+    expect(() => parsePost("Bad Slug", "---\ntitle: T\ndescription: D\ndate: 2026-12-19\n---\n")).toThrow(/slug/);
+  });
+});
+
+describe("getAllPosts", () => {
+  it("orders posts newest first and finds one by slug", () => {
+    const sources = {
+      older: "---\ntitle: O\ndescription: D\ndate: 2026-01-01\n---\n",
+      newer: "---\ntitle: N\ndescription: D\ndate: 2026-12-01\n---\n",
+    };
+
+    expect(getAllPosts(sources).map((post) => post.slug)).toEqual(["newer", "older"]);
+    expect(getPost("older", sources)?.title).toBe("O");
+    expect(getPost("missing", sources)).toBeUndefined();
+  });
+});
+
+describe("published posts in content/blog", () => {
+  it("keeps the agency article text exactly as supplied (2026-12-19 download + final newline)", () => {
+    const digest = createHash("sha256").update(POST_SOURCES[SLUG] ?? "").digest("hex");
+    expect(digest).toBe("78a6d66c7d4c657093c4b9dd0e74803fe40024b7655557ebeed07b5aae2facec");
+  });
+
+  it("includes the free baby sleep trackers article with its title and safe links", () => {
+    const post = getPost(SLUG);
+    expect(post).toBeDefined();
+    expect(post!.title).toBe("Best Free Baby Sleep Trackers for iPhone: Which Include Nap Advice?");
+    expect(post!.date).toBe("2026-12-19");
+
+    const types = post!.blocks.map((block) => block.type);
+    expect(types).toContain("table");
+    expect(post!.blocks.filter((block) => block.type === "heading").length).toBeGreaterThan(5);
+
+    const hrefs = links(post!.blocks);
+    expect(hrefs.length).toBeGreaterThan(10);
+    for (const href of hrefs) expect(href).toMatch(/^https:\/\//);
+  });
+
+  it("every post parses", () => {
+    for (const post of getAllPosts()) expect(post.blocks.length).toBeGreaterThan(0);
+  });
+});
+
+describe("formatPostDate", () => {
+  it("formats in UTC", () => {
+    expect(formatPostDate("2026-12-19")).toBe("December 19, 2026");
+  });
+});
