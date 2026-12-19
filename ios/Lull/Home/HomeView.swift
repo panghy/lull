@@ -102,14 +102,14 @@ struct HomeView: View {
                 let stale = store.planStaleShown
                 switch mode {
                 case .compact: phoneLayout(h, now: now, stale: stale, width: geo.size.width, height: geo.size.height)
-                case .wide: wideLayout(h, now: now, stale: stale, size: geo.size)
+                case .wide: wideLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom)
                 case .rail:
                     // beside the rail: two panes (the ring, and a 340 pt pane with the status, buttons and feed) when the content area has
                     // room, else one column that scrolls: the ring, the status and buttons, then the feed
                     if LayoutMode.homeHasSecondPane(.rail, contentWidth: contentWidth > 0 ? contentWidth : geo.size.width, isLandscape: geo.size.width > geo.size.height) {
-                        wideLayout(h, now: now, stale: stale, size: geo.size, side: LayoutMode.secondaryPaneWidth)
+                        wideLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom, side: LayoutMode.secondaryPaneWidth)
                     } else {
-                        railColumnLayout(h, now: now, stale: stale, size: geo.size)
+                        railColumnLayout(h, now: now, stale: stale, size: geo.size, safeBottom: geo.safeAreaInsets.bottom)
                     }
                 }
             }
@@ -533,8 +533,9 @@ struct HomeView: View {
     }
 
     /// The wide landscape layout: the ring and the zone bar on the left, as large as the height allows (at most 760); on the right, in a
-    /// column, the status, the buttons and the cards.
-    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, side: Double = LayoutMode.sideColumnWidth) -> some View {
+    /// column, the status, the buttons and the cards. `size` is the safe area's (the ring is sized to it); `safeBottom` the inset under it:
+    /// LUL-44: the cards' scroll runs down to the screen's bottom edge, its resting room under the last row inside it (`HomeScrollBleed`).
+    private func wideLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double, side: Double = LayoutMode.sideColumnWidth) -> some View {
         let leftWidth = size.width - side - 3 * 28
         let zoneBar = visibleZoneBar(h, now: now, stale: stale)
         // the context pill is inside the dome (TF31): only the chip's row, the margins and the zone bar (when it shows) are kept
@@ -562,20 +563,23 @@ struct HomeView: View {
                         scrollingCards(h, now: now, stale: stale)
                         TodayTimelineView(store: store, open: openTimeline)
                     }
+                    .padding(.bottom, HomeScrollBleed.wideBottomPadding(safeBottom: safeBottom))
                 }
                 .scrollIndicators(.hidden)
                 .refreshable { await store.pullToRefresh() }
                 .accessibilityIdentifier("homeScroll")
+                // LUL-44: no floating crop line above the bottom edge: the cards scroll under the home indicator to the screen's edge
+                .ignoresSafeArea(.container, edges: .bottom)
             }
             .frame(width: side)
-            .padding(.vertical, 14)
+            .padding(.top, 14)
         }
         .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, headerTop)
     }
 
     /// Beside the rail in a narrow content area (the unfolded Duo in portrait, or in landscape with a safe area at its sides): one column, no pages. The ring, the zone bar, the status and
     /// the buttons, then the cards and the day's feed under them, all scrolling together.
-    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize) -> some View {
+    private func railColumnLayout(_ h: HomeModel, now: Date, stale: Bool, size: CGSize, safeBottom: Double) -> some View {
         let widthSide = RingMetrics.side(mode: .rail, columnWidth: size.width - 2 * EdgeMargins.side(mode), availableHeight: .infinity)
         let metrics = RingMetrics(side: RailColumnFit.side(widthSide: widthSide, visible: railVisible, statusHeight: railStatusHeight))
         // the unfolded Duo (and shorter rail windows) centre the hero in the first screenful; a tall iPad in portrait anchors it under the
@@ -612,13 +616,19 @@ struct HomeView: View {
                     .padding(.top, tall ? RailColumnFit.tallTimelineGap - RailColumnFit.spacing : 0)
                 }
                 .padding(.horizontal, EdgeMargins.side(mode)).padding(.top, tall ? RailColumnFit.tallTopPadding : RailColumnFit.topPadding)
-                .padding(.bottom, 24)   // the chip's margin
+                // the chip's margin, and the home indicator's room (LUL-44: the scroll runs to the screen's bottom edge)
+                .padding(.bottom, HomeScrollBleed.railBottomPadding(safeBottom: safeBottom))
             }
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
-            // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body
-            .onGeometryChange(for: Double.self) { $0.size.height.rounded() } action: { if abs($0 - railVisible) >= 1 { railVisible = $0 } }
+            // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body. The safe
+            // part only: the bleed under the home indicator does not grow the hero (RailColumnFit). Inside `.ignoresSafeArea` the scroll's
+            // own bottom inset reads 0, so the bleed is the page's safe bottom, measured outside it
+            .onGeometryChange(for: Double.self) { HomeScrollBleed.safeVisible(height: $0.size.height, bottomBleed: safeBottom) } action: {
+                if abs($0 - railVisible) >= 1 { railVisible = $0 }
+            }
             .accessibilityIdentifier("homeScroll")
+            .ignoresSafeArea(.container, edges: .bottom)
         }
     }
 
@@ -1160,3 +1170,15 @@ final class PagerSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
+/// LUL-44: Home's scrolls beside the ring (the wide layout's right-hand column) and beside the rail (one column) run down to the screen's
+/// bottom edge, under the home indicator, so a scrolled card is never cut at a line floating above it. The room under the last row is
+/// inside the scroll. The ring's column keeps the safe height (`WideRingFit`, `RailColumnFit`). Never the iPhone's layout, whose bar sits
+/// in the bottom safe area.
+enum HomeScrollBleed {
+    /// The least room under the last row, and the gap kept above the home indicator (the wide column; the one column beside the rail).
+    static let minBottom = 24.0, wideGap = 14.0, railGap = 12.0
+    static func wideBottomPadding(safeBottom: Double) -> Double { max(minBottom, max(0, safeBottom) + wideGap) }
+    static func railBottomPadding(safeBottom: Double) -> Double { max(minBottom, max(0, safeBottom) + railGap) }
+    /// A bleeding scroll's visible height above the bottom safe area (what it measured before it bled), rounded to the point.
+    static func safeVisible(height: Double, bottomBleed: Double) -> Double { max(0, height - max(0, bottomBleed)).rounded() }
+}
