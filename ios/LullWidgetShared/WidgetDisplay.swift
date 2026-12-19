@@ -157,7 +157,7 @@ nonisolated struct WidgetDisplay: Equatable {
         if b.phaseKind == .awake, !b.isNight {
             times += [b.cueFrom, b.ideal, overdueDate(b)].compactMap { $0 }
         }
-        if let f = b.nextFeed {
+        if let f = b.nextFeed, !isDreamByDay(b) {
             let end = b.nextFeedWindowEnd ?? f.addingTimeInterval(overdueWindow)
             // feeding: only the expiry matters (it clears an expired "Next ~" line)
             times += b.phaseKind == .feeding ? [end] : [f.addingTimeInterval(-3600), f, f.addingTimeInterval(overdueAfter), end]
@@ -193,8 +193,8 @@ nonisolated struct WidgetDisplay: Equatable {
         func clock(_ d: Date) -> String { WidgetClock.short(d, calendar: calendar) }
         isAsleep = b.phaseKind == .asleep
         // LUL-49: a dream feed only by night: a file that holds one by day (an older build's) shows a clean "Asleep", no dream feed hero or line
-        let dreamByDay = b.nextFeedIsDream == true && !b.isNight
-        let feed = dreamByDay ? nil : Self.activeFeed(b, now: now)
+        let dreamByDay = Self.isDreamByDay(b)
+        let feed = Self.activeFeed(b, now: now)
         // an expired "Dream feed ~10:30p" never lingers offline
         if b.nextFeed != nil, feed == nil { nextFeedLine = nil }
         if dreamByDay { nextFeedLine = nil }
@@ -222,6 +222,7 @@ nonisolated struct WidgetDisplay: Equatable {
             }
             // a daytime nap whose wake is within the hour: a regular daytime feed waits (as Home's ring centre)
             let suppressed = !b.isNight && within(wake)
+            // (by day `feed` is never a dream feed: `isDreamByDay`)
             if let f = feed, !(suppressed && !f.isDream) {
                 if f.isDueNow {
                     let h = Self.feedHero(f, countdown: false, started: b.started, asleep: true, clock: clock)
@@ -287,8 +288,11 @@ nonisolated struct WidgetDisplay: Equatable {
         var isWithinHour: Bool
     }
 
+    /// LUL-49: a dream feed in a by-day file (an older build's): never shown, never a timeline boundary.
+    static func isDreamByDay(_ b: WidgetBabySnapshot) -> Bool { b.nextFeedIsDream == true && !b.isNight }
+
     static func activeFeed(_ b: WidgetBabySnapshot, now: Date) -> ActiveFeed? {
-        guard let at = b.nextFeed else { return nil }
+        guard let at = b.nextFeed, !isDreamByDay(b) else { return nil }
         let end = b.nextFeedWindowEnd ?? at.addingTimeInterval(overdueWindow)
         guard now < end else { return nil }
         return ActiveFeed(at: at, windowEnd: end, isDream: b.nextFeedIsDream == true, isDueNow: now >= at,

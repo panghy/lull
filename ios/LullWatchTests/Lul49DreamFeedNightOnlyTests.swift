@@ -143,4 +143,49 @@ final class Lul49DreamFeedNightOnlyTests: XCTestCase {
         let later = WatchNowState.compute(events: [sleep(nightId, d(19, 30), d(21)), sleep("resettle", d(21, 10))], plan: fed, now: d(23, 30))
         XCTAssertEqual(later.subline, "wake by " + WatchFmt.short(d(6, 45, day: 19)), "the bedtime row's morning")
     }
+
+    // MARK: 5. PR #287 review: stale open night while awake, the one-due rule, edge cases
+
+    func feedRow(_ id: String, likely: Date, kind: String = PlanKind.feed) -> PlanRow {
+        PlanRow(id: id, kind: kind, earliest: likely.addingTimeInterval(-900), likely: likely, latest: likely.addingTimeInterval(1800), hardLimit: nil, why: nil,
+                gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
+    }
+
+    func testAStaleOpenNightIsOverOnceItsMorningCameWhileAwake() {
+        // last night opened at 7:30 PM, no re-plan since: at 9 AM (awake since 6:30) the night is over, so no dream feed
+        let night = NightDTO(sleepEventId: nightId, startedAt: d(19, 30, day: 17), endedAt: nil)
+        let plan = PlanDTO(rows: [feedRow("odd-dream", likely: d(9, 20), kind: PlanKind.dreamFeed)], night: night)
+        XCTAssertFalse(WatchNowState.isNightOpen(plan, at: d(9)))
+        XCTAssertTrue(WatchNowState.isNightOpen(plan, at: d(2)), "a 2 AM night waking is still the night")
+        XCTAssertTrue(WatchNowState.isNightOpen(plan, at: d(22, 15, day: 17)), "a 10:15 PM night waking is still the night")
+        let s = WatchNowState.compute(events: [sleep(nightId, d(19, 30, day: 17), d(6, 30))], plan: plan, now: d(9))
+        noDreamFeed(s, "stale open night at 9 AM")
+        // with the bedtime row's morning (must wake 7:15 AM): over from 7:15
+        let withMorning = PlanDTO(rows: [bedtimeRow(day: 17)], night: night)
+        XCTAssertTrue(WatchNowState.isNightOpen(withMorning, at: d(7)))
+        XCTAssertFalse(WatchNowState.isNightOpen(withMorning, at: d(7, 15)))
+    }
+
+    func testAStaleDueDreamFeedByDayNeverHidesADueRegularFeed() {
+        // a regular feed due 8:50 and an odd dream feed row due 8:58 (later): by day the regular feed is the one due
+        let plan = PlanDTO(rows: [feedRow("f1", likely: d(8, 50)), feedRow("odd-dream", likely: d(8, 58), kind: PlanKind.dreamFeed)])
+        let s = WatchNowState.compute(events: [sleep(nightId, d(19, 30, day: 17), d(6, 30))], plan: plan, now: d(9))
+        XCTAssertEqual(s.phaseLabel, "Feed now"); XCTAssertEqual(s.subline, "due " + WatchFmt.short(d(8, 50)))
+        XCTAssertTrue(WatchNowState.predictedFeeds(plan: plan, live: [], now: d(9), lastWake: d(6, 30), dreamFeedOn: false).allSatisfy { !$0.isDreamFeed })
+    }
+
+    func testIsNightSleepEdgeCases() {
+        let tonight = bedtimeRow()
+        // a sleep the plan ties to a nap row is a nap, even from the bedtime window on
+        var nap = napRow(linkedTo: napId); nap.earliest = d(18, 45); nap.likely = d(19, 5)
+        XCTAssertFalse(WatchNowState.isNightSleep(sleep(napId, d(19, 5)), row: nap, plan: PlanDTO(rows: [nap, tonight])))
+        // a 2 AM re-settle after an overnight feed, the night open: the night
+        let open = NightDTO(sleepEventId: nightId, startedAt: d(19, 30), endedAt: nil)
+        XCTAssertTrue(WatchNowState.isNightSleep(sleep("resettle", d(2, day: 19)), row: nil, plan: PlanDTO(rows: [tonight], night: open)))
+        // the plan closed the night at 6:30 AM: yesterday's bedtime row never makes a 6:45 AM nap the night
+        let closed = NightDTO(sleepEventId: nightId, startedAt: d(19, 30, day: 17), endedAt: d(6, 30))
+        XCTAssertFalse(WatchNowState.isNightSleep(sleep(napId, d(6, 45)), row: nil, plan: PlanDTO(rows: [bedtimeRow(day: 17)], night: closed)))
+        // tonight's bedtime row after a closed morning still makes a 7:30 PM unlinked sleep the night
+        XCTAssertTrue(WatchNowState.isNightSleep(sleep("tonight", d(19, 30)), row: nil, plan: PlanDTO(rows: [tonight], night: closed)))
+    }
 }

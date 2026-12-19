@@ -128,4 +128,28 @@ import XCTest
         XCTAssertEqual(due.label, "Dream feed now"); XCTAssertTrue(due.isDue)
         XCTAssertTrue(RingCentre.events(home: home(night, plan: plan(), now: t(21)), plan: plan(), calendar: cal).contains { $0.dreamFeedRowID == "df" })
     }
+
+    // MARK: 4. PR #287 review: no timeline boundary, no active feed for a dream feed by day
+
+    func testAStaleDreamFeedByDayAddsNoTimelineBoundaryAndNoActiveFeed() {
+        let b = WidgetBabySnapshot(id: theo, name: "Theo", colorIndex: 2, phase: "asleep", isNight: false, startedAt: sec(t(9)),
+                                   nextFeedLabel: "Dream feed ~10:30a", nextFeedAt: sec(t(10, 30)), nextFeedWindowEndAt: sec(t(12)), nextFeedIsDream: true)
+        let updated = t(9, 5)
+        XCTAssertEqual(WidgetDisplay.boundaries(b, updatedAt: updated, now: t(9, 10)), [WidgetDisplay.staleDate(b, updatedAt: updated)], "only the stale date")
+        XCTAssertNil(WidgetDisplay.activeFeed(b, now: t(10, 0)))
+        XCTAssertNil(WidgetDisplay.activeFeed(b, now: t(10, 40)))
+        // by night the same feed is a boundary and an active feed
+        var night = b; night.isNight = true
+        XCTAssertTrue(WidgetDisplay.boundaries(night, updatedAt: updated, now: t(9, 10)).contains(t(10, 30)))
+        XCTAssertNotNil(WidgetDisplay.activeFeed(night, now: t(10, 0)))
+    }
+
+    func testTheHeadlineAndChipNeverNameADreamFeedByDay() {
+        let odd = plan(dreamAt: t(12, 30)), ev = [sleep("n0", t(19, 30).addingTimeInterval(-86400), t(6, 30))]
+        let h = home(ev, plan: odd, now: t(12)), fs = FeedPrediction.list(plan: odd, events: ev, home: h, now: t(12))
+        XCTAssertFalse(h.isNight)
+        let line = h.headlineLine(now: t(12), calendar: cal, plan: odd, feeds: fs)?.text ?? ""
+        XCTAssertFalse(line.contains("Dream feed"), line)
+        XCTAssertFalse(h.chip(now: t(12), calendar: cal, feeds: fs)?.contains("dream feed") ?? false)
+    }
 }

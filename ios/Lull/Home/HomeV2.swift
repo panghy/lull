@@ -533,7 +533,7 @@ extension HomeModel {
         case .putDown:
             if let row = sleepRow, let cue = row.gradient?.cueFrom, now < cue {
                 let sleepAt = row.gradient?.idealDown ?? row.likely
-                if let f = (feeds ?? []).filter({ !$0.isPastWindow && !$0.isDueNow && $0.likely > now }).min(by: { $0.likely < $1.likely }),
+                if let f = (feeds ?? []).filter({ !$0.isPastWindow && !$0.isDueNow && $0.likely > now && (isNight || !$0.isDreamFeed) }).min(by: { $0.likely < $1.likely }),
                    f.likely < sleepAt, RingCentre.countdown(to: f.likely, now: now) == nil {
                     let fat = Fmt.clock(f.likely, calendar: calendar)
                     return f.isDreamFeed ? "dream feed about \(fat)" : "next feed about \(fat)"
@@ -610,7 +610,8 @@ extension HomeModel {
     func headlineLine(now: Date, calendar: Calendar = .current, baby: BabyRef = .they, plan: PlanDTO? = nil, feeds: [FeedPrediction] = []) -> HeadlineLine? {
         func clock(_ d: Date) -> String { Fmt.headlineClock(d, calendar: calendar) }
         func dur(_ s: TimeInterval) -> String { Self.durationText(s) }
-        let feeds = feeds.filter { !$0.isPastWindow }   // a dream feed past its window: Coming up only
+        // a dream feed past its window: Coming up only; by day none at all (LUL-49, as the ring centre)
+        let feeds = feeds.filter { !$0.isPastWindow && (isNight || !$0.isDreamFeed) }
         if !feeds.isEmpty {
             let c = RingCentre(home: self, plan: plan, now: now, calendar: calendar, feeds: feeds)
             if c.isDue, let f = feeds.first(where: \.isDueNow), c.label == f.dueLabel {
