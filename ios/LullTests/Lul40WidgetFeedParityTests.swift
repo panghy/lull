@@ -78,28 +78,41 @@ import SwiftUI
     }
 
     func testBuilderIncludesAnOpenDreamFeed() {
-        let b = build(plan: dreamPlan(), now: t(21))
+        // asleep for the night since 7:30 PM (LUL-49: a dream feed shows only by night)
+        let night = EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 30), updatedAt: t(19, 30))
+        let b = build(events: [night], plan: dreamPlan(), now: t(21))
+        XCTAssertTrue(b.isNight)
         XCTAssertEqual(b.nextFeedLabel, "Dream feed ~10:30p")
         XCTAssertEqual(b.nextFeedAt, sec(t(22, 30)))
         XCTAssertEqual(b.nextFeedIsDream, true)
         XCTAssertEqual(b.nextFeedWindowEndAt, sec(t(22, 50).addingTimeInterval(7200)))
     }
 
+    /// Asleep for the night since 7:30 PM: the omission paths below are tested by night (LUL-49 drops every dream feed by day).
+    var nightSleep: EventDTO { EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 30), updatedAt: t(19, 30)) }
+
     func testBuilderOmitsDreamFeedWhenNotOpen() {
+        XCTAssertTrue(build(events: [nightSleep], plan: dreamPlan(), now: t(21)).isNight)
+        XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(21)).nextFeedAt, "control: open, by night")
         var off = info; off.dreamFeed = .off
-        XCTAssertNil(build(off, plan: dreamPlan(), now: t(21)).nextFeedAt)
+        XCTAssertNil(build(off, events: [nightSleep], plan: dreamPlan(), now: t(21)).nextFeedAt)
         off.dreamFeed = nil
-        XCTAssertNil(build(off, plan: dreamPlan(), now: t(21)).nextFeedLabel)
+        XCTAssertNil(build(off, events: [nightSleep], plan: dreamPlan(), now: t(21)).nextFeedLabel)
     }
 
     func testBuilderOmitsSkippedLoggedPastWindowAndFree() {
         let skip = EventDTO(id: "s", type: EventKind.decision, start: t(21, 40), payload: ["choice": .string("skip"), "promptId": .string("d1:dream_feed"), "category": .string("DREAM_FEED")], updatedAt: t(21, 40))
-        XCTAssertNil(build(events: [skip], plan: dreamPlan(), now: t(22, 0)).nextFeedAt, "skipped")
+        for now in [t(22, 0), t(22, 45), t(22, 50).addingTimeInterval(7200 + 60), t(21)] {
+            XCTAssertTrue(build(events: [nightSleep], plan: dreamPlan(), now: now).isNight, "by night at \(now)")
+        }
+        XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 0)).nextFeedAt, "control: not skipped")
+        XCTAssertNil(build(events: [nightSleep, skip], plan: dreamPlan(), now: t(22, 0)).nextFeedAt, "skipped")
         let fed = EventDTO(id: "f", type: EventKind.bottle, start: t(22, 20), updatedAt: t(22, 20))
-        XCTAssertNil(build(events: [fed], plan: dreamPlan(), now: t(22, 45)).nextFeedAt, "already logged")
-        XCTAssertNil(build(plan: dreamPlan(), now: t(22, 50).addingTimeInterval(7200 + 60)).nextFeedAt, "past its window")
-        XCTAssertNil(build(plan: dreamPlan(), now: t(21), free: true).nextFeedAt, "free")
-        XCTAssertNil(build(plan: dreamPlan(), now: t(21), free: true).nextFeedLabel)
+        XCTAssertNotNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 45)).nextFeedAt, "control: not logged")
+        XCTAssertNil(build(events: [nightSleep, fed], plan: dreamPlan(), now: t(22, 45)).nextFeedAt, "already logged")
+        XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(22, 50).addingTimeInterval(7200 + 60)).nextFeedAt, "past its window")
+        XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(21), free: true).nextFeedAt, "free")
+        XCTAssertNil(build(events: [nightSleep], plan: dreamPlan(), now: t(21), free: true).nextFeedLabel)
     }
 
     func testBuilderPicksTheDueFeedElseTheSoonest() {
@@ -180,7 +193,8 @@ import SwiftUI
         XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Wake in", "a regular feed waits for the wake")
         XCTAssertEqual(disp(b, t(15, 15)).phaseLabel, "Wake in", "also when due")
         b.nextFeedIsDream = true
-        XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Dream feed in", "a dream feed still counts")
+        XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Wake in", "LUL-49: a dream feed by day (an older file's) never counts during a nap")
+        XCTAssertNil(disp(b, t(14, 50)).nextFeedLine)
         // wake further than an hour: the regular feed shows
         var far = b; far.nextFeedIsDream = nil; far.wakeByAt = sec(t(17)); far.idealAt = sec(t(17))
         XCTAssertEqual(disp(far, t(14, 50)).phaseLabel, "Feed in")

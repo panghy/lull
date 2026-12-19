@@ -92,7 +92,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             }
         }
 
-        let feeds = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn)
+        // awake, a dream feed shows only while the night is open (up in the night), never by day; left out before the planner's one-due rule,
+        // so a stale dream feed never takes the place of a regular feed that is due
+        let feeds = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNightOpen(plan, at: now))
         // 2. A feed that is due now ("Feed now"), or 15 minutes late ("Feed overdue", counting up from its likely time)
         if let due = feeds.last(where: \.isDueNow) {
             if due.isOverdue {
@@ -136,13 +138,11 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let row = plan?.rows.first { $0.sleepEventId == s.id } ?? s.plannedRow
         func real(_ g: Gradient?) -> Gradient? { g.flatMap { $0.shouldWakeBy != nil || $0.mustWakeBy != nil ? $0 : nil } }
         func after(_ d: Date?) -> Date? { d.flatMap { $0 > s.startAt ? $0 : nil } }
+        let isNight = Self.isNightSleep(s, row: row, plan: plan)
         var gradient = real(row?.gradient)
         if after(gradient?.shouldWakeBy) == nil, after(gradient?.mustWakeBy) == nil, row == nil || row?.kind == PlanKind.bedtime {
-            // by night, the bedtime row's morning: only when this sleep is the night's (the night is open, or it began from the row's window on),
-            // so an unplanned daytime nap never borrows tonight's wake
-            let bedtime = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })
-            let isNight = plan?.night?.isOpen == true || bedtime.map { s.startAt >= $0.earliest } == true
-            let night = isNight ? real(bedtime?.gradient) : nil
+            // by night, the bedtime row's morning: only when this sleep is the night's, so an unplanned daytime nap never borrows tonight's wake
+            let night = isNight ? real(plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient) : nil
             if after(night?.shouldWakeBy) != nil || after(night?.mustWakeBy) != nil { gradient = night }
         }
         var wakeBy = after(gradient?.shouldWakeBy), mustWake = after(gradient?.mustWakeBy)
@@ -166,8 +166,8 @@ nonisolated struct WatchNowState: Equatable, Sendable {
             return make("Time to wake", "sun.horizon.fill", .sand, clock: .countUp(from: s.startAt),
                         track: must.map { .progress(s.startAt...$0) } ?? .solid, subline: (mustWake ?? wakeBy).map(wakeBySubline))
         }
-        // 3. A dream feed that is due
-        let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn).filter(\.isDreamFeed)
+        // 3. A dream feed that is due: only in the night's sleep (a 9 AM nap never says "dream feed 10:30p")
+        let dreams = predictedFeeds(plan: plan, live: live, now: now, lastWake: lastWake, dreamFeedOn: dreamFeedOn && isNight).filter(\.isDreamFeed)
         if let due = dreams.last(where: \.isDueNow) {
             if due.isOverdue {
                 return make("Dream feed overdue", "drop.fill", .overdue, overdue: true, clock: .countUp(from: due.likely), subline: "due " + WatchFmt.short(due.likely))
@@ -192,6 +192,37 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         }
         return make("Asleep for", "moon.zzz.fill", .lavender, clock: .countUp(from: s.startAt),
                     track: wakeTarget.map { .progress(s.startAt...$0) } ?? .solid, subline: wakeTarget.map(wakeBySubline))
+    }
+
+    /// How long after the night began a sleep with no morning to go by can still be the night's.
+    static let nightSpan: TimeInterval = 12 * 3600
+
+    /// The morning of a night that began at `start`: the bedtime row's must / should wake when it is after `start` (within 18 hours), else
+    /// `nightSpan` later.
+    static func nightMorning(from start: Date, plan: PlanDTO?) -> Date {
+        let g = plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient
+        return (g?.mustWakeBy ?? g?.shouldWakeBy).flatMap { $0 > start && $0.timeIntervalSince(start) <= 18 * 3600 ? $0 : nil }
+            ?? start.addingTimeInterval(nightSpan)
+    }
+
+    /// The plan says the night is open and its morning has not come: a cached night still open at 9 AM (no re-plan yet) is over.
+    static func isNightOpen(_ plan: PlanDTO?, at now: Date) -> Bool {
+        guard let n = plan?.night, n.isOpen else { return false }
+        return now >= n.startedAt && now < nightMorning(from: n.startedAt, plan: plan)
+    }
+
+    /// Whether the open sleep `s` is the night's: tied to the bedtime row or the plan's night, or (no row of its own) begun in the open night or
+    /// from the bedtime row's window on, and before that night's morning. The morning is the bedtime row's must / should wake when it is after
+    /// the night began (within 18 hours), else `nightSpan` later: yesterday's cached bedtime row or a stale open night never makes a 9 AM nap the night.
+    static func isNightSleep(_ s: EventDTO, row: PlanRow?, plan: PlanDTO?) -> Bool {
+        if row?.kind == PlanKind.bedtime || (plan?.night?.sleepEventId).map({ $0.lowercased() == s.id.lowercased() }) == true { return true }
+        guard row == nil else { return false }
+        func ofTheNight(from start: Date) -> Bool { s.startAt >= start && s.startAt < nightMorning(from: start, plan: plan) }
+        if let n = plan?.night, n.isOpen, ofTheNight(from: n.startedAt) { return true }
+        guard let bed = plan?.rows.last(where: { $0.kind == PlanKind.bedtime }) else { return false }
+        // a night the plan closed (ended at 6:30 AM) is not opened again by yesterday's bedtime row
+        if let ended = plan?.night?.endedAt, ended > bed.earliest { return false }
+        return ofTheNight(from: bed.earliest)
     }
 
     /// A feed the planner predicts, as `FeedPrediction.list` decides it on the iPhone.

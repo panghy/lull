@@ -12,6 +12,10 @@ final class WatchReplanParityTests: XCTestCase {
                 hardLimit: nil, why: nil, gradient: nil, sleepEventId: nil, confidence: nil, volumeMl: nil)
     }
     private func plan(_ rows: PlanRow..., createdAt: Date? = nil) -> PlanDTO { PlanDTO(rows: rows, createdAt: createdAt ?? now.addingTimeInterval(-3600)) }
+    /// Up in the night: the plan's night is open (LUL-49: awake, a dream feed shows only while the night is open).
+    private func nightPlan(_ rows: PlanRow...) -> PlanDTO {
+        PlanDTO(rows: rows, createdAt: now.addingTimeInterval(-3600), night: NightDTO(sleepEventId: "night", startedAt: now.addingTimeInterval(-3 * 3600), endedAt: nil))
+    }
     private func woke(at ago: TimeInterval = 0) -> EventDTO { Fixture.sleep(open: false, start: now.addingTimeInterval(-ago - 1200)) }   // ended `ago` seconds ago
     private func state(_ p: PlanDTO, events: [EventDTO]? = nil, at offset: TimeInterval = 0, dreamFeedOn: Bool = true) -> WatchNowState {
         WatchNowState.compute(events: events ?? [woke()], plan: p, now: now.addingTimeInterval(offset), dreamFeedOn: dreamFeedOn)
@@ -46,9 +50,9 @@ final class WatchReplanParityTests: XCTestCase {
         XCTAssertEqual(s.symbol, "drop.fill")
         let c = s.complication(now: now)
         XCTAssertEqual(c.tint, .feeding); XCTAssertEqual(c.phaseIcon, "drop.fill"); XCTAssertEqual(c.mouthLabel, "FEED"); XCTAssertEqual(c.targetDate, now.addingTimeInterval(35 * 60))
-        let dream = state(plan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60)))
+        let dream = state(nightPlan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60)))
         XCTAssertEqual(dream.phaseLabel, "Dream feed in")
-        XCTAssertEqual(state(plan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60)), dreamFeedOn: false).phaseLabel, "Awake", "the baby's Dream feed switch is off")
+        XCTAssertEqual(state(nightPlan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60)), dreamFeedOn: false).phaseLabel, "Awake", "the baby's Dream feed switch is off")
     }
 
     func testATieGoesToTheSleepAndASleepSoonerKeepsItsCountdown() {
@@ -76,7 +80,8 @@ final class WatchReplanParityTests: XCTestCase {
         let late = state(plan(row("n", likely: 50 * 60), row("f", kind: PlanKind.feed, likely: -20 * 60)))
         XCTAssertEqual(late.phaseLabel, "Feed overdue"); XCTAssertEqual(late.clock, .countUp(from: now.addingTimeInterval(-20 * 60))); XCTAssertTrue(late.isOverdue)
         XCTAssertEqual(late.complication(now: now).tint, .overdue); XCTAssertEqual(late.complication(now: now).phaseIcon, "drop.fill")
-        XCTAssertEqual(state(plan(row("d", kind: PlanKind.dreamFeed, likely: -1 * 60))).phaseLabel, "Dream feed now")
+        XCTAssertEqual(state(nightPlan(row("d", kind: PlanKind.dreamFeed, likely: -1 * 60))).phaseLabel, "Dream feed now")
+        XCTAssertEqual(state(plan(row("d", kind: PlanKind.dreamFeed, likely: -1 * 60))).phaseLabel, "Awake", "by day (no open night): never a dream feed")
     }
 
     func testADueOrOverdueNapBeatsADueFeed() {
@@ -204,7 +209,7 @@ final class WatchReplanParityTests: XCTestCase {
     func testTheBabySwitcherSaysFeedForAFeedAndNeverNap() {
         let p = plan(row("n", likely: 55 * 60), row("f", kind: PlanKind.feed, likely: 35 * 60))
         XCTAssertEqual(WatchBabySummary.text(state(p), now: now), "Feed in 35m")
-        XCTAssertEqual(WatchBabySummary.text(state(plan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60))), now: now), "Dream feed in 20m")
+        XCTAssertEqual(WatchBabySummary.text(state(nightPlan(row("d", kind: PlanKind.dreamFeed, likely: 20 * 60))), now: now), "Dream feed in 20m")
         XCTAssertEqual(WatchBabySummary.text(state(plan(row("f", kind: PlanKind.feed, likely: -5 * 60))), now: now), "Feed now")
         XCTAssertEqual(WatchBabySummary.text(state(plan(row("f", kind: PlanKind.feed, likely: -20 * 60))), now: now), "Feed overdue 20m")
         XCTAssertEqual(WatchBabySummary.text(state(plan(row("n", likely: 30 * 60))), now: now), "Nap in 30m", "a nap still says nap")

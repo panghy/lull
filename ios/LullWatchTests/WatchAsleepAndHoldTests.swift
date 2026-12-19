@@ -18,7 +18,9 @@ final class WatchAsleepAndHoldTests: XCTestCase {
     }
     private func asleep(rows: [PlanRow], startedMinutesAgo: Double = 120, dreamFeedOn: Bool = true) -> WatchNowState {
         let sleep = Fixture.sleep(open: true, start: at(-startedMinutesAgo), id: sid)
-        return WatchNowState.compute(events: [sleep], plan: PlanDTO(rows: rows), now: now, dreamFeedOn: dreamFeedOn)
+        // the night's sleep (LUL-49: a dream feed shows only in the night's sleep)
+        let night = NightDTO(sleepEventId: sid, startedAt: at(-startedMinutesAgo), endedAt: nil)
+        return WatchNowState.compute(events: [sleep], plan: PlanDTO(rows: rows, night: night), now: now, dreamFeedOn: dreamFeedOn)
     }
     private func wakeRow(should: Double? = nil, must: Double? = nil) -> PlanRow {
         bedtimeRow(gradient: Gradient(shouldWakeBy: should.map(at), mustWakeBy: must.map(at)))
