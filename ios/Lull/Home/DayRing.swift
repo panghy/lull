@@ -110,7 +110,7 @@ struct DayRingModel: Equatable {
         let sleepEvents = events.filter { $0.type == EventKind.sleep && !$0.deleted && inRange($0.start) }.sorted { $0.start < $1.start }
         let sleeps = sleepEvents.map { Sleep(id: $0.id, start: $0.start, end: $0.end) }
         let open = sleepEvents.last(where: { $0.end == nil && $0.start <= now })
-        let wakeBy = open != nil && !g.isNight ? h.sleepRow?.gradient?.shouldWakeBy : nil
+        let wakeBy = open.flatMap { g.isNight ? nil : DayRingGeometry.openSleepExpectedEnd(open: $0, row: h.sleepRow) }
         let planned = DayRingGeometry.plannedNaps(plan: plan, now: now, excluding: open == nil ? nil : h.sleepRow?.id).filter { $0.start < g.end }
             .map { Planned(id: $0.id, start: $0.start, end: $0.end, at: $0.at) }
 
