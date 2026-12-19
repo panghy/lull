@@ -2,7 +2,8 @@ import XCTest
 @testable import Lull
 
 /// The ring's centre: within 60 minutes of the next event it counts down ("Nap in 18 min", "Bedtime in 42 min", "Wake in 25 min");
-/// otherwise, or once the event is overdue, it shows the elapsed time as before. Whole minutes only.
+/// otherwise it shows the elapsed time as before. Past a nap's or bedtime's ideal time, "Nap now" counts down to its down-by (LUL-50), then
+/// "Nap overdue" counts up. Whole minutes only.
 @MainActor final class RingCentreTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     func t(_ h: Int, _ m: Int = 0, _ s: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: h, minute: m, second: s))! }
@@ -54,12 +55,98 @@ import XCTest
         XCTAssertEqual(centre(napped(), now: t(13, 55)).label, "Nap in", "exactly 60 minutes: counting")
     }
 
-    /// The ideal 2:55 has passed with no sleep: "Nap now" over the elapsed time (never a negative countdown).
-    func testOverdueShowsTheElapsedTimeNotANegativeCountdown() {
+    /// The ideal 2:55 has passed with no sleep: "Nap now" counting down to the down-by 3:10 (LUL-50), never a negative countdown to 2:55.
+    func testPastTheIdealTimeItCountsDownToTheDownByNotANegativeCountdown() {
         let c = centre(napped(), now: t(15, 2))
-        XCTAssertFalse(c.isCountdown)
-        XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isDue); XCTAssertEqual(c.elapsedLabel, "Awake for")
-        XCTAssertEqual(c.seconds, (2 * 60 + 24) * 60)
+        XCTAssertTrue(c.isCountdown)
+        XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isDue); XCTAssertFalse(c.showsElapsedWord)
+        XCTAssertEqual(c.seconds, 8 * 60)
+    }
+
+    // MARK: LUL-50: between the ideal time and the down-by, count down to the down-by (as the Watch, the widgets and the Live Activity)
+
+    /// Nap 2 (ideal 2:55, down by 3:10) and bedtime (ideal 7:00, down by 7:20) across every state of the centre.
+    func testLul50BeforeTheCueItShowsTheAwakeTime() {
+        let c = centre(napped(), now: t(13, 50))
+        XCTAssertEqual(c.label, "Awake for"); XCTAssertFalse(c.isCountdown); XCTAssertFalse(c.isDue)
+        XCTAssertEqual(c.seconds, 72 * 60, "since 12:38")
+    }
+
+    func testLul50FromTheCueToTheIdealTimeItCountsDownToTheIdealTime() {
+        let c = centre(napped(), now: t(14, 37))
+        XCTAssertEqual(c.label, "Nap in"); XCTAssertTrue(c.isCountdown); XCTAssertFalse(c.isDue)
+        XCTAssertEqual(c.seconds, 18 * 60)
+        XCTAssertEqual(c.chip, "ideal 2:55 · down by 3:10")
+        let bed = centre(napped() + [sleep("s3", t(14, 55), t(16, 5))], now: t(18, 18))
+        XCTAssertEqual(bed.label, "Bedtime in"); XCTAssertEqual(bed.seconds, 42 * 60); XCTAssertEqual(bed.chip, "ideal 7:00 · down by 7:20")
+    }
+
+    /// The fix: "Nap now" counting down to the down-by in the due (sand) accent, no "Awake for", the chip "down by 3:10".
+    func testLul50BetweenTheIdealTimeAndTheDownByANapCountsDownToTheDownBy() {
+        let c = centre(napped(), now: t(15, 2))
+        XCTAssertEqual(c.label, "Nap now")
+        XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.isDue); XCTAssertFalse(c.isOverdue)
+        XCTAssertFalse(c.showsElapsedWord, "no \"Awake for\" over the countdown")
+        XCTAssertEqual(c.tone, .due)
+        XCTAssertEqual(c.seconds, 8 * 60, "to the down-by 3:10")
+        XCTAssertEqual(c.chip, "down by 3:10"); XCTAssertEqual(c.chipSpoken, "down by 3:10")
+        XCTAssertEqual(c.spoken, "Nap now, 8 minutes until down by 3:10")
+        XCTAssertFalse(c.spoken.contains("Awake for"))
+        XCTAssertEqual(DayRingCenter.titleLabel(c, home: HomeModel.make(events: napped(), plan: plan(), now: t(15, 2), calendar: cal)), "Nap now")
+        XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(c), "the countdown reads the chip")
+    }
+
+    func testLul50BetweenTheIdealTimeAndTheDownByBedtimeCountsDownToTheDownBy() {
+        let ev = napped() + [sleep("s3", t(14, 55), t(16, 5))]
+        let c = centre(ev, now: t(19, 5))
+        XCTAssertEqual(c.label, "Bedtime now")
+        XCTAssertTrue(c.isCountdown); XCTAssertTrue(c.isDue); XCTAssertFalse(c.showsElapsedWord); XCTAssertFalse(c.isOverdue)
+        XCTAssertEqual(c.seconds, 15 * 60, "to the down-by 7:20")
+        XCTAssertEqual(c.chip, "down by 7:20")
+        XCTAssertEqual(c.spoken, "Bedtime now, 15 minutes until down by 7:20")
+    }
+
+    /// Whole minutes rounded up, as `countdown(to:now:)`: never "0 min" before the down-by.
+    func testLul50TheCountdownToTheDownByRoundsUpToWholeMinutes() {
+        XCTAssertEqual(centre(napped(), now: t(14, 55, 50)).seconds, 15 * 60, "14 min 10 s left: 15 min")
+        let last = centre(napped(), now: t(15, 9, 50))
+        XCTAssertEqual(last.label, "Nap now"); XCTAssertTrue(last.isCountdown)
+        XCTAssertEqual(last.seconds, 60, "10 s left: 1 min, never 0")
+        XCTAssertEqual(centre(napped(), now: t(14, 55)).seconds, 15 * 60, "at the ideal time: the whole window")
+    }
+
+    /// A down-by more than an hour after the ideal time still counts down (no 60-minute cap).
+    func testLul50AWindowLongerThanAnHourStillCountsDown() {
+        let n2 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(16, 0),
+                         gradient: Gradient(cueFrom: t(14, 35), idealDown: t(14, 55), mustDownBy: t(16, 0), shouldWakeBy: t(16, 45), mustWakeBy: t(17, 0)))
+        let p = PlanDTO(rows: [n2], dayStart: t(7, 5), createdAt: t(7))
+        let c = centre(napped(), now: t(14, 55), plan: p)
+        XCTAssertEqual(c.label, "Nap now"); XCTAssertTrue(c.isCountdown); XCTAssertFalse(c.showsElapsedWord)
+        XCTAssertEqual(c.seconds, 65 * 60)
+        XCTAssertEqual(c.spoken, "Nap now, 1 hour 5 minutes until down by 4:00")
+    }
+
+    /// No down-by in the plan: "Nap now" over the awake time until 15 minutes past the ideal time (no invented down-by).
+    func testLul50WithoutADownByItFallsBackToTheAwakeTime() {
+        let n2 = PlanRow(id: "n2", kind: PlanKind.nap, earliest: t(14, 40), likely: t(14, 55), latest: t(15, 40),
+                         gradient: Gradient(cueFrom: t(14, 35), idealDown: t(14, 55), shouldWakeBy: t(15, 45)))
+        let p = PlanDTO(rows: [n2], dayStart: t(7, 5), createdAt: t(7))
+        let c = centre(napped(), now: t(15, 2), plan: p)
+        XCTAssertEqual(c.label, "Nap now")
+        XCTAssertFalse(c.isCountdown); XCTAssertTrue(c.isDue); XCTAssertTrue(c.showsElapsedWord)
+        XCTAssertEqual(c.elapsedLabel, "Awake for"); XCTAssertEqual(c.seconds, (2 * 60 + 24) * 60, "since 12:38")
+        XCTAssertNil(c.chip)
+        XCTAssertEqual(c.spoken, "Nap now. Awake for 2 h 24 min")
+    }
+
+    /// At the down-by it turns into the warm amber stopwatch, counting up from the ideal time.
+    func testLul50AtTheDownByItFlipsToOverdue() {
+        let nap = centre(napped(), now: t(15, 10))
+        XCTAssertEqual(nap.label, "Nap overdue"); XCTAssertTrue(nap.isOverdue); XCTAssertEqual(nap.tone, .overdue)
+        XCTAssertFalse(nap.isCountdown); XCTAssertEqual(nap.seconds, 15 * 60, "since the ideal 2:55")
+        let ev = napped() + [sleep("s3", t(14, 55), t(16, 5))]
+        let bed = centre(ev, now: t(19, 20))
+        XCTAssertEqual(bed.label, "Bedtime overdue"); XCTAssertTrue(bed.isOverdue); XCTAssertEqual(bed.seconds, 20 * 60, "since 7:00")
     }
 
     func testAsleepItCountsDownToTheShouldWakeTime() {
