@@ -24,6 +24,10 @@ enum ChatHeader {
         guard let value = home.centerValue(now: now) else { return home.title }
         return "\(home.title) \(value)"
     }
+
+    /// Whether the state pill sits right beside the baby chip, on the leading side (LUL-48): on the rail layouts (iPad, unfolded Duo),
+    /// so the header's trailing edge stays clear of the window's top-right status cluster. The phone (compact) keeps it trailing.
+    static func pairsStatePillLeading(mode: LayoutMode) -> Bool { mode.usesRail }
 }
 
 /// The Ask page's colours: they follow the state tint (awake amber, asleep lavender, stirring, night) like the + button.
