@@ -38,6 +38,18 @@ import XCTest
                        RailColumnFit.side(widthSide: 540, visible: 860, statusHeight: 300))
     }
 
+    /// The rail column's scroll bleeds by the page's safe bottom (its own inset reads 0 inside `.ignoresSafeArea`): taking that bleed off
+    /// gives back the safe visible height, so the hero is sized as before on the iPad in portrait (20) and the unfolded Duo (21 to 34).
+    func testTheRailColumnTakesThePagesSafeBottomOffItsBleedingHeight() {
+        for (safe, safeBottom) in [(1090.0, 20.0), (860, 21), (860, 34), (580, 0)] {
+            let measured = safe + safeBottom   // the scroll's frame once it bleeds under the home indicator
+            XCTAssertEqual(HomeScrollBleed.safeVisible(height: measured, bottomBleed: safeBottom), safe, "safeBottom \(safeBottom)")
+            XCTAssertEqual(RailColumnFit.heroMinHeight(visible: HomeScrollBleed.safeVisible(height: measured, bottomBleed: safeBottom)),
+                           RailColumnFit.heroMinHeight(visible: safe))
+        }
+        XCTAssertEqual(HomeScrollBleed.safeVisible(height: 880, bottomBleed: 0), 880, "a zeroed inset would inflate it by the bleed")
+    }
+
     func testTheWideRingStillFitsTheSafeHeight() {
         // unchanged by LUL-44: the GeometryReader's (safe) height less the chip row, the margins and the zone bar
         XCTAssertEqual(WideRingFit.baseOverhead, 112)

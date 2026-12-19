@@ -622,8 +622,9 @@ struct HomeView: View {
             .scrollIndicators(.hidden)
             .scrollPosition($railScrollPosition)
             // the visible height only (rounded), never the scroll offset: an ordinary scroll does not invalidate Home's body. The safe
-            // part only: the bleed under the home indicator does not grow the hero (RailColumnFit)
-            .onGeometryChange(for: Double.self) { HomeScrollBleed.safeVisible(height: $0.size.height, bottomBleed: $0.safeAreaInsets.bottom) } action: {
+            // part only: the bleed under the home indicator does not grow the hero (RailColumnFit). Inside `.ignoresSafeArea` the scroll's
+            // own bottom inset reads 0, so the bleed is the page's safe bottom, measured outside it
+            .onGeometryChange(for: Double.self) { HomeScrollBleed.safeVisible(height: $0.size.height, bottomBleed: safeBottom) } action: {
                 if abs($0 - railVisible) >= 1 { railVisible = $0 }
             }
             .accessibilityIdentifier("homeScroll")
