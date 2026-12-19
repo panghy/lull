@@ -384,7 +384,8 @@ struct RingCentre: Equatable {
         // a daytime nap with its wake within the hour: the wake first, before a regular feed (due or not): a napping baby is not fed; at
         // night (night feeds) and for a dream feed, the soonest still wins
         let napWake = h.phase == .asleep && !h.isNight && next?.0.isWindow == true
-        let centreFeeds = napWake ? feeds?.filter(\.isDreamFeed) : feeds
+        // LUL-49: a dream feed belongs to the night: never counted down to or due by day (a 9 AM nap, a day awake)
+        let centreFeeds = feeds?.filter { $0.isDreamFeed ? h.isNight : !napWake }
         if let over = OverdueSleep.find(home: h, plan: plan, now: now) {
             if over.pastDownBy {
                 // overdue: a warm amber stopwatch of how late since the ideal time
@@ -447,7 +448,8 @@ struct RingCentre: Equatable {
                 let must = g?.mustWakeBy.map { "must wake by \(clock($0))" }
                 out.append(Event(label: "Wake in", at: wake, chip: must, chipSpoken: must, isWindow: true))
             }
-            for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed {
+            // the dream feed only in the night's sleep (LUL-49): never during a daytime nap
+            for r in plan?.rows ?? [] where r.kind == PlanKind.dreamFeed && h.isNight {
                 out.append(Event(label: "Dream feed in", at: r.likely, chip: nil, chipSpoken: nil, isWindow: false, dreamFeedRowID: r.id))
             }
             return out

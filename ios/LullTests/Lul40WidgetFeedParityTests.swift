@@ -78,7 +78,10 @@ import SwiftUI
     }
 
     func testBuilderIncludesAnOpenDreamFeed() {
-        let b = build(plan: dreamPlan(), now: t(21))
+        // asleep for the night since 7:30 PM (LUL-49: a dream feed shows only by night)
+        let night = EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 30), updatedAt: t(19, 30))
+        let b = build(events: [night], plan: dreamPlan(), now: t(21))
+        XCTAssertTrue(b.isNight)
         XCTAssertEqual(b.nextFeedLabel, "Dream feed ~10:30p")
         XCTAssertEqual(b.nextFeedAt, sec(t(22, 30)))
         XCTAssertEqual(b.nextFeedIsDream, true)
@@ -180,7 +183,8 @@ import SwiftUI
         XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Wake in", "a regular feed waits for the wake")
         XCTAssertEqual(disp(b, t(15, 15)).phaseLabel, "Wake in", "also when due")
         b.nextFeedIsDream = true
-        XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Dream feed in", "a dream feed still counts")
+        XCTAssertEqual(disp(b, t(14, 50)).phaseLabel, "Wake in", "LUL-49: a dream feed by day (an older file's) never counts during a nap")
+        XCTAssertNil(disp(b, t(14, 50)).nextFeedLine)
         // wake further than an hour: the regular feed shows
         var far = b; far.nextFeedIsDream = nil; far.wakeByAt = sec(t(17)); far.idealAt = sec(t(17))
         XCTAssertEqual(disp(far, t(14, 50)).phaseLabel, "Feed in")

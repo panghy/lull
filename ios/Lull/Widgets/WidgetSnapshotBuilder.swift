@@ -46,7 +46,9 @@ enum WidgetSnapshotBuilder {
             b.lastFeedTime = WidgetClock.short(f.type == EventKind.breast ? (f.end ?? f.start) : f.start, calendar: calendar)
         }
         let feeds = FeedPrediction.list(plan: plan, events: events, home: home, now: now, logged: logged, knowledge: knowledge,
-                                        dreamFeedOn: info.dreamFeed == .open, unit: unit).filter { !$0.isPastWindow }
+                                        dreamFeedOn: info.dreamFeed == .open, unit: unit)
+            // LUL-49: a dream feed belongs to the night: a 9 AM nap (or a day awake) never shows tonight's "Dream feed ~10:30p"
+            .filter { !$0.isPastWindow && (home.isNight || !$0.isDreamFeed) }
         if let next = feeds.last(where: \.isDueNow) ?? feeds.min(by: { $0.likely < $1.likely }) {
             b.nextFeedAt = sec(next.likely)
             b.nextFeedWindowEndAt = sec(max(next.latest, next.likely).addingTimeInterval(WidgetDisplay.overdueWindow))

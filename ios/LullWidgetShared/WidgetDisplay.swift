@@ -192,9 +192,12 @@ nonisolated struct WidgetDisplay: Equatable {
         }
         func clock(_ d: Date) -> String { WidgetClock.short(d, calendar: calendar) }
         isAsleep = b.phaseKind == .asleep
-        let feed = Self.activeFeed(b, now: now)
+        // LUL-49: a dream feed only by night: a file that holds one by day (an older build's) shows a clean "Asleep", no dream feed hero or line
+        let dreamByDay = b.nextFeedIsDream == true && !b.isNight
+        let feed = dreamByDay ? nil : Self.activeFeed(b, now: now)
         // an expired "Dream feed ~10:30p" never lingers offline
         if b.nextFeed != nil, feed == nil { nextFeedLine = nil }
+        if dreamByDay { nextFeedLine = nil }
         func within(_ d: Date?) -> Bool { d.map { $0 > now && $0.timeIntervalSince(now) <= 3600 } ?? false }
 
         if now >= Self.staleDate(b, updatedAt: updatedAt) {
