@@ -744,6 +744,16 @@ struct DayRingGeometry: Equatable {
         let at = r.gradient?.idealDown ?? r.likely
         return (at, max(at.addingTimeInterval(20 * 60), r.gradient?.shouldWakeBy ?? at.addingTimeInterval(65 * 60)))
     }
+    /// Where the rest of a nap he is in is expected to end (the ring's dotted pill after the open sleep). The planner's should-wake once
+    /// it has one; until the re-plan after Asleep brings it, the planned nap's own pill: its end when he went down about on time (the pill
+    /// stays in the same place), else the planned length from when he went down. Never for night sleep.
+    static func openSleepExpectedEnd(open: EventDTO, row: PlanRow?) -> Date? {
+        guard let row, row.kind == PlanKind.nap else { return nil }
+        if let wake = row.gradient?.shouldWakeBy { return wake }
+        let span = plannedNapSpan(row)
+        if abs(open.start.timeIntervalSince(span.at)) <= 45 * 60, span.end > open.start.addingTimeInterval(20 * 60) { return span.end }
+        return open.start.addingTimeInterval(max(20 * 60, span.end.timeIntervalSince(span.at)))
+    }
     /// That length in minutes, rounded to 5.
     static func plannedNapMinutes(_ r: PlanRow) -> Int {
         let s = plannedNapSpan(r)
