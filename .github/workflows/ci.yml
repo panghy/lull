@@ -71,3 +71,4 @@ jobs:
       - run: REQUIRE_RUBY=1 scripts/check-fastlane.sh
       - run: scripts/check-secrets.test.sh
       - run: scripts/check-secrets.sh
+      - run: ios/scripts/app-store-screenshots.test.sh
