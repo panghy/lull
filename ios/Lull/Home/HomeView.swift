@@ -374,7 +374,7 @@ struct HomeView: View {
 
     /// The zone bar, only within the hour of its event (as the ring's centre counts down); hidden, the ring gets its room (HomeFit).
     private func visibleZoneBar(_ h: HomeModel, now: Date, stale: Bool) -> ZoneBarModel? {
-        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale) : nil
+        RingCentre.showsZoneBar(home: h, plan: store.plan, now: now) ? h.zoneBar(now: now, approximate: stale, plan: store.plan) : nil
     }
 
     @ViewBuilder private func zoneBar(_ h: HomeModel, now: Date, stale: Bool, showsTimeLeft: Bool = true) -> some View {
@@ -396,7 +396,7 @@ struct HomeView: View {
         // the ring keeps its size unless the pinned section (the zone bar, a two-line banner) would hide its anchor times; then it shrinks to
         // fit, to 230 pt at least, and only then does the zone bar scroll under it and the page scroll (HomeFit)
         // the bar shows only within the hour; its room is not kept: the ring is centred in the space there is
-        let window = h.zoneBar(now: now, approximate: stale)
+        let window = h.zoneBar(now: now, approximate: stale, plan: store.plan)
         let hasBar = visibleZoneBar(h, now: now, stale: stale) != nil
         let fit = HomeFit.fit(widthSide: RingMetrics(width: width).side, pageHeight: height - headerTop,   // the margin above the chip
                               zoneBarHeight: HomeFit.zoneBarHeight(shown: hasBar, measured: zoneBarHeight), restHeight: pinnedRestHeight)

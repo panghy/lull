@@ -248,12 +248,26 @@ final class MockAPIClient: APIClient {
         }
     }
 
+    /// LULL_MORNING_WAKE=1 (launched between midnight and 8 AM): down for the night at 7:10 PM and still asleep, the bedtime row with all
+    /// three morning markers (can wake 5:30, ideal 6:45, should wake 7:30): the night's morning wake zone bar (LUL-46).
+    private func seedMorningWake(_ now: Date) {
+        put(EventDTO(id: Self.seedNightID, type: EventKind.sleep, start: at(19, 10, dayOffset: -1), end: nil,
+                     payload: ["location": "crib"], source: "tap", updatedAt: now))
+        var bed = napRow(id: "p-bed", likely: at(19, 0, dayOffset: -1), kind: PlanKind.bedtime)
+        bed.gradient = Gradient(cueFrom: at(18, 40, dayOffset: -1), idealDown: at(19, 0, dayOffset: -1), mustDownBy: at(19, 20, dayOffset: -1),
+                                canWakeFrom: at(5, 30), shouldWakeBy: at(6, 45), mustWakeBy: at(7, 30))
+        bed.sleepEventId = Self.seedNightID
+        plan = PlanDTO(rows: [bed], dayStart: at(6, 50, dayOffset: -1), createdAt: at(19, 10, dayOffset: -1))
+        plan.night = NightDTO(sleepEventId: Self.seedNightID, startedAt: at(19, 10, dayOffset: -1)); plan.nightKnown = true
+    }
+
     /// A real night in the log (7:30 PM yesterday to 6:50 AM today), like every account has: LULL_LAST_NIGHT=1.
     private var seedsLastNight = false
 
     private func seedDay() {
         let now = clock()
         if ProcessInfo.processInfo.environment["LULL_EVENING"] == "1" { seedEvening(now); return }
+        if ProcessInfo.processInfo.environment["LULL_MORNING_WAKE"] == "1" { seedMorningWake(now); return }
         if calendar.component(.hour, from: now) < 6 {
             // LULL_OPEN_NIGHT=1: the night is still going (he has not woken since 7:45 PM)
             let open = ProcessInfo.processInfo.environment["LULL_OPEN_NIGHT"] == "1"

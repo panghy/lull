@@ -183,3 +183,38 @@ import XCTest
         XCTAssertEqual(HomeFit.zoneBarHeight(shown: false, measured: 96), 0, "hidden (or no window today): no room kept")
     }
 }
+
+// MARK: LUL-46: the night's morning bar shows from an hour before can wake
+
+extension RingCentreTests {
+    /// Bedtime 7:00 PM; the morning: can wake 5:30, ideal 6:45, should wake 7:30 (`legacy`: can wake only, a cached bedtime).
+    func morningPlan(legacy: Bool = false) -> PlanDTO {
+        let g = legacy ? Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(29, 30))
+            : Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(29, 30), shouldWakeBy: t(30, 45), mustWakeBy: t(31, 30))
+        return PlanDTO(rows: [PlanRow(id: "bedtime", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20), gradient: g, sleepEventId: "n1")],
+                       dayStart: t(7, 5), createdAt: t(19))
+    }
+
+    func testTheNightBarShowsFromAnHourBeforeCanWakeAndStaysThroughTheMorning() {
+        let ev = [sleep("n1", t(19, 10), nil)], p = morningPlan()
+        XCTAssertFalse(shows(ev, now: t(26), plan: p), "2:00 AM: the calm night")
+        XCTAssertFalse(shows(ev, now: t(28, 29), plan: p), "4:29 AM: 61 minutes before can wake")
+        XCTAssertTrue(shows(ev, now: t(28, 30), plan: p), "4:30 AM: an hour before can wake")
+        XCTAssertTrue(shows(ev, now: t(29, 30), plan: p), "5:30 AM: can wake")
+        XCTAssertTrue(shows(ev, now: t(30, 15), plan: p), "6:15 AM: in the morning zone")
+        XCTAssertTrue(shows(ev, now: t(31, 40), plan: p), "7:40 AM: past should wake, still shown")
+    }
+
+    func testALegacyBedtimeWithOnlyCanWakeIsNotShownAllNight() {
+        let ev = [sleep("n1", t(19, 10), nil)], p = morningPlan(legacy: true)
+        XCTAssertFalse(shows(ev, now: t(26), plan: p), "2:00 AM: hidden, not on all night")
+        XCTAssertTrue(shows(ev, now: t(28, 35), plan: p), "4:35 AM")
+        XCTAssertTrue(shows(ev, now: t(29, 35), plan: p), "5:35 AM")
+    }
+
+    func testAfterAnOvernightFeedTheResettleKeepsTheMorningBarRule() {
+        let ev = [sleep("n1", t(19, 10), t(26, 40)), sleep("n2", t(27, 5), nil)], p = morningPlan()
+        XCTAssertFalse(shows(ev, now: t(27, 30), plan: p), "3:30 AM")
+        XCTAssertTrue(shows(ev, now: t(28, 35), plan: p), "4:35 AM")
+    }
+}

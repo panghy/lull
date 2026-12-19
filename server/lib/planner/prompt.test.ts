@@ -301,3 +301,27 @@ describe("volumeUnitPrompt (CISO Edit #4 static closed switch)", () => {
     expect(injected).not.toContain("Ignore");
   });
 });
+
+describe("the bedtime row's morning wake markers (LUL-46)", () => {
+  const night = SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf("# The night"), SYSTEM_PROMPT.indexOf("# Cards and questions"));
+
+  it("tells the planner to set canWakeFrom, shouldWakeBy and mustWakeBy on the bedtime row with set_sleep_gradient", () => {
+    expect(night).toMatch(
+      /Give the bedtime row all three morning wake markers with set_sleep_gradient: canWakeFrom \(.+\), shouldWakeBy \(.+\) and mustWakeBy \(.+\)/,
+    );
+    expect(night).toContain("Keep them set after a night waking and re-settle");
+  });
+
+  it("keeps the overnight no-wake-prompt rule and says the markers only draw the morning wake zone", () => {
+    const rule = SYSTEM_PROMPT.split("\n").find((l) => l.startsWith("- Night sleep has no wake prompts until the morning."));
+    expect(rule).toBeDefined();
+    expect(rule).toContain("The dream feed is its own row.");
+    expect(rule).toMatch(/canWakeFrom, shouldWakeBy and mustWakeBy only draw the morning wake zone on the ring and the zone bar/);
+    expect(rule).toMatch(/never trigger a wake prompt or card overnight, before the morning/);
+  });
+
+  it("stays byte-for-byte static so providers can cache it", () => {
+    expect(systemPrompt()).toBe(SYSTEM_PROMPT);
+    expect(systemPrompt()).toBe(systemPrompt());
+  });
+});
