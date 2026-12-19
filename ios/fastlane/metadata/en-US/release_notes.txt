@@ -1,1 +1,5 @@
-Initial public release of Lull: Nap Planner — calm baby sleep, feeding, and diaper logging with real-time family sync and optional adaptive AI nap planning.
+What's new in Lull 1.0.1:
+• Refreshed the crescent moon and sparkle app icon.
+• Clearer Live Activity nap timing copy so you can see at a glance when the next nap window starts.
+• Smoother iPad and foldable layouts, including tighter top-left navigation alignment, cleaner split-pane spacing across History and Settings, a leading-paired Ask Lull status pill, and edge-to-edge timeline scrolling.
+• Added a quick "Rate Lull" link in Settings.
