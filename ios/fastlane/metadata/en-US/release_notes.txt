@@ -1,5 +1,6 @@
 What's new in Lull 1.0.1:
 • Refreshed the crescent moon and sparkle app icon.
 • Clearer Live Activity nap timing copy so you can see at a glance when the next nap window starts.
+• Smoother Home ring nap timing: counts down to the must-put-down time once the ideal window passes and keeps the predicted nap arc visible while your plan updates.
 • Smoother iPad and foldable layouts, including tighter top-left navigation alignment, cleaner split-pane spacing across History and Settings, a leading-paired Ask Lull status pill, and edge-to-edge timeline scrolling.
 • Added a quick "Rate Lull" link in Settings.
