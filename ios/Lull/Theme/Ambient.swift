@@ -191,14 +191,17 @@ struct AmbientSkyMetrics: Equatable {
     var safeLeading: Double
     /// The system's vertical bar carries the navigation (the iPhone Duo folded, or unfolded in landscape): no rail at the left.
     var verticalBarInUse: Bool
+    /// A screen with no app chrome (the sign-in landing, LUL-45): no rail and no second pane, the whole width is open sky.
+    var chromeless: Bool
     init(size: CGSize, layoutMode: LayoutMode? = nil, contentWidth: Double = 0, trailingInset: Double = 0, safeTop: Double = 0, safeLeading: Double = 0,
-         verticalBarInUse: Bool = false) {
+         verticalBarInUse: Bool = false, chromeless: Bool = false) {
         self.size = size; self.layoutMode = layoutMode ?? LayoutMode.pick(size: size); self.contentWidth = contentWidth
         self.trailingInset = max(0, trailingInset); self.safeTop = max(0, safeTop); self.safeLeading = max(0, safeLeading)
         self.verticalBarInUse = verticalBarInUse
+        self.chromeless = chromeless
     }
     /// The left rail shows (`LayoutMode.showsLeftRail`; the phone's dock is a phone-landscape fallback the sky treats like the bar).
-    var showsLeftRail: Bool { LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: verticalBarInUse, usesDock: false) }
+    var showsLeftRail: Bool { !chromeless && LayoutMode.showsLeftRail(layoutMode, usesVerticalBar: verticalBarInUse, usesDock: false) }
 }
 
 /// The open sky: right of the rail, left of a second pane and of the vertical bar's strip.
@@ -213,7 +216,7 @@ struct AmbientSkyFrame: Equatable {
         let rail = NavRailMetrics.of(safeLeading: m.safeLeading, safeTop: m.safeTop, safeBottom: 0)
         let skyLeft = m.showsLeftRail ? max(m.safeLeading, rail.physicalRight) : 0
         let content = m.contentWidth > 0 ? m.contentWidth : w - m.safeLeading - m.trailingInset - (m.showsLeftRail ? rail.railWidth : 0)
-        let twoPane = LayoutMode.homeHasSecondPane(m.layoutMode, contentWidth: content, isLandscape: m.size.width > m.size.height)
+        let twoPane = !m.chromeless && LayoutMode.homeHasSecondPane(m.layoutMode, contentWidth: content, isLandscape: m.size.width > m.size.height)
         let skyRight = w - m.trailingInset - (twoPane ? LayoutMode.secondaryPaneWidth + Double(EdgeMargins.side(m.layoutMode)) : 0)
         let bucket: AmbientOrbBucket = m.layoutMode == .compact ? .compact : (twoPane ? .wide : .rail)
         return AmbientSkyFrame(skyLeft: skyLeft, skyRight: max(skyLeft, skyRight), bucket: bucket, twoPane: twoPane)
@@ -463,6 +466,11 @@ enum AmbientPainter {
 
 // MARK: The view
 
+extension EnvironmentValues {
+    /// The sky is drawn behind a screen with no rail and no second pane (the sign-in landing): `AmbientSkyMetrics.chromeless`.
+    @Entry var ambientChromeless = false
+}
+
 /// Home's sky, behind everything on Home: one Canvas in a TimelineView, 15 frames a second (5 in Low Power Mode), paused when the app is
 /// not active. Reduce Motion: a still frame per scene, a 0.4 s cross-fade between them. Home's only backdrop. Decorative: hidden from
 /// VoiceOver and never takes a touch.
@@ -482,9 +490,10 @@ struct AmbientBackdrop: View {
     @Environment(\.layoutMode) private var layoutMode
     @Environment(\.contentWidth) private var contentWidth
     @Environment(\.windowSafeInsets) private var windowSafeInsets
+    @Environment(\.ambientChromeless) private var chromeless
     private func skyMetrics(_ size: CGSize) -> AmbientSkyMetrics {
         AmbientSkyMetrics(size: size, layoutMode: layoutMode, contentWidth: contentWidth, trailingInset: stripInset,
-                          safeTop: Double(windowSafeInsets.top), safeLeading: Double(windowSafeInsets.leading), verticalBarInUse: verticalBarInUse)
+                          safeTop: Double(windowSafeInsets.top), safeLeading: Double(windowSafeInsets.leading), verticalBarInUse: verticalBarInUse, chromeless: chromeless)
     }
     private var stripInset: Double { Self.stripInset(trailingSafeInset: trailingInset, verticalBar: verticalBarInUse) }
     /// The width of the strip the sky keeps clear of: the trailing safe inset, but only for the vertical bar (a notch in landscape leaves the sky as it was).
