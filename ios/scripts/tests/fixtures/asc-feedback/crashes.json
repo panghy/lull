@@ -1,0 +1,12 @@
+{
+  "data": [
+    {"type": "betaFeedbackCrashSubmissions", "id": "crash-1",
+     "attributes": {"createdDate": "2026-12-18T22:00:00Z", "comment": "Crashed when I tapped stop", "email": "anon.tester@example.net", "deviceModel": "iPhone17,1", "osVersion": "26.2"},
+     "relationships": {"tester": {"data": {"type": "betaTesters", "id": "tester-2"}}, "build": {"data": {"type": "builds", "id": "build-41"}}}}
+  ],
+  "included": [
+    {"type": "betaTesters", "id": "tester-2", "attributes": {"firstName": "", "lastName": "", "email": "anon.tester@example.net"}},
+    {"type": "builds", "id": "build-41", "attributes": {"version": "41"}}
+  ],
+  "links": {"self": "https://api.appstoreconnect.apple.com/v1/apps/6844405353/betaFeedbackCrashSubmissions"}
+}
