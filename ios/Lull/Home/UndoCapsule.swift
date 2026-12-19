@@ -116,10 +116,13 @@ struct UndoCapsule<Mark: View>: View {
         .padding(.leading, 14).padding(.trailing, canUndo ? 8 : 16)
         .frame(minHeight: UndoCapsuleFit.height)
         .frame(maxWidth: UndoCapsuleFit.maxWidth)
-        .glassEffect(GlassRole.plain.glass, in: .capsule)   // the shared light glass of the buttons (#182)
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        // `undoCapsule` is this padded, sized box, whose own frame is the capsule: set outside the glass, iOS 26.5 reported the glass's
+        // inner content instead, without the 14 pt and 8 pt of padding, in a full UI test run (LUL-63)
+        .contentShape(.accessibility, Capsule())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("undoCapsule")
+        .glassEffect(GlassRole.plain.glass, in: .capsule)   // the shared light glass of the buttons (#182)
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
         // VoiceOver hears it as it comes (the capsule is new for each message: it has its own id)
         .onAppear { AccessibilityNotification.Announcement(text).post() }
     }

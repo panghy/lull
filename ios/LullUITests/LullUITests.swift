@@ -545,6 +545,30 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.buttons["logRow.day_start"].waitForExistence(timeout: 5))
     }
 
+    /// #242 on screen: at 4:10 with the Dream feed switch on, the 3:30 dream feed is overdue, and its card (shown through the overdue
+    /// window, to 6:00) asks Feeding or Skip in place of the night line ("Awake since …. Up for good?") and its button. The two tests above
+    /// switch it off to reach the night line; this pins what a parent with the switch on sees instead.
+    @MainActor func testAt410WithTheDreamFeedOnItsOverdueCardReplacesTheNightLineAndButtons() {
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open"])
+        let banner = app.descendants(matching: .any)["decisionBanner"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8), "the overdue dream feed's card")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'dream feed'")).firstMatch.exists, "it is the dream feed's")
+        XCTAssertTrue(app.buttons["decision.feeding"].exists, "Feeding")
+        XCTAssertTrue(app.buttons["decision.skip"].exists, "Skip")
+        XCTAssertFalse(app.staticTexts["nightLine"].exists, "no night line under it")
+        XCTAssertFalse(app.descendants(matching: .any)["upForTheDay"].firstMatch.exists, "nor its Up for the day")
+    }
+
+    /// The same at 4:10 while asleep: the dream feed's card asks in place of the buttons (Up for the day among them).
+    @MainActor func testAt410AsleepWithTheDreamFeedOnItsOverdueCardReplacesTheButtons() {
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        let banner = app.descendants(matching: .any)["decisionBanner"].firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 8), "the overdue dream feed's card")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'dream feed'")).firstMatch.exists, "it is the dream feed's")
+        XCTAssertTrue(app.buttons["decision.feeding"].exists && app.buttons["decision.skip"].exists, "Feeding and Skip")
+        XCTAssertFalse(app.buttons["btn.awake"].exists, "no Up for the day button under it")
+    }
+
     // MARK: Notes and "Logged by"
 
     /// A note typed in the bottle sheet: one line in History, and in the editor (your own entry carries no name).
