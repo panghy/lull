@@ -1,4 +1,6 @@
-// Article text is kept exactly as supplied; only this wrapper is code.
+// Article text is kept exactly as supplied, except two edits Clement approved on 2026-12-19:
+// `utm_source=openai` removed from links, and "Lull: Nap Planner" renamed to
+// "Lull: Baby Sleep Tracker" (the 1.0.2 App Store name). Only this wrapper is code.
 // Source: agency article for lull.family, published 2026-12-19.
 export default `---
 title: "Best Free Baby Sleep Trackers for iPhone: Which Include Nap Advice?"
@@ -21,7 +23,7 @@ Below, we separate ongoing free features from paid planning and temporary trials
 | **Napper** | Yes | An age-based sleep schedule | Personalized sleep analysis is part of Unlimited |
 | **Huckleberry** | Yes | No ongoing SweetSpot predictions | SweetSpot requires Plus or Premium |
 | **Naptime — Baby sleep tracker**, by Luca Kaufmann | Yes; listed as free | Wake-window tracking and nap reminders; automatic predictions are not clearly documented | Better treated as a tracking aid than a verified nap-advice app |
-| **Lull: Nap Planner** | Yes | No ongoing free adaptive planning | AI planning and chat require a paid plan |
+| **Lull: Baby Sleep Tracker** | Yes | No ongoing free adaptive planning | AI planning and chat require a paid plan |
 
 Sources: [Sofi’s prediction guide](https://www.sofibabytracker.com/baby-sleep-predictions), [Napper’s plan comparison](https://napper.app/en/pricing/), [Huckleberry’s membership comparison](https://huckleberrycare.com/product/premium), [Naptime’s US App Store listing](https://apps.apple.com/us/app/naptime-baby-sleep-tracker/id6445921857), and [Lull’s pricing](https://lull.family/).
 
@@ -66,11 +68,11 @@ A useful question during setup is: “Would the features available without Unlim
 
 No. Huckleberry offers ongoing free tracking, but **SweetSpot nap and bedtime predictions are included in Plus and Premium**, not its free membership. Its comparison also places Schedule Creator and data-driven Insights in the paid tiers. ([huckleberrycare.com](https://huckleberrycare.com/product/premium))
 
-The free version still has a clear use: keeping a sleep record. Huckleberry says its basic reports include daily and weekly charts, a list view, and summaries across all membership tiers. Those can help you review what happened, even without an automatically suggested next nap. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/46453238820115-What-s-the-difference-between-basic-reports-free-and-Enhanced-Reports?utm_source=openai))
+The free version still has a clear use: keeping a sleep record. Huckleberry says its basic reports include daily and weekly charts, a list view, and summaries across all membership tiers. Those can help you review what happened, even without an automatically suggested next nap. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/46453238820115-What-s-the-difference-between-basic-reports-free-and-Enhanced-Reports))
 
 **Consider it if:** you want free logging and reports, or are separately evaluating paid predictions.
 
-**Keep in mind:** temporary access to advanced features does not make SweetSpot an ongoing free feature. Huckleberry’s support documentation confirms that SweetSpot requires a paid membership after access ends. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/360053175093-SweetSpot-Manual-Mode-What-is-it-and-how-do-I-use-it?utm_source=openai))
+**Keep in mind:** temporary access to advanced features does not make SweetSpot an ongoing free feature. Huckleberry’s support documentation confirms that SweetSpot requires a paid membership after access ends. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/360053175093-SweetSpot-Manual-Mode-What-is-it-and-how-do-I-use-it))
 
 ## What about NapTime or Naptime?
 
@@ -101,9 +103,9 @@ Then check:
 3. **Everyday usability.** Try recording and correcting a nap while holding your baby.
 4. **Your comfort with tracking.** Choose the amount of logging you actually want to maintain.
 
-Keep predictions in perspective. Huckleberry itself compares SweetSpot to a weather forecast and advises discretion, including during illness and time-zone changes. A suggested time is not a rule your baby must meet. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/360025709813-How-do-I-use-SweetSpot?utm_source=openai))
+Keep predictions in perspective. Huckleberry itself compares SweetSpot to a weather forecast and advises discretion, including during illness and time-zone changes. A suggested time is not a rule your baby must meet. ([huckleberry.zendesk.com](https://huckleberry.zendesk.com/hc/en-us/articles/360025709813-How-do-I-use-SweetSpot))
 
-Whatever app you choose, follow safe-sleep guidance: place babies on their backs for sleep on a firm, flat, noninclined surface, without loose bedding or soft objects. An app’s timing advice does not replace that guidance or your pediatrician’s advice. ([healthychildren.org](https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/back-to-sleep-tummy-to-play.aspx?utm_source=openai))
+Whatever app you choose, follow safe-sleep guidance: place babies on their backs for sleep on a firm, flat, noninclined surface, without loose bedding or soft objects. An app’s timing advice does not replace that guidance or your pediatrician’s advice. ([healthychildren.org](https://www.healthychildren.org/English/ages-stages/baby/sleep/Pages/back-to-sleep-tummy-to-play.aspx))
 
 ## Frequently asked questions
 
