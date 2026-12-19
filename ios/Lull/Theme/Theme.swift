@@ -74,6 +74,8 @@ enum Theme {
     static let sunset = Color(red: 0.98, green: 0.58, blue: 0.33)
     /// Destructive actions, safety banners and errors. Never the overdue accent.
     static let coral = Color(red: 1.0, green: 0.42, blue: 0.40)
+    /// LUL-55: the trash icon beside the × on the editors (#D94343): a deeper, calmer crimson than coral at 3 a.m., still legible on dark glass.
+    static let destructiveRed = Color(red: 0.85, green: 0.26, blue: 0.26)
     /// Overdue (a nap or bedtime past its down-by, a feed late, asleep past must-wake): a calm warm amber-orange (#F59342), warmer than
     /// sand and with none of coral's alarm.
     static let overdue = Color(red: 0.961, green: 0.576, blue: 0.259)

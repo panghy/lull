@@ -214,8 +214,6 @@ struct EventForm: View {
     var error: String? = nil
     /// Who logged it when it was someone else ("Sam"), under the note; nil for your own entries or when not known.
     var loggedBy: String? = nil
-    /// Delete, at the end of the form (it scrolls with it): never a bar pinned over a short sheet's last rows, or a band behind it.
-    var onDelete: (() -> Void)? = nil
     /// LUL-34: how the amounts read and step (the family's unit).
     var unit: VolumeUnit = .ml
     static let feedTypes: Set<String> = [EventKind.bottle, EventKind.breast]
@@ -247,18 +245,19 @@ struct EventForm: View {
                 }.listRowBackground(Color.clear)
             }
             fields
+            // LUL-55: the times in a glass card, as on the Log sheets: flush with the section's rounded clip, it cut the "W" of "When"
             Section {
-                TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
-                             date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start")
-            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel(type: draft.type) : "When",
+                                            date: Binding(get: { draft.start }, set: { draft.moveStart(to: $0) }), now: { now }, id: "start") }
+            }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             if draft.hasEnd {
                 Section {
                     Toggle("Has an end", isOn: Binding(get: { draft.end != nil }, set: { draft.end = $0 ? max(now, draft.start) : nil }))
                         .accessibilityIdentifier("hasEnd")
                     if draft.end != nil {
-                        TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
-                                     now: { now }, earliest: draft.start, id: "end")
-                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        GlassSection { TimeSelector(label: draft.type == EventKind.sleep ? "Woke up" : "Ended", date: Binding(get: { draft.end ?? now }, set: { draft.end = $0 }),
+                                                    now: { now }, earliest: draft.start, id: "end") }
+                            .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
                 }
             }
@@ -274,13 +273,6 @@ struct EventForm: View {
             }
             if let error {
                 Section { Text(error).font(Theme.ui(14)).foregroundStyle(Theme.coral).accessibilityIdentifier("formError") }
-            }
-            if let onDelete {
-                Section {
-                    Button("Delete", role: .destructive, action: onDelete)
-                        .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false))
-                        .accessibilityIdentifier("deleteEvent")
-                }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             }
         }
         .scrollContentBackground(.hidden).accessibilityIdentifier("eventForm")
