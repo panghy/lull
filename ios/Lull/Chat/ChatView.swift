@@ -45,7 +45,10 @@ struct ChatView: View {
         VStack(spacing: 0) {
             header
             ScrollView {
-                    LazyVStack(spacing: 10) {
+                    // every row laid out, not a lazy stack: on iOS 26.5 a send with the keyboard up could set the lazy stack and the bottom
+                    // anchor re-anchoring each other on every pass (rows measured, the bottom moved, measured again), freezing the page with the
+                    // memory climbing (LUL-63). The thread is at most the server's 300 messages (ChatStreamUITests: a full one stays prompt).
+                    VStack(spacing: 10) {
                         if store.chat.isEmpty {
                             Text("Ask about today's plan, or tell Lull what happened.").font(Theme.ui(15)).foregroundStyle(Theme.textDim)
                                 .multilineTextAlignment(.center).padding(.top, 40)
@@ -155,8 +158,8 @@ struct ChatView: View {
     private func toBottom(animated: Bool = true) {
         DispatchQueue.main.async {
             // an animated scroll passes above the bottom on its way: the pin ignores its frames until the scroll view is idle
-            // to the bottom marker (the last row), not the edge: a lazy stack lays that row out and lands on it, where the edge trusts its
-            // estimated height, which jumps at the accessibility text sizes and left the SE scrolled past everything it had drawn
+            // to the bottom marker (the last row), not the edge: when the thread was a lazy stack the edge trusted its estimated height,
+            // which jumped at the accessibility text sizes and left the SE scrolled past everything it had drawn; the marker lands exactly
             if animated && !reduceMotion { updatePin { $0.appScrollStarted() }; withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
             else { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { position.scrollTo(id: ChatScroll.bottomID, anchor: .bottom) } }
         }

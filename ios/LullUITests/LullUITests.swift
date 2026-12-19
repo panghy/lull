@@ -1911,6 +1911,49 @@ final class LullUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chatStatePill"].firstMatch.label.hasPrefix("Asleep"), "the pill follows the logged sleep")
     }
 
+    /// LUL-63: on iOS 26.5 a send with the keyboard up could set the thread's lazy stack and its bottom scroll anchor re-anchoring each
+    /// other on every pass: the main thread at 100%, memory climbing, the page frozen as the sent message came in, and XCUITest timing
+    /// out after 60 s waiting for the app to idle. It happened on about one run in three, so this sends several in a row with the
+    /// keyboard up, each also moving the state pill to a new text, and checks each lands promptly.
+    @MainActor func testTheChatStaysResponsiveWhenEachSendChangesTheStatePill() {
+        let app = launch(extra: ["LULL_SEED_CHAT": "long"])
+        tap(app, "tab.chat")
+        let input = app.textFields["chatInput"]
+        XCTAssertTrue(input.waitForExistence(timeout: 8))
+        input.tap()
+        XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")
+        let pill = app.descendants(matching: .any)["chatStatePill"].firstMatch
+        var seen: Set<String> = [pill.label]
+        for time in ["11:15", "12:05", "12:40", "1:05", "1:50", "2:10"] {
+            input.typeText("he fell asleep at \(time)")
+            tap(app, "chatSend")
+            let start = Date()
+            let receipt = app.staticTexts["Logged sleep from \(time)"]
+            XCTAssertTrue(receipt.waitForExistence(timeout: 8), "the reply to \(time) arrives")
+            // a hung app answers this only after XCUITest's 60 s wait for it to idle
+            XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the app answered promptly after sending \(time)")
+            XCTAssertTrue(pill.label.hasPrefix("Asleep"), "the pill follows the logged sleep: \(pill.label)")
+            seen.insert(pill.label)
+            XCTAssertTrue(input.waitForExistence(timeout: 2))
+        }
+        XCTAssertGreaterThanOrEqual(seen.count, 4, "each send moved the pill to a new text: \(seen)")
+    }
+
+    /// The on-screen keyboard is up and has stopped moving (the same frame on two looks in a row).
+    @MainActor func waitKeyboardSettled(_ app: XCUIApplication, timeout: TimeInterval = 8) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitForExistence(timeout: timeout) else { return false }
+        let end = Date().addingTimeInterval(timeout)
+        var last = CGRect.null
+        while Date() < end {
+            let f = keyboard.exists ? keyboard.frame : .null
+            if !f.isEmpty, f == last { return true }
+            last = f
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return false
+    }
+
     @MainActor func waitHittable(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end { if el.exists && el.isHittable { return true }; RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }

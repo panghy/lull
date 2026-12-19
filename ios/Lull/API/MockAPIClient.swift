@@ -591,14 +591,16 @@ final class MockAPIClient: APIClient {
         chatHistoryCalls += 1
         try missing("chat")
         if chat.isEmpty && ProcessInfo.processInfo.environment["LULL_SEED_CHAT"] == "long" {
-            // a thread taller than the screen, to check the page opens on the newest message
+            // a thread taller than the screen, to check the page opens on the newest message; LULL_SEED_CHAT_COUNT=300: as long as the
+            // server keeps (its 300 visible messages), to check a full thread stays responsive
             let t = clock()
             var long: [ChatMessageDTO] = []
-            for i in 0..<24 {
+            let count = Int(ProcessInfo.processInfo.environment["LULL_SEED_CHAT_COUNT"] ?? "") ?? 24
+            for i in 0..<count {
                 let n = i / 2 + 1
                 let mine = i % 2 == 0
                 let text = mine ? "Question \(n): is the afternoon nap still on track?" : "Answer \(n): yes, the next nap is planned near 3:45, a little after the usual window."
-                let at: Date = t.addingTimeInterval(Double(i - 24) * 120)
+                let at: Date = t.addingTimeInterval(Double(i - count) * 120)
                 long.append(ChatMessageDTO(id: "l\(i)", kind: mine ? "parent" : "model", text: text, createdAt: at))
             }
             chat = long
