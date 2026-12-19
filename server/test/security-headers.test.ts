@@ -42,6 +42,8 @@ describe("next.config.ts global security & CSP headers (LUL-4)", () => {
       "/privacy",
       "/terms",
       "/support",
+      "/blog",
+      "/blog/best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice",
       "/join/lull_inv_abc123",
       "/openrouter/callback",
       "/api/health",
@@ -62,7 +64,14 @@ describe("next.config.ts global security & CSP headers (LUL-4)", () => {
   it("emits tight static-compatible CSP and Referrer-Policy on public pages without breaking RSC or /_vercel/* analytics", async () => {
     const rules = await loadHeaderRules();
 
-    for (const pathname of ["/", "/privacy", "/terms", "/support"]) {
+    for (const pathname of [
+      "/",
+      "/privacy",
+      "/terms",
+      "/support",
+      "/blog",
+      "/blog/best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice",
+    ]) {
       const h = headersForPath(rules, pathname);
       expect(h.get("referrer-policy"), pathname).toEqual([
         "strict-origin-when-cross-origin",

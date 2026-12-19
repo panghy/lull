@@ -470,6 +470,7 @@ describe("public lull.family pages & repo hygiene", () => {
     expect(homeHtml).toContain('class="lull-footer-link" href="/privacy"');
     expect(homeHtml).toContain('class="lull-footer-link" href="/terms"');
     expect(homeHtml).toContain('class="lull-footer-link" href="/support"');
+    expect(homeHtml).toContain('class="lull-footer-link" href="/blog"');
     expect(homeHtml).toContain('class="lull-footer-link" href="https://github.com/panghy/lull"');
     expect(homeHtml).toContain('class="lull-footer-link" href="mailto:hello@lull.family"');
 
@@ -479,6 +480,7 @@ describe("public lull.family pages & repo hygiene", () => {
       expect(subHtml).toMatch(/href="\/privacy"[^>]*min-height:44px/);
       expect(subHtml).toMatch(/href="\/terms"[^>]*min-height:44px/);
       expect(subHtml).toMatch(/href="\/support"[^>]*min-height:44px/);
+      expect(subHtml).toMatch(/href="\/blog"[^>]*min-height:44px/);
       expect(subHtml).toMatch(/href="mailto:hello@lull\.family"[^>]*min-height:44px/);
     }
 
