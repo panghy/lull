@@ -513,7 +513,9 @@ final class LullUITests: XCTestCase {
 
     /// Awake late in the night: "Awake since …. Up for good?" with Up for the day, which ends the night.
     @MainActor func testUpForTheDayFromTheStatusLineEndsTheNight() {
-        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open"])   // the night ended at 12:10 AM: awake since
+        // the night ended at 12:10 AM: awake since. The Dream feed switch is off: at 4:10 the 3:30 dream feed would be overdue, and its card
+        // (#242: shown through the overdue window, to 6:00) asks in place of the night line and the buttons
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_DREAM_FEED": "off"])
         let line = app.staticTexts["nightLine"]
         XCTAssertTrue(line.waitForExistence(timeout: 8))
         XCTAssertTrue(line.label.hasSuffix("Up for good?"), line.label)
@@ -529,7 +531,9 @@ final class LullUITests: XCTestCase {
 
     /// Asleep late in the night, the wake button is Up for the day: it ends the sleep and the night.
     @MainActor func testAsleepLateInTheNightTheButtonIsUpForTheDay() {
-        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1"])
+        // the Dream feed switch is off: at 4:10 the 3:30 dream feed would be overdue, and its card (#242: shown through the overdue window,
+        // to 6:00) asks in place of the buttons
+        let app = launch(now: "2026-12-08T04:10", extra: ["LULL_PLAN_NIGHT": "open", "LULL_OPEN_NIGHT": "1", "LULL_DREAM_FEED": "off"])
         let wake = app.buttons["btn.awake"]
         XCTAssertTrue(wake.waitForExistence(timeout: 8))
         XCTAssertEqual(wake.label, "Up for the day")
@@ -785,7 +789,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testTheModelPickerSearchesChoosesAndSaves() {
         let app = launch()
         tap(app, "tab.settings")
-        app.buttons["modelPicker"].tap()
+        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
         XCTAssertTrue(app.buttons["model.anthropic/claude-sonnet-5.5"].waitForExistence(timeout: 8), "Recommended on top")
         XCTAssertTrue(app.staticTexts["Recommended"].exists && app.staticTexts["All models"].exists)
         let search = app.searchFields.firstMatch
@@ -801,7 +805,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testAFailedModelSaveKeepsTheListOpenAndSaysSoThenASecondTapSaves() {
         let app = launch(extra: ["LULL_FAIL_MODEL_SAVE": "1"])
         tap(app, "tab.settings")
-        app.buttons["modelPicker"].tap()
+        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
         let llama = app.buttons["model.meta-llama/llama-4-70b"]
         XCTAssertTrue(llama.waitForExistence(timeout: 8))
         llama.tap()
@@ -816,7 +820,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testOfflineThePickerShowsOnlyTheRecommendedModels() {
         let app = launch(extra: ["LULL_MISSING_ROUTES": "models"])
         tap(app, "tab.settings")
-        app.buttons["modelPicker"].tap()
+        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
         XCTAssertTrue(app.buttons["model.google/gemini-3-flash"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["All models"].exists, "no full list without the route")
     }
@@ -828,7 +832,7 @@ final class LullUITests: XCTestCase {
     @MainActor func testSettingsFieldKeyboardAndTabBar() {
         let app = launch()
         tap(app, "tab.settings")
-        app.buttons["modelPicker"].tap()
+        settingsRow(app, "modelPicker").tap()   // below Babies, Stats and Subscription since #197: scroll to it
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 8))
         search.tap(); search.typeText("abc")
@@ -1429,6 +1433,8 @@ final class LullUITests: XCTestCase {
         let confirm = app.buttons["Remove Theo"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
+        // the row goes once the removal is through (it can still be leaving just after the confirm, LUL-61), and does not come back
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForNonExistence(timeout: 3), "Theo is removed")
         XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.descendants(matching: .any)["babyRow.Mia"].firstMatch.exists)
     }
@@ -1446,6 +1452,8 @@ final class LullUITests: XCTestCase {
         let confirm = app.buttons["Remove Theo"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
+        // the row goes once the removal is through (it can still be leaving just after the confirm, LUL-61), and does not come back
+        XCTAssertTrue(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForNonExistence(timeout: 3), "Theo is removed")
         XCTAssertFalse(app.descendants(matching: .any)["babyRow.Theo"].firstMatch.waitForExistence(timeout: 3))
         tap(app, "tab.home")
         let chip = app.buttons["babyChip"].firstMatch
@@ -1943,6 +1951,9 @@ final class LullUITests: XCTestCase {
         XCTAssertFalse(oldest.exists && oldest.isHittable, "the oldest is scrolled away")
         let input = app.textFields["chatInput"]
         input.tap()
+        // the keyboard is up and still before anything is checked against it: on a fresh simulator it can come up seconds after the field
+        // has the focus, and Send rides up with it, so a tap aimed at Send mid-rise lands where it was (LUL-61)
+        XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")
         XCTAssertTrue(waitHittable(newest), "the keyboard does not cover the newest message")
         input.typeText("he fell asleep at 2:10")
         tap(app, "chatSend")
@@ -1954,6 +1965,21 @@ final class LullUITests: XCTestCase {
         tap(app, "tab.home"); tap(app, "tab.chat")
         XCTAssertTrue(waitHittable(app.staticTexts["Logged sleep from 2:10"]))
         XCTAssertTrue(app.descendants(matching: .any)["chatStatePill"].firstMatch.label.hasPrefix("Asleep"), "the pill follows the logged sleep")
+    }
+
+    /// The on-screen keyboard is up and has stopped moving (the same frame on two looks in a row).
+    @MainActor func waitKeyboardSettled(_ app: XCUIApplication, timeout: TimeInterval = 8) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitForExistence(timeout: timeout) else { return false }
+        let end = Date().addingTimeInterval(timeout)
+        var last = CGRect.null
+        while Date() < end {
+            let f = keyboard.exists ? keyboard.frame : .null
+            if !f.isEmpty, f == last { return true }
+            last = f
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return false
     }
 
     @MainActor func waitHittable(_ el: XCUIElement, timeout: TimeInterval = 5) -> Bool {
@@ -1969,6 +1995,7 @@ final class LullUITests: XCTestCase {
         let input = app.textFields["chatInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
+        XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")   // it can come up late on a simulator (LUL-61)
         input.typeText("a half written message")
         XCTAssertFalse(app.descendants(matching: .any)["logButton"].firstMatch.isHittable, "no tab bar between the keyboard and the input")
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Ask about'")).firstMatch.tap()
@@ -2119,6 +2146,7 @@ final class LullUITests: XCTestCase {
         let input = app.textFields["chatInput"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
+        XCTAssertTrue(waitKeyboardSettled(app), "the keyboard came up")   // Send rides up with it: tap it once still (LUL-61)
         input.typeText("he has a fever")
         tap(app, "chatSend")
         XCTAssertTrue(exists(app, "doctorLine", timeout: 8))
