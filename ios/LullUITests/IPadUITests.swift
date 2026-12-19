@@ -275,7 +275,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
         // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ] in the pane's own bar, in reach without scrolling
-        let trash = app.buttons["deleteEvent"], save = app.buttons["saveEvent"], cancel = app.buttons["Cancel"].firstMatch
+        let trash = app.buttons["deleteEvent"], save = app.buttons["saveEvent"], cancel = app.buttons["closeEvent"]
         XCTAssertTrue(trash.waitForExistence(timeout: 5)); XCTAssertTrue(trash.isHittable, "no scrolling to reach it")
         XCTAssertTrue(cancel.exists, "the × closes the pane")
         XCTAssertLessThan(cancel.frame.maxX, trash.frame.minX + 1, "× first, the trash beside it")

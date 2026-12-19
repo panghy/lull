@@ -40,15 +40,12 @@ final class Lul55ShotsUITests: XCTestCase {
             shot("iphone-confirm-\(look)")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap(); sleep(1)   // a popover: a tap outside dismisses it
             XCTAssertFalse(el(app, "confirmDelete").exists, "dismissed without deleting")
-            app.buttons["Cancel"].firstMatch.tap()
-            XCTAssertFalse(el(app, "saveEvent").waitForExistence(timeout: 2), "the × closed the editor")
+            el(app, "closeEvent").tap()
+            XCTAssertTrue(el(app, "saveEvent").waitForNonExistence(timeout: 5), "the × closed the editor")
             let sleepRow = app.buttons.matching(identifier: "logRow.sleep").firstMatch
             if sleepRow.waitForExistence(timeout: 5) {
                 sleepRow.tap(); XCTAssertTrue(el(app, "saveEvent").waitForExistence(timeout: 5)); sleep(1)
-                shot("iphone-sleep-top-\(look)")
-                for _ in 0..<3 { el(app, "eventForm").swipeUp() }
-                sleep(1)
-                shot("iphone-sleep-bottom-\(look)")
+                shot("iphone-sleep-\(look)")   // the whole form fits: its end (the note) is in the shot
             }
             app.terminate()
         }
@@ -60,6 +57,33 @@ final class Lul55ShotsUITests: XCTestCase {
         tap(app, "deleteEvent"); XCTAssertTrue(el(app, "confirmDelete").waitForExistence(timeout: 5)); sleep(1)
         shot("iphone-decision-confirm-day")
         app.terminate()
+    }
+
+    /// The editor under the real night tint (the baby down for the night, so Home is in its night state), and the longest form (a
+    /// bottle) end to end: no Delete at its end.
+    @MainActor func testPhoneNightTintAndFormEndShots() throws {
+        try XCTSkipIf(dir == nil, "LULL_SHOT_DIR not set")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPhone")
+        XCUIDevice.shared.orientation = .portrait
+        let night = launch("2026-12-08T23:40")
+        tap(night, "btn.asleep"); tap(night, "confirm.asleep")
+        XCTAssertTrue(night.staticTexts["Asleep"].waitForExistence(timeout: 8)); sleep(1)
+        shot("iphone-night-home")
+        tap(night, "logButton"); tap(night, "tile.diaper"); tap(night, "diaper.wet")
+        tap(night, "tab.history")
+        tap(night, "logRow.diaper"); XCTAssertTrue(el(night, "saveEvent").waitForExistence(timeout: 5)); sleep(1)
+        shot("iphone-diaper-nighttint")
+        tap(night, "deleteEvent"); XCTAssertTrue(el(night, "confirmDelete").waitForExistence(timeout: 5)); sleep(1)
+        shot("iphone-confirm-nighttint")
+        night.terminate()
+
+        let day = launch("2026-12-08T14:10")
+        tap(day, "tab.history")
+        tap(day, "logRow.feed_bottle"); XCTAssertTrue(el(day, "saveEvent").waitForExistence(timeout: 5)); sleep(1)
+        // the longest form (a bottle) fits on an iPhone 17 Pro: one shot shows it end to end, the note last and no Delete under it
+        XCTAssertFalse(el(day, "deleteEvent").frame.minY > el(day, "eventForm").frame.midY, "no Delete at the end of the form")
+        shot("iphone-bottle-form")
+        day.terminate()
     }
 
     @MainActor func testWideShots() throws {

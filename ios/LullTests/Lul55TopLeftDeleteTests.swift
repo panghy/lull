@@ -15,31 +15,31 @@ import SwiftUI
         return String(rest[..<hi.lowerBound])
     }
 
-    private func components(_ c: Color) -> (r: Double, g: Double, b: Double) {
-        let r = c.resolve(in: EnvironmentValues())
-        return (Double(r.red), Double(r.green), Double(r.blue))
-    }
-
-    /// Relative luminance (WCAG) from the resolved (linear) components.
+    /// WCAG 2 relative luminance: the resolved sRGB components, linearised.
     private func luminance(_ c: Color) -> Double {
-        let x = components(c)
-        return 0.2126 * x.r + 0.7152 * x.g + 0.0722 * x.b
+        let r = c.resolve(in: EnvironmentValues())
+        func lin(_ v: Float) -> Double { let x = Double(v); return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r.red) + 0.7152 * lin(r.green) + 0.0722 * lin(r.blue)
+    }
+    private func contrast(_ a: Color, _ b: Color) -> Double {
+        let x = luminance(a), y = luminance(b)
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
     // MARK: Theme
 
     func testDestructiveRedIsADeeperCalmerRedThanCoral() {
-        let red = components(Theme.destructiveRed), coral = components(Theme.coral)
-        XCTAssertNotEqual(red.r, coral.r, accuracy: 0.0001)
+        let r = Theme.destructiveRed.resolve(in: EnvironmentValues())
         XCTAssertLessThan(luminance(Theme.destructiveRed), luminance(Theme.coral), "darker than coral")
-        XCTAssertGreaterThan(red.r, red.g * 2, "still clearly a red")
-        XCTAssertGreaterThan(red.r, red.b * 2)
+        XCTAssertGreaterThan(r.red, r.green * 2, "still clearly a red"); XCTAssertGreaterThan(r.red, r.blue * 2)
     }
 
-    func testDestructiveRedStaysLegibleOnTheDarkSheet() {
-        // ≥ 3:1 against the darkest sheet background (a non-text icon on dark glass)
-        let fg = luminance(Theme.destructiveRed), bg = luminance(TintPalette.night.bg)
-        XCTAssertGreaterThanOrEqual((fg + 0.05) / (bg + 0.05), 3)
+    /// A non-text icon needs 3:1 (WCAG 1.4.11) on every background the bar sits over: each state's sky, top (bgTop) and bottom (bg).
+    func testDestructiveRedIsAtLeastThreeToOneOnEveryPalette() {
+        for (name, p) in [("awake", TintPalette.awake), ("asleep", TintPalette.asleep), ("night", TintPalette.night)] {
+            XCTAssertGreaterThanOrEqual(contrast(Theme.destructiveRed, p.bgTop), 3, "\(name).bgTop")
+            XCTAssertGreaterThanOrEqual(contrast(Theme.destructiveRed, p.bg), 3, "\(name).bg")
+        }
     }
 
     // MARK: EventEditor
@@ -59,7 +59,7 @@ import SwiftUI
 
     func testTheEditorHasCloseThenTrashOnTheLeftAndSaveOnTheRight() throws {
         let s = try section(try source("Lull/Log/LogViews.swift"), from: "struct EventEditor", to: "struct LogListView")
-        for needle in ["Image(systemName: \"xmark\") }.accessibilityLabel(\"Cancel\")",
+        for needle in ["Image(systemName: \"xmark\") }.accessibilityLabel(\"Cancel\").accessibilityIdentifier(\"closeEvent\")",
                        "EditorTrash.spacer", "ToolbarItem(placement: .topBarLeading)", "EditorTrash(confirm: $confirmDelete)",
                        ".accessibilityIdentifier(\"saveEvent\")", "placement: .confirmationAction"] {
             XCTAssertTrue(s.contains(needle), needle)
@@ -84,21 +84,20 @@ import SwiftUI
         XCTAssertTrue(try source("Lull/Babies/BabiesViews.swift").contains("babyRemove"))
     }
 
-    /// The times sit in a glass card (as on the Log sheets): no longer flush with the section's rounded clip, which cut the "W" of "When".
+    /// The times sit in a glass card (as on the Log sheets). The on-screen inset (the "W" of "When" clear of the clip) is checked by
+    /// LullUITests.testTheEditorsTrashSitsBesideTheCloseAndAsksBeforeDeleting.
     func testTheTimesSitInsideAGlassSection() throws {
         let s = try source("Lull/Log/EventForm.swift")
         let body = try section(s, from: "var body: some View", to: "@ViewBuilder private var fields")
         XCTAssertTrue(body.contains("GlassSection { TimeSelector(label: draft.hasEnd ? TimeSelector.startLabel"), "the start or When")
         XCTAssertTrue(body.contains("GlassSection { TimeSelector(label: draft.type == EventKind.sleep ? \"Woke up\""), "the end")
-        XCTAssertFalse(body.contains("EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))\n            if draft.hasEnd"),
-                       "no bare row flush with the clip")
     }
 
     // MARK: DecisionDetailView
 
     func testTheDecisionHasTheSameTopBarAndNoBottomBar() throws {
         let s = try section(try source("Lull/Log/LogViews.swift"), from: "struct DecisionDetailView", to: nil)
-        for needle in ["Image(systemName: \"xmark\") }.accessibilityLabel(\"Done\").accessibilityIdentifier(\"closeDecision\")",
+        for needle in ["Image(systemName: \"xmark\") }.accessibilityLabel(\"Close\").accessibilityIdentifier(\"closeDecision\")",
                        "EditorTrash.spacer", "EditorTrash(confirm: $confirmDelete)"] {
             XCTAssertTrue(s.contains(needle), needle)
         }

@@ -35,7 +35,7 @@ struct EventEditor: View {
                     // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ]. The × keeps "Cancel" for VoiceOver; the trash asks before it deletes. Both are
                     // leading items in this order (a cancellation-action × would be placed after the leading trash).
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel")
+                        Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel").accessibilityIdentifier("closeEvent")
                     }
                     EditorTrash.spacer
                     ToolbarItem(placement: .topBarLeading) {
@@ -257,7 +257,7 @@ struct DecisionDetailView: View {
             .toolbar {
                 // LUL-55: the editor's bar, [ × ] [ 🗑 ], with nothing to save
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Done").accessibilityIdentifier("closeDecision")
+                    Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close").accessibilityIdentifier("closeDecision")
                 }
                 EditorTrash.spacer
                 ToolbarItem(placement: .topBarLeading) {
