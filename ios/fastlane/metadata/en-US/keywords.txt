@@ -1,1 +1,1 @@
-planner,newborn,infant,nursing,breastfeeding,bottle,diaper,bedtime,schedule,routine,caregiver,sync
+schedule,newborn,feeding,diaper,wake,windows,bedtime,caregiver,sync,breastfeeding,infant,bottle
