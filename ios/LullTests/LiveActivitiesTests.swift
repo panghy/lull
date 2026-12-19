@@ -517,6 +517,8 @@ import SwiftUI
         XCTAssertEqual(card.state.phaseKind, .nap)
         XCTAssertEqual(card.staleDates.last??.timeIntervalSince(clockNow), 12)
         XCTAssertNotNil(store.openSleep(ofBaby: mia.id), "written at once, before the 10 seconds")
+        // the send runs beside the hold, not before it (see testWhenTheHoldStartsItsWritesHaveNotGoneOutYet): wait for the outbox
+        await store.flush()
         XCTAssertEqual(mock.widgetActions.last?.action, "commit", "and sent")
 
         // a stale Undo (another token) does nothing
@@ -533,6 +535,54 @@ import SwiftUI
         gate.open()
         await tap.value
         XCTAssertEqual(card.updates.count, updates)
+    }
+
+    /// LUL-58: the hold starts before the writes it queued have had a turn on the main actor. The send runs in its own task, so a test
+    /// that looks at what was sent must wait for the outbox; whether it went out by the time the hold is seen is down to scheduling.
+    func testWhenTheHoldStartsItsWritesHaveNotGoneOutYet() async throws {
+        let (mock, store) = try await twoBabies()
+        let host = FakeHost()
+        let manager = makeManager(store, mock, host: host)
+        await manager.reconcile()
+        let card = try XCTUnwrap(host.handles.first { $0.babyId == mia.id })
+        let sending = Gate(), undoWindow = Gate()
+        var atHold: (sent: [String?], sending: Bool)?
+        // seen from inside the hold, the earliest a test can look: the order of the main actor's work, not a timing
+        undoWindow.onWait = { atHold = (mock.widgetActions.map(\.action), sending.waiting) }
+        manager.flushWrites = { await sending.wait(); await store.flush() }
+        manager.wait = { _ in await undoWindow.wait() }
+        manager.newToken = { "tok-1" }
+        let tap = Task { await manager.perform(LullActivityRequest(babyId: mia.id, action: .asleep, rowId: "m-n2")) }
+        try await until { undoWindow.waiting && sending.waiting }
+        let held = try XCTUnwrap(atHold)
+        XCTAssertFalse(held.sent.contains("commit"), "nothing is sent yet when the hold starts")
+        XCTAssertFalse(held.sending, "the manager's send has not started either")
+        // waiting for the outbox sends it, with the hold still showing
+        await store.flush()
+        XCTAssertEqual(mock.widgetActions.last?.action, "commit")
+        XCTAssertEqual(card.state.localUndo?.token, "tok-1")
+        sending.open(); undoWindow.open()
+        await tap.value
+    }
+
+    /// LUL-58: a flush that finds one running waits for it, and that one still sends a write queued while it was sending, in the same pass.
+    func testAFlushThatFindsOneRunningReturnsOnlyOnceAWriteQueuedMeanwhileIsSent() async throws {
+        let (mock, store) = try await twoBabies()
+        let pushing = Gate()
+        var held = false
+        mock.onPut = { if !held { held = true; await pushing.wait() } }
+        let first = store.log(EventKind.diaper, payload: ["kind": "wet"])
+        let running = Task { await store.flush() }
+        try await until { pushing.waiting }
+        // queued while the first push is out
+        let second = store.log(EventKind.diaper, payload: ["kind": "dirty"])
+        let late = Task { await store.flush() }
+        try await until { mock.pushBatches.count == 1 }
+        pushing.open()
+        await late.value
+        XCTAssertEqual(mock.pushBatches.flatMap { $0 }.filter { [first.id, second.id].contains($0) }, [first.id, second.id], "both sent, in order")
+        XCTAssertEqual(store.pendingCount, 0)
+        await running.value
     }
 
     func testAfterTheHoldTheCardSettlesOrEnds() async throws {
@@ -695,8 +745,9 @@ import SwiftUI
         manager.wait = { _ in await undoWindow.wait() }
         manager.newToken = { "tok-1" }
         let tap = Task { await manager.perform(LullActivityRequest(babyId: mia.id, action: .asleep, rowId: "m-n2")) }
-        try await until { undoWindow.waiting }
-        XCTAssertTrue(sending.waiting, "the 10 seconds run while the writes are still going out")
+        // the 10 seconds run while the writes are still going out: both are under way at once (the send starts in its own task,
+        // which may have its turn only after the hold has started, so wait for both rather than check the send at once)
+        try await until { undoWindow.waiting && sending.waiting }
         XCTAssertEqual(card.state.localUndo?.token, "tok-1")
         // past the card's own expiry time, a sync, the foreground or a settle still leave the hold alone
         clockNow = clockNow.addingTimeInterval(60)
@@ -1450,6 +1501,8 @@ import SwiftUI
 @MainActor final class Gate {
     private var k: CheckedContinuation<Void, Never>?
     private(set) var waiting = false
-    func wait() async { waiting = true; await withCheckedContinuation { k = $0 } }
+    /// Runs as the wait starts, before anything else on the main actor gets a turn.
+    var onWait: (() -> Void)?
+    func wait() async { waiting = true; onWait?(); await withCheckedContinuation { k = $0 } }
     func open() { k?.resume(); k = nil }
 }
