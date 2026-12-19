@@ -380,3 +380,21 @@ import SwiftUI
         }
     }
 }
+
+// MARK: LUL-46: the night ring's morning wake arc comes from the bedtime row
+
+extension DayRingModelTests {
+    func testTheNightRingShowsTheBedtimeMorningWindowBeforeAndAfterAnOvernightFeed() {
+        let g = Gradient(cueFrom: t(18, 40), idealDown: t(19), mustDownBy: t(19, 20), canWakeFrom: t(29, 30), shouldWakeBy: t(30, 45), mustWakeBy: t(31, 30))
+        let p = PlanDTO(rows: [PlanRow(id: "bedtime", kind: PlanKind.bedtime, earliest: t(18, 45), likely: t(19), latest: t(19, 20), gradient: g, sleepEventId: "n1")],
+                        dayStart: t(7, 5), createdAt: t(19))
+        let morning = DayRingModel.Window(kind: .wake, opens: t(29, 30), turns: t(30, 45), closes: t(31, 30))
+        let before = ring(now: t(26), events: [sleep("n1", t(19, 10), nil)], plan: p)
+        XCTAssertTrue(before.isNight)
+        XCTAssertEqual(before.windows, [morning], "the first sleep of the night")
+        let resettled = [sleep("n1", t(19, 10), t(26, 40)), feed("f1", t(26, 45)), sleep("n2", t(27, 5), nil)]
+        let after = ring(now: t(28, 35), events: resettled, plan: p)
+        XCTAssertTrue(after.isNight)
+        XCTAssertEqual(after.windows, [morning], "the re-settle after the feed keeps the bedtime row's morning")
+    }
+}

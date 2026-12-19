@@ -13,8 +13,16 @@ struct ZoneBarModel: Equatable {
     var start: Date
     var end: Date
     var marks: [Mark]
-    /// When the window opens (the sleepy cues, awake): before that the bar says "opens in ...".
+    /// When the window opens (the sleepy cues, awake; the can-wake time, by night): before that the bar says "opens in ..." (`opensLabel`).
     var opensAt: Date? = nil
+    /// What the bar says before `opensAt`: "opens in " by day, "morning in " by night.
+    var opensLabel: String = "opens in "
+    /// The end is a real limit (a must-wake, should-wake or down-by). False for a cached bedtime that only knows when the morning may
+    /// begin (`canWakeFrom`): its end is then no limit, and the bar never says "past the limit" for it.
+    var hasUpperBound = true
+    /// The night's morning bar: the mark (by index) from which the morning wake zone is lit. Before it the overnight stretch is muted
+    /// twilight (`ZoneBarView.morningStops`). Nil: the one-stage day bar.
+    var litFrom: Int? = nil
 
     /// The bar shows no title; VoiceOver still names the window, and reads the time left and each mark with its time.
     func accessibilityLabel(now: Date, calendar: Calendar = .current) -> String {
@@ -26,7 +34,7 @@ struct ZoneBarModel: Equatable {
     /// Where the marks (and their labels) sit across the bar: fixed places, as in the mockup, so a label is always under its tick.
     var slots: [Double] {
         switch marks.count {
-        case 4: [0, 0.42, 0.71, 1]
+        case 4: [0, 0.34, 0.67, 1]
         case 3: [0, 0.5, 1]
         case 2: [0, 1]
         case 1: [0]
@@ -83,10 +91,11 @@ struct ZoneBarModel: Equatable {
     /// Where a tick's left edge goes: centred on its place, but never past the bar's ends.
     static func tickX(slot: Double, width: Double, tickWidth: Double) -> Double { min(max(width * slot - tickWidth / 2, 0), width - tickWidth) }
 
-    func isPastLimit(now: Date) -> Bool { end <= now }
+    func isPastLimit(now: Date) -> Bool { hasUpperBound && end <= now }
 
     func timeLeft(now: Date) -> String {
-        if let o = opensAt, now < o { return "opens in " + HomeModel.durationText(o.timeIntervalSince(now)) }
+        if let o = opensAt, now < o { return opensLabel + HomeModel.durationText(o.timeIntervalSince(now)) }
+        if !hasUpperBound { return "morning open" }
         let left = end.timeIntervalSince(now)
         if isPastLimit(now: now) { return "past the limit" }
         return HomeModel.durationText(left) + " left"
@@ -347,6 +356,19 @@ struct RingCentre: Equatable {
         return own ?? (h.isNight ? plan?.rows.last(where: { $0.kind == PlanKind.bedtime })?.gradient : nil)
     }
 
+    /// The night's morning gradient for the zone bar: `wakeGradient`, else (a cached bedtime that knows only when the morning may begin)
+    /// the sleep's own row, else the plan's bedtime row.
+    /// Only a gradient whose wake end (`mustWakeBy ?? shouldWakeBy ?? canWakeFrom`) is after the sleep began counts: yesterday's cached
+    /// bedtime row (its morning long past) never makes tonight's 7:35 PM bedtime "past the limit".
+    static func morningGradient(home h: HomeModel, plan: PlanDTO?) -> Gradient? {
+        func fresh(_ g: Gradient?) -> Gradient? {
+            guard let g, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom, end > h.since else { return nil }
+            return g
+        }
+        let beds = (plan?.rows ?? []).filter { $0.kind == PlanKind.bedtime }.reversed().map(\.gradient)
+        return ([wakeGradient(home: h, plan: plan), h.sleepRow?.gradient] + beds).lazy.compactMap(fresh).first
+    }
+
     /// The soonest thing first. An overdue nap or bedtime ("Nap now") before anything; then a predicted feed that is due ("Feed now",
     /// "Dream feed now"), except during a daytime nap whose wake counts down (the wake first: a regular feed waits); then, within the hour, the soonest countdown of the nap or bedtime, the wake, the dream feed and the predicted feeds
     /// ("Feed in", awake, asleep or stirring: night feeds too), a tie going to the sleep; else the elapsed time. `feeds` nil: not known, the
@@ -433,7 +455,14 @@ struct RingCentre: Equatable {
     }
 
     /// The zone bar shows only when its event is within the hour (or has passed: the window is still running), as the countdown counts.
+    /// By night it is the morning's bar: it shows from an hour before the morning may begin (`canWakeFrom`) and stays through the
+    /// morning window; earlier in the night it is hidden, even when the bedtime row knows nothing but `canWakeFrom`.
     static func showsZoneBar(home h: HomeModel, plan: PlanDTO?, now: Date) -> Bool {
+        if h.phase == .asleep, h.isNight {
+            // no morning of this night (only a stale bedtime row): no bar
+            guard let g = morningGradient(home: h, plan: plan) else { return false }
+            if let can = g.canWakeFrom { return can.timeIntervalSince(now) <= countdownWindow }
+        }
         guard let e = events(home: h, plan: plan).first(where: \.isWindow) else { return true }
         return e.at.timeIntervalSince(now) <= countdownWindow
     }
@@ -517,13 +546,27 @@ extension HomeModel {
     /// "Morning window" at night.
     func zoneBarTitle(base: String) -> String { isNight && base == "Wake window" ? "Morning window" : base }
 
-    /// The sleep-zone bar: the labeled marks of the window and the time left.
-    func zoneBar(now: Date, approximate: Bool = false) -> ZoneBarModel? {
-        guard let row = sleepRow, let g = row.gradient else { return nil }
+    /// The sleep-zone bar: the labeled marks of the window and the time left. By night (`plan` given), the morning's: from the bedtime
+    /// row when the sleep's own row has no wake (a re-settle after an overnight feed), as `RingCentre.wakeGradient`.
+    func zoneBar(now: Date, approximate: Bool = false, plan: PlanDTO? = nil) -> ZoneBarModel? {
         func marks(_ items: [(String, Date?)]) -> [ZoneBarModel.Mark] {
             items.compactMap { l, d in d.map { ZoneBarModel.Mark(label: l, time: $0) } }
         }
         let suffix = approximate ? " · last plan" : ""
+        if phase == .asleep, isNight {
+            guard let s = openSleep, let g = RingCentre.morningGradient(home: self, plan: plan),
+                  let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
+            // a re-settle after the morning opened (up at 5:20, back down at 5:35): marks before the sleep began are left out, so they stay
+            // in order and the whole bar is the lit morning zone
+            let after: (Date?) -> Date? = { $0.flatMap { $0 > s.start ? $0 : nil } }
+            let canWake = after(g.canWakeFrom), ideal = g.mustWakeBy == nil ? g.shouldWakeBy : after(g.shouldWakeBy)
+            let m = marks([("asleep", s.start), ("can wake", canWake), ("ideal", ideal), ("should wake", g.mustWakeBy)])
+            return ZoneBarModel(title: zoneBarTitle(base: "Wake window") + suffix, start: s.start, end: end, marks: m,
+                                opensAt: canWake, opensLabel: "morning in ",
+                                hasUpperBound: g.mustWakeBy != nil || g.shouldWakeBy != nil,
+                                litFrom: canWake != nil ? 1 : (g.canWakeFrom != nil ? 0 : nil))
+        }
+        guard let row = sleepRow, let g = row.gradient else { return nil }
         switch phase {
         case .asleep:
             guard let s = openSleep, let end = g.mustWakeBy ?? g.shouldWakeBy ?? g.canWakeFrom else { return nil }
