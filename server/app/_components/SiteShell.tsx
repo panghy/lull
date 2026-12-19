@@ -171,6 +171,9 @@ export function SiteShell({ children }: { children: ReactNode }) {
             <a href="/support" style={linkStyle}>
               Support
             </a>
+            <a href="/blog" style={linkStyle}>
+              Blog
+            </a>
             <a
               href="https://github.com/panghy/lull"
               style={linkStyle}

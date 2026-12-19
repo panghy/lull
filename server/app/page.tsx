@@ -1185,6 +1185,9 @@ export default function HomePage() {
             <a className="lull-footer-link" href="/support">
               Support
             </a>
+            <a className="lull-footer-link" href="/blog">
+              Blog
+            </a>
             <a
               className="lull-footer-link"
               href="https://github.com/panghy/lull"

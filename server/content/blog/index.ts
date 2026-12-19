@@ -1,0 +1,8 @@
+// Every blog post, keyed by URL slug. Add a post by adding a module that default-exports
+// its Markdown (front matter + body) and listing it here. Posts are bundled at build
+// time, so the site never reads the file system at runtime.
+import bestFreeBabySleepTrackers from "./best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice";
+
+export const POST_SOURCES: Readonly<Record<string, string>> = {
+  "best-free-baby-sleep-trackers-for-i-phone-which-include-nap-advice": bestFreeBabySleepTrackers,
+};
