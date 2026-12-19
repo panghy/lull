@@ -26,6 +26,15 @@ struct ZoneBarView: View {
         guard let i = bar.litFrom, slots.indices.contains(i) else { return nil }
         let p = night ? RingPalette.night : RingPalette.day
         let lit = slots[i]
+        let muted: [SwiftUI.Gradient.Stop] = [.init(color: p.lavender.opacity(0.24), location: 0), .init(color: p.lavender.opacity(0.34), location: 1)]
+        // the morning zone starts at the bar's end (a cached bedtime with can wake only): all muted, no sliver of amber
+        if lit >= 1 { return muted }
+        // the whole bar is the morning zone (a re-settle after can wake): lit from the start
+        if lit <= 0 {
+            let peak = slots.count > 2 ? slots[1] : 0.5
+            return [.init(color: p.lavender.opacity(0.72), location: 0), .init(color: p.lavender.opacity(0.88), location: peak),
+                    .init(color: p.sunset.opacity(0.86), location: 1)]
+        }
         // the lit zone peaks at the next mark (the ideal), else halfway to the end
         let peak = slots.indices.contains(i + 1) && i + 1 < slots.count - 1 ? slots[i + 1] : (lit + 1) / 2
         return [

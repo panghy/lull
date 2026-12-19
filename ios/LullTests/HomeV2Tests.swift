@@ -1052,4 +1052,43 @@ extension HomeV2Tests {
             for i in 0..<4 { XCTAssertTrue(c[i] - widths[i] / 2 <= ticks[i] + 1e-6 && ticks[i] <= c[i] + widths[i] / 2 + 1e-6, "label \(i) is under its tick") }
         }
     }
+
+    /// Yesterday's cached bedtime row (its morning long past) while tonight's 7:35 PM bedtime is logged before the new plan arrives: no
+    /// bar, never "past the limit".
+    func testYesterdaysCachedBedtimeRowNeitherShowsTheBarNorAlarmsAtTonightsBedtime() {
+        let tonight = [EventDTO(id: "n1", type: EventKind.sleep, start: night(19, 35), end: nil, updatedAt: night(19, 35))]
+        let p = morningPlan()   // bedtime last night, morning 5:30 / 6:45 / 7:30 this morning
+        for now in [night(19, 35), night(19, 40), night(21, 0)] {
+            let h = HomeModel.make(events: tonight, plan: p, now: now, calendar: cal)
+            XCTAssertTrue(h.isNight); XCTAssertEqual(h.phase, .asleep)
+            XCTAssertNil(RingCentre.morningGradient(home: h, plan: p), "a morning before the sleep began is not tonight's")
+            XCTAssertNil(h.zoneBar(now: now, plan: p), "no bar from a stale bedtime at \(Fmt.clock(now, calendar: cal))")
+            XCTAssertFalse(RingCentre.showsZoneBar(home: h, plan: p, now: now))
+        }
+    }
+
+    /// Up at 5:20 (before can wake), back to sleep at 5:35: the marks stay in order, can wake is left out, the whole bar is lit.
+    func testAResettleAfterCanWakeKeepsTheMarksInOrder() throws {
+        let ev = [EventDTO(id: "n1", type: EventKind.sleep, start: t(19, 10), end: night(5, 20), updatedAt: night(5, 20)),
+                  EventDTO(id: "n2", type: EventKind.sleep, start: night(5, 35), end: nil, updatedAt: night(5, 35))]
+        let bar = try morningBar(ev, now: night(5, 40), plan: morningPlan())
+        XCTAssertEqual(bar.marks.map(\.label), ["asleep", "ideal", "should wake"])
+        XCTAssertEqual(bar.marks.map { Fmt.clock($0.time, calendar: cal) }, ["5:35", "6:45", "7:30"])
+        XCTAssertEqual(bar.marks.map(\.time), bar.marks.map(\.time).sorted(), "chronological")
+        XCTAssertNil(bar.opensAt)
+        XCTAssertEqual(bar.timeLeft(now: night(5, 40)), "1 h 50 min left")
+        let stops = try XCTUnwrap(ZoneBarView.morningStops(bar: bar, night: true))
+        XCTAssertEqual(stops.map(\.location), [0, 0.5, 1], "lit from the start: no muted overnight stretch")
+        XCTAssertEqual(stops.first?.color, RingPalette.night.lavender.opacity(0.72))
+        XCTAssertTrue(RingCentre.showsZoneBar(home: HomeModel.make(events: ev, plan: morningPlan(), now: night(5, 40), calendar: cal), plan: morningPlan(), now: night(5, 40)))
+    }
+
+    /// A cached bedtime with can wake only: two marks, the morning starts at the bar's end, so the track is all muted (no amber sliver).
+    func testALegacyTwoMarkBarIsAllMuted() throws {
+        let bar = try morningBar(downAt710(), now: night(4, 35), plan: morningPlan(legacy: true))
+        let n = RingPalette.night
+        let stops = try XCTUnwrap(ZoneBarView.morningStops(bar: bar, night: true))
+        XCTAssertEqual(stops.map(\.location), [0, 1])
+        XCTAssertEqual(stops.map(\.color), [n.lavender.opacity(0.24), n.lavender.opacity(0.34)])
+    }
 }
