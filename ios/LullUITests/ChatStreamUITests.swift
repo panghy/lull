@@ -139,6 +139,35 @@ final class ChatStreamUITests: XCTestCase {
         XCTAssertTrue(bottomShowsSoon(app, final), "its last line shows")
     }
 
+    /// A full thread (the server keeps 300 messages) opens on its newest, and a long reply still streams, followed, in the same time:
+    /// the thread lays out every row, not only the visible ones, since a lazy stack re-anchored itself into a freeze (LUL-63).
+    @MainActor func testAFullThreadOpensOnTheNewestAndStillFollowsALongReply() {
+        let opened = Date()
+        let app = launch("long", extra: ["LULL_SEED_CHAT": "long", "LULL_SEED_CHAT_COUNT": "300"])
+        let newest = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answer 150:'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "the newest of 300")
+        // on it: hittable, as LullUITests checks the opening (a frame check against the scroll view misread a full thread on the iPad)
+        let end = Date().addingTimeInterval(5)
+        while !(newest.exists && newest.isHittable) && Date() < end { usleep(200_000) }
+        XCTAssertTrue(newest.isHittable, "the page opens on it")
+        XCTAssertLessThan(Date().timeIntervalSince(opened), 25, "and promptly")
+        let sent = Date()
+        send(app, "how is the day going")
+        // the thread already has 150 messages of yours, so look for this one: on the iPad the keyboard's rise can move Send under the tap
+        let mine = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'parentText' AND label BEGINSWITH 'how is the day going'")).firstMatch
+        if !mine.waitForExistence(timeout: 4) { app.buttons["chatSend"].tap() }
+        XCTAssertTrue(mine.waitForExistence(timeout: 8), "the message is sent")
+        let bubble = el(app, "chatReplyStreaming")
+        for p in [3, 14, 26] {
+            XCTAssertTrue(waitForText(app, containing: "Paragraph \(p):"), "the reply streams to paragraph \(p)")
+            usleep(300_000)
+            XCTAssertTrue(bottomShowsSoon(app, bubble), "following the reply at paragraph \(p)")
+        }
+        let final = app.staticTexts.matching(NSPredicate(format: "identifier == 'modelText' AND label CONTAINS 'end of the reply'")).firstMatch
+        XCTAssertTrue(final.waitForExistence(timeout: 30), "the final message")
+        XCTAssertLessThan(Date().timeIntervalSince(sent), 60, "as quickly as in a short thread")
+    }
+
     /// Scrolling up while the reply streams stops the following; scrolling back to the bottom starts it again.
     @MainActor func testScrollingUpDuringTheStreamStopsFollowing() {
         let app = launch("long", extra: ["LULL_SEED_CHAT": "long"])
