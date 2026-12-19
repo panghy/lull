@@ -8,6 +8,7 @@ struct ChatView: View {
     @Environment(\.inTab) private var inTab
     @Environment(\.layoutMode) private var mode
     @Environment(\.headerTop) private var headerTop
+    @Environment(\.topRightStatusClearance) private var statusClearance
     @Environment(\.tabActive) private var tabActive
     @Environment(\.openBabySettings) private var openBabySettings
     @State private var babyToast: BabySwitcher.Toast?
@@ -209,8 +210,11 @@ struct ChatView: View {
                 chatChip
                 statePill
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .clearsStatusCluster(side: inTab ? EdgeMargins.side(mode) : 20)
+        // only the tab sits under the window's status cluster: a sheet (which inherits the clearance) keeps its full width
+        .clearsStatusCluster(side: EdgeMargins.side(mode))
+        .environment(\.topRightStatusClearance, inTab ? statusClearance : .zero)
         BabyToastSlot(toast: $babyToast, store: store)
         }
         // the same margins as Home's chip: 12 pt below the status bar, the layout's side margin (EdgeMargins); a sheet keeps its own

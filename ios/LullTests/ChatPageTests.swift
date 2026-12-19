@@ -59,11 +59,27 @@ import SwiftData
     }
 
     func testThePillTextIsTheSameWhereverItSits() {
-        let asleep = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-46 * 60))
-        let h = HomeModel.make(events: [asleep], plan: nil, now: clockNow, calendar: cal)
+        // awake, with a known start: the nap ended at 1:00 PM, it is 2:10 PM
+        let nap = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-130 * 60), end: clockNow.addingTimeInterval(-70 * 60))
+        let awake = HomeModel.make(events: [nap], plan: nil, now: clockNow, calendar: cal)
+        XCTAssertEqual(awake.phase, .awake)
+        XCTAssertFalse(awake.isNight)
+        // asleep in the day
+        let napping = EventDTO(type: EventKind.sleep, start: clockNow.addingTimeInterval(-46 * 60))
+        let asleep = HomeModel.make(events: [napping], plan: nil, now: clockNow, calendar: cal)
+        XCTAssertEqual(asleep.phase, .asleep)
+        XCTAssertFalse(asleep.isNight)
+        // the night: down at 8:00 PM, it is 11:15 PM
+        let bedtime = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 20, minute: 0))!
+        let late = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 23, minute: 15))!
+        let night = HomeModel.make(events: [EventDTO(type: EventKind.sleep, start: bedtime)], plan: nil, now: late, calendar: cal)
+        XCTAssertTrue(night.isNight)
+        // the placement never changes the words
         for mode in [LayoutMode.compact, .rail, .wide] {
             _ = ChatHeader.pairsStatePillLeading(mode: mode)
-            XCTAssertEqual(ChatHeader.pillText(h, now: clockNow), "Asleep 46 min", "\(mode)")
+            XCTAssertEqual(ChatHeader.pillText(awake, now: clockNow), "Awake 1 h 10 min", "\(mode): awake")
+            XCTAssertEqual(ChatHeader.pillText(asleep, now: clockNow), "Asleep 46 min", "\(mode): asleep")
+            XCTAssertEqual(ChatHeader.pillText(night, now: late), "Asleep 3 h 15 min", "\(mode): night")
         }
     }
 
