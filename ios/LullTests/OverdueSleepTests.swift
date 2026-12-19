@@ -1,8 +1,8 @@
 import XCTest
 @testable import Lull
 
-/// A planned nap (or bedtime) whose put-down time passed with no sleep stays on Home until it is over: "Nap now" over the awake time on
-/// the ring and the headline, and first in Coming up ("was due 2:55 · down by 3:10"); "Nap overdue" past its down-by; gone at its planned
+/// A planned nap (or bedtime) whose put-down time passed with no sleep stays on Home until it is over: "Nap now" on the ring (counting
+/// down to its down-by, LUL-50) and the headline, and first in Coming up ("was due 2:55 · down by 3:10"); "Nap overdue" past its down-by; gone at its planned
 /// end, or once a sleep began after its cue.
 @MainActor final class OverdueSleepTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
@@ -85,14 +85,13 @@ import XCTest
 
     // MARK: Where it shows
 
-    func testTheRingCentreSaysNapNowOverTheAwakeTime() {
+    func testTheRingCentreSaysNapNowCountingDownToTheDownBy() {
         let now = t(15, 0)
         let h = HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal)
         let c = RingCentre(home: h, plan: plan(), now: now, calendar: cal, feeds: [])
         XCTAssertEqual(c.label, "Nap now")
-        XCTAssertTrue(c.isDue)
-        XCTAssertEqual(c.elapsedLabel, h.centerLabel)
-        XCTAssertEqual(c.seconds, 2 * 3600, "awake since 1 pm")
+        XCTAssertTrue(c.isDue); XCTAssertTrue(c.isCountdown)
+        XCTAssertEqual(c.seconds, 10 * 60, "to the down-by 3:10 (LUL-50)")
         let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
                               calendar: cal, feeds: [])
         XCTAssertEqual(late.label, "Nap overdue")
@@ -107,10 +106,10 @@ import XCTest
         return RingCentre(home: HomeModel.make(events: ev, plan: plan(), now: now, calendar: cal), plan: plan(), now: now, calendar: cal, feeds: [])
     }
 
-    func testDueIsSandOverTheAwakeTimeAndOverdueCountsUpHowLate() {
+    func testDueIsSandCountingDownToTheDownByAndOverdueCountsUpHowLate() {
         let due = centre(t(15, 0))
         XCTAssertEqual(due.tone, .due)
-        XCTAssertTrue(due.showsElapsedWord); XCTAssertEqual(due.seconds, 2 * 3600, "the awake time")
+        XCTAssertFalse(due.showsElapsedWord); XCTAssertEqual(due.seconds, 10 * 60, "to the down-by 3:10 (LUL-50)")
         let over = centre(t(15, 20, 40))
         XCTAssertEqual(over.tone, .overdue); XCTAssertTrue(over.isOverdue)
         XCTAssertEqual(over.seconds, 25 * 60, "whole minutes, rounded down")
@@ -150,11 +149,11 @@ import XCTest
 
     // MARK: Review on #189
 
-    /// The number is the awake time, not how late: the centre says so, and its chip is the down-by while "Nap now", none once overdue.
-    func testTheCentreNamesTheAwakeTimeAndItsChip() {
+    /// "Nap now" counts down to the down-by (LUL-50), so no "Awake for"; its chip is the down-by, and its own chip once overdue.
+    func testTheCentreCountsDownToTheDownByAndItsChip() {
         let now = t(15, 0)
         let c = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: now, calendar: cal), plan: plan(), now: now, calendar: cal, feeds: [])
-        XCTAssertTrue(c.showsElapsedWord)
+        XCTAssertFalse(c.showsElapsedWord)
         XCTAssertEqual(c.chip, "down by 3:10")
         XCTAssertFalse(c.hidesChip)
         let late = RingCentre(home: HomeModel.make(events: napEvents(), plan: plan(), now: t(15, 20), calendar: cal), plan: plan(), now: t(15, 20),
