@@ -94,11 +94,13 @@ enum ScreenshotDemo {
     }
 
     /// iPad #3 Ask Lull: one complete exchange (approved by Product & Design), replacing the old `LULL_SEED_CHAT=showcase` thread.
-    /// Same ids, kinds and timestamps (seconds before now) as the thread it replaces.
+    /// Same ids and kinds as the thread it replaces. Times (seconds before the 3:30 PM clock): the plan changed at 9:56, when the short
+    /// morning nap ended (the `after` re-plan); the parent wrote about it at 9:58 and Lull answered; the bottle at 2:00; the catnap question
+    /// at 3:15.
     static let askLullChat: [(id: String, kind: String, text: String, secondsAgo: TimeInterval)] = [
-        ("sc1", "work", "Lull updated the plan", 14400),
-        ("sc2", "parent", "He woke early from his morning nap, about 45 minutes instead of his usual hour.", 10800),
-        ("sc3", "model", "Thanks. I moved his second nap a little earlier, to 12:05, and kept bedtime around 7:00.", 10785),
+        ("sc1", "work", "Lull updated the plan", 20040),
+        ("sc2", "parent", "He woke early from his morning nap, about 45 minutes instead of his usual hour.", 19920),
+        ("sc3", "model", "Thanks. I moved his second nap a little earlier, to 12:05, and kept bedtime around 7:00.", 19905),
         ("sc4", "parent", "He just finished a 120 ml bottle with Sam and seems happy.", 5400),
         ("sc5", "receipt", "Logged bottle · 120 ml formula", 5390),
         ("sc6", "model", "Logged. His next nap is planned near 3:35. Watch for sleepy cues from around 3:20.", 5375),

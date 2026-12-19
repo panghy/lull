@@ -73,6 +73,9 @@ import XCTest
 
     // MARK: What the mock serves
 
+    /// Compares the served rows with the fixture's by equality, times included. That holds only because `mock()` uses the fixture's own
+    /// time zone (America/New_York) and LULL_NOW's day, where the rebase is the identity; `testMockRebasesToTheSimulatorsDay` covers
+    /// another zone.
     func testMockServesTheAuthoredReplanUnchanged() async throws {
         let m = mock()
         m.useScreenshotDemo(replan: true)
@@ -139,5 +142,20 @@ import XCTest
         XCTAssertEqual(AmbientMotion.of(reduceMotion: false, lowPower: false, environment: ["LULL_SCREENSHOT": "1"]), .still)
         XCTAssertEqual(AmbientMotion.of(reduceMotion: false, lowPower: false, environment: [:]), .live(fps: 15))
         XCTAssertEqual(AmbientMotion.of(reduceMotion: false, lowPower: true, environment: [:]), .live(fps: 5))
+    }
+
+    func testAskLullTimesAgreeWithTheReplan() async throws {
+        // the plan changed at 9:56, when the 45-minute morning nap ended; the parent wrote about it after that, and Lull answered
+        let m = mock()
+        m.seedScreenshotChat()
+        let msgs = try await m.chatHistory().messages
+        func at(_ id: String) -> String { hm(msgs.first { $0.id == id }?.createdAt) }
+        XCTAssertEqual(at("sc1"), "09:56", "Lull updated the plan when the re-plan was made")
+        XCTAssertEqual(at("sc2"), "09:58")
+        XCTAssertEqual(at("sc3"), "09:58")
+        let r = try ScreenshotDemo.replan()
+        XCTAssertEqual(hm(r.after.plan?.createdAt), at("sc1"))
+        XCTAssertEqual(msgs.map(\.createdAt), msgs.map(\.createdAt).sorted(), "the thread reads in order")
+        XCTAssertLessThan(msgs.last!.createdAt, day(15, 30))
     }
 }

@@ -220,18 +220,15 @@ final class AppStoreScreenshotTests: XCTestCase {
         try capture(to: listingDir, filename: "\(prefix)-04_Stats.png", settleSeconds: 2)
         statsApp.terminate()
 
-        // 5. History: every day kept, and who logged what (on split layouts the bottle Sam logged fills the detail pane)
+        // 5. History: every day kept, and who logged what. Nothing is opened: on the iPad the list and the day's summary, with the detail
+        // pane left empty (no Edit form).
         let historyApp = launchDemo(["LULL_SHEET": "list"])
         let bottleRow = historyApp.descendants(matching: .any)["logRow.feed_bottle"].firstMatch
         let sleepRow = historyApp.descendants(matching: .any)["logRow.sleep"].firstMatch
         XCTAssertTrue(bottleRow.waitForExistence(timeout: 10) || sleepRow.waitForExistence(timeout: 4))
-        let detailEmpty = historyApp.descendants(matching: .any)["logDetailEmpty"].firstMatch
-        if detailEmpty.waitForExistence(timeout: 2) {
-            let rowToSelect = bottleRow.exists ? bottleRow : sleepRow
-            rowToSelect.tap()
-            let notEmpty = NSPredicate(format: "exists == false")
-            let exp = XCTNSPredicateExpectation(predicate: notEmpty, object: detailEmpty)
-            XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 6), .completed, "Split Log detail pane must populate after selecting a row")
+        if isPad {
+            XCTAssertTrue(historyApp.descendants(matching: .any)["logDetailEmpty"].firstMatch.waitForExistence(timeout: 6),
+                          "iPad History must show no entry open")
         }
         try capture(to: listingDir, filename: "\(prefix)-05_History.png", settleSeconds: 2)
         historyApp.terminate()

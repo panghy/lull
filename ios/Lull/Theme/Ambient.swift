@@ -101,8 +101,14 @@ enum AmbientMotion: Equatable {
     case still
 
     static let fps: Double = 15
-    /// Read once: the body asks for the motion on every frame.
-    private static let screenshotMode = ProcessInfo.processInfo.environment["LULL_SCREENSHOT"] == "1"
+    /// Read once: the body asks for the motion on every frame. Debug builds only: a release build never reads the screenshot switch.
+    private static let screenshotMode: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["LULL_SCREENSHOT"] == "1"
+        #else
+        false
+        #endif
+    }()
     static let lowPowerFps: Double = 5
 
     /// Reduce Motion: still frames. Low Power Mode: 5 fps. Else 15 fps. App Store screenshots (`LULL_SCREENSHOT=1`): still frames, so
