@@ -285,6 +285,12 @@ final class DuoLayoutUITests: XCTestCase {
         let card = form.cells.firstMatch
         XCTAssertTrue(card.exists, "the editor's first form card")
         print("DUO history gutter \(extra): row \(row.frame) editor card \(card.frame)")
+        // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ] in the detail pane's bar
+        let trash = el(app, "deleteEvent"), save = el(app, "saveEvent"), cancel = app.buttons["closeEvent"]
+        XCTAssertTrue(trash.isHittable, "the trash in reach without scrolling")
+        XCTAssertLessThan(cancel.frame.maxX, trash.frame.minX + 1); XCTAssertLessThan(trash.frame.maxX, save.frame.minX)
+        // beside the rail the pane has its own bar; with the vertical bar the split shares one top bar (the × sat over the list on main too)
+        if extra.isEmpty { XCTAssertGreaterThan(cancel.frame.minX, row.frame.maxX - 40, "in the detail pane: × \(cancel.frame) row \(row.frame)") }
         XCTAssertGreaterThanOrEqual(card.frame.minX - row.frame.maxX, 20, "a clear gutter card to card across the divider")
     }
     /// Screenshots of the History split for the pull request (LULL_SHOT_DIR=/path); skipped otherwise.

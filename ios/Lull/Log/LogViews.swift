@@ -28,18 +28,23 @@ struct EventEditor: View {
         NavigationStack {
             let error = draft.validationError(now: store.now, events: store.events, editingID: eventID, unit: store.volumeUnit)
             EventForm(draft: $draft, now: store.now, allowTypeChange: false, error: error,
-                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, onDelete: { confirmDelete = true }, unit: store.volumeUnit)
+                      loggedBy: store.event(id: eventID).flatMap { store.loggedBy($0) }, unit: store.volumeUnit)
                 .inlineDetailBackdrop(onClose != nil)
                 .navigationTitle("Edit").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
+                    // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ]. The × keeps "Cancel" for VoiceOver; the trash asks before it deletes. Both are
+                    // leading items in this order (a cancellation-action × would be placed after the leading trash).
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Cancel").accessibilityIdentifier("closeEvent")
+                    }
+                    EditorTrash.spacer
+                    ToolbarItem(placement: .topBarLeading) {
+                        EditorTrash(confirm: $confirmDelete) { store.delete(id: eventID); close() }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") { store.update(draft.event(id: eventID)); Haptics.ok(); close() }
                             .disabled(error != nil).accessibilityIdentifier("saveEvent")
                     }
-                }
-                .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) { store.delete(id: eventID); close() }.accessibilityIdentifier("confirmDelete")
                 }
         }
     }
@@ -206,6 +211,25 @@ struct LogListView: View {
     }
 }
 
+/// LUL-55: Delete on the editors, a darker-red trash beside the × at the top left. Its confirmation hangs off the button itself, so on the
+/// iPad (a popover) it points at the trash. The baby card keeps its own Remove button at the bottom.
+struct EditorTrash: View {
+    @Binding var confirm: Bool
+    let delete: () -> Void
+    /// Keeps the trash its own glass beside the ×, not merged into one capsule with it.
+    @ToolbarContentBuilder static var spacer: some ToolbarContent { ToolbarSpacer(.fixed, placement: .topBarLeading) }
+
+    var body: some View {
+        Button(role: .destructive) { confirm = true } label: {
+            Image(systemName: "trash").foregroundStyle(Theme.destructiveRed)
+        }
+        .accessibilityLabel("Delete").accessibilityIdentifier("deleteEvent")
+        .confirmationDialog("Delete this entry?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: delete).accessibilityIdentifier("confirmDelete")
+        }
+    }
+}
+
 /// A decision, read only: the question, the answer, when. No fields to change; the one action is Delete.
 struct DecisionDetailView: View {
     @Bindable var store: AppStore
@@ -228,15 +252,17 @@ struct DecisionDetailView: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .safeAreaBar(edge: .bottom) {
-                Button("Delete", role: .destructive) { confirmDelete = true }
-                    .buttonStyle(BigButtonStyle(tint: Theme.coral, filled: false)).padding().accessibilityIdentifier("deleteEvent")
-            }
             .inlineDetailBackdrop(onClose != nil)
             .navigationTitle("Decision").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { close() }.accessibilityIdentifier("closeDecision") } }
-            .confirmationDialog("Delete this entry?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { store.delete(id: event.id); close() }.accessibilityIdentifier("confirmDelete")
+            .toolbar {
+                // LUL-55: the editor's bar, [ × ] [ 🗑 ], with nothing to save
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { close() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close").accessibilityIdentifier("closeDecision")
+                }
+                EditorTrash.spacer
+                ToolbarItem(placement: .topBarLeading) {
+                    EditorTrash(confirm: $confirmDelete) { store.delete(id: event.id); close() }
+                }
             }
         }
         .accessibilityIdentifier("decisionDetail")

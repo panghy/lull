@@ -274,9 +274,16 @@ final class IPadUITests: XCTestCase {
         let row = app.buttons["logRow.sleep"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
-        for _ in 0..<5 where !app.buttons["deleteEvent"].isHittable { app.swipeUp() }   // Delete ends the form
-        XCTAssertTrue(app.buttons["deleteEvent"].waitForExistence(timeout: 5))
-        app.buttons["deleteEvent"].tap()
+        // LUL-55: [ × ] [ 🗑 ]  Edit  [ Save ] in the pane's own bar, in reach without scrolling
+        let trash = app.buttons["deleteEvent"], save = app.buttons["saveEvent"], cancel = app.buttons["closeEvent"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 5)); XCTAssertTrue(trash.isHittable, "no scrolling to reach it")
+        XCTAssertTrue(cancel.exists, "the × closes the pane")
+        XCTAssertLessThan(cancel.frame.maxX, trash.frame.minX + 1, "× first, the trash beside it")
+        XCTAssertLessThan(trash.frame.maxX, save.frame.minX, "opposite Save")
+        XCTAssertGreaterThan(trash.frame.minX, row.frame.maxX - 40, "in the detail pane, not over the list")
+        trash.tap()
+        XCTAssertTrue(app.buttons["confirmDelete"].firstMatch.waitForExistence(timeout: 5), "asks first")
+        XCTAssertFalse(app.descendants(matching: .any)["logDetailEmpty"].exists, "nothing deleted yet")
         app.buttons["confirmDelete"].firstMatch.tap()
         XCTAssertTrue(app.descendants(matching: .any)["logDetailEmpty"].waitForExistence(timeout: 5))
     }
