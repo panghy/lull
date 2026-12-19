@@ -142,6 +142,19 @@ class JwtTests(unittest.TestCase):
         after = set(os.listdir(tempfile.gettempdir()))
         self.assertFalse([n for n in after - before if n.startswith("lull-asc-")])
 
+    def test_missing_openssl_is_a_credential_error(self):
+        creds = {"key_id": "KID", "issuer_id": "ISS", "key_content": self.key.read_text()}
+        real = afp.subprocess.run
+
+        def no_openssl(*a, **k):
+            raise FileNotFoundError("openssl")
+        afp.subprocess.run = no_openssl
+        try:
+            with self.assertRaises(afp.CredentialError):
+                afp.make_jwt(creds, NOW)
+        finally:
+            afp.subprocess.run = real
+
     def test_openssl_failure_leaves_no_temp_key(self):
         creds = {"key_id": "KID", "issuer_id": "ISS", "key_content": "-----BEGIN " + "PRIVATE KEY-----\nbm90IGEga2V5\n-----END " + "PRIVATE KEY-----\n"}  # not a real key
         before = set(os.listdir(tempfile.gettempdir()))
@@ -215,8 +228,10 @@ class ClientTests(unittest.TestCase):
         target = http.server.HTTPServer(("127.0.0.1", 0), Target)
 
         class Redirector(http.server.BaseHTTPRequestHandler):
+            code = 302
+
             def do_GET(self):
-                self.send_response(302)
+                self.send_response(self.code)
                 self.send_header("Location", "http://127.0.0.1:%d/steal" % target.server_port)
                 self.end_headers()
 
@@ -227,9 +242,11 @@ class ClientTests(unittest.TestCase):
         for srv in (target, redirector):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
-            with self.assertRaises(afp.AscError):
-                afp.urllib_get("http://127.0.0.1:%d/v1/x" % redirector.server_port,
-                               {"Authorization": "Bearer SECRET-JWT"})
+            for code in (301, 302, 303, 307, 308):
+                Redirector.code = code
+                with self.assertRaises(afp.AscError, msg=str(code)):
+                    afp.urllib_get("http://127.0.0.1:%d/v1/x" % redirector.server_port,
+                                   {"Authorization": "Bearer SECRET-JWT"})
         finally:
             target.shutdown(); redirector.shutdown()
         self.assertEqual(seen, [])

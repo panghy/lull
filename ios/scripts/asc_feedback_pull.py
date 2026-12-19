@@ -183,8 +183,11 @@ def _openssl_sign(creds, message):
             with os.fdopen(fd, "w") as fh:
                 fh.write(creds["key_content"])
             key_path = tmp
-        proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path],
-                              input=message, capture_output=True)
+        try:
+            proc = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path],
+                                  input=message, capture_output=True)
+        except OSError:
+            raise CredentialError("openssl is not available to sign the App Store Connect token") from None
         if proc.returncode != 0:
             raise CredentialError("openssl could not sign the App Store Connect token")
         return der_to_raw(proc.stdout)
