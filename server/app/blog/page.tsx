@@ -4,6 +4,8 @@ import { formatPostDate, getAllPosts } from "@/lib/blog/posts";
 
 import { SiteShell, cardStyle, headingStyle, mutedStyle } from "../_components/SiteShell";
 
+// A page's `openGraph` replaces the root layout's, so the site share image must be restated.
+const SHARE_IMAGE = { url: "/opengraph-image.png", width: 1200, height: 630, alt: "Lull" };
 const description = "Calm, practical reading on baby sleep, naps, and tracking for tired parents.";
 
 export const metadata: Metadata = {
@@ -19,6 +21,7 @@ export const metadata: Metadata = {
     siteName: "Lull",
     title: "Blog — Lull",
     description,
+    images: [SHARE_IMAGE],
   },
   twitter: {
     card: "summary",

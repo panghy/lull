@@ -6,6 +6,9 @@ import { formatPostDate, getAllPosts, getPost } from "@/lib/blog/posts";
 import { SiteShell, accentLinkStyle, headingStyle, mutedStyle } from "../../_components/SiteShell";
 import { Markdown } from "../_components/Markdown";
 
+// A page's `openGraph` replaces the root layout's, so the site share image must be restated.
+const SHARE_IMAGE = { url: "/opengraph-image.png", width: 1200, height: 630, alt: "Lull" };
+
 // Every post is built ahead of time; unknown slugs are a plain 404.
 export const dynamicParams = false;
 
@@ -31,11 +34,13 @@ export async function generateMetadata({ params }: PageProps<"/blog/[slug]">): P
       title: post.title,
       description: post.description,
       publishedTime: post.date,
+      images: [SHARE_IMAGE],
     },
     twitter: {
       card: "summary_large_image",
       title: post.title,
       description: post.description,
+      images: [SHARE_IMAGE.url],
     },
   };
 }

@@ -25,6 +25,10 @@ describe("safeHref", () => {
     expect(safeHref("JavaScript:alert(1)")).toBeNull();
     expect(safeHref("data:text/html,<script>x</script>")).toBeNull();
     expect(safeHref("//evil.example")).toBeNull();
+    // Browsers treat a backslash like a slash, so these would leave the site while looking internal.
+    expect(safeHref("/\\evil.example/phish")).toBeNull();
+    expect(safeHref("/\\/evil.example")).toBeNull();
+    expect(safeHref("\\\\evil.example")).toBeNull();
     expect(safeHref("not a url")).toBeNull();
   });
 });
@@ -133,6 +137,37 @@ describe("parseMarkdown", () => {
     expect(blocks).toEqual([
       { type: "paragraph", children: [{ type: "text", text: "Safe text." }] },
       { type: "paragraph", children: [{ type: "text", text: "More safe text." }] },
+    ]);
+  });
+
+  it("drops every line of multi-line script, style, iframe, and comment blocks", () => {
+    const blocks = parseMarkdown(
+      [
+        "Before.",
+        "",
+        "<script>",
+        "window.x = 1;",
+        "</script>",
+        "<style>",
+        "body { display: none }",
+        "</style>",
+        "<iframe",
+        '  src="https://evil.example">',
+        "</iframe>",
+        "<!--",
+        "hidden note",
+        "-->",
+        "<div>",
+        "block html text",
+        "</div>",
+        "",
+        "After.",
+      ].join("\n"),
+    );
+
+    expect(blocks).toEqual([
+      { type: "paragraph", children: [{ type: "text", text: "Before." }] },
+      { type: "paragraph", children: [{ type: "text", text: "After." }] },
     ]);
   });
 

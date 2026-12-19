@@ -37,10 +37,21 @@ export function splitFrontMatter(source: string): { data: FrontMatter; body: str
   return { data, body: text.slice(match[0].length) };
 }
 
+const SITE_ORIGIN = "https://lull.family";
+
 /** Accepts only `https:`/`http:` URLs and site-relative paths; anything else is not a link. */
 export function safeHref(raw: string): string | null {
   const href = raw.trim();
-  if (href.startsWith("/") && !href.startsWith("//")) return href;
+  if (href.startsWith("/") || href.startsWith("\\")) {
+    // Browsers read `\` as `/`, so `/\evil.example` would leave the site. A relative link
+    // must resolve to lull.family and contain no backslash at all.
+    if (href.includes("\\")) return null;
+    try {
+      return new URL(href, SITE_ORIGIN).origin === SITE_ORIGIN ? href : null;
+    } catch {
+      return null;
+    }
+  }
   try {
     const url = new URL(href);
     return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
@@ -143,6 +154,29 @@ function splitRow(line: string): Inline[][] {
   return row.split("|").map((cell) => parseInline(cell.trim()));
 }
 
+// Blocks whose contents may include blank lines run to their closing tag (CommonMark HTML
+// block types 1–2); any other tag line runs to the next blank line (types 6–7).
+const RAW_TEXT_TAGS = /^\s*<(script|style|pre|textarea|iframe|noscript|template|svg|math|object)\b/i;
+
+/** Returns the index of the first line after the HTML block that starts at `start`. */
+function skipHtmlBlock(lines: string[], start: number): number {
+  const first = lines[start] ?? "";
+  let closer: RegExp | null = null;
+  if (/^\s*<!--/.test(first)) closer = /-->/;
+  else {
+    const tag = RAW_TEXT_TAGS.exec(first)?.[1];
+    if (tag) closer = new RegExp(`</${tag}\\s*>`, "i");
+  }
+
+  let i = start;
+  if (closer) {
+    while (i < lines.length && !closer.test(lines[i] ?? "")) i += 1;
+    return i + 1;
+  }
+  while (i < lines.length && (lines[i] ?? "").trim()) i += 1;
+  return i;
+}
+
 export function parseMarkdown(body: string): Block[] {
   const all = body.replace(/\r\n?/g, "\n").split("\n");
   const lineAt = (index: number): string => all[index] ?? "";
@@ -157,9 +191,10 @@ export function parseMarkdown(body: string): Block[] {
       continue;
     }
 
-    // Raw HTML (scripts, iframes, embeds, comments) is never rendered.
+    // Raw HTML (scripts, iframes, embeds, comments) is never rendered, including every
+    // line inside a multi-line block.
     if (HTML_LINE.test(line)) {
-      i += 1;
+      i = skipHtmlBlock(all, i);
       continue;
     }
 
