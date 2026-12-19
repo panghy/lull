@@ -15,6 +15,7 @@ Usage: asc_feedback_pull.py [--dry-run] [--state-dir DIR] [--app-id ID]
 import argparse
 import base64
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -178,8 +179,7 @@ def _openssl_sign(creds, message):
         if creds.get("key_filepath"):
             key_path = creds["key_filepath"]
         else:
-            fd, tmp = tempfile.mkstemp(prefix="lull-asc-")
-            os.chmod(tmp, 0o600)
+            fd, tmp = tempfile.mkstemp(prefix="lull-asc-")  # created 0600
             with os.fdopen(fd, "w") as fh:
                 fh.write(creds["key_content"])
             key_path = tmp
@@ -206,11 +206,21 @@ def make_jwt(creds, now=None, lifetime_s=19 * 60):
 
 # ------------------------------------------------------------------- client
 
-def urllib_get(url, headers):
-    """The only network call in this script: an HTTPS GET."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: urllib would forward the Authorization header to the new host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise AscError(f"refusing to follow an HTTP {code} redirect")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def urllib_get(url, headers, opener=None):
+    """The only network call in this script: an HTTPS GET that never follows redirects."""
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with (opener or _OPENER).open(req, timeout=60) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = ""
@@ -222,6 +232,9 @@ def urllib_get(url, headers):
         raise AscHttpError(e.code, detail) from None
     except urllib.error.URLError as e:
         raise AscError(f"network error: {e.reason}") from None
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        # timeouts, dropped connections, truncated or non-JSON bodies
+        raise AscError(f"network error: {type(e).__name__}") from None
 
 
 def parse_date(s):
@@ -236,6 +249,7 @@ class AscClient:
         self.http_get = http_get
         self.max_pages = max_pages
         self._token = None
+        self.truncated = False
 
     def get(self, url):
         u = urlparse(url)
@@ -245,8 +259,12 @@ class AscClient:
             self._token = self.token_provider()
         return self.http_get(url, {"Authorization": "Bearer " + self._token, "Accept": "application/json"})
 
-    def list_all(self, path, params, cutoff):
-        """GET a newest-first collection, following links.next until a page reaches `cutoff`."""
+    def list_all(self, path, params, cutoff, ordered=True):
+        """GET a collection, following links.next.
+
+        When `ordered` (newest first), stop at the first page that reaches `cutoff`.
+        Unordered collections are read up to `max_pages`. Hitting that cap sets `truncated`.
+        """
         url = BASE_URL + path + ("?" + urlencode(params) if params else "")
         items, included = [], []
         for _ in range(self.max_pages):
@@ -254,12 +272,14 @@ class AscClient:
             data = page.get("data") or []
             items.extend(data)
             included.extend(page.get("included") or [])
-            dates = [parse_date((d.get("attributes") or {}).get("createdDate")) for d in data]
-            if any(d is not None and d < cutoff for d in dates):
-                break
+            if ordered:
+                dates = [parse_date((d.get("attributes") or {}).get("createdDate")) for d in data]
+                if any(d is not None and d < cutoff for d in dates):
+                    return items, included
             url = (page.get("links") or {}).get("next")
             if not url or not data:
-                break
+                return items, included
+        self.truncated = True
         return items, included
 
 
@@ -374,7 +394,7 @@ def fetch_feedback(client, app_id, kind, cutoff):
         if e.status != 400:
             raise
         params.pop("sort")
-        data, included = client.list_all(path, params, cutoff)
+        data, included = client.list_all(path, params, cutoff, ordered=False)
     return normalize_feedback(data, included, kind)
 
 
@@ -410,6 +430,9 @@ def main(argv=None, http_get=urllib_get, token_provider=None, now=None, env=None
         reviews = normalize_reviews(r_data)
         feedback = fetch_feedback(client, args.app_id, "screenshot", cutoff) + \
             fetch_feedback(client, args.app_id, "crash", cutoff)
+    except CredentialError as e:
+        print(json.dumps({"error": scrub(str(e), 300)}))
+        return 3
     except AscError as e:
         print(json.dumps({"error": scrub(str(e), 300)}))
         return 2
@@ -424,7 +447,7 @@ def main(argv=None, http_get=urllib_get, token_provider=None, now=None, env=None
         "new_reviews": new_reviews, "new_feedback": len(new_items) - new_reviews, "new_total": len(new_items),
         "crashes": sum(1 for i in new_items if i["kind"] == "crash"),
         "low_ratings": sum(1 for i in new_items if i["kind"] == "review" and (i.get("rating") or 5) <= 2),
-        "dry_run": args.dry_run, "digest_md": None, "digest_json": None,
+        "dry_run": args.dry_run, "truncated": client.truncated, "digest_md": None, "digest_json": None,
     }
 
     state_dir.mkdir(parents=True, exist_ok=True)

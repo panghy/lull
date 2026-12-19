@@ -1,5 +1,8 @@
 """Fixture-based unit tests for ios/scripts/asc_feedback_pull.py (no network)."""
 import base64
+import http.server
+import threading
+import urllib.request
 import datetime as dt
 import importlib.util
 import io
@@ -137,7 +140,15 @@ class JwtTests(unittest.TestCase):
         before = set(os.listdir(tempfile.gettempdir()))
         self._verify(afp.make_jwt(creds, NOW))
         after = set(os.listdir(tempfile.gettempdir()))
-        self.assertFalse([n for n in after - before if n.endswith(".p8")])
+        self.assertFalse([n for n in after - before if n.startswith("lull-asc-")])
+
+    def test_openssl_failure_leaves_no_temp_key(self):
+        creds = {"key_id": "KID", "issuer_id": "ISS", "key_content": "-----BEGIN " + "PRIVATE KEY-----\nbm90IGEga2V5\n-----END " + "PRIVATE KEY-----\n"}  # not a real key
+        before = set(os.listdir(tempfile.gettempdir()))
+        with self.assertRaises(afp.CredentialError):
+            afp.make_jwt(creds, NOW)
+        after = set(os.listdir(tempfile.gettempdir()))
+        self.assertFalse([n for n in after - before if n.startswith("lull-asc-")])
 
 
 class ClientTests(unittest.TestCase):
@@ -151,7 +162,7 @@ class ClientTests(unittest.TestCase):
         for _, headers in http.calls:
             self.assertEqual(headers["Authorization"], "Bearer test-token")
 
-    def test_paging_stops_once_a_page_is_entirely_older_than_cutoff(self):
+    def test_paging_stops_at_the_first_page_that_reaches_cutoff(self):
         http = FakeHttp()
         client = afp.AscClient(fake_token, http)
         items, _ = client.list_all("/v1/apps/6844405353/customerReviews", {},
@@ -167,13 +178,72 @@ class ClientTests(unittest.TestCase):
             client.list_all("/v1/apps/6844405353/customerReviews", {},
                             cutoff=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
 
-    def test_max_pages_cap(self):
+    def test_max_pages_cap_marks_truncated(self):
         def http(url, headers):
             return {"data": [{"id": url, "attributes": {"createdDate": "2026-12-19T00:00:00Z"}}],
                     "links": {"next": BASE + "/v1/x?cursor=" + str(len(url))}}
         client = afp.AscClient(fake_token, http, max_pages=3)
         items, _ = client.list_all("/v1/x", {}, cutoff=dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
         self.assertEqual(len(items), 3)
+        self.assertTrue(client.truncated)
+
+    def test_unordered_listing_does_not_stop_early_at_an_old_item(self):
+        pages = {None: {"data": [{"id": "old", "attributes": {"createdDate": "2026-01-01T00:00:00Z"}},
+                                 {"id": "new1", "attributes": {"createdDate": "2026-12-19T00:00:00Z"}}],
+                        "links": {"next": BASE + "/v1/x?cursor=2"}},
+                 "2": {"data": [{"id": "new2", "attributes": {"createdDate": "2026-12-19T01:00:00Z"}}], "links": {}}}
+
+        def http(url, headers):
+            return pages[parse_qs(urlparse(url).query).get("cursor", [None])[0]]
+        client = afp.AscClient(fake_token, http)
+        cutoff = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
+        items, _ = client.list_all("/v1/x", {}, cutoff, ordered=False)
+        self.assertEqual([i["id"] for i in items], ["old", "new1", "new2"])
+        self.assertFalse(client.truncated)
+
+    def test_redirects_are_refused_and_the_token_never_reaches_another_host(self):
+        seen = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:%d/steal" % target.server_port)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        redirector = http.server.HTTPServer(("127.0.0.1", 0), Redirector)
+        for srv in (target, redirector):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with self.assertRaises(afp.AscError):
+                afp.urllib_get("http://127.0.0.1:%d/v1/x" % redirector.server_port,
+                               {"Authorization": "Bearer SECRET-JWT"})
+        finally:
+            target.shutdown(); redirector.shutdown()
+        self.assertEqual(seen, [])
+
+    def test_transport_failures_become_asc_errors(self):
+        class Boom:
+            def __init__(self, exc):
+                self.exc = exc
+
+            def open(self, req, timeout=None):
+                raise self.exc
+        for exc in (TimeoutError("read timed out"), ConnectionResetError(), ValueError("bad json")):
+            with self.assertRaises(afp.AscError):
+                afp.urllib_get(BASE + "/v1/x", {}, opener=Boom(exc))
 
     def test_script_is_read_only(self):
         src = SCRIPT.read_text()
@@ -266,6 +336,41 @@ class RunTests(unittest.TestCase):
         self.assertEqual(summary["new_total"], 0)
         self.assertIsNone(summary["digest_md"])
         self.assertFalse(list((self.state_dir / "digests").glob("*.md")) if (self.state_dir / "digests").exists() else [])
+
+    def _single_json_line(self, out):
+        lines = out.strip().splitlines()
+        self.assertEqual(len(lines), 1, out)
+        payload = json.loads(lines[0])
+        self.assertIsNone(EMAIL_RE.search(lines[0]))
+        return payload
+
+    def test_network_error_exits_2_with_one_json_line(self):
+        def http(url, headers):
+            raise afp.AscError("network error: TimeoutError")
+        code, out = self.run_once(http)
+        self.assertEqual(code, 2)
+        self.assertIn("error", self._single_json_line(out))
+        self.assertFalse((self.state_dir / "state.json").exists())
+
+    def test_signing_failure_exits_3_with_one_json_line(self):
+        def bad_token():
+            raise afp.CredentialError("openssl could not sign the App Store Connect token")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = afp.main(["--state-dir", str(self.state_dir)], http_get=FakeHttp(), token_provider=bad_token, now=NOW)
+        self.assertEqual(code, 3)
+        self.assertIn("error", self._single_json_line(out.getvalue()))
+
+    def test_missing_credentials_exits_3(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = afp.main(["--state-dir", str(self.state_dir)], http_get=FakeHttp(), now=NOW, env={"HOME": str(self.state_dir)})
+        self.assertEqual(code, 3)
+        self.assertIn("error", self._single_json_line(out.getvalue()))
+
+    def test_summary_reports_truncation_flag(self):
+        _, out = self.run_once(FakeHttp())
+        self.assertIs(json.loads(out.strip().splitlines()[-1])["truncated"], False)
 
     def test_dry_run_does_not_update_state(self):
         self.run_once(FakeHttp(), "--dry-run")

@@ -30,3 +30,7 @@ build/
 
 # Scenario transcripts written by the server tests
 server/test-artifacts/
+
+# Python bytecode
+__pycache__/
+*.pyc
