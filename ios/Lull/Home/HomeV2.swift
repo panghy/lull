@@ -94,11 +94,12 @@ struct ZoneBarModel: Equatable {
     func isPastLimit(now: Date) -> Bool { hasUpperBound && end <= now }
 
     func timeLeft(now: Date) -> String {
-        if let o = opensAt, now < o { return opensLabel + HomeModel.durationText(o.timeIntervalSince(now)) }
+        // a countdown, as the ring's centre: rounded up to the minute (LUL-52)
+        if let o = opensAt, now < o { return opensLabel + HomeModel.durationText(HomeModel.countdownSeconds(o.timeIntervalSince(now))) }
         if !hasUpperBound { return "morning open" }
         let left = end.timeIntervalSince(now)
         if isPastLimit(now: now) { return "past the limit" }
-        return HomeModel.durationText(left) + " left"
+        return HomeModel.durationText(HomeModel.countdownSeconds(left)) + " left"
     }
 }
 
@@ -317,7 +318,7 @@ struct RingCentre: Equatable {
     /// and the zone bar share it.
     static func countdown(to at: Date, now: Date) -> TimeInterval? {
         guard at > now, at.timeIntervalSince(now) <= countdownWindow else { return nil }
-        return ceil(at.timeIntervalSince(now) / 60) * 60
+        return HomeModel.countdownSeconds(at.timeIntervalSince(now))
     }
 
     /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min", "Nap now, 12 minutes
@@ -507,6 +508,10 @@ extension HomeModel {
     static func durationCompactParts(_ s: TimeInterval) -> [(number: String, unit: String)] {
         durationParts(s).map { ($0.number, $0.unit == "min" ? "m" : $0.unit) }
     }
+
+    /// A countdown's time left in whole minutes, rounded up: "1 min" while any time remains, never "0 min left". The ring's centre and the
+    /// zone bar share it; elapsed times (`durationText` alone) round down.
+    static func countdownSeconds(_ s: TimeInterval) -> TimeInterval { s > 0 ? ceil(s / 60) * 60 : 0 }
 
     /// "46 min", "2 h 12 min", "3 h". No seconds.
     static func durationText(_ s: TimeInterval) -> String {

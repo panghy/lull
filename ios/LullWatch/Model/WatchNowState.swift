@@ -301,4 +301,8 @@ nonisolated enum WatchFmt {
         let m = max(0, Int(s / 60))
         return m < 60 ? "\(m)m" : String(format: "%dh %02dm", m / 60, m % 60)
     }
+
+    /// "23m", "1h 01m": the time left of a countdown, rounded up to the minute as the phone's ring, so it says "1m" while any time remains.
+    /// "0m" only once the time has come.
+    static func countdown(_ s: TimeInterval) -> String { duration(s > 0 ? ceil(s / 60) * 60 : 0) }
 }
