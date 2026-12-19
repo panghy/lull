@@ -301,7 +301,8 @@ struct RingCentre: Equatable {
     /// A predicted feed is due now: the label says "Feed now" over the elapsed time (`elapsedLabel`, "Awake for" or "Asleep for").
     var isDue = false
     var elapsedLabel: String? = nil
-    /// "Nap now": the number is the awake time, not how late; the centre names it ("Awake for") under the label.
+    /// "Nap now" without a down-by: the number is the awake time, not how late; the centre names it ("Awake for") under the label. With a
+    /// down-by, "Nap now" counts down to it instead (LUL-50).
     var showsElapsedWord = false
     /// "Nap overdue": no chip (the down-by passed; not the next sleep's chip either).
     var hidesChip = false
@@ -319,12 +320,15 @@ struct RingCentre: Equatable {
         return ceil(at.timeIntervalSince(now) / 60) * 60
     }
 
-    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min": what VoiceOver reads.
+    /// "Nap in 18 minutes, ideal time 2:55, down by 3:10", "Awake for 2 h 12 min", "Feed now. Awake for 2 h 12 min", "Nap now, 12 minutes
+    /// until down by 3:10": what VoiceOver reads.
     var spoken: String {
         guard let seconds else { return label }
         if isOverdue {
             return HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late") + (chipSpoken.map { ", \($0)" } ?? "")
         }
+        // "Nap now" counting down to the down-by: "Nap now, 12 minutes until down by 3:10"
+        if isDue, isCountdown, let c = chipSpoken { return "\(label), \(HomeModel.spoken(HomeModel.durationText(seconds))) until \(c)" }
         if isDue, let e = elapsedLabel { return "\(label). \(e) \(HomeModel.durationText(seconds))" }
         let base = "\(label) \(HomeModel.durationText(seconds))"
         guard isCountdown else { return base }
@@ -390,10 +394,15 @@ struct RingCentre: Equatable {
             if over.pastDownBy {
                 // overdue: a warm amber stopwatch of how late since the ideal time
                 self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
+            } else if let downBy = over.downBy, downBy > now {
+                // LUL-50: the nap (or bedtime) is due: "Nap now" counting down to the down-by in the due accent, as the Watch, the widgets
+                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap
+                let chip = "down by \(Fmt.clock(downBy, calendar: calendar))"
+                self.init(label: over.label, seconds: ceil(downBy.timeIntervalSince(now) / 60) * 60, isCountdown: true, chip: chip, chipSpoken: chip,
+                          isDue: true)
             } else {
-                // the nap (or bedtime) is due: "Nap now" over the awake time, as "Feed now"
-                let chip = over.downBy.map { "down by \(Fmt.clock($0, calendar: calendar))" }
-                self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, chip: chip, chipSpoken: chip, isDue: true,
+                // no down-by in the plan (overdue 15 minutes past the ideal time): "Nap now" over the awake time, as "Feed now"
+                self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true,
                           elapsedLabel: h.centerLabel, showsElapsedWord: true)
             }
         } else if let wake = OverdueWake.find(home: h, plan: plan, now: now) {
