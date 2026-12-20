@@ -22,7 +22,14 @@ export const PUT_DOWN_LEAD_MS = 60 * MINUTE_MS;
 export const FEED_LEAD_MS = 30 * MINUTE_MS;
 export const WAKE_LEAD_MS = 30 * MINUTE_MS;
 export const OVERDUE_AFTER_MS = 15 * MINUTE_MS;
+/** How long a put-down card stays after its anchor (mustDownBy, else idealDown). */
 export const OVERDUE_WINDOW_MS = 2 * HOUR_MS;
+/**
+ * LUL-64: a feeding reminder (regular or dream feed) is due at its row's `likely`, overdue 15 min
+ * later, and gone at `likely + FEED_REMINDER_WINDOW_MS`. The single source for `feedEndOf`, the
+ * dream_feed decision deadline and the Live Activity `feed_end` job. Mirrors iOS `feedReminderWindow`.
+ */
+export const FEED_REMINDER_WINDOW_MS = 60 * MINUTE_MS;
 export const SNOOZE_MS = 10 * MINUTE_MS;
 export const STIR_LASTS_MS = 60 * MINUTE_MS;
 export const ACTIVE_STALE_MS = 7 * HOUR_MS + 45 * MINUTE_MS;
@@ -106,12 +113,11 @@ export function putDownEndOf(row: PlanRow): Date | undefined {
   return new Date(overdueFloor);
 }
 
-export function feedEndOf(row: PlanRow): Date | undefined {
+/** When a predicted feed's reminder hides: one hour after it is due (`likely`), whatever `latest` is (LUL-64). */
+export function feedEndOf(row: Pick<PlanRow, "likely">): Date | undefined {
   const likely = parseIso(row.likely);
   if (!likely) return undefined;
-  const latest = parseIso(row.latest);
-  const anchor = Math.max(latest?.getTime() ?? likely.getTime(), likely.getTime());
-  return new Date(anchor + OVERDUE_WINDOW_MS);
+  return new Date(likely.getTime() + FEED_REMINDER_WINDOW_MS);
 }
 
 export function idealWakeOf(gradient: Gradient | undefined): Date | undefined {

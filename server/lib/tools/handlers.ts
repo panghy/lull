@@ -14,7 +14,7 @@ import type { Db } from "../db/client";
 import { event, profileFact, type VolumeUnit } from "../db/schema";
 import { deleteEvent, patchEvent, upsertEvents, type EventWriter } from "../events/store";
 import { HttpError } from "../http";
-import { OVERDUE_WINDOW_MS } from "../live-activities/project";
+import { feedEndOf } from "../live-activities/project";
 import { ageReference } from "../planner/age";
 import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
@@ -545,17 +545,15 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
   if (args.rowId && !draft.rows?.some((row) => row.id === args.rowId)) {
     return fail(`rowId: the plan has no row "${args.rowId}"`);
   }
-  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until
-  // max(latest, likely) + the overdue window (the app's `LiveActivityProjection.feedEnd`).
+  // A dream-feed card stays as long as the app shows "Dream feed now" / "overdue": until one hour
+  // after it is due, likely + FEED_REMINDER_WINDOW_MS (LUL-64; the Live Activity's `feed_end`).
   const dreamFeedRow =
     args.point === "dream_feed"
       ? draft.rows?.find((row) => row.id === args.rowId && row.kind === "dream_feed")
       : undefined;
-  const deadline = dreamFeedRow
-    ? new Date(
-        Math.max(Date.parse(dreamFeedRow.latest), Date.parse(dreamFeedRow.likely)) +
-          OVERDUE_WINDOW_MS,
-      ).toISOString()
+  const dreamFeedEnd = dreamFeedRow ? feedEndOf(dreamFeedRow) : undefined;
+  const deadline = dreamFeedEnd
+    ? dreamFeedEnd.toISOString()
     : args.deadline
       ? iso(args.deadline)
       : undefined;

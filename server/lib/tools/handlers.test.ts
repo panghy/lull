@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { OVERDUE_WINDOW_MS } from "../live-activities/project";
+import { FEED_REMINDER_WINDOW_MS } from "../live-activities/project";
+import { openDecision, type PlanningContext } from "../planner/context";
 import type { PlanRow } from "../planner/types";
 
 import { describeEvent, runTool, type TurnDraft } from "./handlers";
@@ -30,7 +31,8 @@ function draft(rows: PlanRow[] = [dreamFeed, nap]): TurnDraft {
 }
 
 const actions = [{ choice: "feeding" }, { choice: "skip" }];
-const overdueEnd = new Date(Date.parse(dreamFeed.latest) + OVERDUE_WINDOW_MS).toISOString();
+// LUL-64: the card hides one hour after the dream feed is due (likely + 60 min), not latest + 2 h.
+const overdueEnd = new Date(Date.parse(dreamFeed.likely) + FEED_REMINDER_WINDOW_MS).toISOString();
 
 describe("show_decision for the dream feed", () => {
   it("sets the deadline to the end of the overdue window when the model omits it", async () => {
@@ -69,6 +71,21 @@ describe("show_decision for the dream feed", () => {
     expect(d.decision?.deadline).toBe(overdueEnd);
   });
 
+  it("12. the deadline is likely + 60 min, and the open decision is gone after it", async () => {
+    const d = draft();
+    await runTool(d, "show_decision", {
+      text: "Time for Mia's dream feed",
+      actions,
+      rowId: "dream-feed",
+      point: "dream_feed",
+    });
+    expect(d.decision?.deadline).toBe("2026-12-16T23:30:00.000Z");
+    const at = (iso: string) =>
+      openDecision({ now: new Date(iso), state: { decision: d.decision } } as unknown as PlanningContext);
+    expect(at("2026-12-16T23:29:59.000Z")?.id).toBe("dream-feed:dream_feed");
+    expect(at("2026-12-16T23:30:00.000Z")).toBeUndefined();
+  });
+
   it("uses likely when it is after latest", async () => {
     const odd = { ...dreamFeed, likely: "2026-12-16T23:30:00.000Z" };
     const d = draft([odd]);
@@ -79,7 +96,7 @@ describe("show_decision for the dream feed", () => {
       point: "dream_feed",
     });
     expect(d.decision?.deadline).toBe(
-      new Date(Date.parse(odd.likely) + OVERDUE_WINDOW_MS).toISOString(),
+      new Date(Date.parse(odd.likely) + FEED_REMINDER_WINDOW_MS).toISOString(),
     );
   });
 
