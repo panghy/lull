@@ -127,4 +127,29 @@ rc=0; out="$(PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECO
 echo "$out" | grep -q "^RESULT: PASS" || fail "RESULT: PASS: $out"
 echo "$out" | grep -q "peak swap: 1.0 GB, lowest free memory: 70%" || fail "the summary reports peak swap: $out"
 
+# 7. --resume after a stop runs only the suite/os pairs that are not green yet, on the same build (LUL-62: the Mac's daemon restarts)
+mkdir -p "$tmp/res/dd/Build/Products"; touch "$tmp/res/dd/Build/Products/Lull_iphonesimulator26.5-arm64.xctestrun"
+gate_res() { env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" LULL_GATE_SAMPLE_SECONDS=1 FAKE_TEST_SECONDS=2 \
+  bash "$here/test-gate.sh" --skip-build --os 26.5 --suites "phone unit" "$@" "$tmp/res" 2>&1; }
+rc=0; out="$(gate_res)" || rc=$?
+[ "$rc" -eq 0 ] || fail "the first run passes: $out"
+rm -rf "$tmp/res/run-1/26.5/phone-26.5.time" "$tmp/res/run-1/26.5/summary.txt"   # the daemon stopped while phone was running
+before=$(grep -c '^xcodebuild' "$tmp/state/log")
+rc=0; out="$(gate_res --resume)" || rc=$?
+ran=$(( $(grep -c '^xcodebuild' "$tmp/state/log") - before ))
+[ "$rc" -eq 0 ] && echo "$out" | grep -q "^RESULT: PASS" || fail "the resumed run passes: $out"
+[ "$ran" -eq 1 ] || fail "only phone ran again ($ran test jobs): $out"
+echo "$out" | grep -q "resumed: kept unit 26.5" || fail "the summary says what was kept: $out"
+echo "$out" | grep -q "phone-26.5" && echo "$out" | grep -q "unit-26.5" || fail "one summary covers both: $out"
+before=$(grep -c '^xcodebuild' "$tmp/state/log")
+rc=0; out="$(gate_res --resume)" || rc=$?
+[ "$rc" -eq 0 ] && [ "$(grep -c '^xcodebuild' "$tmp/state/log")" -eq "$before" ] && echo "$out" | grep -q "every suite already green" \
+  || fail "resuming a green run runs nothing and passes: $out"
+echo "other 000000" > "$tmp/res/head"
+rc=0; out="$(gate_res --resume)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "was started on other 000000" || fail "a resume on another tree is refused: $out"
+rm -rf "$tmp/nohead"; mkdir -p "$tmp/nohead"
+rc=0; out="$(env PATH="$tmp/bin:$PATH" FAKE_STATE="$tmp/state" bash "$here/test-gate.sh" --resume --os 26.5 --suites unit "$tmp/nohead" 2>&1)" || rc=$?
+[ "$rc" -eq 2 ] && echo "$out" | grep -q "no .*head" || fail "a resume without a gate's output is refused: $out"
+
 echo "test-gate.test.sh: all passed"

@@ -10,6 +10,9 @@
 #   --only "Class[/test] ..."   limit both UI suites to these LullUITests classes or tests
 #   --repeat N                  run the test phase N times on the same build (default 1); each run gets OUT_DIR/run-K
 #   --skip-build                reuse OUT_DIR/dd from an earlier run
+#   --resume                    after a stop (a daemon restart, a reboot): same OUT_DIR and options; keeps every suite/OS pair that is
+#                               already green in OUT_DIR/run-K/<os> and runs only the others, on the same build. Refused unless the
+#                               code under ios/ (not scripts/) is what OUT_DIR was started on (OUT_DIR/head: its tree and uncommitted changes)
 #   --swap-limit-gb N           memory guard: stop the run if swap passes N GB (default 10)
 #   --min-free-pct N            memory guard: stop the run if free memory (memory_pressure) is under N% twice in a row (default 10)
 #
@@ -33,6 +36,7 @@ PAD_WORKERS=1
 ONLY=""
 REPEAT=1
 SKIP_BUILD=0
+RESUME=0
 SWAP_LIMIT_GB=10
 MIN_FREE_PCT=10
 OUT_ARG=""
@@ -45,6 +49,7 @@ while [ $# -gt 0 ]; do
     --only) ONLY="$2"; shift 2 ;;
     --repeat) REPEAT="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
+    --resume) RESUME=1; shift ;;
     --swap-limit-gb) SWAP_LIMIT_GB="$2"; shift 2 ;;
     --min-free-pct) MIN_FREE_PCT="$2"; shift 2 ;;
     -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
@@ -63,6 +68,19 @@ case "$OUT_ARG" in /*) OUT_DIR="$OUT_ARG" ;; *) OUT_DIR="$PWD/$OUT_ARG" ;; esac
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 DD="$OUT_DIR/dd"
+# what is being tested: the tree under ios/ without scripts/ (the gate's own files may change between a stop and its resume) and a hash
+# of uncommitted changes there; OUT_DIR/sha records the commit for the report. A resume must test the same code.
+ios_tree() { git -C "$IOS_DIR" ls-tree HEAD -- . 2>/dev/null | grep -v "	scripts$" || true; }
+ios_dirty() { { git -C "$IOS_DIR" diff HEAD -- . ":(exclude)scripts"; git -C "$IOS_DIR" ls-files --others --exclude-standard -- . ":(exclude)scripts"; } 2>/dev/null || true; }
+HEAD_ID="tree:$(ios_tree | shasum | cut -c1-12) dirty:$(ios_dirty | shasum | cut -c1-12)"
+if [ "$RESUME" = 1 ]; then
+  [ -f "$OUT_DIR/head" ] || { echo "--resume: no $OUT_DIR/head (not a gate's output directory)" >&2; exit 2; }
+  [ "$(cat "$OUT_DIR/head")" = "$HEAD_ID" ] || { echo "--resume: $OUT_DIR was started on $(cat "$OUT_DIR/head"), this tree is $HEAD_ID" >&2; exit 2; }
+  ls "$DD"/Build/Products/*.xctestrun >/dev/null 2>&1 && SKIP_BUILD=1   # its build is this tree's
+else
+  echo "$HEAD_ID" > "$OUT_DIR/head"
+  git -C "$IOS_DIR" rev-parse HEAD > "$OUT_DIR/sha" 2>/dev/null || true
+fi
 TAG="lull-gate-$$"
 
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
@@ -232,20 +250,37 @@ for k in $(seq 1 "$REPEAT"); do
   first_os=1
   for os in $OSES; do
     RD="$OUT_DIR/run-$k/$os"
+    # --resume: the pairs already green here are kept, the others run again (test_gate.py green)
+    KEEP=""
+    [ "$RESUME" = 1 ] && [ -f "$RD/expected" ] && KEEP="$(python3 "$GATE_PY" green "$RD")"
+    kept() { printf "%s\n" "$KEEP" | grep -qx "$1 $2"; }
     JOBS=()
-    for suite in phone pad unit; do has_suite "$suite" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
+    for suite in phone pad unit; do has_suite "$suite" && ! kept "$suite" "$os" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
     if [ "$first_os" = 1 ] && has_suite watch; then
       wv="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["version"] for r in json.load(sys.stdin)["runtimes"] if r["identifier"]==sys.argv[1]][0])' "$(runtime_id watchOS newest)")"
-      JOBS+=("watch $wv $(sim_for watch "$wv")")
+      kept watch "$wv" || JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
     first_os=0
+    if [ "${#JOBS[@]}" -eq 0 ] && [ -n "$KEEP" ]; then   # resumed, and every suite of this version was already green
+      RAN_ANY=1
+      { echo "== run $k, iOS $os (resumed: every suite already green)"
+        python3 "$GATE_PY" summary "$RD" 0 0 || true; } | tee "$RD/summary.txt"
+      grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
+      continue
+    fi
     # nothing to run for this version (e.g. --suites watch with two versions): an empty array also trips set -u on bash 3.2
     [ "${#JOBS[@]}" -gt 0 ] || continue
-    rm -rf "$RD"; mkdir -p "$RD"
+    if [ -n "$KEEP" ]; then
+      # keep the green pairs' results; clear the rest (xcodebuild will not write over a result bundle) and the old stop reason
+      for j in "${JOBS[@]}"; do set -- $j; rm -rf "$RD/$1-$2.xcresult" "$RD/$1-$2.log" "$RD/$1-$2.time"; done
+      rm -f "$RD/memory-guard" "$RD/summary.txt"
+    else
+      rm -rf "$RD"; mkdir -p "$RD"
+    fi
     GUARD_SINCE=""
     mem_sampler "$RD" &
     MEM_PID=$!
-    printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
+    { [ -z "$KEEP" ] || printf "%s\n" "$KEEP"; printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}'; } > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
     for j in "${JOBS[@]}"; do set -- $j; xcrun simctl boot "$3" >/dev/null 2>&1 || true; done
@@ -272,6 +307,7 @@ for k in $(seq 1 "$REPEAT"); do
     MEM_PID=""
     {
       echo "== run $k, iOS $os"
+      [ -z "$KEEP" ] || echo "resumed: kept $(printf "%s\n" "$KEEP" | tr '\n' ',' | sed 's/,$//; s/,/, /g') from before the stop"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
       python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
     } | tee "$RD/summary.txt"
