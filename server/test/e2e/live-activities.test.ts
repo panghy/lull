@@ -477,6 +477,8 @@ describe("Live Activities E2E", () => {
     expect(chatRes.status).toBe(200);
     await ctx.runDeferred();
     expect(liveActivityPushes().some((p) => p.payload.aps["content-state"].phase === "nap")).toBe(true);
+    // LUL-57: one baby -> no isMultiBaby (missing = false)
+    expect(liveActivityPushes().every((p) => p.payload.aps["content-state"]?.isMultiBaby === undefined)).toBe(true);
 
     // Register token for baby 1
     await request("PUT", "/api/live-activities", {
@@ -507,6 +509,12 @@ describe("Live Activities E2E", () => {
     expect(
       liveActivityPushes().some(
         (p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps["content-state"].showBabyName === true,
+      ),
+    ).toBe(true);
+    // LUL-57: baby 1's card learns it now has a sibling (the Island shows the baby's dot / initial)
+    expect(
+      liveActivityPushes().some(
+        (p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps["content-state"].isMultiBaby === true,
       ),
     ).toBe(true);
 
@@ -570,6 +578,10 @@ describe("Live Activities E2E", () => {
           p.payload.aps["content-state"].showBabyName === true,
       ),
     ).toBe(true);
+    // LUL-57: back to one baby -> baby 1's update drops isMultiBaby
+    const b1Updates = liveActivityPushes().filter((p) => p.deviceToken === PUSH_TOKEN_A && p.payload.aps.event === "update");
+    expect(b1Updates.length).toBeGreaterThan(0);
+    expect(b1Updates.at(-1)!.payload.aps["content-state"].isMultiBaby).toBeUndefined();
   });
 
   it("does not push-to-start on metadata-only baby edits and ends tokens + cancels QStash jobs on removeMember and leaveFamily", async () => {

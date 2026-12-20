@@ -285,6 +285,26 @@ describe("projectLiveActivityState", () => {
     }
   });
 
+  // LUL-57: the Dynamic Island draws the baby's dot / initial only for a family of two or more.
+  // Missing means false, so a single-baby payload (and every v1.0 payload) stays as it was.
+  it("sets isMultiBaby only for a family of two or more babies, on every phase", () => {
+    const nap = ev("sleep", dt("13:00"), { id: "00000000-0000-4000-8000-000000000302" });
+    const feed = ev("feed_breast", dt("13:10"), { id: "00000000-0000-4000-8000-000000000303" });
+    const one = project({ now: dt("13:20"), events: [nap], familyBabyCount: 1 });
+    expect(one).not.toBeNull();
+    expect(one).not.toHaveProperty("isMultiBaby");
+    for (const familyBabyCount of [2, 3]) {
+      expect(project({ now: dt("13:20"), events: [nap], familyBabyCount })).toMatchObject({ phase: "nap", isMultiBaby: true });
+      expect(project({ now: dt("13:20"), events: [nap, feed], familyBabyCount })).toMatchObject({ phase: "feed_breast", isMultiBaby: true });
+    }
+    const bottle = feedRow("feed-mb", "feed", "15:00", { earliestHHMM: "14:45", latestHHMM: "15:10", method: "bottle", volumeMl: { min: 110, max: 130 } });
+    const upcoming = project({ now: dt("14:40"), plan: { rows: [bottle], logRev: 1 }, familyBabyCount: 2 });
+    expect(upcoming).toMatchObject({ phase: "feed_upcoming", isMultiBaby: true });
+    const single = project({ now: dt("14:40"), plan: { rows: [bottle], logRev: 1 }, familyBabyCount: 1 });
+    expect(single).toMatchObject({ phase: "feed_upcoming" });
+    expect(single).not.toHaveProperty("isMultiBaby");
+  });
+
   it("tracks active breast feed day and night, overlapping open sleep with asleepSinceAt", () => {
     const nightSleep = ev("sleep", dt("20:00"), { id: "00000000-0000-4000-8000-000000000201" });
     const feed = ev("feed_breast", dt("22:30"), {
