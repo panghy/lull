@@ -432,6 +432,17 @@ import SwiftData
         XCTAssertEqual(s.homeDecision(now: t(22, 35))?.id, "df:ideal_dream_feed")
     }
 
+    /// A bedtime sleep that ends before its morning window is a night waking, not the morning: the local shift moves nothing,
+    /// so the dream feed stays at 10:30 pm (as the planner keeps it). A wake after the window still moves the later rows.
+    func testANightWakingDoesNotShiftThePlan() {
+        let p = plan(nightFeed: true)
+        XCTAssertEqual(PlanShift.sleepEnded(plan: p, sleepStart: t(19, 5), at: t(22, 20), eventID: "n1"), p, "10:20 pm: a night waking")
+        XCTAssertEqual(PlanShift.sleepEnded(plan: p, sleepStart: t(19, 5), at: t(28, 15), eventID: "n1"), p, "4:15 am: still before the window")
+        let late = PlanShift.sleepEnded(plan: p, sleepStart: t(19, 5), at: t(31, 20), eventID: "n1")
+        XCTAssertEqual(late.rows.first { $0.id == "bed" }?.likely, t(19), "the bedtime row itself stays")
+        XCTAssertEqual(late.rows.first { $0.id == "feed-1" }?.likely, t(26, 30), "7:20 am, 30 min past should-wake: the later rows move")
+    }
+
     func testAServerCardWithAShortDeadlineHandsOverToTheLocalOne() async throws {
         let s = try await dreamStore(at: t(22, 40))
         s.setDecisionForTesting(serverDreamFeed(deadline: t(23)))
