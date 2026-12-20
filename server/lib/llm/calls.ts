@@ -10,6 +10,8 @@ import { BOUNDS_PROBLEM_WORDS, type BoundsProblemKind } from "../planner/guards"
 import { fallbackManagedCostUsd, type ManagedSlot } from "../billing/routing";
 import { instantOfLocal, localDate } from "../time";
 
+import { TOOL_NAMES } from "../tools/schemas";
+
 import { cachedModel, estimateCostUsd } from "./models";
 import type { ChatUsage } from "./openrouter";
 
@@ -36,6 +38,31 @@ export interface CallRecord {
   turnId?: string | null;
   step?: number | null;
   retryReason?: LlmRetryReason | null;
+}
+
+const KNOWN_TOOLS: ReadonlySet<string> = new Set(TOOL_NAMES);
+/** An entry the server writes: "ok", "cancelled", or "<head>: <words>" in snake_case. */
+const VALIDATION_ENTRY = /^([a-z_]{1,40})(?:: ([a-z_, ]{1,200}))?$/;
+
+/**
+ * A call's validation as the runtime log may show it. The database keeps it as it is; the log
+ * gets only the server's own words. A tool the model named that does not exist becomes
+ * "unknown_tool: unknown" (the model makes the name up, and it can hold anything, a name among
+ * others), and an entry of any other shape becomes "?".
+ */
+export function validationForLog(validation: string | null): string | null {
+  if (validation === null) return null;
+  return validation
+    .split("; ")
+    .map((entry) => {
+      const match = VALIDATION_ENTRY.exec(entry);
+      if (!match) return entry.endsWith(": unknown") ? "unknown_tool: unknown" : "?";
+      const [, head, tail] = match;
+      if (tail === undefined) return entry;
+      if (KNOWN_TOOLS.has(head!) || head === "bounds") return entry;
+      return tail === "unknown" ? "unknown_tool: unknown" : "?";
+    })
+    .join("; ");
 }
 
 /** Saves one call and returns its row id (or null on failure). Never fails the request. */
@@ -71,8 +98,8 @@ export async function logCall(db: Db, record: CallRecord): Promise<string | null
         turnId: record.turnId ?? null,
         step: record.step ?? null,
         retryReason: record.retryReason ?? null,
-        // What the checks said ("update_plan: repair"): server-made words, no user content.
-        validation: record.validation,
+        // What the checks said ("update_plan: repair"), with only the server's own words.
+        validation: validationForLog(record.validation),
       });
     }
     const [inserted] = await db

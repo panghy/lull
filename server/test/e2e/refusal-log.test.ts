@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { llmCall } from "@/lib/db/schema";
 import type { RefusalLogLine } from "@/lib/planner/refusal-log";
 
 import { request, setupApi } from "../harness";
@@ -102,5 +103,27 @@ describe("planner tool refused log", () => {
     const text = consoleText(spies);
     expect(text).not.toContain(MISSING_EVENT);
     expect(text).not.toContain("there is no event");
+  });
+  it("never logs a tool name the model made up; the database row keeps it", async () => {
+    const session = await ctx.signInReady();
+    ctx.setNow(utc("15:00"));
+    const { info } = spy();
+    const invented = `remind_${SENTINEL}_nap`;
+    ctx.openrouter.script(
+      cached(tool(invented, { when: SENTINEL })),
+      say("Noted."),
+    );
+
+    await chat(session.token, "remind me about the nap");
+
+    const usage = info.mock.calls
+      .filter(([message]) => message === "openrouter call usage")
+      .map(([, line]) => (line as { validation: string }).validation);
+    expect(usage[0]).toBe("unknown_tool: unknown");
+    expect(consoleText(spies)).not.toContain(SENTINEL);
+    // The database keeps the name for the founder's own debugging; the model is told of it.
+    const rows = await ctx.db.select({ validation: llmCall.validation }).from(llmCall);
+    expect(rows.map((row) => row.validation)).toContain(`${invented}: unknown`);
+    expect(ctx.openrouter.chats[1]!.last.content).toContain(invented);
   });
 });

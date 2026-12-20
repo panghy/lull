@@ -3,8 +3,9 @@
  * refused, and never a value or a validator message (no user content in logs).
  */
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
-import { parseArguments } from "../tools/handlers";
+import { DECLARED_KEYS, issueShapes, parseArguments } from "../tools/handlers";
 
 import { refusalLogLine, toolRuleField } from "./refusal-log";
 
@@ -63,6 +64,45 @@ describe("parseArguments: issue shapes", () => {
   it("has no issues for arguments that are not JSON", () => {
     const parsed = parseArguments("log_event", `{"type": "${SENTINEL}`);
     expect(parsed).toEqual({ ok: false, error: "The arguments are not valid JSON.", issues: [] });
+  });
+});
+
+describe("issueShapes: only the schema's own names and Zod's own codes", () => {
+  it("prints ? for a key that no tool schema declares, even a well-formed one", () => {
+    // A record keyed by what the model wrote (a name, say) fails under that key.
+    const schema = z.strictObject({ payload: z.record(z.string(), z.number()) });
+    const value = { payload: { Maya: "x" } };
+    const result = schema.safeParse(value);
+    if (result.success) throw new Error("expected a failure");
+    expect(issueShapes(result.error, value)).toEqual([
+      { path: "payload.?", code: "invalid_type", expected: "number", received: "string" },
+    ]);
+  });
+
+  it("knows the keys the tool schemas declare, nested in arrays and optionals", () => {
+    for (const key of ["rows", "dueNow", "eventId", "startAt", "payload", "ladder", "questions"]) {
+      expect(DECLARED_KEYS.has(key)).toBe(true);
+    }
+    expect(DECLARED_KEYS.has("Maya")).toBe(false);
+  });
+
+  it("passes only Zod's own issue codes, and only simple format and type names", () => {
+    const error = new z.ZodError([
+      { code: SENTINEL, path: ["rows"], message: SENTINEL, input: SENTINEL } as never,
+      {
+        code: "invalid_format",
+        format: `${SENTINEL} format`,
+        path: ["startAt"],
+        message: SENTINEL,
+        input: SENTINEL,
+      } as never,
+    ]);
+    const shapes = issueShapes(error, { rows: [], startAt: SENTINEL });
+    expect(shapes).toEqual([
+      { path: "rows", code: "other", received: "array" },
+      { path: "startAt", code: "invalid_format", received: "string" },
+    ]);
+    expect(JSON.stringify(shapes)).not.toContain(SENTINEL);
   });
 });
 
