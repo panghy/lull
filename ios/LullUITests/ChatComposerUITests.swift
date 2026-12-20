@@ -99,8 +99,11 @@ final class ChatComposerUITests: XCTestCase {
         let app = launch()
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // sent with the keyboard's Send key, not the button: on the 27.3 iPad the keyboard can fold to its small bar and come back just
+        // after typing, moving the composer, and a button tap in that second missed (the text stayed, LUL-62 full6 composer check, 2 of
+        // 3). This test is about the tap on the messages after a send; the Send button's tap is testTheFieldKeepsFocusAfterASend's
         field.tap(); field.typeText("first")
-        app.buttons["chatSend"].tap()
+        input(app).typeText("\n")   // the return key on its own, as in testTheFieldKeepsFocusAfterASend
         // 8 s as in testTheFieldKeepsFocusAfterASend: under load (a 78 s launch on 27.3, LUL-62 full run) the bubble took longer than 5
         XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app))
