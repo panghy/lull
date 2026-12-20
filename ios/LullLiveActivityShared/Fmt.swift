@@ -64,15 +64,16 @@ nonisolated enum Fmt {
         let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"; f.calendar = calendar
         return f.string(from: d)
     }
-    /// LUL-70: how long a phase has run, as the widgets, the Live Activity and the Watch show it: the system's own live relative wording
-    /// ("2 hr, 5 min"), hours and minutes only, redrawn by the system with no push or timeline reload. One definition for every target.
+    /// LUL-70: how long a phase has run, as the widgets, the Live Activity and the Watch show it: the system's own live relative wording,
+    /// abbreviated ("2 hr, 5 min"; "42 min, 13 sec" under an hour), with no sign, redrawn by the system with no push or timeline reload.
+    /// (`.offset` spells the units out, "2 hours, 5 minutes", and signs a past date.) One definition for every target.
     static func elapsedText(since: Date) -> Text {
-        Text(.currentDate, format: elapsedStyle(since: since))
+        Text(since, style: .relative)
     }
 
-    /// The format behind `elapsedText`: hours and minutes from `since`, with no "+" or "−" (a past start date would otherwise be signed).
-    static func elapsedStyle(since: Date) -> SystemFormatStyle.DateOffset {
-        .offset(to: since, allowedFields: [.hour, .minute], maxFieldCount: 2, sign: .never)
+    /// LUL-70: the digital form ("2:05:13") for a line too narrow for `elapsedText` (Watch Now, the Smart Stack); runs up to `elapsedMax`.
+    static func elapsedDigital(since: Date) -> Text {
+        Text(timerInterval: since...since.addingTimeInterval(elapsedMax), countsDown: false)
     }
 
     /// LUL-70: a wake older than this is not shown (the server's `AWAKE_SINCE_MAX_MS`).

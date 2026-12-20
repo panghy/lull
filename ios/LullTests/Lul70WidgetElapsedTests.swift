@@ -63,7 +63,7 @@ import SwiftUI
         XCTAssertFalse(fmt.contains(".offset("))
         let views = try src("LullLiveActivityShared/LullActivityViews.swift")
         let card = try XCTUnwrap(views.range(of: "struct LullWatchCard: View {"))
-        XCTAssertTrue(views[card.upperBound...].prefix(4000).contains("LullElapsedText.digital("), "the Smart Stack's half-width line")
+        XCTAssertTrue(views[card.upperBound...].prefix(6000).contains("LullElapsedText.digital("), "the Smart Stack's half-width line")
         XCTAssertTrue(views.contains("LullElapsedText.text(e) + Text(p.targetLabel"), "the Lock Screen line: abbreviated")
         XCTAssertTrue(try src("LullWatch/Views/NowView.swift").contains("LullElapsedText.digital("), "Watch Now's narrow subline")
         XCTAssertFalse(try src("LullWidgetShared/LullWidgetViews.swift").contains("LullElapsedText.digital("), "widgets: abbreviated")

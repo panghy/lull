@@ -261,6 +261,10 @@ nonisolated enum LullElapsedText {
     static func text(_ e: LullActivityPresentation.Elapsed, word: String? = nil) -> Text {
         Text((word ?? e.word) + " ") + Fmt.elapsedText(since: e.since)
     }
+    /// "Awake 2:05:13": for a line too narrow for the words (Watch Now, the Smart Stack).
+    static func digital(_ e: LullActivityPresentation.Elapsed) -> Text {
+        Text(e.word + " ") + Fmt.elapsedDigital(since: e.since).monospacedDigit()
+    }
 }
 
 /// The Apple Watch Smart Stack (`.small`): the baby, the phase and "Paused" or the one target on the left, a bold timer on the right half; no
@@ -338,7 +342,7 @@ struct LullWatchCard: View {
                 LullWatchFitText(text: Self.phaseText(p.phaseLabel), size: 13, weight: .semibold, minScale: Self.phaseMinScale)
                     .foregroundStyle(p.tint.color)
                 if let e = Self.elapsedLine(p) {
-                    LullElapsedText.text(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
+                    LullElapsedText.digital(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
                         .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
                 } else if let sub = Self.subline(p) {
                     LullWatchFitText(text: Self.phaseText(sub), size: 10.5, weight: .medium, minScale: Self.sublineMinScale)

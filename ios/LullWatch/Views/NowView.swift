@@ -201,7 +201,8 @@ struct WatchHero: View {
                     .foregroundStyle(state.tint.color)
                     if let since = state.elapsedSince, let word = state.elapsedWord {
                         // LUL-70: "Awake 2 hr, 5 min" in place of the subline, ticked by the system
-                        LullElapsedText.text(LullActivityPresentation.Elapsed(word: word, since: since))
+                        // digital ("Awake 2:05:13"): the words would not fit beside the clock column on one line
+                        LullElapsedText.digital(LullActivityPresentation.Elapsed(word: word, since: since))
                             .font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62).privacySensitive()
                     } else if let sub = state.subline {
                         Text(sub).font(LullActivityFont.ui(11, .medium)).foregroundStyle(LullPalette.dim).lineLimit(1).minimumScaleFactor(0.62).privacySensitive()

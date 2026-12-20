@@ -202,7 +202,7 @@ nonisolated struct WidgetDisplay: Equatable {
     /// `snapshot`'s baby `b` at `now`.
     init(baby b: WidgetBabySnapshot, updatedAt: Date, now: Date, calendar: Calendar = .current) {
         self.init(phase: b, updatedAt: updatedAt, now: now, calendar: calendar)
-        elapsed = Self.elapsed(b, kind: kind, now: now)
+        elapsed = LullActivityPresentation.shown(Self.elapsed(b, kind: kind, now: now), clock: clock)
         if kind == .putDown, let ideal = b.ideal {
             inlineLead = (b.isBedtime ? "Bedtime " : "Nap ") + WidgetClock.short(ideal, calendar: calendar)
         } else {

@@ -70,9 +70,14 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         case .awake:
             // the same last wake as the awake count-up below; dropped past 18 hours, as the server's `awakeSinceAt`
             let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()
-            if let w = lastWake, now.timeIntervalSince(w) <= Fmt.elapsedMax { s.elapsedSince = min(w, now); s.elapsedWord = "Awake" }
+            if let w = lastWake, now.timeIntervalSince(w) <= Fmt.elapsedMax { s.elapsedSince = w; s.elapsedWord = "Awake" }
         case .nursing:
             break
+        }
+        // P&D option A: not where the timer already counts up from the same start (the shared rule); a wake up to 2 minutes ahead reads now
+        if let since = s.elapsedSince, let word = s.elapsedWord {
+            let shown = LullActivityPresentation.shown(LullActivityPresentation.Elapsed(word: word, since: since), clock: s.clock)
+            s.elapsedSince = shown.map { min($0.since, now) }; s.elapsedWord = shown?.word
         }
         return s
     }

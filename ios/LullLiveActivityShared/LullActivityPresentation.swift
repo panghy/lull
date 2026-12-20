@@ -101,7 +101,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
         clock = Self.clock(phase, s)
         targetLabel = Self.targetLabel(phase, s, calendar: calendar)
-        elapsed = Self.elapsed(phase, s)
+        elapsed = Self.shown(Self.elapsed(phase, s), clock: clock)
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
         if let u = s.localUndo {
@@ -116,6 +116,14 @@ nonisolated struct LullActivityPresentation: Equatable {
         if s.localUndo == nil, let e = elapsed, e.word == "Awake" {
             accessibilityLabel += ", awake for \(Self.minutes(now.timeIntervalSince(e.since)))"
         }
+    }
+
+    /// LUL-70 (P&D option A): the elapsed line only where it adds something: none when the timer already counts up from the same start
+    /// (a plain nap, the plain awake face); kept on awake prompts (counting up from a due time) and on countdowns. Every surface uses it.
+    static func shown(_ e: Elapsed?, clock: Clock) -> Elapsed? {
+        guard let e else { return nil }
+        if case .countUp(let from) = clock, from == e.since { return nil }
+        return e
     }
 
     /// LUL-70: asleep since the sleep began; awake since the last wake (`awakeSinceAt`, put-down and feed prompts). None for a breast feed
