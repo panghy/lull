@@ -212,10 +212,11 @@ nonisolated struct WidgetDisplay: Equatable {
 
     /// LUL-70: since `startedAt`: awake since the wake (within 18 hours, as the server's `awakeSinceAt`), asleep since the sleep began.
     static func elapsed(_ b: WidgetBabySnapshot, kind: Kind, now: Date) -> LullActivityPresentation.Elapsed? {
-        guard kind != .stale, kind != .empty, let since = b.started, since <= now, now.timeIntervalSince(since) <= Fmt.elapsedMax else { return nil }
+        guard kind != .stale, kind != .empty, let since = b.started, since <= now else { return nil }
+        let age = now.timeIntervalSince(since)
         switch b.phaseKind {
-        case .awake: return LullActivityPresentation.Elapsed(word: "Awake", since: since)
-        case .asleep: return LullActivityPresentation.Elapsed(word: "Asleep", since: since)
+        case .awake: return age <= Fmt.elapsedMax ? LullActivityPresentation.Elapsed(word: "Awake", since: since) : nil
+        case .asleep: return age <= Fmt.asleepMax ? LullActivityPresentation.Elapsed(word: "Asleep", since: since) : nil
         case .feeding: return nil
         }
     }

@@ -78,4 +78,6 @@ nonisolated enum Fmt {
 
     /// LUL-70: a wake older than this is not shown (the server's `AWAKE_SINCE_MAX_MS`).
     static let elapsedMax: TimeInterval = 18 * 3600
+    /// LUL-70: a sleep longer than this shows no "Asleep …" line (PR-a's `HomeModel.asleepSinceMax`).
+    static let asleepMax: TimeInterval = 24 * 3600
 }

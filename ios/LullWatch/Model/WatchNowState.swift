@@ -66,7 +66,9 @@ nonisolated struct WatchNowState: Equatable, Sendable {
         let live = events.filter { !$0.deleted }
         switch s.mode {
         case .asleep:
-            if let id = s.openSleepId, let sleep = live.first(where: { $0.id == id }) { s.elapsedSince = sleep.startAt; s.elapsedWord = "Asleep" }
+            if let id = s.openSleepId, let sleep = live.first(where: { $0.id == id }), now.timeIntervalSince(sleep.startAt) <= Fmt.asleepMax {
+                s.elapsedSince = sleep.startAt; s.elapsedWord = "Asleep"
+            }
         case .awake:
             // the same last wake as the awake count-up below; dropped past 18 hours, as the server's `awakeSinceAt`
             let lastWake = live.filter { $0.type == EventKind.sleep }.compactMap(\.endAt).filter { $0 <= now.addingTimeInterval(120) }.max()

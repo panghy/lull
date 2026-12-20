@@ -101,7 +101,7 @@ nonisolated struct LullActivityPresentation: Equatable {
         asleepSince = phase == .feedBreast || phase.isFeedPrompt ? s.asleepSince : nil
         clock = Self.clock(phase, s)
         targetLabel = Self.targetLabel(phase, s, calendar: calendar)
-        elapsed = Self.shown(Self.elapsed(phase, s), clock: clock)
+        elapsed = Self.shown(Self.elapsed(phase, s, now: now), clock: clock)
         if let start = s.windowStart, let end = s.windowEnd, end > start { track = .progress(start...end) } else { track = .solid }
         undo = s.localUndo
         if let u = s.localUndo {
@@ -112,9 +112,9 @@ nonisolated struct LullActivityPresentation: Equatable {
         }
         accessibilityLabel = Self.spoken(name: babyName, phaseLabel: phaseLabel, clock: clock, target: targetLabel, undo: s.localUndo,
                                          phase: phase, state: s, now: now, calendar: calendar)
-        // the asleep phases already say "Asleep for 42 minutes"; an awake card says how long the baby has been up
-        if s.localUndo == nil, let e = elapsed, e.word == "Awake" {
-            accessibilityLabel += ", awake for \(Self.minutes(now.timeIntervalSince(e.since)))"
+        // whenever the line shows: "…, awake for 2 hours 5 minutes", "…, asleep for 42 minutes"
+        if s.localUndo == nil, let e = elapsed {
+            accessibilityLabel += ", \(e.word.lowercased()) for \(Self.minutes(now.timeIntervalSince(e.since)))"
         }
     }
 
@@ -128,8 +128,12 @@ nonisolated struct LullActivityPresentation: Equatable {
 
     /// LUL-70: asleep since the sleep began; awake since the last wake (`awakeSinceAt`, put-down and feed prompts). None for a breast feed
     /// (LUL-53's), nor for a feed during a sleep, which keeps "Asleep · <timer>".
-    static func elapsed(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState) -> Elapsed? {
-        if p.isSleep { return s.startedDate.map { Elapsed(word: "Asleep", since: $0) } }
+    static func elapsed(_ p: LullActivityPhase, _ s: LullActivityAttributes.ContentState, now: Date) -> Elapsed? {
+        if p.isSleep {
+            // capped at 24 hours (awake is capped at 18 by the projection and the server)
+            guard let start = s.startedDate, now.timeIntervalSince(start) <= Fmt.asleepMax else { return nil }
+            return Elapsed(word: "Asleep", since: start)
+        }
         guard p.isPutDown || p.isFeedPrompt, s.asleepSince == nil else { return nil }
         return s.awakeSince.map { Elapsed(word: "Awake", since: $0) }
     }

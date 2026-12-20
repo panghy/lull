@@ -282,6 +282,7 @@ struct LullLockRectangularView: View {
                 if let e = display.elapsed {
                     // LUL-70: the third line is the elapsed time, in place of the zone bar
                     LullElapsedText.text(e).font(.system(size: 11, weight: .medium, design: .default)).lineLimit(1).minimumScaleFactor(0.8)
+                        .privacySensitive()
                 } else {
                     LullZoneBar(track: display.track, tint: .primary, height: 3).padding(.top, 2)
                 }
