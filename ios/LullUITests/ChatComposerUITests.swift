@@ -18,6 +18,10 @@ final class ChatComposerUITests: XCTestCase {
     }
     @MainActor func hasFocus(_ e: XCUIElement) -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
     /// Focus within a few seconds (the first launch after an install can be slow to settle the keyboard).
+    /// An on-screen keyboard key by its label, either case (a letter key shows a capital after the shift).
+    @MainActor func key(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        app.keyboards.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
+    }
     @MainActor func focusSoon(_ app: XCUIApplication) -> Bool {
         let end = Date().addingTimeInterval(3)
         while Date() < end { if hasFocus(input(app)) { return true }; usleep(100_000) }
@@ -99,11 +103,14 @@ final class ChatComposerUITests: XCTestCase {
         let app = launch()
         let field = input(app)
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        // sent with the keyboard's Send key, not the button: on the 27.3 iPad the keyboard can fold to its small bar and come back just
-        // after typing, moving the composer, and a button tap in that second missed (the text stayed, LUL-62 full6 composer check, 2 of
-        // 3). This test is about the tap on the messages after a send; the Send button's tap is testTheFieldKeepsFocusAfterASend's
-        field.tap(); field.typeText("first")
-        input(app).typeText("\n")   // the return key on its own, as in testTheFieldKeepsFocusAfterASend
+        // typed and sent with the on-screen keyboard's keys, as a person does. typeText's key events count as a hardware keyboard on
+        // the iPad: iPadOS folded the keyboard to its small bar and back while the test went on (outside the app), so a Send-button tap
+        // missed the moving button (full6) and a typed return's fold brought the keyboard back after the tap on the messages (full7),
+        // on the 27.3 iPad. The Send button's own tap is testTheFieldKeepsFocusAfterASend's
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the on-screen keyboard is up")
+        for c in "first" { key(app, String(c)).tap() }
+        key(app, "send").tap()
         // 8 s as in testTheFieldKeepsFocusAfterASend: under load (a 78 s launch on 27.3, LUL-62 full run) the bubble took longer than 5
         XCTAssertTrue(sent(app, "first").waitForExistence(timeout: 8))
         XCTAssertTrue(focusSoon(app))
