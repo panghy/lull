@@ -1,0 +1,151 @@
+// LUL-64: the automatic "Feed now" promotion (syncOverdueFeeds: dueNow + likely = now) stops once a
+// day feed's reminder hour is over (now >= feedEndOf(row) = likely + 60 min). A missed feed whose
+// hour is over stays hidden; the next planned feed still shows at its own time.
+import { describe, expect, it } from "vitest";
+
+import { computeLiveActivityJobs, projectLiveActivityState } from "../live-activities/project";
+import type { EventRow } from "../serialize";
+
+import { syncOverdueFeeds } from "./plans";
+import type { PlanRow } from "./types";
+
+const TZ = "UTC";
+const t = (hhmm: string, day = 8) => `2026-12-${String(day).padStart(2, "0")}T${hhmm}:00.000Z`;
+const at = (hhmm: string, day = 8) => new Date(t(hhmm, day));
+const baby = { id: "b", name: "Theo", colorIndex: 2, dreamFeed: "open" as const };
+
+function feed(id: string, kind: "feed" | "dream_feed", likely: string, extra: Partial<PlanRow> = {}): PlanRow {
+  const ms = Date.parse(likely);
+  return {
+    id,
+    kind,
+    earliest: new Date(ms - 30 * 60_000).toISOString(),
+    likely,
+    latest: new Date(ms + 30 * 60_000).toISOString(),
+    method: "bottle",
+    volumeMl: { min: 110, max: 130 },
+    ...extra,
+  };
+}
+
+let rev = 0;
+function ev(type: EventRow["type"], start: string, end: string | null = null, id = `e${++rev}`): EventRow {
+  return {
+    id,
+    babyId: "b",
+    type,
+    startAt: new Date(start),
+    endAt: end ? new Date(end) : null,
+    payload: {},
+    source: "tap",
+    importJobId: null,
+    memberId: null,
+    createdAt: new Date(start),
+    updatedAt: new Date(start),
+    clientUpdatedAt: null,
+    deletedAt: null,
+    plannedRow: null,
+    rev: ++rev,
+  };
+}
+
+const inputAt = (now: Date, rows: PlanRow[], events: EventRow[]) => ({
+  baby,
+  familyBabyCount: 1,
+  timeZone: TZ,
+  plan: { rows, logRev: 1_000 },
+  events,
+  now,
+});
+const feedJobs = (now: Date, rows: PlanRow[], events: EventRow[]) =>
+  computeLiveActivityJobs(inputAt(now, rows, events))
+    .filter((j) => j.kind.startsWith("feed_"))
+    .map((j) => `${j.kind}:${j.planRowId}@${j.fireAt.toISOString()}`);
+const phaseAt = (now: Date, rows: PlanRow[], events: EventRow[]) =>
+  projectLiveActivityState(inputAt(now, rows, events))?.phase ?? "none";
+
+describe("LUL-64: no automatic feed promotion after the reminder hour", () => {
+  const missed = feed("feed-2", "feed", t("14:00"));
+  const next = feed("feed-3", "feed", t("17:00"));
+  const lastFeed = ev("feed_bottle", t("11:00"));
+
+  it("(1) a missed 14:00 day feed, a diaper at 15:20: no dueNow, likely unchanged, no feed phase or feed jobs for it", () => {
+    const diaper = ev("diaper", t("15:20"));
+    const events = [lastFeed, diaper];
+    const rows = syncOverdueFeeds([missed, next], events, null, at("15:20"));
+    const row = rows.find((r) => r.id === "feed-2");
+    expect(row?.dueNow).toBeUndefined();
+    expect(row?.likely).toBe(t("14:00"));
+    expect(phaseAt(at("15:20"), rows, events)).not.toMatch(/^feed_/);
+    expect(feedJobs(at("15:20"), rows, events).filter((j) => j.includes("feed-2"))).toEqual([]);
+
+    // A row already promoted inside the hour (likely re-pinned to 14:20) loses dueNow once its hour
+    // is over, keeps its likely, and is not re-pinned.
+    const promoted = syncOverdueFeeds([missed, next], [lastFeed], null, at("14:20"));
+    expect(promoted.find((r) => r.id === "feed-2")).toMatchObject({ likely: t("14:20"), dueNow: true });
+    const after = syncOverdueFeeds(promoted, events, null, at("15:25"));
+    const stale = after.find((r) => r.id === "feed-2");
+    expect(stale?.dueNow).toBeUndefined();
+    expect(stale?.likely).toBe(t("14:20"));
+    expect(phaseAt(at("15:25"), after, events)).not.toMatch(/^feed_/);
+    // Unchanged turns after that don't churn.
+    expect(syncOverdueFeeds(after, events, null, at("15:30"))).toBe(after);
+  });
+
+  it("(2) waking from a nap at 15:40 does not re-promote it", () => {
+    const nap = ev("sleep", t("13:50"), t("15:40"));
+    const events = [lastFeed, nap];
+    const asleep = syncOverdueFeeds([missed, next], [lastFeed, { ...nap, endAt: null }], { ...nap, endAt: null }, at("14:30"));
+    expect(asleep.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+    const woke = syncOverdueFeeds(asleep, events, null, at("15:40"));
+    const row = woke.find((r) => r.id === "feed-2");
+    expect(row?.dueNow).toBeUndefined();
+    expect(row?.likely).toBe(t("14:00"));
+    expect(phaseAt(at("15:40"), woke, events)).not.toMatch(/^feed_/);
+    expect(feedJobs(at("15:40"), woke, events).filter((j) => j.includes("feed-2"))).toEqual([]);
+  });
+
+  it("(3) the next planned feed still shows at its normal time: due 17:00, overdue 17:15, end 18:00", () => {
+    const events = [lastFeed, ev("diaper", t("15:20"))];
+    const rows = syncOverdueFeeds([missed, next], events, null, at("15:20"));
+    expect(feedJobs(at("15:20"), rows, events)).toEqual([
+      `feed_upcoming:feed-3@${t("16:30")}`,
+      `feed_due:feed-3@${t("17:00")}`,
+      `feed_overdue:feed-3@${t("17:15")}`,
+      `feed_end:feed-3@${t("18:00")}`,
+    ]);
+    expect(phaseAt(at("16:30"), rows, events)).toBe("feed_upcoming");
+    expect(phaseAt(at("17:00"), rows, events)).toBe("feed_due");
+    expect(phaseAt(at("17:15"), rows, events)).toBe("feed_overdue");
+  });
+
+  it("(4) promotion still works inside the hour: missed 14:00, an event at 14:20 -> dueNow as today", () => {
+    const events = [lastFeed, ev("diaper", t("14:20"))];
+    const rows = syncOverdueFeeds([missed, next], events, null, at("14:20"));
+    expect(rows.find((r) => r.id === "feed-2")).toMatchObject({ likely: t("14:20"), latest: t("14:30"), dueNow: true });
+    expect(phaseAt(at("14:20"), rows, events)).toBe("feed_due");
+  });
+
+  it("a model re-plan with a genuinely new likely still starts a new hour", () => {
+    const events = [lastFeed, ev("diaper", t("15:20"))];
+    const replanned = feed("feed-2", "feed", t("15:45"));
+    const rows = syncOverdueFeeds([replanned, next], events, null, at("15:20"));
+    expect(rows.find((r) => r.id === "feed-2")?.likely).toBe(t("15:45"));
+    // feed_upcoming (15:15) is already past at 15:20.
+    expect(feedJobs(at("15:20"), rows, events).filter((j) => j.includes("feed-2"))).toEqual([
+      `feed_due:feed-2@${t("15:45")}`,
+      `feed_overdue:feed-2@${t("16:00")}`,
+      `feed_end:feed-2@${t("16:45")}`,
+    ]);
+  });
+
+  it("(5) dream feeds are unchanged: never promoted, stale dueNow stripped, inside or after the hour", () => {
+    const df = feed("dream-feed", "dream_feed", t("22:30"));
+    const rows = [df];
+    expect(syncOverdueFeeds(rows, [], null, at("22:45"))).toBe(rows);
+    expect(syncOverdueFeeds(rows, [], null, at("23:45"))).toBe(rows);
+    const stale = syncOverdueFeeds([{ ...df, dueNow: true }], [], null, at("23:45"));
+    expect(stale.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
+    expect(stale.find((r) => r.id === "dream-feed")?.likely).toBe(t("22:30"));
+  });
+});

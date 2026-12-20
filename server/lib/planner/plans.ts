@@ -6,6 +6,7 @@ import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import type { Db, Tx } from "../db/client";
 import { event, family, plan, type ReasoningLevel } from "../db/schema";
+import { feedEndOf } from "../live-activities/project";
 import type { EventRow } from "../serialize";
 import { addMinutes } from "../time";
 
@@ -345,6 +346,8 @@ const isFeedEvent = (row: EventRow) =>
  *   older than 6 h.
  * - Pauses `dueNow` while a sleep is in progress (`openSleep !== null`) while keeping the
  *   row so waking up re-promotes it.
+ * - Never promotes, re-pins or keeps `dueNow` on a feed whose reminder hour is over
+ *   (`now >= feedEndOf(row)`, likely + 60 min; LUL-64), including after a sleep ends.
  * - While awake, promotes a newly overdue feed once (`likely = now`, `latest = max(latest, now)`,
  *   `dueNow = true`) and leaves an already-`dueNow` row untouched so unchanged turns do not
  *   save a new plan or trigger sync pushes.
@@ -431,7 +434,11 @@ export function syncOverdueFeeds(
       changed = true;
       continue;
     }
-    if (openSleep !== null) {
+    // LUL-64: once the reminder hour is over (now >= likely + 60 min), never promote or re-pin the
+    // feed, here or after a nap ends; a stale dueNow is dropped. A missed feed stays hidden. A model
+    // re-plan that gives the row a new likely starts a new hour.
+    const reminderEnd = feedEndOf(row);
+    if (openSleep !== null || (reminderEnd && nowMs >= reminderEnd.getTime())) {
       if (row.dueNow) {
         changed = true;
         const { dueNow: _dueNow, ...rest } = row;

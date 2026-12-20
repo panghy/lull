@@ -552,6 +552,11 @@ function showDecision(draft: TurnDraft, args: ToolArgs<"show_decision">): ToolOu
       ? draft.rows?.find((row) => row.id === args.rowId && row.kind === "dream_feed")
       : undefined;
   const dreamFeedEnd = dreamFeedRow ? feedEndOf(dreamFeedRow) : undefined;
+  if (dreamFeedRow && dreamFeedEnd && dreamFeedEnd.getTime() <= draft.context.now.getTime()) {
+    const { timeZone } = draft.context;
+    const endedAt = timeZone ? clock(dreamFeedEnd, timeZone) : dreamFeedEnd.toISOString();
+    return fail(`The dream feed reminder for ${dreamFeedRow.id} ended at ${endedAt}; don't show it.`);
+  }
   const deadline = dreamFeedEnd
     ? dreamFeedEnd.toISOString()
     : args.deadline

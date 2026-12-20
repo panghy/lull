@@ -86,6 +86,38 @@ describe("show_decision for the dream feed", () => {
     expect(at("2026-12-16T23:30:00.000Z")).toBeUndefined();
   });
 
+  it("refuses a dream feed card after its reminder ended, naming the end time (ISO without a time zone)", async () => {
+    const d = draft();
+    (d.context as { now: Date }).now = new Date(Date.parse(dreamFeed.likely) + 61 * 60_000);
+    const out = await runTool(d, "show_decision", {
+      text: "Time for Mia's dream feed",
+      actions,
+      rowId: "dream-feed",
+      point: "dream_feed",
+    });
+    expect(out.ok).toBe(false);
+    expect(JSON.stringify(out)).toContain(
+      "The dream feed reminder for dream-feed ended at 2026-12-16T23:30:00.000Z; don't show it.",
+    );
+    expect(JSON.stringify(out)).not.toContain("must be in the future");
+    expect(d.decision).toBeUndefined();
+  });
+
+  it("refuses a dream feed card after its reminder ended, in the turn's local time", async () => {
+    const d = draft();
+    (d.context as { now: Date; timeZone?: string }).now = new Date(Date.parse(dreamFeed.likely) + 61 * 60_000);
+    (d.context as { timeZone?: string }).timeZone = "America/New_York";
+    const out = await runTool(d, "show_decision", {
+      text: "Time for Mia's dream feed",
+      actions,
+      rowId: "dream-feed",
+      point: "dream_feed",
+    });
+    expect(out.ok).toBe(false);
+    expect(JSON.stringify(out)).toContain("The dream feed reminder for dream-feed ended at 18:30; don't show it.");
+    expect(d.decision).toBeUndefined();
+  });
+
   it("uses likely when it is after latest", async () => {
     const odd = { ...dreamFeed, likely: "2026-12-16T23:30:00.000Z" };
     const d = draft([odd]);
