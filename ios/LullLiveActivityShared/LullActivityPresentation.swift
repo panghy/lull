@@ -256,8 +256,8 @@ nonisolated struct LullActivityPresentation: Equatable {
         if let name { parts.append(name) }
         let label = phaseLabel.replacingOccurrences(of: " · ", with: ", ")
         switch clock {
-        case .countDown(let to) where phaseLabel == "Time to wake":
-            // LUL-54: "Time to wake, 25 minutes left" (never "Time to wake in 25 minutes")
+        case .countDown(let to) where phase == .napShouldWake || phase == .napWakeOpen:
+            // LUL-54: "Time to wake, 25 minutes left", "Can wake, 55 minutes left" (never "Time to wake in 25 minutes")
             parts.append("\(label), \(minutes(to.timeIntervalSince(now))) left")
         case .countDown(let to):
             // "Nap soon" reads "Nap in 52 minutes"; "Next nap in" already has its "in".

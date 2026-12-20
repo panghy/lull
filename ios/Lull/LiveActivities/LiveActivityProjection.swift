@@ -50,12 +50,13 @@ enum LiveActivityProjection {
     static func sec(_ d: Date) -> Double { floor(d.timeIntervalSince1970) }
 
     /// `local` with the window start of the card it would replace (`shown`, possibly a server push) when that card is the same one: the same
-    /// phase, open event, plan row and target (kind and time). A phone and a server a few seconds (or, before #306, a wake lead) apart then
-    /// send no update and the bar does not jump. Never across a phase change, nor a stirring nap's "wake by" turning "wake in" (its bar starts
-    /// over at the lead).
+    /// phase, open event and its start, plan row and target (kind and time). A phone and a server a few seconds (or, before #306, a wake lead)
+    /// apart then send no update and the bar does not jump. Never across a phase change, an edited start (a short nap's bar starts at it), nor a
+    /// stirring nap's "wake by" turning "wake in" (its bar starts over at the lead).
     static func keepingShownWindow(_ local: State, shown: State?) -> State {
         guard let shown, let start = shown.windowStartAt, shown.phase == local.phase, shown.openEventId == local.openEventId,
-              shown.planRowId == local.planRowId, shown.targetKind == local.targetKind, shown.targetTimeAt == local.targetTimeAt
+              shown.startedAt == local.startedAt, shown.planRowId == local.planRowId, shown.targetKind == local.targetKind,
+              shown.targetTimeAt == local.targetTimeAt
         else { return local }
         var s = local
         s.windowStartAt = start
