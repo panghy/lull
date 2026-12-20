@@ -3,7 +3,8 @@ import SwiftUI
 @testable import Lull
 
 /// The Today feed (the iPhone's second page, the iPad's right column): "Coming up" (predicted feeds, the next nap, bedtime), soonest
-/// first, then "Earlier today" (or "Earlier tonight"), newest first, with a quiet summary. No Now row.
+/// first, then "Earlier today" (or "Earlier tonight"), newest first, with a quiet summary. LUL-70: the view asks for a Now row pinned
+/// first in Coming up ("Awake now · since 12:38 pm · 42m", `nowRow`); the model's sections have none unless asked.
 @MainActor final class TodayTimelineTests: XCTestCase {
     var cal: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     let baby = BabyRef(name: "Arden", pronoun: .he)
@@ -402,5 +403,47 @@ import SwiftUI
         let narrow = headerHeight(night, width: 268, size: .accessibility5) { EmptyView() }
         let wide = headerHeight(night, width: 2000, size: .accessibility5) { EmptyView() }
         XCTAssertGreaterThan(narrow, wide + 10, "two lines on 320 pt at AX5, not one cut off")
+    }
+}
+
+// MARK: LUL-70: the pinned Now row
+
+extension TodayTimelineTests {
+    func testComingUpPinsANowRow() throws {
+        func up(_ ev: [EventDTO], now: Date, usePlan: Bool = true) -> [TodayTimeline.Entry] {
+            TodayTimeline.sections(events: ev, plan: usePlan ? plan() : nil, now: now, calendar: cal, baby: baby, account: account, nowRow: true)
+                .first { $0.id == .comingUp }?.entries ?? []
+        }
+        // awake since the nap ended at 12:38
+        let awake = try XCTUnwrap(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).first)
+        XCTAssertEqual(awake.id, "now"); XCTAssertEqual(awake.kind, .now)
+        XCTAssertEqual(awake.title, "Awake now"); XCTAssertEqual(awake.detail, "since 12:38 pm"); XCTAssertEqual(awake.trailing, "42m")
+        XCTAssertEqual(awake.spoken, "Awake now, since 12:38 pm, 42 minutes")
+        XCTAssertTrue(awake.eventIDs.isEmpty, "not tappable"); XCTAssertFalse(awake.isFuture); XCTAssertNil(awake.role)
+        XCTAssertEqual(up([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).dropFirst().map(\.title), ["Next nap", "Bedtime"], "then the rest")
+        // a nap: "Napping now"
+        let nap = try XCTUnwrap(up([sleep("s1", t(12, 5), nil)], now: t(12, 47)).first)
+        XCTAssertEqual(nap.title, "Napping now"); XCTAssertEqual(nap.detail, "since 12:05 pm"); XCTAssertEqual(nap.trailing, "42m")
+        XCTAssertEqual(nap.spoken, "Napping now, since 12:05 pm, 42 minutes")
+        // the night's sleep: "Asleep now", and Coming up shows for it alone (nothing else before the morning)
+        let night = up([sleep("n", t(19, 10), nil)], now: t(21, 15))
+        XCTAssertEqual(night.map(\.id), ["now"])
+        XCTAssertEqual(night.first?.title, "Asleep now"); XCTAssertEqual(night.first?.trailing, "2h 05m")
+        // nothing says when the day began: no Now row
+        XCTAssertTrue(up([], now: t(13), usePlan: false).isEmpty)
+        // not asked (the default): none, as before
+        XCTAssertFalse(build([sleep("s1", t(11, 4), t(12, 38))], now: t(13, 20)).flatMap(\.entries).contains { $0.kind == .now })
+    }
+
+    /// The Now row is always shown and never counted: not in "Show all N", not hidden by the collapse.
+    func testTheNowRowIsNotCountedInShowAll() {
+        func entry(_ id: String, _ h: Int, _ role: ComingUp.Role?, kind: TodayTimeline.Entry.Kind = .planned) -> TodayTimeline.Entry {
+            TodayTimeline.Entry(id: id, kind: kind, time: t(h), title: id, detail: "", symbol: .sleep, isFuture: kind != .now, role: role)
+        }
+        let all = [entry("now", 13, nil, kind: .now), entry("nap", 15, .nap), entry("nap2", 17, .nap), entry("bed", 19, .bedtime)]
+        XCTAssertEqual(ComingUp.rows(all, expanded: false).map(\.id), ["now", "nap", "bed"], "pinned first, kept collapsed")
+        XCTAssertEqual(ComingUp.hiddenCount(all), 1)
+        XCTAssertEqual(ComingUp.toggle(all, expanded: false)?.header, "Show all 3", "the planned events only")
+        XCTAssertEqual(ComingUp.toggle(all, expanded: false)?.spoken, "Show all 3 planned events")
     }
 }

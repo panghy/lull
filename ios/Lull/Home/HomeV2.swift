@@ -309,6 +309,15 @@ struct RingCentre: Equatable {
     var hidesChip = false
     /// Overdue: `seconds` is how late, and the chip says when it was due and the elapsed time ("was due 2:55 · awake 2h 45m").
     var isOverdue = false
+    /// LUL-70: the pill is the elapsed time ("☀ Awake 2h 05m", `elapsedChip`), drawn as it is (no icon beside it) and read with the centre:
+    /// `chipSpoken` is then "Awake for 2 hours 5 minutes" (or "Awake 35 minutes" after "Feed now"). `chipShort` ("☀ 2h 05m") is for the
+    /// largest text sizes.
+    var chipIsElapsed = false
+    var chipShort: String? = nil
+    /// LUL-70 #8: "Feed now" over the time since the last feed began ("Since last feed").
+    var countsSinceLastFeed = false
+    /// LUL-70 #10: "Nap now" counting down to the down-by: when that is ("3:10"), for VoiceOver.
+    var downByClock: String? = nil
 
     var tone: Tone { isOverdue ? .overdue : isDue ? .due : isCountdown ? .countdown : .normal }
 
@@ -328,11 +337,19 @@ struct RingCentre: Equatable {
         if isOverdue {
             return HomeModel.spoken("\(label), \(HomeModel.durationText(seconds)) late") + (chipSpoken.map { ", \($0)" } ?? "")
         }
+        // LUL-70: the elapsed pill, read after the centre as its own sentence ("… Awake for 2 hours 5 minutes.")
+        let pill = chipIsElapsed ? (chipSpoken.map { " \($0)." } ?? "") : ""
+        let amount = HomeModel.spoken(HomeModel.durationText(seconds))
+        // "Nap now, 12 minutes left to put down, by 2:35. Awake for 2 hours 23 minutes."
+        if isDue, isCountdown, let by = downByClock { return "\(label), \(amount) left to put down, by \(by)." + pill }
+        // "Feed now. 3 hours 10 minutes since last feed. Awake 35 minutes."
+        if isDue, countsSinceLastFeed { return "\(label). \(amount) since last feed." + pill }
         // "Nap now" counting down to the down-by: "Nap now, 12 minutes until down by 3:10"
         if isDue, isCountdown, let c = chipSpoken { return "\(label), \(HomeModel.spoken(HomeModel.durationText(seconds))) until \(c)" }
         if isDue, let e = elapsedLabel { return "\(label). \(e) \(HomeModel.durationText(seconds))" }
         let base = "\(label) \(HomeModel.durationText(seconds))"
         guard isCountdown else { return base }
+        if chipIsElapsed { return HomeModel.spoken(base) + "." + pill }
         return HomeModel.spoken(base) + (chipSpoken.map { ", \($0)" } ?? "")
     }
 
@@ -353,6 +370,26 @@ struct RingCentre: Equatable {
         var c = RingCentre(label: label, seconds: late, isCountdown: false, chip: chip, chipSpoken: spoken, isDue: true, elapsedLabel: h.centerLabel)
         c.isOverdue = true
         return c
+    }
+
+    /// LUL-70: the pill while the centre counts something else: "☀ Awake 2h 05m", "☾ Asleep 42m" (`HomeModel.elapsed`). Nil when nothing
+    /// says how long.
+    static func elapsedChip(home h: HomeModel, now: Date) -> String? { elapsedPill(home: h, now: now)?.text }
+
+    /// The pill's text, its short form for the largest text ("☀ 2h 05m"), and what VoiceOver reads: "Awake for 2 hours 5 minutes"
+    /// (`saysFor` false: "Awake 35 minutes", after "… since last feed").
+    static func elapsedPill(home h: HomeModel, now: Date, saysFor: Bool = true) -> (text: String, short: String, spoken: String)? {
+        guard let e = h.elapsed(now: now) else { return nil }
+        let length = now.timeIntervalSince(e.since)
+        let glyph = h.phase == .asleep ? "☾" : "☀"
+        let spoken = "\(e.word)\(saysFor ? " for" : "") \(HomeModel.spoken(HomeModel.durationText(length)))"
+        return ("\(glyph) \(e.word) \(Fmt.elapsedHM(length))", "\(glyph) \(Fmt.elapsedHM(length))", spoken)
+    }
+
+    /// The pill becomes the elapsed time (when known), read with the centre.
+    mutating func showElapsedPill(home h: HomeModel, now: Date, saysFor: Bool = true) {
+        guard let p = RingCentre.elapsedPill(home: h, now: now, saysFor: saysFor) else { return }
+        chip = p.text; chipShort = p.short; chipSpoken = p.spoken; chipIsElapsed = true
     }
 
     /// The gradient whose wake the centre counts to while asleep: the sleep's own row, else by night the plan's bedtime row (the morning).
@@ -397,10 +434,13 @@ struct RingCentre: Equatable {
                 self = .overdue(over.label, since: over.ideal, home: h, now: now, calendar: calendar)
             } else if let downBy = over.downBy, downBy > now {
                 // LUL-50: the nap (or bedtime) is due: "Nap now" counting down to the down-by in the due accent, as the Watch, the widgets
-                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap
-                let chip = "down by \(Fmt.clock(downBy, calendar: calendar))"
-                self.init(label: over.label, seconds: ceil(downBy.timeIntervalSince(now) / 60) * 60, isCountdown: true, chip: chip, chipSpoken: chip,
-                          isDue: true)
+                // and the Live Activity; whole minutes rounded up (never "0 min" before it), no 60-minute cap. LUL-70 #10: named "Left to
+                // put down"; the pill is the awake time (the down-by stays in the zone bar)
+                let by = Fmt.clock(downBy, calendar: calendar)
+                self.init(label: over.label, seconds: ceil(downBy.timeIntervalSince(now) / 60) * 60, isCountdown: true, chip: "down by \(by)",
+                          chipSpoken: "down by \(by)", isDue: true, elapsedLabel: "Left to put down", showsElapsedWord: true)
+                downByClock = by
+                showElapsedPill(home: h, now: now)
             } else {
                 // no down-by in the plan (overdue 15 minutes past the ideal time): "Nap now" over the awake time, as "Feed now"
                 self.init(label: over.label, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true,
@@ -411,11 +451,23 @@ struct RingCentre: Equatable {
         } else if let centreFeeds, let due = centreFeeds.first(where: \.isDueNow) {
             // a feed due now is sooner than any countdown; 15 minutes late, a warm amber stopwatch
             if due.isOverdue { self = .overdue(due.dueLabel, since: due.likely, home: h, now: now, calendar: calendar) }
-            else { self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel) }
+            else if let fed = h.lastFeedAt {
+                // LUL-70 #8: the time since the last feed began, named; the pill is the awake (or asleep) time
+                self.init(label: due.dueLabel, seconds: max(0, now.timeIntervalSince(fed)), isCountdown: false, isDue: true,
+                          elapsedLabel: "Since last feed", showsElapsedWord: true)
+                countsSinceLastFeed = true
+                showElapsedPill(home: h, now: now, saysFor: false)
+            } else {
+                // no feed logged today: the awake (or asleep) time, named, and the usual pill
+                self.init(label: due.dueLabel, seconds: h.centerSeconds(now: now), isCountdown: false, isDue: true, elapsedLabel: h.centerLabel,
+                          showsElapsedWord: h.sinceKnown)
+            }
         } else if let (f, left) = RingCentre.soonerFeed(centreFeeds, than: next?.0.at, now: now) {
             self.init(label: f.isDreamFeed ? "Dream feed in" : "Feed in", seconds: left, isCountdown: true)
         } else if let (e, left) = next {
             self.init(label: e.label, seconds: left, isCountdown: true, chip: e.chip, chipSpoken: e.chipSpoken)
+            // LUL-70: counting down to the nap, bedtime or wake, the pill is the elapsed time (the window's times are in the zone bar)
+            if e.isWindow { showElapsedPill(home: h, now: now) }
         } else {
             self.init(label: h.centerLabel, seconds: h.centerSeconds(now: now), isCountdown: false)
         }
@@ -519,6 +571,18 @@ extension HomeModel {
         if m < 60 { return "\(m) min" }
         return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
     }
+
+    /// How long awake or asleep (LUL-70), for the ring's pill and the timeline's Now row: asleep, since the sleep began; awake, since the
+    /// last wake (or the plan's day start). Nil when nothing says when the day began, or awake for more than 18 hours (the server's
+    /// `AWAKE_SINCE_MAX_MS` for the Live Activity: a sleep never logged).
+    func elapsed(now: Date) -> (word: String, since: Date)? {
+        guard sinceKnown, since <= now else { return nil }
+        switch phase {
+        case .asleep: return ("Asleep", since)
+        case .awake: return now.timeIntervalSince(since) <= Self.awakeSinceMax ? ("Awake", since) : nil
+        }
+    }
+    static let awakeSinceMax: TimeInterval = 18 * 3600
 
     var centerLabel: String {
         switch phase {

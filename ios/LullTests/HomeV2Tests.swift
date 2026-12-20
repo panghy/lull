@@ -1092,3 +1092,30 @@ extension HomeV2Tests {
         XCTAssertEqual(stops.map(\.color), [n.lavender.opacity(0.24), n.lavender.opacity(0.34)])
     }
 }
+
+// MARK: LUL-70: the pill shows the elapsed time in the last hour
+
+extension HomeV2Tests {
+    /// Nap 2 at 2:55 (awake since 12:38): more than an hour before, the centre is the awake time and the pill the usual one; within the
+    /// hour the centre counts down and the pill is the awake time ("☀ Awake 1h 18m"), read after the countdown. Asleep, "☾ Asleep 42m".
+    /// The headline (the mood line under the ring) is unchanged.
+    func testThePillShowsElapsedOnlyInTheLastHour() {
+        let p = plan()
+        let early = RingCentre(home: awakeHome(now: t(13, 54)), plan: p, now: t(13, 54), calendar: cal)   // T-61 min
+        XCTAssertEqual(early.label, "Awake for"); XCTAssertFalse(early.isCountdown)
+        XCTAssertNil(early.chip, "the usual pill"); XCTAssertFalse(early.chipIsElapsed)
+
+        let h = awakeHome(now: t(13, 56))   // T-59 min
+        let c = RingCentre(home: h, plan: p, now: t(13, 56), calendar: cal)
+        XCTAssertEqual(c.label, "Nap in"); XCTAssertTrue(c.isCountdown); XCTAssertEqual(c.seconds, 59 * 60)
+        XCTAssertEqual(c.chip, "☀ Awake 1h 18m"); XCTAssertTrue(c.chipIsElapsed)
+        XCTAssertEqual(c.spoken, "Nap in 59 minutes. Awake for 1 hour 18 minutes.")
+        XCTAssertTrue(DayRingCenter.chipHiddenFromVoiceOver(c), "read once, with the countdown")
+        XCTAssertTrue(h.headline(now: t(13, 56), calendar: cal, plan: p)?.hasPrefix("Nap in 59 min") ?? false, "the headline keeps the nap")
+
+        let asleep = RingCentre(home: asleepHome(now: t(11, 46)), plan: p, now: t(11, 46), calendar: cal)   // should wake 12:35
+        XCTAssertEqual(asleep.label, "Wake in"); XCTAssertTrue(asleep.isCountdown)
+        XCTAssertEqual(asleep.chip, "☾ Asleep 42m")
+        XCTAssertEqual(asleep.spoken, "Wake in 49 minutes. Asleep for 42 minutes.")
+    }
+}

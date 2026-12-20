@@ -326,8 +326,11 @@ import SwiftData
         XCTAssertEqual(centre(t(13, 30)).label, "Awake for", "more than an hour away")
         let due = centre(t(14, 50))
         XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue); XCTAssertFalse(due.isCountdown)
-        XCTAssertEqual(due.seconds, (2 * 60 + 12) * 60, "the elapsed time under it")
-        XCTAssertEqual(due.spoken, "Feed now. Awake for 2 h 12 min")
+        // LUL-70 #8: the number is the time since the last feed began (the 11:40 bottle), named; the pill is the awake time
+        XCTAssertEqual(due.seconds, (3 * 60 + 10) * 60, "since the 11:40 bottle")
+        XCTAssertEqual(due.elapsedLabel, "Since last feed"); XCTAssertTrue(due.showsElapsedWord)
+        XCTAssertEqual(due.chip, "☀ Awake 2h 12m")
+        XCTAssertEqual(due.spoken, "Feed now. 3 hours 10 minutes since last feed. Awake 2 hours 12 minutes.")
         // a feed due now is sooner than a nap 35 min away: nap 3 at 4:55, the breast feed at 4:15 (due at 4:20)
         XCTAssertEqual(centre(t(16, 20)).label, "Feed now")
     }
@@ -418,7 +421,8 @@ import SwiftData
         XCTAssertEqual(centre(asleep + [stir(t(14, 10))], t(14, 15)).label, "Feed in", "stirring is asleep")
         let due = centre(asleep, t(14, 50))
         XCTAssertEqual(due.label, "Feed now"); XCTAssertTrue(due.isDue)
-        XCTAssertEqual(due.spoken, "Feed now. Asleep for 50 min")
+        XCTAssertEqual(due.chip, "☾ Asleep 50m", "LUL-70 #8: the pill is the asleep time")
+        XCTAssertEqual(due.spoken, "Feed now. 3 hours 10 minutes since last feed. Asleep 50 minutes.")
     }
 
     // MARK: Where the due ghost goes

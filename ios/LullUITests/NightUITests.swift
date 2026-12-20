@@ -180,7 +180,8 @@ final class NightUITests: LullUITestCase {
         tap(app, "decision.putting_down"); tap(app, "confirm.asleep")
         XCTAssertTrue(app.staticTexts["stateTitle"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["stateTitle"].label, "Wake in", "50 minutes to the wake: a countdown")
-        XCTAssertTrue(app.staticTexts["stateTimer"].label.hasPrefix("Wake in 50 minutes, must wake by"), app.staticTexts["stateTimer"].label)
+        // LUL-70: the pill is the asleep time, read after the countdown (the must-wake is in the zone bar)
+        XCTAssertTrue(app.staticTexts["stateTimer"].label.hasPrefix("Wake in 50 minutes. Asleep for "), app.staticTexts["stateTimer"].label)
         XCTAssertNil(app.staticTexts["stateTimer"].label.range(of: #"^Wake in \d+:"#, options: .regularExpression), "whole minutes, no seconds")
         XCTAssertTrue(exists(app, "headline"))
         let zoneLabel = app.descendants(matching: .any).matching(identifier: "zoneBar").firstMatch.label

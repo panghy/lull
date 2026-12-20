@@ -417,7 +417,10 @@ import SwiftUI
             let h = DayRingCenter.displayHeader(for: title)
             XCTAssertEqual(h.title, subject, title); XCTAssertEqual(h.subtitle, "overdue by", title)
         }
-        for title in ["Nap in", "Awake", "Feed now", "Dream feed now", "Wake in", "Overdue"] {
+        // LUL-70 #9: "Must wake" is late too: its subject over "overdue by"
+        let must = DayRingCenter.displayHeader(for: "Must wake")
+        XCTAssertEqual(must.title, "Must wake"); XCTAssertEqual(must.subtitle, "overdue by")
+        for title in ["Nap in", "Awake", "Feed now", "Dream feed now", "Wake in", "Overdue", "Must wake by"] {
             let h = DayRingCenter.displayHeader(for: title)
             XCTAssertEqual(h.title, title); XCTAssertNil(h.subtitle, title)
         }

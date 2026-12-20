@@ -551,7 +551,8 @@ struct DayRingCenter: View {
             .frame(maxWidth: Self.eyebrowMaxWidth(side: w))
             .accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(Self.titleLabel(centre, home: home)).accessibilityIdentifier("stateTitle")
-            // "Nap now": the number is the awake time, so it is named ("Awake for"), never read as how late
+            // the number is named when the title does not say what it counts: "Awake for" under "Nap now" (no down-by), "Left to put
+            // down" over its countdown, "Since last feed" under "Feed now" (LUL-70)
             if centre.showsElapsedWord, let e = centre.elapsedLabel {
                 Text(e).font(Theme.ui(0.036 * w, weight: .medium)).foregroundStyle(palette.dim).lineLimit(1).accessibilityHidden(true)
             }
@@ -586,8 +587,10 @@ struct DayRingCenter: View {
 
     /// The ring's summary for VoiceOver: the time, what the now knob used to show ("2:40 PM"). The centre's title, timer and chip read the
     /// rest, once.
-    /// An overdue title as its subject and "overdue by" ("Dream feed overdue" → "Dream feed", "overdue by"); any other title as it is.
+    /// An overdue title as its subject and "overdue by" ("Dream feed overdue" → "Dream feed", "overdue by"; "Must wake" over "overdue by",
+    /// LUL-70 #9); any other title as it is.
     static func displayHeader(for title: String) -> (title: String, subtitle: String?) {
+        if title == "Must wake" { return (title, "overdue by") }
         let suffix = " overdue"
         guard title.lowercased().hasSuffix(suffix), title.count > suffix.count else { return (title, nil) }
         return (String(title.dropLast(suffix.count)), "overdue by")
@@ -606,8 +609,9 @@ struct DayRingCenter: View {
 
     /// What VoiceOver calls the title: the countdown's or "Feed now" label, else the state ("Asleep" while stirring, as the screen shows).
     static func titleLabel(_ c: RingCentre, home: HomeModel) -> String { c.isCountdown || c.isDue ? c.label : home.title }
-    /// The window chip is read with the countdown ("Nap in 5 minutes, ideal time 2:55, down by 3:10"): not a second time.
-    static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { (c.isCountdown || c.isOverdue) && c.chip != nil }
+    /// The window chip is read with the countdown ("Nap in 5 minutes, ideal time 2:55, down by 3:10"), and the elapsed pill with the
+    /// centre ("Feed now. … Awake 35 minutes."): not a second time.
+    static func chipHiddenFromVoiceOver(_ c: RingCentre) -> Bool { (c.isCountdown || c.isOverdue || c.chipIsElapsed) && c.chip != nil }
 
     /// The stopwatch's colour: the warm amber overdue accent while it counts how late it is, else the text.
     static func timerColor(isOverdue: Bool, palette: RingPalette) -> Color { isOverdue ? palette.overdue : palette.text }
@@ -653,6 +657,20 @@ struct DayRingChip: View {
     /// Its text: 3.5% of the box.
     static func fontSize(side w: CGFloat) -> CGFloat { 0.035 * w }
 
+    /// The pill's words: with its icon, or (the elapsed pill) as it is, its short form when the full one does not fit on a line.
+    @ViewBuilder static func pillLabel(_ text: String, short: String?, systemImage: String?) -> some View {
+        if let systemImage {
+            Label(text, systemImage: systemImage)
+        } else if let short {
+            ViewThatFits(in: .horizontal) {
+                Text(text)
+                Text(short)
+            }
+        } else {
+            Text(text)
+        }
+    }
+
     /// The pill's padding, in ring units (9 u by 4.5 u).
     static func padding(layout l: DayRingLayout) -> (horizontal: CGFloat, vertical: CGFloat) { (9 * l.u, 4.5 * l.u) }
 
@@ -672,8 +690,11 @@ struct DayRingChip: View {
         let pad = Self.padding(layout: metrics.layout)
         Group {
             if let chip {
-                // amber overdue, sand while the window is open or the plan is old; no outline
-                Label(chip, systemImage: centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")).font(Theme.ui(Self.fontSize(side: w), weight: .medium))
+                // amber overdue, sand while the window is open or the plan is old; no outline. The elapsed pill ("☀ Awake 2h 05m", LUL-70)
+                // carries its own glyph, and drops the word when the largest text would not fit it ("☀ 2h 05m")
+                Self.pillLabel(chip, short: centre.chipIsElapsed ? centre.chipShort : nil,
+                           systemImage: centre.chipIsElapsed ? nil : (centre.isOverdue ? "clock" : (home.isNight ? "sunrise" : "flag")))
+                    .font(Theme.ui(Self.fontSize(side: w), weight: .medium))
                     .foregroundStyle(Self.color(isOverdue: centre.isOverdue, windowIsOpen: ring.windowIsOpen, stale: stale, palette: palette)).lineLimit(1).minimumScaleFactor(0.7)
                     .padding(.horizontal, pad.horizontal).padding(.vertical, pad.vertical)
                     .background(Capsule().fill(palette.chipBg))

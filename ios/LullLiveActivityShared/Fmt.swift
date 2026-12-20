@@ -46,6 +46,12 @@ nonisolated enum Fmt {
         if m < 60 { return "\(m) min" }
         return String(format: "%d h %02d", m / 60, m % 60)
     }
+    /// "0m", "59m", "1h 00m", "2h 05m", "26h 00m": how long awake or asleep, as the app writes it (LUL-70). Whole minutes rounded down,
+    /// no days, the same on a 24-hour phone.
+    static func elapsedHM(_ s: TimeInterval) -> String {
+        let m = max(0, Int(s / 60))
+        return m < 60 ? "\(m)m" : String(format: "%dh %02dm", m / 60, m % 60)
+    }
     static func timer(_ s: TimeInterval) -> String {
         let t = max(0, Int(s))
         let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
