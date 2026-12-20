@@ -8,8 +8,8 @@ import { recentCalls, recentTurns } from "@/lib/llm/calls";
 /**
  * The last 50 model calls of the family, newest first (Settings -> Debug). Never the key.
  *
- * `?group=turn` answers `{ turns }` instead: the last 50 planner turns, each with its model
- * calls and their sums (LUL-68). Without it the answer stays the flat list that older app
+ * `?group=turn` answers `{ turns }` instead: the last 50 planner turns of the last 30 days,
+ * each with its model calls and their sums (LUL-68). Without it the answer stays the flat list that older app
  * builds decode; its rows also carry `turnId`, `step` and `retryReason`.
  */
 export const GET = authedRoute(async (request, { db, session, now }) => {
@@ -24,7 +24,7 @@ export const GET = authedRoute(async (request, { db, session, now }) => {
   const redactAll = isManagedTier(entitlement.tier) && !preferByok && !allowManagedDetails;
   const options = { redactAll, allowManagedDetails };
   if (new URL(request.url).searchParams.get("group") === "turn") {
-    return json({ turns: await recentTurns(db, session.familyId, 50, options) });
+    return json({ turns: await recentTurns(db, session.familyId, now, 50, options) });
   }
   return json(await recentCalls(db, session.familyId, 50, options));
 });

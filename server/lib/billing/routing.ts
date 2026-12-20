@@ -300,9 +300,16 @@ export async function resolveExecution(
 }
 
 /**
+ * The hard ceiling on raw chat model calls, as a multiple of each turn cap: turns are what the
+ * parent is allowed, and this stops one turn's steps from being an unbounded way around it.
+ */
+export const RAW_CALLS_PER_TURN_CAP = 4;
+
+/**
  * Enforces Postgres-backed burst & sandbox caps on `llm_call` (`llm_call_family_created_idx`):
  * - 20 chat turns/hour and 100 chat turns/day across ALL tiers (including BYOK), counted by
- *   distinct `turn_id` so a turn's correction call does not count twice.
+ *   distinct `turn_id` so a turn's correction call does not count twice; raw chat model calls
+ *   are also capped at RAW_CALLS_PER_TURN_CAP times each turn cap (hour and day).
  * - 30 chat turns/day when a managed family is stepped down.
  * - Sandbox daily cap ($1.00/day OR 25 managed calls/day) for `environment = "sandbox"`
  *   subscriptions without an active `entitlement_override`.
@@ -332,6 +339,8 @@ export async function enforceLlmCaps(
       .select({
         lastHour: sql<number>`count(distinct ${turn}) filter (where ${llmCall.createdAt} >= ${hourAgo})::int`,
         lastDay: sql<number>`count(distinct ${turn})::int`,
+        callsLastHour: sql<number>`count(*) filter (where ${llmCall.createdAt} >= ${hourAgo})::int`,
+        callsLastDay: sql<number>`count(*)::int`,
       })
       .from(llmCall)
       .where(
@@ -343,8 +352,13 @@ export async function enforceLlmCaps(
       );
     const lastHour = Number(chatCounts?.lastHour ?? 0);
     const lastDay = Number(chatCounts?.lastDay ?? 0);
+    const callsLastHour = Number(chatCounts?.callsLastHour ?? 0);
+    const callsLastDay = Number(chatCounts?.callsLastDay ?? 0);
 
-    if (lastHour >= config.thresholds.chatBurstHourlyCap) {
+    if (
+      lastHour >= config.thresholds.chatBurstHourlyCap ||
+      callsLastHour >= RAW_CALLS_PER_TURN_CAP * config.thresholds.chatBurstHourlyCap
+    ) {
       throw new HttpError(
         429,
         "chat_rate_limited",
@@ -354,7 +368,7 @@ export async function enforceLlmCaps(
     const dailyCap = steppedDown
       ? Math.min(config.thresholds.steppedDownDailyChatCap, config.thresholds.chatBurstDailyCap)
       : config.thresholds.chatBurstDailyCap;
-    if (lastDay >= dailyCap) {
+    if (lastDay >= dailyCap || callsLastDay >= RAW_CALLS_PER_TURN_CAP * dailyCap) {
       throw new HttpError(
         429,
         "chat_daily_limit",

@@ -181,6 +181,16 @@ export const TOOL_ARGS = {
             .strictObject({ min: z.number().min(0).max(500), max: z.number().min(0).max(500) })
             .optional()
             .describe("For a bottle feed or dream_feed row: the new expected volume range in ml"),
+          why: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe("A new card sentence, when the row's reason changed (no ids)"),
+          dueNow: z
+            .boolean()
+            .optional()
+            .describe("For a feed row: false clears dueNow; true only with likely at or near now"),
           remove: z.boolean().optional().describe("true removes the row; send no other field with it"),
         }),
       )
@@ -352,8 +362,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "latest say when a sleep or feed starts, never when it ends.",
   edit_plan_rows:
     "Change or remove only the named rows of the plan as it is now; every other row stays as it " +
-    "is. Use it to fix the rows a server check names, instead of sending update_plan again. " +
-    "earliest, likely and latest say when a sleep or feed starts, never when it ends.",
+    "is. Use it to fix the rows a server check names, instead of sending update_plan again. It " +
+    "is not for a new plan: a re-plan sends update_plan first. earliest, likely and latest say " +
+    "when a sleep or feed starts, never when it ends.",
   set_sleep_gradient:
     "Set the zones of one plan row: the put-down zone (cueFrom, idealDown, mustDownBy), the wake " +
     "zone (canWakeFrom, shouldWakeBy, mustWakeBy), the stir points and the stir ladder. Send it " +

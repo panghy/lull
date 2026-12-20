@@ -164,6 +164,9 @@ interface RedactOptions {
   allowManagedDetails?: boolean;
 }
 
+/** The grouped list looks back this far at most. */
+const TURNS_WINDOW_MS = 30 * 86_400_000;
+
 /** One logged call as Settings -> Debug shows it, redacted for managed tiers. */
 function debugCall(row: CallRow, options: RedactOptions) {
   const redact =
@@ -257,19 +260,21 @@ const sumOf = (values: (number | null | undefined)[]): number | null => {
  * The last planner turns of a family, newest first, each with its model calls (LUL-68): a turn
  * that needed a correction is one entry, "Plan · 2 model calls (correction: feed inside nap)",
  * with the tokens, cost and time of its calls summed. A call logged before turn ids is a turn
- * of its own. Redacted like `recentCalls`.
+ * of its own. Only the last 30 days before `now`. Redacted like `recentCalls`.
  */
 export async function recentTurns(
   db: Db,
   familyId: string,
+  now: Date,
   limit = 50,
   options: RedactOptions = {},
 ) {
+  const since = new Date(now.getTime() - TURNS_WINDOW_MS);
   const key = sql<string>`coalesce(${llmCall.turnId}, ${llmCall.id})`;
   const keys = await db
     .select({ key })
     .from(llmCall)
-    .where(eq(llmCall.familyId, familyId))
+    .where(and(eq(llmCall.familyId, familyId), gte(llmCall.createdAt, since)))
     .groupBy(key)
     .orderBy(desc(sql`max(${llmCall.createdAt})`))
     .limit(limit);
@@ -281,6 +286,7 @@ export async function recentTurns(
     .where(
       and(
         eq(llmCall.familyId, familyId),
+        gte(llmCall.createdAt, since),
         or(inArray(llmCall.turnId, ids), inArray(llmCall.id, ids)),
       ),
     )

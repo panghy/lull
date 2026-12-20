@@ -560,6 +560,7 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
   // dropped then: a new reply replaces them, or the status line is cleared at the end.
   let staleStatusDropped = false;
   let firstCallStarted: number | undefined;
+  let correctionFromFinishedStep = false;
   const startedAt = performance.now();
   const babyAgeDays = context.age?.ageDays ?? null;
   const stream = input.onStreamEvent;
@@ -783,6 +784,8 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     let sawDropped = false;
     let askedCorrection = false;
     const rowsAtStart = draft.rows;
+    const decisionAtStart = draft.decision;
+    const questionAtStart = draft.question;
 
     /** Runs one call. A refusal is not answered yet: repair or drop is decided for the step. */
     type Attempt = { done: string } | { refused: string; name: ToolName };
@@ -931,7 +934,26 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
           boundsRetried = true;
           askedCorrection = true;
           mustContinue = true;
+          // Whether this step had already finished the turn decides whether the step that
+          // answers the correction may end it.
+          correctionFromFinishedStep =
+            draft.reply !== undefined ||
+            (input.purpose === "onboarding_questions" && draft.question !== undefined) ||
+            (input.purpose === "plan" && acted > 1);
+          draft.correctionPending = true;
+          // The check is added to what the call returned (totals, notes, an event id), never
+          // put in its place.
+          let original: Record<string, unknown> = {};
+          try {
+            const parsed: unknown = JSON.parse(answers[checkedIndex]!);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              original = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Every answer is JSON; keep the check alone if one is not.
+          }
           answers[checkedIndex] = JSON.stringify({
+            ...original,
             check: "failed",
             error: boundsErrorText(problems, {
               editTool: offered.includes("edit_plan_rows"),
@@ -940,10 +962,14 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
             rows: (draft.rows ?? []).map((row) => row.id),
           });
           validation.push(`bounds: ${[...new Set(problems.map((p) => p.kind))].join(", ")}`);
-          // What the model said about the plan it now has to fix is stale.
+          // What the model said and showed about the plan it now has to fix is stale: the
+          // reply, the status line, and a decision card or question sent in this step. They
+          // stand only if the model sends them again.
           draft.reply = undefined;
           draft.statusLine = undefined;
           staleStatusDropped = true;
+          draft.decision = decisionAtStart;
+          draft.question = questionAtStart;
         }
       }
 
@@ -1011,11 +1037,13 @@ export async function runTurn(prepared: Prepared, input: TurnInput): Promise<Tur
     // sent its work in one go, and a closing call would only cost time. A step with a single
     // change gets one more step: a model that sends one call at a time still has the zones
     // and its reply to send.
-    // The step that answers a correction ends the turn once it has fixed something: the
-    // edits are the whole answer, and a reply comes only when the times it named changed.
-    // (A chat turn still ends with its words for the parent, in the next step.)
+    // The step that answers a correction ends the turn once it has fixed something, when the
+    // step that got the check had already finished it: the edits are the whole answer, and a
+    // reply comes only when the times it named changed. Otherwise the usual rule applies (the
+    // zones and the reply may still be to come). A chat turn ends with its words, next step.
     const answeredCorrection =
       stepRetryReason === "bounds" &&
+      correctionFromFinishedStep &&
       input.purpose !== "chat" &&
       (acted > 0 || draft.reply !== undefined);
     const finished =

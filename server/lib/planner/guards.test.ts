@@ -1285,7 +1285,7 @@ describe("inspectBounds details for the model (LUL-68)", () => {
         rowId: "feed-2",
         detail:
           "feed-2 at 9:10 falls inside nap-1, which started at 8:57 and can end from 9:40. " +
-          "Move feed-2 to 9:40 or later, or remove it.",
+          "Move feed-2 to 9:40 or later (set earliest, likely and latest), or remove it.",
       },
     ]);
   });
@@ -1298,7 +1298,7 @@ describe("inspectBounds details for the model (LUL-68)", () => {
     const [problem] = inspectBounds(base([wakeBy, feed("feed-2", "09:45")])).details;
     expect(problem!.detail).toBe(
       "feed-2 at 9:45 falls inside nap-1, which started at 8:57 and can end from 9:40 (wake by 10:00). " +
-        "Move feed-2 to 10:00 or later, or remove it.",
+        "Move feed-2 to 10:00 or later (set earliest, likely and latest), or remove it.",
     );
   });
 
@@ -1320,7 +1320,7 @@ describe("inspectBounds details for the model (LUL-68)", () => {
     }).details;
     expect(problem!.detail).toBe(
       "feed-3 at 12:45 falls inside nap-2, which is planned from 12:15 and can end from 13:15. " +
-        "Move feed-3 to 13:15 or later, or before 12:15, or remove it.",
+        "Move feed-3 to 13:15 or later, or before 12:15 (set earliest, likely and latest), or remove it.",
     );
   });
 
@@ -1345,7 +1345,9 @@ describe("inspectBounds details for the model (LUL-68)", () => {
     ]);
     expect(report.details[0]).toMatchObject({ kind: "wake_window", rowId: "nap-2" });
     expect(report.details[0]!.detail).toContain("The wake window before nap-2 (likely 15:00) is 4 h, from the wake at 11:00.");
-    expect(report.details[0]!.detail).toContain("Move nap-2 so its likely time is 14:30 or earlier");
+    expect(report.details[0]!.detail).toContain(
+      "Move nap-2 so its likely time is 14:30 or earlier (set earliest, likely and latest)",
+    );
   });
 
   it("gives every feed problem a kind and a fix in local time", () => {

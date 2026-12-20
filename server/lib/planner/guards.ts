@@ -223,7 +223,8 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
         detail:
           `The wake window before ${row.id} (likely ${local(row.likely)}) is ${duration(awake)}, ` +
           `${since}. That is more than twice the top of the usual range at this age (${top}). ` +
-          `Move ${row.id} so its likely time is ${local(from.getTime() + limit * MINUTE_MS)} or earlier.`,
+          `Move ${row.id} so its likely time is ${local(from.getTime() + limit * MINUTE_MS)} or earlier ` +
+          "(set earliest, likely and latest).",
       });
     }
   };
@@ -310,7 +311,8 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
     const before = !span.inProgress && span.shownStart > nowMs ? `, or before ${local(span.shownStart)}` : "";
     return (
       `${row.id} at ${local(likely)} falls inside ${span.id}, ${begun} and ${ends}. ` +
-      `Move ${row.id} to ${local(span.end)} or later${before}, or remove it.`
+      `Move ${row.id} to ${local(span.end)} or later${before} (set earliest, likely and latest), ` +
+      "or remove it."
     );
   };
 
@@ -336,7 +338,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
         row.id,
         `${row.id} times are out of order (need earliest <= likely <= latest).`,
         `${row.id} has its times out of order (earliest ${local(earliest)}, likely ` +
-          `${local(likely)}, latest ${local(latest)}). Set earliest <= likely <= latest.`,
+          `${local(likely)}, latest ${local(latest)}). Set earliest, likely and latest so that earliest <= likely <= latest.`,
       );
       continue;
     }
@@ -355,7 +357,7 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
           "dream_feed_due_now",
           row.id,
           `${row.id} is a dream_feed and must not set dueNow.`,
-          `${row.id} is a dream_feed and must not set dueNow. Send it without dueNow, or remove it.`,
+          `${row.id} is a dream_feed and must not set dueNow. Set dueNow to false, or remove it.`,
         );
       }
       continue;
@@ -387,7 +389,8 @@ export function inspectBounds(input: BoundsInput): BoundsReport {
         `${row.id} is marked dueNow, so its likely time must be at or near now.`,
         `${row.id} is marked dueNow, but its likely time ${local(likely)} is more than 30 min ` +
           `from now (${local(nowMs)}). Move its likely time to ` +
-          `${local(nowMs + DUE_NOW_MAX_AHEAD_MS)} or earlier.`,
+          `${local(nowMs + DUE_NOW_MAX_AHEAD_MS)} or earlier (set earliest, likely and latest), or set ` +
+          "dueNow to false.",
       );
     }
     const overlappingNap = napSpans.find((span) => likely > span.start && likely < span.end);

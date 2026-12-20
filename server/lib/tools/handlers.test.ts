@@ -538,11 +538,27 @@ describe("edit_plan_rows (LUL-68)", () => {
     { id: "nap-2", kind: "nap", earliest: ny("11:50"), likely: ny("12:15"), latest: ny("12:30"), why: "Midday nap.", gradient: { idealDown: ny("12:15"), ladder: [] } },
     { id: "feed-3", kind: "feed", earliest: ny("14:15"), likely: ny("14:30"), latest: ny("14:45"), why: "Feed." },
   ];
-  const draftWith = (rows: PlanRow[] | null): TurnDraft =>
+  const draftWith = (
+    rows: PlanRow[] | null,
+    extra: { purpose?: string; planSent?: boolean; correctionPending?: boolean; openSleep?: unknown } = {},
+  ): TurnDraft =>
     ({
-      context: { now: NOW_NY, timeZone: TZ, volumeUnit: "ml", baby: { id: "baby-1" }, events: [] },
+      context: {
+        now: NOW_NY,
+        timeZone: TZ,
+        volumeUnit: "ml",
+        baby: { id: "baby-1" },
+        events: [],
+        day: { openSleep: extra.openSleep ?? null, lastWakeAt: null, napsToday: [] },
+        plan: null,
+      },
+      purpose: extra.purpose ?? "chat",
+      ...(extra.planSent ? { planSent: true } : {}),
+      ...(extra.correctionPending ? { correctionPending: true } : {}),
       rows,
       events: new Map(),
+      modelTies: new Map(),
+      modelCanWake: [],
       planChanged: false,
       planAttempted: false,
     }) as unknown as TurnDraft;
@@ -599,7 +615,10 @@ describe("edit_plan_rows (LUL-68)", () => {
     const order = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
       edits: [{ rowId: "feed-2", likely: "2026-12-08T08:00:00-05:00" }],
     });
-    expect(order).toMatchObject({ ok: false, error: expect.stringContaining("earliest, likely, latest") });
+    expect(order).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("set earliest, likely and latest so that earliest <= likely <= latest"),
+    });
 
     const volume = await runTool(draftWith(rowsOf()), "edit_plan_rows", {
       edits: [{ rowId: "feed-2", volumeMl: { min: 150, max: 100 } }],
@@ -628,5 +647,74 @@ describe("edit_plan_rows (LUL-68)", () => {
       edits: [{ rowId: "feed-2", remove: true, likely: "2026-12-08T09:45:00-05:00" }],
     });
     expect(both).toMatchObject({ ok: false, error: expect.stringContaining("remove") });
+  });
+
+  it("is not for a new plan: a re-plan needs update_plan first or a pending correction (review 5)", async () => {
+    const edit = { edits: [{ rowId: "feed-2", remove: true }] };
+    const refused = await runTool(draftWith(rowsOf(), { purpose: "plan" }), "edit_plan_rows", edit);
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("not for a new plan") });
+    expect(refused).toMatchObject({ error: expect.stringContaining("Send update_plan") });
+    for (const extra of [{ planSent: true }, { correctionPending: true }]) {
+      const out = await runTool(draftWith(rowsOf(), { purpose: "plan", ...extra }), "edit_plan_rows", edit);
+      expect(out.ok).toBe(true);
+    }
+    expect((await runTool(draftWith(rowsOf()), "edit_plan_rows", edit)).ok).toBe(true);
+  });
+
+  it("ties the sleep in progress first: its row cannot be moved or removed, and loses its put-down zone (review 2)", async () => {
+    const openSleep = {
+      id: "22222222-2222-4222-8222-222222222222",
+      type: "sleep",
+      startAt: new Date(ny("12:10")),
+      endAt: null,
+      deletedAt: null,
+    };
+    const rows: PlanRow[] = [
+      { id: "nap-2", kind: "nap", earliest: ny("12:00"), likely: ny("12:15"), latest: ny("12:30"), why: "Midday nap.", gradient: { cueFrom: ny("11:55"), idealDown: ny("12:15"), mustDownBy: ny("12:30"), canWakeFrom: ny("13:15"), ladder: [] } },
+      { id: "feed-3", kind: "feed", earliest: ny("14:15"), likely: ny("14:30"), latest: ny("14:45"), why: "Feed." },
+    ];
+    const move = await runTool(draftWith(rows, { openSleep }), "edit_plan_rows", {
+      edits: [{ rowId: "nap-2", likely: "2026-12-08T12:20:00-05:00" }],
+    });
+    expect(move).toMatchObject({ ok: false, error: expect.stringContaining("sleep in progress") });
+    const remove = await runTool(draftWith(rows, { openSleep }), "edit_plan_rows", {
+      edits: [{ rowId: "nap-2", remove: true }],
+    });
+    expect(remove).toMatchObject({ ok: false, error: expect.stringContaining("cannot be removed") });
+    const d = draftWith(rows, { openSleep });
+    const feed = await runTool(d, "edit_plan_rows", {
+      edits: [{ rowId: "feed-3", earliest: "2026-12-08T14:30:00-05:00", likely: "2026-12-08T14:45:00-05:00", latest: "2026-12-08T15:00:00-05:00" }],
+    });
+    expect(feed.ok).toBe(true);
+    const nap2 = d.rows!.find((r) => r.id === "nap-2")!;
+    expect(nap2.sleepEventId).toBe(openSleep.id);
+    expect(nap2.gradient).toEqual({ canWakeFrom: ny("13:15"), ladder: [] });
+  });
+
+  it("takes a new why and clears dueNow on request, or when a feed moves past now + 30 min (review 4)", async () => {
+    const due: PlanRow = { id: "feed-1", kind: "feed", earliest: ny("08:45"), likely: ny("09:00"), latest: ny("09:15"), why: "Due now.", dueNow: true };
+    const cleared = draftWith([due, ...rowsOf().slice(2)]);
+    expect((await runTool(cleared, "edit_plan_rows", { edits: [{ rowId: "feed-1", dueNow: false, why: "A little later." }] })).ok).toBe(true);
+    expect(cleared.rows!.find((r) => r.id === "feed-1")).toEqual({ ...(({ dueNow: _d, ...rest }) => rest)(due), why: "A little later." });
+
+    const moved = draftWith([due, ...rowsOf().slice(2)]);
+    const out = await runTool(moved, "edit_plan_rows", {
+      edits: [{ rowId: "feed-1", earliest: "2026-12-08T10:00:00-05:00", likely: "2026-12-08T10:15:00-05:00", latest: "2026-12-08T10:30:00-05:00" }],
+    });
+    expect(out).toMatchObject({ ok: true, result: { note: expect.stringContaining("not marked dueNow") } });
+    expect(moved.rows!.find((r) => r.id === "feed-1")!.dueNow).toBeUndefined();
+
+    const sleepDue = await runTool(draftWith(rowsOf()), "edit_plan_rows", { edits: [{ rowId: "nap-2", dueNow: true }] });
+    expect(sleepDue).toMatchObject({ ok: false, error: expect.stringContaining("only a feed row") });
+  });
+
+  it("returns the plan totals, and says when a sleep moved so far its zones were dropped (review 4)", async () => {
+    const d = draftWith(rowsOf());
+    const out = await runTool(d, "edit_plan_rows", {
+      edits: [{ rowId: "nap-2", earliest: "2026-12-08T15:45:00-05:00", likely: "2026-12-08T16:00:00-05:00", latest: "2026-12-08T16:15:00-05:00" }],
+    });
+    expect(out).toMatchObject({ ok: true, result: { totals: expect.any(Object) } });
+    expect((out as any).result.note).toContain("nap-2 moved more than 3 h");
+    expect(d.rows!.find((r) => r.id === "nap-2")!.gradient).toBeUndefined();
   });
 });
