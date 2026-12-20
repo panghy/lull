@@ -498,10 +498,6 @@ function evaluateContext(input: LiveActivityProjectionInput): EvaluatedContext {
   };
 }
 
-/**
- * Pure Live Activity state projection matching §3 and §4 of the iOS Live Activities spec.
- * Returns `null` when no Live Activity should be active for this baby at `now`.
- */
 /** LUL-70: the awake phases whose card shows "Awake <elapsed>" next to its target. */
 const AWAKE_SINCE_PHASES: ReadonlySet<LiveActivityPhase> = new Set([
   "put_down_soon",
@@ -526,6 +522,10 @@ export function lastWakeAt(events: EventRow[], nowMs: number): Date | undefined 
   return last;
 }
 
+/**
+ * Pure Live Activity state projection matching §3 and §4 of the iOS Live Activities spec.
+ * Returns `null` when no Live Activity should be active for this baby at `now`.
+ */
 export function projectLiveActivityState(
   input: LiveActivityProjectionInput,
 ): LiveActivityContentState | null {
