@@ -238,6 +238,9 @@ struct LullLockScreenCard: View {
                 Text(p.staleLine)
             } else if let since = p.asleepSince {
                 Text("Asleep · ") + Text(timerInterval: since...since.addingTimeInterval(14 * 3600), countsDown: false)
+            } else if let e = p.elapsed {
+                // LUL-70: "Awake 2 hr, 5 min · Ideal 3:35"
+                LullElapsedText.text(e) + Text(p.targetLabel.map { " · " + $0 } ?? "")
             } else if let t = p.targetLabel {
                 Text(t)
             }
@@ -252,6 +255,13 @@ struct LullLockScreenCard: View {
 }
 
 #endif
+
+/// LUL-70: "Awake 2 hr, 5 min": the word, then the system's self-updating elapsed time (`Fmt.elapsedText`).
+nonisolated enum LullElapsedText {
+    static func text(_ e: LullActivityPresentation.Elapsed, word: String? = nil) -> Text {
+        Text((word ?? e.word) + " ") + Fmt.elapsedText(since: e.since)
+    }
+}
 
 /// The Apple Watch Smart Stack (`.small`): the baby, the phase and "Paused" or the one target on the left, a bold timer on the right half; no
 /// buttons.
@@ -269,6 +279,8 @@ struct LullWatchCard: View {
         guard t.contains(" · "), let tilde = t.firstIndex(of: "~") else { return t }
         return String(t[tilde...])
     }
+    /// LUL-70: the third line as "Awake 2 hr, 5 min" in place of the target (as the Watch's Now), never over "Paused".
+    static func elapsedLine(_ p: LullActivityPresentation) -> LullActivityPresentation.Elapsed? { p.badge == nil ? p.elapsed : nil }
     static let padding: CGFloat = 10
     static let columnSpacing: CGFloat = 6
     /// Each half of the card (the context and the timer).
@@ -325,7 +337,10 @@ struct LullWatchCard: View {
                 }
                 LullWatchFitText(text: Self.phaseText(p.phaseLabel), size: 13, weight: .semibold, minScale: Self.phaseMinScale)
                     .foregroundStyle(p.tint.color)
-                if let sub = Self.subline(p) {
+                if let e = Self.elapsedLine(p) {
+                    LullElapsedText.text(e).font(Self.sublineFont).foregroundStyle(LullPalette.dim)
+                        .lineLimit(1).minimumScaleFactor(Self.sublineMinScale)
+                } else if let sub = Self.subline(p) {
                     LullWatchFitText(text: Self.phaseText(sub), size: 10.5, weight: .medium, minScale: Self.sublineMinScale)
                         .foregroundStyle(p.badge != nil ? p.tint.color : LullPalette.dim)
                 }

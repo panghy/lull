@@ -47,6 +47,9 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var targetKind: String?
         var targetTimeAt: Double?
         var asleepSinceAt: Double?
+        /// LUL-70: put-down and feed prompts while no sleep runs: when the baby last woke (within 18 hours), for "Awake 2 hr, 5 min". Optional:
+        /// an older server sends none.
+        var awakeSinceAt: Double? = nil
         var staleAt: Double?
         /// Feeding seconds, frozen while the breast feed is paused on this phone.
         var localFeedPausedSec: Int?
@@ -80,6 +83,7 @@ nonisolated struct LullActivityAttributes: ActivityAttributes {
         var windowEnd: Date? { Self.date(windowEndAt) }
         var targetDate: Date? { Self.date(targetTimeAt) }
         var asleepSince: Date? { Self.date(asleepSinceAt) }
+        var awakeSince: Date? { Self.date(awakeSinceAt) }
         var staleDate: Date? { Self.date(staleAt) }
 
         /// The same state without this phone's own fields: what the server would send.

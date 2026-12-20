@@ -15,6 +15,7 @@ nonisolated extension ComplicationSnapshot {
         guard let other else { return true }
         return phaseIcon != other.phaseIcon || targetDate != other.targetDate || phaseLabel != other.phaseLabel
             || tint != other.tint || trackStart != other.trackStart || trackEnd != other.trackEnd
+            || elapsedSince != other.elapsedSince || elapsedWord != other.elapsedWord || babyColorIndex != other.babyColorIndex
     }
 
     /// One short uppercase word for the open mouth of the circular arc.

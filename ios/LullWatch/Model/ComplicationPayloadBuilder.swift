@@ -11,9 +11,11 @@ nonisolated enum ComplicationPayloadBuilder {
         var events: [EventDTO]
         var plan: PlanDTO?
         var dreamFeedOn: Bool
+        /// LUL-70: the baby's colour slot, for the rectangular face's dot.
+        var colorIndex: Int?
 
-        init(id: String, name: String, events: [EventDTO], plan: PlanDTO?, dreamFeedOn: Bool = true) {
-            self.id = id; self.name = name; self.events = events; self.plan = plan; self.dreamFeedOn = dreamFeedOn
+        init(id: String, name: String, events: [EventDTO], plan: PlanDTO?, dreamFeedOn: Bool = true, colorIndex: Int? = nil) {
+            self.id = id; self.name = name; self.events = events; self.plan = plan; self.dreamFeedOn = dreamFeedOn; self.colorIndex = colorIndex
         }
     }
 
@@ -21,7 +23,8 @@ nonisolated enum ComplicationPayloadBuilder {
     static func entry(_ baby: Baby, now: Date, isFree: Bool) -> ComplicationBabyEntry? {
         guard UUID(uuidString: baby.id) != nil else { return nil }
         let plan = isFree ? nil : baby.plan
-        let face = WatchNowState.compute(events: baby.events, plan: plan, now: now, dreamFeedOn: baby.dreamFeedOn).complication(now: now)
+        var face = WatchNowState.compute(events: baby.events, plan: plan, now: now, dreamFeedOn: baby.dreamFeedOn).complication(now: now)
+        face.babyColorIndex = baby.colorIndex
         return ComplicationBabyEntry(id: baby.id, name: baby.name, snapshot: face)
     }
 

@@ -100,7 +100,22 @@ enum LiveActivityProjection {
         if i.volumeUnit != .ml { s.volumeUnit = i.volumeUnit.rawValue }
         // LUL-57: as the server's `familyBabyCount >= 2`; nothing for one baby
         if i.babyCount >= 2 { s.isMultiBaby = true }
+        // LUL-70: as the server's `awakeSinceAt`: an awake prompt (no sleep under it) says how long the baby has been up, within 18 hours
+        if let p = s.phaseKind, p.isPutDown || p.isFeedPrompt, s.asleepSinceAt == nil, let wake = lastWake(i.events, now: i.now),
+           i.now.timeIntervalSince(wake) <= Fmt.elapsedMax {
+            s.awakeSinceAt = sec(wake)
+        }
         return s
+    }
+
+    /// When the baby last woke: the latest end of a live sleep that has ended by `now`; nil while a sleep runs (the server's `lastWakeAt`).
+    static func lastWake(_ events: [EventDTO], now: Date) -> Date? {
+        var last: Date?
+        for e in events where e.type == EventKind.sleep && !e.deleted && e.start <= now {
+            guard let end = e.end, end <= now else { return nil }
+            if last.map({ end > $0 }) ?? true { last = end }
+        }
+        return last
     }
 
     private static func projectBase(_ i: Input) -> State? {

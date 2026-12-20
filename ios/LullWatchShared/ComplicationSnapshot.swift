@@ -16,15 +16,24 @@ nonisolated struct ComplicationSnapshot: Codable, Equatable, Sendable {
     /// The bounds of the current wake window or sleep track, for the progress arc (nil when the phase has no bounded end).
     var trackStart: Date?
     var trackEnd: Date?
+    /// LUL-70 (additive): when the phase began, for the rectangular face's "Awake 2 hr, 5 min" (awake since the wake, asleep since the
+    /// sleep began), and its generic word ("Awake", "Asleep"). Nil while nursing or with no wake known.
+    var elapsedSince: Date?
+    var elapsedWord: String?
+    /// LUL-70 (additive): the baby's colour slot, for the rectangular face's dot. A colour, never a name.
+    var babyColorIndex: Int?
 
     init(phaseIcon: String, targetDate: Date?, phaseLabel: String, updatedAt: Date,
-         tint: ComplicationTint? = nil, trackStart: Date? = nil, trackEnd: Date? = nil) {
+         tint: ComplicationTint? = nil, trackStart: Date? = nil, trackEnd: Date? = nil,
+         elapsedSince: Date? = nil, elapsedWord: String? = nil, babyColorIndex: Int? = nil) {
         self.phaseIcon = phaseIcon; self.targetDate = targetDate; self.phaseLabel = phaseLabel; self.updatedAt = updatedAt
         self.tint = tint; self.trackStart = trackStart; self.trackEnd = trackEnd
+        self.elapsedSince = elapsedSince; self.elapsedWord = elapsedWord; self.babyColorIndex = babyColorIndex
     }
 
     /// The only keys the snapshot may ever hold (a test keeps it so).
-    static let allowedKeys: Set<String> = ["phaseIcon", "targetDate", "phaseLabel", "updatedAt", "tint", "trackStart", "trackEnd"]
+    static let allowedKeys: Set<String> = ["phaseIcon", "targetDate", "phaseLabel", "updatedAt", "tint", "trackStart", "trackEnd",
+                                           "elapsedSince", "elapsedWord", "babyColorIndex"]
 }
 
 /// The generic phase colour family; raw values are the wire format.
@@ -33,7 +42,7 @@ nonisolated enum ComplicationTint: String, Codable, Equatable, Sendable {
 }
 
 /// One baby on the Watch face: its id and name (only for the Watch face editor's "Baby" choice, never drawn on the dial or spoken by the
-/// complication) and the seven visual fields of `ComplicationSnapshot`.
+/// complication) and the visual fields of `ComplicationSnapshot`.
 nonisolated struct ComplicationBabyEntry: Codable, Equatable, Sendable {
     /// The baby's id (a lower-cased UUID). Empty only for the synthetic entry a legacy v1 file decodes into.
     var id: String
@@ -46,17 +55,22 @@ nonisolated struct ComplicationBabyEntry: Codable, Equatable, Sendable {
     var tint: ComplicationTint?
     var trackStart: Date?
     var trackEnd: Date?
+    var elapsedSince: Date?
+    var elapsedWord: String?
+    var babyColorIndex: Int?
 
     init(id: String, name: String, snapshot s: ComplicationSnapshot) {
         self.id = id.lowercased(); self.name = name
         phaseIcon = s.phaseIcon; targetDate = s.targetDate; phaseLabel = s.phaseLabel; updatedAt = s.updatedAt
         tint = s.tint; trackStart = s.trackStart; trackEnd = s.trackEnd
+        elapsedSince = s.elapsedSince; elapsedWord = s.elapsedWord; babyColorIndex = s.babyColorIndex
     }
 
-    /// What the face draws: the name-free seven fields.
+    /// What the face draws: the name-free fields.
     var snapshot: ComplicationSnapshot {
         ComplicationSnapshot(phaseIcon: phaseIcon, targetDate: targetDate, phaseLabel: phaseLabel, updatedAt: updatedAt,
-                             tint: tint, trackStart: trackStart, trackEnd: trackEnd)
+                             tint: tint, trackStart: trackStart, trackEnd: trackEnd,
+                             elapsedSince: elapsedSince, elapsedWord: elapsedWord, babyColorIndex: babyColorIndex)
     }
 
     /// True when the id, the name or anything the face draws differs (everything but `updatedAt`).
@@ -65,7 +79,7 @@ nonisolated struct ComplicationBabyEntry: Codable, Equatable, Sendable {
         return id != other.id || name != other.name || snapshot.differsInContent(from: other.snapshot)
     }
 
-    /// The only keys an entry may hold: an id, a name and the snapshot's seven.
+    /// The only keys an entry may hold: an id, a name and the snapshot's.
     static let allowedKeys: Set<String> = ComplicationSnapshot.allowedKeys.union(["id", "name"])
 }
 
