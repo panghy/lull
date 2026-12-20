@@ -3,8 +3,9 @@
 // hour is over stays hidden; the next planned feed still shows at its own time.
 import { describe, expect, it } from "vitest";
 
-import { computeLiveActivityJobs, projectLiveActivityState } from "../live-activities/project";
+import { computeLiveActivityJobs, feedEndOf, projectLiveActivityState } from "../live-activities/project";
 import type { EventRow } from "../serialize";
+import { runTool, type TurnDraft } from "../tools/handlers";
 
 import { syncOverdueFeeds } from "./plans";
 import type { PlanRow } from "./types";
@@ -123,7 +124,8 @@ describe("LUL-64: no automatic feed promotion after the reminder hour", () => {
     const events = [lastFeed, ev("diaper", t("14:20"))];
     const rows = syncOverdueFeeds([missed, next], events, null, at("14:20"));
     expect(rows.find((r) => r.id === "feed-2")).toMatchObject({ likely: t("14:20"), latest: t("14:30"), dueNow: true });
-    expect(phaseAt(at("14:20"), rows, events)).toBe("feed_due");
+    // Due since 14:00 (dueAt), so already overdue at 14:20.
+    expect(phaseAt(at("14:20"), rows, events)).toBe("feed_overdue");
   });
 
   it("a model re-plan with a genuinely new likely still starts a new hour", () => {
@@ -147,5 +149,137 @@ describe("LUL-64: no automatic feed promotion after the reminder hour", () => {
     const stale = syncOverdueFeeds([{ ...df, dueNow: true }], [], null, at("23:45"));
     expect(stale.find((r) => r.id === "dream-feed")?.dueNow).toBeUndefined();
     expect(stale.find((r) => r.id === "dream-feed")?.likely).toBe(t("22:30"));
+  });
+});
+
+describe("LUL-64: the hour is anchored at the original due time (dueAt)", () => {
+  const missed = feed("feed-2", "feed", t("14:00"));
+  const next = feed("feed-3", "feed", t("17:00"));
+  const lastFeed = ev("feed_bottle", t("11:00"));
+
+  it("a 14:00 feed promoted at 14:20 ends at 15:00, not 15:20", () => {
+    const rows = syncOverdueFeeds([missed, next], [lastFeed], null, at("14:20"));
+    const row = rows.find((r) => r.id === "feed-2")!;
+    expect(row).toMatchObject({ likely: t("14:20"), dueNow: true, dueAt: t("14:00") });
+    expect(feedEndOf(row)).toEqual(at("15:00"));
+    expect(feedJobs(at("14:20"), rows, [lastFeed])).toContain(`feed_end:feed-2@${t("15:00")}`);
+    expect(phaseAt(at("14:59"), rows, [lastFeed])).toBe("feed_overdue");
+    expect(phaseAt(at("15:00"), rows, [lastFeed])).not.toMatch(/^feed_/);
+    // An unchanged turn a minute later doesn't churn.
+    expect(syncOverdueFeeds(rows, [lastFeed], null, at("14:21"))).toBe(rows);
+  });
+
+  it("a nap-wake re-promotion at 14:50 keeps dueAt, so the end is still 15:00", () => {
+    const promoted = syncOverdueFeeds([missed, next], [lastFeed], null, at("14:20"));
+    const nap = ev("sleep", t("14:25"));
+    const asleep = syncOverdueFeeds(promoted, [lastFeed, nap], nap, at("14:30"));
+    expect(asleep.find((r) => r.id === "feed-2")).toMatchObject({ dueAt: t("14:00") });
+    expect(asleep.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+    const woke = [lastFeed, { ...nap, endAt: at("14:50") }];
+    const again = syncOverdueFeeds(asleep, woke, null, at("14:50"));
+    const row = again.find((r) => r.id === "feed-2")!;
+    expect(row).toMatchObject({ likely: t("14:50"), dueNow: true, dueAt: t("14:00") });
+    expect(feedEndOf(row)).toEqual(at("15:00"));
+    const over = syncOverdueFeeds(again, woke, null, at("15:00"));
+    expect(over.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+    expect(over.find((r) => r.id === "feed-2")?.dueAt).toBe(t("14:00"));
+  });
+
+  it("old rows without dueAt behave as today: the hour runs from likely", () => {
+    const old: PlanRow = { ...missed, likely: t("14:20"), latest: t("14:30"), dueNow: true };
+    expect(feedEndOf(old)).toEqual(at("15:20"));
+    expect(syncOverdueFeeds([old, next], [lastFeed], null, at("15:10"))).toEqual([old, next]);
+    expect(phaseAt(at("15:19"), [old, next], [lastFeed])).toBe("feed_overdue");
+    expect(phaseAt(at("15:20"), [old, next], [lastFeed])).not.toMatch(/^feed_/);
+  });
+
+  describe("model re-plans", () => {
+    const promoted: PlanRow = { ...missed, likely: t("14:20"), latest: t("14:30"), dueNow: true, dueAt: t("14:00") };
+    const draftAt = (now: string, rows: PlanRow[]) =>
+      ({
+        context: {
+          now: at(now),
+          timeZone: TZ,
+          baby: { id: "b", pronoun: "she" },
+          events: [lastFeed],
+          day: { openSleep: null, lastWakeAt: null, dayStart: at("06:30"), napsToday: [] },
+          plan: null,
+        },
+        purpose: "chat",
+        rows,
+        events: new Map(),
+        modelTies: new Map(),
+        modelCanWake: [],
+        planChanged: false,
+        planAttempted: false,
+        receipts: [],
+        factsSaved: [],
+        planMayChange: false,
+      }) as unknown as TurnDraft;
+    const sent = (likely: string, extra: Record<string, unknown> = {}) => ({
+      id: "feed-2",
+      kind: "feed",
+      earliest: t("13:30"),
+      likely,
+      latest: Date.parse(likely) > Date.parse(t("14:30")) ? likely : t("14:30"),
+      method: "bottle",
+      why: "Afternoon bottle.",
+      ...extra,
+    });
+    const feed2 = (d: TurnDraft) => d.rows!.find((r) => r.id === "feed-2")!;
+
+    it("update_plan re-sending the same likely keeps dueAt", async () => {
+      const d = draftAt("14:40", [promoted, next]);
+      const out = await runTool(d, "update_plan", { rows: [sent(t("14:20"), { dueNow: true })] });
+      expect(out.ok).toBe(true);
+      expect(feed2(d).dueAt).toBe(t("14:00"));
+    });
+
+    it("update_plan keeping it dueNow at likely = now keeps dueAt (same missed feed)", async () => {
+      const d = draftAt("14:40", [promoted, next]);
+      await runTool(d, "update_plan", { rows: [sent(t("14:40"), { dueNow: true })] });
+      expect(feed2(d)).toMatchObject({ likely: t("14:40"), dueAt: t("14:00") });
+      expect(feedEndOf(feed2(d))).toEqual(at("15:00"));
+    });
+
+    it("update_plan marking a never-promoted past feed dueNow anchors at its old likely", async () => {
+      const d = draftAt("15:20", [missed, next]);
+      await runTool(d, "update_plan", { rows: [sent(t("15:20"), { dueNow: true })] });
+      expect(feed2(d)).toMatchObject({ likely: t("15:20"), dueAt: t("14:00") });
+      // The hour ended at 15:00, so syncOverdueFeeds drops dueNow: no revival.
+      const synced = syncOverdueFeeds(d.rows!, [lastFeed], null, at("15:20"));
+      expect(synced.find((r) => r.id === "feed-2")?.dueNow).toBeUndefined();
+    });
+
+    it("update_plan with a genuinely new likely clears dueAt (a new hour)", async () => {
+      const d = draftAt("14:40", [promoted, next]);
+      await runTool(d, "update_plan", { rows: [sent(t("15:45"))] });
+      expect(feed2(d).likely).toBe(t("15:45"));
+      expect(feed2(d).dueAt).toBeUndefined();
+      expect(feedEndOf(feed2(d))).toEqual(at("16:45"));
+    });
+
+    it("edit_plan_rows: a new likely clears dueAt; editing only why keeps it", async () => {
+      const moved = draftAt("14:40", [promoted, next]);
+      const out = await runTool(moved, "edit_plan_rows", {
+        edits: [{ rowId: "feed-2", earliest: t("15:30"), likely: t("15:45"), latest: t("16:00"), dueNow: false }],
+      });
+      expect(out.ok).toBe(true);
+      expect(feed2(moved).dueAt).toBeUndefined();
+      const why = draftAt("14:40", [promoted, next]);
+      await runTool(why, "edit_plan_rows", { edits: [{ rowId: "feed-2", why: "Still due." }] });
+      expect(feed2(why).dueAt).toBe(t("14:00"));
+    });
+  });
+});
+
+describe("LUL-64: the model sees dueAt in local time", () => {
+  it("rowsForModel localizes dueAt and leaves rows without it alone", async () => {
+    const { rowsForModel } = await import("./context");
+    const promoted: PlanRow = { ...feed("feed-2", "feed", t("19:20")), dueNow: true, dueAt: t("19:00") };
+    const [row] = rowsForModel([promoted], "America/New_York");
+    expect(row).toMatchObject({ likely: "2026-12-08T14:20:00-05:00", dueAt: "2026-12-08T14:00:00-05:00" });
+    const [plain] = rowsForModel([feed("feed-3", "feed", t("19:20"))], "America/New_York");
+    expect(plain).not.toHaveProperty("dueAt");
   });
 });

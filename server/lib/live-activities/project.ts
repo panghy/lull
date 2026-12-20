@@ -113,11 +113,16 @@ export function putDownEndOf(row: PlanRow): Date | undefined {
   return new Date(overdueFloor);
 }
 
-/** When a predicted feed's reminder hides: one hour after it is due (`likely`), whatever `latest` is (LUL-64). */
-export function feedEndOf(row: Pick<PlanRow, "likely">): Date | undefined {
-  const likely = parseIso(row.likely);
-  if (!likely) return undefined;
-  return new Date(likely.getTime() + FEED_REMINDER_WINDOW_MS);
+/** When a predicted feed was first due: `dueAt` once the server promoted it to "Feed now", else `likely` (LUL-64). */
+export function feedDueOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefined {
+  return parseIso(row.dueAt) ?? parseIso(row.likely);
+}
+
+/** When a predicted feed's reminder hides: one hour after it was first due, whatever `latest` is (LUL-64). */
+export function feedEndOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefined {
+  const due = feedDueOf(row);
+  if (!due) return undefined;
+  return new Date(due.getTime() + FEED_REMINDER_WINDOW_MS);
 }
 
 export function idealWakeOf(gradient: Gradient | undefined): Date | undefined {
@@ -354,7 +359,7 @@ function eligibleFeeds(
     if (!likely || !end) continue;
     if (nowMs < likely.getTime() - FEED_LEAD_MS || nowMs >= end.getTime()) continue;
     const isDue = row.kind === "dream_feed" ? likely.getTime() <= nowMs : Boolean(row.dueNow) || likely.getTime() <= nowMs;
-    const isOverdue = nowMs >= likely.getTime() + OVERDUE_AFTER_MS;
+    const isOverdue = nowMs >= (feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS;
     const times = rowTimesById.get(row.id);
     if (isDue && times && hasFeedFromWindowLead(times, unseenFeeds)) continue;
     if (activeRowSnoozeUntil(row.id, liveEvents, nowMs)) continue;
@@ -1012,7 +1017,7 @@ export function computeLiveActivityJobs(input: LiveActivityProjectionInput): Liv
     if (!likely || !end) continue;
     add("feed_upcoming", row.id, new Date(likely.getTime() - FEED_LEAD_MS));
     add("feed_due", row.id, likely);
-    add("feed_overdue", row.id, new Date(likely.getTime() + OVERDUE_AFTER_MS));
+    add("feed_overdue", row.id, new Date((feedDueOf(row) ?? likely).getTime() + OVERDUE_AFTER_MS));
     add("feed_end", row.id, end);
   }
 

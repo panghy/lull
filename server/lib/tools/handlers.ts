@@ -20,6 +20,7 @@ import { eventForModel, type PlanningContext } from "../planner/context";
 import { decisionActionLabel, decisionPhrase, stirSummary } from "../planner/guards";
 import { decideNight, storedNightState } from "../planner/night";
 import {
+  carryFeedDueAt,
   carryGradients,
   freeFailedStarts,
   isSleepRow,
@@ -249,6 +250,9 @@ function updatePlan(draft: TurnDraft, args: ToolArgs<"update_plan">): ToolOutcom
       ...(row.sleepEventId ? { sleepEventId: row.sleepEventId } : {}),
     });
   }
+  // LUL-64: a feed keeps its first due time (dueAt) unless the model gave it a new time.
+  const before = new Map((draft.rows ?? []).map((row) => [row.id, row]));
+  for (const [index, row] of rows.entries()) rows[index] = carryFeedDueAt(row, before.get(row.id), now);
   const { openSleep } = dayOf(draft);
   const kept = keepPlannedStart(linkOpenSleep(rows, openSleep), draft.rows, openSleep);
   const sorted = [...kept.rows].sort((a, b) => Date.parse(a.likely) - Date.parse(b.likely));
@@ -388,6 +392,7 @@ function editPlanRows(draft: TurnDraft, args: ToolArgs<"edit_plan_rows">): ToolO
       next = notDue;
       notDueNow.push(row.id);
     }
+    next = carryFeedDueAt(next, row, now);
     if (row.gradient && changesTime) {
       // A sleep that moves takes its zones along, as with update_plan (not past 3 h).
       const { gradient: _zones, ...bare } = next;

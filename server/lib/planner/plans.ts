@@ -349,7 +349,7 @@ const isFeedEvent = (row: EventRow) =>
  * - Never promotes, re-pins or keeps `dueNow` on a feed whose reminder hour is over
  *   (`now >= feedEndOf(row)`, likely + 60 min; LUL-64), including after a sleep ends.
  * - While awake, promotes a newly overdue feed once (`likely = now`, `latest = max(latest, now)`,
- *   `dueNow = true`) and leaves an already-`dueNow` row untouched so unchanged turns do not
+ *   `dueNow = true`, `dueAt` = its first due time, kept across later promotions) and leaves an already-`dueNow` row untouched so unchanged turns do not
  *   save a new plan or trigger sync pushes.
  *
  * Returns `rows` itself when nothing changes.
@@ -455,9 +455,31 @@ export function syncOverdueFeeds(
     }
     const latestIso = Date.parse(row.latest) < nowMs ? nowIso : row.latest;
     changed = true;
-    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true });
+    // dueAt: the first due time, set once and never moved by a later promotion (LUL-64).
+    out.push({ ...row, likely: nowIso, latest: latestIso, dueNow: true, dueAt: row.dueAt ?? row.likely });
   }
   return changed ? out : rows;
+}
+
+/**
+ * LUL-64: carries a feed row's `dueAt` (its first due time) through a model re-plan or edit. The
+ * model never sends `dueAt`; it is kept when the row is the same missed feed, and dropped when the
+ * model gives it a genuinely new time (a new hour starts from the new `likely`):
+ * - still marked dueNow: the same missed feed kept at "Feed now", anchored at the previous row's
+ *   `dueAt`, or its `likely` when that had already passed (a feed the model marks due itself);
+ * - not dueNow and the same `likely`: unchanged, keeps `dueAt`;
+ * - otherwise: no `dueAt`.
+ */
+export function carryFeedDueAt(next: PlanRow, previous: PlanRow | undefined, nowMs: number): PlanRow {
+  const { dueAt: _dueAt, ...bare } = next;
+  if (next.kind !== "feed" || !previous || previous.kind !== "feed") return bare;
+  const firstDue =
+    previous.dueAt ?? (Date.parse(previous.likely) <= nowMs ? previous.likely : undefined);
+  if (next.dueNow && firstDue) return { ...bare, dueAt: firstDue };
+  if (previous.dueAt && Date.parse(next.likely) === Date.parse(previous.likely)) {
+    return { ...bare, dueAt: previous.dueAt };
+  }
+  return bare;
 }
 
 /** How many plans back the row of a false start is looked for. */

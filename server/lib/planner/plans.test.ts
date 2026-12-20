@@ -802,11 +802,16 @@ describe("syncOverdueFeeds", () => {
     const asleep = syncOverdueFeeds(overdue, [earlierFeed, openSleep], openSleep, new Date(t("12:40")));
     expect(asleep.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
 
-    const woke = syncOverdueFeeds(asleep, [earlierFeed], null, new Date(t("13:20")));
+    // Woke at 12:50, inside the hour (due 12:00, so until 13:00): re-promoted, still anchored at 12:00.
+    const woke = syncOverdueFeeds(asleep, [earlierFeed], null, new Date(t("12:50")));
     expect(woke.find((r) => r.id === "feed-1")).toMatchObject({
-      likely: t("13:20"),
+      likely: t("12:50"),
       dueNow: true,
+      dueAt: t("12:00"),
     });
+    // LUL-64: waking after the hour (13:20) does not re-promote it.
+    const late = syncOverdueFeeds(asleep, [earlierFeed], null, new Date(t("13:20")));
+    expect(late.find((r) => r.id === "feed-1")?.dueNow).toBeUndefined();
   });
 
   it("keeps at most one overdue feed (the latest) and stops reviving feeds older than 6 hours", () => {

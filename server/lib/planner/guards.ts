@@ -895,7 +895,7 @@ const UUID_WITH_LABEL = new RegExp(
 const INTERNAL_FIELD_SOURCE =
   "(?:(?:[a-z][a-zA-Z0-9]*|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)*)Ids?" +
   "|startAt|endAt|hardLimit|cueFrom|idealDown|mustDownBy|canWakeFrom|shouldWakeBy|mustWakeBy" +
-  "|stirPoints|takenMl|offeredMl|volumeMl|dueNow|expiresInMin|allowText|statusLine|replanAt" +
+  "|stirPoints|takenMl|offeredMl|volumeMl|dueNow|dueAt|expiresInMin|allowText|statusLine|replanAt" +
   "|eventsLast24h|currentPlan|openDecision|openQuestion|openStir|activeStatuses|feedingTypes" +
   "|dreamFeed|dreamFeedNote|ageReference|birthDate|dueDate|timeZone)";
 const INTERNAL_FIELD_TEST = new RegExp(`\\b${INTERNAL_FIELD_SOURCE}\\b`);
