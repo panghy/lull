@@ -68,6 +68,9 @@ xcrun simctl list devices -j | python3 "$GATE_PY" stale-sims | while read -r u; 
 done
 
 kill_tree() { # a run_job subshell and the xcodebuild it started
+  # only a process that is still this gate's child (a finished job's pid may have been reused by something else)
+  [ "$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')" = "$$" ] || return 0
+  # pkill -P reaches only direct children: the subshell's xcodebuild, which ends its own test runner
   pkill -TERM -P "$1" 2>/dev/null || true
   kill -TERM "$1" 2>/dev/null || true
 }
@@ -190,9 +193,6 @@ for k in $(seq 1 "$REPEAT"); do
   first_os=1
   for os in $OSES; do
     RD="$OUT_DIR/run-$k/$os"
-    rm -rf "$RD"; mkdir -p "$RD"
-    mem_sampler > "$RD/mem.log" 2>&1 &
-    MEM_PID=$!
     JOBS=()
     for suite in phone pad unit; do has_suite "$suite" && JOBS+=("$suite $os $(sim_for "$suite" "$os")"); done
     if [ "$first_os" = 1 ] && has_suite watch; then
@@ -200,6 +200,11 @@ for k in $(seq 1 "$REPEAT"); do
       JOBS+=("watch $wv $(sim_for watch "$wv")")
     fi
     first_os=0
+    # nothing to run for this version (e.g. --suites watch with two versions): an empty array also trips set -u on bash 3.2
+    [ "${#JOBS[@]}" -gt 0 ] || continue
+    rm -rf "$RD"; mkdir -p "$RD"
+    mem_sampler > "$RD/mem.log" 2>&1 &
+    MEM_PID=$!
     printf "%s\n" "${JOBS[@]}" | awk '{print $1, $2}' > "$RD/expected"   # the summary fails any job that does not report
     T0="$(now)"
     # boot first, all at once, and wait until each is ready: the clock includes it (a real gate pays it too)
@@ -220,7 +225,7 @@ for k in $(seq 1 "$REPEAT"); do
     {
       echo "== run $k, iOS $os"
       python3 -c 'import sys; print(f"simulator boot: {(float(sys.argv[2])-float(sys.argv[1]))/60:.1f} min")' "$T0" "$T_BOOTED"
-      python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1"
+      python3 "$GATE_PY" summary "$RD" "$T0" "$T1" "$T_BUILD0" "$T_BUILD1" || true   # the RESULT line below decides
       awk '{split($2,a,"="); if (min=="" || a[2]+0<min) min=a[2]+0} END {print "lowest free memory: " min " GB"}' "$RD/mem.log"
     } | tee "$RD/summary.txt"
     grep -q "^RESULT: PASS" "$RD/summary.txt" || overall=1
