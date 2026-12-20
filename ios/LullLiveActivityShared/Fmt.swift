@@ -67,7 +67,12 @@ nonisolated enum Fmt {
     /// LUL-70: how long a phase has run, as the widgets, the Live Activity and the Watch show it: the system's own live relative wording
     /// ("2 hr, 5 min"), hours and minutes only, redrawn by the system with no push or timeline reload. One definition for every target.
     static func elapsedText(since: Date) -> Text {
-        Text(.currentDate, format: .offset(to: since, allowedFields: [.hour, .minute], maxFieldCount: 2))
+        Text(.currentDate, format: elapsedStyle(since: since))
+    }
+
+    /// The format behind `elapsedText`: hours and minutes from `since`, with no "+" or "−" (a past start date would otherwise be signed).
+    static func elapsedStyle(since: Date) -> SystemFormatStyle.DateOffset {
+        .offset(to: since, allowedFields: [.hour, .minute], maxFieldCount: 2, sign: .never)
     }
 
     /// LUL-70: a wake older than this is not shown (the server's `AWAKE_SINCE_MAX_MS`).
