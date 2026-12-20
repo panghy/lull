@@ -79,6 +79,19 @@ def verdict(expected, times, results):
     return ok, rows, failures
 
 
+def job_green(time, summary):
+    """One suite on one OS is green: it reported (exit 0), its result bundle reads, it ran tests and none failed."""
+    if time is None or summary is None:
+        return False
+    return time[0] == 0 and summary["failedTests"] == 0 and summary["passedTests"] + summary["failedTests"] > 0
+
+
+def green_jobs(run_dir, load_summary):
+    """The (suite, os) pairs of RUN_DIR/expected that are already green: a --resume keeps them and reruns only the rest."""
+    expected, times, results = read_run(run_dir, load_summary)
+    return [job for job in expected if job_green(times.get(job), results.get(job))]
+
+
 SWAP_FIELD = re.compile(r"\bswap=(\S*)")
 FREE_FIELD = re.compile(r"\bfree_pct=(\S*)")
 SWAP_VALUE = re.compile(r"^([0-9]+(?:[.,][0-9]+)?)([MG])$")
@@ -193,6 +206,8 @@ def main(argv):
         if reason: print(reason)
     elif cmd == "number":      # number VALUE: exit 0 only for a plain non-negative number (flag validation)
         sys.exit(0 if re.fullmatch(r"[0-9]+(\.[0-9]+)?", argv[2]) else 1)
+    elif cmd == "green":       # green RUN_DIR: the suite/os pairs already green there, one "suite os" per line
+        print("\n".join(" ".join(j) for j in green_jobs(argv[2], xcresult_summary)))
     elif cmd == "summary":
         build = float(argv[6]) - float(argv[5]) if len(argv) > 6 else 0.0
         print(summary_text(argv[2], float(argv[3]), float(argv[4]), build))
