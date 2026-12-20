@@ -1260,6 +1260,9 @@ import SwiftUI
         let p = LullActivityPresentation(babyId: "b", state: s, now: t(14, 5), calendar: cal)
         XCTAssertEqual(p.clock, .countDown(to: t(15)))
         XCTAssertEqual(p.track, .progress(t(14)...t(15)))
+        XCTAssertEqual(p.phaseLabel, "Can wake")
+        // E&R review: VoiceOver by phase, never "Can wake in 55 minutes"
+        XCTAssertEqual(p.accessibilityLabel, "Theo, Can wake, 55 minutes left, wake by 3:00 pm")
         // an open wake with no must-wake still counts up
         var open = base(.napWakeOpen); open.startedAt = sec(t(13)); open.targetKind = "wake_open"; open.targetTimeAt = sec(t(14))
         XCTAssertEqual(LullActivityPresentation(babyId: "b", state: open, now: t(14, 5), calendar: cal).clock, .countUp(from: t(13)))
@@ -1293,10 +1296,23 @@ import SwiftUI
         var noStart = shown; noStart.windowStartAt = nil
         // a stirring nap entering the lead: same phase and time, but "wake by" (bar from the put-down) turns "wake in" (bar from the lead)
         var kind = shown; kind.targetKind = "wake_by"; kind.windowStartAt = sec(t(13))
+        var started = shown; started.startedAt = sec(t(12, 50))
         for (name, other) in [("phase", phase), ("openEventId", event), ("planRowId", row), ("targetTimeAt", target), ("no shown start", noStart),
-                              ("targetKind", kind)] {
+                              ("targetKind", kind), ("startedAt", started)] {
             XCTAssertEqual(LiveActivityProjection.keepingShownWindow(local, shown: other), local, name)
         }
+    }
+
+    /// E&R review: a nap whose start is edited (a short nap clamps its bar to the put-down) takes the new start, not the bar it showed.
+    func testKeepingShownWindowTakesTheLocalStateWhenTheNapStartIsEdited() throws {
+        let row = napRow(ideal: t(13, 45), must: t(13, 55), should: t(14, 10))
+        let before = try XCTUnwrap(project([row], [sleep("s1", t(13, 50))], at: t(13, 58)))
+        let edited = try XCTUnwrap(project([row], [sleep("s1", t(13, 40))], at: t(13, 58)))
+        XCTAssertEqual(before.phaseKind, .napWakeSoon); XCTAssertEqual(edited.phaseKind, .napWakeSoon)
+        XCTAssertEqual(before.windowStartAt, sec(t(13, 50))); XCTAssertEqual(edited.windowStartAt, sec(t(13, 40)))
+        let kept = LiveActivityProjection.keepingShownWindow(edited, shown: before)
+        XCTAssertEqual(kept, edited)
+        XCTAssertEqual(kept.windowStartAt, sec(t(13, 40)), "the bar starts at the edited put-down")
     }
 
     func testKeepingShownWindowTakesTheLocalStateWhenNothingIsShown() {
