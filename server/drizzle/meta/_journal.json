@@ -197,6 +197,13 @@
       "when": 1797731747790,
       "tag": "0027_llm_call_turn",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797734760768,
+      "tag": "0028_llm_call_turn_lull_ro",
+      "breakpoints": true
     }
   ]
 }
