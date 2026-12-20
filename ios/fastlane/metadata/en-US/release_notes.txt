@@ -1,1 +1,2 @@
-Initial public release of Lull: Nap Planner — calm baby sleep, feeding, and diaper logging with real-time family sync and optional adaptive AI nap planning.
+What's new in Lull 1.0.2:
+• Fixed a rare freeze in Ask Lull right after you send a message.
