@@ -99,4 +99,52 @@ import XCTest
         XCTAssertFalse(hold.holds(at: t0.addingTimeInterval(0.1)))
         XCTAssertFalse(hold.takeBack(at: t0.addingTimeInterval(0.1)))
     }
+
+    /// LUL-60: a send waits one frame (the emptied field drawn) before its work: the wait comes back, and not in the same turn (work
+    /// queued on the main actor before the wait runs first).
+    func testNextFrameComesBackAfterTheCurrentTurn() async {
+        let steps = Steps()
+        Task { steps.list.append("turn") }
+        let start = Date()
+        await ChatComposer.nextFrame()
+        steps.list.append("frame")
+        XCTAssertEqual(steps.list, ["turn", "frame"], "the current turn (and its drawing) finished first")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1, "one frame, not a stall")
+    }
+
+    /// LUL-60: with no frame coming (no display link: the app in the background, the screen off) the wait still ends, at its fallback.
+    func testNextFrameNeverHangs() async {
+        let start = Date()
+        await ChatComposer.nextFrame(fallback: .milliseconds(50), linked: false)
+        let waited = Date().timeIntervalSince(start)
+        XCTAssertGreaterThanOrEqual(waited, 0.04, "it waited for the fallback (no frame was asked for)")
+        XCTAssertLessThan(waited, 0.1, "and came back within 100 ms")
+    }
+
+    /// LUL-60: the send's work starts a frame after the tap, before the store's chatBusy is set. A second tap (or the suggestion chip) in
+    /// that frame sends nothing; once the store has the first send, its own busy flag takes over.
+    func testADoubleTapSendsOnce() {
+        var gate = ChatComposer.SendGate()
+        XCTAssertTrue(gate.open)
+        XCTAssertTrue(gate.start(epoch: 3), "the first tap sends")
+        XCTAssertFalse(gate.open, "Send and the chip are off until the frame")
+        XCTAssertFalse(gate.start(epoch: 3), "a second tap in the same frame sends nothing")
+        XCTAssertTrue(gate.finish(epoch: 3), "the frame passed: the first send goes ahead")
+        XCTAssertTrue(gate.open)
+        XCTAssertTrue(gate.start(epoch: 3), "the next message can be sent")
+    }
+
+    /// LUL-60: a switch to another baby (or a sign-out) during that frame: the message is not sent to the baby now on screen.
+    func testASendStartedBeforeABabySwitchIsDropped() {
+        var gate = ChatComposer.SendGate()
+        XCTAssertTrue(gate.start(epoch: 3))
+        XCTAssertFalse(gate.finish(epoch: 4), "the epoch moved on: dropped")
+        XCTAssertTrue(gate.open, "and the gate is open for the new baby")
+        XCTAssertTrue(gate.start(epoch: 4))
+    }
+}
+
+/// Order of steps on the main actor (testNextFrameComesBackAfterTheCurrentTurn).
+@MainActor private final class Steps {
+    var list: [String] = []
 }
