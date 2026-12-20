@@ -279,4 +279,65 @@ describe("database schema", () => {
       await roClient.close();
     }
   });
+  it("migration 0028 grants lull_ro SELECT on llm_call turn_id, step and retry_reason but never an LLM token-count column (no secrets are on llm_call)", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const roClient = new PGlite();
+    try {
+      const roDb = drizzle(roClient, { schema });
+      await roDb.execute(sql`CREATE ROLE lull_ro`);
+      await migrate(roDb, { migrationsFolder: MIGRATIONS_FOLDER });
+      const privs = rowsOf<Record<string, boolean>>(
+        await roDb.execute(sql`
+          SELECT
+            has_column_privilege('lull_ro', 'public.llm_call', 'turn_id', 'SELECT') AS turn_id,
+            has_column_privilege('lull_ro', 'public.llm_call', 'step', 'SELECT') AS step,
+            has_column_privilege('lull_ro', 'public.llm_call', 'retry_reason', 'SELECT') AS retry_reason,
+            has_column_privilege('lull_ro', 'public.llm_call', 'prompt_tokens', 'SELECT') AS prompt_tokens,
+            has_column_privilege('lull_ro', 'public.llm_call', 'completion_tokens', 'SELECT') AS completion_tokens,
+            has_column_privilege('lull_ro', 'public.llm_call', 'reasoning_tokens', 'SELECT') AS reasoning_tokens,
+            has_column_privilege('lull_ro', 'public.llm_call', 'cached_tokens', 'SELECT') AS cached_tokens,
+            has_column_privilege('lull_ro', 'public.llm_call', 'cache_write_tokens', 'SELECT') AS cache_write_tokens,
+            has_table_privilege('lull_ro', 'public.llm_call', 'SELECT') AS whole_table,
+            has_table_privilege('lull_ro', 'public.llm_call', 'INSERT, UPDATE, DELETE') AS writes
+        `),
+      );
+      expect(privs).toEqual([
+        {
+          turn_id: true,
+          step: true,
+          retry_reason: true,
+          prompt_tokens: false,
+          completion_tokens: false,
+          reasoning_tokens: false,
+          cached_tokens: false,
+          cache_write_tokens: false,
+          whole_table: false,
+          writes: false,
+        },
+      ]);
+    } finally {
+      await roClient.close();
+    }
+  });
+
+  it("migration 0028 applies when lull_ro does not exist", async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+    const client = new PGlite();
+    try {
+      const db = drizzle(client, { schema });
+      await expect(migrate(db, { migrationsFolder: MIGRATIONS_FOLDER })).resolves.toBeUndefined();
+      const roles = rowsOf<{ n: number }>(
+        await db.execute(sql`SELECT count(*)::int AS n FROM pg_roles WHERE rolname = 'lull_ro'`),
+      );
+      expect(roles).toEqual([{ n: 0 }]);
+    } finally {
+      await client.close();
+    }
+  });
 });
