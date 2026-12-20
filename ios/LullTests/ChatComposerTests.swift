@@ -127,10 +127,11 @@ import XCTest
     /// LUL-60 (Mac run under load): a main thread blocked past the old 50 ms fallback made the fallback and the frame due together, and
     /// the fallback ran first: the send's work ran before the emptied box was drawn. With a display there, the frame ends the wait.
     func testABlockedMainThreadStillWaitsForTheFrame() async {
-        // runs once the wait is armed (its link and its fallback set up, synchronously in nextFrame) and the test has suspended
-        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.12) }
+        // runs once the wait is armed (its link and its fallback set up, synchronously in nextFrame) and the test has suspended. 80 ms:
+        // past the old 50 ms fallback (that code fails here), ~170 ms short of the 250 ms one, so a loaded Mac does not flake
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.08) }
         let byFrame = await ChatComposer.nextFrame()
-        XCTAssertTrue(byFrame, "a 120 ms stall: the display link's frame, not the fallback, ended the wait")
+        XCTAssertTrue(byFrame, "an 80 ms stall: the display link's frame, not the fallback, ended the wait")
     }
 
     /// LUL-60: the send's work starts a frame after the tap, before the store's chatBusy is set. A second tap (or the suggestion chip) in
