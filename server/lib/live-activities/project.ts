@@ -120,7 +120,7 @@ export function feedDueOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefi
 
 /**
  * When a predicted feed turns "overdue": 15 min after it was first due (`dueAt ?? likely`), but never
- * before its `likely` — a feed promoted to "Feed now" early stays "due" until its likely time. The single
+ * before its `likely`: a feed promoted to "Feed now" early stays "due" until its likely time. The single
  * source for the projection and the `feed_overdue` job. Mirrors iOS `feedOverdueAt` (LUL-72).
  */
 export function feedOverdueAtOf(row: Pick<PlanRow, "likely" | "dueAt">): Date | undefined {

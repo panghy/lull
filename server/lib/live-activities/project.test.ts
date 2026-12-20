@@ -1109,6 +1109,23 @@ describe("LUL-64 feed reminder window", () => {
     expect(project({ now: dt("14:10"), plan: { rows: [late], logRev: 1 } })?.phase).toBe("feed_overdue");
   });
 
+  it("a feed with dueAt after likely is overdue at dueAt + 15 min", () => {
+    const later = feedRow("feed-after", "feed", "14:00", { dueNow: true, dueAtHHMM: "14:05", method: "bottle" });
+    const plan = { rows: [later], logRev: 1 };
+    expect(feedOverdueAtOf(later)).toEqual(dt("14:20"));
+    expect(project({ now: dt("14:19"), plan })?.phase).toBe("feed_due");
+    expect(project({ now: dt("14:20"), plan })?.phase).toBe("feed_overdue");
+    const jobs = computeLiveActivityJobs({
+      baby: defaultBaby,
+      familyBabyCount: 1,
+      timeZone: TZ,
+      plan,
+      events: [],
+      now: dt("12:00"),
+    });
+    expect(jobs.find((j) => j.kind === "feed_overdue")?.fireAt).toEqual(dt("14:20"));
+  });
+
   it("a feed with no dueAt is overdue at likely + 15 min", () => {
     const plain = feedRow("feed-plain", "feed", "23:40", { method: "bottle" });
     const plan = { rows: [plain], logRev: 1 };
