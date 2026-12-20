@@ -68,11 +68,16 @@ final class SettingsModel {
     }
     /// The settings routes are proposed, not on the server yet: a 404 is a calm "not yet", never a sign-out.
     private static func notBuilt(_ error: Error) -> Bool { (error as? APIError).map(AppStore.isNotFound) ?? false }
+    /// The server has no turns for Debug (LUL-68): `?group=turn` is unknown (404) or answers a shape this build cannot read.
+    private static func noTurns(_ error: Error) -> Bool { notBuilt(error) || (error as? APIError) == .undecodable }
 
-    /// The turns first; on any error but a 401 (a 404 from an older server, an answer that does not decode), the flat list of calls.
+    /// The turns first; on a 404 (an older server) or an answer that does not decode, the flat list of calls. Any other error (offline,
+    /// a 500) keeps what is shown, and a 401 signs out.
     func loadCalls() async {
         let e = store.currentEpoch
-        do { turns = Array(try await api.debugTurns().prefix(50)); return } catch { if expired(error, epoch: e) { return } }
+        do { turns = Array(try await api.debugTurns().prefix(50)); return } catch {
+            if expired(error, epoch: e) || !Self.noTurns(error) { return }
+        }
         turns = nil
         do { calls = Array(try await api.debugCalls().prefix(50)) } catch { _ = expired(error, epoch: e) }
     }
@@ -805,7 +810,7 @@ struct DebugView: View {
                 let several = t.callCount > 1 && !t.calls.isEmpty
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(t.label).font(Theme.ui(15, weight: .semibold)).accessibilityIdentifier("debugTurn.label")
+                        turnLabel(t, several: several)
                         if several {
                             Image(systemName: open.contains(t.id) ? "chevron.down" : "chevron.right").font(Theme.ui(11)).foregroundStyle(Theme.textDim)
                                 .accessibilityHidden(true)
@@ -845,6 +850,19 @@ struct DebugView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The turn's label. A turn of several calls opens on tap, so VoiceOver reads it as a button that is expanded or collapsed.
+    @ViewBuilder private func turnLabel(_ t: DebugTurn, several: Bool) -> some View {
+        let text = Text(t.label).font(Theme.ui(15, weight: .semibold)).accessibilityIdentifier("debugTurn.label")
+        if several {
+            text.accessibilityAddTraits(.isButton)
+                .accessibilityValue(open.contains(t.id) ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows its \(t.callCount) model calls")
+                .accessibilityAction { toggle(t.id) }
+        } else {
+            text
         }
     }
 

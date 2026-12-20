@@ -63,6 +63,27 @@ final class DebugTurnsTests: XCTestCase {
         XCTAssertFalse(model.calls.isEmpty)
     }
 
+    @MainActor func testOfflineKeepsTheLoadedTurns() async throws {
+        let (store, mock, session) = try makeStore()
+        let model = SettingsModel(api: mock, store: store)
+        await model.loadCalls()
+        let before = try XCTUnwrap(model.turns)
+        mock.offline = true   // a refresh with no network: not an older server
+        await model.loadCalls()
+        XCTAssertEqual(model.turns, before, "the turns stay; they are not replaced by an empty flat list")
+        XCTAssertTrue(model.calls.isEmpty, "and no fallback to the flat list")
+        XCTAssertNotNil(session.token)
+    }
+
+    @MainActor func testAServerErrorOtherThan404DoesNotFallBack() async throws {
+        let (store, mock, _) = try makeStore()
+        mock.failAlways["debugTurns"] = .server(500, "boom")
+        let model = SettingsModel(api: mock, store: store)
+        await model.loadCalls()
+        XCTAssertNil(model.turns)
+        XCTAssertTrue(model.calls.isEmpty, "only a 404 or an undecodable answer falls back")
+    }
+
     @MainActor func testA401StillSignsOut() async throws {
         let (store, mock, session) = try makeStore()
         mock.failAlways["debugTurns"] = .unauthorized
