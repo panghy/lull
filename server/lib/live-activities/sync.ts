@@ -434,6 +434,7 @@ export async function syncLiveActivitiesForBaby(
       babyName: input.baby.name?.trim() || "Baby",
       babyColorIndex: Math.max(0, Math.min(7, Math.trunc(input.baby.colorIndex))),
       showBabyName: true,
+      ...(input.familyBabyCount >= 2 ? { isMultiBaby: true } : {}),
       phase: "nap",
     };
     await Promise.all(

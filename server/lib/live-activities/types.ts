@@ -35,6 +35,8 @@ export interface LiveActivityContentState {
   babyName: string;
   babyColorIndex: number;
   showBabyName: boolean;
+  /** LUL-57: true when the family has two or more babies (the Island then shows the baby's dot / initial). Absent = false. */
+  isMultiBaby?: boolean;
   phase: LiveActivityPhase;
   openEventId?: string;
   planRowId?: string;

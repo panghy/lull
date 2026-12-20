@@ -387,7 +387,7 @@ function pickBestFeed(candidates: FeedCandidate[]): FeedCandidate | undefined {
 }
 
 function buildFeedState(
-  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "volumeUnit">,
+  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "isMultiBaby" | "volumeUnit">,
   candidate: FeedCandidate,
   options: { isNight: boolean; asleepSinceAt?: number },
 ): LiveActivityContentState {
@@ -416,7 +416,7 @@ function buildFeedState(
 }
 
 interface EvaluatedContext {
-  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "volumeUnit">;
+  base: Pick<LiveActivityContentState, "schemaVersion" | "babyName" | "babyColorIndex" | "showBabyName" | "isMultiBaby" | "volumeUnit">;
   nowMs: number;
   rows: PlanRow[];
   rowTimes: PlanRowTimes[];
@@ -439,6 +439,7 @@ function evaluateContext(input: LiveActivityProjectionInput): EvaluatedContext {
     babyName: babyLabelOf(input.baby.name),
     babyColorIndex: clampedColorIndex(input.baby.colorIndex),
     showBabyName: true,
+    ...(input.familyBabyCount >= 2 ? { isMultiBaby: true as const } : {}),
     ...(input.volumeUnit === "oz" ? { volumeUnit: "oz" as const } : {}),
   };
   const rows = input.plan?.rows ?? [];
