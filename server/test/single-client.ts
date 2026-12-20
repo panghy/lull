@@ -3,6 +3,17 @@
  * and node-postgres only queues a second query sent while one is running (deprecated; pg 9
  * will refuse it). PGlite serializes everything, so tests never fail on it by themselves:
  * this wrapper counts the queries in flight at once instead.
+ *
+ * Limits (what it does not see):
+ * - Relational queries (`tx.query.<table>.findMany()` and the like) are not counted: the
+ *   `query` member is an object of tables, and the watch counts only a `then` reached by
+ *   calling methods on the wrapped handle.
+ * - A nested `tx.transaction(...)` (a savepoint) passes a fresh, unwrapped handle to its
+ *   callback, so queries inside it are not counted.
+ * - It counts when a query is awaited (its `then` is called), not when the driver sends it.
+ *   A query built but awaited later counts later; one never awaited is never counted.
+ * - Raw driver access that bypasses Drizzle's builders (`tx.execute` with a prepared
+ *   statement held elsewhere, the client itself) is outside its view.
  */
 export interface OverlapSpy<T> {
   /** The wrapped handle: use it in place of the transaction. */
